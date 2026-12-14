@@ -572,11 +572,58 @@ pub fn build_agent_tool_schemas_with_coordination(plugin_tools: &[PluginToolSpec
     schemas
 }
 
-/// Composes the immutable static Block 0 execution system prompt (execution contract, workspace root, optional user persona) and a separate trailing volatile `System` block for runtime permission mode, live vision toggles, and progressive Tier 0/1 skills.
+/// Builds a deterministic, cache-stable static runtime environment block (host OS, CPU architecture, device platform, shell guidance, path separator, and workspace root) so models generate accurate OS-appropriate tool calls without invalidating KV prompt cache.
 ///
 /// # Arguments
 ///
-/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, permission mode, live vision permissions, and progressive skill metadata.
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying device platform and workspace root.
+///
+/// # Returns
+///
+/// - `String` - Static multi-line runtime environment section with zero volatile timestamps or counters.
+#[must_use]
+pub fn build_static_system_environment_block(engine: &AgentRuntimeEngine) -> String {
+    let ws_root: String = engine.workspace_root().to_string_lossy().to_string();
+    let platform: DevicePlatform = engine.device_info().get_platform();
+    let host_os: &str = env::consts::OS;
+    let host_arch: &str = env::consts::ARCH;
+    let is_windows: bool = platform == DevicePlatform::Windows || host_os == "windows";
+    let is_sandbox: bool = platform.is_mobile() || platform == DevicePlatform::Web;
+    let (shell_name, shell_guidance, path_sep): (String, &str, &str) = if is_sandbox {
+        ("sandboxed".to_string(), SYS_ENV_SHELL_GUIDANCE_SANDBOX, "/")
+    } else if is_windows {
+        (
+            "powershell / cmd".to_string(),
+            SYS_ENV_SHELL_GUIDANCE_WINDOWS,
+            "\\",
+        )
+    } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        let detected_shell: String = env::var("SHELL")
+            .ok()
+            .and_then(|raw: String| {
+                Path::new(raw.trim())
+                    .file_name()
+                    .and_then(|n: &OsStr| n.to_str())
+                    .map(|s: &str| s.to_string())
+            })
+            .filter(|s: &String| !s.is_empty())
+            .unwrap_or_else(|| "sh".to_string());
+        #[cfg(target_arch = "wasm32")]
+        let detected_shell: String = "sh".to_string();
+        (detected_shell, SYS_ENV_SHELL_GUIDANCE_POSIX, "/")
+    };
+    format!(
+        "{SYS_ENV_BLOCK_HEADER}\n- Host OS: {host_os} ({host_arch})\n- Device platform: {}\n- Default shell: {shell_name} ({shell_guidance})\n- Path separator: {path_sep}\n- Workspace root: {ws_root}",
+        platform.display_label(),
+    )
+}
+
+/// Composes the immutable static Block 0 execution system prompt (execution contract, deterministic runtime environment, workspace root, optional user persona) and a separate trailing volatile `System` block for runtime permission mode, live vision toggles, and progressive Tier 0/1 skills.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, device platform, permission mode, live vision permissions, and progressive skill metadata.
 /// - `Option<&str>` - Optional user-authored custom system persona (`UserPreferences::custom_system_persona`).
 ///
 /// # Returns
@@ -587,9 +634,8 @@ pub fn compose_system_context_messages(
     engine: &AgentRuntimeEngine,
     custom_system_persona: Option<&str>,
 ) -> Vec<LlmChatMessage> {
-    let ws_root: String = engine.workspace_root().to_string_lossy().to_string();
-    let mut primary_system: String =
-        format!("{BUILTIN_AGENT_EXECUTION_PROMPT}\n\nWorkspace root: {ws_root}");
+    let env_block: String = build_static_system_environment_block(engine);
+    let mut primary_system: String = format!("{BUILTIN_AGENT_EXECUTION_PROMPT}\n\n{env_block}");
     if let Some(persona) = custom_system_persona {
         let trimmed: &str = persona.trim();
         if !trimmed.is_empty() {
@@ -3115,7 +3161,56 @@ pub(crate) fn extract_json_arguments_text(val: &Value) -> Option<String> {
     }
 }
 
-/// Parses one OpenAI `/chat/completions` JSON response into a [`ProviderStepResponse`] including truncation and reasoning telemetry.
+/// Extracts server-authoritative `(prompt_tokens, cache_read_tokens, cache_creation_tokens)` from OpenAI Chat, OpenAI Responses, DeepSeek, or Anthropic-via-OpenAI proxy JSON usage payloads.
+///
+/// # Arguments
+///
+/// - `&Value` - Decoded JSON response or SSE chunk containing an optional `usage` object.
+///
+/// # Returns
+///
+/// - `(u32, u64, u64)` - Server-reported `(prompt_tokens, cache_read_tokens, cache_creation_tokens)`.
+pub(crate) fn extract_openai_server_cache_usage(parsed: &Value) -> (u32, u64, u64) {
+    let raw_prompt: u64 = parsed
+        .pointer(JPTR_USAGE_PROMPT_TOKENS)
+        .or_else(|| parsed.pointer(JPTR_USAGE_INPUT_TOKENS))
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
+    let cache_read: u64 = parsed
+        .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
+        .or_else(|| parsed.pointer(JPTR_OPENAI_CHAT_CACHE_READ_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_OPENAI_RESPONSES_CACHED_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_OPENAI_RESPONSES_CACHE_READ_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_DEEPSEEK_CACHE_HIT_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_USAGE_CACHE_READ_INPUT_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_USAGE_CACHED_TOKENS))
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
+    let cache_create: u64 = parsed
+        .pointer(JPTR_USAGE_CACHE_CREATION_INPUT_TOKENS)
+        .or_else(|| parsed.pointer(JPTR_OPENAI_CHAT_CACHE_CREATE_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_OPENAI_CHAT_CACHE_WRITE_TOKENS))
+        .or_else(|| parsed.pointer(JPTR_OPENAI_RESPONSES_CACHE_CREATE_TOKENS))
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
+    let cache_miss: u64 = parsed
+        .pointer(JPTR_DEEPSEEK_CACHE_MISS_TOKENS)
+        .and_then(|v: &Value| v.as_u64())
+        .unwrap_or(0);
+    let any_cache_reported: bool = cache_read.max(cache_create).max(cache_miss) > 0;
+    let server_prompt: u64 = if raw_prompt == 0 && any_cache_reported {
+        cache_read
+            .saturating_add(cache_create)
+            .saturating_add(cache_miss)
+    } else if cache_miss > 0 {
+        raw_prompt.max(cache_read.saturating_add(cache_miss))
+    } else {
+        raw_prompt.max(cache_read.saturating_add(cache_create))
+    };
+    (server_prompt as u32, cache_read, cache_create)
+}
+
+/// Parses one OpenAI Chat Completions JSON response into a [`ProviderStepResponse`] including truncation metadata.
 ///
 /// # Arguments
 ///
@@ -3125,19 +3220,12 @@ pub(crate) fn extract_json_arguments_text(val: &Value) -> Option<String> {
 ///
 /// - `ProviderStepResponse` - Assistant text, tool calls, token counts, and truncation flags.
 pub(crate) fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderStepResponse {
-    let prompt_tok: u32 = parsed
-        .pointer(JPTR_USAGE_PROMPT_TOKENS)
-        .and_then(|v: &Value| v.as_u64())
-        .unwrap_or(0) as u32;
+    let (prompt_tok, cache_read_tok, cache_create_tok): (u32, u64, u64) =
+        extract_openai_server_cache_usage(parsed);
     let comp_tok: u32 = parsed
         .pointer(JPTR_USAGE_COMPLETION_TOKENS)
         .and_then(|v: &Value| v.as_u64())
         .unwrap_or(0) as u32;
-    let cache_read_tok: u64 = parsed
-        .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
-        .or_else(|| parsed.pointer(JPTR_DEEPSEEK_CACHE_HIT_TOKENS))
-        .and_then(|v: &Value| v.as_u64())
-        .unwrap_or(0);
     let finish_reason: String = parsed
         .pointer(JPTR_CHOICES_0_FINISH_REASON)
         .and_then(|v: &Value| v.as_str())
@@ -3149,6 +3237,7 @@ pub(crate) fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderSte
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
         .set_cache_read_tokens(cache_read_tok)
+        .set_cache_creation_tokens(cache_create_tok)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason);
     let Some(msg) = parsed.pointer(JPTR_CHOICES_0_MESSAGE) else {
@@ -3216,20 +3305,12 @@ pub(crate) fn parse_openai_chat_response_detailed(parsed: &Value) -> ProviderSte
 ///
 /// - `ProviderStepResponse` - Assistant text, tool calls, token counts, and truncation flags.
 pub(crate) fn parse_openai_responses_payload_detailed(parsed: &Value) -> ProviderStepResponse {
-    let prompt_tok: u32 = parsed
-        .pointer(JPTR_USAGE_INPUT_TOKENS)
-        .and_then(|v: &Value| v.as_u64())
-        .unwrap_or(0) as u32;
+    let (prompt_tok, cache_read_tok, cache_create_tok): (u32, u64, u64) =
+        extract_openai_server_cache_usage(parsed);
     let comp_tok: u32 = parsed
         .pointer(JPTR_USAGE_OUTPUT_TOKENS)
         .and_then(|v: &Value| v.as_u64())
         .unwrap_or(0) as u32;
-    let cache_read_tok: u64 = parsed
-        .pointer(JPTR_OPENAI_RESPONSES_CACHED_TOKENS)
-        .or_else(|| parsed.pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS))
-        .or_else(|| parsed.pointer(JPTR_DEEPSEEK_CACHE_HIT_TOKENS))
-        .and_then(|v: &Value| v.as_u64())
-        .unwrap_or(0);
     let status: &str = parsed
         .get(JKEY_STATUS)
         .and_then(|v: &Value| v.as_str())
@@ -3319,6 +3400,7 @@ pub(crate) fn parse_openai_responses_payload_detailed(parsed: &Value) -> Provide
         .set_prompt_tokens(prompt_tok)
         .set_completion_tokens(comp_tok)
         .set_cache_read_tokens(cache_read_tok)
+        .set_cache_creation_tokens(cache_create_tok)
         .set_was_truncated(was_truncated)
         .set_finish_reason(finish_reason)
         .set_had_reasoning(had_reasoning)
@@ -3848,7 +3930,11 @@ pub fn derive_prompt_cache_key(
         .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
     {
         has_seed = true;
-        hash = fnv1a_update(hash, first_user.get_content().as_bytes());
+        let normalized_user: String = first_user
+            .get_content()
+            .replace(LIVE_SCREEN_SHARE_USER_HINT, "")
+            .replace(LIVE_CAMERA_USER_HINT, "");
+        hash = fnv1a_update(hash, normalized_user.trim().as_bytes());
     }
     if !has_seed {
         return String::new();
@@ -5078,33 +5164,8 @@ fn append_continuation_nudge(
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn prepare_step_limit_wrapup_messages(convo: &[LlmChatMessage]) -> Vec<LlmChatMessage> {
-    let mut out: Vec<LlmChatMessage> = convo.to_vec();
-    if let Some(last) = out.last_mut() {
-        match last.get_role() {
-            LlmMessageRole::Tool => {
-                let updated: String = if let Ok(Value::Object(mut map)) =
-                    from_str::<Value>(last.get_content())
-                {
-                    let _: Option<Value> = map.insert(
-                        JKEY_WRAPUP_INSTRUCTION.to_string(),
-                        jstr(MSG_STEP_LIMIT_WRAPUP_PROMPT),
-                    );
-                    to_string(&Value::Object(map)).unwrap_or_else(|_| last.get_content().clone())
-                } else {
-                    format!("{}\n\n{MSG_STEP_LIMIT_WRAPUP_PROMPT}", last.get_content())
-                };
-                let _: &mut LlmChatMessage = last.set_content(updated);
-                return out;
-            }
-            LlmMessageRole::User => {
-                let merged: String =
-                    format!("{}\n\n{MSG_STEP_LIMIT_WRAPUP_PROMPT}", last.get_content());
-                let _: &mut LlmChatMessage = last.set_content(merged);
-                return out;
-            }
-            LlmMessageRole::System | LlmMessageRole::Assistant => {}
-        }
-    }
+    let mut out: Vec<LlmChatMessage> = Vec::with_capacity(convo.len().saturating_add(1));
+    out.extend(convo.iter().cloned());
     out.push(LlmChatMessage::new(
         LlmMessageRole::User,
         MSG_STEP_LIMIT_WRAPUP_PROMPT.to_string(),
@@ -5424,6 +5485,8 @@ where
     let mut total_prompt: u32 = 0;
     let mut total_comp: u32 = 0;
     let mut last_prompt_tokens: u32 = 0;
+    let mut last_completion_tokens: u32 = 0;
+    let mut wrapup_tools: Vec<Value> = Vec::new();
     let mut total_tools: usize = 0;
     let mut workspace_mutated: bool = false;
     let mut raw_spans: Vec<(String, f32, DynamicTone)> = Vec::new();
@@ -5472,6 +5535,9 @@ where
         }
         let filter_out: ToolFilterOutcome =
             filter_tools_for_turn(&all_tools, role, "", &expanded_domains, plugin_tools);
+        if wrapup_tools.len() != filter_out.get_tools().len() {
+            wrapup_tools = filter_out.get_tools().clone();
+        }
         let schema_saved_next: u64 = metrics
             .get_schema_tokens_saved()
             .saturating_add(filter_out.get_saved_schema_tokens());
@@ -5479,22 +5545,6 @@ where
             .set_schema_tokens_saved(schema_saved_next)
             .set_active_tool_count(filter_out.get_emitted_tool_count())
             .set_total_tool_count(filter_out.get_total_tool_count());
-        if budget_tier == BudgetTier::CompactRequired || is_hard_overflow {
-            let epoch_keep_rounds: usize = if is_hard_overflow {
-                COMPACT_OVERFLOW_KEEP_ROUNDS
-            } else {
-                AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
-            };
-            let fold_out: ObservationFoldOutcome =
-                fold_stale_tool_observations(&convo, epoch_keep_rounds);
-            if fold_out.get_folded_count() > 0 {
-                convo = fold_out.get_messages().clone();
-                let fold_saved_next: u64 = metrics
-                    .get_folded_tokens_saved()
-                    .saturating_add(fold_out.get_saved_tokens());
-                let _: &mut CoordinationMetrics = metrics.set_folded_tokens_saved(fold_saved_next);
-            }
-        }
         on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
         let step_start: Instant = Instant::now();
         let mut step_emitted: bool = false;
@@ -5566,7 +5616,10 @@ where
         let mut calls: Vec<LlmToolCall> = step_resp.get_tool_calls().clone();
         let p_tok: u32 = step_resp.get_prompt_tokens();
         let c_tok: u32 = step_resp.get_completion_tokens();
-        last_prompt_tokens = p_tok;
+        if p_tok > 0 {
+            last_prompt_tokens = p_tok;
+            last_completion_tokens = c_tok;
+        }
         let was_truncated: bool = step_resp.get_was_truncated();
         let step_ms: f32 = step_start.elapsed().as_secs_f32() * 1000.0;
         total_prompt = total_prompt.saturating_add(p_tok);
@@ -5887,7 +5940,7 @@ where
             profile,
             &resolved_key,
             &wrapup_msgs,
-            &[],
+            &wrapup_tools,
             (true, cancel_flag),
             &mut |is_reasoning: bool, chunk: &str| {
                 if is_reasoning {
@@ -5913,15 +5966,23 @@ where
             }
             total_prompt = total_prompt.saturating_add(wrapup_resp.get_prompt_tokens());
             total_comp = total_comp.saturating_add(wrapup_resp.get_completion_tokens());
+            if wrapup_resp.get_prompt_tokens() > 0 {
+                last_prompt_tokens = wrapup_resp.get_prompt_tokens();
+                last_completion_tokens = wrapup_resp.get_completion_tokens();
+            }
             let wrapup_cr: u64 = metrics
                 .get_cache_read_tokens()
                 .saturating_add(wrapup_resp.get_cache_read_tokens());
             let wrapup_cc: u64 = metrics
                 .get_cache_creation_tokens()
                 .saturating_add(wrapup_resp.get_cache_creation_tokens());
+            let wrapup_prompt: u64 = metrics
+                .get_total_prompt_tokens()
+                .saturating_add(u64::from(wrapup_resp.get_prompt_tokens()));
             let _: &mut CoordinationMetrics = metrics
                 .set_cache_read_tokens(wrapup_cr)
-                .set_cache_creation_tokens(wrapup_cc);
+                .set_cache_creation_tokens(wrapup_cc)
+                .set_total_prompt_tokens(wrapup_prompt);
             let wrapup_ms: f32 = wrapup_start.elapsed().as_secs_f32() * 1000.0;
             raw_spans.push((
                 format!("llm.wrapup ({})", profile.get_model_id()),
@@ -5946,6 +6007,8 @@ where
         total_prompt,
         total_comp,
     );
+    result.set_last_step_prompt_tokens(last_prompt_tokens);
+    result.set_last_step_completion_tokens(last_completion_tokens);
     result.set_cache_read_tokens(metrics.get_cache_read_tokens());
     result.set_cache_creation_tokens(metrics.get_cache_creation_tokens());
     result.set_trace_spans(spans);

@@ -240,6 +240,16 @@ pub struct LlmAgentTurnResult {
     /// Approximate or provider-reported completion tokens.
     #[get(type(copy))]
     pub(crate) completion_tokens: u32,
+    /// Prompt tokens reported for the final LLM step of this turn representing actual live context occupancy (not summed across tool-loop steps).
+    #[new(skip)]
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) last_step_prompt_tokens: u32,
+    /// Completion tokens reported for the final LLM step of this turn.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) last_step_completion_tokens: u32,
     /// Prompt input tokens served from provider prompt/KV cache across all steps in this turn.
     #[new(skip)]
     #[serde(default)]

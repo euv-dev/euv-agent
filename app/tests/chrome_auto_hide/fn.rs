@@ -168,7 +168,10 @@ fn find_rect_by_a11y_label(app: &App, label: &str) -> Option<(NodeId, Rect)> {
                     .is_some_and(|a: &A11yProps| a.get_label() == label)
                 {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if let Some(rect) = tree.node_screen_bounds(nid) {
+                    if let Some(rect) = tree.node_screen_bounds(nid)
+                        && rect.get_width() > 0.0
+                        && rect.get_height() > 0.0
+                    {
                         return Some((nid, rect));
                     }
                 }

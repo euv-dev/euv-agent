@@ -386,13 +386,16 @@ fn system_back_exits_history_multi_select_before_dismissing_history_drawer() {
 
 #[test]
 fn history_multiselect_i18n_keys_present_and_non_empty_in_all_eleven_locales() {
-    let required_keys: [&str; 6] = [
+    let required_keys: [&str; 9] = [
         I18N_KEY_HISTORY_MULTI_SELECTED_COUNT,
         I18N_KEY_HISTORY_SELECT_ALL,
         I18N_KEY_HISTORY_DESELECT_ALL,
         I18N_KEY_HISTORY_DELETE_SELECTED,
         I18N_KEY_HISTORY_CANCEL_SELECT,
         I18N_KEY_HISTORY_LONG_PRESS_HINT,
+        I18N_KEY_HISTORY_CTX_DELETE,
+        I18N_KEY_HISTORY_CTX_SELECT,
+        I18N_KEY_HISTORY_CTX_EXPORT,
     ];
     for locale_ref in AppLocale::all_concrete() {
         let locale: AppLocale = *locale_ref;
@@ -414,4 +417,249 @@ fn history_multiselect_i18n_keys_present_and_non_empty_in_all_eleven_locales() {
         "Delete (3)"
     );
     assert_eq!(format_history_count_label("Delete", 4), "Delete (4)");
+}
+
+#[test]
+fn sidebar_right_click_context_menu_deletes_thread_and_enters_multiselect_cleanly() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("history-right-click-ctx-menu");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    let tid_b: String = state.create_new_thread();
+    let tid_c: String = state.create_new_thread();
+    let mut threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
+    for entry in threads.iter_mut() {
+        if entry.get_id().as_str() == tid_a.as_str() {
+            let _: &mut AgentConversationThread = entry.set_title("Ctx Alpha".to_string());
+        } else if entry.get_id().as_str() == tid_b.as_str() {
+            let _: &mut AgentConversationThread = entry.set_title("Ctx Beta".to_string());
+        } else if entry.get_id().as_str() == tid_c.as_str() {
+            let _: &mut AgentConversationThread = entry.set_title("Ctx Gamma".to_string());
+        }
+    }
+    let _: bool = state.get_threads().set(threads);
+    state.select_thread(&tid_a);
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    let (_, beta_rect): (NodeId, Rect) =
+        find_a11y_contains_bounds_hm(&app, "Ctx Beta").expect("Ctx Beta row");
+    let wid: WindowId = app.get_window_state().get_id();
+    let right_pt: Point = Point::new(
+        beta_rect.get_x() + beta_rect.get_width() * 0.5,
+        beta_rect.get_y() + beta_rect.get_height() * 0.5,
+    );
+    let right_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        right_pt,
+        PointerButton::Secondary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    assert_eq!(state.get_active_thread_id().get_untracked(), tid_a);
+    let (_, del_rect): (NodeId, Rect) =
+        find_a11y_contains_bounds_hm(&app, t(AppLocale::En, I18N_KEY_HISTORY_CTX_DELETE))
+            .expect("Delete thread context menu item");
+    click_rect_center_hm(&mut app, del_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        !state
+            .get_threads()
+            .get_untracked()
+            .iter()
+            .any(|item: &AgentConversationThread| item.get_id().as_str() == tid_b.as_str())
+    );
+    assert!(
+        find_a11y_contains_bounds_hm(&app, t(AppLocale::En, I18N_KEY_HISTORY_CTX_DELETE)).is_none()
+    );
+
+    let (_, gamma_rect): (NodeId, Rect) =
+        find_a11y_contains_bounds_hm(&app, "Ctx Gamma").expect("Ctx Gamma row");
+    let gamma_pt: Point = Point::new(
+        gamma_rect.get_x() + gamma_rect.get_width() * 0.5,
+        gamma_rect.get_y() + gamma_rect.get_height() * 0.5,
+    );
+    let right_gamma: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        gamma_pt,
+        PointerButton::Secondary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_gamma));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_gamma));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, sel_rect): (NodeId, Rect) =
+        find_a11y_contains_bounds_hm(&app, t(AppLocale::En, I18N_KEY_HISTORY_CTX_SELECT))
+            .expect("Select multiple context menu item");
+    click_rect_center_hm(&mut app, sel_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_history_multi_select().get_untracked());
+    assert!(
+        state
+            .get_history_selected_ids()
+            .get_untracked()
+            .contains(&tid_c)
+    );
+
+    let _: bool = state.get_history_multi_select().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_gamma));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_gamma));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, exp_rect): (NodeId, Rect) =
+        find_a11y_contains_bounds_hm(&app, t(AppLocale::En, I18N_KEY_HISTORY_CTX_EXPORT))
+            .expect("Export context menu item");
+    click_rect_center_hm(&mut app, exp_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.is_layer_visible(OverlayLayer::ExportModal));
+    state.close_overlay(OverlayLayer::ExportModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_gamma));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_gamma));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let outside_pt: Point = Point::new(760.0, 520.0);
+    let outside_left: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        outside_pt,
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, outside_left));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, outside_left));
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_gamma));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_gamma));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let outside_right: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        outside_pt,
+        PointerButton::Secondary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, outside_right));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, outside_right));
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_gamma));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_gamma));
+    let _: FrameStats = settle_app_animations(&mut app);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    drop(app);
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn half_sheet_and_inspector_popover_close_animations_and_multistep_context_occupancy() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("half-sheet-close-anim-and-ctx");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_reduced_motion(false);
+    let _: bool = state.get_user_preferences().set(prefs);
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    state.push_overlay(OverlayLayer::MobileFilesDrawer);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        app.get_scene()
+            .with_read(SceneTree::has_active_transitions, false),
+        "opening mobile files half-sheet must trigger enter animation"
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    state.close_overlay(OverlayLayer::MobileFilesDrawer);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        app.get_scene()
+            .with_read(SceneTree::has_active_transitions, false),
+        "closing mobile files half-sheet must trigger symmetric exit animation"
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_mobile_files_drawer_open().get_untracked());
+
+    let _: bool = state
+        .get_chat_inspector_tab()
+        .set(Some(ChatInspectorTab::Charter));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        app.get_scene()
+            .with_read(SceneTree::has_active_transitions, false),
+        "opening chat inspector popover must trigger reveal animation"
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    let _: bool = state.get_chat_inspector_tab().set(None);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        app.get_scene()
+            .with_read(SceneTree::has_active_transitions, false),
+        "closing chat inspector popover must trigger symmetric exit animation"
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let turn_gen: u64 = state.get_active_llm_generation().get().wrapping_add(1);
+    state.get_active_llm_generation().set(turn_gen);
+    *state.pending_llm_rx.borrow_mut() = Some((turn_gen, rx));
+    let _: bool = state.get_composer_streaming().set(true);
+    let mut multi_step_turn: LlmAgentTurnResult = LlmAgentTurnResult::new(
+        "Multi-step turn complete.".to_string(),
+        "gpt-5".to_string(),
+        6,
+        320,
+        96_000,
+        1_200,
+    );
+    let _: &mut LlmAgentTurnResult = multi_step_turn
+        .set_last_step_prompt_tokens(12_000)
+        .set_last_step_completion_tokens(400)
+        .set_cache_read_tokens(76_800);
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::Completed(Ok(multi_step_turn)));
+    assert!(state.poll_pending_llm_turn());
+    assert_eq!(state.get_last_context_tokens().get(), 12_400);
+    assert!(!state.maybe_auto_compact_context());
+
+    drop(app);
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

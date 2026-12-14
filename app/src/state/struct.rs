@@ -696,11 +696,27 @@ pub struct AgentClientState {
     /// Cross-platform Attach File sheet/modal open visibility signal.
     #[get(type(copy))]
     pub(crate) attach_modal_open: Signal<bool>,
-    /// Active Android native WAV capture path while Hold-to-Talk is recording via `AudioRecord`.
-    #[cfg(target_os = "android")]
+    /// Per-thread pre-turn coordination metrics baselines preventing live mid-turn updates from overwriting prior turns or double-counting on turn completion.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) android_mic_wav_path: Rc<RefCell<Option<PathBuf>>>,
+    pub(crate) turn_metrics_baselines: Rc<RefCell<BTreeMap<String, CoordinationMetrics>>>,
+    /// Active Android/iOS native WAV capture path while Hold-to-Talk is recording via `AudioRecord` or `AVAudioRecorder`.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) mobile_mic_wav_path: Rc<RefCell<Option<PathBuf>>>,
+    /// Monotonic TTS generation counter invalidating stale background synthesis completions on rapid clicks, stop, or STT barge-in.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_tts_generation: Rc<Cell<u64>>,
+    /// Monotonic STT generation counter invalidating stale background transcription completions on superseded recordings.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_stt_generation: Rc<Cell<u64>>,
+    /// Active set of concurrently downloading voice model or runtime identifiers preventing duplicate downloads while permitting independent parallel downloads.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) active_voice_downloads: Rc<RefCell<BTreeSet<String>>>,
     /// Live search query input inside the `Cmd+K` Command Palette.
     #[get(type(copy))]
     pub(crate) command_palette_query: Signal<String>,

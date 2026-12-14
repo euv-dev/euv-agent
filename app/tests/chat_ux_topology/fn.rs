@@ -2904,3 +2904,371 @@ fn chat_live_streaming_slot_reasoning_scroll_copy_and_failed_call_card() {
     reset_reactive_runtime();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn send_while_streaming_retry_code_preview_topology_pan_and_list_cache_work_end_to_end() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-ux-full-upgrade-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 430);
+    state.set_ui_locale(AppLocale::En);
+    state.set_send_dispatch_mode(SendDispatchMode::Queue);
+
+    let _: bool = state.get_composer_streaming().set(true);
+    state.submit_user_input("queued follow up prompt");
+    let queued: Vec<String> = state.get_queued_user_prompts().get_untracked();
+    assert_eq!(queued, vec!["queued follow up prompt".to_string()]);
+    assert!(
+        !state
+            .get_status_banner()
+            .get_untracked()
+            .contains("AI 正在回复中")
+    );
+
+    state.set_send_dispatch_mode(SendDispatchMode::Interrupt);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("partial answer".to_string());
+    state.submit_user_input("interrupt prompt now");
+    assert!(
+        state
+            .get_chat_messages()
+            .get_untracked()
+            .iter()
+            .any(|m: &ChatMessageData| m.get_role() == ChatRole::User
+                && m.get_content() == "interrupt prompt now")
+    );
+
+    let u1: ChatMessageData = ChatMessageData::new(
+        "u-retry-1".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "Please summarize this".to_string(),
+        "12:00:00".to_string(),
+    );
+    let a_partial: ChatMessageData = ChatMessageData::new(
+        "a-partial-1".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "Partial...".to_string(),
+        "12:00:01".to_string(),
+    );
+    let a_err: ChatMessageData = ChatMessageData::new(
+        "a-err-1".to_string(),
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT.to_string(),
+        "Model request error: timeout".to_string(),
+        "12:00:02".to_string(),
+    );
+    let _: bool = state
+        .get_chat_messages()
+        .set(vec![u1.clone(), a_partial, a_err]);
+    assert!(state.retry_failed_turn(Some("a-err-1")));
+    let msgs_after_retry: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        !msgs_after_retry
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "a-partial-1" || m.get_id() == "a-err-1")
+    );
+    assert!(
+        msgs_after_retry
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "u-retry-1")
+    );
+    assert!(state.retry_failed_turn(None));
+    let _: bool = state.get_chat_messages().set(Vec::new());
+    assert!(!state.retry_failed_turn(None));
+    assert_eq!(
+        state.get_status_banner().get_untracked(),
+        MSG_RETRY_NO_FAILED_TURN
+    );
+
+    let m_keep_1: ChatMessageData = ChatMessageData::new(
+        "cache-m1".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "First cached message".to_string(),
+        "12:01:00".to_string(),
+    );
+    let m_keep_2: ChatMessageData = ChatMessageData::new(
+        "cache-m2".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "Second cached message".to_string(),
+        "12:01:01".to_string(),
+    );
+    let _: bool = state
+        .get_chat_messages()
+        .set(vec![m_keep_1.clone(), m_keep_2.clone()]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    fn find_text_node(tree: &SceneTree, needle: &str) -> Option<NodeId> {
+        for (idx, node) in tree.get_nodes().iter().enumerate() {
+            if !node.get_alive() {
+                continue;
+            }
+            if let NodeKind::Text(ref txt) = *node.get_kind()
+                && txt.contains(needle)
+            {
+                return Some(NodeId::new(idx as u32, node.get_generation()));
+            }
+        }
+        None
+    }
+    let m1_node_before: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| find_text_node(tree, "First cached message"),
+        None,
+    );
+    let m_keep_3: ChatMessageData = ChatMessageData::new(
+        "cache-m3".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "Third appended message".to_string(),
+        "12:01:02".to_string(),
+    );
+    let _: bool = state
+        .get_chat_messages()
+        .set(vec![m_keep_1, m_keep_2, m_keep_3]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let m1_node_after: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| find_text_node(tree, "First cached message"),
+        None,
+    );
+    assert!(m1_node_before.is_some());
+    assert_eq!(m1_node_before, m1_node_after);
+
+    state.open_file_preview("src/lib.rs");
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.is_layer_visible(OverlayLayer::CodeViewer));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Diff);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Preview);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_collapse_btn: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && n.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_label() == "Collapse" || a.get_label() == "Expand"
+                    })
+            })
+        },
+        false,
+    );
+    assert!(!has_collapse_btn);
+    let close_pt_opt: Option<Point> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, n) in tree.get_nodes().iter().enumerate() {
+                if !n.get_alive() {
+                    continue;
+                }
+                if n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == EXP_BTN_CLOSE_MODAL)
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid)
+                        && b.get_width() > 0.0
+                    {
+                        return Some(Point::new(
+                            b.get_x() + b.get_width() * 0.5,
+                            b.get_y() + b.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    let close_pt: Point = close_pt_opt.expect("code preview close action button");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(close_pt.get_x(), close_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(close_pt.get_x(), close_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(close_pt.get_x(), close_pt.get_y()),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.is_layer_visible(OverlayLayer::CodeViewer));
+
+    let _: bool = state.get_thread_call_records().set(vec![
+        make_test_call(
+            "tp-1",
+            "cache-m2",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "read_file",
+            (AgentCallStatus::Succeeded, 40),
+            "ok",
+        ),
+        make_test_call(
+            "tp-2",
+            "cache-m2",
+            AgentCallCategory::ToolCall,
+            "builtin",
+            "run_command",
+            (AgentCallStatus::Succeeded, 60),
+            "ok",
+        ),
+    ]);
+    state.open_topology_fullscreen();
+    let _: FrameStats = settle_app_animations(&mut app);
+    fn find_fs_canvas(tree: &SceneTree) -> Option<(NodeId, NodeId, Rect)> {
+        for (idx, n) in tree.get_nodes().iter().enumerate() {
+            if !n.get_alive() {
+                continue;
+            }
+            if matches!(n.get_kind(), NodeKind::Canvas(_))
+                && n.a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label().contains("topology graph"))
+            {
+                let cid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                if let Some(pid) = n.parent_id()
+                    && let Some(b) = tree.node_screen_bounds(cid)
+                    && b.get_width() >= 700.0
+                {
+                    return Some((pid, cid, b));
+                }
+            }
+        }
+        None
+    }
+    let (fs_scroll, fs_canvas, fs_bounds): (NodeId, NodeId, Rect) = app
+        .get_scene()
+        .with_read(find_fs_canvas, None)
+        .expect("fullscreen topology canvas");
+    let start_x: f32 = fs_bounds.get_x() + 180.0;
+    let start_y: f32 = fs_bounds.get_y() + 140.0;
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(start_x, start_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(start_x, start_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(start_x, start_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(start_x, start_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 1));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(start_x, start_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(start_x - 120.0, start_y - 30.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(start_x - 120.0, start_y - 30.0),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (scroll_after_pan, scroll_lb): (Point, LayoutBox) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let lb: LayoutBox = tree
+                .get_node(fs_scroll)
+                .map(|n: &SceneNode| n.get_layout_box())
+                .unwrap_or_default();
+            (lb.get_scroll_offset(), lb)
+        },
+        (Point::default(), LayoutBox::default()),
+    );
+    assert!(
+        scroll_after_pan.get_y() >= 25.0,
+        "expected drag pan scroll_y >= 25, got scroll={scroll_after_pan:?}, scroll_lb={scroll_lb:?}, canvas_bounds={fs_bounds:?}"
+    );
+
+    let same_calls: Vec<AgentCallRecord> = state.get_thread_call_records().get_untracked();
+    let _: bool = state.get_thread_call_records().set(same_calls);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (fs_scroll_after, fs_canvas_after, _): (NodeId, NodeId, Rect) = app
+        .get_scene()
+        .with_read(find_fs_canvas, None)
+        .expect("fullscreen topology canvas retained");
+    assert_eq!(fs_scroll, fs_scroll_after);
+    assert_eq!(fs_canvas, fs_canvas_after);
+    let scroll_after_tick: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(fs_scroll)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                .unwrap_or_default()
+        },
+        Point::default(),
+    );
+    assert!((scroll_after_tick.get_y() - scroll_after_pan.get_y()).abs() < 0.5);
+    state.close_topology_fullscreen();
+
+    let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    {
+        let AgentClientState {
+            pending_voice_rxs,
+            voice_tts_generation,
+            ..
+        } = &state;
+        pending_voice_rxs.borrow_mut().push(rx);
+        voice_tts_generation.set(5);
+    }
+    let _: bool = state.get_voice_is_speaking().set(true);
+    let _: bool = state
+        .get_speaking_message_id()
+        .set(Some("active-msg".to_string()));
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::SynthesisFinished {
+        generation: 3,
+        outcome: Err("stale cancelled tts".to_string()),
+    });
+    let _: bool = state.poll_voice_events();
+    assert!(state.get_voice_is_speaking().get_untracked());
+    assert_eq!(
+        state.get_speaking_message_id().get_untracked().as_deref(),
+        Some("active-msg")
+    );
+
+    drop(app);
+    reset_reactive_runtime();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn motion_reveal_and_popover_enter_exit_cover_animated_and_reduced_modes() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.create_view(Style::default());
+    tree.set_root(root);
+    let section: NodeId = tree.create_view(Style::default());
+    let backdrop: NodeId = tree.create_view(Style::default());
+    let card: NodeId = tree.create_view(Style::default());
+    tree.append_child(root, section);
+    tree.append_child(root, backdrop);
+    tree.append_child(backdrop, card);
+
+    animate_reveal_section(&mut tree, section, false);
+    assert!(tree.has_active_transitions());
+    animate_reveal_exit(&mut tree, section, false);
+    assert!(tree.has_active_transitions());
+    animate_reveal_section(&mut tree, section, true);
+    animate_reveal_exit(&mut tree, section, true);
+    animate_reveal_exit(&mut tree, section, false);
+
+    animate_popover_enter(&mut tree, backdrop, card, false);
+    assert!(tree.has_active_transitions());
+    animate_popover_enter(&mut tree, backdrop, card, false);
+    animate_popover_exit(&mut tree, backdrop, card, false);
+    assert!(tree.has_active_transitions());
+    animate_popover_enter(&mut tree, backdrop, card, true);
+    animate_popover_exit(&mut tree, backdrop, card, true);
+    animate_popover_exit(&mut tree, backdrop, card, false);
+}

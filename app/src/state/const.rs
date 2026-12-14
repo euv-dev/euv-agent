@@ -259,6 +259,12 @@ pub const MSG_NO_MODEL_DESC: &str = "Run `/model set <base_url> <model_id> [api_
 /// Action button label inside the missing-model callout card.
 pub const BTN_CONFIGURE_MODEL_NOW: &str = "Configure Model";
 
+/// Primary action button label inside failed LLM request cards triggering an immediate retry.
+pub const BTN_RETRY_REQUEST: &str = "Retry";
+
+/// Status notice shown when `/retry` is triggered without a preceding user prompt to replay.
+pub const MSG_RETRY_NO_FAILED_TURN: &str = "No previous user prompt available to retry.";
+
 /// Title for dynamic execution trace card displaying LLM steps and tool calls.
 pub const DYN_TITLE_LLM_TRACE: &str = "Agent Execution Trace";
 
@@ -480,6 +486,9 @@ pub const SUBAGENT_DIRECTIVE_SENDER: &str = "assistant";
 
 /// Slash command trigger configuring or inspecting send dispatch scheduling (`Queue` vs `Interrupt`).
 pub const CMD_SENDMODE_TRIGGER: &str = "/sendmode";
+
+/// Slash command trigger retrying the latest failed or selected assistant turn from its preceding user prompt.
+pub const CMD_RETRY_TRIGGER: &str = "/retry";
 
 /// Argument word selecting FIFO queued send scheduling while an LLM turn is streaming.
 pub const SENDMODE_WORD_QUEUE: &str = "queue";

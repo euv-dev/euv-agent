@@ -16,6 +16,12 @@ pub type NativeTtsSpeakHook = Arc<dyn Fn(&str, &str, f32) -> Result<(), String> 
 /// Pluggable mobile/host callback immediately stopping native mobile TTS or audio playback.
 pub type NativeTtsStopHook = Arc<dyn Fn() + Send + Sync>;
 
+/// Pluggable mobile/host callback querying whether native mobile TTS or audio playback is actively playing.
+pub type NativeTtsIsSpeakingHook = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Pluggable mobile/host callback transcribing a local WAV/audio file using OS speech recognition (`SFSpeechRecognizer` / `SpeechRecognizer`).
+pub type NativeSttTranscribeHook = Arc<dyn Fn(&Path, &str) -> Result<String, String> + Send + Sync>;
+
 /// C-ABI function pointer signature for `SherpaOnnxCreateOfflineTts`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type SherpaCreateOfflineTtsFn =

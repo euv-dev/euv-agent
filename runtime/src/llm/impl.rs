@@ -400,11 +400,11 @@ impl ProviderSseStreamParser {
     where
         ChunkFn: FnMut(bool, &str),
     {
-        if let Some(p) = val
-            .pointer(JPTR_USAGE_PROMPT_TOKENS)
-            .and_then(|v: &Value| v.as_u64())
-        {
-            let _: &mut Self = self.set_prompt_tokens(p as u32);
+        let (server_prompt, server_cr, server_cc): (u32, u64, u64) =
+            extract_openai_server_cache_usage(val);
+        if server_prompt > 0 {
+            let next_p: u32 = self.get_prompt_tokens().max(server_prompt);
+            let _: &mut Self = self.set_prompt_tokens(next_p);
         }
         if let Some(c) = val
             .pointer(JPTR_USAGE_COMPLETION_TOKENS)
@@ -412,13 +412,13 @@ impl ProviderSseStreamParser {
         {
             let _: &mut Self = self.set_completion_tokens(c as u32);
         }
-        if let Some(cr) = val
-            .pointer(JPTR_OPENAI_CHAT_CACHED_TOKENS)
-            .or_else(|| val.pointer(JPTR_DEEPSEEK_CACHE_HIT_TOKENS))
-            .and_then(|v: &Value| v.as_u64())
-        {
-            let next_cr: u64 = self.get_cache_read_tokens().max(cr);
+        if server_cr > 0 {
+            let next_cr: u64 = self.get_cache_read_tokens().max(server_cr);
             let _: &mut Self = self.set_cache_read_tokens(next_cr);
+        }
+        if server_cc > 0 {
+            let next_cc: u64 = self.get_cache_creation_tokens().max(server_cc);
+            let _: &mut Self = self.set_cache_creation_tokens(next_cc);
         }
         if let Some(fr) = val
             .pointer(JPTR_CHOICES_0_FINISH_REASON)
@@ -622,17 +622,22 @@ impl ProviderSseStreamParser {
                 .pointer(JPTR_USAGE_CACHE_READ_INPUT_TOKENS)
                 .and_then(|v: &Value| v.as_u64())
                 .unwrap_or(0);
-            let delta_total_in: u64 = delta_in.saturating_add(delta_cc).saturating_add(delta_cr);
+            let prev_cached: u64 = self
+                .get_cache_read_tokens()
+                .saturating_add(self.get_cache_creation_tokens());
+            let prev_base_in: u64 = u64::from(self.get_prompt_tokens()).saturating_sub(prev_cached);
+            let eff_base_in: u64 = if delta_in > 0 { delta_in } else { prev_base_in };
+            let next_cc: u64 = self.get_cache_creation_tokens().max(delta_cc);
+            let next_cr: u64 = self.get_cache_read_tokens().max(delta_cr);
+            let delta_total_in: u64 = eff_base_in.saturating_add(next_cc).saturating_add(next_cr);
             if delta_total_in > 0 {
                 let next_p: u32 = self.get_prompt_tokens().max(delta_total_in as u32);
                 let _: &mut Self = self.set_prompt_tokens(next_p);
             }
             if delta_cc > 0 {
-                let next_cc: u64 = self.get_cache_creation_tokens().max(delta_cc);
                 let _: &mut Self = self.set_cache_creation_tokens(next_cc);
             }
             if delta_cr > 0 {
-                let next_cr: u64 = self.get_cache_read_tokens().max(delta_cr);
                 let _: &mut Self = self.set_cache_read_tokens(next_cr);
             }
             if let Some(c) = val

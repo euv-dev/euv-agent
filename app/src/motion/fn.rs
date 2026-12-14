@@ -679,18 +679,27 @@ pub fn animate_fullscreen_sheet_exit(
 /// - `NodeId` - Newly revealed or expanded section node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
 pub fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
+    tree.cancel_node_transitions(node);
+    if let Some(scene_node) = tree.get_node_mut(node) {
+        let style_mut: &mut Style = scene_node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto);
+    }
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
     if reduced_motion {
         snap_node_motion_rest(tree, node);
+        tree.mark_dirty(node, dirty_all);
         return;
     }
-    tree.cancel_node_transitions(node);
     if let Some(scene_node) = tree.get_node_mut(node) {
         let _: &mut PaintStyle = scene_node
             .get_mut_style()
             .get_mut_paint()
             .set_opacity(MOTION_OVERLAY_FROM_OPACITY)
             .set_transform(Transform2D::new(0.0, MOTION_REVEAL_Y_PX, 1.0, 1.0, 0.0));
-        tree.mark_dirty(node, DIRTY_PAINT);
+        tree.mark_dirty(node, dirty_all);
     }
     let transition: NodeTransition = NodeTransition::for_node(node)
         .with_duration(MOTION_REVEAL_SECS)
@@ -698,6 +707,162 @@ pub fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion
         .with_opacity(MOTION_OVERLAY_FROM_OPACITY, 1.0)
         .with_offset(Point::new(0.0, MOTION_REVEAL_Y_PX), Point::new(0.0, 0.0));
     tree.start_transition(transition);
+}
+
+/// Plays a symmetric `220ms EaseOutCubic` fade-out and `10px` downward exit mirroring [`animate_reveal_section`], immediately releasing pointer capture and hiding `node` on completion.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Collapsing or closing section node.
+/// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
+pub fn animate_reveal_exit(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
+    if reduced_motion || !is_node_displayed(tree, node) {
+        tree.clear_subtree_hover(node);
+        tree.cancel_node_transitions(node);
+        if let Some(scene_node) = tree.get_node_mut(node) {
+            let style_mut: &mut Style = scene_node.get_mut_style();
+            let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::None);
+            let _: &mut PaintStyle = style_mut
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::None)
+                .set_opacity(0.0)
+                .set_transform(Transform2D::default());
+            let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
+            tree.mark_dirty(node, dirty_all);
+        }
+        return;
+    }
+    let cur_op: f32 = read_node_opacity(tree, node, 1.0);
+    let (cur_tx, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, node);
+    tree.clear_subtree_hover(node);
+    tree.cancel_node_transitions(node);
+    if let Some(scene_node) = tree.get_node_mut(node) {
+        let _: &mut PaintStyle = scene_node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        tree.mark_dirty(node, DIRTY_PAINT);
+    }
+    let transition: NodeTransition = NodeTransition::for_node(node)
+        .with_duration(MOTION_REVEAL_SECS)
+        .with_easing(MOTION_EASE_EXIT)
+        .with_opacity(cur_op, 0.0)
+        .with_offset(
+            Point::new(cur_tx, cur_ty),
+            Point::new(0.0, MOTION_REVEAL_Y_PX),
+        )
+        .with_hide_on_complete(true);
+    tree.start_transition(transition);
+}
+
+/// Plays a crisp `220ms EaseOutQuint` fade, subtle `0.96 -> 1.0` scale, and `-8px -> 0` entrance for floating overflow and context-menu popovers.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Transparent full-screen dismissal backdrop portal node.
+/// - `NodeId` - Floating popover menu card node.
+/// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
+pub fn animate_popover_enter(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    card: NodeId,
+    reduced_motion: bool,
+) {
+    let was_visible: bool = is_node_displayed(tree, backdrop) && is_node_displayed(tree, card);
+    let start_op: f32 = if was_visible {
+        read_node_opacity(tree, card, MOTION_OVERLAY_FROM_OPACITY)
+    } else {
+        MOTION_OVERLAY_FROM_OPACITY
+    };
+    let (start_tx, start_ty, start_sc): (f32, f32, f32) = if was_visible {
+        read_node_transform_metrics(tree, card)
+    } else {
+        (0.0, -8.0, 0.96)
+    };
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto)
+            .set_opacity(1.0)
+            .set_transform(Transform2D::default());
+    }
+    if let Some(node) = tree.get_node_mut(card) {
+        let _: &mut LayoutStyle = node
+            .get_mut_style()
+            .get_mut_layout()
+            .set_display(Display::Flex);
+    }
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
+    tree.mark_dirty(backdrop, dirty_all);
+    if reduced_motion {
+        snap_node_motion_rest(tree, card);
+        tree.mark_dirty(card, dirty_all);
+        return;
+    }
+    if let Some(node) = tree.get_node_mut(card) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(start_op)
+            .set_transform(Transform2D::new(
+                start_tx, start_ty, start_sc, start_sc, 0.0,
+            ));
+        tree.mark_dirty(card, dirty_all);
+    }
+    let card_in: NodeTransition = NodeTransition::for_node(card)
+        .with_duration(MOTION_REVEAL_SECS)
+        .with_easing(MOTION_EASE_DEFAULT)
+        .with_opacity(start_op, 1.0)
+        .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
+        .with_scale(start_sc, 1.0);
+    tree.start_transition(card_in);
+}
+
+/// Plays a symmetric `220ms EaseOutCubic` fade-out, subtle `1.0 -> 0.96` scale, and `0 -> -8px` dismiss transition for floating overflow and context-menu popovers, hiding both backdrop and card only on completion.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Transparent full-screen dismissal backdrop portal node.
+/// - `NodeId` - Floating popover menu card node.
+/// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
+pub fn animate_popover_exit(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    card: NodeId,
+    reduced_motion: bool,
+) {
+    if reduced_motion || !is_node_displayed(tree, backdrop) {
+        hide_overlay_immediately(tree, backdrop, card);
+        return;
+    }
+    let cur_op: f32 = read_node_opacity(tree, card, 1.0);
+    let (cur_tx, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, card);
+    tree.clear_subtree_hover(backdrop);
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        tree.mark_dirty(backdrop, DIRTY_PAINT);
+    }
+    let bg_out: NodeTransition = NodeTransition::fade(backdrop, 1.0, 0.0, MOTION_REVEAL_SECS, true)
+        .with_easing(MOTION_EASE_EXIT);
+    tree.start_transition(bg_out);
+    let card_out: NodeTransition = NodeTransition::for_node(card)
+        .with_duration(MOTION_REVEAL_SECS)
+        .with_easing(MOTION_EASE_EXIT)
+        .with_opacity(cur_op, 0.0)
+        .with_offset(Point::new(cur_tx, cur_ty), Point::new(0.0, -8.0))
+        .with_scale(cur_sc, 0.96)
+        .with_hide_on_complete(true);
+    tree.start_transition(card_out);
 }
 
 /// Smoothly hides or reveals a floating chrome bar (`header_wrap`, `inspector_host`, `composer_dock`) using slide + opacity transitions while respecting `reduced_motion` and caller-specified visible `PointerEvents`.

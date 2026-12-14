@@ -1240,8 +1240,9 @@ fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
     let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(
         VoiceAsyncEvent::RuntimeInstallFinished(Err("runtime err".to_string())),
     );
-    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::SynthesisFinished(
-        Ok(VoiceSynthesisResult::new(
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::SynthesisFinished {
+        generation: 0,
+        outcome: Ok(VoiceSynthesisResult::new(
             VOICE_MODEL_ID_SYSTEM_NATIVE.to_string(),
             "default".to_string(),
             String::new(),
@@ -1249,12 +1250,14 @@ fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
             "os-native".to_string(),
             true,
         )),
-    ));
-    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::SynthesisFinished(
-        Err("tts err".to_string()),
-    ));
+    });
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx.send(VoiceAsyncEvent::SynthesisFinished {
+        generation: 0,
+        outcome: Err("tts err".to_string()),
+    });
     let _: Result<(), SendError<VoiceAsyncEvent>> =
         tx.send(VoiceAsyncEvent::TranscriptionFinished {
+            generation: 0,
             outcome: Ok(VoiceTranscriptionResult::new(
                 VOICE_MODEL_ID_API_STT.to_string(),
                 "en-US".to_string(),
@@ -1266,6 +1269,7 @@ fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
         });
     let _: Result<(), SendError<VoiceAsyncEvent>> =
         tx.send(VoiceAsyncEvent::TranscriptionFinished {
+            generation: 0,
             outcome: Ok(VoiceTranscriptionResult::new(
                 VOICE_MODEL_ID_API_STT.to_string(),
                 "en-US".to_string(),
@@ -1277,6 +1281,7 @@ fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
         });
     let _: Result<(), SendError<VoiceAsyncEvent>> =
         tx.send(VoiceAsyncEvent::TranscriptionFinished {
+            generation: 0,
             outcome: Err("stt err".to_string()),
             apply_to_composer: false,
         });

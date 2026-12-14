@@ -24,7 +24,12 @@ pub use {
     web_runtime::*,
 };
 
-pub use {euv::safe_clamp_f32, euv_agent_kernel::*, euv_agent_plugins::*};
+pub use {
+    euv::safe_clamp_f32,
+    euv_agent_kernel::*,
+    euv_agent_plugins::*,
+    euv_agent_runtime::{register_native_voice_bridge_hooks, register_native_voice_extended_hooks},
+};
 
 #[cfg(target_arch = "wasm32")]
 use euv_automation::install_wasm_ai_protocol_bridge;
@@ -39,15 +44,17 @@ use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
     cmp,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::DefaultHasher},
     f32::consts::{PI, TAU},
     ffi::OsStr,
     fs,
+    hash::{Hash, Hasher},
     io::Read,
     mem::take,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     rc::Rc,
+    slice,
     str::{Chars, SplitWhitespace, from_utf8},
     sync::{
         Arc, OnceLock,
@@ -79,10 +86,10 @@ use web_sys::{
     BlobPropertyBag, CanvasRenderingContext2d, Clipboard, Document, DomRect, Element, EventTarget,
     FileList, FileReader, Headers, HtmlAnchorElement, HtmlCanvasElement, HtmlElement,
     HtmlInputElement, HtmlVideoElement, ImageData, KeyboardEvent, MediaDevices, MediaQueryList,
-    MediaStream, MediaStreamAudioSourceNode, MediaStreamConstraints, MediaStreamTrack, Navigator,
-    Node, Performance, ReadableStreamDefaultReader, Request, RequestInit, RequestMode, Response,
-    SpeechSynthesis, SpeechSynthesisUtterance, SpeechSynthesisVoice, Storage, Url, WheelEvent,
-    Window, window,
+    MediaStream, MediaStreamAudioSourceNode, MediaStreamConstraints, MediaStreamTrack, MouseEvent,
+    Navigator, Node, Performance, ReadableStreamDefaultReader, Request, RequestInit, RequestMode,
+    Response, SpeechSynthesis, SpeechSynthesisUtterance, SpeechSynthesisVoice, Storage, Url,
+    WheelEvent, Window, window,
 };
 use {
     chrono::Local,

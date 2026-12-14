@@ -1,5 +1,109 @@
 use super::*;
 
+/// Mounts a single interactive action row inside the floating sidebar thread context menu.
+///
+/// # Arguments
+///
+/// - `&'static str` - Vector icon key rendered at the leading edge of the row.
+/// - `String` - Localized action label text and accessible button label.
+/// - `bool` - Whether the action uses destructive accent styling.
+/// - `ThemePalette` - Active live theme palette.
+/// - `ThemeGeometry` - Active live theme geometry.
+/// - `F` - Click callback invoked when the row is activated.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted interactive context menu action row handle.
+#[must_use]
+fn mount_history_context_menu_row<F>(
+    icon_key: &'static str,
+    label_str: String,
+    is_destructive: bool,
+    lp: ThemePalette,
+    lg: ThemeGeometry,
+    on_act: F,
+) -> NodeId
+where
+    F: Fn(&Event) + 'static,
+{
+    let fg_col: Color = if is_destructive {
+        lp.get_destructive()
+    } else {
+        lp.get_foreground()
+    };
+    let hover_bg: Color = if is_destructive {
+        blend_over(lp.get_destructive().with_alpha(28), lp.get_card())
+    } else {
+        lp.get_accent()
+    };
+    let press_bg: Color = if is_destructive {
+        blend_over(lp.get_destructive().with_alpha(48), lp.get_card())
+    } else {
+        lp.get_muted()
+    };
+    let icon_style: Style = style! {
+        Width::Size(Length::Number(HIST_CONTEXT_MENU_ICON_PX))
+        Height::Size(Length::Number(HIST_CONTEXT_MENU_ICON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        draw_exquisite_icon_by_key(icon_key, bounds, dl, fg_col);
+    };
+    let lbl_style: Style = style! {
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(fg_col)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let row_r: f32 = lg.get_radius_sm();
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(32.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+        Paint::Radius(Length::Number(row_r))
+        Paint::Background(COLOR_TRANSPARENT)
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let a11y_lbl: String = label_str.clone();
+    let row_node: NodeId = view! {
+        row {
+            style: row_style
+            role: A11yRole::Button
+            a11y_label: a11y_lbl
+            on_click: move |ev: &Event| {
+                on_act(ev);
+            }
+            canvas {
+                style: icon_style
+                painter: paint_icon
+            }
+            text {
+                style: lbl_style
+                { label_str }
+            }
+        }
+    };
+    attach_history_interactive_paint(
+        row_node,
+        COLOR_TRANSPARENT,
+        hover_bg,
+        press_bg,
+        Border::new(0.0, COLOR_TRANSPARENT),
+        row_r,
+    );
+    row_node
+}
+
 /// Formats a localized history multi-select template string by replacing `{count}` with `count`.
 ///
 /// # Arguments
@@ -1512,10 +1616,28 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let timer_list: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
     let gen_list: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let thread_list: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
+    let ctx_menu_sig: Signal<Option<(String, Point)>> = Signal::new(None);
+    let ctx_menu_rendered_tid: Signal<Option<String>> = Signal::new(None);
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
     let active_id_sig: Signal<String> = state.get_active_thread_id();
     let run_states_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
         state.get_thread_run_states();
+    let run_struct_memo: Memo<BTreeMap<String, (ThreadRunStatus, usize, String)>> =
+        Memo::new(move || {
+            let map: BTreeMap<String, ThreadSidebarRuntime> = run_states_sig.get();
+            map.into_iter()
+                .map(|(tid, rt): (String, ThreadSidebarRuntime)| {
+                    (
+                        tid,
+                        (
+                            rt.get_status(),
+                            rt.get_pending_approval_count(),
+                            rt.get_active_tool_hint().clone(),
+                        ),
+                    )
+                })
+                .collect()
+        });
     let locale_list_sig: Signal<AppLocale> = state.get_active_locale();
     let st_list: AgentClientState = state.clone();
     let build_thread_rows = move || -> Vec<NodeId> {
@@ -1525,7 +1647,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let lg: ThemeGeometry = live_tok.get_geometry();
         let threads: Vec<AgentConversationThread> = threads_sig.get();
         let active_id: String = active_id_sig.get();
-        let run_states: BTreeMap<String, ThreadSidebarRuntime> = run_states_sig.get();
+        let run_struct: BTreeMap<String, (ThreadRunStatus, usize, String)> = run_struct_memo.get();
+        let run_states_snap: BTreeMap<String, ThreadSidebarRuntime> =
+            run_states_sig.get_untracked();
         let is_multi_select: bool = multi_select_sig.get();
         let selected_ids: BTreeSet<String> = selected_ids_sig.get();
         if threads.is_empty() {
@@ -1603,18 +1727,20 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 let thread_id: String = entry.get_id().clone();
                 let is_selected: bool =
                     is_multi_select && selected_ids.contains(thread_id.as_str());
-                let runtime_opt: Option<&ThreadSidebarRuntime> = run_states.get(thread_id.as_str());
-                let status: ThreadRunStatus = runtime_opt
-                    .map(|rt: &ThreadSidebarRuntime| rt.get_status())
+                let struct_opt: Option<&(ThreadRunStatus, usize, String)> =
+                    run_struct.get(thread_id.as_str());
+                let status: ThreadRunStatus = struct_opt
+                    .map(|(st, _, _): &(ThreadRunStatus, usize, String)| *st)
                     .unwrap_or_else(|| entry.get_last_run_status());
-                let elapsed_secs: u64 = runtime_opt
+                let elapsed_secs: u64 = run_states_snap
+                    .get(thread_id.as_str())
                     .map(|rt: &ThreadSidebarRuntime| rt.get_elapsed_secs())
                     .unwrap_or_else(|| entry.get_last_run_duration_secs());
-                let pending_approvals: usize = runtime_opt
-                    .map(|rt: &ThreadSidebarRuntime| rt.get_pending_approval_count())
+                let pending_approvals: usize = struct_opt
+                    .map(|(_, pending, _): &(ThreadRunStatus, usize, String)| *pending)
                     .unwrap_or(0);
-                let active_hint: &str = runtime_opt
-                    .map(|rt: &ThreadSidebarRuntime| rt.get_active_tool_hint().as_str())
+                let active_hint: &str = struct_opt
+                    .map(|(_, _, hint): &(ThreadRunStatus, usize, String)| hint.as_str())
                     .unwrap_or("");
                 let is_approval: bool = status == ThreadRunStatus::AwaitingApproval;
                 let (row_bg, row_border, hover_bg, row_eff_bg): (Color, Border, Color, Color) =
@@ -1751,6 +1877,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     .unwrap_or_default();
                 let item_a11y: String = format!("{title_text}{remote_a11y}{a11y_suffix}");
                 let mut title_row_node: NodeId = NodeId::default();
+                let mut meta_text_node: NodeId = NodeId::default();
                 let content_col: NodeId = if let Some(pc_name) = remote_pc_name_opt {
                     let remote_badge: NodeId =
                         build_remote_pc_thread_badge(pc_name, row_eff_bg, lp);
@@ -1786,6 +1913,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                 style: meta_row_style
                                 { remote_badge }
                                 text {
+                                    node_ref: meta_text_node
                                     style: row_meta_flex_style
                                     { meta_line }
                                 }
@@ -1805,6 +1933,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                 }
                             }
                             text {
+                                node_ref: meta_text_node
                                 style: row_meta_style
                                 { meta_line }
                             }
@@ -1843,13 +1972,76 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         }
                     }
                 };
+                if matches!(
+                    status,
+                    ThreadRunStatus::Running | ThreadRunStatus::AwaitingApproval
+                ) {
+                    let entry_for_tick: AgentConversationThread = entry.clone();
+                    let tid_tick: String = thread_id.clone();
+                    let last_elapsed_seen: Cell<u64> = Cell::new(elapsed_secs);
+                    let ctx_tick: Context = current_context();
+                    let sc_tick: SceneHandle = ctx_tick.get_scene().clone();
+                    let (tick_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                        Effect::new(move || {
+                            let next_secs_opt: Option<u64> = run_states_sig
+                                .with(|map: &BTreeMap<String, ThreadSidebarRuntime>| {
+                                    map.get(tid_tick.as_str())
+                                        .map(|rt: &ThreadSidebarRuntime| rt.get_elapsed_secs())
+                                })
+                                .flatten();
+                            let Some(next_secs) = next_secs_opt else {
+                                return;
+                            };
+                            if last_elapsed_seen.replace(next_secs) == next_secs {
+                                return;
+                            }
+                            let next_hint: String = run_states_sig
+                                .try_with_ref_untracked(
+                                    |map: &BTreeMap<String, ThreadSidebarRuntime>| {
+                                        map.get(tid_tick.as_str())
+                                            .map(|rt: &ThreadSidebarRuntime| {
+                                                rt.get_active_tool_hint().clone()
+                                            })
+                                            .unwrap_or_default()
+                                    },
+                                )
+                                .unwrap_or_default();
+                            let (_, next_meta, _): (Option<NodeId>, String, String) =
+                                build_thread_status_decoration(
+                                    &entry_for_tick,
+                                    status,
+                                    next_secs,
+                                    pending_approvals,
+                                    &next_hint,
+                                    row_eff_bg,
+                                    lp,
+                                );
+                            sc_tick.with_write(
+                                |tree: &mut SceneTree| {
+                                    if let Some(mnode) = tree.get_node_mut(meta_text_node) {
+                                        let _: &mut SceneNode =
+                                            mnode.set_kind(NodeKind::Text(next_meta));
+                                        tree.mark_dirty(meta_text_node, DIRTY_TEXT | DIRTY_PAINT);
+                                    }
+                                },
+                                (),
+                            );
+                        })
+                    });
+                    ctx_tick.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            tree.attach_scope(item_node, tick_scope);
+                        },
+                        (),
+                    );
+                }
                 let press_bg: Color = lp
                     .interaction_colors(InteractionRole::NavItem, is_active, true, true)
                     .get_bg();
                 attach_history_thread_row_interaction(
                     item_node,
                     &st_list,
-                    thread_id,
+                    thread_id.clone(),
                     (row_bg, hover_bg, press_bg, row_border, row_radius),
                     (
                         Rc::clone(&consumed_list),
@@ -1858,6 +2050,23 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         Rc::clone(&thread_list),
                     ),
                 );
+                let tid_ctx_menu: String = thread_id;
+                let st_row_key: AgentClientState = st_list.clone();
+                let mut ctx_row_menu: Context = current_context();
+                ctx_row_menu.on_context_menu(item_node, move |ev: &Event| {
+                    if let EventKind::ContextMenu(pt) = ev.get_kind() {
+                        let _: bool = ctx_menu_rendered_tid.set(Some(tid_ctx_menu.clone()));
+                        let _: bool = ctx_menu_sig.set(Some((tid_ctx_menu.clone(), *pt)));
+                    }
+                });
+                ctx_row_menu.on_key(item_node, move |ev: &Event| {
+                    if let EventKind::KeyDown(KeyCode::Delete | KeyCode::Backspace, _) =
+                        ev.get_kind()
+                        && st_row_key.get_history_multi_select().get_untracked()
+                    {
+                        let _: usize = st_row_key.delete_selected_history_threads();
+                    }
+                });
                 rows.push(item_node);
             }
         }
@@ -1948,6 +2157,204 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         Layout::Overflow(Overflow::Scroll)
         Paint::Background(pal.get_card())
     };
+    let ctx_menu_portal: NodeId = {
+        let mut ctx_m: Context = current_context();
+        let locale_ctx_sig: Signal<AppLocale> = state.get_active_locale();
+        let st_ctx_items: AgentClientState = state.clone();
+        let build_ctx_menu_items = move || -> Vec<NodeId> {
+            let Some(target_tid) = ctx_menu_rendered_tid.get() else {
+                return Vec::new();
+            };
+            let loc: AppLocale = locale_ctx_sig.get();
+            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let lp: ThemePalette = live_tok.get_palette();
+            let lg: ThemeGeometry = live_tok.get_geometry();
+            let st_ms: AgentClientState = st_ctx_items.clone();
+            let tid_ms: String = target_tid.clone();
+            let select_row: NodeId = mount_history_context_menu_row(
+                ICON_KEY_CHECK,
+                t(loc, I18N_KEY_HISTORY_CTX_SELECT).to_string(),
+                false,
+                lp,
+                lg,
+                move |_: &Event| {
+                    let _: bool = ctx_menu_sig.set(None);
+                    st_ms.enter_history_multi_select(&tid_ms);
+                },
+            );
+            let st_exp: AgentClientState = st_ctx_items.clone();
+            let tid_exp: String = target_tid.clone();
+            let export_row: NodeId = mount_history_context_menu_row(
+                ICON_KEY_EXPORT,
+                t(loc, I18N_KEY_HISTORY_CTX_EXPORT).to_string(),
+                false,
+                lp,
+                lg,
+                move |_: &Event| {
+                    let _: bool = ctx_menu_sig.set(None);
+                    st_exp.select_thread(&tid_exp);
+                    st_exp.close_overlay(OverlayLayer::TabletHistoryDrawer);
+                    st_exp.push_overlay(OverlayLayer::ExportModal);
+                },
+            );
+            let div_node: NodeId = view! {
+                EuvDivider {
+                    tokens: live_tok
+                }
+            };
+            let st_del: AgentClientState = st_ctx_items.clone();
+            let tid_del: String = target_tid;
+            let delete_row: NodeId = mount_history_context_menu_row(
+                ICON_KEY_TRASH,
+                t(loc, I18N_KEY_HISTORY_CTX_DELETE).to_string(),
+                true,
+                lp,
+                lg,
+                move |_: &Event| {
+                    let _: bool = ctx_menu_sig.set(None);
+                    let _: usize = st_del.delete_threads_batch(slice::from_ref(&tid_del));
+                },
+            );
+            let built: Vec<NodeId> = vec![select_row, export_row, div_node, delete_row];
+            mark_history_nodes_theme_owned(&built);
+            built
+        };
+        let init_geo_ctx: ThemeGeometry = init_tok.get_geometry();
+        let card_style: Style = style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
+            Width::Size(Length::Number(HIST_CONTEXT_MENU_WIDTH_PX))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(2.0))
+            Space::Padding(Edges::all(4.0))
+            Paint::Background(pal.get_card())
+            Paint::Border(Border::new(init_geo_ctx.get_border_width(), pal.get_border()))
+            Paint::Radius(Length::Number(init_geo_ctx.get_radius_lg()))
+            Paint::Shadow(init_geo_ctx.get_shadow_lg())
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let portal_style: Style = style! {
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL + HIST_CONTEXT_MENU_Z_OFFSET))
+            Layout::Display(Display::None)
+            Interact::PointerEvents(PointerEvents::None)
+            Interact::StopScroll(Toggle::On)
+        };
+        let mut menu_card: NodeId = NodeId::default();
+        let menu_backdrop: NodeId = view! {
+            portal {
+                style: portal_style
+                column {
+                    node_ref: menu_card
+                    style: card_style
+                    role: A11yRole::Group
+                    a11y_label: HIST_CONTEXT_MENU_A11Y.to_string()
+                    bind_children: build_ctx_menu_items
+                }
+            }
+        };
+        ctx_m.on_pointer_down(menu_backdrop, move |ev: &Event| {
+            if ev.get_target() == menu_backdrop {
+                let _: bool = ctx_menu_sig.set(None);
+            }
+        });
+        ctx_m.on_context_menu(menu_backdrop, move |ev: &Event| {
+            if ev.get_target() == menu_backdrop {
+                let _: bool = ctx_menu_sig.set(None);
+            }
+        });
+        ctx_m.on_key(menu_card, move |ev: &Event| {
+            if matches!(
+                ev.get_kind(),
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) && ctx_menu_sig.get_untracked().is_some()
+            {
+                let _: bool = ctx_menu_sig.set(None);
+            }
+        });
+        let h_cm_open: SceneHandle = ctx_m.get_scene().clone();
+        let h_cm_theme: SceneHandle = ctx_m.get_scene().clone();
+        let prev_cm_open: Cell<bool> = Cell::new(false);
+        let st_cm_vis: AgentClientState = state.clone();
+        let (cm_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let menu_opt: Option<(String, Point)> = ctx_menu_sig.get();
+                let is_open: bool = menu_opt.is_some();
+                let was_open: bool = prev_cm_open.replace(is_open);
+                let reduced: bool = is_app_reduced_motion(&st_cm_vis);
+                if let Some((_, click_pt)) = menu_opt {
+                    let vp: Size = vp_size_sig.get_untracked();
+                    let safe: SafeAreaInsets = safe_hist_sig.get_untracked();
+                    let min_x: f32 = safe.get_left().max(0.0) + SPACE_XS;
+                    let max_x: f32 = (vp.get_width()
+                        - safe.get_right().max(0.0)
+                        - HIST_CONTEXT_MENU_WIDTH_PX
+                        - SPACE_XS)
+                        .max(min_x);
+                    let min_y: f32 = safe.get_top().max(0.0) + SPACE_XS;
+                    let max_y: f32 = (vp.get_height()
+                        - safe.get_bottom().max(0.0)
+                        - HIST_CONTEXT_MENU_EST_HEIGHT_PX
+                        - SPACE_XS)
+                        .max(min_y);
+                    let left_px: f32 = safe_clamp_f32(click_pt.get_x(), min_x, max_x);
+                    let top_px: f32 = safe_clamp_f32(click_pt.get_y(), min_y, max_y);
+                    h_cm_open.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(menu_card) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_left(Some(left_px))
+                                    .set_top(Some(top_px));
+                                tree.mark_dirty(menu_card, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                            animate_popover_enter(tree, menu_backdrop, menu_card, reduced);
+                        },
+                        (),
+                    );
+                } else if was_open {
+                    h_cm_open.with_write(
+                        |tree: &mut SceneTree| {
+                            animate_popover_exit(tree, menu_backdrop, menu_card, reduced);
+                        },
+                        (),
+                    );
+                }
+            });
+            Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(tokens);
+                let lp: ThemePalette = live_tok.get_palette();
+                let lg: ThemeGeometry = live_tok.get_geometry();
+                h_cm_theme.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(menu_card) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(lp.get_card()))
+                                .set_border(Border::new(lg.get_border_width(), lp.get_border()))
+                                .set_radius(CornerRadius::all(lg.get_radius_lg()))
+                                .set_shadow(Some(lg.get_shadow_lg()));
+                            tree.mark_dirty(menu_card, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx_m.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[menu_card]);
+                tree.attach_scope(menu_backdrop, cm_scope);
+            },
+            (),
+        );
+        menu_backdrop
+    };
     let mut pane_inner_node: NodeId = NodeId::default();
     let pane_node: NodeId = view! {
         scroll {
@@ -1963,6 +2370,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 { thread_list_col }
                 { footer_divider }
                 { utility_footer }
+                { ctx_menu_portal }
             }
         }
     };

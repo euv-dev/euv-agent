@@ -70,6 +70,9 @@ pub const HIST_LONG_PRESS_HOLD_MS: u64 = 320;
 /// Template token replaced with the active selected thread count in localized multi-select labels.
 pub const HIST_COUNT_PLACEHOLDER: &str = "{count}";
 
+/// Accessible dialog/menu label for the sidebar thread right-click context menu.
+pub const HIST_CONTEXT_MENU_A11Y: &str = "Thread actions";
+
 /// Subtle amber warning surface fill alpha (`~0.14`) applied to inactive threads awaiting approval.
 pub(crate) const HIST_APPROVAL_BG_ALPHA: u8 = 36;
 
@@ -132,3 +135,15 @@ pub(crate) const HIST_TOUCH_TARGET_PX: f32 = 34.0;
 
 /// Vector icon size in logical pixels inside the prominent sidebar footer action buttons.
 pub(crate) const HIST_FOOTER_ICON_PX: f32 = 16.0;
+
+/// Logical width in pixels of the floating sidebar thread context menu card.
+pub(crate) const HIST_CONTEXT_MENU_WIDTH_PX: f32 = 188.0;
+
+/// Estimated height in pixels of the floating sidebar thread context menu card used for viewport edge clamping.
+pub(crate) const HIST_CONTEXT_MENU_EST_HEIGHT_PX: f32 = 132.0;
+
+/// Vector icon size in logical pixels inside sidebar context menu action rows.
+pub(crate) const HIST_CONTEXT_MENU_ICON_PX: f32 = 14.0;
+
+/// Z-index offset above `Z_INDEX_MODAL` for the floating sidebar thread context menu portal.
+pub(crate) const HIST_CONTEXT_MENU_Z_OFFSET: i32 = 30;

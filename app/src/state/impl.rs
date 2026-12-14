@@ -826,6 +826,7 @@ impl AgentClientState {
             composer_streaming: Signal::new(false),
             queued_user_prompts: Signal::new(initial_queued_prompts),
             active_llm_generation: Rc::new(Cell::new(0)),
+            turn_metrics_baselines: Rc::new(RefCell::new(BTreeMap::new())),
             composer_telemetry: Signal::new(String::new()),
             session_total_tokens: Rc::new(Cell::new(0)),
             last_turn_elapsed_ms: Rc::new(Cell::new(0)),
@@ -876,8 +877,11 @@ impl AgentClientState {
             command_palette_open: Signal::new(false),
             export_modal_open: Signal::new(false),
             attach_modal_open: Signal::new(false),
-            #[cfg(target_os = "android")]
-            android_mic_wav_path: Rc::new(RefCell::new(None)),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            mobile_mic_wav_path: Rc::new(RefCell::new(None)),
+            voice_tts_generation: Rc::new(Cell::new(0)),
+            voice_stt_generation: Rc::new(Cell::new(0)),
+            active_voice_downloads: Rc::new(RefCell::new(BTreeSet::new())),
             command_palette_query: Signal::new(String::new()),
             plugin_filter_tab: Signal::new(0),
             plugin_search_query: Signal::new(String::new()),
@@ -3020,13 +3024,14 @@ impl AgentClientState {
         };
         let keep_len: usize = match messages[target_idx].get_role() {
             ChatRole::Assistant => {
-                let has_prior_user: bool = messages[..target_idx]
-                    .iter()
-                    .any(|msg: &ChatMessageData| msg.get_role() == ChatRole::User);
-                if !has_prior_user {
+                let mut walk: usize = target_idx;
+                while walk > 0 && messages[walk - 1].get_role() != ChatRole::User {
+                    walk -= 1;
+                }
+                if walk == 0 {
                     return false;
                 }
-                target_idx
+                walk
             }
             ChatRole::User => target_idx + 1,
             ChatRole::System => return false,
@@ -3105,6 +3110,33 @@ impl AgentClientState {
         }
         self.spawn_llm_turn_for_thread(&active_id, &fallback_prompt, Vec::new());
         true
+    }
+
+    /// Retries a failed or completed turn cleanly from its preceding user prompt without pushing a duplicate user message.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional target message ID; when omitted, retries the latest message in the active thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a preceding user prompt was located and re-dispatched.
+    pub fn retry_failed_turn(&self, message_id: Option<&str>) -> bool {
+        if let Some(explicit_id) = message_id.map(str::trim).filter(|s: &&str| !s.is_empty())
+            && self.regenerate_message(explicit_id)
+        {
+            return true;
+        }
+        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        if let Some(last_msg) = messages.last()
+            && self.regenerate_message(last_msg.get_id().as_str())
+        {
+            return true;
+        }
+        let _: bool = self
+            .get_status_banner()
+            .set_if_changed(MSG_RETRY_NO_FAILED_TURN.to_string());
+        false
     }
 
     /// Immediately stops the active thread's streaming LLM turn, detaching any blocked worker thread, preserving partial streamed content/reasoning/timeline/calls (marking in-flight calls `Cancelled`), and resetting foreground streaming state without affecting background threads.
@@ -3760,18 +3792,23 @@ impl AgentClientState {
                         self.refresh_blackboard_snapshot();
                     }
                     if let Some(live_metrics) = live_metrics_update {
-                        let mut merged: CoordinationMetrics =
-                            self.get_coordination_metrics().get_untracked();
+                        let baseline: CoordinationMetrics = {
+                            let Self {
+                                turn_metrics_baselines,
+                                ..
+                            } = self;
+                            let mut map: RefMut<'_, BTreeMap<String, CoordinationMetrics>> =
+                                turn_metrics_baselines.borrow_mut();
+                            map.entry(thread_id.clone())
+                                .or_insert_with(|| self.get_coordination_metrics().get_untracked())
+                                .clone()
+                        };
+                        let mut merged: CoordinationMetrics = baseline;
+                        merged.merge_turn_delta(&live_metrics);
                         let _: &mut CoordinationMetrics = merged
                             .set_active_tool_count(live_metrics.get_active_tool_count())
                             .set_total_tool_count(live_metrics.get_total_tool_count())
                             .set_budget_tier(live_metrics.get_budget_tier());
-                        if live_metrics.get_total_prompt_tokens() > 0 {
-                            let _: &mut CoordinationMetrics = merged
-                                .set_cache_read_tokens(live_metrics.get_cache_read_tokens())
-                                .set_cache_creation_tokens(live_metrics.get_cache_creation_tokens())
-                                .set_total_prompt_tokens(live_metrics.get_total_prompt_tokens());
-                        }
                         let _: bool = self.get_coordination_metrics().set(merged);
                     }
                     if let Some(tool_name) = tool_notice {
@@ -4076,11 +4113,25 @@ impl AgentClientState {
                         .get()
                         .saturating_add(turn_tokens),
                 );
+                let baseline_opt: Option<CoordinationMetrics> = {
+                    let Self {
+                        turn_metrics_baselines,
+                        ..
+                    } = self;
+                    turn_metrics_baselines.borrow_mut().remove(&thread_id)
+                };
                 if is_foreground {
                     self.get_last_turn_elapsed_ms().set(turn.get_elapsed_ms());
-                    self.get_last_context_tokens().set(turn_tokens);
-                    let mut thread_metrics: CoordinationMetrics =
-                        self.get_coordination_metrics().get_untracked();
+                    let last_step_ctx: u64 = u64::from(turn.get_last_step_prompt_tokens())
+                        .saturating_add(u64::from(turn.get_last_step_completion_tokens()));
+                    let live_ctx_tokens: u64 = if last_step_ctx > 0 {
+                        last_step_ctx
+                    } else {
+                        turn_tokens
+                    };
+                    self.get_last_context_tokens().set(live_ctx_tokens);
+                    let mut thread_metrics: CoordinationMetrics = baseline_opt
+                        .unwrap_or_else(|| self.get_coordination_metrics().get_untracked());
                     thread_metrics.merge_turn_delta(turn.get_coordination_metrics());
                     let _: bool = self.get_coordination_metrics().set(thread_metrics);
                     if let Some(updated_charter) = turn.try_get_updated_charter() {
@@ -4260,6 +4311,14 @@ impl AgentClientState {
                 self.persist_threads_store();
             }
             Err(err_msg) => {
+                {
+                    let Self {
+                        turn_metrics_baselines,
+                        ..
+                    } = self;
+                    let _: Option<CoordinationMetrics> =
+                        turn_metrics_baselines.borrow_mut().remove(&thread_id);
+                }
                 self.set_thread_run_state(
                     &thread_id,
                     ThreadSidebarRuntime::new(
@@ -4325,17 +4384,36 @@ impl AgentClientState {
                         );
                     }
                 }
+                if is_foreground {
+                    let _: bool = self.get_queued_user_prompts().set(Vec::new());
+                }
                 let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
                     title: MSG_LLM_ERROR_TITLE.to_string(),
                     description: err_msg.clone(),
                     tone: DynamicTone::Destructive,
+                };
+                let retry_panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
+                    title: MSG_LLM_ERROR_TITLE.to_string(),
+                    subtitle: err_msg.clone(),
+                    actions: vec![
+                        DynamicActionItem::new(
+                            BTN_RETRY_REQUEST.to_string(),
+                            CMD_RETRY_TRIGGER.to_string(),
+                            DynamicButtonVariant::Primary,
+                        ),
+                        DynamicActionItem::new(
+                            BTN_CONFIGURE_MODEL_NOW.to_string(),
+                            CMD_MODELS.to_string(),
+                            DynamicButtonVariant::Outline,
+                        ),
+                    ],
                 };
                 let _: String = self.append_message_to_thread_returning_id(
                     &thread_id,
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
                     (format!("Model request error: {err_msg}"), String::new()),
-                    vec![err_block],
+                    vec![err_block, retry_panel],
                     None,
                 );
                 self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
@@ -7665,24 +7743,16 @@ impl AgentClientState {
         if trimmed.is_empty() {
             return;
         }
-        if !trimmed.starts_with('/') {
-            self.adopt_legacy_test_llm_slot();
-            let active_id_guard: String = self.get_active_thread_id().get_untracked();
-            if self.is_thread_running(&active_id_guard)
-                || self.get_composer_streaming().get_untracked()
-            {
-                let _: bool = self
-                    .get_status_banner()
-                    .set_if_changed("AI 正在回复中，请等待当前回复完成后再发送消息".to_string());
-                return;
-            }
-        }
         let _: bool = self.get_composer_draft().set(String::new());
         if trimmed.starts_with('/') {
             let parts: Vec<&str> = trimmed.split_whitespace().collect();
             let head: &str = parts.first().copied().unwrap_or("");
             if head.eq_ignore_ascii_case(CMD_SENDMODE_TRIGGER) {
                 self.handle_send_mode_command(trimmed, parts.get(1).copied());
+                return;
+            }
+            if head.eq_ignore_ascii_case(CMD_RETRY_TRIGGER) {
+                let _: bool = self.retry_failed_turn(parts.get(1).copied());
                 return;
             }
             if head.eq_ignore_ascii_case(CMD_WORKSPACE_TRIGGER)
@@ -11125,6 +11195,14 @@ impl AgentClientState {
 
     /// Immediately stops any in-progress TTS playback and refreshes live status signals.
     pub fn stop_voice_speaking(&self) {
+        {
+            let Self {
+                voice_tts_generation,
+                ..
+            } = self;
+            let next_gen: u64 = voice_tts_generation.get().wrapping_add(1);
+            voice_tts_generation.set(next_gen);
+        }
         #[cfg(target_arch = "wasm32")]
         {
             web_tts_stop();
@@ -11242,6 +11320,16 @@ impl AgentClientState {
         let (fallback_base_url, fallback_api_key): (String, String) =
             self.resolve_active_llm_voice_fallback();
         let engine: VoiceEngineHandle = self.voice_engine();
+        engine.stop_speaking();
+        let tts_gen: u64 = {
+            let Self {
+                voice_tts_generation,
+                ..
+            } = self;
+            let next_gen: u64 = voice_tts_generation.get().wrapping_add(1);
+            voice_tts_generation.set(next_gen);
+            next_gen
+        };
         let active_tts_id: String = engine.config().get_active_tts_model_id().clone();
         let needs_auto_setup: bool = active_tts_id.as_str() != VOICE_MODEL_ID_API_TTS
             && active_tts_id.as_str() != VOICE_MODEL_ID_SYSTEM_NATIVE
@@ -11262,6 +11350,15 @@ impl AgentClientState {
             MSG_VOICE_SPEAKING_STARTING
         };
         if needs_auto_setup {
+            {
+                let Self {
+                    active_voice_downloads,
+                    ..
+                } = self;
+                let _: bool = active_voice_downloads
+                    .borrow_mut()
+                    .insert(active_tts_id.clone());
+            }
             let _: bool = self
                 .get_voice_downloading_model_id()
                 .set_if_changed(Some(active_tts_id.clone()));
@@ -11270,6 +11367,7 @@ impl AgentClientState {
                 .set_if_changed(MSG_VOICE_AUTO_SETUP.to_string());
         }
         self.set_voice_notice_unified(initial_notice.to_string());
+        let expected_engine_gen: u64 = engine.playback_generation();
         let _: JoinHandle<()> = spawn(move || {
             let mut setup_warn: Option<String> = None;
             if needs_auto_setup {
@@ -11290,6 +11388,21 @@ impl AgentClientState {
                 if let Err(setup_err) = setup_res {
                     setup_warn = Some(format!("auto-setup {active_tts_id} failed: {setup_err}"));
                 }
+            }
+            if engine.playback_generation() != expected_engine_gen {
+                let _: Result<(), SendError<VoiceAsyncEvent>> =
+                    tx.send(VoiceAsyncEvent::SynthesisFinished {
+                        generation: tts_gen,
+                        outcome: Ok(VoiceSynthesisResult::new(
+                            active_tts_id,
+                            String::new(),
+                            String::new(),
+                            0,
+                            String::new(),
+                            false,
+                        )),
+                    });
+                return;
             }
             let use_remote_fallback: bool = active_tts_id.as_str() == VOICE_MODEL_ID_API_TTS;
             let fallback_url_opt: Option<&str> =
@@ -11314,7 +11427,10 @@ impl AgentClientState {
                     }
                 });
             let _: Result<(), SendError<VoiceAsyncEvent>> =
-                tx.send(VoiceAsyncEvent::SynthesisFinished(outcome));
+                tx.send(VoiceAsyncEvent::SynthesisFinished {
+                    generation: tts_gen,
+                    outcome,
+                });
         });
     }
 
@@ -11360,10 +11476,13 @@ impl AgentClientState {
         );
     }
 
-    /// Starts live 16 kHz microphone dictation idempotently when currently idle (used by Push-to-Talk pointer hold).
+    /// Starts live 16 kHz microphone dictation idempotently when currently idle (used by Push-to-Talk pointer hold), automatically stopping any active TTS playback for clean barge-in.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_voice_recording(&self) {
-        #[cfg(target_os = "android")]
+        if self.get_voice_is_speaking().get_untracked() || self.voice_engine().is_speaking() {
+            self.stop_voice_speaking();
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             if self.get_voice_is_recording().get_untracked() {
                 return;
@@ -11378,10 +11497,10 @@ impl AgentClientState {
             let wav_str: String = wav_path.display().to_string();
             if dispatch_native_action(NATIVE_ACTION_MIC_RECORD_START, &wav_str, "") {
                 let Self {
-                    android_mic_wav_path,
+                    mobile_mic_wav_path,
                     ..
                 } = self;
-                *android_mic_wav_path.borrow_mut() = Some(wav_path);
+                *mobile_mic_wav_path.borrow_mut() = Some(wav_path);
                 let _: bool = self.get_voice_is_recording().set_if_changed(true);
                 let loc: AppLocale = self.active_locale_untracked();
                 let _: bool = self
@@ -11424,17 +11543,27 @@ impl AgentClientState {
     /// Stops active microphone dictation idempotently and launches asynchronous STT transcription into `composer_draft` (used by Push-to-Talk pointer release or cancel).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn stop_voice_recording(&self) {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
-            let android_wav_opt: Option<PathBuf> = {
+            let mobile_wav_opt: Option<PathBuf> = {
                 let Self {
-                    android_mic_wav_path,
+                    mobile_mic_wav_path,
                     ..
                 } = self;
-                android_mic_wav_path.borrow_mut().take()
+                mobile_mic_wav_path.borrow_mut().take()
             };
-            if let Some(wav_path) = android_wav_opt {
+            if let Some(wav_path) = mobile_wav_opt {
                 let _: bool = dispatch_native_action(NATIVE_ACTION_MIC_RECORD_STOP, "", "");
+                self.sync_voice_engine_config_and_credentials();
+                let stt_gen: u64 = {
+                    let Self {
+                        voice_stt_generation,
+                        ..
+                    } = self;
+                    let next_gen: u64 = voice_stt_generation.get().wrapping_add(1);
+                    voice_stt_generation.set(next_gen);
+                    next_gen
+                };
                 let engine: VoiceEngineHandle = self.voice_engine();
                 let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
                 {
@@ -11454,6 +11583,7 @@ impl AgentClientState {
                     let _: Result<(), io::Error> = fs::remove_file(&wav_path);
                     let _: Result<(), SendError<VoiceAsyncEvent>> =
                         tx.send(VoiceAsyncEvent::TranscriptionFinished {
+                            generation: stt_gen,
                             outcome,
                             apply_to_composer: true,
                         });
@@ -11465,6 +11595,16 @@ impl AgentClientState {
         if !engine.is_recording() && !self.get_voice_is_recording().get_untracked() {
             return;
         }
+        self.sync_voice_engine_config_and_credentials();
+        let stt_gen: u64 = {
+            let Self {
+                voice_stt_generation,
+                ..
+            } = self;
+            let next_gen: u64 = voice_stt_generation.get().wrapping_add(1);
+            voice_stt_generation.set(next_gen);
+            next_gen
+        };
         let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
         {
             let Self {
@@ -11482,6 +11622,7 @@ impl AgentClientState {
                 engine.stop_mic_recording_and_transcribe();
             let _: Result<(), SendError<VoiceAsyncEvent>> =
                 tx.send(VoiceAsyncEvent::TranscriptionFinished {
+                    generation: stt_gen,
                     outcome,
                     apply_to_composer: true,
                 });
@@ -11520,6 +11661,16 @@ impl AgentClientState {
         if trimmed.is_empty() {
             return;
         }
+        self.sync_voice_engine_config_and_credentials();
+        let stt_gen: u64 = {
+            let Self {
+                voice_stt_generation,
+                ..
+            } = self;
+            let next_gen: u64 = voice_stt_generation.get().wrapping_add(1);
+            voice_stt_generation.set(next_gen);
+            next_gen
+        };
         let engine: VoiceEngineHandle = self.voice_engine();
         let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
         {
@@ -11535,6 +11686,7 @@ impl AgentClientState {
             let outcome: Result<VoiceTranscriptionResult, String> =
                 engine.transcribe_audio_file(Path::new(&trimmed));
             let _: Result<(), _> = tx.send(VoiceAsyncEvent::TranscriptionFinished {
+                generation: stt_gen,
                 outcome,
                 apply_to_composer: true,
             });
@@ -11557,12 +11709,16 @@ impl AgentClientState {
     /// Installs the portable cross-platform `sherpa-onnx` voice runtime asynchronously without freezing the UI thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn install_voice_runtime_async(&self) {
-        if self
-            .get_voice_downloading_model_id()
-            .get_untracked()
-            .as_deref()
-            == Some(VOICE_RUNTIME_DOWNLOAD_KEY)
-        {
+        let inserted: bool = {
+            let Self {
+                active_voice_downloads,
+                ..
+            } = self;
+            active_voice_downloads
+                .borrow_mut()
+                .insert(VOICE_RUNTIME_DOWNLOAD_KEY.to_string())
+        };
+        if !inserted {
             let _: bool = self
                 .get_voice_studio_notice()
                 .set(MSG_VOICE_ALREADY_DOWNLOADING.to_string());
@@ -11621,12 +11777,14 @@ impl AgentClientState {
         if owned_id.is_empty() {
             return;
         }
-        if self
-            .get_voice_downloading_model_id()
-            .get_untracked()
-            .as_deref()
-            == Some(owned_id.as_str())
-        {
+        let inserted: bool = {
+            let Self {
+                active_voice_downloads,
+                ..
+            } = self;
+            active_voice_downloads.borrow_mut().insert(owned_id.clone())
+        };
+        if !inserted {
             let _: bool = self
                 .get_voice_studio_notice()
                 .set(MSG_VOICE_ALREADY_DOWNLOADING.to_string());
@@ -11738,10 +11896,24 @@ impl AgentClientState {
                     self.set_voice_notice_unified(label);
                 }
                 VoiceAsyncEvent::RuntimeInstallFinished(Ok(bin_path)) => {
-                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let remaining_dl: Option<String> = {
+                        let Self {
+                            active_voice_downloads,
+                            ..
+                        } = self;
+                        let mut set: RefMut<'_, BTreeSet<String>> =
+                            active_voice_downloads.borrow_mut();
+                        let _: bool = set.remove(VOICE_RUNTIME_DOWNLOAD_KEY);
+                        set.iter().next().cloned()
+                    };
                     let _: bool = self
-                        .get_voice_download_progress()
-                        .set_if_changed(String::new());
+                        .get_voice_downloading_model_id()
+                        .set_if_changed(remaining_dl.clone());
+                    if remaining_dl.is_none() {
+                        let _: bool = self
+                            .get_voice_download_progress()
+                            .set_if_changed(String::new());
+                    }
                     let msg: String = format!(
                         "Installed portable voice runtime at {}.",
                         bin_path.display()
@@ -11750,19 +11922,60 @@ impl AgentClientState {
                     self.push_log(LogLevel::Info, LOG_SRC_VOICE, msg);
                 }
                 VoiceAsyncEvent::RuntimeInstallFinished(Err(err)) => {
-                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let remaining_dl: Option<String> = {
+                        let Self {
+                            active_voice_downloads,
+                            ..
+                        } = self;
+                        let mut set: RefMut<'_, BTreeSet<String>> =
+                            active_voice_downloads.borrow_mut();
+                        let _: bool = set.remove(VOICE_RUNTIME_DOWNLOAD_KEY);
+                        set.iter().next().cloned()
+                    };
                     let _: bool = self
-                        .get_voice_download_progress()
-                        .set_if_changed(String::new());
+                        .get_voice_downloading_model_id()
+                        .set_if_changed(remaining_dl.clone());
+                    if remaining_dl.is_none() {
+                        let _: bool = self
+                            .get_voice_download_progress()
+                            .set_if_changed(String::new());
+                    }
                     let msg: String = format!("Voice runtime install failed: {err}");
                     self.set_voice_notice_unified(msg);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
-                VoiceAsyncEvent::SynthesisFinished(Ok(res)) => {
-                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                VoiceAsyncEvent::SynthesisFinished {
+                    generation,
+                    outcome: Ok(res),
+                } => {
+                    let remaining_dl: Option<String> = {
+                        let Self {
+                            active_voice_downloads,
+                            ..
+                        } = self;
+                        let mut set: RefMut<'_, BTreeSet<String>> =
+                            active_voice_downloads.borrow_mut();
+                        let _: bool = set.remove(res.get_model_id().as_str());
+                        set.iter().next().cloned()
+                    };
                     let _: bool = self
-                        .get_voice_download_progress()
-                        .set_if_changed(String::new());
+                        .get_voice_downloading_model_id()
+                        .set_if_changed(remaining_dl.clone());
+                    if remaining_dl.is_none() {
+                        let _: bool = self
+                            .get_voice_download_progress()
+                            .set_if_changed(String::new());
+                    }
+                    let cur_gen: u64 = {
+                        let Self {
+                            voice_tts_generation,
+                            ..
+                        } = self;
+                        voice_tts_generation.get()
+                    };
+                    if generation != cur_gen || !res.get_playing() {
+                        continue;
+                    }
                     let msg: String = format!(
                         "Speaking with {} ({}).",
                         res.get_model_id(),
@@ -11779,11 +11992,35 @@ impl AgentClientState {
                         ),
                     );
                 }
-                VoiceAsyncEvent::SynthesisFinished(Err(err)) => {
-                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                VoiceAsyncEvent::SynthesisFinished {
+                    generation,
+                    outcome: Err(err),
+                } => {
+                    let cur_gen: u64 = {
+                        let Self {
+                            voice_tts_generation,
+                            ..
+                        } = self;
+                        voice_tts_generation.get()
+                    };
+                    if generation != cur_gen {
+                        continue;
+                    }
+                    let remaining_dl: Option<String> = {
+                        let Self {
+                            active_voice_downloads,
+                            ..
+                        } = self;
+                        active_voice_downloads.borrow().iter().next().cloned()
+                    };
                     let _: bool = self
-                        .get_voice_download_progress()
-                        .set_if_changed(String::new());
+                        .get_voice_downloading_model_id()
+                        .set_if_changed(remaining_dl.clone());
+                    if remaining_dl.is_none() {
+                        let _: bool = self
+                            .get_voice_download_progress()
+                            .set_if_changed(String::new());
+                    }
                     let _: bool = self.get_voice_is_speaking().set_if_changed(false);
                     let _: bool = self.get_speaking_message_id().set_if_changed(None);
                     let msg: String = format!("TTS failed: {err}");
@@ -11791,9 +12028,20 @@ impl AgentClientState {
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
                 VoiceAsyncEvent::TranscriptionFinished {
+                    generation,
                     outcome: Ok(res),
                     apply_to_composer,
                 } => {
+                    let cur_stt_gen: u64 = {
+                        let Self {
+                            voice_stt_generation,
+                            ..
+                        } = self;
+                        voice_stt_generation.get()
+                    };
+                    if generation != cur_stt_gen {
+                        continue;
+                    }
                     let transcript: String = res.get_text().trim().to_string();
                     let msg: String =
                         format!("Transcribed ({}ms): {}", res.get_duration_ms(), transcript);
@@ -11825,8 +12073,20 @@ impl AgentClientState {
                     }
                 }
                 VoiceAsyncEvent::TranscriptionFinished {
-                    outcome: Err(err), ..
+                    generation,
+                    outcome: Err(err),
+                    ..
                 } => {
+                    let cur_stt_gen: u64 = {
+                        let Self {
+                            voice_stt_generation,
+                            ..
+                        } = self;
+                        voice_stt_generation.get()
+                    };
+                    if generation != cur_stt_gen {
+                        continue;
+                    }
                     let msg: String = format!("STT failed: {err}");
                     self.set_voice_notice_unified(msg);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
@@ -11835,10 +12095,24 @@ impl AgentClientState {
                     model_id,
                     outcome: Ok(path),
                 } => {
-                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let remaining_dl: Option<String> = {
+                        let Self {
+                            active_voice_downloads,
+                            ..
+                        } = self;
+                        let mut set: RefMut<'_, BTreeSet<String>> =
+                            active_voice_downloads.borrow_mut();
+                        let _: bool = set.remove(model_id.as_str());
+                        set.iter().next().cloned()
+                    };
                     let _: bool = self
-                        .get_voice_download_progress()
-                        .set_if_changed(String::new());
+                        .get_voice_downloading_model_id()
+                        .set_if_changed(remaining_dl.clone());
+                    if remaining_dl.is_none() {
+                        let _: bool = self
+                            .get_voice_download_progress()
+                            .set_if_changed(String::new());
+                    }
                     let msg: String = format!(
                         "Ready: installed voice model {model_id} at {}.",
                         path.display()
@@ -11854,10 +12128,24 @@ impl AgentClientState {
                     model_id,
                     outcome: Err(err),
                 } => {
-                    let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+                    let remaining_dl: Option<String> = {
+                        let Self {
+                            active_voice_downloads,
+                            ..
+                        } = self;
+                        let mut set: RefMut<'_, BTreeSet<String>> =
+                            active_voice_downloads.borrow_mut();
+                        let _: bool = set.remove(model_id.as_str());
+                        set.iter().next().cloned()
+                    };
                     let _: bool = self
-                        .get_voice_download_progress()
-                        .set_if_changed(String::new());
+                        .get_voice_downloading_model_id()
+                        .set_if_changed(remaining_dl.clone());
+                    if remaining_dl.is_none() {
+                        let _: bool = self
+                            .get_voice_download_progress()
+                            .set_if_changed(String::new());
+                    }
                     let msg: String = format!("Download {model_id} failed: {err}");
                     self.set_voice_notice_unified(msg);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
@@ -12076,10 +12364,14 @@ impl AgentClientState {
         };
         if needs_status_refresh {
             let prev_speaking: bool = self.get_voice_is_speaking().get_untracked();
+            let prev_speaking_id: Option<String> = self.get_speaking_message_id().get_untracked();
             let prev_recording: bool = self.get_voice_is_recording().get_untracked();
             self.refresh_voice_status();
             if remaining_channels > 0 && prev_speaking {
                 let _: bool = self.get_voice_is_speaking().set_if_changed(true);
+                let _: bool = self
+                    .get_speaking_message_id()
+                    .set_if_changed(prev_speaking_id);
             }
             if self.get_voice_is_speaking().get_untracked() != prev_speaking
                 || self.get_voice_is_recording().get_untracked() != prev_recording

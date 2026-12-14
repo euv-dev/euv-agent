@@ -218,6 +218,10 @@ pub(crate) const WEB_EVENT_POINTER_CANCEL: &str = "pointercancel";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_LOST_POINTER_CAPTURE: &str = "lostpointercapture";
 
+/// DOM event name for browser context menu suppression on right-click.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_CONTEXT_MENU: &str = "contextmenu";
+
 /// DOM event name for touch start user-activation gestures on mobile browsers.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_TOUCH_START: &str = "touchstart";

@@ -1392,11 +1392,16 @@ fn web_agent_pointer_from_dom(
     let pressure: f32 = if is_pressed { 1.0 } else { 0.0 };
     let mods: Modifiers =
         Modifiers::new(ev.shift_key(), ev.ctrl_key(), ev.alt_key(), ev.meta_key());
+    let button: PointerButton = match ev.button() {
+        2 => PointerButton::Secondary,
+        1 => PointerButton::Auxiliary,
+        _ => PointerButton::Primary,
+    };
     PointerEvent::new(
         pid,
         device,
         Point::new(pos_x, pos_y),
-        PointerButton::Primary,
+        button,
         pressure,
         mods,
     )
@@ -2244,6 +2249,15 @@ pub fn mount_euv_agent_web() {
         on_down.as_ref().unchecked_ref(),
     ));
     on_down.forget();
+    let on_context_menu: Closure<dyn FnMut(MouseEvent)> =
+        Closure::wrap(Box::new(move |ev: MouseEvent| {
+            ev.prevent_default();
+        }) as Box<dyn FnMut(MouseEvent)>);
+    drop(canvas.add_event_listener_with_callback(
+        WEB_EVENT_CONTEXT_MENU,
+        on_context_menu.as_ref().unchecked_ref(),
+    ));
+    on_context_menu.forget();
     let canvas_up: HtmlCanvasElement = canvas.clone();
     let on_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
