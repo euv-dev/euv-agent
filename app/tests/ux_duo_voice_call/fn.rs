@@ -1111,8 +1111,8 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
         "header must be visible initially"
     );
     assert!(
-        find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_some(),
-        "top chat inspector toggle must be visible initially"
+        find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none(),
+        "Run Details toggle must be removed from the chat surface"
     );
     state.handle_chat_scroll(0.0, 0.0, false, false);
     state.handle_chat_scroll(72.0, 72.0, false, false);
@@ -1121,10 +1121,6 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
     assert!(
         find_button_bounds_by_label(&app, SHELL_BTN_HISTORY).is_none(),
         "shell header must hide when chrome_hidden is true"
-    );
-    assert!(
-        find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none(),
-        "top chat inspector toolbar must hide when chrome_hidden is true"
     );
     assert!(
         find_node_bounds_by_a11y(&app, "AI chat message composer").is_none(),
@@ -1165,7 +1161,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
     assert!(!state.get_chrome_hidden().get_untracked());
     let (_, hdr_rect): (NodeId, Rect) =
         find_button_bounds_by_label(&app, SHELL_BTN_HISTORY).expect("revealed header");
-    assert!(find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_some());
+    assert!(find_button_bounds_by_label(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none());
     let (_, comp_rect): (NodeId, Rect) =
         find_node_bounds_by_a11y(&app, "AI chat message composer").expect("revealed composer");
     let (_, revealed_scroll_rect, _, _): (NodeId, Rect, f32, f32) =
@@ -2125,8 +2121,9 @@ fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_at_zero() {
         mob_pad
     );
     assert!(mob_div_l.abs() <= 0.01 && mob_div_r.abs() <= 0.01);
+    let expected_mob_h: f32 = MOBILE_HEADER_HEIGHT.max(SHELL_MOBILE_TOUCH_TARGET_PX + 4.0);
     assert!(
-        (mob_h - (SHELL_MOBILE_TOUCH_TARGET_PX + 4.0)).abs() <= 0.5,
+        (mob_h - expected_mob_h).abs() <= 0.5,
         "bottom-only mobile web header height must stay compact without top gap, got {mob_h}"
     );
     let (desk_h, desk_pad, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry(
@@ -2195,8 +2192,9 @@ fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_at_zero() {
     {
         let (_, rect): (NodeId, Rect) = find_button_bounds_by_label(&app, btn_label)
             .unwrap_or_else(|| panic!("missing mobile web header button {btn_label}"));
+        let max_centered_y: f32 = ((mob_h - rect.get_height()) * 0.5).max(0.0) + 1.0;
         assert!(
-            rect.get_y() <= 4.5,
+            rect.get_y() <= max_centered_y,
             "mobile web header button {btn_label} must sit flush near y=0 without blank top gap, got y={}",
             rect.get_y()
         );

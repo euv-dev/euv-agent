@@ -362,10 +362,36 @@ jobs:
             cargo check --workspace --lib --target wasm32-unknown-unknown
 
   package-android:
+    name: package-android-${{ matrix.abi }}
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            asset_suffix: arm64
+            target: aarch64-linux-android
+            clang_prefix: aarch64-linux-android
+            env_triple: aarch64_linux_android
+            linker_env: CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+          - abi: armeabi-v7a
+            asset_suffix: armeabi-v7a
+            target: armv7-linux-androideabi
+            clang_prefix: armv7a-linux-androideabi
+            env_triple: armv7_linux_androideabi
+            linker_env: CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER
+          - abi: x86_64
+            asset_suffix: x86_64
+            target: x86_64-linux-android
+            clang_prefix: x86_64-linux-android
+            env_triple: x86_64_linux_android
+            linker_env: CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -393,35 +419,97 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-linux-android
+          targets: ${{ matrix.target }}
 
       - name: Configure Android SDK and NDK toolchain
-        uses: ./euv-agent/.github/actions/setup-android-ndk
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          API_LEVEL="35"
+          BUILD_TOOLS="35.0.0"
+          SDKMANAGER=""
+          for candidate in \
+            "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "${SDK_ROOT}/cmdline-tools/bin/sdkmanager" \
+            "${SDK_ROOT}/tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+            if [ ! -f "${SDK_ROOT}/platforms/android-${API_LEVEL}/android.jar" ] || [ ! -x "${SDK_ROOT}/build-tools/${BUILD_TOOLS}/aapt2" ]; then
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-${API_LEVEL}" "build-tools;${BUILD_TOOLS}"
+            fi
+          fi
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          NDK_LLVM_BIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LINKER="${NDK_LLVM_BIN}/${{ matrix.clang_prefix }}${API_LEVEL}-clang"
+          if [ ! -x "$LINKER" ]; then
+            LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name '${{ matrix.clang_prefix }}*-clang' | sort -V | tail -n 1)"
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+            echo "ANDROID_NDK_HOME=${NDK_DIR}"
+            echo "ANDROID_API_LEVEL=${API_LEVEL}"
+            echo "ANDROID_BUILD_TOOLS=${BUILD_TOOLS}"
+            echo "${{ matrix.linker_env }}=${LINKER}"
+            echo "CC_${{ matrix.env_triple }}=${LINKER}"
+            echo "AR_${{ matrix.env_triple }}=${NDK_LLVM_BIN}/llvm-ar"
+            echo "RANLIB_${{ matrix.env_triple }}=${NDK_LLVM_BIN}/llvm-ranlib"
+          } >> "$GITHUB_ENV"
+          echo "${NDK_LLVM_BIN}" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: android-${{ matrix.abi }}-${{ matrix.target }}-check-deny-warnings-release
 
       - name: Build signed release Android APK
+        env:
+          EUV_ANDROID_KEYSTORE_BASE64: ${{ secrets.EUV_ANDROID_KEYSTORE_BASE64 }}
+          EUV_ANDROID_KEYSTORE_PASS: ${{ secrets.EUV_ANDROID_KEYSTORE_PASS }}
+          EUV_ANDROID_KEY_PASS: ${{ secrets.EUV_ANDROID_KEY_PASS }}
+          EUV_ANDROID_KEY_ALIAS: ${{ secrets.EUV_ANDROID_KEY_ALIAS }}
+          EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE: '1'
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          APK_PATH="dist/release-assets/EuvAgent-${VERSION}-android-${{ matrix.asset_suffix }}.apk"
           python3 scripts/build-android-apk.py \
+            --abi "${{ matrix.abi }}" \
             --release \
             --version "${VERSION}" \
-            --out-file "dist/release-assets/EuvAgent-${VERSION}-android-arm64.apk"
-          aapt2 dump badging "dist/release-assets/EuvAgent-${VERSION}-android-arm64.apk" | grep -F "versionName='$VERSION'"
+            --out-file "${APK_PATH}"
+          aapt2 dump badging "${APK_PATH}" | grep -F "versionName='$VERSION'"
+          apksigner verify --print-certs "${APK_PATH}"
           ls -lh dist/release-assets
 
       - name: Upload Android release asset
         uses: actions/upload-artifact@v4
         with:
-          name: release-asset-android
-          path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-android-arm64.apk
+          name: release-asset-android-${{ matrix.asset_suffix }}
+          path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-android-${{ matrix.asset_suffix }}.apk
           if-no-files-found: error
 
   package-native:
-    name: package-${{ matrix.platform }}
+    name: package-${{ matrix.platform }}-${{ matrix.arch }}
     needs: setup
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     strategy:
       fail-fast: false
       matrix:
@@ -432,18 +520,42 @@ jobs:
             target: x86_64-unknown-linux-gnu
             ext: ''
             archive_ext: tar.gz
+            smoke: 'true'
+          - platform: linux
+            arch: aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            ext: ''
+            archive_ext: tar.gz
+            smoke: 'true'
           - platform: macos
             arch: arm64
             os: macos-latest
             target: aarch64-apple-darwin
             ext: ''
             archive_ext: tar.gz
+            smoke: 'true'
+          - platform: macos
+            arch: x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ''
+            archive_ext: tar.gz
+            smoke: 'false'
           - platform: windows
             arch: x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: '.exe'
             archive_ext: zip
+            smoke: 'true'
+          - platform: windows
+            arch: aarch64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            ext: '.exe'
+            archive_ext: zip
+            smoke: 'false'
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -462,17 +574,24 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-native-${{ matrix.target }}-release
+
       - name: Build and archive release binaries
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           ASSET_NAME="euv-agent-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
-          STAGE_DIR="dist/client-${{ matrix.platform }}"
+          STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
           cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
-          "${BIN_PATH}" --headless --software --workspace .
+          if [ "${{ matrix.smoke }}" = "true" ]; then
+            "${BIN_PATH}" --headless --software --workspace .
+          fi
           mkdir -p "${STAGE_DIR}" dist/release-assets
           cp "${BIN_PATH}" "${STAGE_DIR}/euv-agent${{ matrix.ext }}"
           cp README.md "${STAGE_DIR}/README.md"
@@ -484,10 +603,10 @@ jobs:
           fi
           ls -lh "dist/release-assets/${ASSET_NAME}"
 
-      - name: Upload ${{ matrix.platform }} release asset
+      - name: Upload ${{ matrix.platform }}-${{ matrix.arch }} release asset
         uses: actions/upload-artifact@v4
         with:
-          name: release-asset-${{ matrix.platform }}
+          name: release-asset-${{ matrix.platform }}-${{ matrix.arch }}
           path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
           if-no-files-found: error
 
@@ -496,6 +615,9 @@ jobs:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -518,6 +640,14 @@ jobs:
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        env:
+          RUSTFLAGS: '-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+        with:
+          lane: clients-web-wasm32-unknown-unknown-release
 
       - name: Build release Web WASM bundle
         uses: ./euv-agent/.github/actions/build-web-bundle
@@ -545,6 +675,9 @@ jobs:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -568,6 +701,11 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-ios-sim
 
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-ios-sim-aarch64-apple-ios-sim-release
+
       - name: Build and archive signed iOS Simulator bundle
         run: |
           set -euo pipefail
@@ -588,6 +726,67 @@ jobs:
           path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-ios-sim.tar.gz
           if-no-files-found: error
 
+  package-ios-targets:
+    name: package-${{ matrix.label }}
+    needs: setup
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: ios-arm64
+            target: aarch64-apple-ios
+          - label: ios-sim-x86_64
+            target: x86_64-apple-ios
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Install Rust iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-ios-${{ matrix.label }}-${{ matrix.target }}-release
+
+      - name: Build and archive release iOS app library
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.setup.outputs.version }}"
+          STAGE_DIR="dist/ios-${{ matrix.label }}"
+          ASSET_NAME="EuvAgent-${VERSION}-${{ matrix.label }}.tar.gz"
+          cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --lib
+          mkdir -p "${STAGE_DIR}" dist/release-assets
+          cp "target/${{ matrix.target }}/release/libeuv_agent_app.rlib" "${STAGE_DIR}/"
+          cp README.md "${STAGE_DIR}/README.md"
+          printf '%s' "$VERSION" > "${STAGE_DIR}/VERSION"
+          tar -czf "dist/release-assets/${ASSET_NAME}" -C "${STAGE_DIR}" .
+          ls -lh "dist/release-assets/${ASSET_NAME}"
+
+      - name: Upload ${{ matrix.label }} release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-${{ matrix.label }}
+          path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-${{ matrix.label }}.tar.gz
+          if-no-files-found: error
+
   release:
     needs:
       [
@@ -602,10 +801,11 @@ jobs:
         package-native,
         package-web-wasm,
         package-ios-sim,
+        package-ios-targets,
       ]
     permissions:
       contents: write
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success'
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-ios-sim.result == 'success' && needs.package-ios-targets.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout euv-agent
@@ -640,19 +840,34 @@ jobs:
           TAG="${{ needs.setup.outputs.tag }}"
           REPO="${{ github.repository }}"
           BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
-          APK_ASSET="EuvAgent-${VERSION}-android-arm64.apk"
-          IOS_ASSET="EuvAgent-${VERSION}-ios-sim.tar.gz"
-          MACOS_ASSET="euv-agent-${VERSION}-macos-arm64.tar.gz"
-          WINDOWS_ASSET="euv-agent-${VERSION}-windows-x86_64.zip"
-          LINUX_ASSET="euv-agent-${VERSION}-linux-x86_64.tar.gz"
+          APK_ARM64_ASSET="EuvAgent-${VERSION}-android-arm64.apk"
+          APK_ARMV7_ASSET="EuvAgent-${VERSION}-android-armeabi-v7a.apk"
+          APK_X86_64_ASSET="EuvAgent-${VERSION}-android-x86_64.apk"
+          IOS_SIM_ARM64_ASSET="EuvAgent-${VERSION}-ios-sim.tar.gz"
+          IOS_ARM64_ASSET="EuvAgent-${VERSION}-ios-arm64.tar.gz"
+          IOS_SIM_X86_64_ASSET="EuvAgent-${VERSION}-ios-sim-x86_64.tar.gz"
+          MACOS_ARM64_ASSET="euv-agent-${VERSION}-macos-arm64.tar.gz"
+          MACOS_X86_64_ASSET="euv-agent-${VERSION}-macos-x86_64.tar.gz"
+          WINDOWS_X86_64_ASSET="euv-agent-${VERSION}-windows-x86_64.zip"
+          WINDOWS_ARM64_ASSET="euv-agent-${VERSION}-windows-aarch64.zip"
+          LINUX_X86_64_ASSET="euv-agent-${VERSION}-linux-x86_64.tar.gz"
+          LINUX_ARM64_ASSET="euv-agent-${VERSION}-linux-aarch64.tar.gz"
           WASM_ASSET="euv-agent-${VERSION}-web-wasm.tar.gz"
           SRC_ASSET="${{ github.event.repository.name }}-${VERSION}.tar.gz"
+          CHECKSUMS_ASSET="SHA256SUMS.txt"
           EXPECTED_ASSETS=(
-            "$APK_ASSET"
-            "$IOS_ASSET"
-            "$MACOS_ASSET"
-            "$WINDOWS_ASSET"
-            "$LINUX_ASSET"
+            "$APK_ARM64_ASSET"
+            "$APK_ARMV7_ASSET"
+            "$APK_X86_64_ASSET"
+            "$IOS_SIM_ARM64_ASSET"
+            "$IOS_ARM64_ASSET"
+            "$IOS_SIM_X86_64_ASSET"
+            "$MACOS_ARM64_ASSET"
+            "$MACOS_X86_64_ASSET"
+            "$WINDOWS_X86_64_ASSET"
+            "$WINDOWS_ARM64_ASSET"
+            "$LINUX_X86_64_ASSET"
+            "$LINUX_ARM64_ASSET"
             "$WASM_ASSET"
             "$SRC_ASSET"
           )
@@ -661,20 +876,35 @@ jobs:
             test -s "release-assets/${asset}"
             UPLOAD_PATHS+=("release-assets/${asset}")
           done
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd release-assets && sha256sum "${EXPECTED_ASSETS[@]}" > "${CHECKSUMS_ASSET}")
+          else
+            (cd release-assets && shasum -a 256 "${EXPECTED_ASSETS[@]}" > "${CHECKSUMS_ASSET}")
+          fi
+          test -s "release-assets/${CHECKSUMS_ASSET}"
+          UPLOAD_PATHS+=("release-assets/${CHECKSUMS_ASSET}")
           NOTES_FILE="$(mktemp)"
           trap 'rm -f "$NOTES_FILE"' EXIT
           {
             printf '## Release %s\n\n' "$TAG"
             printf '### Multi-Platform Installers & Client Packages\n\n'
-            printf '| Platform | Package | Download |\n'
-            printf '| --- | --- | --- |\n'
-            printf '| Android (`arm64-v8a`) | `%s` | [Download APK](%s/%s) |\n' "$APK_ASSET" "$BASE_URL" "$APK_ASSET"
-            printf '| iOS / iPadOS Simulator (`arm64`) | `%s` | [Download .app Bundle](%s/%s) |\n' "$IOS_ASSET" "$BASE_URL" "$IOS_ASSET"
-            printf '| macOS (`arm64`) | `%s` | [Download macOS](%s/%s) |\n' "$MACOS_ASSET" "$BASE_URL" "$MACOS_ASSET"
-            printf '| Windows (`x86_64`) | `%s` | [Download Windows](%s/%s) |\n' "$WINDOWS_ASSET" "$BASE_URL" "$WINDOWS_ASSET"
-            printf '| Linux (`x86_64`) | `%s` | [Download Linux](%s/%s) |\n' "$LINUX_ASSET" "$BASE_URL" "$LINUX_ASSET"
-            printf '| WebAssembly (`wasm32`) | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
-            printf '| Source Archive | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
+            printf '| Platform | Architecture | Package | Download |\n'
+            printf '| --- | --- | --- | --- |\n'
+            printf '| Android | `arm64-v8a` | `%s` | [Download APK](%s/%s) |\n' "$APK_ARM64_ASSET" "$BASE_URL" "$APK_ARM64_ASSET"
+            printf '| Android | `armeabi-v7a` | `%s` | [Download APK](%s/%s) |\n' "$APK_ARMV7_ASSET" "$BASE_URL" "$APK_ARMV7_ASSET"
+            printf '| Android | `x86_64` | `%s` | [Download APK](%s/%s) |\n' "$APK_X86_64_ASSET" "$BASE_URL" "$APK_X86_64_ASSET"
+            printf '| iOS / iPadOS Simulator | `arm64` | `%s` | [Download .app Bundle](%s/%s) |\n' "$IOS_SIM_ARM64_ASSET" "$BASE_URL" "$IOS_SIM_ARM64_ASSET"
+            printf '| iOS / iPadOS Device Library | `arm64` | `%s` | [Download Library](%s/%s) |\n' "$IOS_ARM64_ASSET" "$BASE_URL" "$IOS_ARM64_ASSET"
+            printf '| iOS / iPadOS Simulator Library | `x86_64` | `%s` | [Download Library](%s/%s) |\n' "$IOS_SIM_X86_64_ASSET" "$BASE_URL" "$IOS_SIM_X86_64_ASSET"
+            printf '| macOS (Apple Silicon) | `arm64` | `%s` | [Download macOS](%s/%s) |\n' "$MACOS_ARM64_ASSET" "$BASE_URL" "$MACOS_ARM64_ASSET"
+            printf '| macOS (Intel) | `x86_64` | `%s` | [Download macOS](%s/%s) |\n' "$MACOS_X86_64_ASSET" "$BASE_URL" "$MACOS_X86_64_ASSET"
+            printf '| Windows | `x86_64` | `%s` | [Download Windows](%s/%s) |\n' "$WINDOWS_X86_64_ASSET" "$BASE_URL" "$WINDOWS_X86_64_ASSET"
+            printf '| Windows | `aarch64` | `%s` | [Download Windows](%s/%s) |\n' "$WINDOWS_ARM64_ASSET" "$BASE_URL" "$WINDOWS_ARM64_ASSET"
+            printf '| Linux | `x86_64` | `%s` | [Download Linux](%s/%s) |\n' "$LINUX_X86_64_ASSET" "$BASE_URL" "$LINUX_X86_64_ASSET"
+            printf '| Linux | `aarch64` | `%s` | [Download Linux](%s/%s) |\n' "$LINUX_ARM64_ASSET" "$BASE_URL" "$LINUX_ARM64_ASSET"
+            printf '| WebAssembly | `wasm32` | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
+            printf '| Source Archive | `src` | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
+            printf '| SHA-256 Checksums | `all` | `%s` | [Download SHA256SUMS](%s/%s) |\n' "$CHECKSUMS_ASSET" "$BASE_URL" "$CHECKSUMS_ASSET"
           } > "$NOTES_FILE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$TAG" = "v$VERSION"

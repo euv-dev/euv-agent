@@ -215,9 +215,13 @@ fn chat_floating_chrome_zero_jump_symmetric_spacers_detached_popovers_and_jump_t
         find_rect_by_a11y_label(&app, "Chat bottom safe scroll zone")
             .expect("bottom safe scroll spacer must be mounted");
     assert!(
-        (top_spacer_rect.get_height() - bottom_spacer_rect.get_height()).abs() <= 0.01,
-        "top and bottom safe-scroll spacers must have equal symmetric height: top={} bottom={}",
-        top_spacer_rect.get_height(),
+        top_spacer_rect.get_height() >= 44.0 && top_spacer_rect.get_height() <= 72.0,
+        "top safe-scroll spacer must clear only the floating header without Run Details height: top={}",
+        top_spacer_rect.get_height()
+    );
+    assert!(
+        bottom_spacer_rect.get_height() >= CHAT_SYMMETRIC_CHROME_MIN_PAD_PX - 0.5,
+        "bottom safe-scroll spacer must clear the floating composer dock: bottom={}",
         bottom_spacer_rect.get_height()
     );
     state.handle_chat_scroll(0.0, 0.0, false, false);

@@ -53,32 +53,51 @@ fn scroll_text_into_view_and_click_a2a(app: &mut App, label: &str) {
         },
         None,
     );
-    let Some((nid, target_bounds)) = found else {
+    let Some((nid, _)) = found else {
         return;
     };
-    let scroll_opt: Option<Rect> = app.get_scene().with_read(
-        |tree: &SceneTree| {
+    let scroll_ancestors: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Vec<NodeId> {
+            let mut out: Vec<NodeId> = Vec::new();
             let mut cur: Option<NodeId> = Some(nid);
             while let Some(id) = cur {
-                let n: &SceneNode = tree.get_node(id)?;
+                let Some(n) = tree.get_node(id) else {
+                    break;
+                };
                 if matches!(n.get_kind(), NodeKind::ScrollView) {
-                    return tree.node_screen_bounds(id);
+                    out.push(id);
                 }
                 cur = n.parent_id();
             }
-            None
+            out.reverse();
+            out
         },
-        None,
+        Vec::new(),
     );
-    if let Some(sb) = scroll_opt {
-        let sx: f32 = sb.get_x() + sb.get_width() * 0.5;
-        let sy: f32 = sb.get_y() + sb.get_height() * 0.5;
-        let dy: f32 = target_bounds.get_y() + target_bounds.get_height() * 0.5 - sy;
-        if dy.abs() > 4.0 {
-            let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(sx, sy)));
-            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
-            let _: FrameStats = settle_app_animations(app);
+    for scroll_id in scroll_ancestors.into_iter() {
+        let pair: Option<(Rect, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<(Rect, Rect)> {
+                Some((
+                    tree.node_screen_bounds(scroll_id)?,
+                    tree.node_screen_bounds(nid)?,
+                ))
+            },
+            None,
+        );
+        if let Some((sb, target_bounds)) = pair {
+            let sx: f32 = sb.get_x() + sb.get_width() * 0.5;
+            let sy: f32 = sb.get_y() + sb.get_height() * 0.5;
+            let dx: f32 = target_bounds.get_x() + target_bounds.get_width() * 0.5 - sx;
+            let dy: f32 = target_bounds.get_y() + target_bounds.get_height() * 0.5 - sy;
+            if dx.abs() > 4.0 || dy.abs() > 4.0 {
+                let wid: WindowId = app.get_window_state().get_id();
+                app.dispatch_window_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::mouse(sx, sy),
+                ));
+                app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+                let _: FrameStats = settle_app_animations(app);
+            }
         }
     }
     if let Some((cx, cy)) = find_text_center_in_app(app, label) {

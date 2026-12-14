@@ -856,10 +856,12 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(init_list_pad)
+        Flex::Shrink(FlexFactor::None)
     };
     let scroll_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Scroll)
@@ -867,8 +869,10 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     let outer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Paint::Background(pal.get_background())
+        Layout::Overflow(Overflow::Hidden)
     };
     let mut list_col: NodeId = NodeId::default();
     let root: NodeId = view! {

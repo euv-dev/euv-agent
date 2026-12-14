@@ -1430,10 +1430,14 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(compute_pad(init_safe, init_vp_w))
+        Flex::Shrink(FlexFactor::None)
     };
     let scroll_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Scroll)
         Paint::Background(pal.get_background())

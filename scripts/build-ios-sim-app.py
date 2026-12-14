@@ -182,6 +182,8 @@ def render_info_plist(version: str, build_number: str, bundle_id: str) -> str:
         <integer>1</integer>
         <integer>2</integer>
     </array>
+    <key>UIFileSharingEnabled</key><true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>UIRequiresFullScreen</key><false/>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key>
@@ -317,8 +319,11 @@ def generate_ios_host_project(
         "#import <UIKit/UIKit.h>",
         (
             "#import <AVFoundation/AVFoundation.h>\n"
+            "#import <Security/Security.h>\n"
             "#import <UIKit/UIKit.h>\n"
             "#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>\n"
+            "static void euv_agent_ios_prepare_persistent_storage(void);\n"
+            "static void euv_agent_ios_sync_config_to_keychain(void);\n"
             "int32_t euv_agent_ios_request_attachment_picker(void);\n"
             "int32_t euv_agent_ios_take_picked_attachment_path(char *out_buf, size_t out_cap);\n"
             "int32_t euv_agent_ios_share_text_or_file(const char *title, const char *content, const char *file_path);\n"
@@ -570,6 +575,113 @@ def generate_ios_host_project(
             "        return err == nil ? 1 : 0;\n"
             '    } @catch (NSException *ex) { NSLog(@"euv-ios set_audio_output_route exception: %@", ex); return 0; }\n'
             "}\n\n"
+            "static NSString *gEuvIosPersistentDataDir = nil;\n"
+            'static NSString * const kEuvIosKeychainService = @"dev.euv.agent.persistent-config";\n\n'
+            "static void euv_agent_ios_keychain_write(NSString *account, NSData *payload) {\n"
+            "    if (account.length == 0 || payload.length == 0) {\n"
+            "        return;\n"
+            "    }\n"
+            "    NSDictionary *query = @{\n"
+            "        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,\n"
+            "        (__bridge id)kSecAttrService: kEuvIosKeychainService,\n"
+            "        (__bridge id)kSecAttrAccount: account,\n"
+            "    };\n"
+            "    NSDictionary *attrs = @{\n"
+            "        (__bridge id)kSecValueData: payload,\n"
+            "        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlock,\n"
+            "    };\n"
+            "    OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)attrs);\n"
+            "    if (status == errSecItemNotFound) {\n"
+            "        NSMutableDictionary *addQuery = [query mutableCopy];\n"
+            "        addQuery[(__bridge id)kSecValueData] = payload;\n"
+            "        addQuery[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;\n"
+            "        SecItemAdd((__bridge CFDictionaryRef)addQuery, NULL);\n"
+            "    }\n"
+            "}\n\n"
+            "static NSData *euv_agent_ios_keychain_read(NSString *account) {\n"
+            "    if (account.length == 0) {\n"
+            "        return nil;\n"
+            "    }\n"
+            "    NSDictionary *query = @{\n"
+            "        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,\n"
+            "        (__bridge id)kSecAttrService: kEuvIosKeychainService,\n"
+            "        (__bridge id)kSecAttrAccount: account,\n"
+            "        (__bridge id)kSecReturnData: @YES,\n"
+            "        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,\n"
+            "    };\n"
+            "    CFTypeRef result = NULL;\n"
+            "    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);\n"
+            "    if (status == errSecSuccess && result != NULL) {\n"
+            "        return (__bridge_transfer NSData *)result;\n"
+            "    }\n"
+            "    return nil;\n"
+            "}\n\n"
+            "static void euv_agent_ios_sync_config_to_keychain(void) {\n"
+            "    if (gEuvIosPersistentDataDir.length == 0) {\n"
+            "        return;\n"
+            "    }\n"
+            "    @try {\n"
+            '        for (NSString *fname in @[@"config.json", @"secrets.json"]) {\n'
+            "            NSString *fpath = [gEuvIosPersistentDataDir stringByAppendingPathComponent:fname];\n"
+            "            NSData *raw = [NSData dataWithContentsOfFile:fpath];\n"
+            "            if (raw.length > 0) {\n"
+            "                euv_agent_ios_keychain_write(fname, raw);\n"
+            "            }\n"
+            "        }\n"
+            "    } @catch (NSException *ignored) {}\n"
+            "}\n\n"
+            "static void euv_agent_ios_prepare_persistent_storage(void) {\n"
+            "    @try {\n"
+            "        NSFileManager *fm = [NSFileManager defaultManager];\n"
+            "        NSArray<NSURL *> *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask];\n"
+            "        NSURL *docsDir = docs.firstObject;\n"
+            "        if (!docsDir) {\n"
+            "            return;\n"
+            "        }\n"
+            '        NSURL *persistentRoot = [docsDir URLByAppendingPathComponent:@"EuvAgent" isDirectory:YES];\n'
+            '        NSURL *dataDir = [persistentRoot URLByAppendingPathComponent:@".euv-agent" isDirectory:YES];\n'
+            '        NSURL *wsDir = [persistentRoot URLByAppendingPathComponent:@"workspace" isDirectory:YES];\n'
+            "        [fm createDirectoryAtURL:dataDir withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            "        [fm createDirectoryAtURL:wsDir withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            '        NSString *legacyData = [NSHomeDirectory() stringByAppendingPathComponent:@".euv-agent"];\n'
+            "        if ([fm fileExistsAtPath:legacyData]) {\n"
+            "            NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:legacyData error:nil];\n"
+            "            for (NSString *item in items) {\n"
+            "                NSString *src = [legacyData stringByAppendingPathComponent:item];\n"
+            "                NSString *dst = [dataDir.path stringByAppendingPathComponent:item];\n"
+            "                if (![fm fileExistsAtPath:dst]) {\n"
+            "                    [fm copyItemAtPath:src toPath:dst error:nil];\n"
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "        gEuvIosPersistentDataDir = [dataDir.path copy];\n"
+            '        for (NSString *fname in @[@"config.json", @"secrets.json"]) {\n'
+            "            NSString *fpath = [dataDir.path stringByAppendingPathComponent:fname];\n"
+            "            if (![fm fileExistsAtPath:fpath]) {\n"
+            "                NSData *saved = euv_agent_ios_keychain_read(fname);\n"
+            "                if (saved.length > 0) {\n"
+            "                    [saved writeToFile:fpath atomically:YES];\n"
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            '        setenv("EUV_AGENT_HOME", [persistentRoot.path UTF8String], 1);\n'
+            '        setenv("EUV_AGENT_WORKSPACE", [wsDir.path UTF8String], 1);\n'
+            "        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification\n"
+            "                                                          object:nil\n"
+            "                                                           queue:[NSOperationQueue mainQueue]\n"
+            "                                                      usingBlock:^(NSNotification *note) {\n"
+            "            (void)note;\n"
+            "            euv_agent_ios_sync_config_to_keychain();\n"
+            "        }];\n"
+            "        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillTerminateNotification\n"
+            "                                                          object:nil\n"
+            "                                                           queue:[NSOperationQueue mainQueue]\n"
+            "                                                      usingBlock:^(NSNotification *note) {\n"
+            "            (void)note;\n"
+            "            euv_agent_ios_sync_config_to_keychain();\n"
+            "        }];\n"
+            "    } @catch (NSException *ignored) {}\n"
+            "}\n\n"
             "void euv_ios_request_frame_wakeup(void) {"
         ),
         "ios main.m attachment picker and share C-ABI helpers",
@@ -597,6 +709,7 @@ def generate_ios_host_project(
             "        if (preferredLang.length > 0) {\n"
             '            setenv("EUV_AGENT_LOCALE", [preferredLang UTF8String], 1);\n'
             "        }\n"
+            "        euv_agent_ios_prepare_persistent_storage();\n"
             "        euv_agent_ios_configure_audio_session();\n"
             "        return UIApplicationMain(argc, argv, nil, NSStringFromClass([EuvAppDelegate class]));"
         ),

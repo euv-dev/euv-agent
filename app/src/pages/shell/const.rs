@@ -291,8 +291,8 @@ pub const SHELL_BOTTOM_SHEET_HANDLE_H_PX: f32 = 4.0;
 /// Accessible label for the mobile bottom-sheet drag handle bar.
 pub const SHELL_BOTTOM_SHEET_HANDLE_A11Y: &str = "Drag handle for Files bottom sheet";
 
-/// Minimum mobile touch target edge dimension in logical pixels (`44px`, HIG/WCAG AA).
-pub const SHELL_MOBILE_TOUCH_TARGET_PX: f32 = 44.0;
+/// Compact mobile icon button edge dimension in logical pixels (`32px`, aligned with `SHELL_ICON_BTN_SIZE_PX` and `euv` `SHELL_TOPBAR_CONTROL_HEIGHT`).
+pub const SHELL_MOBILE_TOUCH_TARGET_PX: f32 = 32.0;
 
 /// Viewport logical width threshold below which compact modals switch to a full-width mobile sheet (`640px`).
 pub const SHELL_MOBILE_SHEET_BREAKPOINT_PX: f32 = 640.0;
@@ -304,10 +304,10 @@ pub const SHELL_BTN_MORE_ACTIONS: &str = "More Actions";
 pub(crate) const SHELL_PICKER_MAX_W_PX: f32 = 340.0;
 
 /// Uniform logical row height in pixels for target options inside the New Chat Target Picker.
-pub(crate) const SHELL_PICKER_ROW_H_PX: f32 = 52.0;
+pub(crate) const SHELL_PICKER_ROW_H_PX: f32 = 46.0;
 
 /// Uniform logical height in pixels for the `Pair New PC (Scan QR)` quick-action button.
-pub(crate) const SHELL_PICKER_FOOTER_H_PX: f32 = 36.0;
+pub(crate) const SHELL_PICKER_FOOTER_H_PX: f32 = 32.0;
 
 /// Square logical badge edge size in pixels wrapping each target vector icon in the picker.
 pub(crate) const SHELL_PICKER_ICON_BOX_PX: f32 = 28.0;
@@ -345,11 +345,11 @@ pub(crate) const SHELL_MOBILE_SHEET_WIDTH_PERCENT: f32 = 98.0;
 /// Maximum height percentage for compact configuration modals rendered as a mobile full-width sheet (`94%`).
 pub(crate) const SHELL_MOBILE_SHEET_MAX_H_PERCENT: f32 = 94.0;
 
-/// Logical width in pixels for the top header overflow actions popover menu (`212px`).
-pub(crate) const SHELL_OVERFLOW_MENU_WIDTH_PX: f32 = 212.0;
+/// Logical width in pixels for the top header overflow actions popover menu (`232px`).
+pub(crate) const SHELL_OVERFLOW_MENU_WIDTH_PX: f32 = 232.0;
 
-/// Minimum logical row height in pixels for top header overflow menu items (`44px`).
-pub(crate) const SHELL_OVERFLOW_MENU_ITEM_H_PX: f32 = 44.0;
+/// Compact logical row height in pixels for top header overflow menu items (`34px`).
+pub(crate) const SHELL_OVERFLOW_MENU_ITEM_H_PX: f32 = 34.0;
 
 /// Z-index layer hosting the top header overflow actions popover above workspace chrome.
 pub(crate) const SHELL_OVERFLOW_MENU_Z_INDEX: i32 = 940;

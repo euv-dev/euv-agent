@@ -4647,26 +4647,8 @@ where
     let geo: ThemeGeometry = tokens.get_geometry();
     let surf: SurfaceColors =
         pal.interaction_colors(InteractionRole::NavItem, is_active, false, false);
-    let bg_col: Color = if is_active {
-        surf.get_bg()
-    } else if is_rail {
-        COLOR_TRANSPARENT
-    } else {
-        pal.get_secondary()
-    };
-    let fg_col: Color = surf.get_fg();
-    let border_col: Color = if is_active {
-        pal.get_primary()
-    } else if is_rail {
-        COLOR_TRANSPARENT
-    } else {
-        pal.get_border()
-    };
-    let border_w: f32 = if is_active || !is_rail {
-        geo.get_border_width()
-    } else {
-        0.0
-    };
+    let hover_surf: SurfaceColors =
+        pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
     let height_px: f32 = if is_compact {
         SET_NAV_PILL_MOBILE_H_PX
     } else {
@@ -4677,16 +4659,32 @@ where
     } else {
         FontWeight::Medium
     };
-    let lbl_style: Style = style! {
-        Text::Size(Length::Number(13.0))
-        Text::Weight(weight)
-        Text::Color(fg_col)
-        Text::Overflow(TextOverflow::Ellipsis)
-        Layout::Overflow(Overflow::Hidden)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let btn_style: Style = if is_rail {
-        style! {
+    if is_rail {
+        let bg_col: Color = if is_active {
+            surf.get_bg()
+        } else {
+            COLOR_TRANSPARENT
+        };
+        let fg_col: Color = surf.get_fg();
+        let border_col: Color = if is_active {
+            pal.get_primary()
+        } else {
+            COLOR_TRANSPARENT
+        };
+        let border_w: f32 = if is_active {
+            geo.get_border_width()
+        } else {
+            0.0
+        };
+        let lbl_style: Style = style! {
+            Text::Size(Length::Number(13.0))
+            Text::Weight(weight)
+            Text::Color(fg_col)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Layout::Overflow(Overflow::Hidden)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let btn_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(height_px))
             Flex::Direction(FlexDirection::Row)
@@ -4698,34 +4696,115 @@ where
             Paint::Radius(Length::Number(geo.get_radius_md()))
             Flex::Shrink(FlexFactor::None)
             Interact::Cursor(CursorIcon::Pointer)
-        }
-    } else {
-        style! {
-            Width::Size(Length::FitContent)
-            Height::Size(Length::Number(height_px))
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::Center)
-            Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-            Paint::Background(bg_col)
+        };
+        let hover_paint: PaintStyle = style! {
+            Paint::Background(if is_active { bg_col } else { hover_surf.get_bg() })
             Paint::Border(Border::new(border_w, border_col))
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Flex::Shrink(FlexFactor::None)
-            Interact::Cursor(CursorIcon::Pointer)
+            Paint::Radius(Length::Number(geo.get_radius_md()))
         }
+        .get_paint();
+        let node: NodeId = view! {
+            row {
+                style: btn_style
+                role: A11yRole::Button
+                a11y_label: label.to_string()
+                on_click: on_click
+                text {
+                    style: lbl_style
+                    { label }
+                }
+            }
+        };
+        current_context().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(n) = tree.get_node_mut(node) {
+                    let _: &mut SceneNode = n.set_hover_style(Some(hover_paint));
+                    let _: &mut InteractionState = n.get_mut_interaction().set_focusable(true);
+                }
+            },
+            (),
+        );
+        return node;
+    }
+    let fg_col: Color = if is_active {
+        pal.get_primary()
+    } else {
+        pal.get_muted_foreground()
     };
-    view! {
-        row {
-            style: btn_style
-            role: A11yRole::Button
+    let indicator_col: Color = if is_active {
+        pal.get_primary()
+    } else {
+        COLOR_TRANSPARENT
+    };
+    let lbl_style: Style = style! {
+        Text::Size(Length::Number(13.0))
+        Text::Weight(weight)
+        Text::Color(fg_col)
+        Text::Overflow(TextOverflow::Clip)
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let lbl_row_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Grow(FlexFactor::One)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Space::Padding(Edges::new(0.0, 12.0, 0.0, 12.0))
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let indicator_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(SET_TAB_INDICATOR_H_PX))
+        Paint::Background(indicator_col)
+        Paint::Radius(Length::Number(1.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let tab_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(height_px))
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Stretch)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Paint::Background(COLOR_TRANSPARENT)
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let hover_paint: PaintStyle = style! {
+        Paint::Background(hover_surf.get_bg())
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+    }
+    .get_paint();
+    let tab_node: NodeId = view! {
+        column {
+            style: tab_style
+            role: A11yRole::Tab
             a11y_label: label.to_string()
             on_click: on_click
-            text {
-                style: lbl_style
-                { label }
+            row {
+                style: lbl_row_style
+                text {
+                    style: lbl_style
+                    { label }
+                }
+            }
+            view {
+                style: indicator_style
             }
         }
-    }
+    };
+    current_context().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(tab_node) {
+                let _: &mut SceneNode = n.set_hover_style(Some(hover_paint));
+                let _: &mut InteractionState = n.get_mut_interaction().set_focusable(true);
+            }
+        },
+        (),
+    );
+    tab_node
 }
 
 /// Mounts the unified 5-category Settings studio (`General`, `Models`, `Voice & Audio`, `Agent & Safety`, `Extensions & Sync`) backed by `ClientConfigBundle`.
@@ -5016,12 +5095,27 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 }
             }];
         }
-        let mobile_bar_style: Style = style! {
+        let mobile_tab_scroll_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(SET_NAV_PILL_MOBILE_H_PX + 2.0))
             Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopScroll(Toggle::On)
+            Flex::Shrink(FlexFactor::None)
+        };
+        let tab_divider_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
+            Paint::Background(cur_tok.get_palette().get_border())
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let tab_header_col_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
             Flex::Shrink(FlexFactor::None)
         };
         let mobile_col_style: Style = style! {
@@ -5033,9 +5127,17 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
         vec![view! {
             column {
                 style: mobile_col_style
-                row {
-                    style: mobile_bar_style
-                    bind_children: build_category_nav
+                column {
+                    style: tab_header_col_style
+                    scroll {
+                        style: mobile_tab_scroll_style
+                        role: A11yRole::TabList
+                        a11y_label: SET_TAB_BAR_A11Y.to_string()
+                        bind_children: build_category_nav
+                    }
+                    view {
+                        style: tab_divider_style
+                    }
                 }
                 column {
                     style: tab_content_style

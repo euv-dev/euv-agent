@@ -2615,6 +2615,29 @@ fn web_speak_via_speech_synthesis<F>(
     on_state(true, Some(notice));
 }
 
+/// Clears active Web cloud-TTS state for `gen_id` and notifies the UI callback with a remote error message.
+///
+/// # Arguments
+///
+/// - `u64` - Monotonic Web TTS playback generation identifier.
+/// - `&Rc<F>` - Shared UI state callback.
+/// - `String` - Actionable remote TTS failure diagnostic.
+#[cfg(target_arch = "wasm32")]
+fn web_finish_cloud_tts_error<F>(gen_id: u64, cb: &Rc<F>, err_msg: String)
+where
+    F: Fn(bool, Option<String>) + 'static,
+{
+    WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut()
+            && guard.generation == gen_id
+        {
+            guard.speaking = false;
+            guard.abort_controller = None;
+        }
+    });
+    cb(false, Some(err_msg));
+}
+
 /// Speaks `text` in the browser using either Cloud OpenAI-compatible `/audio/speech` + Web Audio `AnalyserNode` playback (when `api-openai-tts` is selected with a resolved API key) or instant browser `window.speechSynthesis` with organic orb cadence metering.
 ///
 /// # Arguments
@@ -2659,19 +2682,18 @@ pub fn web_tts_speak<F>(
         Some(fallback_api_key)
     };
     let api_key: String = resolve_voice_api_key_with_fallback(&clean, fb_key_opt);
-    if !want_cloud || api_key.is_empty() {
+    if !want_cloud {
         web_unlock_audio_context_only();
         WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
             if let Ok(mut guard) = slot.try_borrow_mut() {
                 guard.speech_primed = true;
             }
         });
-        let notice: Option<String> = if want_cloud && api_key.is_empty() {
-            Some(MSG_WEB_TTS_NO_KEY_FALLBACK.to_string())
-        } else {
-            None
-        };
-        web_speak_via_speech_synthesis(&spoken, &clean, gen_id, cb, notice);
+        web_speak_via_speech_synthesis(&spoken, &clean, gen_id, cb, None);
+        return;
+    }
+    if api_key.is_empty() {
+        cb(false, Some(MSG_WEB_TTS_NO_KEY_FALLBACK.to_string()));
         return;
     }
     web_tts_unlock_audio();
@@ -2679,7 +2701,10 @@ pub fn web_tts_speak<F>(
     let endpoint: String = format!("{base_url}{WEB_TTS_SPEECH_PATH}");
     let payload: Value = build_openai_tts_payload(&clean, &spoken, false);
     let Ok(body_json) = to_string(&payload) else {
-        web_speak_via_speech_synthesis(&spoken, &clean, gen_id, cb, None);
+        cb(
+            false,
+            Some("Remote TTS payload encoding failed.".to_string()),
+        );
         return;
     };
     let abort_ctrl: Option<AbortController> = AbortController::new().ok();
@@ -2724,13 +2749,7 @@ pub fn web_tts_speak<F>(
         let resp: Response = match fetch_res {
             Ok(r) => r,
             Err(err) => {
-                web_speak_via_speech_synthesis(
-                    &spoken,
-                    &clean,
-                    gen_id,
-                    cb,
-                    Some(format!("Cloud TTS failed ({err}); using Browser Speech.")),
-                );
+                web_finish_cloud_tts_error(gen_id, &cb, format!("Remote TTS API failed: {err}"));
                 return;
             }
         };
@@ -2748,14 +2767,10 @@ pub fn web_tts_speak<F>(
         let array_buf: ArrayBuffer = match ab_res {
             Ok(ab) => ab,
             Err(err) => {
-                web_speak_via_speech_synthesis(
-                    &spoken,
-                    &clean,
+                web_finish_cloud_tts_error(
                     gen_id,
-                    cb,
-                    Some(format!(
-                        "Cloud TTS read failed ({err}); using Browser Speech."
-                    )),
+                    &cb,
+                    format!("Remote TTS audio read failed: {err}"),
                 );
                 return;
             }
@@ -2763,12 +2778,10 @@ pub fn web_tts_speak<F>(
         let ctx: AudioContext = match web_ensure_audio_context() {
             Ok(c) => c,
             Err(err) => {
-                web_speak_via_speech_synthesis(
-                    &spoken,
-                    &clean,
+                web_finish_cloud_tts_error(
                     gen_id,
-                    cb,
-                    Some(format!("{err} Falling back to Browser Speech.")),
+                    &cb,
+                    format!("Remote TTS audio playback unavailable: {err}"),
                 );
                 return;
             }
@@ -2801,14 +2814,10 @@ pub fn web_tts_speak<F>(
         let audio_buf: AudioBuffer = match decode_res {
             Ok(b) => b,
             Err(err) => {
-                web_speak_via_speech_synthesis(
-                    &spoken,
-                    &clean,
+                web_finish_cloud_tts_error(
                     gen_id,
-                    cb,
-                    Some(format!(
-                        "Cloud TTS decode failed ({err}); using Browser Speech."
-                    )),
+                    &cb,
+                    format!("Remote TTS audio decode failed: {err}"),
                 );
                 return;
             }

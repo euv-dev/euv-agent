@@ -1,8 +1,6 @@
 name: Build Android Native
 
 on:
-  push:
-    branches: [master]
   pull_request:
     branches: [master]
   merge_group:
@@ -21,6 +19,8 @@ defaults:
 
 env:
   CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
 
 jobs:
   android-native-apk:
@@ -128,6 +128,11 @@ jobs:
 
       - name: Verify Android NDK target compilation and build signed release APK
         id: package
+        env:
+          EUV_ANDROID_KEYSTORE_BASE64: ${{ secrets.EUV_ANDROID_KEYSTORE_BASE64 }}
+          EUV_ANDROID_KEYSTORE_PASS: ${{ secrets.EUV_ANDROID_KEYSTORE_PASS }}
+          EUV_ANDROID_KEY_PASS: ${{ secrets.EUV_ANDROID_KEY_PASS }}
+          EUV_ANDROID_KEY_ALIAS: ${{ secrets.EUV_ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           VERSION="$(python3 -B scripts/package_version.py)"
@@ -139,6 +144,7 @@ jobs:
             --version "$VERSION" \
             --out-file "dist/android/EuvAgent-${VERSION}-${{ matrix.abi }}.apk"
           aapt2 dump badging "dist/android/EuvAgent-${VERSION}-${{ matrix.abi }}.apk" | grep -F "versionName='$VERSION'"
+          apksigner verify --print-certs "dist/android/EuvAgent-${VERSION}-${{ matrix.abi }}.apk"
           ls -lh "dist/android/EuvAgent-${VERSION}-${{ matrix.abi }}.apk"
 
       - name: Upload Android APK artifact

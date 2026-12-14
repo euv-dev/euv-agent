@@ -699,3 +699,170 @@ pub fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion
         .with_offset(Point::new(0.0, MOTION_REVEAL_Y_PX), Point::new(0.0, 0.0));
     tree.start_transition(transition);
 }
+
+/// Smoothly hides or reveals a floating chrome bar (`header_wrap`, `inspector_host`, `composer_dock`) using slide + opacity transitions while respecting `reduced_motion` and caller-specified visible `PointerEvents`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Live mutable scene tree.
+/// - `NodeId` - Floating chrome bar node handle.
+/// - `bool` - `true` to slide out and hide, `false` to slide back in and show.
+/// - `f32` - Signed vertical off-screen slide offset in logical pixels (negative slides upward, positive slides downward).
+/// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling transition frames.
+/// - `PointerEvents` - Pointer-event mode applied when visible (`PointerEvents::None` for pass-through portals).
+pub fn animate_chrome_bar_visibility_with_pointer(
+    tree: &mut SceneTree,
+    node: NodeId,
+    hidden: bool,
+    fallback_slide_dy: f32,
+    reduced_motion: bool,
+    visible_pointer_events: PointerEvents,
+) {
+    let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+    let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
+    let measured_h: f32 = tree
+        .get_node(node)
+        .map(|scene_node: &SceneNode| scene_node.get_layout_box().get_bounds().get_height())
+        .unwrap_or(0.0);
+    let sign: f32 = if fallback_slide_dy < 0.0 { -1.0 } else { 1.0 };
+    let slide_dist: f32 = if measured_h.is_finite() && measured_h > 1.0 {
+        measured_h + 12.0
+    } else {
+        fallback_slide_dy.abs().max(24.0)
+    };
+    let target_off_y: f32 = sign * slide_dist;
+    let parent_opt: Option<NodeId> = tree
+        .get_node(node)
+        .and_then(|scene_node: &SceneNode| scene_node.parent_id());
+    if reduced_motion {
+        tree.cancel_node_transitions(node);
+        let desired_display: Display = if hidden { Display::None } else { Display::Flex };
+        let desired_ptr: PointerEvents = if hidden {
+            PointerEvents::None
+        } else {
+            visible_pointer_events
+        };
+        if let Some(scene_node) = tree.get_node_mut(node) {
+            let style_mut: &mut Style = scene_node.get_mut_style();
+            let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(desired_display);
+            let _: &mut PaintStyle = style_mut
+                .get_mut_paint()
+                .set_pointer_events(desired_ptr)
+                .set_opacity(if hidden { 0.0 } else { 1.0 })
+                .set_transform(if hidden {
+                    Transform2D::new(0.0, target_off_y, 1.0, 1.0, 0.0)
+                } else {
+                    Transform2D::default()
+                });
+        }
+        tree.mark_dirty(node, dirty_all);
+        if let Some(parent_id) = parent_opt {
+            tree.mark_dirty(parent_id, dirty_all);
+        }
+        return;
+    }
+    let was_displayed: bool = is_node_displayed(tree, node);
+    if hidden {
+        if !was_displayed {
+            tree.cancel_node_transitions(node);
+            if let Some(scene_node) = tree.get_node_mut(node) {
+                let _: &mut PaintStyle = scene_node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(0.0)
+                    .set_transform(Transform2D::new(0.0, target_off_y, 1.0, 1.0, 0.0));
+                tree.mark_dirty(node, DIRTY_PAINT);
+            }
+            return;
+        }
+        let cur_op: f32 = read_node_opacity(tree, node, 1.0);
+        let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, node);
+        tree.clear_subtree_hover(node);
+        tree.cancel_node_transitions(node);
+        if let Some(scene_node) = tree.get_node_mut(node) {
+            let style_mut: &mut Style = scene_node.get_mut_style();
+            let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+            let _: &mut PaintStyle = style_mut
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::None)
+                .set_opacity(cur_op)
+                .set_transform(Transform2D::new(0.0, cur_ty, 1.0, 1.0, 0.0));
+        }
+        tree.mark_dirty(node, dirty_all);
+        let hide_tx: NodeTransition = NodeTransition::slide_fade(
+            node,
+            Point::new(0.0, cur_ty),
+            Point::new(0.0, target_off_y),
+            cur_op,
+            0.0,
+            MOTION_CHROME_HIDE_SECS,
+            true,
+        )
+        .with_easing(MOTION_EASE_EXIT);
+        tree.start_transition(hide_tx);
+    } else {
+        let start_op: f32 = if was_displayed {
+            read_node_opacity(tree, node, 0.0)
+        } else {
+            0.0
+        };
+        let start_ty: f32 = if was_displayed {
+            let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, node);
+            cur_ty
+        } else {
+            target_off_y
+        };
+        tree.cancel_node_transitions(node);
+        if let Some(scene_node) = tree.get_node_mut(node) {
+            let style_mut: &mut Style = scene_node.get_mut_style();
+            let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+            let _: &mut PaintStyle = style_mut
+                .get_mut_paint()
+                .set_pointer_events(visible_pointer_events)
+                .set_opacity(start_op)
+                .set_transform(Transform2D::new(0.0, start_ty, 1.0, 1.0, 0.0));
+        }
+        tree.mark_dirty(node, dirty_all);
+        if let Some(parent_id) = parent_opt {
+            tree.mark_dirty(parent_id, dirty_all);
+        }
+        let show_tx: NodeTransition = NodeTransition::slide_fade(
+            node,
+            Point::new(0.0, start_ty),
+            Point::new(0.0, 0.0),
+            start_op,
+            1.0,
+            MOTION_CHROME_SHOW_SECS,
+            false,
+        )
+        .with_easing(MOTION_EASE_ENTER);
+        tree.start_transition(show_tx);
+    }
+}
+
+/// Smoothly hides or reveals an interactive floating chrome bar (`header_wrap`, `composer_dock`) using slide + opacity transitions while respecting `reduced_motion`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Live mutable scene tree.
+/// - `NodeId` - Floating chrome bar node handle.
+/// - `bool` - `true` to slide out and hide, `false` to slide back in and show.
+/// - `f32` - Signed vertical off-screen slide offset in logical pixels (negative slides upward, positive slides downward).
+/// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling transition frames.
+pub fn animate_chrome_bar_visibility(
+    tree: &mut SceneTree,
+    node: NodeId,
+    hidden: bool,
+    fallback_slide_dy: f32,
+    reduced_motion: bool,
+) {
+    animate_chrome_bar_visibility_with_pointer(
+        tree,
+        node,
+        hidden,
+        fallback_slide_dy,
+        reduced_motion,
+        PointerEvents::Auto,
+    );
+}

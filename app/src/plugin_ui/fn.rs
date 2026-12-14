@@ -367,10 +367,13 @@ fn mount_minimal_plugin_scroll_stage(
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(gap_px))
         Space::Padding(init_pad)
+        Flex::Shrink(FlexFactor::None)
     };
     let scroll_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Scroll)
@@ -378,8 +381,10 @@ fn mount_minimal_plugin_scroll_stage(
     let outer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Paint::Background(pal.get_background())
+        Layout::Overflow(Overflow::Hidden)
     };
     let mut content_col: NodeId = NodeId::default();
     let root: NodeId = view! {

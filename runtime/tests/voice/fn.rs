@@ -2347,3 +2347,61 @@ fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
     kill_voice_capture_child(&mut sleeper);
     assert!(kill_started.elapsed() < Duration::from_secs(2));
 }
+
+#[test]
+fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
+    let dir: PathBuf = env::temp_dir().join("euv_agent_tts_strict_isolation");
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create tts isolation test dir");
+    let mut api_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = api_cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string())
+        .set_api_key(String::new())
+        .set_api_base_url("http://127.0.0.1:9".to_string());
+    let api_engine: VoiceEngineHandle = VoiceEngineHandle::new(api_cfg, dir.clone());
+    let hook_called: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let hook_ref: Arc<AtomicU8> = Arc::clone(&hook_called);
+    register_native_voice_bridge_hooks(
+        None,
+        Some(Arc::new(move |_text: &str, _voice: &str, _rate: f32| {
+            let _: u8 = hook_ref.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        None,
+    );
+    let api_res: Result<VoiceSynthesisResult, String> =
+        api_engine.speak_text_with_fallback("Hello remote", None, None);
+    register_native_voice_bridge_hooks(None, None, None);
+    assert!(
+        api_res.is_err(),
+        "remote api-tts without credentials must return error instead of falling back to local TTS"
+    );
+    assert_eq!(
+        hook_called.load(Ordering::Acquire),
+        0,
+        "remote api-tts must never invoke local native TTS bridge hook"
+    );
+
+    let mut local_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = local_cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_V1.to_string())
+        .set_api_base_url("http://127.0.0.1:9".to_string())
+        .set_api_key("sk-should-never-be-called".to_string());
+    let wav_out: PathBuf = dir.join("local_never_remote.wav");
+    let local_res: Result<VoiceSynthesisResult, String> = synthesize_to_wav_in_dir_with_fallback(
+        "Hello local",
+        &local_cfg,
+        &dir,
+        &wav_out,
+        Some("http://127.0.0.1:9"),
+        Some("sk-llm-should-never-be-called"),
+    );
+    if let Ok(res) = local_res {
+        assert_ne!(
+            res.get_backend_label(),
+            VOICE_BACKEND_OPENAI_TTS,
+            "local neural TTS must never route to remote OpenAI HTTP backend"
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

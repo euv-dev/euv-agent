@@ -775,6 +775,9 @@ pub const MSG_VOICE_CALL_FLUSH_EMPTY: &str =
 /// Immediate Voice Call status hint shown when the user clicks Download Voice Models.
 pub const MSG_VOICE_CALL_DOWNLOADING_MODELS: &str = "Downloading voice models…";
 
+/// Status message shown when locally cached voice models are already present and reused without re-downloading.
+pub const MSG_VOICE_CALL_MODELS_REUSED: &str = "Local voice models ready";
+
 /// Slash command trigger attaching a local image or text file to the next user prompt.
 pub const CMD_ATTACH_TRIGGER: &str = "/attach";
 

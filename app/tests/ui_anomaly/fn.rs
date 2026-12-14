@@ -1609,21 +1609,30 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
         collapsed_report.get_findings()
     );
     let _: usize = settle_motion_frames(&mut app, 10);
-    let run_details_pos: (f32, f32) = app
+    let legacy_run_details: Option<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            find_a11y_button_y_and_center(tree, CHAT_RUN_DETAILS_TOGGLE_A11Y)
+                .map(|(_, cx, cy): (f32, f32, f32)| (cx, cy))
+        },
+        None,
+    );
+    assert!(
+        legacy_run_details.is_none(),
+        "Run Details toggle must be removed from the chat surface"
+    );
+    let overflow_pos: (f32, f32) = app
         .get_scene()
         .with_read(
             |tree: &SceneTree| {
-                find_a11y_button_y_and_center(tree, CHAT_RUN_DETAILS_TOGGLE_A11Y)
+                find_a11y_button_y_and_center(tree, SHELL_BTN_MORE_ACTIONS)
                     .map(|(_, cx, cy): (f32, f32, f32)| (cx, cy))
             },
             None,
         )
-        .expect("Run Details toggle must mount when idle");
-    dispatch_click(&mut app, run_details_pos.0, run_details_pos.1);
+        .expect("More Actions overflow button must mount in top-right header");
+    dispatch_click(&mut app, overflow_pos.0, overflow_pos.1);
     let _: usize = settle_motion_frames(&mut app, 10);
-    let mut strip_rect: Option<Rect> = None;
-    let mut chip_rects: Vec<Rect> = Vec::new();
-    let mut chip_radii: Vec<(CornerRadius, CornerRadius)> = Vec::new();
+    let mut item_rects: Vec<Rect> = Vec::new();
     let inspector_locale: AppLocale = state.active_locale_untracked();
     let wanted_labels: [String; 6] = [
         CHAT_INSPECTOR_A11Y_SKILLS.to_string(),
@@ -1635,20 +1644,8 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
     ];
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            for (idx, node) in tree.get_nodes().iter().enumerate() {
-                if !node.get_alive() {
-                    continue;
-                }
-                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                if node
-                    .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == CHAT_INSPECTOR_STRIP_A11Y)
-                {
-                    strip_rect = tree.node_screen_bounds(nid);
-                }
-            }
             for label in wanted_labels.iter() {
-                let matched_before: usize = chip_rects.len();
+                let matched_before: usize = item_rects.len();
                 for (idx, node) in tree.get_nodes().iter().enumerate() {
                     if !node.get_alive() {
                         continue;
@@ -1660,44 +1657,28 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
                         let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
                         assert!(
                             !node_is_hidden_by_display_none(tree, nid),
-                            "inspector chip {label} must be visible after expanding Run Details"
+                            "inspector menu item {label} must be visible inside More Actions overflow popover"
                         );
                         let bounds: Rect =
-                            tree.node_screen_bounds(nid).expect("inspector chip bounds");
-                        let idle_r: CornerRadius = node.paint_ref().get_radius();
-                        let hover_r: CornerRadius = node
-                            .hover_paint()
-                            .expect("inspector chip hover paint")
-                            .get_radius();
-                        chip_rects.push(bounds);
-                        chip_radii.push((idle_r, hover_r));
+                            tree.node_screen_bounds(nid).expect("inspector menu item bounds");
+                        item_rects.push(bounds);
                         break;
                     }
                 }
                 assert_eq!(
-                    chip_rects.len(),
+                    item_rects.len(),
                     matched_before + 1,
-                    "inspector chip {label} must mount exactly once"
+                    "inspector menu item {label} must mount exactly once"
                 );
             }
         },
         (),
     );
-    let strip_r: Rect = strip_rect.expect("inspector strip must mount");
-    assert!(
-        strip_r.get_height() <= 34.0,
-        "expanded inspector strip height {} exceeded 34px",
-        strip_r.get_height()
-    );
-    assert_eq!(chip_rects.len(), wanted_labels.len());
-    let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
-    for (idx, r) in chip_rects.iter().enumerate() {
-        assert!((r.get_height() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() < 0.5);
-        assert!((r.get_y() - chip_rects[0].get_y()).abs() < 0.5);
-        assert_eq!(chip_radii[idx].0, expected_radius);
-        assert_eq!(chip_radii[idx].1, expected_radius);
+    assert_eq!(item_rects.len(), wanted_labels.len());
+    for (idx, r) in item_rects.iter().enumerate() {
+        assert!((r.get_height() - SHELL_OVERFLOW_MENU_ITEM_H_PX).abs() < 0.5);
         if idx > 0 {
-            assert!(r.get_x() > chip_rects[idx - 1].right() + 1.0);
+            assert!(r.get_y() > item_rects[idx - 1].get_y());
         }
     }
     let expanded_report: UiAnomalyReport =
@@ -1708,6 +1689,8 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
         "Expanded chat inspector UI anomaly errors: {:?}",
         expanded_report.get_findings()
     );
+    dispatch_click(&mut app, overflow_pos.0, overflow_pos.1);
+    let _: usize = settle_motion_frames(&mut app, 6);
     let msg_id: String = state.push_chat_turn_with_usage_returning_id(
         ChatRole::Assistant,
         "test-model",
@@ -1923,8 +1906,19 @@ fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() 
         "Light Charter inspector drawer UI anomaly errors: {:?}",
         light_rep.get_findings()
     );
+    let overflow_pos: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                find_a11y_button_y_and_center(tree, SHELL_BTN_MORE_ACTIONS)
+                    .map(|(_, cx, cy): (f32, f32, f32)| (cx, cy))
+            },
+            None,
+        )
+        .expect("More Actions overflow button must mount");
+    dispatch_click(&mut app, overflow_pos.0, overflow_pos.1);
+    let _: usize = settle_motion_frames(&mut app, 6);
     let mut charter_bounds: Option<Rect> = None;
-    let mut charter_radii: Option<(CornerRadius, CornerRadius)> = None;
     app.get_scene().with_read(
         |tree: &SceneTree| {
             for (idx, node) in tree.get_nodes().iter().enumerate() {
@@ -1937,22 +1931,16 @@ fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() 
                 if is_charter {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
                     charter_bounds = tree.node_screen_bounds(nid);
-                    let idle_r: CornerRadius = node.paint_ref().get_radius();
-                    let hover_r: CornerRadius = node
-                        .hover_paint()
-                        .expect("charter chip hover paint")
-                        .get_radius();
-                    charter_radii = Some((idle_r, hover_r));
                     break;
                 }
             }
         },
         (),
     );
-    let bounds: Rect = charter_bounds.expect("charter chip must mount");
-    assert!((bounds.get_height() - CHAT_TOOLBAR_CHIP_HEIGHT_PX).abs() <= 0.5);
-    let expected_radius: CornerRadius = CornerRadius::all(RADIUS_PILL);
-    assert_eq!(charter_radii, Some((expected_radius, expected_radius)));
+    let bounds: Rect = charter_bounds.expect("charter menu item must mount inside overflow menu");
+    assert!((bounds.get_height() - SHELL_OVERFLOW_MENU_ITEM_H_PX).abs() <= 0.5);
+    dispatch_click(&mut app, overflow_pos.0, overflow_pos.1);
+    let _: usize = settle_motion_frames(&mut app, 6);
     state.toggle_theme_mode();
     let _: FrameStats = settle_app_animations(&mut app);
     let dark_rep: UiAnomalyReport =

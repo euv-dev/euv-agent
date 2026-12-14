@@ -318,10 +318,9 @@ pub(crate) const ERR_WEB_AUDIO_CONTEXT_UNAVAILABLE: &str =
 pub(crate) const ERR_WEB_MIC_UNAVAILABLE: &str =
     "Browser microphone access requires HTTPS or localhost and audio permission.";
 
-/// Notice shown when `api-openai-tts` is selected on Web without an API key and falls back to browser speech.
+/// Error shown when `api-openai-tts` is selected on Web without a configured API key.
 #[cfg(target_arch = "wasm32")]
-pub(crate) const MSG_WEB_TTS_NO_KEY_FALLBACK: &str =
-    "No TTS API key configured; using Browser Speech.";
+pub(crate) const MSG_WEB_TTS_NO_KEY_FALLBACK: &str = "Remote TTS API key is not configured; set it in Settings > Voice & Audio or switch TTS Engine to Native.";
 
 /// Diagnostic shown on native builds if Web-only TTS helper is invoked directly.
 #[cfg(not(target_arch = "wasm32"))]

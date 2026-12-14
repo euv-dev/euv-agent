@@ -1527,6 +1527,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(init_gap))
+        Flex::Shrink(FlexFactor::None)
     };
     let lane_max_w: Length = match init_prefs.get_reading_lane_width().max_width_px() {
         Some(px) => Length::Number(px.max(PLG_MAX_WIDTH_DEFAULT_PX)),
@@ -1539,6 +1540,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(init_gap))
         Space::Padding(init_inner_pad)
+        Flex::Shrink(FlexFactor::None)
     };
     let divider: NodeId = view! {
         EuvDivider {
@@ -1547,7 +1549,9 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
     };
     let scroll_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Scroll)
@@ -1555,9 +1559,11 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
     let outer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Center)
         Paint::Background(pal.get_background())
+        Layout::Overflow(Overflow::Hidden)
     };
     let mut inner_col: NodeId = NodeId::default();
     let root: NodeId = view! {
