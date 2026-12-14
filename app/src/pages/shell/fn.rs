@@ -2867,7 +2867,7 @@ pub(crate) fn mount_responsive_files_drawer(
                         if render_open {
                             animate_fullscreen_sheet_enter(tree, backdrop, panel, reduced);
                         } else {
-                            animate_fullscreen_sheet_exit(tree, backdrop, panel, true);
+                            animate_fullscreen_sheet_exit(tree, backdrop, panel, reduced);
                         }
                     } else if render_open {
                         animate_drawer_enter(tree, backdrop, panel, offscreen_x, reduced);
@@ -3096,10 +3096,10 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
         init_safe.get_bottom().max(0.0) + SPACE_MD,
         init_safe.get_left().max(0.0) + SPACE_MD,
     );
+    let picker_ever_opened: Signal<bool> = Signal::new(open_sig.get_untracked());
     let st_build: AgentClientState = state.clone();
     let build_picker_card = move || -> Vec<NodeId> {
-        let is_open: bool = open_sig.get();
-        if !is_open {
+        if !picker_ever_opened.get() {
             return Vec::new();
         }
         let live_tok: ThemeTokens = use_live_tokens(tokens);
@@ -3508,7 +3508,6 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                 { footer_wrap }
             }
         };
-        let reduced: bool = is_app_reduced_motion(&st_build);
         cur_ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(pair_new_btn) {
@@ -3521,7 +3520,6 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                         stack.push(child);
                     }
                 }
-                animate_reveal_section(tree, card_node, reduced);
             },
             (),
         );
@@ -3570,32 +3568,25 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
     let handle_open: SceneHandle = ctx.get_scene().clone();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let prev_picker_open: Cell<bool> = Cell::new(false);
+    let st_picker_vis: AgentClientState = state.clone();
     let (picker_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
+            if is_open {
+                let _: bool = picker_ever_opened.set_if_changed(true);
+            }
+            let was_open: bool = prev_picker_open.replace(is_open);
+            if is_open == was_open {
+                return;
+            }
+            let reduced: bool = is_app_reduced_motion(&st_picker_vis);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(if is_open {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            });
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_pointer_events(if is_open {
-                                PointerEvents::Auto
-                            } else {
-                                PointerEvents::None
-                            });
-                        tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                    if !is_open {
-                        tree.clear_subtree_hover(backdrop);
+                    if is_open {
+                        animate_modal_enter(tree, backdrop, dismiss_wrap, reduced);
+                    } else {
+                        animate_modal_exit(tree, backdrop, dismiss_wrap, reduced);
                     }
                 },
                 (),
@@ -3936,9 +3927,10 @@ fn mount_header_overflow_popover(
     let coord_metrics_sig: Signal<CoordinationMetrics> = state.get_coordination_metrics();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let overflow_ever_opened: Signal<bool> = Signal::new(open_sig.get_untracked());
     let st_menu: AgentClientState = state.clone();
     let build_items = move || -> Vec<NodeId> {
-        if !open_sig.get() {
+        if !overflow_ever_opened.get() {
             return Vec::new();
         }
         let live_tok: ThemeTokens = use_live_tokens(init_tok);
@@ -4222,41 +4214,25 @@ fn mount_header_overflow_popover(
     let h_open: SceneHandle = ctx.get_scene().clone();
     let h_pos: SceneHandle = ctx.get_scene().clone();
     let h_theme: SceneHandle = ctx.get_scene().clone();
+    let prev_pop_open: Cell<bool> = Cell::new(false);
+    let st_pop_vis: AgentClientState = state.clone();
     let (pop_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
-            let desired_display: Display = if is_open {
-                Display::Flex
-            } else {
-                Display::None
-            };
-            let desired_ptr: PointerEvents = if is_open {
-                PointerEvents::Auto
-            } else {
-                PointerEvents::None
-            };
+            if is_open {
+                let _: bool = overflow_ever_opened.set_if_changed(true);
+            }
+            let was_open: bool = prev_pop_open.replace(is_open);
+            if is_open == was_open {
+                return;
+            }
+            let reduced: bool = is_app_reduced_motion(&st_pop_vis);
             h_open.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(backdrop) {
-                        let layout_changed: bool =
-                            node.style_ref().get_layout().get_display() != desired_display;
-                        let ptr_changed: bool =
-                            node.style_ref().get_paint().get_pointer_events() != desired_ptr;
-                        if layout_changed || ptr_changed {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(desired_display);
-                            let _: &mut PaintStyle = node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_pointer_events(desired_ptr);
-                            let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(backdrop, dirty_sub | DIRTY_PAINT);
-                        }
-                    }
-                    if !is_open {
-                        tree.clear_subtree_hover(backdrop);
+                    if is_open {
+                        animate_popover_enter(tree, backdrop, card_node, reduced);
+                    } else {
+                        animate_popover_exit(tree, backdrop, card_node, reduced);
                     }
                 },
                 (),

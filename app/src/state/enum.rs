@@ -123,9 +123,16 @@ pub enum ChatTraceFilter {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VoiceAsyncEvent {
     /// Background TTS playback launch or synthesis completed.
-    SynthesisFinished(Result<VoiceSynthesisResult, String>),
+    SynthesisFinished {
+        /// Monotonic TTS generation token allowing stale or cancelled completions to be discarded cleanly.
+        generation: u64,
+        /// Synthesis/playback outcome or error diagnostic.
+        outcome: Result<VoiceSynthesisResult, String>,
+    },
     /// Background STT transcription completed.
     TranscriptionFinished {
+        /// Monotonic STT generation token allowing superseded transcriptions to be discarded cleanly.
+        generation: u64,
         /// Transcription output or error diagnostic.
         outcome: Result<VoiceTranscriptionResult, String>,
         /// Whether recognized text should be inserted into the active chat composer draft.

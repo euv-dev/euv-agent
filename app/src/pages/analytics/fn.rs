@@ -233,7 +233,11 @@ fn mount_analytics_kpi_grid(
         format_analytics_tokens(snap.get_total_prompt_tokens()),
         format_analytics_tokens(snap.get_total_completion_tokens())
     );
-    let cache_val: String = format!("{:.1}%", snap.get_cache_hit_rate_pct());
+    let cache_val: String = if snap.get_total_prompt_tokens() > 0 {
+        format!("{:.1}%", snap.get_cache_hit_rate_pct())
+    } else {
+        "--".to_string()
+    };
     let cached_prefix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_CACHED_PREFIX);
     let input_suffix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_INPUT_SUFFIX);
     let write_suffix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_WRITE_SUFFIX);

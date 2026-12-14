@@ -1,6 +1,6 @@
 use super::*;
 
-/// Expands assistant chat bubble width and trims side padding on ultra-narrow (`< 360px`) mobile viewports so embedded collapsed code-block headers never clip.
+/// Tunes symmetric chat bubble horizontal padding on ultra-narrow (`< 360px`) mobile viewports without clipping or truncating any text.
 ///
 /// # Arguments
 ///
@@ -9,23 +9,6 @@ fn adapt_ultra_narrow_chat_bubble(msg_root: NodeId) {
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            let children: Vec<NodeId> = tree.children_vec(msg_root);
-            if let Some(&header_row_id) = children.first() {
-                let mut stack: Vec<NodeId> = vec![header_row_id];
-                while let Some(cur) = stack.pop() {
-                    let kids: Vec<NodeId> = tree.children_vec(cur);
-                    stack.extend(kids);
-                    if let Some(node) = tree.get_node_mut(cur)
-                        && matches!(node.get_kind(), NodeKind::Text(_))
-                    {
-                        let _: &mut TextStyle = node
-                            .get_mut_style()
-                            .get_mut_text()
-                            .set_overflow(TextOverflow::Clip);
-                        tree.mark_dirty(cur, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                }
-            }
             let root_w: f32 = tree
                 .get_node(tree.get_root())
                 .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_width())
@@ -33,15 +16,16 @@ fn adapt_ultra_narrow_chat_bubble(msg_root: NodeId) {
             if root_w <= 0.0 || root_w >= 360.0 {
                 return;
             }
+            let children: Vec<NodeId> = tree.children_vec(msg_root);
             for child_id in children.into_iter() {
                 if let Some(node) = tree.get_node_mut(child_id) {
                     let max_w: Length = node.style_ref().get_layout().get_max_width();
-                    if matches!(max_w, Length::Percent(pct) if (pct - 92.0).abs() <= 0.5) {
+                    if matches!(max_w, Length::Percent(pct) if pct >= 90.0) {
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()
                             .set_max_width(Length::Percent(100.0))
-                            .set_padding(Edges::new(10.0, 6.0, 10.0, 6.0));
+                            .set_padding(Edges::new(10.0, 8.0, 10.0, 8.0));
                         tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
                     }
                 }
@@ -4517,6 +4501,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
+                full_width_bubble: true
                 style: msg_item_style
                 citations: citations_sig
                 on_copy: on_copy_msg
@@ -4537,6 +4522,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
+                full_width_bubble: true
                 style: msg_item_style
                 on_copy: on_copy_msg
                 on_regenerate: on_regen_msg
@@ -4636,7 +4622,8 @@ fn mount_timeline_continuation_bubble_reactive(
         }
     };
     let bubble_style: Style = style! {
-        Width::Max(Length::Percent(92.0))
+        Width::Size(Length::Percent(100.0))
+        Width::Max(Length::Percent(100.0))
         Width::Min(Length::Number(44.0))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
@@ -6094,11 +6081,284 @@ fn paint_agent_call_topology_canvas(
     }
 }
 
-/// Mounts the real-time GPU-vector Agent Call Topology Graph panel with interactive node selection and detailed telemetry card.
+/// Mounts a stably-retained GPU-vector Agent Call Topology canvas supporting flicker-free in-place repaints strictly when graph data, selection, or theme changes, plus optional 2D pointer drag-to-pan scrolling when `scroll_style` is `Some(...)`.
 ///
 /// # Arguments
 ///
-/// - `&AgentCallTopologyGraph` - Current reactive topology graph snapshot.
+/// - `AgentCallTopologyGraph` - Initial topology graph snapshot to display immediately.
+/// - `&AgentClientState` - Shared reactive client state backing node selection.
+/// - `Memo<AgentCallTopologyGraph>` - Deduplicated reactive topology graph memo (`PartialEq`-guarded).
+/// - `f32` - Minimum logical canvas width in pixels.
+/// - `f32` - Minimum logical canvas height in pixels.
+/// - `Option<Style>` - Optional scroll viewport container style (`Some` in fullscreen preview for 2D pan/scroll, `None` inline to avoid nested scroll regions).
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId)` - Stably-mounted `(root_node, canvas_node)` handles.
+#[must_use]
+fn mount_live_topology_viewport(
+    initial_graph: AgentCallTopologyGraph,
+    state: &AgentClientState,
+    graph_memo: Memo<AgentCallTopologyGraph>,
+    min_canvas_w: f32,
+    min_canvas_h: f32,
+    scroll_style_opt: Option<Style>,
+    tokens: ThemeTokens,
+) -> (NodeId, NodeId) {
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let loc: AppLocale = state.active_locale_untracked();
+    let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
+    let init_sel: Option<String> = selected_topo_sig.get_untracked();
+    let shared_graph: Rc<RefCell<AgentCallTopologyGraph>> =
+        Rc::new(RefCell::new(initial_graph.clone()));
+    let shared_sel: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(init_sel));
+    let dag_size: Size =
+        compute_topology_dag_canvas_size(&initial_graph, min_canvas_w, min_canvas_h);
+    let last_dag_size: Rc<Cell<(f32, f32)>> =
+        Rc::new(Cell::new((dag_size.get_width(), dag_size.get_height())));
+    let last_theme_key: Rc<Cell<ThemeKey>> = Rc::new(Cell::new(init_tok.key()));
+    let is_scrollable: bool = scroll_style_opt.is_some();
+    let canvas_style: Style = style! {
+        Width::Size(Length::Number(dag_size.get_width()))
+        Height::Size(Length::Number(dag_size.get_height()))
+        Interact::Cursor(if is_scrollable { CursorIcon::Grab } else { CursorIcon::Pointer })
+        Flex::Shrink(FlexFactor::None)
+    };
+    let graph_paint: Rc<RefCell<AgentCallTopologyGraph>> = Rc::clone(&shared_graph);
+    let sel_paint: Rc<RefCell<Option<String>>> = Rc::clone(&shared_sel);
+    let paint_graph = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let g_ref: Ref<'_, AgentCallTopologyGraph> = graph_paint.borrow();
+        let s_ref: Ref<'_, Option<String>> = sel_paint.borrow();
+        paint_agent_call_topology_canvas(&g_ref, s_ref.as_deref(), bounds, dl, cur_pal);
+    };
+    let canvas_a11y: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
+    let mut canvas_node: NodeId = NodeId::default();
+    let root_node: NodeId = if let Some(scroll_style) = scroll_style_opt {
+        view! {
+            scroll {
+                style: scroll_style
+                canvas {
+                    node_ref: canvas_node
+                    style: canvas_style
+                    role: A11yRole::Group
+                    a11y_label: canvas_a11y
+                    painter: paint_graph
+                }
+            }
+        }
+    } else {
+        let direct: NodeId = view! {
+            canvas {
+                style: canvas_style
+                role: A11yRole::Group
+                a11y_label: canvas_a11y
+                painter: paint_graph
+            }
+        };
+        canvas_node = direct;
+        direct
+    };
+    let mut ctx: Context = current_context();
+    if is_scrollable {
+        let scroll_node: NodeId = root_node;
+        let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let drag_moved: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let drag_start_pt: Rc<Cell<Point>> = Rc::new(Cell::new(Point::default()));
+        let drag_start_scroll: Rc<Cell<Point>> = Rc::new(Cell::new(Point::default()));
+        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let da_down: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_down: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let dp_down: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
+        let ds_down: Rc<Cell<Point>> = Rc::clone(&drag_start_scroll);
+        ctx.on_pointer_down(canvas_node, move |ev: &Event| {
+            if let EventKind::PointerDown(pt) = ev.get_kind() {
+                let cur_scroll: Point = scene_down.with_read(
+                    |tree: &SceneTree| {
+                        tree.get_node(scroll_node)
+                            .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                            .unwrap_or_default()
+                    },
+                    Point::default(),
+                );
+                da_down.set(true);
+                dm_down.set(false);
+                dp_down.set(*pt);
+                ds_down.set(cur_scroll);
+            }
+        });
+        let scene_move: SceneHandle = ctx.get_scene().clone();
+        let da_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_move: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let dp_move: Rc<Cell<Point>> = Rc::clone(&drag_start_pt);
+        let ds_move: Rc<Cell<Point>> = Rc::clone(&drag_start_scroll);
+        ctx.on_pointer_move(canvas_node, move |ev: &Event| {
+            if !da_move.get() {
+                return;
+            }
+            if let EventKind::PointerMove(pt) = ev.get_kind() {
+                let start_pt: Point = dp_move.get();
+                let dx: f32 = pt.get_x() - start_pt.get_x();
+                let dy: f32 = pt.get_y() - start_pt.get_y();
+                if !dm_move.get() && dx.hypot(dy) > 6.0 {
+                    dm_move.set(true);
+                }
+                if dm_move.get() {
+                    let start_scroll: Point = ds_move.get();
+                    scene_move.with_write(
+                        |tree: &mut SceneTree| {
+                            let (max_x, max_y): (f32, f32) = tree
+                                .get_node(scroll_node)
+                                .map(|n: &SceneNode| {
+                                    let lb: LayoutBox = n.get_layout_box();
+                                    (
+                                        (lb.get_content_size().get_width()
+                                            - lb.get_content_bounds().get_width())
+                                        .max(0.0),
+                                        (lb.get_content_size().get_height()
+                                            - lb.get_content_bounds().get_height())
+                                        .max(0.0),
+                                    )
+                                })
+                                .unwrap_or((0.0, 0.0));
+                            let next_x: f32 = (start_scroll.get_x() - dx).clamp(0.0, max_x);
+                            let next_y: f32 = (start_scroll.get_y() - dy).clamp(0.0, max_y);
+                            tree.set_scroll_offset(scroll_node, Point::new(next_x, next_y));
+                        },
+                        (),
+                    );
+                }
+            }
+        });
+        let scene_up: SceneHandle = ctx.get_scene().clone();
+        let da_up: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_up: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        let graph_hit: Rc<RefCell<AgentCallTopologyGraph>> = Rc::clone(&shared_graph);
+        let st_hit: AgentClientState = state.clone();
+        ctx.on_pointer_up(canvas_node, move |ev: &Event| {
+            let was_active: bool = da_up.replace(false);
+            let was_dragged: bool = dm_up.replace(false);
+            if was_active
+                && !was_dragged
+                && let EventKind::PointerUp(pt) = ev.get_kind()
+            {
+                let bounds_opt: Option<Rect> = scene_up.with_read(
+                    |tree: &SceneTree| tree.node_screen_bounds(canvas_node),
+                    None,
+                );
+                if let Some(bounds) = bounds_opt {
+                    let hit_id: Option<String> = {
+                        let g_ref: Ref<'_, AgentCallTopologyGraph> = graph_hit.borrow();
+                        hit_test_topology_node(&g_ref, bounds, *pt)
+                    };
+                    if hit_id.is_some() {
+                        st_hit.select_topology_node(hit_id);
+                    }
+                }
+            }
+        });
+        let da_cancel: Rc<Cell<bool>> = Rc::clone(&drag_active);
+        let dm_cancel: Rc<Cell<bool>> = Rc::clone(&drag_moved);
+        ctx.on_pointer_cancel(canvas_node, move |_: &Event| {
+            da_cancel.set(false);
+            dm_cancel.set(false);
+        });
+    } else {
+        let scene_hit: SceneHandle = ctx.get_scene().clone();
+        let graph_hit: Rc<RefCell<AgentCallTopologyGraph>> = Rc::clone(&shared_graph);
+        let st_hit: AgentClientState = state.clone();
+        ctx.on_pointer_down(canvas_node, move |ev: &Event| {
+            if let EventKind::PointerDown(pt) = ev.get_kind() {
+                let bounds_opt: Option<Rect> = scene_hit.with_read(
+                    |tree: &SceneTree| tree.node_screen_bounds(canvas_node),
+                    None,
+                );
+                if let Some(bounds) = bounds_opt {
+                    let hit_id: Option<String> = {
+                        let g_ref: Ref<'_, AgentCallTopologyGraph> = graph_hit.borrow();
+                        hit_test_topology_node(&g_ref, bounds, *pt)
+                    };
+                    if hit_id.is_some() {
+                        st_hit.select_topology_node(hit_id);
+                    }
+                }
+            }
+        });
+    }
+    let scene_sync: SceneHandle = ctx.get_scene().clone();
+    let first_sync: Cell<bool> = Cell::new(true);
+    let prev_memo_graph: RefCell<AgentCallTopologyGraph> =
+        RefCell::new(untracked(|| graph_memo.get()));
+    let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_memo: AgentCallTopologyGraph = graph_memo.get();
+            let next_sel: Option<String> = selected_topo_sig.get();
+            let next_tok: ThemeTokens = use_live_tokens(tokens);
+            let next_key: ThemeKey = next_tok.key();
+            if first_sync.replace(false) {
+                return;
+            }
+            let memo_changed: bool = *prev_memo_graph.borrow() != next_memo;
+            let mut graph_changed: bool = false;
+            if memo_changed {
+                *prev_memo_graph.borrow_mut() = next_memo.clone();
+                if *shared_graph.borrow() != next_memo {
+                    *shared_graph.borrow_mut() = next_memo;
+                    graph_changed = true;
+                }
+            }
+            let sel_changed: bool = if *shared_sel.borrow() != next_sel {
+                *shared_sel.borrow_mut() = next_sel;
+                true
+            } else {
+                false
+            };
+            let theme_changed: bool = last_theme_key.replace(next_key) != next_key;
+            if !graph_changed && !sel_changed && !theme_changed {
+                return;
+            }
+            let next_size: Size = {
+                let g_ref: Ref<'_, AgentCallTopologyGraph> = shared_graph.borrow();
+                compute_topology_dag_canvas_size(&g_ref, min_canvas_w, min_canvas_h)
+            };
+            let (prev_w, prev_h): (f32, f32) = last_dag_size.get();
+            let size_changed: bool = (next_size.get_width() - prev_w).abs() > 0.5
+                || (next_size.get_height() - prev_h).abs() > 0.5;
+            if size_changed {
+                last_dag_size.set((next_size.get_width(), next_size.get_height()));
+            }
+            scene_sync.with_write(
+                |tree: &mut SceneTree| {
+                    if size_changed && let Some(cnode) = tree.get_node_mut(canvas_node) {
+                        let _: &mut LayoutStyle = cnode
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_width(Length::Number(next_size.get_width()))
+                            .set_height(Length::Number(next_size.get_height()));
+                        tree.mark_dirty(canvas_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    } else {
+                        tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root_node, sync_scope);
+        },
+        (),
+    );
+    (root_node, canvas_node)
+}
+
+/// Mounts the real-time GPU-vector Agent Call Topology Graph panel with interactive node selection, smooth drag-to-pan scrolling, and flicker-free in-place repaints.
+///
+/// # Arguments
+///
+/// - `&AgentCallTopologyGraph` - Initial topology graph snapshot.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `bool` - `true` on compact mobile viewports.
 /// - `ThemeTokens` - Active live design tokens.
@@ -6113,10 +6373,14 @@ pub(crate) fn render_agent_call_topology_panel(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let pal: ThemePalette = tokens.get_palette();
-    let geo: ThemeGeometry = tokens.get_geometry();
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = init_tok.get_palette();
+    let geo: ThemeGeometry = init_tok.get_geometry();
     let loc: AppLocale = state.active_locale_untracked();
-    let selected_id_opt: Option<String> = state.get_selected_topology_node_id().get_untracked();
+    let st_memo: AgentClientState = state.clone();
+    let graph_memo: Memo<AgentCallTopologyGraph> =
+        Memo::new(move || build_session_call_topology_for_state(&st_memo));
+    let initial_graph: AgentCallTopologyGraph = graph.clone();
     let legend_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
@@ -6137,16 +6401,6 @@ pub(crate) fn render_agent_call_topology_panel(
     let legend_text_style: Style = style! {
         Text::Size(Length::Number(10.5))
         Text::Color(pal.get_muted_foreground())
-        Flex::Shrink(FlexFactor::None)
-    };
-    let live_badge_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Text::Size(Length::Number(9.5))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(pal.get_primary_foreground())
-        Paint::Background(pal.get_primary())
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
         Flex::Shrink(FlexFactor::None)
     };
     let fs_btn_style: Style = style! {
@@ -6207,250 +6461,292 @@ pub(crate) fn render_agent_call_topology_panel(
             { fs_btn }
         }
     };
-    if graph.get_live_active() {
-        let live_lbl: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_LIVE_BADGE).to_string();
-        let live_badge: NodeId = view! {
-            text {
-                style: live_badge_style
-                { live_lbl }
+    let init_live_active: bool = initial_graph.get_live_active();
+    let live_badge_init_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Text::Size(Length::Number(9.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_primary_foreground())
+        Paint::Background(pal.get_primary())
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+        Flex::Shrink(FlexFactor::None)
+        if init_live_active { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+    };
+    let live_lbl: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_LIVE_BADGE).to_string();
+    let live_badge: NodeId = view! {
+        text {
+            style: live_badge_init_style
+            { live_lbl }
+        }
+    };
+    let ctx_lb: Context = current_context();
+    let sc_lb: SceneHandle = ctx_lb.get_scene().clone();
+    let first_lb_sync: Cell<bool> = Cell::new(true);
+    let init_memo_lb: AgentCallTopologyGraph = untracked(|| graph_memo.get());
+    let (lb_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let memo_g: AgentCallTopologyGraph = graph_memo.get();
+            if first_lb_sync.replace(false) && memo_g == init_memo_lb {
+                return;
             }
-        };
-        let ctx_lb: Context = current_context();
-        ctx_lb.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.append_child(legend_left, live_badge);
-            },
-            (),
-        );
-    }
+            let active: bool = memo_g.get_live_active();
+            sc_lb.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(live_badge) {
+                        let next_disp: Display = if active { Display::Flex } else { Display::None };
+                        if node.style_ref().get_layout().get_display() != next_disp {
+                            let _: &mut LayoutStyle =
+                                node.get_mut_style().get_mut_layout().set_display(next_disp);
+                            tree.mark_dirty(live_badge, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx_lb.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.append_child(legend_left, live_badge);
+            tree.attach_scope(live_badge, lb_scope);
+        },
+        (),
+    );
     let viewport_h: f32 = if is_compact {
         CHAT_TOPOLOGY_CANVAS_H_COMPACT_PX
     } else {
         CHAT_TOPOLOGY_CANVAS_H_PX
     };
     let min_canvas_w: f32 = if is_compact { 300.0 } else { 460.0 };
-    let dag_size: Size = compute_topology_dag_canvas_size(graph, min_canvas_w, viewport_h);
-    let canvas_style: Style = style! {
-        Width::Size(Length::Number(dag_size.get_width()))
-        Height::Size(Length::Number(dag_size.get_height()))
-        Interact::Cursor(CursorIcon::Pointer)
-        Flex::Shrink(FlexFactor::None)
-    };
-    let graph_for_paint: AgentCallTopologyGraph = graph.clone();
-    let sel_for_paint: Option<String> = selected_id_opt.clone();
-    let paint_graph = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        paint_agent_call_topology_canvas(
-            &graph_for_paint,
-            sel_for_paint.as_deref(),
-            bounds,
-            dl,
-            cur_pal,
-        );
-    };
-    let canvas_a11y: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
-    let canvas_node: NodeId = view! {
-        canvas {
-            style: canvas_style
-            role: A11yRole::Group
-            a11y_label: canvas_a11y
-            painter: paint_graph
-        }
-    };
-    let mut ctx: Context = current_context();
-    let scene_for_hit: SceneHandle = ctx.get_scene().clone();
-    let graph_for_hit: AgentCallTopologyGraph = graph.clone();
-    let st_hit: AgentClientState = state.clone();
-    ctx.on_pointer_down(canvas_node, move |ev: &Event| {
-        if let EventKind::PointerDown(pt) = ev.get_kind() {
-            let bounds_opt: Option<Rect> = scene_for_hit.with_read(
-                |tree: &SceneTree| tree.node_screen_bounds(canvas_node),
-                None,
-            );
-            if let Some(bounds) = bounds_opt {
-                let hit_id: Option<String> = hit_test_topology_node(&graph_for_hit, bounds, *pt);
-                if hit_id.is_some() {
-                    st_hit.select_topology_node(hit_id);
-                }
-            }
-        }
-    });
-    let chip_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(4.0))
-        Flex::Shrink(FlexFactor::None)
-    };
-    let chip_row: NodeId = view! {
-        row {
-            style: chip_row_style
-        }
-    };
-    let mut node_chips: Vec<NodeId> = Vec::with_capacity(graph.get_nodes().len());
-    for node in graph.get_nodes().iter() {
-        let is_sel: bool = selected_id_opt.as_deref() == Some(node.get_id().as_str());
-        let chip_lbl: String = if node.get_call_count() > 0 {
-            format!("{} ({})", node.get_label(), node.get_call_count())
+    let (canvas_viewport, _): (NodeId, NodeId) = mount_live_topology_viewport(
+        initial_graph.clone(),
+        state,
+        graph_memo,
+        min_canvas_w,
+        viewport_h,
+        None,
+        tokens,
+    );
+    let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_footer: AgentClientState = state.clone();
+    let init_footer_graph: AgentCallTopologyGraph = initial_graph;
+    let first_footer_run: Cell<bool> = Cell::new(true);
+    let init_memo_footer: AgentCallTopologyGraph = untracked(|| graph_memo.get());
+    let build_inline_footer = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let cur_loc: AppLocale = locale_sig.get();
+        let memo_graph: AgentCallTopologyGraph = graph_memo.get();
+        let selected_id_opt: Option<String> = selected_topo_sig.get();
+        let use_initial: bool = first_footer_run.replace(false) && memo_graph == init_memo_footer;
+        let cur_graph: &AgentCallTopologyGraph = if use_initial {
+            &init_footer_graph
         } else {
-            node.get_label().clone()
+            &memo_graph
         };
-        let nid_click: String = node.get_id().clone();
-        let st_chip: AgentClientState = state.clone();
-        let chip: NodeId = mount_inspector_mini_chip(
-            None,
-            &chip_lbl,
-            &chip_lbl,
-            is_sel,
-            tokens,
-            move |_: &Event| {
-                let cur: Option<String> = st_chip.get_selected_topology_node_id().get_untracked();
-                if cur.as_deref() == Some(nid_click.as_str()) {
-                    st_chip.select_topology_node(None);
-                } else {
-                    st_chip.select_topology_node(Some(nid_click.clone()));
-                }
-            },
-        );
-        node_chips.push(chip);
-    }
-    let detail_node: NodeId = if let Some(sel_id) = selected_id_opt.as_deref()
-        && let Some(node) = graph
-            .get_nodes()
-            .iter()
-            .find(|n: &&AgentTopologyNode| n.get_id().as_str() == sel_id)
-    {
-        let st_col: Color = topology_status_color(node.get_status(), pal);
-        let dur_str: String = format_compact_duration_ms(node.get_total_duration_ms());
-        let calls_meta: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_CALLS)
-            .replace(CHAT_TPL_COUNT, &node.get_call_count().to_string())
-            .replace(CHAT_TPL_DURATION, &dur_str);
-        let header_meta: String = if node.get_failed_count() > 0 {
-            let failed_str: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_FAILED)
-                .replace(CHAT_TPL_FAILED, &node.get_failed_count().to_string());
-            format!("{} | {calls_meta} | {failed_str}", node.get_role_badge())
-        } else {
-            format!("{} | {calls_meta}", node.get_role_badge())
-        };
-        let detail_card_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(4.0))
-            Space::Padding(Edges::all(8.0))
-            Paint::Background(pal.get_muted())
-            Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-            Paint::Radius(Length::Number(geo.get_radius_sm()))
-            Flex::Shrink(FlexFactor::None)
-        };
-        let detail_hdr_style: Style = style! {
+        let chip_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(6.0))
+            Space::Gap(Length::Number(4.0))
             Flex::Shrink(FlexFactor::None)
         };
-        let dot_style: Style = style! {
-            Width::Size(Length::Number(7.0))
-            Height::Size(Length::Number(7.0))
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(st_col)
-            Flex::Shrink(FlexFactor::None)
-        };
-        let name_style: Style = style! {
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(pal.get_foreground())
-            Flex::Shrink(FlexFactor::None)
-        };
-        let meta_style: Style = style! {
-            Text::Size(Length::Number(11.0))
-            Text::Color(pal.get_muted_foreground())
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Overflow(TextOverflow::Wrap)
-        };
-        let detail_card: NodeId = view! {
-            column {
-                style: detail_card_style
-                row {
-                    style: detail_hdr_style
-                    view {
-                        style: dot_style
-                    }
-                    text {
-                        style: name_style
-                        { node.get_label().clone() }
-                    }
-                    text {
-                        style: meta_style
-                        { header_meta }
-                    }
-                }
+        let chip_row: NodeId = view! {
+            row {
+                style: chip_row_style
             }
         };
-        if !node.get_latest_target().trim().is_empty() {
-            let target_style: Style = style! {
-                Text::Family(FontFamily::Monospace)
+        let mut node_chips: Vec<NodeId> = Vec::with_capacity(cur_graph.get_nodes().len());
+        for node in cur_graph.get_nodes().iter() {
+            let is_sel: bool = selected_id_opt.as_deref() == Some(node.get_id().as_str());
+            let chip_lbl: String = if node.get_call_count() > 0 {
+                format!("{} ({})", node.get_label(), node.get_call_count())
+            } else {
+                node.get_label().clone()
+            };
+            let nid_click: String = node.get_id().clone();
+            let st_chip: AgentClientState = st_footer.clone();
+            let chip: NodeId = mount_inspector_mini_chip(
+                None,
+                &chip_lbl,
+                &chip_lbl,
+                is_sel,
+                live_tok,
+                move |_: &Event| {
+                    let cur: Option<String> =
+                        st_chip.get_selected_topology_node_id().get_untracked();
+                    if cur.as_deref() == Some(nid_click.as_str()) {
+                        st_chip.select_topology_node(None);
+                    } else {
+                        st_chip.select_topology_node(Some(nid_click.clone()));
+                    }
+                },
+            );
+            node_chips.push(chip);
+        }
+        let ctx_f: Context = current_context();
+        ctx_f.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for chip in node_chips {
+                    tree.append_child(chip_row, chip);
+                }
+            },
+            (),
+        );
+        let detail_node: NodeId = if let Some(sel_id) = selected_id_opt.as_deref()
+            && let Some(node) = cur_graph
+                .get_nodes()
+                .iter()
+                .find(|n: &&AgentTopologyNode| n.get_id().as_str() == sel_id)
+        {
+            let st_col: Color = topology_status_color(node.get_status(), lp);
+            let dur_str: String = format_compact_duration_ms(node.get_total_duration_ms());
+            let calls_meta: String = t(cur_loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_CALLS)
+                .replace(CHAT_TPL_COUNT, &node.get_call_count().to_string())
+                .replace(CHAT_TPL_DURATION, &dur_str);
+            let header_meta: String = if node.get_failed_count() > 0 {
+                let failed_str: String = t(cur_loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_FAILED)
+                    .replace(CHAT_TPL_FAILED, &node.get_failed_count().to_string());
+                format!("{} | {calls_meta} | {failed_str}", node.get_role_badge())
+            } else {
+                format!("{} | {calls_meta}", node.get_role_badge())
+            };
+            let detail_card_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(4.0))
+                Space::Padding(Edges::all(8.0))
+                Paint::Background(lp.get_muted())
+                Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+                Paint::Radius(Length::Number(lg.get_radius_sm()))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let detail_hdr_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(6.0))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let dot_style: Style = style! {
+                Width::Size(Length::Number(7.0))
+                Height::Size(Length::Number(7.0))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(st_col)
+                Flex::Shrink(FlexFactor::None)
+            };
+            let name_style: Style = style! {
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+                Flex::Shrink(FlexFactor::None)
+            };
+            let meta_style: Style = style! {
                 Text::Size(Length::Number(11.0))
-                Text::Weight(FontWeight::Medium)
-                Text::Color(pal.get_foreground())
+                Text::Color(lp.get_muted_foreground())
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
                 Text::Overflow(TextOverflow::Wrap)
-                Flex::Shrink(FlexFactor::None)
             };
-            let target_node: NodeId = view! {
-                text {
-                    style: target_style
-                    { node.get_latest_target().clone() }
+            let detail_card: NodeId = view! {
+                column {
+                    style: detail_card_style
+                    row {
+                        style: detail_hdr_style
+                        view {
+                            style: dot_style
+                        }
+                        text {
+                            style: name_style
+                            { node.get_label().clone() }
+                        }
+                        text {
+                            style: meta_style
+                            { header_meta }
+                        }
+                    }
                 }
             };
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_child(detail_card, target_node);
-                },
-                (),
-            );
-        }
-        if !node.get_latest_preview().trim().is_empty() {
-            let preview_style: Style = style! {
-                Text::Family(FontFamily::Monospace)
-                Text::Size(Length::Number(10.5))
-                Text::Color(pal.get_muted_foreground())
-                Text::Overflow(TextOverflow::Wrap)
-                Flex::Shrink(FlexFactor::None)
-            };
-            let preview_node: NodeId = view! {
-                text {
-                    style: preview_style
-                    { node.get_latest_preview().clone() }
-                }
-            };
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_child(detail_card, preview_node);
-                },
-                (),
-            );
-        }
-        detail_card
-    } else {
-        let hint_text: String = if graph.get_edges().is_empty() {
-            t(loc, I18N_KEY_CHAT_TOPOLOGY_EMPTY_HINT).to_string()
-        } else {
-            t(loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_HINT).to_string()
-        };
-        let hint_style: Style = style! {
-            Text::Size(Length::Number(11.0))
-            Text::Color(pal.get_muted_foreground())
-            Text::Overflow(TextOverflow::Wrap)
-            Flex::Shrink(FlexFactor::None)
-        };
-        view! {
-            text {
-                style: hint_style
-                { hint_text }
+            if !node.get_latest_target().trim().is_empty() {
+                let target_style: Style = style! {
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(11.0))
+                    Text::Weight(FontWeight::Medium)
+                    Text::Color(lp.get_foreground())
+                    Text::Overflow(TextOverflow::Wrap)
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let target_node: NodeId = view! {
+                    text {
+                        style: target_style
+                        { node.get_latest_target().clone() }
+                    }
+                };
+                ctx_f.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.append_child(detail_card, target_node);
+                    },
+                    (),
+                );
             }
+            if !node.get_latest_preview().trim().is_empty() {
+                let preview_style: Style = style! {
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(10.5))
+                    Text::Color(lp.get_muted_foreground())
+                    Text::Overflow(TextOverflow::Wrap)
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let preview_node: NodeId = view! {
+                    text {
+                        style: preview_style
+                        { node.get_latest_preview().clone() }
+                    }
+                };
+                ctx_f.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.append_child(detail_card, preview_node);
+                    },
+                    (),
+                );
+            }
+            detail_card
+        } else {
+            let hint_text: String = if cur_graph.get_edges().is_empty() {
+                t(cur_loc, I18N_KEY_CHAT_TOPOLOGY_EMPTY_HINT).to_string()
+            } else {
+                t(cur_loc, I18N_KEY_CHAT_TOPOLOGY_DETAIL_HINT).to_string()
+            };
+            let hint_style: Style = style! {
+                Text::Size(Length::Number(11.0))
+                Text::Color(lp.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
+                Flex::Shrink(FlexFactor::None)
+            };
+            view! {
+                text {
+                    style: hint_style
+                    { hint_text }
+                }
+            }
+        };
+        vec![chip_row, detail_node]
+    };
+    let footer_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(6.0))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let footer_host: NodeId = view! {
+        column {
+            style: footer_host_style
+            bind_children: build_inline_footer
         }
     };
     let panel_style: Style = style! {
@@ -6459,24 +6755,14 @@ pub(crate) fn render_agent_call_topology_panel(
         Space::Gap(Length::Number(6.0))
         Flex::Shrink(FlexFactor::None)
     };
-    let panel_node: NodeId = view! {
+    view! {
         column {
             style: panel_style
             { legend_row }
-            { canvas_node }
-            { chip_row }
-            { detail_node }
+            { canvas_viewport }
+            { footer_host }
         }
-    };
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            for chip in node_chips {
-                tree.append_child(chip_row, chip);
-            }
-        },
-        (),
-    );
-    panel_node
+    }
 }
 
 /// Mounts the collapsible detail drawer for the selected Chat Inspector tab (`Skills`, `Mcp`, `Calls`, `Charter`, or `Topology`).
@@ -6969,7 +7255,7 @@ fn mount_chat_inspector_drawer_inner(
                         AgentClientState::format_compact_tokens(total_prompt_tok),
                     )
                 } else {
-                    format!("Cache Hit: {cache_hit_pct}%")
+                    "Cache Hit: --".to_string()
                 },
                 ok_bg,
                 ok_fg,
@@ -7244,7 +7530,6 @@ fn mount_chat_inspector_drawer_inner(
             { scroll_inner }
         }
     };
-    let reduced_motion: bool = is_app_reduced_motion(state);
     let ctx: Context = current_context();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -7258,7 +7543,6 @@ fn mount_chat_inspector_drawer_inner(
                 tree.append_child(scroll_inner, item);
             }
             tree.append_child(drawer_node, scroll_node);
-            animate_reveal_section(tree, drawer_node, reduced_motion);
         },
         (),
     );
@@ -7702,6 +7986,79 @@ fn mount_composer_plus_menu(
     }
 }
 
+/// Computes a deterministic render fingerprint for one persisted chat message so unchanged messages reuse their mounted `SceneTree` subtrees across message appends without remounting Markdown or code blocks.
+///
+/// # Arguments
+///
+/// - `&ChatMessageData` - Persisted chat message payload.
+/// - `Option<&Vec<DynamicUiBlock>>` - Optional inline dynamic UI blocks bound to this message.
+/// - `Option<&String>` - Optional persisted reasoning prose bound to this message.
+/// - `Option<&Vec<ChatTimelineSegment>>` - Optional chronological timeline segments bound to this message.
+/// - `&[AgentCallRecord]` - Persisted thread call records to filter for this message.
+/// - `(bool, bool, bool, bool)` - Visibility flags `(show_reasoning, show_calls, show_msg_tokens, is_compact)`.
+/// - `ThemeKey` - Active resolved theme key.
+///
+/// # Returns
+///
+/// - `u64` - Stable 64-bit fingerprint capturing all inputs that affect this message's mounted subtree.
+#[must_use]
+fn compute_chat_message_render_fingerprint(
+    msg: &ChatMessageData,
+    blocks_opt: Option<&Vec<DynamicUiBlock>>,
+    reasoning_opt: Option<&String>,
+    timeline_opt: Option<&Vec<ChatTimelineSegment>>,
+    all_calls: &[AgentCallRecord],
+    flags: (bool, bool, bool, bool),
+    theme_key: ThemeKey,
+) -> u64 {
+    let mut hasher: DefaultHasher = DefaultHasher::new();
+    let (show_reasoning, show_calls, show_msg_tokens, is_compact): (bool, bool, bool, bool) = flags;
+    msg.get_id().hash(&mut hasher);
+    let role_tag: u8 = match msg.get_role() {
+        ChatRole::User => 1,
+        ChatRole::Assistant => 2,
+        ChatRole::System => 3,
+    };
+    role_tag.hash(&mut hasher);
+    msg.get_author().hash(&mut hasher);
+    msg.get_timestamp().hash(&mut hasher);
+    msg.get_content().hash(&mut hasher);
+    if show_msg_tokens {
+        msg.get_token_usage().hash(&mut hasher);
+    }
+    msg.get_is_streaming().hash(&mut hasher);
+    msg.get_attachments().len().hash(&mut hasher);
+    msg.get_citations().len().hash(&mut hasher);
+    msg.get_tool_calls().len().hash(&mut hasher);
+    show_reasoning.hash(&mut hasher);
+    show_calls.hash(&mut hasher);
+    show_msg_tokens.hash(&mut hasher);
+    is_compact.hash(&mut hasher);
+    format!("{theme_key:?}").hash(&mut hasher);
+    if let Some(blocks) = blocks_opt {
+        blocks.len().hash(&mut hasher);
+        format!("{blocks:?}").hash(&mut hasher);
+    }
+    if show_reasoning && let Some(reasoning) = reasoning_opt {
+        reasoning.hash(&mut hasher);
+    }
+    if let Some(timeline) = timeline_opt {
+        timeline.len().hash(&mut hasher);
+        format!("{timeline:?}").hash(&mut hasher);
+    }
+    if show_calls {
+        for rec in all_calls.iter() {
+            if rec.get_message_id() == msg.get_id() {
+                rec.get_id().hash(&mut hasher);
+                rec.get_status().badge_label().hash(&mut hasher);
+                rec.get_duration_ms().hash(&mut hasher);
+                rec.get_output_text().len().hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
 /// Computes a compact structural fingerprint for the active streaming slot so pure text and reasoning deltas update persistent signals in place without triggering `bind_children` subtree teardown.
 ///
 /// # Arguments
@@ -7738,7 +8095,12 @@ fn compute_streaming_slot_structure(
         let call_status_map: BTreeMap<&str, (AgentCallStatus, u64)> = live_calls
             .iter()
             .map(|r: &&AgentCallRecord| {
-                (r.get_id().as_str(), (r.get_status(), r.get_duration_ms()))
+                let stable_ms: u64 = if r.get_status() == AgentCallStatus::Running {
+                    0
+                } else {
+                    r.get_duration_ms()
+                };
+                (r.get_id().as_str(), (r.get_status(), stable_ms))
             })
             .collect();
         for (idx, seg) in timeline.iter().enumerate() {
@@ -7775,11 +8137,15 @@ fn compute_streaming_slot_structure(
         }
         if show_calls {
             for rec in live_calls.iter() {
-                keys.push(format!(
-                    "{CHAT_STREAM_STRUCT_CALL}:{}:{}:{}",
-                    rec.get_id(),
-                    rec.get_status().badge_label(),
+                let stable_ms: u64 = if rec.get_status() == AgentCallStatus::Running {
+                    0
+                } else {
                     rec.get_duration_ms()
+                };
+                keys.push(format!(
+                    "{CHAT_STREAM_STRUCT_CALL}:{}:{}:{stable_ms}",
+                    rec.get_id(),
+                    rec.get_status().badge_label()
                 ));
             }
         }
@@ -7794,11 +8160,15 @@ fn compute_streaming_slot_structure(
     }
     if show_calls {
         for rec in live_calls.iter() {
-            keys.push(format!(
-                "{CHAT_STREAM_STRUCT_CALL}:{}:{}:{}",
-                rec.get_id(),
-                rec.get_status().badge_label(),
+            let stable_ms: u64 = if rec.get_status() == AgentCallStatus::Running {
+                0
+            } else {
                 rec.get_duration_ms()
+            };
+            keys.push(format!(
+                "{CHAT_STREAM_STRUCT_CALL}:{}:{}:{stable_ms}",
+                rec.get_id(),
+                rec.get_status().badge_label()
             ));
         }
     }
@@ -7850,9 +8220,6 @@ pub(crate) fn render_chat_panel(
     let charter_sig: Signal<TaskCharter> = state.get_task_charter();
     let coord_metrics_sig: Signal<CoordinationMetrics> = state.get_coordination_metrics();
     let blackboard_sig: Signal<CoordinationBlackboardSnapshot> = state.get_blackboard_snapshot();
-    let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
-    let swarm_snap_sig: Signal<SwarmBoardSnapshot> = state.get_swarm_board_snapshot();
-    let a2a_peers_sig: Signal<Vec<A2aPeerProfile>> = state.get_a2a_peers();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
     let expanded_reasonings_sig: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
@@ -7886,6 +8253,14 @@ pub(crate) fn render_chat_panel(
             .filter(|rec: &AgentCallRecord| !rec.get_message_id().is_empty())
             .collect()
     });
+    let stream_display_memo: Memo<(ChatOutputLevel, bool)> = Memo::new(move || {
+        let p: UserPreferences = prefs_sig.get();
+        let lvl: ChatOutputLevel = p.get_output_level();
+        let show_tok: bool =
+            lvl.shows_message_tokens() && p.get_telemetry().get_show_message_tokens();
+        (lvl, show_tok)
+    });
+    let msg_subtree_cache: MessageSubtreeCache = Rc::new(RefCell::new(HashMap::new()));
     let st_stream: AgentClientState = state.clone();
     let build_message_stream = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
@@ -7903,252 +8278,337 @@ pub(crate) fn render_chat_panel(
             .map(|call_id: &&str| (*call_id).to_string())
             .collect();
         let expanded_reasonings_init: BTreeSet<String> = expanded_reasonings_sig.get_untracked();
-        let prefs: UserPreferences = prefs_sig.get();
         if messages.is_empty() && !streaming_sig.get() {
+            msg_subtree_cache.borrow_mut().clear();
+            let prefs: UserPreferences = prefs_sig.get();
             let store: ModelConfigStore = store_sig.get();
             let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
-            let welcome_node: NodeId = mount_editorial_welcome_stage(
-                &st_stream, &store, &snaps, &prefs, is_compact, live_tok,
+            let (welcome_scope, welcome_node): (Scope, NodeId) = untracked(|| {
+                Scope::run(|_: Scope| {
+                    mount_editorial_welcome_stage(
+                        &st_stream, &store, &snaps, &prefs, is_compact, live_tok,
+                    )
+                })
+            });
+            current_context().get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(welcome_node, welcome_scope);
+                },
+                (),
             );
             mark_chat_nodes_theme_owned(&[welcome_node]);
             return vec![welcome_node];
         }
-        let output_level: ChatOutputLevel = prefs.get_output_level();
+        let (output_level, show_msg_tokens): (ChatOutputLevel, bool) = stream_display_memo.get();
         let show_reasoning: bool = output_level.shows_reasoning();
         let show_calls: bool = output_level.shows_tool_calls();
-        let show_msg_tokens: bool =
-            output_level.shows_message_tokens() && prefs.get_telemetry().get_show_message_tokens();
         let window_limit: usize = visible_window_sig.get().max(1);
         let total_msgs: usize = messages.len();
         let start_idx: usize = total_msgs.saturating_sub(window_limit);
         let visible_slice: &[ChatMessageData] = &messages[start_idx..];
         let mut nodes: Vec<NodeId> = Vec::with_capacity(visible_slice.len().saturating_mul(2) + 2);
         if start_idx > 0 {
-            nodes.push(mount_load_earlier_messages_btn(
-                start_idx,
-                is_compact,
-                visible_window_sig,
-                live_tok,
-            ));
+            let (earlier_scope, earlier_node): (Scope, NodeId) = untracked(|| {
+                Scope::run(|_: Scope| {
+                    mount_load_earlier_messages_btn(
+                        start_idx,
+                        is_compact,
+                        visible_window_sig,
+                        live_tok,
+                    )
+                })
+            });
+            current_context().get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(earlier_node, earlier_scope);
+                },
+                (),
+            );
+            nodes.push(earlier_node);
         }
+        let theme_key_now: ThemeKey = live_tok.key();
+        let scene_cache_chk: SceneHandle = current_context().get_scene().clone();
+        let mut prev_cache: HashMap<String, (u64, Vec<NodeId>)> =
+            take(&mut *msg_subtree_cache.borrow_mut());
+        let mut next_cache: HashMap<String, (u64, Vec<NodeId>)> =
+            HashMap::with_capacity(visible_slice.len());
         for msg in visible_slice.iter() {
-            if let Some(timeline) = timelines_map.get(msg.get_id())
-                && !timeline.is_empty()
+            let msg_fp: u64 = compute_chat_message_render_fingerprint(
+                msg,
+                blocks_map.get(msg.get_id()),
+                reasonings_map.get(msg.get_id()),
+                timelines_map.get(msg.get_id()),
+                &all_calls,
+                (show_reasoning, show_calls, show_msg_tokens, is_compact),
+                theme_key_now,
+            );
+            if let Some((cached_fp, cached_nodes)) = prev_cache.remove(msg.get_id())
+                && cached_fp == msg_fp
+                && !cached_nodes.is_empty()
+                && scene_cache_chk.with_read(
+                    |tree: &SceneTree| {
+                        cached_nodes
+                            .iter()
+                            .all(|nid: &NodeId| tree.get_node(*nid).is_some())
+                    },
+                    false,
+                )
             {
-                let inline_blocks_opt: Option<&Vec<DynamicUiBlock>> = blocks_map.get(msg.get_id());
-                let first_text_idx: Option<usize> = timeline.iter().position(|seg: &ChatTimelineSegment| {
-                    matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
-                });
-                let render_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
-                    msg.get_id(),
-                    timeline,
-                    &avail_call_ids,
-                    show_calls,
-                    show_reasoning,
-                );
-                let mut rendered_call_ids: BTreeSet<&str> = BTreeSet::new();
-                let mut rendered_block_indices: BTreeSet<usize> = BTreeSet::new();
-                for unit in render_units.into_iter() {
-                    match unit {
-                        ChatTimelineRenderUnit::Segment(seg_idx) => {
-                            let Some(seg) = timeline.get(seg_idx) else {
-                                continue;
-                            };
-                            match seg {
-                                ChatTimelineSegment::Reasoning { text } => {
-                                    if show_reasoning && !text.trim().is_empty() {
-                                        let toggle_key: String =
-                                            format!("{}:r:{seg_idx}", msg.get_id());
-                                        let is_r_exp: bool =
-                                            expanded_reasonings_init.contains(&toggle_key);
-                                        nodes.push(mount_reasoning_card(
-                                            Signal::new(text.clone()),
-                                            false,
-                                            is_r_exp,
-                                            Some((toggle_key, expanded_reasonings_sig)),
-                                            &st_stream,
-                                            live_tok,
-                                            None,
+                nodes.extend(cached_nodes.iter().copied());
+                let _: Option<(u64, Vec<NodeId>)> =
+                    next_cache.insert(msg.get_id().clone(), (cached_fp, cached_nodes));
+                continue;
+            }
+            let (msg_scope, msg_nodes): (Scope, Vec<NodeId>) = untracked(|| {
+                Scope::run(|_: Scope| {
+                    let mut built: Vec<NodeId> = Vec::new();
+                    if let Some(timeline) = timelines_map.get(msg.get_id())
+                        && !timeline.is_empty()
+                    {
+                        let inline_blocks_opt: Option<&Vec<DynamicUiBlock>> =
+                            blocks_map.get(msg.get_id());
+                        let first_text_idx: Option<usize> = timeline.iter().position(|seg: &ChatTimelineSegment| {
+                        matches!(seg, ChatTimelineSegment::Text { markdown } if !markdown.trim().is_empty())
+                    });
+                        let render_units: Vec<ChatTimelineRenderUnit> = group_timeline_call_bursts(
+                            msg.get_id(),
+                            timeline,
+                            &avail_call_ids,
+                            show_calls,
+                            show_reasoning,
+                        );
+                        let mut rendered_call_ids: BTreeSet<&str> = BTreeSet::new();
+                        let mut rendered_block_indices: BTreeSet<usize> = BTreeSet::new();
+                        for unit in render_units.into_iter() {
+                            match unit {
+                                ChatTimelineRenderUnit::Segment(seg_idx) => {
+                                    let Some(seg) = timeline.get(seg_idx) else {
+                                        continue;
+                                    };
+                                    match seg {
+                                        ChatTimelineSegment::Reasoning { text } => {
+                                            if show_reasoning && !text.trim().is_empty() {
+                                                let toggle_key: String =
+                                                    format!("{}:r:{seg_idx}", msg.get_id());
+                                                let is_r_exp: bool =
+                                                    expanded_reasonings_init.contains(&toggle_key);
+                                                built.push(mount_reasoning_card(
+                                                    Signal::new(text.clone()),
+                                                    false,
+                                                    is_r_exp,
+                                                    Some((toggle_key, expanded_reasonings_sig)),
+                                                    &st_stream,
+                                                    live_tok,
+                                                    None,
+                                                ));
+                                            }
+                                        }
+                                        ChatTimelineSegment::Text { markdown } => {
+                                            if !markdown.trim().is_empty() {
+                                                if Some(seg_idx) == first_text_idx {
+                                                    built.push(mount_primary_chat_message_bubble(
+                                                        msg,
+                                                        markdown,
+                                                        show_msg_tokens,
+                                                        is_compact,
+                                                        &st_stream,
+                                                        live_tok,
+                                                    ));
+                                                } else {
+                                                    built.push(mount_timeline_continuation_bubble(
+                                                        markdown, false, &st_stream, live_tok,
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                        ChatTimelineSegment::DynamicBlock { block_index } => {
+                                            if let Some(list) = inline_blocks_opt
+                                                && let Some(block) = list.get(*block_index)
+                                                && rendered_block_indices.insert(*block_index)
+                                                && !matches!(
+                                                    block,
+                                                    DynamicUiBlock::ApprovalGate { .. }
+                                                )
+                                            {
+                                                built.push(view! {
+                                                    DynamicUiBlockView {
+                                                        block: block.clone()
+                                                        state: st_stream.clone()
+                                                        tokens: live_tok
+                                                    }
+                                                });
+                                            }
+                                        }
+                                        ChatTimelineSegment::Call { .. } => {}
+                                    }
+                                }
+                                ChatTimelineRenderUnit::SingleCall(call_id) => {
+                                    if let Some(rec) = call_index.get(call_id.as_str()).copied()
+                                        && rendered_call_ids.insert(rec.get_id().as_str())
+                                    {
+                                        built.push(mount_call_record_card(
+                                            rec, &st_stream, live_tok,
                                         ));
                                     }
                                 }
-                                ChatTimelineSegment::Text { markdown } => {
-                                    if !markdown.trim().is_empty() {
-                                        if Some(seg_idx) == first_text_idx {
-                                            nodes.push(mount_primary_chat_message_bubble(
-                                                msg,
-                                                markdown,
-                                                show_msg_tokens,
-                                                is_compact,
-                                                &st_stream,
-                                                live_tok,
-                                            ));
-                                        } else {
-                                            nodes.push(mount_timeline_continuation_bubble(
-                                                markdown, false, &st_stream, live_tok,
+                                ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
+                                    let mut burst_recs: Vec<&AgentCallRecord> =
+                                        Vec::with_capacity(call_ids.len());
+                                    for cid in call_ids.iter() {
+                                        if let Some(rec) = call_index.get(cid.as_str()).copied()
+                                            && rendered_call_ids.insert(rec.get_id().as_str())
+                                        {
+                                            burst_recs.push(rec);
+                                        }
+                                    }
+                                    if burst_recs.len() >= 2 {
+                                        built.push(mount_call_burst_drawer(
+                                            &group_id,
+                                            &burst_recs,
+                                            false,
+                                            &st_stream,
+                                            live_tok,
+                                        ));
+                                    } else if let Some(rec) = burst_recs.into_iter().next() {
+                                        built.push(mount_call_record_card(
+                                            rec, &st_stream, live_tok,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        if show_calls {
+                            let mut trailing_ids: Vec<String> = Vec::new();
+                            for rec in all_calls.iter() {
+                                if rec.get_message_id() == msg.get_id()
+                                    && rendered_call_ids.insert(rec.get_id().as_str())
+                                {
+                                    trailing_ids.push(rec.get_id().clone());
+                                }
+                            }
+                            if let Some(tail_unit) =
+                                group_trailing_call_burst(msg.get_id(), trailing_ids)
+                            {
+                                match tail_unit {
+                                    ChatTimelineRenderUnit::SingleCall(cid) => {
+                                        if let Some(rec) = call_index.get(cid.as_str()).copied() {
+                                            built.push(mount_call_record_card(
+                                                rec, &st_stream, live_tok,
                                             ));
                                         }
                                     }
-                                }
-                                ChatTimelineSegment::DynamicBlock { block_index } => {
-                                    if let Some(list) = inline_blocks_opt
-                                        && let Some(block) = list.get(*block_index)
-                                        && rendered_block_indices.insert(*block_index)
-                                        && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
-                                    {
-                                        nodes.push(view! {
-                                            DynamicUiBlockView {
-                                                block: block.clone()
-                                                state: st_stream.clone()
-                                                tokens: live_tok
+                                    ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
+                                        let mut burst_recs: Vec<&AgentCallRecord> =
+                                            Vec::with_capacity(call_ids.len());
+                                        for cid in call_ids.iter() {
+                                            if let Some(rec) = call_index.get(cid.as_str()).copied()
+                                            {
+                                                burst_recs.push(rec);
                                             }
-                                        });
+                                        }
+                                        built.push(mount_call_burst_drawer(
+                                            &group_id,
+                                            &burst_recs,
+                                            false,
+                                            &st_stream,
+                                            live_tok,
+                                        ));
                                     }
+                                    ChatTimelineRenderUnit::Segment(_) => {}
                                 }
-                                ChatTimelineSegment::Call { .. } => {}
                             }
                         }
-                        ChatTimelineRenderUnit::SingleCall(call_id) => {
-                            if let Some(rec) = call_index.get(call_id.as_str()).copied()
-                                && rendered_call_ids.insert(rec.get_id().as_str())
-                            {
-                                nodes.push(mount_call_record_card(rec, &st_stream, live_tok));
-                            }
-                        }
-                        ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
-                            let mut burst_recs: Vec<&AgentCallRecord> =
-                                Vec::with_capacity(call_ids.len());
-                            for cid in call_ids.iter() {
-                                if let Some(rec) = call_index.get(cid.as_str()).copied()
-                                    && rendered_call_ids.insert(rec.get_id().as_str())
+                        if let Some(inline_blocks) = inline_blocks_opt {
+                            for (blk_idx, block) in inline_blocks.iter().enumerate() {
+                                if rendered_block_indices.insert(blk_idx)
+                                    && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
                                 {
-                                    burst_recs.push(rec);
+                                    built.push(view! {
+                                        DynamicUiBlockView {
+                                            block: block.clone()
+                                            state: st_stream.clone()
+                                            tokens: live_tok
+                                        }
+                                    });
                                 }
                             }
-                            if burst_recs.len() >= 2 {
-                                nodes.push(mount_call_burst_drawer(
-                                    &group_id,
-                                    &burst_recs,
-                                    false,
-                                    &st_stream,
-                                    live_tok,
-                                ));
-                            } else if let Some(rec) = burst_recs.into_iter().next() {
-                                nodes.push(mount_call_record_card(rec, &st_stream, live_tok));
-                            }
+                        }
+                        return built;
+                    }
+                    if show_reasoning
+                        && let Some(reasoning_text) = reasonings_map.get(msg.get_id())
+                        && !reasoning_text.trim().is_empty()
+                    {
+                        let is_r_exp: bool = expanded_reasonings_init.contains(msg.get_id());
+                        let mid_toggle: String = msg.get_id().clone();
+                        built.push(mount_reasoning_card(
+                            Signal::new(reasoning_text.clone()),
+                            false,
+                            is_r_exp,
+                            Some((mid_toggle, expanded_reasonings_sig)),
+                            &st_stream,
+                            live_tok,
+                            None,
+                        ));
+                    }
+                    if show_calls {
+                        let msg_recs: Vec<&AgentCallRecord> = all_calls
+                            .iter()
+                            .filter(|rec: &&AgentCallRecord| rec.get_message_id() == msg.get_id())
+                            .collect();
+                        if msg_recs.len() >= 2 {
+                            let group_id: String = format!("{}:burst:legacy", msg.get_id());
+                            built.push(mount_call_burst_drawer(
+                                &group_id, &msg_recs, false, &st_stream, live_tok,
+                            ));
+                        } else if let Some(rec) = msg_recs.into_iter().next() {
+                            built.push(mount_call_record_card(rec, &st_stream, live_tok));
                         }
                     }
-                }
-                if show_calls {
-                    let mut trailing_ids: Vec<String> = Vec::new();
-                    for rec in all_calls.iter() {
-                        if rec.get_message_id() == msg.get_id()
-                            && rendered_call_ids.insert(rec.get_id().as_str())
-                        {
-                            trailing_ids.push(rec.get_id().clone());
-                        }
+                    let should_mount_bubble: bool = msg.get_role() != ChatRole::Assistant
+                        || !msg.get_content().trim().is_empty();
+                    if should_mount_bubble {
+                        built.push(mount_primary_chat_message_bubble(
+                            msg,
+                            msg.get_content(),
+                            show_msg_tokens,
+                            is_compact,
+                            &st_stream,
+                            live_tok,
+                        ));
                     }
-                    if let Some(tail_unit) = group_trailing_call_burst(msg.get_id(), trailing_ids) {
-                        match tail_unit {
-                            ChatTimelineRenderUnit::SingleCall(cid) => {
-                                if let Some(rec) = call_index.get(cid.as_str()).copied() {
-                                    nodes.push(mount_call_record_card(rec, &st_stream, live_tok));
-                                }
-                            }
-                            ChatTimelineRenderUnit::CallBurst { group_id, call_ids } => {
-                                let mut burst_recs: Vec<&AgentCallRecord> =
-                                    Vec::with_capacity(call_ids.len());
-                                for cid in call_ids.iter() {
-                                    if let Some(rec) = call_index.get(cid.as_str()).copied() {
-                                        burst_recs.push(rec);
+                    if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
+                        for block in inline_blocks.iter() {
+                            if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
+                                built.push(view! {
+                                    DynamicUiBlockView {
+                                        block: block.clone()
+                                        state: st_stream.clone()
+                                        tokens: live_tok
                                     }
-                                }
-                                nodes.push(mount_call_burst_drawer(
-                                    &group_id,
-                                    &burst_recs,
-                                    false,
-                                    &st_stream,
-                                    live_tok,
-                                ));
+                                });
                             }
-                            ChatTimelineRenderUnit::Segment(_) => {}
                         }
                     }
-                }
-                if let Some(inline_blocks) = inline_blocks_opt {
-                    for (blk_idx, block) in inline_blocks.iter().enumerate() {
-                        if rendered_block_indices.insert(blk_idx)
-                            && !matches!(block, DynamicUiBlock::ApprovalGate { .. })
-                        {
-                            nodes.push(view! {
-                                DynamicUiBlockView {
-                                    block: block.clone()
-                                    state: st_stream.clone()
-                                    tokens: live_tok
-                                }
-                            });
-                        }
-                    }
-                }
-                continue;
-            }
-            if show_reasoning
-                && let Some(reasoning_text) = reasonings_map.get(msg.get_id())
-                && !reasoning_text.trim().is_empty()
-            {
-                let is_r_exp: bool = expanded_reasonings_init.contains(msg.get_id());
-                let mid_toggle: String = msg.get_id().clone();
-                nodes.push(mount_reasoning_card(
-                    Signal::new(reasoning_text.clone()),
-                    false,
-                    is_r_exp,
-                    Some((mid_toggle, expanded_reasonings_sig)),
-                    &st_stream,
-                    live_tok,
-                    None,
-                ));
-            }
-            if show_calls {
-                let msg_recs: Vec<&AgentCallRecord> = all_calls
-                    .iter()
-                    .filter(|rec: &&AgentCallRecord| rec.get_message_id() == msg.get_id())
-                    .collect();
-                if msg_recs.len() >= 2 {
-                    let group_id: String = format!("{}:burst:legacy", msg.get_id());
-                    nodes.push(mount_call_burst_drawer(
-                        &group_id, &msg_recs, false, &st_stream, live_tok,
-                    ));
-                } else if let Some(rec) = msg_recs.into_iter().next() {
-                    nodes.push(mount_call_record_card(rec, &st_stream, live_tok));
-                }
-            }
-            let should_mount_bubble: bool =
-                msg.get_role() != ChatRole::Assistant || !msg.get_content().trim().is_empty();
-            if should_mount_bubble {
-                nodes.push(mount_primary_chat_message_bubble(
-                    msg,
-                    msg.get_content(),
-                    show_msg_tokens,
-                    is_compact,
-                    &st_stream,
-                    live_tok,
-                ));
-            }
-            if let Some(inline_blocks) = blocks_map.get(msg.get_id()) {
-                for block in inline_blocks.iter() {
-                    if !matches!(block, DynamicUiBlock::ApprovalGate { .. }) {
-                        nodes.push(view! {
-                            DynamicUiBlockView {
-                                block: block.clone()
-                                state: st_stream.clone()
-                                tokens: live_tok
-                            }
-                        });
-                    }
-                }
+                    built
+                })
+            });
+            if let Some(&first_node) = msg_nodes.first() {
+                scene_cache_chk.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(first_node, msg_scope);
+                    },
+                    (),
+                );
+                mark_chat_nodes_theme_owned(&msg_nodes);
+                nodes.extend(msg_nodes.iter().copied());
+                let _: Option<(u64, Vec<NodeId>)> =
+                    next_cache.insert(msg.get_id().clone(), (msg_fp, msg_nodes));
+            } else {
+                msg_scope.dispose();
             }
         }
-        mark_chat_nodes_theme_owned(&nodes);
+        *msg_subtree_cache.borrow_mut() = next_cache;
         nodes
     };
     let (init_lane_pad, init_msg_gap, _): (f32, f32, f32) =
@@ -8303,9 +8763,11 @@ pub(crate) fn render_chat_panel(
             init_hdr_hidden,
             chat_host_platform,
         );
+    let rendered_inspector_tab_sig: Signal<Option<ChatInspectorTab>> =
+        Signal::new(inspector_tab_sig.get_untracked());
     let st_popover: AgentClientState = state.clone();
     let build_detached_inspector_popover = move || -> Vec<NodeId> {
-        let Some(tab) = inspector_tab_sig.get() else {
+        let Some(tab) = rendered_inspector_tab_sig.get() else {
             return Vec::new();
         };
         let live_tok: ThemeTokens = use_live_tokens(tokens);
@@ -8351,27 +8813,9 @@ pub(crate) fn render_chat_panel(
                 (Vec::new(), Vec::new(), AgentCallTopologyGraph::default())
             }
             ChatInspectorTab::Topology => {
-                let _selected_topo: Option<String> = selected_topo_sig.get();
-                let _persisted_len: usize = call_records_sig
-                    .with(|recs: &Vec<AgentCallRecord>| recs.len())
-                    .unwrap_or(0);
-                let _live_len: usize = stream_calls_sig
-                    .with(|recs: &Vec<AgentCallRecord>| recs.len())
-                    .unwrap_or(0);
-                let _swarm_w: usize = swarm_snap_sig
-                    .with(|snap: &SwarmBoardSnapshot| snap.get_workers().len())
-                    .unwrap_or(0);
-                let _a2a_n: usize = a2a_peers_sig
-                    .with(|peers: &Vec<A2aPeerProfile>| peers.len())
-                    .unwrap_or(0);
-                let _mdl_n: usize = store_sig
-                    .with(|st: &ModelConfigStore| st.get_profiles().len())
-                    .unwrap_or(0);
-                (
-                    Vec::new(),
-                    Vec::new(),
-                    build_session_call_topology_for_state(&st_popover),
-                )
+                let init_graph: AgentCallTopologyGraph =
+                    untracked(|| build_session_call_topology_for_state(&st_popover));
+                (Vec::new(), Vec::new(), init_graph)
             }
         };
         let drawer: NodeId = mount_chat_inspector_drawer_inner(
@@ -8476,9 +8920,23 @@ pub(crate) fn render_chat_panel(
     let messages_host: NodeId = view! {
         column {
             style: msg_list_style
-            bind_children: build_message_stream
         }
     };
+    let ctx_msgs_host: Context = current_context();
+    let sc_msgs_host: SceneHandle = ctx_msgs_host.get_scene().clone();
+    let (msgs_host_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_children: Vec<NodeId> =
+                with_context(ctx_msgs_host.clone(), &build_message_stream);
+            sc_msgs_host.replace_children_safe(messages_host, next_children);
+        })
+    });
+    current_context().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(messages_host, msgs_host_scope);
+        },
+        (),
+    );
     let seg_text_signals: StreamingSegmentTextMap = Rc::new(RefCell::new(BTreeMap::new()));
     let seg_tail_signals: StreamingSegmentBoolMap = Rc::new(RefCell::new(BTreeMap::new()));
     let live_stream_struct_sig: Signal<Vec<String>> = Signal::new(Vec::new());
@@ -8698,6 +9156,7 @@ pub(crate) fn render_chat_panel(
                                                 author: author.clone()
                                                 timestamp: CHAT_STREAMING_TIMESTAMP
                                                 code_blocks_collapsed_by_default: true
+                                                full_width_bubble: true
                                                 style: live_item_style
                                                 on_copy: move |raw: &str| {
                                                     handle_chat_copy_snippet(
@@ -8897,6 +9356,7 @@ pub(crate) fn render_chat_panel(
                     author: author
                     timestamp: CHAT_STREAMING_TIMESTAMP
                     code_blocks_collapsed_by_default: true
+                    full_width_bubble: true
                     style: live_item_style
                     on_copy: move |raw: &str| {
                         handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED);
@@ -9851,11 +10311,8 @@ pub(crate) fn render_chat_panel(
         let (send_btn_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let cur_tok: ThemeTokens = use_live_tokens(tokens);
-                let is_streaming_now: bool = stream_sig_btn.get();
+                let _is_streaming_now: bool = stream_sig_btn.get();
                 let has_text: bool = !draft_sig_btn.get().trim().is_empty();
-                if is_streaming_now {
-                    return;
-                }
                 let cur_pal: ThemePalette = cur_tok.get_palette();
                 let enabled_bg: Color = cur_pal.surface(SurfaceRole::Primary).get_bg();
                 let disabled_bg: Color = cur_pal.get_muted();
@@ -10491,6 +10948,8 @@ pub(crate) fn render_chat_panel(
                 (),
             );
         });
+        let prev_popover_open: Cell<bool> = Cell::new(init_popover_open);
+        let st_opt_hosts: AgentClientState = state.clone();
         let _: Effect = Effect::new(move || {
             let has_approval: bool = dyn_blocks_sig
                 .get()
@@ -10506,7 +10965,13 @@ pub(crate) fn render_chat_panel(
             let has_plus_menu: bool = plus_menu_open_sig.get();
             let has_attachments: bool = !pending_attachments_sig.get().is_empty();
             let has_recovery: bool = !recovered_tasks_sig.get().is_empty();
-            let has_popover: bool = inspector_tab_sig.get().is_some();
+            let active_tab_opt: Option<ChatInspectorTab> = inspector_tab_sig.get();
+            if let Some(tab) = active_tab_opt {
+                let _: bool = rendered_inspector_tab_sig.set_if_changed(Some(tab));
+            }
+            let has_popover: bool = active_tab_opt.is_some();
+            let popover_changed: bool = prev_popover_open.replace(has_popover) != has_popover;
+            let reduced_opt: bool = is_app_reduced_motion(&st_opt_hosts);
             let has_remote_bar: bool = matches!(
                 active_target_sig.get(),
                 ThreadExecutionTarget::RemotePc { .. }
@@ -10569,45 +11034,84 @@ pub(crate) fn render_chat_panel(
                             tree.mark_dirty(inspector_host, dirty_all);
                         }
                     }
-                    if let Some(node) = tree.get_node_mut(inspector_popover_host) {
-                        let disp: Display = if has_popover {
-                            Display::Flex
-                        } else {
-                            Display::None
-                        };
-                        let pe: PointerEvents = if has_popover {
-                            PointerEvents::Auto
-                        } else {
-                            PointerEvents::None
-                        };
-                        let st_mut: &mut Style = node.get_mut_style();
-                        if st_mut.get_layout().get_display() != disp {
-                            let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(disp);
-                            let _: &mut PaintStyle = st_mut.get_mut_paint().set_pointer_events(pe);
-                            tree.mark_dirty(inspector_popover_host, dirty_all);
-                            tree.mark_dirty(inspector_host, dirty_all);
-                        }
-                    }
                     let has_inspector_content: bool = has_remote_bar || has_popover;
-                    if let Some(node) = tree.get_node_mut(inspector_host) {
-                        let host_disp: Display = if has_inspector_content {
-                            Display::Flex
+                    if popover_changed {
+                        if has_popover {
+                            if let Some(node) = tree.get_node_mut(inspector_host) {
+                                let st_mut: &mut Style = node.get_mut_style();
+                                let _: &mut LayoutStyle =
+                                    st_mut.get_mut_layout().set_display(Display::Flex);
+                                let _: &mut PaintStyle = st_mut
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::Auto)
+                                    .set_opacity(1.0);
+                                tree.cancel_node_transitions(inspector_host);
+                                tree.mark_dirty(inspector_host, dirty_all);
+                            }
+                            animate_reveal_section(tree, inspector_popover_host, reduced_opt);
                         } else {
-                            Display::None
-                        };
-                        let host_pe: PointerEvents = if has_inspector_content {
-                            PointerEvents::Auto
-                        } else {
-                            PointerEvents::None
-                        };
+                            animate_reveal_exit(tree, inspector_popover_host, reduced_opt);
+                            if !has_remote_bar {
+                                if reduced_opt {
+                                    if let Some(node) = tree.get_node_mut(inspector_host) {
+                                        let st_mut: &mut Style = node.get_mut_style();
+                                        let _: &mut LayoutStyle =
+                                            st_mut.get_mut_layout().set_display(Display::None);
+                                        let _: &mut PaintStyle = st_mut
+                                            .get_mut_paint()
+                                            .set_pointer_events(PointerEvents::None);
+                                        tree.mark_dirty(inspector_host, dirty_all);
+                                    }
+                                } else {
+                                    if let Some(node) = tree.get_node_mut(inspector_host) {
+                                        let _: &mut PaintStyle = node
+                                            .get_mut_style()
+                                            .get_mut_paint()
+                                            .set_pointer_events(PointerEvents::None);
+                                        tree.mark_dirty(inspector_host, DIRTY_PAINT);
+                                    }
+                                    tree.cancel_node_transitions(inspector_host);
+                                    tree.start_transition(
+                                        NodeTransition::fade(
+                                            inspector_host,
+                                            1.0,
+                                            0.0,
+                                            MOTION_REVEAL_SECS,
+                                            true,
+                                        )
+                                        .with_easing(MOTION_EASE_EXIT),
+                                    );
+                                }
+                            }
+                        }
+                    } else if let Some(node) = tree.get_node_mut(inspector_host)
+                        && has_inspector_content
+                    {
                         let st_mut: &mut Style = node.get_mut_style();
-                        if st_mut.get_layout().get_display() != host_disp
-                            || st_mut.get_paint().get_pointer_events() != host_pe
+                        if st_mut.get_layout().get_display() != Display::Flex
+                            || st_mut.get_paint().get_pointer_events() != PointerEvents::Auto
                         {
                             let _: &mut LayoutStyle =
-                                st_mut.get_mut_layout().set_display(host_disp);
-                            let _: &mut PaintStyle =
-                                st_mut.get_mut_paint().set_pointer_events(host_pe);
+                                st_mut.get_mut_layout().set_display(Display::Flex);
+                            let _: &mut PaintStyle = st_mut
+                                .get_mut_paint()
+                                .set_pointer_events(PointerEvents::Auto)
+                                .set_opacity(1.0);
+                            tree.mark_dirty(inspector_host, dirty_all);
+                        }
+                    } else if !has_inspector_content
+                        && !tree.has_active_transitions()
+                        && let Some(node) = tree.get_node_mut(inspector_host)
+                    {
+                        let st_mut: &mut Style = node.get_mut_style();
+                        if st_mut.get_layout().get_display() != Display::None
+                            || st_mut.get_paint().get_pointer_events() != PointerEvents::None
+                        {
+                            let _: &mut LayoutStyle =
+                                st_mut.get_mut_layout().set_display(Display::None);
+                            let _: &mut PaintStyle = st_mut
+                                .get_mut_paint()
+                                .set_pointer_events(PointerEvents::None);
                             tree.mark_dirty(inspector_host, dirty_all);
                         }
                     }
@@ -11010,20 +11514,35 @@ pub(crate) fn render_topology_fullscreen_modal(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let lp: ThemePalette = init_tok.get_palette();
+    let lg: ThemeGeometry = init_tok.get_geometry();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
-    let st_fs: AgentClientState = state.clone();
-    let build_fs_topology = move || -> Vec<NodeId> {
+    let st_memo: AgentClientState = state.clone();
+    let graph_memo: Memo<AgentCallTopologyGraph> =
+        Memo::new(move || build_session_call_topology_for_state(&st_memo));
+    let initial_graph: AgentCallTopologyGraph = untracked(|| graph_memo.get());
+    let init_loc: AppLocale = locale_sig.get_untracked();
+    let title_str: String = t(init_loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
+    let title_style: Style = style! {
+        Text::Size(Length::Number(16.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(lp.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+    };
+    let build_summary_badge = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let lg: ThemeGeometry = live_tok.get_geometry();
         let loc: AppLocale = locale_sig.get();
-        let selected_id_opt: Option<String> = selected_topo_sig.get();
-        let graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&st_fs);
+        let graph: AgentCallTopologyGraph = graph_memo.get();
         let summary_text: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_SUMMARY)
             .replace(CHAT_TPL_NODES, &graph.get_nodes().len().to_string())
             .replace(CHAT_TPL_EDGES, &graph.get_edges().len().to_string());
-        let summary_badge: NodeId = view! {
+        vec![view! {
             EuvBadge {
                 label: summary_text
                 tone: if graph.get_live_active() {
@@ -11033,119 +11552,82 @@ pub(crate) fn render_topology_fullscreen_modal(
                 }
                 tokens: live_tok
             }
-        };
-        let close_lbl: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_CLOSE).to_string();
-        let st_close: AgentClientState = st_fs.clone();
-        let close_btn: NodeId = view! {
-            EuvButton {
-                label: close_lbl
-                tokens: live_tok
-                outline()
-                small()
-                on_click: move |_: &Event| {
-                    st_close.close_topology_fullscreen();
-                }
+        }]
+    };
+    let badge_host_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let summary_badge_host: NodeId = view! {
+        row {
+            style: badge_host_style
+            bind_children: build_summary_badge
+        }
+    };
+    let close_lbl: String = t(init_loc, I18N_KEY_TOPOLOGY_FULLSCREEN_CLOSE).to_string();
+    let st_close: AgentClientState = state.clone();
+    let close_btn: NodeId = view! {
+        EuvButton {
+            label: close_lbl
+            tokens: init_tok
+            outline()
+            small()
+            on_click: move |_: &Event| {
+                st_close.close_topology_fullscreen();
             }
-        };
-        let title_str: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
-        let title_style: Style = style! {
-            Text::Size(Length::Number(16.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(lp.get_foreground())
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Layout::Overflow(Overflow::Hidden)
-            Text::Overflow(TextOverflow::Ellipsis)
-        };
-        let hdr_right_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_XS))
-            Flex::Shrink(FlexFactor::None)
-        };
-        let hdr_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Space::Gap(Length::Number(SPACE_SM))
-            Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-            Paint::Background(lp.get_card())
-            Flex::Shrink(FlexFactor::None)
-        };
-        let div_node: NodeId = view! {
-            EuvDivider {
-                tokens: live_tok
-            }
-        };
-        let dag_size: Size = compute_topology_dag_canvas_size(&graph, 720.0, 400.0);
-        let fs_canvas_style: Style = style! {
-            Width::Size(Length::Number(dag_size.get_width()))
-            Height::Size(Length::Number(dag_size.get_height()))
-            Interact::Cursor(CursorIcon::Pointer)
-            Flex::Shrink(FlexFactor::None)
-        };
-        let graph_paint: AgentCallTopologyGraph = graph.clone();
-        let sel_paint: Option<String> = selected_id_opt.clone();
-        let paint_fs_topo = move |bounds: Rect, dl: &mut DisplayList| {
-            let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
-            paint_agent_call_topology_canvas(
-                &graph_paint,
-                sel_paint.as_deref(),
-                bounds,
-                dl,
-                cur_pal,
-            );
-        };
-        let canvas_a11y: String = t(loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
-        let mut fs_canvas: NodeId = NodeId::default();
-        let scroll_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Grow(FlexFactor::One)
-            Height::Min(Length::Number(220.0))
-            Flex::Direction(FlexDirection::Column)
-            Layout::Overflow(Overflow::Scroll)
-            Paint::Background(lp.get_background())
-            Space::Padding(Edges::all(SPACE_MD))
-        };
-        let scroll_node: NodeId = view! {
-            scroll {
-                style: scroll_style
-                canvas {
-                    node_ref: fs_canvas
-                    style: fs_canvas_style
-                    role: A11yRole::Group
-                    a11y_label: canvas_a11y
-                    painter: paint_fs_topo
-                }
-            }
-        };
-        let mut ctx_fs: Context = current_context();
-        let scene_hit: SceneHandle = ctx_fs.get_scene().clone();
-        let graph_hit: AgentCallTopologyGraph = graph.clone();
-        let st_hit: AgentClientState = st_fs.clone();
-        ctx_fs.on_pointer_down(fs_canvas, move |ev: &Event| {
-            if let EventKind::PointerDown(pt) = ev.get_kind() {
-                let bounds_opt: Option<Rect> = scene_hit
-                    .with_read(|tree: &SceneTree| tree.node_screen_bounds(fs_canvas), None);
-                if let Some(bounds) = bounds_opt {
-                    let hit_id: Option<String> = hit_test_topology_node(&graph_hit, bounds, *pt);
-                    if hit_id.is_some() {
-                        st_hit.select_topology_node(hit_id);
-                    }
-                }
-            }
-        });
-        let footer_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(6.0))
-            Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
-            Paint::Background(lp.get_card())
-            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
-            Flex::Shrink(FlexFactor::None)
-        };
+        }
+    };
+    let hdr_right_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let hdr_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(lp.get_card())
+        Flex::Shrink(FlexFactor::None)
+    };
+    let div_node: NodeId = view! {
+        EuvDivider {
+            tokens: init_tok
+        }
+    };
+    let scroll_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
+        Interact::StopScroll(Toggle::On)
+        Paint::Background(lp.get_background())
+        Space::Padding(Edges::all(SPACE_MD))
+    };
+    let (scroll_node, _): (NodeId, NodeId) = mount_live_topology_viewport(
+        initial_graph,
+        state,
+        graph_memo,
+        720.0,
+        400.0,
+        Some(scroll_style),
+        tokens,
+    );
+    let st_footer: AgentClientState = state.clone();
+    let build_fs_footer = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_pal: ThemePalette = live_tok.get_palette();
+        let loc: AppLocale = locale_sig.get();
+        let selected_id_opt: Option<String> = selected_topo_sig.get();
+        let graph: AgentCallTopologyGraph = graph_memo.get();
         let chips_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -11168,7 +11650,7 @@ pub(crate) fn render_topology_fullscreen_modal(
                 node.get_label().clone()
             };
             let nid_click: String = node.get_id().clone();
-            let st_chip: AgentClientState = st_fs.clone();
+            let st_chip: AgentClientState = st_footer.clone();
             let chip: NodeId =
                 mount_inspector_mini_chip(None, &lbl, &lbl, is_sel, live_tok, move |_: &Event| {
                     let cur: Option<String> =
@@ -11181,7 +11663,8 @@ pub(crate) fn render_topology_fullscreen_modal(
                 });
             chip_nodes.push(chip);
         }
-        ctx_fs.get_scene().with_write(
+        let ctx_f: Context = current_context();
+        ctx_f.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for chip in chip_nodes.into_iter() {
                     tree.append_child(chips_row, chip);
@@ -11209,54 +11692,55 @@ pub(crate) fn render_topology_fullscreen_modal(
         };
         let detail_lbl_style: Style = style! {
             Text::Size(Length::Number(12.0))
-            Text::Color(lp.get_muted_foreground())
+            Text::Color(cur_pal.get_muted_foreground())
             Text::Overflow(TextOverflow::Wrap)
             Flex::Shrink(FlexFactor::None)
         };
-        let root_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Paint::Background(lp.get_background())
-        };
-        let page: NodeId = view! {
-            column {
-                style: root_style
-                row {
-                    style: hdr_style
-                    text {
-                        style: title_style
-                        { title_str }
-                    }
-                    row {
-                        style: hdr_right_style
-                        { summary_badge }
-                        { close_btn }
-                    }
-                }
-                { div_node }
-                { scroll_node }
-                column {
-                    style: footer_style
-                    { chips_row }
-                    text {
-                        style: detail_lbl_style
-                        { detail_text }
-                    }
-                }
+        let detail_node: NodeId = view! {
+            text {
+                style: detail_lbl_style
+                { detail_text }
             }
         };
-        vec![page]
+        vec![chips_row, detail_node]
     };
-    let body_style: Style = style! {
+    let footer_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(6.0))
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Paint::Background(lp.get_card())
+        Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let root_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
+        Paint::Background(lp.get_background())
+        Layout::Overflow(Overflow::Hidden)
     };
     let body: NodeId = view! {
         column {
-            style: body_style
-            bind_children: build_fs_topology
+            style: root_style
+            row {
+                style: hdr_style
+                text {
+                    style: title_style
+                    { title_str }
+                }
+                row {
+                    style: hdr_right_style
+                    { summary_badge_host }
+                    { close_btn }
+                }
+            }
+            { div_node }
+            { scroll_node }
+            column {
+                style: footer_style
+                bind_children: build_fs_footer
+            }
         }
     };
     mount_fullscreen_overlay(

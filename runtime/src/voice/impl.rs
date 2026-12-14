@@ -1091,6 +1091,7 @@ impl VoiceEngineInner {
         playback_child.is_some()
             || pcm_player.is_playing()
             || speaking_async_active.load(Ordering::Acquire)
+            || invoke_native_tts_is_speaking_hook()
     }
 
     /// WebAssembly playback state probe (always inactive).
@@ -1218,7 +1219,39 @@ impl VoiceEngineHandle {
         Self {
             inner: Arc::new(RwLock::new(inner)),
             audio_meter,
+            playback_generation: Arc::new(AtomicU64::new(0)),
+            #[cfg(not(target_arch = "wasm32"))]
+            active_downloads: Arc::new(RwLock::new(BTreeSet::new())),
         }
+    }
+
+    /// Returns the current monotonic TTS playback generation counter.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Current generation value; incremented on every new playback start or explicit stop.
+    #[must_use]
+    pub fn playback_generation(&self) -> u64 {
+        let Self {
+            playback_generation,
+            ..
+        } = self;
+        playback_generation.load(Ordering::Acquire)
+    }
+
+    /// Atomically increments the TTS playback generation counter so any in-flight background synthesis worker aborts before starting playback.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Newly allocated monotonic generation value.
+    pub fn advance_playback_generation(&self) -> u64 {
+        let Self {
+            playback_generation,
+            ..
+        } = self;
+        playback_generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
     }
 
     /// Stores active LLM `ModelProviderProfile` credentials as fallback for OpenAI-compatible voice synthesis and transcription whenever `VoiceConfig` leaves its own credentials blank.
@@ -1671,6 +1704,7 @@ impl VoiceEngineHandle {
 
     /// Immediately stops any in-progress TTS playback child, persistent raw-PCM sink, Piper daemon, and audio meter publisher.
     pub fn stop_speaking(&self) {
+        let _: u64 = self.advance_playback_generation();
         self.reset_audio_meter();
         let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         guard.stop_playback_locked();
@@ -1712,6 +1746,7 @@ impl VoiceEngineHandle {
         if spoken.is_empty() {
             return Err(ERR_VOICE_EMPTY_TEXT.to_string());
         }
+        let my_gen: u64 = self.advance_playback_generation();
         let started: Instant = Instant::now();
         let (config, models_dir, stored_url, stored_key, meter_cancel): (
             VoiceConfig,
@@ -1771,7 +1806,12 @@ impl VoiceEngineHandle {
                         &spoken, &config, &tmp_audio, prefer_wav, started, eff_url, eff_key,
                     ) {
                         Ok(mut res) => {
-                            if let Some(bridge_res) = invoke_native_playback_hook(&tmp_audio) {
+                            if self.playback_generation() != my_gen {
+                                let _: Result<(), io::Error> = fs::remove_file(&tmp_audio);
+                                let _: &mut VoiceSynthesisResult = res.set_playing(false);
+                                Ok((res, None, None))
+                            } else if let Some(bridge_res) = invoke_native_playback_hook(&tmp_audio)
+                            {
                                 match bridge_res {
                                     Ok(()) => {
                                         let _: &mut VoiceSynthesisResult = res.set_playing(true);
@@ -1880,7 +1920,11 @@ impl VoiceEngineHandle {
                         None,
                     ) {
                         Ok(mut res) => {
-                            if let Some(bridge_res) = invoke_native_playback_hook(&tmp_wav) {
+                            if self.playback_generation() != my_gen {
+                                let _: Result<(), io::Error> = fs::remove_file(&tmp_wav);
+                                let _: &mut VoiceSynthesisResult = res.set_playing(false);
+                                Ok((res, None, None))
+                            } else if let Some(bridge_res) = invoke_native_playback_hook(&tmp_wav) {
                                 match bridge_res {
                                     Ok(()) => {
                                         let _: &mut VoiceSynthesisResult = res.set_playing(true);
@@ -1906,7 +1950,20 @@ impl VoiceEngineHandle {
                             }
                         }
                         Err(err) => {
-                            if let Some(bridge_res) = invoke_native_tts_speak_hook(
+                            if self.playback_generation() != my_gen {
+                                Ok((
+                                    VoiceSynthesisResult::new(
+                                        config.get_active_tts_model_id().clone(),
+                                        config.get_tts_voice_name().clone(),
+                                        String::new(),
+                                        started.elapsed().as_millis() as u64,
+                                        VOICE_BACKEND_MOBILE_BRIDGE_TTS.to_string(),
+                                        false,
+                                    ),
+                                    None,
+                                    None,
+                                ))
+                            } else if let Some(bridge_res) = invoke_native_tts_speak_hook(
                                 &spoken,
                                 config.get_tts_voice_name().as_str(),
                                 config.get_tts_rate(),
@@ -1938,14 +1995,27 @@ impl VoiceEngineHandle {
             };
         let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         match outcome {
-            Ok((res, child, tmp_file)) => {
+            Ok((mut res, mut child, tmp_file)) => {
+                if self.playback_generation() != my_gen {
+                    if let Some(ref mut proc_child) = child {
+                        let _: Result<(), io::Error> = proc_child.kill();
+                        let _: Result<ExitStatus, io::Error> = proc_child.wait();
+                    }
+                    if let Some(tmp) = tmp_file {
+                        let _: Result<(), io::Error> = fs::remove_file(tmp);
+                    }
+                    let _: &mut VoiceSynthesisResult = res.set_playing(false);
+                    return Ok(res);
+                }
                 guard.playback_child = child;
                 guard.playback_temp_file = tmp_file;
                 guard.last_error = None;
                 Ok(res)
             }
             Err(err) => {
-                guard.last_error = Some(err.clone());
+                if self.playback_generation() == my_gen {
+                    guard.last_error = Some(err.clone());
+                }
                 Err(err)
             }
         }
@@ -2358,18 +2428,70 @@ impl VoiceEngineHandle {
         let Some(spec) = find_voice_model_spec(model_id) else {
             return Err(ERR_VOICE_MODEL_NOT_FOUND.to_string());
         };
+        let models_dir: PathBuf = self.models_dir();
+        let acquired_slot: bool = {
+            let Self {
+                active_downloads, ..
+            } = self;
+            let mut set: RwLockWriteGuard<'_, BTreeSet<String>> =
+                safe_rwlock_write(active_downloads);
+            set.insert(model_id.to_string())
+        };
+        if !acquired_slot {
+            on_progress(0, None, "Waiting for active download");
+            for _ in 0..VOICE_DOWNLOAD_WAIT_MAX_ITERS {
+                sleep(Duration::from_millis(VOICE_DOWNLOAD_WAIT_SLICE_MS));
+                let still_running: bool = {
+                    let Self {
+                        active_downloads, ..
+                    } = self;
+                    let set: RwLockReadGuard<'_, BTreeSet<String>> =
+                        safe_rwlock_read(active_downloads);
+                    set.contains(model_id)
+                };
+                if !still_running {
+                    break;
+                }
+            }
+            let target_path: PathBuf = models_dir.join(spec.get_filename());
+            if target_path.exists() {
+                self.refresh_runners();
+                return Ok(target_path);
+            }
+            let reacquired: bool = {
+                let Self {
+                    active_downloads, ..
+                } = self;
+                let mut set: RwLockWriteGuard<'_, BTreeSet<String>> =
+                    safe_rwlock_write(active_downloads);
+                set.insert(model_id.to_string())
+            };
+            if !reacquired {
+                return Err(format!("concurrent download still active for {model_id}"));
+            }
+        }
         let needs_sherpa_runner: bool = ensure_runner
             && matches!(
                 spec.get_backend(),
                 VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel)
                     | VoiceBackendKind::Stt(SttBackendKind::LocalOnnxModel)
             );
-        if needs_sherpa_runner {
-            let _: PathBuf = self.ensure_runner_installed_with_progress(on_progress)?;
+        let outcome: Result<PathBuf, String> = if needs_sherpa_runner {
+            match self.ensure_runner_installed_with_progress(on_progress) {
+                Ok(_) => download_voice_model_with_progress(&spec, &models_dir, on_progress),
+                Err(err) => Err(err),
+            }
+        } else {
+            download_voice_model_with_progress(&spec, &models_dir, on_progress)
+        };
+        {
+            let Self {
+                active_downloads, ..
+            } = self;
+            let mut set: RwLockWriteGuard<'_, BTreeSet<String>> =
+                safe_rwlock_write(active_downloads);
+            let _: bool = set.remove(model_id);
         }
-        let models_dir: PathBuf = self.models_dir();
-        let outcome: Result<PathBuf, String> =
-            download_voice_model_with_progress(&spec, &models_dir, on_progress);
         self.refresh_runners();
         match outcome {
             Ok(path) => {

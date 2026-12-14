@@ -7,12 +7,14 @@ pub(crate) struct AudioOutputRouteHooks {
     pub(crate) set_hook: Option<AudioRouteSetHook>,
 }
 
-/// Pluggable mobile/host native audio playback and speech synthesis hooks for Android and iOS bridges.
+/// Pluggable mobile/host native audio playback, speech synthesis, playback-status, and speech recognition hooks for Android and iOS bridges.
 #[derive(Default)]
 pub(crate) struct NativeVoiceBridgeHooks {
     pub(crate) playback_hook: Option<NativeAudioPlaybackHook>,
     pub(crate) speak_hook: Option<NativeTtsSpeakHook>,
     pub(crate) stop_hook: Option<NativeTtsStopHook>,
+    pub(crate) is_speaking_hook: Option<NativeTtsIsSpeakingHook>,
+    pub(crate) stt_transcribe_hook: Option<NativeSttTranscribeHook>,
 }
 
 /// Lock-free atomic real-time audio meter shared across microphone capture, TTS playback, and 60fps UI polling.
@@ -175,6 +177,9 @@ pub(crate) struct VoiceEngineInner {
 pub struct VoiceEngineHandle {
     pub(crate) inner: Arc<RwLock<VoiceEngineInner>>,
     pub(crate) audio_meter: Arc<VoiceAudioMeterAtomic>,
+    pub(crate) playback_generation: Arc<AtomicU64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) active_downloads: Arc<RwLock<BTreeSet<String>>>,
 }
 
 /// Pure-Rust adaptive noise-floor Voice Activity Detector with hysteresis release, ZCR click rejection, 200ms pre-roll ring buffer, configurable endpointing profiles, and automatic barge-in detection.

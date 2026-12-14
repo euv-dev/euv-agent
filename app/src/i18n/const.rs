@@ -655,8 +655,17 @@ pub const I18N_KEY_HISTORY_DELETE_SELECTED: &str = "history.delete_selected";
 /// Translation key for history multi-select Cancel button label.
 pub const I18N_KEY_HISTORY_CANCEL_SELECT: &str = "history.cancel_select";
 
-/// Translation key for subtle sidebar hint telling users they can long-press to multi-select.
+/// Translation key for subtle sidebar hint telling users they can right-click or long-press threads.
 pub const I18N_KEY_HISTORY_LONG_PRESS_HINT: &str = "history.long_press_hint";
+
+/// Context menu action label for deleting a single conversation thread from the sidebar.
+pub const I18N_KEY_HISTORY_CTX_DELETE: &str = "history.ctx_delete";
+
+/// Context menu action label for entering multi-select batch management from a thread row.
+pub const I18N_KEY_HISTORY_CTX_SELECT: &str = "history.ctx_select";
+
+/// Context menu action label for exporting a conversation thread directly from the sidebar.
+pub const I18N_KEY_HISTORY_CTX_EXPORT: &str = "history.ctx_export";
 
 /// Translation key for live running tool-call burst summary bar template (`{tool}`, `{done}`, `{total}`, `{duration}`).
 pub const I18N_KEY_CHAT_CALL_BURST_RUNNING: &str = "chat.call_burst_running";

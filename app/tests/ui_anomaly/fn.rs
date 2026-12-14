@@ -848,10 +848,17 @@ fn code_block_fullscreen_persists_across_resize_and_safe_area_events() {
     spec.set_initial_scale(2.0);
     let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
-    state.open_file_preview("src/lib.rs");
+    let code_msg: ChatMessageData = ChatMessageData::new(
+        "fs-code-msg-1".to_string(),
+        ChatRole::Assistant,
+        "Assistant".to_string(),
+        "12:00".to_string(),
+        "```rust\npub fn fullscreen_demo() -> u32 {\n    42\n}\n```".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![code_msg]);
     let _: FrameStats = app.step_frame().unwrap();
     let fs_pos: (f32, f32) = find_text_node_center(&app, "Fullscreen")
-        .expect("EuvCodeBlock Fullscreen button must be mounted in the code editor");
+        .expect("EuvCodeBlock Fullscreen button must be mounted in chat code block");
     dispatch_click(&mut app, fs_pos.0, fs_pos.1);
     let _: FrameStats = app.step_frame().unwrap();
     assert!(
@@ -1260,12 +1267,11 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
         .set("blocked while streaming".to_string());
     state.submit_user_input("blocked while streaming");
     assert!(!cancel_q.load(Ordering::Acquire));
-    assert!(state.get_queued_user_prompts().get_untracked().is_empty());
-    assert!(state.get_chat_messages().get_untracked().is_empty());
     assert_eq!(
-        state.get_composer_draft().get_untracked(),
-        "blocked while streaming"
+        state.get_queued_user_prompts().get_untracked(),
+        vec!["blocked while streaming".to_string()]
     );
+    assert!(state.get_composer_draft().get_untracked().is_empty());
     let done_turn: LlmAgentTurnResult = LlmAgentTurnResult::new(
         "First assistant answer.".to_string(),
         "mock-model".to_string(),
@@ -1281,6 +1287,9 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
     assert!(after_drain.iter().any(|msg: &ChatMessageData| {
         msg.get_role() == ChatRole::Assistant
             && msg.get_content().contains("First assistant answer.")
+    }));
+    assert!(after_drain.iter().any(|msg: &ChatMessageData| {
+        msg.get_role() == ChatRole::User && msg.get_content().contains("blocked while streaming")
     }));
     state.submit_user_input("/sendmode interrupt");
     assert_eq!(
@@ -2543,29 +2552,6 @@ fn find_visible_text_y(tree: &SceneTree, needle: &str) -> Option<f32> {
     None
 }
 
-fn find_button_center_by_text(tree: &SceneTree, exact_text: &str) -> Option<(f32, f32)> {
-    for (idx, node) in tree.get_nodes().iter().enumerate() {
-        if !node.get_alive() {
-            continue;
-        }
-        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-        if node_is_hidden_by_display_none(tree, nid) {
-            continue;
-        }
-        let matched: bool = match node.get_kind() {
-            NodeKind::Text(t) => t.trim() == exact_text,
-            _ => false,
-        };
-        if matched && let Some(b) = tree.node_screen_bounds(nid) {
-            return Some((
-                b.get_x() + b.get_width() * 0.5,
-                b.get_y() + b.get_height() * 0.5,
-            ));
-        }
-    }
-    None
-}
-
 fn find_a11y_button_y_and_center(tree: &SceneTree, label_needle: &str) -> Option<(f32, f32, f32)> {
     for (idx, node) in tree.get_nodes().iter().enumerate() {
         if !node.get_alive() {
@@ -2751,7 +2737,8 @@ fn wave8_chat_collapsed_code_empty_bubble_hidden_order_pretty_json_and_thinking(
                         let code_vis: bool =
                             find_visible_text_y(tree, "wave8_collapsed_demo").is_some();
                         let exp_center: Option<(f32, f32)> =
-                            find_button_center_by_text(tree, "Expand");
+                            find_a11y_button_y_and_center(tree, "Expand")
+                                .map(|hit: (f32, f32, f32)| (hit.1, hit.2));
                         (!code_vis, exp_center)
                     },
                     (false, None),

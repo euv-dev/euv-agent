@@ -2927,11 +2927,75 @@ pub(crate) fn transcribe_audio_file_with_fallback(
         _ => SttBackendKind::LocalOnnxModel,
     };
     match backend {
-        SttBackendKind::LocalOnnxModel | SttBackendKind::BuiltInAppleSpeech => {
+        SttBackendKind::BuiltInAppleSpeech => {
+            if let Some(native_res) =
+                invoke_native_stt_transcribe_hook(audio_path, clean.get_stt_language().as_str())
+            {
+                return native_res.map(|text: String| {
+                    VoiceTranscriptionResult::new(
+                        clean.get_active_stt_model_id().clone(),
+                        clean.get_stt_language().clone(),
+                        text,
+                        started.elapsed().as_millis() as u64,
+                        VOICE_BACKEND_MOBILE_BRIDGE_STT.to_string(),
+                    )
+                });
+            }
             transcribe_local_onnx(audio_path, &clean, spec.as_ref(), models_dir, started)
         }
+        SttBackendKind::LocalOnnxModel => {
+            match transcribe_local_onnx(audio_path, &clean, spec.as_ref(), models_dir, started) {
+                Ok(res) => Ok(res),
+                Err(onnx_err) => {
+                    if let Some(native_res) = invoke_native_stt_transcribe_hook(
+                        audio_path,
+                        clean.get_stt_language().as_str(),
+                    ) {
+                        native_res
+                            .map(|text: String| {
+                                VoiceTranscriptionResult::new(
+                                    clean.get_active_stt_model_id().clone(),
+                                    clean.get_stt_language().clone(),
+                                    text,
+                                    started.elapsed().as_millis() as u64,
+                                    VOICE_BACKEND_MOBILE_BRIDGE_STT.to_string(),
+                                )
+                            })
+                            .map_err(|native_err: String| {
+                                format!("{onnx_err}; native STT fallback failed: {native_err}")
+                            })
+                    } else {
+                        Err(onnx_err)
+                    }
+                }
+            }
+        }
         SttBackendKind::LocalWhisperModel => {
-            transcribe_local_whisper(audio_path, &clean, spec.as_ref(), models_dir, started)
+            match transcribe_local_whisper(audio_path, &clean, spec.as_ref(), models_dir, started) {
+                Ok(res) => Ok(res),
+                Err(whisper_err) => {
+                    if let Some(native_res) = invoke_native_stt_transcribe_hook(
+                        audio_path,
+                        clean.get_stt_language().as_str(),
+                    ) {
+                        native_res
+                            .map(|text: String| {
+                                VoiceTranscriptionResult::new(
+                                    clean.get_active_stt_model_id().clone(),
+                                    clean.get_stt_language().clone(),
+                                    text,
+                                    started.elapsed().as_millis() as u64,
+                                    VOICE_BACKEND_MOBILE_BRIDGE_STT.to_string(),
+                                )
+                            })
+                            .map_err(|native_err: String| {
+                                format!("{whisper_err}; native STT fallback failed: {native_err}")
+                            })
+                    } else {
+                        Err(whisper_err)
+                    }
+                }
+            }
         }
         SttBackendKind::OpenAiCompatible => transcribe_openai_audio_with_fallback(
             audio_path,
@@ -5772,6 +5836,24 @@ pub(crate) fn invoke_native_tts_speak_hook(
     Some(hook(text, voice_name, rate))
 }
 
+/// Registers extended pluggable native mobile/host hooks for live speaking-state polling and on-device speech recognition (`SFSpeechRecognizer` / `SpeechRecognizer`).
+///
+/// # Arguments
+///
+/// - `Option<NativeTtsIsSpeakingHook>` - Optional callback returning `true` while native TTS or audio playback is actively playing.
+/// - `Option<NativeSttTranscribeHook>` - Optional callback transcribing a local WAV/audio file with `(audio_path, language_hint)`.
+pub fn register_native_voice_extended_hooks(
+    is_speaking_hook: Option<NativeTtsIsSpeakingHook>,
+    stt_transcribe_hook: Option<NativeSttTranscribeHook>,
+) {
+    let lock: &RwLock<NativeVoiceBridgeHooks> =
+        NATIVE_VOICE_BRIDGE_HOOKS.get_or_init(|| RwLock::new(NativeVoiceBridgeHooks::default()));
+    if let Some(mut guard) = try_safe_rwlock_write(lock) {
+        guard.is_speaking_hook = is_speaking_hook;
+        guard.stt_transcribe_hook = stt_transcribe_hook;
+    }
+}
+
 /// Invokes a registered native mobile/host stop hook if installed.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn invoke_native_tts_stop_hook() {
@@ -5782,6 +5864,46 @@ pub(crate) fn invoke_native_tts_stop_hook() {
     if let Some(hook) = hook_opt {
         hook();
     }
+}
+
+/// Queries the registered native mobile/host speaking-state hook if installed.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a registered native bridge reports active TTS or audio playback.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_tts_is_speaking_hook() -> bool {
+    let hook_opt: Option<NativeTtsIsSpeakingHook> = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.is_speaking_hook.clone()
+        });
+    hook_opt.is_some_and(|hook: NativeTtsIsSpeakingHook| hook())
+}
+
+/// Invokes a registered native mobile/host STT transcription hook if installed.
+///
+/// # Arguments
+///
+/// - `&Path` - Local audio file path to transcribe.
+/// - `&str` - Preferred language hint (e.g. `"zh"`, `"en"`, `"auto"`).
+///
+/// # Returns
+///
+/// - `Option<Result<String, String>>` - `Some(res)` when a bridge hook handled transcription, `None` when unregistered.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_stt_transcribe_hook(
+    audio_path: &Path,
+    language: &str,
+) -> Option<Result<String, String>> {
+    let hook: NativeSttTranscribeHook = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.stt_transcribe_hook.clone()
+        })?;
+    Some(hook(audio_path, language))
 }
 
 /// Computes a real-time normalized [`VoiceAudioMeterSample`] (`rms` + 8 log-spaced Goertzel voice formant bands) from 16 kHz mono signed 16-bit PCM samples.

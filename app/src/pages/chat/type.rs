@@ -15,3 +15,6 @@ pub(crate) type TopologyParts = (
     BTreeMap<(String, String), AgentTopologyEdge>,
     bool,
 );
+
+/// Cached mounted message subtree nodes paired with their render fingerprint, keyed by message ID.
+pub(crate) type MessageSubtreeCache = Rc<RefCell<HashMap<String, (u64, Vec<NodeId>)>>>;

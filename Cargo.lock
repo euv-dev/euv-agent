@@ -219,9 +219,9 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.73.3"
+version = "0.73.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1aecbe9120f200edbc9ecaab93a0c963f8e3de431d0ec42523ab268823900f1"
+checksum = "7cc4470aaafbad914ca10a14f1ff3179575efca30cbc4c6366f7d238670237e0"
 dependencies = [
  "console_error_panic_hook",
  "euv-core",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-kernel"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "euv-agent-protocol",
  "lombok-macros",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "flate2",
  "lombok-macros",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
@@ -304,9 +304,9 @@ dependencies = [
 
 [[package]]
 name = "euv-automation"
-version = "0.73.3"
+version = "0.73.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "579359c59453f29769b9d22d50f13b4a9e0dc5e900d16a6bcc4e1a322a3f0084"
+checksum = "ad6c8d022179a6a8c560c86d6e4bf6bf72b34c11c3227c7769b30c0572c6e366"
 dependencies = [
  "euv",
  "euv-ui",
@@ -319,9 +319,9 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.73.3"
+version = "0.73.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0a2800f908bc7c52ca59d4b178e3f45ac0a59cfd5a82a812316def4ef566a24"
+checksum = "a4f1dccb8486a0294487ee7dad12729fd545eae23fd2b7f53716b76ad3c8707c"
 dependencies = [
  "js-sys",
  "lombok-macros",
@@ -334,9 +334,9 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.73.3"
+version = "0.73.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b88303bb454d1f5003a61b1f946ed0312c7f541b9306711cf29be0fd5b325b"
+checksum = "20ddd22a0a1248dd416013bbf618c5b749c19d05565bb91d9967a6ae6b4b1516"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -345,9 +345,9 @@ dependencies = [
 
 [[package]]
 name = "euv-ui"
-version = "0.73.3"
+version = "0.73.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6de10029eb22bddeebb72dc73c4735328d9bc584f2a1903029adb41843bfaab2"
+checksum = "52f1331e500ad5144f9464d355edcdac95944be153ec4f72b99cefa5ef448104"
 dependencies = [
  "euv",
  "flate2",
@@ -543,20 +543,21 @@ dependencies = [
 
 [[package]]
 name = "http-compress"
-version = "23.6.1"
+version = "23.7.0"
 dependencies = [
  "brotli",
  "flate2",
+ "raw-ptr-cast",
  "twox-hash",
 ]
 
 [[package]]
 name = "http-constant"
-version = "23.6.1"
+version = "23.7.0"
 
 [[package]]
 name = "http-request"
-version = "23.6.1"
+version = "23.7.0"
 dependencies = [
  "bytes",
  "h2",
@@ -573,12 +574,13 @@ dependencies = [
 
 [[package]]
 name = "http-type"
-version = "23.6.1"
+version = "23.7.0"
 dependencies = [
  "hex",
  "http-compress",
  "http-constant",
  "lombok-macros",
+ "raw-ptr-cast",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -789,9 +791,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lombok-macros"
-version = "11.4.2"
+version = "11.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8392f65c52a4c92af22dbae902cd86fd242f4bb1b36f607731c9cf6d360b4470"
+checksum = "46af69639d776b4afb7cd29c196cad474a63ea33b57a23f0aaf8672f0fa3cdc5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -962,6 +964,12 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "raw-ptr-cast"
+version = "11.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48084be49eeab6c72d1457fbe569192e72f6f6347a76c62ac1c8ee7d680bee69"
 
 [[package]]
 name = "redox_syscall"

@@ -50,7 +50,7 @@ use std::os::windows::ffi::OsStrExt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
-    env,
+    collections::BTreeSet,
     ffi::{CString, NulError, OsString, c_char, c_float, c_void},
     fmt::{self, Debug, Formatter},
     fs::ReadDir,
@@ -63,16 +63,14 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},
     ptr, slice,
     str::Lines,
-    sync::{
-        atomic::AtomicU64,
-        mpsc::{Receiver, Sender, channel},
-    },
+    sync::mpsc::{Receiver, Sender, channel},
     thread::{JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    env,
     f32::consts::PI,
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},
@@ -83,7 +81,7 @@ use std::{
     str::SplitWhitespace,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::Duration,
 };

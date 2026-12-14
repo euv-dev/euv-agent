@@ -3218,3 +3218,217 @@ fn prompt_cache_99_telemetry_hit_rate_across_anthropic_openai_deepseek_and_gemin
         aggregate_session_usage(&[ev], AnalyticsGranularity::Day, 1_735_000_100, None, 0);
     assert!((snap.get_cache_hit_rate_pct() - 99.0).abs() < 0.01);
 }
+
+#[test]
+fn server_authoritative_cache_usage_parses_deepseek_proxy_and_sse_accurately() {
+    let deepseek_json: Value = json!({
+        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 12,
+            "prompt_cache_hit_tokens": 800,
+            "prompt_cache_miss_tokens": 200
+        }
+    });
+    let ds_resp: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &deepseek_json);
+    assert_eq!(ds_resp.get_prompt_tokens(), 1000);
+    assert_eq!(ds_resp.get_cache_read_tokens(), 800);
+
+    let proxy_json: Value = json!({
+        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "usage": {
+            "prompt_tokens": 500,
+            "completion_tokens": 10,
+            "cache_read_input_tokens": 350,
+            "cache_creation_input_tokens": 50
+        }
+    });
+    let proxy_resp: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &proxy_json);
+    assert_eq!(proxy_resp.get_prompt_tokens(), 500);
+    assert_eq!(proxy_resp.get_cache_read_tokens(), 350);
+    assert_eq!(proxy_resp.get_cache_creation_tokens(), 50);
+
+    let responses_json: Value = json!({
+        "status": "completed",
+        "output_text": "done",
+        "usage": {
+            "input_tokens": 2000,
+            "output_tokens": 40,
+            "input_tokens_details": {
+                "cached_tokens": 1500,
+                "cache_creation_tokens": 100
+            }
+        }
+    });
+    let resp_api: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::OpenAiResponses, &responses_json);
+    assert_eq!(resp_api.get_prompt_tokens(), 2000);
+    assert_eq!(resp_api.get_cache_read_tokens(), 1500);
+    assert_eq!(resp_api.get_cache_creation_tokens(), 100);
+
+    let mut sse_parser: ProviderSseStreamParser =
+        ProviderSseStreamParser::new(ProviderWireApi::AnthropicMessages);
+    fn noop_delta(_: bool, _: &str) {}
+    let mut noop: fn(bool, &str) = noop_delta;
+    sse_parser.push_bytes(
+        b"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":200,\"cache_read_input_tokens\":700}}}\n\n",
+        &mut noop,
+    );
+    sse_parser.push_bytes(
+        b"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":25,\"cache_read_input_tokens\":750}}\n\n",
+        &mut noop,
+    );
+    let sse_res: ProviderStepResponse = sse_parser.finish(&mut noop);
+    assert_eq!(sse_res.get_cache_read_tokens(), 750);
+    assert_eq!(sse_res.get_cache_creation_tokens(), 200);
+    assert_eq!(sse_res.get_prompt_tokens(), 1050);
+}
+
+#[test]
+fn static_system_env_block_populates_os_arch_shell_and_stays_cache_stable() {
+    let root: PathBuf = make_temp_dir("sys-env-block");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let env_block: String = build_static_system_environment_block(&engine);
+    assert!(env_block.contains(SYS_ENV_BLOCK_HEADER));
+    assert!(env_block.contains(env::consts::OS));
+    assert!(env_block.contains(env::consts::ARCH));
+    assert!(env_block.contains("Default shell:"));
+    assert!(env_block.contains("Path separator:"));
+    assert!(env_block.contains("Workspace root:"));
+    let win_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::Windows,
+        PermissionMode::AutoSafe,
+    );
+    let win_env_block: String = build_static_system_environment_block(&win_engine);
+    assert!(win_env_block.contains("powershell / cmd"));
+    let ios_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::Ios,
+        PermissionMode::AutoSafe,
+    );
+    let ios_env_block: String = build_static_system_environment_block(&ios_engine);
+    assert!(ios_env_block.contains("sandboxed"));
+    let sys_before: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    assert!(sys_before[0].get_content().contains(&env_block));
+
+    engine.set_screen_share_enabled(true);
+    let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+        mode: PermissionMode::Yolo,
+    });
+    let sys_after: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    assert_eq!(sys_before[0].get_content(), sys_after[0].get_content());
+
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-env-kv".to_string(),
+        "OpenAI Env KV".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.openai.com/v1".to_string(),
+        "sk-test".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut convo_clean: Vec<LlmChatMessage> = sys_before.clone();
+    convo_clean.push(LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Run workspace tests.".to_string(),
+    ));
+    let mut convo_vision: Vec<LlmChatMessage> = sys_after;
+    convo_vision.push(LlmChatMessage::new(
+        LlmMessageRole::User,
+        format!("Run workspace tests.\n\n{LIVE_SCREEN_SHARE_USER_HINT}"),
+    ));
+    assert_eq!(
+        derive_prompt_cache_key(&profile, &convo_clean),
+        derive_prompt_cache_key(&profile, &convo_vision),
+    );
+
+    let gw_json: Value = json!({
+        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "usage": {
+            "prompt_tokens": 1200,
+            "completion_tokens": 20,
+            "prompt_tokens_details": {
+                "cache_read_tokens": 960
+            }
+        }
+    });
+    let gw_resp: ProviderStepResponse =
+        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &gw_json);
+    assert_eq!(gw_resp.get_prompt_tokens(), 1200);
+    assert_eq!(gw_resp.get_cache_read_tokens(), 960);
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn multi_step_turn_tracks_final_step_context_size_separately_from_cumulative_prompt_tokens() {
+    let root: PathBuf = make_temp_dir("kv-last-step-ctx");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/a.rs"), "pub fn a() -> u32 { 1 }\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let step_1: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"src/a.rs\"}"}}]}}],"usage":{"prompt_tokens":10000,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":0}}}"#;
+    let step_2: &str = r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c2","type":"function","function":{"name":"list_directory","arguments":"{\"path\":\"src\"}"}}]}}],"usage":{"prompt_tokens":11000,"completion_tokens":35,"prompt_tokens_details":{"cached_tokens":9800}}}"#;
+    let step_3: &str = r#"{"choices":[{"message":{"role":"assistant","content":"Done inspecting src."}}],"usage":{"prompt_tokens":11500,"completion_tokens":50,"prompt_tokens_details":{"cached_tokens":10800}}}"#;
+    let (mock_url, recorded, handle): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_recording_mock_llm_server(vec![step_1, step_2, step_3]);
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-last-step".to_string(),
+        "OpenAI Last Step".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{mock_url}/v1"),
+        "sk-test".to_string(),
+        "gpt-5".to_string(),
+    );
+    let history: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Inspect src/a.rs and list src.".to_string(),
+    )];
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &history,
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Coordinator, 0, 80),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("coordinated turn");
+    handle.join().expect("mock server");
+    let raw_reqs: Vec<String> = recorded.blocking_read().clone();
+    assert_eq!(raw_reqs.len(), 3);
+    let req0: Value = from_str::<Value>(&raw_reqs[0]).expect("req 0");
+    let req1: Value = from_str::<Value>(&raw_reqs[1]).expect("req 1");
+    let req2: Value = from_str::<Value>(&raw_reqs[2]).expect("req 2");
+    assert_eq!(req0.get(JKEY_TOOLS), req1.get(JKEY_TOOLS));
+    assert_eq!(req1.get(JKEY_TOOLS), req2.get(JKEY_TOOLS));
+    assert_eq!(
+        req0.get(JKEY_PROMPT_CACHE_KEY),
+        req2.get(JKEY_PROMPT_CACHE_KEY)
+    );
+    assert_eq!(turn.get_prompt_tokens(), 32_500);
+    assert_eq!(turn.get_last_step_prompt_tokens(), 11_500);
+    assert_eq!(turn.get_last_step_completion_tokens(), 50);
+    assert_eq!(turn.get_cache_read_tokens(), 20_600);
+    assert!(turn.get_coordination_metrics().cache_hit_rate_pct() >= 63);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

@@ -232,6 +232,15 @@ pub(crate) const VOICE_BACKEND_OS_NATIVE_FALLBACK: &str = "OS Native Speech (Fal
 pub(crate) const VOICE_BACKEND_MOBILE_BRIDGE_TTS: &str = "Mobile Native Speech Bridge";
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_MOBILE_BRIDGE_STT: &str = "Mobile Native Speech Recognition";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_DOWNLOAD_WAIT_SLICE_MS: u64 = 50;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_DOWNLOAD_WAIT_MAX_ITERS: u32 = 2_400;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_BACKEND_ASYNC_DISPATCH: &str = "Async Voice Synthesis";
 pub(crate) const VOICE_MACOS_BASE_WPM: f32 = 180.0;
 pub(crate) const VOICE_MACOS_MIN_WPM: u32 = 90;

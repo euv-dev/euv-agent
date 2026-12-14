@@ -1592,6 +1592,8 @@ fn voice_audio_meter_computes_bands_and_protects_tts_from_mic_silence_during_spe
 
 #[test]
 fn native_voice_bridge_hooks_and_async_speak_dispatch_without_blocking() {
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-bridge-async");
     let spoken_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let stopped_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
@@ -1727,6 +1729,8 @@ fn spawn_mock_voice_http_server(
 
 #[test]
 fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-openai-loopback");
     let mut cfg_empty_url: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = cfg_empty_url.set_api_base_url(String::new());
@@ -2133,6 +2137,8 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
 
 #[test]
 fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanly() {
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-call-playback-worker");
     let short_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 120, 900);
     let long_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 450, 400);
@@ -2350,6 +2356,8 @@ fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
 
 #[test]
 fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = env::temp_dir().join("euv_agent_tts_strict_isolation");
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create tts isolation test dir");
@@ -2403,5 +2411,265 @@ fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
             "local neural TTS must never route to remote OpenAI HTTP backend"
         );
     }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_engine_native_stt_bridge_and_generation_isolation_work_cleanly() {
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+    let dir: PathBuf = make_temp_dir("voice-native-stt-gen");
+    let wav_path: PathBuf = dir.join("sample.wav");
+    fs::write(&wav_path, b"RIFF\x24\x00\x00\x00WAVEfmt ").unwrap();
+
+    let speak_count: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let stop_count: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let speaking_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+
+    let sc: Arc<AtomicU64> = Arc::clone(&speak_count);
+    let sf_speak: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    let stc: Arc<AtomicU64> = Arc::clone(&stop_count);
+    let sf_stop: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    let sf_query: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+
+    register_native_voice_bridge_hooks(
+        None,
+        Some(Arc::new(
+            move |_: &str, _: &str, _: f32| -> Result<(), String> {
+                let _: u64 = sc.fetch_add(1, Ordering::AcqRel);
+                sf_speak.store(true, Ordering::Release);
+                Ok(())
+            },
+        )),
+        Some(Arc::new(move || {
+            let _: u64 = stc.fetch_add(1, Ordering::AcqRel);
+            sf_stop.store(false, Ordering::Release);
+        })),
+    );
+    register_native_voice_extended_hooks(
+        Some(Arc::new(move || -> bool {
+            sf_query.load(Ordering::Acquire)
+        })),
+        Some(Arc::new(
+            move |p: &Path, lang: &str| -> Result<String, String> {
+                assert!(p.is_file());
+                Ok(format!("native-stt-ok:{lang}"))
+            },
+        )),
+    );
+
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_SYSTEM_NATIVE.to_string())
+        .set_active_stt_model_id(VOICE_MODEL_ID_APPLE_STT.to_string())
+        .set_stt_language("zh".to_string());
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(cfg, dir.clone());
+
+    let gen_before: u64 = engine.playback_generation();
+    let tts_res: VoiceSynthesisResult = engine.speak_text("Hello simulator voice").unwrap();
+    assert!(tts_res.get_playing());
+    assert!(engine.playback_generation() > gen_before);
+    assert!(engine.is_speaking());
+    assert_eq!(speak_count.load(Ordering::Acquire), 1);
+
+    engine.stop_speaking();
+    assert!(!engine.is_speaking());
+    assert!(stop_count.load(Ordering::Acquire) >= 1);
+
+    let stt_res: VoiceTranscriptionResult = engine.transcribe_audio_file(&wav_path).unwrap();
+    assert_eq!(stt_res.get_text(), "native-stt-ok:zh");
+    assert_eq!(stt_res.get_backend_label(), VOICE_BACKEND_MOBILE_BRIDGE_STT);
+
+    register_native_voice_bridge_hooks(None, None, None);
+    register_native_voice_extended_hooks(None, None);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+    let dir: PathBuf = make_temp_dir("voice-e2e-full-pipeline");
+    let samples: [i16; 6] = [0i16, 1200, -1200, 800, -800, 0];
+    let data_len: u32 = (samples.len() * 2) as u32;
+    let mut wav_bytes: Vec<u8> = Vec::with_capacity(44 + data_len as usize);
+    wav_bytes.extend_from_slice(b"RIFF");
+    wav_bytes.extend_from_slice(&(36u32 + data_len).to_le_bytes());
+    wav_bytes.extend_from_slice(b"WAVEfmt ");
+    wav_bytes.extend_from_slice(&16u32.to_le_bytes());
+    wav_bytes.extend_from_slice(&1u16.to_le_bytes());
+    wav_bytes.extend_from_slice(&1u16.to_le_bytes());
+    wav_bytes.extend_from_slice(&16_000u32.to_le_bytes());
+    wav_bytes.extend_from_slice(&32_000u32.to_le_bytes());
+    wav_bytes.extend_from_slice(&2u16.to_le_bytes());
+    wav_bytes.extend_from_slice(&16u16.to_le_bytes());
+    wav_bytes.extend_from_slice(b"data");
+    wav_bytes.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples.iter() {
+        wav_bytes.extend_from_slice(&s.to_le_bytes());
+    }
+    let stt_wav: PathBuf = dir.join("mic_capture.wav");
+    fs::write(&stt_wav, &wav_bytes).unwrap();
+
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let wav_for_srv: Vec<u8> = wav_bytes.clone();
+    let srv_stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let srv_stop_bg: Arc<AtomicBool> = Arc::clone(&srv_stop);
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        listener.set_nonblocking(true).unwrap();
+        while !srv_stop_bg.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _: Result<(), io::Error> =
+                        stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut req_buf: Vec<u8> = vec![0u8; 65536];
+                    let n: usize = stream.read(&mut req_buf).unwrap_or(0);
+                    let req_head: String = String::from_utf8_lossy(&req_buf[..n]).to_string();
+                    if req_head.contains("/audio/speech") {
+                        let resp_head: String = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            wav_for_srv.len()
+                        );
+                        let _: Result<(), io::Error> = stream.write_all(resp_head.as_bytes());
+                        let _: Result<(), io::Error> = stream.write_all(&wav_for_srv);
+                    } else if req_head.contains("/audio/transcriptions") {
+                        let body: &str = "{\"text\":\"hello from openai stt\"}";
+                        let resp: String = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                    }
+                }
+                Err(_) => {
+                    sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    });
+
+    let playback_hits: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let speaking_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let pb_c: Arc<AtomicU64> = Arc::clone(&playback_hits);
+    let sf_pb: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    let sf_sp: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    let sf_st: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    let sf_q: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    register_native_voice_bridge_hooks(
+        Some(Arc::new(move |p: &Path| -> Result<(), String> {
+            assert!(p.is_file());
+            let _: u64 = pb_c.fetch_add(1, Ordering::AcqRel);
+            sf_pb.store(true, Ordering::Release);
+            Ok(())
+        })),
+        Some(Arc::new(
+            move |_: &str, _: &str, _: f32| -> Result<(), String> {
+                sf_sp.store(true, Ordering::Release);
+                Ok(())
+            },
+        )),
+        Some(Arc::new(move || {
+            sf_st.store(false, Ordering::Release);
+        })),
+    );
+    register_native_voice_extended_hooks(
+        Some(Arc::new(move || -> bool { sf_q.load(Ordering::Acquire) })),
+        Some(Arc::new(
+            move |_: &Path, lang: &str| -> Result<String, String> {
+                Ok(format!("apple-stt-{lang}"))
+            },
+        )),
+    );
+
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string())
+        .set_active_stt_model_id(VOICE_MODEL_ID_API_STT.to_string())
+        .set_api_base_url(format!("http://{addr}/v1"))
+        .set_api_key("sk-sim-test".to_string());
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(cfg, dir.clone());
+
+    let api_tts: VoiceSynthesisResult = engine.speak_text("Testing remote OpenAI TTS").unwrap();
+    assert!(api_tts.get_playing());
+    assert!(playback_hits.load(Ordering::Acquire) >= 1);
+    assert!(engine.is_speaking());
+    engine.stop_speaking();
+    assert!(!engine.is_speaking());
+
+    let api_stt: VoiceTranscriptionResult = engine.transcribe_audio_file(&stt_wav).unwrap();
+    assert_eq!(api_stt.get_text(), "hello from openai stt");
+
+    let mut whisper_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = whisper_cfg
+        .set_active_stt_model_id(VOICE_MODEL_ID_WHISPER_TINY.to_string())
+        .set_stt_language("en".to_string());
+    let whisper_ok: VoiceTranscriptionResult =
+        transcribe_audio_file(&stt_wav, &whisper_cfg, &dir).unwrap();
+    assert_eq!(whisper_ok.get_text(), "apple-stt-en");
+    assert_eq!(
+        whisper_ok.get_backend_label(),
+        VOICE_BACKEND_MOBILE_BRIDGE_STT
+    );
+    let mut onnx_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = onnx_cfg
+        .set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string())
+        .set_stt_language("en".to_string());
+    let onnx_ok: VoiceTranscriptionResult =
+        transcribe_audio_file(&stt_wav, &onnx_cfg, &dir).unwrap();
+    assert_eq!(onnx_ok.get_text(), "apple-stt-en");
+
+    let sf_q_err: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    register_native_voice_extended_hooks(
+        Some(Arc::new(move || -> bool {
+            sf_q_err.load(Ordering::Acquire)
+        })),
+        Some(Arc::new(
+            move |_: &Path, _: &str| -> Result<String, String> {
+                Err("mock native stt failure".to_string())
+            },
+        )),
+    );
+    assert!(transcribe_audio_file(&stt_wav, &whisper_cfg, &dir).is_err());
+    assert!(transcribe_audio_file(&stt_wav, &onnx_cfg, &dir).is_err());
+    let sf_q_restore: Arc<AtomicBool> = Arc::clone(&speaking_flag);
+    register_native_voice_extended_hooks(
+        Some(Arc::new(move || -> bool {
+            sf_q_restore.load(Ordering::Acquire)
+        })),
+        Some(Arc::new(
+            move |_: &Path, lang: &str| -> Result<String, String> {
+                Ok(format!("apple-stt-{lang}"))
+            },
+        )),
+    );
+
+    let mut handles: Vec<JoinHandle<()>> = Vec::new();
+    for worker_idx in 0..4usize {
+        let eng_bg: VoiceEngineHandle = engine.clone();
+        let wav_bg: PathBuf = stt_wav.clone();
+        handles.push(spawn(move || {
+            for round in 0..3usize {
+                if (worker_idx + round) % 2 == 0 {
+                    let _: Result<VoiceSynthesisResult, String> =
+                        eng_bg.speak_text("Parallel TTS check");
+                } else {
+                    let res: Result<VoiceTranscriptionResult, String> =
+                        eng_bg.transcribe_audio_file(&wav_bg);
+                    assert!(res.is_ok());
+                }
+            }
+        }));
+    }
+    for handle in handles.into_iter() {
+        handle.join().unwrap();
+    }
+    engine.stop_speaking();
+    assert!(!engine.is_speaking());
+
+    srv_stop.store(true, Ordering::Release);
+    srv_handle.join().unwrap();
+    register_native_voice_bridge_hooks(None, None, None);
+    register_native_voice_extended_hooks(None, None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }

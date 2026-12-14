@@ -1080,11 +1080,52 @@ pub const JVAL_BASE64: &str = "base64";
 /// JSON pointer `/usage/prompt_tokens_details/cached_tokens` for OpenAI Chat prompt cache telemetry.
 pub const JPTR_OPENAI_CHAT_CACHED_TOKENS: &str = "/usage/prompt_tokens_details/cached_tokens";
 
+/// JSON pointer `/usage/prompt_tokens_details/cache_read_tokens` for gateway OpenAI Chat prompt cache read telemetry.
+pub const JPTR_OPENAI_CHAT_CACHE_READ_TOKENS: &str =
+    "/usage/prompt_tokens_details/cache_read_tokens";
+
+/// JSON pointer `/usage/prompt_tokens_details/cache_creation_tokens` for OpenAI-compatible prompt cache write telemetry.
+pub const JPTR_OPENAI_CHAT_CACHE_CREATE_TOKENS: &str =
+    "/usage/prompt_tokens_details/cache_creation_tokens";
+
+/// JSON pointer `/usage/prompt_tokens_details/cache_write_tokens` for gateway prompt cache write telemetry.
+pub const JPTR_OPENAI_CHAT_CACHE_WRITE_TOKENS: &str =
+    "/usage/prompt_tokens_details/cache_write_tokens";
+
 /// JSON pointer `/usage/prompt_cache_hit_tokens` for DeepSeek OpenAI-compatible prompt cache telemetry.
 pub const JPTR_DEEPSEEK_CACHE_HIT_TOKENS: &str = "/usage/prompt_cache_hit_tokens";
 
+/// JSON pointer `/usage/prompt_cache_miss_tokens` for DeepSeek OpenAI-compatible prompt cache miss telemetry.
+pub const JPTR_DEEPSEEK_CACHE_MISS_TOKENS: &str = "/usage/prompt_cache_miss_tokens";
+
+/// JSON pointer `/usage/cached_tokens` for flat OpenAI-compatible gateway prompt cache telemetry.
+pub const JPTR_USAGE_CACHED_TOKENS: &str = "/usage/cached_tokens";
+
 /// JSON pointer `/usage/input_tokens_details/cached_tokens` for OpenAI Responses prompt cache telemetry.
 pub const JPTR_OPENAI_RESPONSES_CACHED_TOKENS: &str = "/usage/input_tokens_details/cached_tokens";
+
+/// JSON pointer `/usage/input_tokens_details/cache_read_tokens` for gateway OpenAI Responses cache read telemetry.
+pub const JPTR_OPENAI_RESPONSES_CACHE_READ_TOKENS: &str =
+    "/usage/input_tokens_details/cache_read_tokens";
+
+/// JSON pointer `/usage/input_tokens_details/cache_creation_tokens` for OpenAI Responses cache write telemetry.
+pub const JPTR_OPENAI_RESPONSES_CACHE_CREATE_TOKENS: &str =
+    "/usage/input_tokens_details/cache_creation_tokens";
+
+/// Static runtime environment block heading embedded inside immutable Block 0 system prompt for higher tool-call accuracy.
+pub const SYS_ENV_BLOCK_HEADER: &str = "Runtime environment:";
+
+/// Static POSIX shell guidance appended to the deterministic Block 0 runtime environment block.
+pub const SYS_ENV_SHELL_GUIDANCE_POSIX: &str =
+    "Use POSIX shell syntax and forward-slash workspace-relative paths.";
+
+/// Static Windows shell guidance appended to the deterministic Block 0 runtime environment block.
+pub const SYS_ENV_SHELL_GUIDANCE_WINDOWS: &str =
+    "Use Windows-compatible commands (PowerShell/cmd) and quote paths containing spaces.";
+
+/// Static mobile/web sandbox guidance appended to the deterministic Block 0 runtime environment block.
+pub const SYS_ENV_SHELL_GUIDANCE_SANDBOX: &str =
+    "Mobile/Web sandboxed client; prefer workspace/client tools over desktop shell commands.";
 
 /// JSON pointer `/usageMetadata/cachedContentTokenCount` for Gemini prompt cache telemetry.
 pub const JPTR_GEMINI_CACHED_TOKENS: &str = "/usageMetadata/cachedContentTokenCount";

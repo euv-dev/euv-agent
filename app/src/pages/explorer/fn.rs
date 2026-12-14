@@ -1448,180 +1448,37 @@ pub(crate) fn render_code_editor_surface(
     let pal: ThemePalette = init_tok.get_palette();
     let mode_sig: Signal<CodeStageMode> = state.get_code_stage_mode();
     let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
-    let st_mode_btns: AgentClientState = state.clone();
-    let build_mode_buttons = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+    let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
+    let st_stage: AgentClientState = state.clone();
+    let build_stage_body = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = use_live_tokens(init_tok);
+        let lp: ThemePalette = live_tok.get_palette();
+        let active_mode: CodeStageMode = mode_sig.get();
         let has_changes: bool = diff_sig
             .get()
             .as_ref()
             .is_some_and(|d: &FileDiffPayload| d.get_old_text() != d.get_new_text());
-        if !has_changes {
-            return Vec::new();
-        }
-        let active_mode: CodeStageMode = mode_sig.get();
-        let mode_btn_style: Style = style! {
-            Width::Size(Length::FitContent)
-            Flex::Shrink(FlexFactor::None)
-        };
-        let st_preview: AgentClientState = st_mode_btns.clone();
-        let on_preview = move |_: &Event| {
-            let _: bool = st_preview
-                .get_code_stage_mode()
-                .set_if_changed(CodeStageMode::Preview);
-        };
-        let preview_btn: NodeId = if active_mode == CodeStageMode::Preview {
-            view! {
-                EuvButton {
-                    label: EXP_MODE_PREVIEW.to_string()
-                    tokens: live_tok
-                    small()
-                    style: mode_btn_style
-                    on_click: on_preview
-                }
-            }
-        } else {
-            view! {
-                EuvButton {
-                    label: EXP_MODE_PREVIEW.to_string()
-                    tokens: live_tok
-                    outline()
-                    small()
-                    style: mode_btn_style
-                    on_click: on_preview
-                }
-            }
-        };
-        let st_diff: AgentClientState = st_mode_btns.clone();
-        let on_diff = move |_: &Event| {
-            st_diff.refresh_active_file_git_diff();
-            let _: bool = st_diff
-                .get_code_stage_mode()
-                .set_if_changed(CodeStageMode::Diff);
-        };
-        let diff_btn: NodeId = if active_mode == CodeStageMode::Diff {
-            view! {
-                EuvButton {
-                    label: EXP_MODE_DIFF.to_string()
-                    tokens: live_tok
-                    small()
-                    style: mode_btn_style
-                    on_click: on_diff
-                }
-            }
-        } else {
-            view! {
-                EuvButton {
-                    label: EXP_MODE_DIFF.to_string()
-                    tokens: live_tok
-                    outline()
-                    small()
-                    style: mode_btn_style
-                    on_click: on_diff
-                }
-            }
-        };
-        vec![preview_btn, diff_btn]
-    };
-    let mode_btns_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(4.0))
-        Flex::Shrink(FlexFactor::None)
-    };
-    let mode_seg: NodeId = view! {
-        row {
-            style: mode_btns_style
-            bind_children: build_mode_buttons
-        }
-    };
-    let st_close: AgentClientState = state.clone();
-    let on_close = move |_: &Event| {
-        st_close.close_overlay(OverlayLayer::CodeViewer);
-    };
-    let close_btn: NodeId = mount_icon_action_btn(
-        AppIconGlyph::Close,
-        EXP_BTN_CLOSE_MODAL,
-        SHELL_ICON_BTN_SIZE_PX,
-        init_tok,
-        on_close,
-    );
-    let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
-    let build_file_breadcrumb = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let label: String = match preview_sig.get() {
-            Some(preview) => {
-                format!("{} · {}", preview.get_rel_path(), preview.get_language())
-            }
-            None => EXP_EMPTY_TITLE.to_string(),
-        };
-        let crumb_style: Style = style! {
-            Text::Size(Length::Number(12.5))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(lp.get_foreground())
-            Layout::Overflow(Overflow::Hidden)
-            Text::Overflow(TextOverflow::Ellipsis)
-        };
-        let node: NodeId = view! {
-            text {
-                style: crumb_style
-                { label }
-            }
-        };
-        vec![node]
-    };
-    let crumb_host_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Layout::Overflow(Overflow::Hidden)
-    };
-    let file_crumb_host: NodeId = view! {
-        row {
-            style: crumb_host_style
-            bind_children: build_file_breadcrumb
-        }
-    };
-    let right_bar_style: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
-    };
-    let header_bar_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::SpaceBetween)
-        Space::Gap(Length::Number(SPACE_SM))
-        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-        Paint::Background(pal.get_card())
-        Flex::Shrink(FlexFactor::None)
-        Layout::Overflow(Overflow::Hidden)
-    };
-    let header_bar: NodeId = view! {
-        row {
-            style: header_bar_style
-            { file_crumb_host }
-            row {
-                style: right_bar_style
-                { mode_seg }
-                { close_btn }
-            }
-        }
-    };
-    let bar_divider: NodeId = view! {
-        EuvDivider {
-            tokens: init_tok
-        }
-    };
-    let build_stage_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(init_tok);
-        let active_mode: CodeStageMode = mode_sig.get();
         let Some(preview) = preview_sig.get() else {
+            let st_close_empty: AgentClientState = st_stage.clone();
+            let empty_close_btn: NodeId = mount_icon_action_btn(
+                AppIconGlyph::Close,
+                EXP_BTN_CLOSE_MODAL,
+                SHELL_ICON_BTN_SIZE_PX,
+                live_tok,
+                move |_: &Event| {
+                    st_close_empty.close_overlay(OverlayLayer::CodeViewer);
+                },
+            );
+            let empty_hdr_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::End)
+                Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+                Paint::Background(lp.get_card())
+                Flex::Shrink(FlexFactor::None)
+            };
             let empty: NodeId = view! {
                 EuvEmpty {
                     title: EXP_EMPTY_TITLE.to_string()
@@ -1629,26 +1486,124 @@ pub(crate) fn render_code_editor_surface(
                     tokens: live_tok
                 }
             };
-            return vec![empty];
+            return vec![
+                view! {
+                    row {
+                        style: empty_hdr_style
+                        { empty_close_btn }
+                    }
+                },
+                empty,
+            ];
         };
         match active_mode {
             CodeStageMode::Preview => {
                 let safe_code: String =
                     sanitize_code_preview_utf8_boundaries(preview.get_content());
+                let mut header_actions: Vec<EuvCodeBlockAction> = Vec::with_capacity(2);
+                if has_changes {
+                    let st_diff_btn: AgentClientState = st_stage.clone();
+                    header_actions.push(EuvCodeBlockAction::text(
+                        EXP_MODE_DIFF.to_string(),
+                        move |_: &Event| {
+                            st_diff_btn.refresh_active_file_git_diff();
+                            let _: bool = st_diff_btn
+                                .get_code_stage_mode()
+                                .set_if_changed(CodeStageMode::Diff);
+                        },
+                    ));
+                }
+                let st_close_preview: AgentClientState = st_stage.clone();
+                header_actions.push(EuvCodeBlockAction::icon(
+                    EuvIconName::Close,
+                    EXP_BTN_CLOSE_MODAL.to_string(),
+                    move |_: &Event| {
+                        st_close_preview.close_overlay(OverlayLayer::CodeViewer);
+                    },
+                ));
                 let code_block: NodeId = view! {
                     EuvCodeBlock {
                         code: safe_code
                         tokens: live_tok
                         language: preview.get_language().clone()
-                        filename: preview.get_rel_path().clone()
                         show_line_numbers: true
+                        show_collapse_button: false
+                        show_fullscreen_button: false
+                        header_actions: header_actions
                         size_mode: EuvCodeBlockSizeMode::Fixed
                         fill_height: true
                     }
                 };
+                let ctx_cb: Context = current_context();
+                ctx_cb.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(cb_node) = tree.get_node_mut(code_block) {
+                            let _: &mut LayoutStyle = cb_node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Percent(100.0))
+                                .set_height(Length::Percent(100.0))
+                                .set_flex_grow(1.0)
+                                .set_min_height(Length::Number(0.0));
+                            let _: &mut PaintStyle = cb_node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_radius(CornerRadius::all(0.0));
+                            tree.mark_dirty(code_block, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
                 vec![code_block]
             }
             CodeStageMode::Diff => {
+                let st_prev_btn: AgentClientState = st_stage.clone();
+                let preview_btn: NodeId = view! {
+                    EuvButton {
+                        label: EXP_MODE_PREVIEW.to_string()
+                        tokens: live_tok
+                        outline()
+                        small()
+                        on_click: move |_: &Event| {
+                            let _: bool = st_prev_btn
+                            .get_code_stage_mode()
+                            .set_if_changed(CodeStageMode::Preview);
+                        }
+                    }
+                };
+                let st_close_diff: AgentClientState = st_stage.clone();
+                let diff_close_btn: NodeId = mount_icon_action_btn(
+                    AppIconGlyph::Close,
+                    EXP_BTN_CLOSE_MODAL,
+                    SHELL_ICON_BTN_SIZE_PX,
+                    live_tok,
+                    move |_: &Event| {
+                        st_close_diff.close_overlay(OverlayLayer::CodeViewer);
+                    },
+                );
+                let diff_hdr_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+                    Paint::Background(lp.get_card())
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let diff_hdr: NodeId = view! {
+                    row {
+                        style: diff_hdr_style
+                        { preview_btn }
+                        { diff_close_btn }
+                    }
+                };
+                let diff_div: NodeId = view! {
+                    EuvDivider {
+                        tokens: live_tok
+                    }
+                };
                 let Some(diff) = diff_sig.get() else {
                     let empty: NodeId = view! {
                         EuvEmpty {
@@ -1657,7 +1612,7 @@ pub(crate) fn render_code_editor_surface(
                             tokens: live_tok
                         }
                     };
-                    return vec![empty];
+                    return vec![diff_hdr, diff_div, empty];
                 };
                 let fill_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
@@ -1676,12 +1631,13 @@ pub(crate) fn render_code_editor_surface(
                         style: fill_style
                     }
                 };
-                vec![viewer]
+                vec![diff_hdr, diff_div, viewer]
             }
         }
     };
     let body_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
@@ -1706,8 +1662,6 @@ pub(crate) fn render_code_editor_surface(
     view! {
         column {
             style: surface_style
-            { header_bar }
-            { bar_divider }
             { body_host }
         }
     }

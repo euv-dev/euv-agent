@@ -1058,6 +1058,8 @@ pub(crate) fn web_spawn_direct_llm_turn(
         convo.extend(llm_history);
         let mut total_prompt_tokens: u32 = 0;
         let mut total_completion_tokens: u32 = 0;
+        let mut last_step_prompt_tokens: u32 = 0;
+        let mut last_step_completion_tokens: u32 = 0;
         let mut total_cache_read_tokens: u64 = 0;
         let mut total_cache_creation_tokens: u64 = 0;
         let mut tool_calls_executed: usize = 0;
@@ -1104,6 +1106,10 @@ pub(crate) fn web_spawn_direct_llm_turn(
             total_prompt_tokens = total_prompt_tokens.saturating_add(step.get_prompt_tokens());
             total_completion_tokens =
                 total_completion_tokens.saturating_add(step.get_completion_tokens());
+            if step.get_prompt_tokens() > 0 {
+                last_step_prompt_tokens = step.get_prompt_tokens();
+                last_step_completion_tokens = step.get_completion_tokens();
+            }
             total_cache_read_tokens =
                 total_cache_read_tokens.saturating_add(step.get_cache_read_tokens());
             total_cache_creation_tokens =
@@ -1258,8 +1264,11 @@ pub(crate) fn web_spawn_direct_llm_turn(
                 let mut coord_metrics: CoordinationMetrics = CoordinationMetrics::default();
                 let _: &mut CoordinationMetrics = coord_metrics
                     .set_cache_read_tokens(total_cache_read_tokens)
-                    .set_cache_creation_tokens(total_cache_creation_tokens);
+                    .set_cache_creation_tokens(total_cache_creation_tokens)
+                    .set_total_prompt_tokens(u64::from(total_prompt_tokens));
                 let _: &mut LlmAgentTurnResult = res
+                    .set_last_step_prompt_tokens(last_step_prompt_tokens)
+                    .set_last_step_completion_tokens(last_step_completion_tokens)
                     .set_cache_read_tokens(total_cache_read_tokens)
                     .set_cache_creation_tokens(total_cache_creation_tokens)
                     .set_coordination_metrics(coord_metrics)
