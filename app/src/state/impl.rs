@@ -11367,6 +11367,64 @@ impl AgentClientState {
         }
     }
 
+    /// Forces a live re-hydration of the built-in Memory plugin sidebar view after any conversation or tool mutation.
+    fn refresh_memory_plugin_view(&self) {
+        let req: PluginCommandRequest = PluginCommandRequest::new(
+            CMD_HYDRATE_MEMORY.to_string(),
+            String::new(),
+            CMD_HYDRATE_MEMORY.to_string(),
+        );
+        if let Some(res) = self.write_plugin_registry().dispatch_command(&req)
+            && !res.get_blocks().is_empty()
+        {
+            let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
+                self.get_plugin_view_outputs().get_untracked();
+            let _: Option<Vec<DynamicUiBlock>> = map.insert(
+                PLUGIN_ID_BUILTIN_MEMORY.to_string(),
+                res.get_blocks().clone(),
+            );
+            let _: bool = self.get_plugin_view_outputs().set(map);
+        }
+    }
+
+    /// Executes a built-in long-term memory tool (`memory_remember`, `memory_recall`, `memory_forget`), auto-enabling `builtin.memory` if needed and refreshing the live Memory view.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical memory tool name.
+    /// - `String` - JSON arguments payload.
+    /// - `bool` - Whether this operation mutates the memory store and should refresh the live view.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Parsed JSON payload from the memory plugin or diagnostic error.
+    fn execute_memory_plugin_tool(
+        &self,
+        tool_name: &str,
+        args_json: String,
+        mutates: bool,
+    ) -> Result<Value, String> {
+        if !self.is_plugin_enabled(PLUGIN_ID_BUILTIN_MEMORY) {
+            let _: Result<(), PluginActionError> =
+                self.toggle_plugin(PLUGIN_ID_BUILTIN_MEMORY, true);
+        }
+        let req: PluginToolCallRequest =
+            PluginToolCallRequest::new(tool_name.to_string(), args_json);
+        let outcome: PluginToolCallResult =
+            self.write_plugin_registry()
+                .dispatch_tool_call(&req)
+                .ok_or_else(|| format!("Long-term memory tool `{tool_name}` is unavailable."))?;
+        if !outcome.get_ok() {
+            return Err(outcome.get_output().clone());
+        }
+        if mutates {
+            self.refresh_memory_plugin_view();
+        }
+        let parsed: Value = from_str::<Value>(outcome.get_output().as_str())
+            .unwrap_or_else(|_| Value::String(outcome.get_output().clone()));
+        Ok(parsed)
+    }
+
     /// Toggles an optional plugin ON or OFF at runtime, enforcing the mandatory core plugin lock and safe view fallback.
     ///
     /// # Arguments
@@ -15682,7 +15740,497 @@ impl AgentClientState {
                     "summary": stats.summary_text(),
                 }))
             }
+            ClientControlAction::GetClientSnapshot => {
+                let model_store: ModelConfigStore = self.get_model_store().get_untracked();
+                let models_summary: Vec<Value> = model_store
+                    .get_profiles()
+                    .iter()
+                    .map(|p: &ModelProviderProfile| {
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_ID, json!(p.get_id())),
+                            (CC_SNAP_KEY_NAME, json!(p.get_name())),
+                            (CC_SNAP_KEY_WIRE_API, json!(p.get_wire_api().as_str())),
+                            (CC_SNAP_KEY_BASE_URL, json!(p.get_base_url())),
+                            (CC_SNAP_KEY_MODEL_ID, json!(p.get_model_id())),
+                            (
+                                CC_SNAP_KEY_HAS_API_KEY,
+                                json!(!p.get_api_key().trim().is_empty()),
+                            ),
+                            (CC_SNAP_KEY_CONTEXT_WINDOW, json!(p.get_context_window())),
+                            (CC_SNAP_KEY_MAX_TOKENS, json!(p.get_max_tokens())),
+                            (CC_SNAP_KEY_TEMPERATURE, json!(p.get_temperature())),
+                            (
+                                CC_SNAP_KEY_ACTIVE,
+                                json!(
+                                    p.get_id().as_str()
+                                        == model_store.get_active_profile_id().as_str()
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect();
+                let plugins_summary: Vec<Value> = self
+                    .get_plugin_snapshots()
+                    .get_untracked()
+                    .iter()
+                    .map(|snap: &PluginStatusSnapshot| {
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_ID, json!(snap.get_manifest().get_id())),
+                            (CC_SNAP_KEY_NAME, json!(snap.get_manifest().get_name())),
+                            (CC_SNAP_KEY_ENABLED, json!(snap.get_enabled())),
+                            (
+                                CC_SNAP_KEY_LOCKED,
+                                json!(
+                                    snap.get_manifest().get_lock_policy()
+                                        != PluginLockPolicy::Optional
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect();
+                let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
+                let mcp_list: Vec<Value> = prog
+                    .get_mcp_servers()
+                    .iter()
+                    .map(|srv: &DiscoveredMcpServer| {
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_NAME, json!(srv.get_name())),
+                            (CC_SNAP_KEY_TRANSPORT, json!(srv.get_transport())),
+                            (CC_SNAP_KEY_TARGET, json!(srv.get_command_or_url())),
+                            (CC_SNAP_KEY_ARGS, json!(srv.get_args())),
+                        ])
+                    })
+                    .collect();
+                let skills_list: Vec<String> = prog.get_active_skills().keys().cloned().collect();
+                let active_tid: String = self.get_active_thread_id().get_untracked();
+                let threads_list: Vec<Value> = self
+                    .get_threads()
+                    .get_untracked()
+                    .iter()
+                    .map(|t: &AgentConversationThread| {
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_ID, json!(t.get_id())),
+                            (CC_SNAP_KEY_TITLE, json!(t.get_title())),
+                            (CC_SNAP_KEY_MESSAGE_COUNT, json!(t.get_messages().len())),
+                            (
+                                CC_SNAP_KEY_ACTIVE,
+                                json!(t.get_id().as_str() == active_tid.as_str()),
+                            ),
+                            (
+                                CC_SNAP_KEY_PERMISSION_MODE,
+                                json!(
+                                    t.get_permission_mode()
+                                        .map(|m: PermissionMode| m.display_label())
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect();
+                let paired_list: Vec<Value> = self
+                    .get_paired_pcs()
+                    .get_untracked()
+                    .iter()
+                    .map(|pc: &PairedPcProfile| {
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_ID, json!(pc.get_id())),
+                            (CC_SNAP_KEY_NAME, json!(pc.get_name())),
+                            (CC_SNAP_KEY_ENDPOINT_URL, json!(pc.get_endpoint_url())),
+                            (CC_SNAP_KEY_ONLINE, json!(pc.get_online())),
+                            (CC_SNAP_KEY_WORKSPACE_NAME, json!(pc.get_workspace_name())),
+                            (CC_SNAP_KEY_ACTIVE_MODEL, json!(pc.get_model_label())),
+                        ])
+                    })
+                    .collect();
+                let memories: Value = self
+                    .execute_memory_plugin_tool(
+                        TOOL_ALIAS_MEMORY_RECALL,
+                        CC_MEM_WILDCARD_ARGS.to_string(),
+                        false,
+                    )
+                    .unwrap_or_else(|_| Value::Array(Vec::new()));
+                let recent_logs: Vec<Value> = self
+                    .get_log_entries()
+                    .get_untracked()
+                    .iter()
+                    .rev()
+                    .take(40)
+                    .map(|entry: &LogEntry| {
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_TIMESTAMP, json!(entry.get_timestamp())),
+                            (CC_SNAP_KEY_SOURCE, json!(entry.get_source())),
+                            (CC_SNAP_KEY_MESSAGE, json!(entry.get_message())),
+                        ])
+                    })
+                    .collect();
+                let theme_tok: ThemeTokens = self.get_theme().get_tokens().get();
+                let voice_cfg: VoiceConfig = self.get_voice_config().get_untracked();
+                let voice_status: VoiceEngineStatus = self.voice_engine().status();
+                let prefs: UserPreferences = self.get_user_preferences().get_untracked();
+                let schedules: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
+                let analytics_snap: AnalyticsDashboardSnapshot =
+                    self.get_analytics_snapshot().get_untracked();
+                let swarm_snap: SwarmBoardSnapshot =
+                    self.get_swarm_board_snapshot().get_untracked();
+                let charter: TaskCharter = self.get_task_charter().get_untracked();
+                let theme_obj: Value = Self::cc_json_obj([
+                    (
+                        CC_SNAP_KEY_SCHEME,
+                        json!(format!("{:?}", theme_tok.get_scheme())),
+                    ),
+                    (
+                        CC_SNAP_KEY_MODE,
+                        json!(format!("{:?}", theme_tok.get_mode())),
+                    ),
+                    (
+                        CC_SNAP_KEY_PREFERENCE,
+                        json!(format!("{:?}", prefs.get_theme_mode())),
+                    ),
+                ]);
+                let models_obj: Value = Self::cc_json_obj([
+                    (
+                        CC_SNAP_KEY_ACTIVE_PROFILE_ID,
+                        json!(model_store.get_active_profile_id()),
+                    ),
+                    (CC_SNAP_KEY_PROFILES, json!(models_summary)),
+                ]);
+                let analytics_obj: Value = Self::cc_json_obj([
+                    (
+                        CC_SNAP_KEY_TOTAL_TOKENS,
+                        json!(analytics_snap.get_total_tokens()),
+                    ),
+                    (
+                        CC_SNAP_KEY_TOTAL_TURNS,
+                        json!(analytics_snap.get_total_turns()),
+                    ),
+                    (
+                        CC_SNAP_KEY_CACHE_HIT_RATE_PCT,
+                        json!(analytics_snap.get_cache_hit_rate_pct()),
+                    ),
+                    (
+                        CC_SNAP_KEY_AVG_LATENCY_MS,
+                        json!(analytics_snap.get_avg_latency_ms()),
+                    ),
+                ]);
+                let swarm_obj: Value = Self::cc_json_obj([
+                    (CC_SNAP_KEY_TITLE, json!(swarm_snap.get_title())),
+                    (
+                        CC_SNAP_KEY_WORKER_COUNT,
+                        json!(swarm_snap.get_workers().len()),
+                    ),
+                    (
+                        CC_SNAP_KEY_MESSAGE_COUNT,
+                        json!(swarm_snap.get_messages().len()),
+                    ),
+                ]);
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (
+                        CC_SNAP_KEY_ACTIVE_VIEW_ID,
+                        json!(self.get_active_plugin_view_id().get_untracked()),
+                    ),
+                    (CC_SNAP_KEY_ACTIVE_THREAD_ID, json!(active_tid)),
+                    (
+                        CC_SNAP_KEY_ACTIVE_LOCALE,
+                        json!(self.active_locale_untracked().tag()),
+                    ),
+                    (
+                        CC_SNAP_KEY_WORKSPACE_PATH,
+                        json!(self.get_workspace_path().get_untracked()),
+                    ),
+                    (
+                        CC_SNAP_KEY_RECENT_WORKSPACES,
+                        json!(self.get_recent_workspaces().get_untracked()),
+                    ),
+                    (CC_SNAP_KEY_THEME, theme_obj),
+                    (
+                        CC_SNAP_KEY_PERMISSION_MODE,
+                        json!(
+                            self.get_permission_policy()
+                                .get_untracked()
+                                .get_mode()
+                                .display_label()
+                        ),
+                    ),
+                    (
+                        CC_SNAP_KEY_CHAT_EXECUTION_MODE,
+                        json!(format!(
+                            "{:?}",
+                            self.get_chat_execution_mode().get_untracked()
+                        )),
+                    ),
+                    (CC_SNAP_KEY_PREFERENCES, json!(prefs)),
+                    (CC_SNAP_KEY_VOICE_CONFIG, json!(voice_cfg)),
+                    (
+                        CC_SNAP_KEY_INSTALLED_VOICE_MODELS,
+                        json!(voice_status.get_installed_model_ids()),
+                    ),
+                    (CC_SNAP_KEY_MODELS, models_obj),
+                    (CC_SNAP_KEY_PLUGINS, json!(plugins_summary)),
+                    (CC_SNAP_KEY_MCP_SERVERS, json!(mcp_list)),
+                    (CC_SNAP_KEY_SKILLS, json!(skills_list)),
+                    (CC_SNAP_KEY_SCHEDULES, json!(schedules)),
+                    (CC_SNAP_KEY_PAIRED_PCS, json!(paired_list)),
+                    (CC_SNAP_KEY_THREADS, json!(threads_list)),
+                    (CC_SNAP_KEY_LONG_TERM_MEMORY, memories),
+                    (CC_SNAP_KEY_ANALYTICS, analytics_obj),
+                    (CC_SNAP_KEY_SWARM, swarm_obj),
+                    (CC_SNAP_KEY_TASK_CHARTER, json!(charter)),
+                    (CC_SNAP_KEY_RECENT_LOGS, json!(recent_logs)),
+                ]))
+            }
+            ClientControlAction::MemoryRemember { content, category } => {
+                let cat: String = category.unwrap_or_else(|| CC_MEM_DEFAULT_CATEGORY.to_string());
+                let args: String = Self::cc_json_obj([
+                    (CC_MEM_KEY_CONTENT, json!(content)),
+                    (CC_MEM_KEY_CATEGORY, json!(cat)),
+                ])
+                .to_string();
+                let entry_val: Value =
+                    self.execute_memory_plugin_tool(TOOL_ALIAS_MEMORY_REMEMBER, args, true)?;
+                self.push_log(
+                    LogLevel::Info,
+                    LOG_SRC_PLUGIN,
+                    format!("Persisted long-term memory ({cat}) via AI tool."),
+                );
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_ENTRY, entry_val),
+                ]))
+            }
+            ClientControlAction::MemoryRecall { query } => {
+                let raw_q: String = query.unwrap_or_default();
+                let effective_q: &str = if raw_q.trim().is_empty() {
+                    CC_MEM_WILDCARD_QUERY
+                } else {
+                    raw_q.trim()
+                };
+                let args: String =
+                    Self::cc_json_obj([(CC_MEM_KEY_QUERY, json!(effective_q))]).to_string();
+                let entries: Value =
+                    self.execute_memory_plugin_tool(TOOL_ALIAS_MEMORY_RECALL, args, false)?;
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_ENTRIES, entries),
+                ]))
+            }
+            ClientControlAction::MemoryForget { id } => {
+                let args: String = Self::cc_json_obj([(CC_SNAP_KEY_ID, json!(id))]).to_string();
+                let outcome: Value =
+                    self.execute_memory_plugin_tool(TOOL_ALIAS_MEMORY_FORGET, args, true)?;
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_RESULT, outcome),
+                ]))
+            }
+            ClientControlAction::UpsertModel {
+                profile_id,
+                name,
+                wire_api,
+                base_url,
+                model_id,
+                api_key,
+                context_window,
+                max_tokens,
+                temperature,
+                set_active,
+            } => {
+                let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+                let existing: Option<ModelProviderProfile> = store
+                    .get_profiles()
+                    .iter()
+                    .find(|p: &&ModelProviderProfile| p.get_id().as_str() == profile_id.as_str())
+                    .cloned();
+                let resolved_wire: ProviderWireApi = match wire_api {
+                    Some(raw) => ProviderWireApi::from_str_loose(&raw),
+                    None => existing
+                        .as_ref()
+                        .map(ModelProviderProfile::get_wire_api)
+                        .unwrap_or(ProviderWireApi::OpenAiChat),
+                };
+                let resolved_key: String = api_key
+                    .or_else(|| {
+                        existing
+                            .as_ref()
+                            .map(|p: &ModelProviderProfile| p.get_api_key().clone())
+                    })
+                    .unwrap_or_default();
+                let mut profile: ModelProviderProfile = ModelProviderProfile::new(
+                    profile_id.clone(),
+                    name,
+                    resolved_wire,
+                    base_url,
+                    resolved_key,
+                    model_id,
+                );
+                let _: &mut ModelProviderProfile = profile
+                    .set_context_window(
+                        context_window
+                            .or_else(|| {
+                                existing
+                                    .as_ref()
+                                    .map(ModelProviderProfile::get_context_window)
+                            })
+                            .unwrap_or(DEFAULT_MODEL_CONTEXT_WINDOW),
+                    )
+                    .set_max_tokens(
+                        max_tokens
+                            .or_else(|| existing.as_ref().map(ModelProviderProfile::get_max_tokens))
+                            .unwrap_or(8192),
+                    )
+                    .set_temperature(
+                        temperature
+                            .or_else(|| {
+                                existing.as_ref().map(ModelProviderProfile::get_temperature)
+                            })
+                            .unwrap_or(0.2)
+                            .clamp(0.0, 2.0),
+                    );
+                store.upsert_profile(profile.clone(), set_active)?;
+                if set_active {
+                    self.load_profile_into_form(&profile);
+                }
+                self.commit_model_store(store);
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_PROFILE_ID, json!(profile_id)),
+                    (CC_SNAP_KEY_ACTIVE, json!(set_active)),
+                    (CC_SNAP_KEY_MODEL_ID, json!(profile.get_model_id())),
+                ]))
+            }
+            ClientControlAction::DeleteModel { profile_id } => {
+                let existed: bool = self
+                    .get_model_store()
+                    .get_untracked()
+                    .get_profiles()
+                    .iter()
+                    .any(|p: &ModelProviderProfile| p.get_id().as_str() == profile_id.as_str());
+                if !existed {
+                    return Err(format!("Model profile `{profile_id}` not found."));
+                }
+                self.delete_model_profile(&profile_id);
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_DELETED_PROFILE_ID, json!(profile_id)),
+                ]))
+            }
+            ClientControlAction::RenameThread { thread_id, title } => {
+                if self.rename_thread(&thread_id, &title) {
+                    Ok(Self::cc_json_obj([
+                        (CC_SNAP_KEY_OK, json!(true)),
+                        (CC_SNAP_KEY_THREAD_ID, json!(thread_id)),
+                        (CC_SNAP_KEY_TITLE, json!(title)),
+                    ]))
+                } else {
+                    Err(format!("Conversation thread `{thread_id}` not found."))
+                }
+            }
+            ClientControlAction::DeleteThread { thread_id } => {
+                if self.delete_thread(&thread_id) {
+                    Ok(Self::cc_json_obj([
+                        (CC_SNAP_KEY_OK, json!(true)),
+                        (CC_SNAP_KEY_DELETED_THREAD_ID, json!(thread_id)),
+                    ]))
+                } else {
+                    Err(format!("Conversation thread `{thread_id}` not found."))
+                }
+            }
+            ClientControlAction::SetWorkspace { path } => {
+                let resolved: String = self.switch_workspace_root(&path)?;
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_WORKSPACE_PATH, json!(resolved)),
+                ]))
+            }
+            ClientControlAction::SetChatMode { mode, objective } => {
+                let active_tid: String = self.get_active_thread_id().get_untracked();
+                let obj_text: String = objective.unwrap_or_default();
+                let next_mode: ChatExecutionMode = match mode.trim().to_ascii_lowercase().as_str() {
+                    CC_CHAT_MODE_STANDARD | CC_CHAT_MODE_NORMAL | CC_CHAT_MODE_CHAT => {
+                        ChatExecutionMode::Standard
+                    }
+                    CC_CHAT_MODE_SWARM => ChatExecutionMode::Swarm {
+                        title: if obj_text.is_empty() {
+                            CC_CHAT_SWARM_DEFAULT_TITLE.to_string()
+                        } else {
+                            obj_text
+                        },
+                        board_open: false,
+                    },
+                    CC_CHAT_MODE_GOAL => ChatExecutionMode::Goal {
+                        objective: obj_text,
+                        iteration: 1,
+                        max_iterations: 20,
+                        verified: false,
+                    },
+                    CC_CHAT_MODE_LOOP => ChatExecutionMode::Loop {
+                        prompt: obj_text,
+                        interval_secs: 60,
+                        max_iterations: 0,
+                        completed_runs: 0,
+                        next_tick_epoch_secs: 0,
+                    },
+                    CC_CHAT_MODE_PLAN => ChatExecutionMode::Plan {
+                        objective: obj_text,
+                    },
+                    other => {
+                        return Err(format!(
+                            "Invalid chat mode `{other}`; expected standard, swarm, goal, loop, or plan."
+                        ));
+                    }
+                };
+                self.set_chat_mode_for_thread(&active_tid, next_mode.clone());
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_THREAD_ID, json!(active_tid)),
+                    (CC_SNAP_KEY_CHAT_MODE, json!(format!("{next_mode:?}"))),
+                ]))
+            }
+            ClientControlAction::UpdateCharter {
+                goal,
+                constraints,
+                acceptance_criteria,
+            } => {
+                let mut charter: TaskCharter = self.get_task_charter().get_untracked();
+                if let Some(g) = goal {
+                    let _: &mut TaskCharter = charter.set_goal(g);
+                }
+                if let Some(c) = constraints {
+                    let _: &mut TaskCharter = charter.set_hard_constraints(c);
+                }
+                if let Some(ac) = acceptance_criteria {
+                    let _: &mut TaskCharter = charter.set_decisions_made(ac);
+                }
+                let _: bool = self.get_task_charter().set(charter.clone());
+                self.refresh_blackboard_snapshot();
+                self.sync_active_thread_snapshot();
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_TASK_CHARTER, json!(charter)),
+                ]))
+            }
         }
+    }
+
+    /// Constructs a JSON object [`Value`] from an iterator of static-key `(key, value)` pairs without inline string key repetition.
+    ///
+    /// # Arguments
+    ///
+    /// - `Entries` - Key/value entries to insert.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Constructed JSON object value.
+    #[must_use]
+    fn cc_json_obj<Entries>(entries: Entries) -> Value
+    where
+        Entries: IntoIterator<Item = (&'static str, Value)>,
+    {
+        Value::Object(
+            entries
+                .into_iter()
+                .map(|(key, value): (&'static str, Value)| (key.to_string(), value))
+                .collect(),
+        )
     }
 
     /// Returns `true` when active interactive states require the top navigation bar and bottom composer dock to stay visible.
@@ -19129,6 +19677,11 @@ impl AgentClientState {
                     | ClientControlAction::ScheduleUpdate { .. }
                     | ClientControlAction::ScheduleDelete { .. }
                     | ClientControlAction::VoiceConfig(_)
+                    | ClientControlAction::MemoryRemember { .. }
+                    | ClientControlAction::MemoryForget { .. }
+                    | ClientControlAction::UpsertModel { .. }
+                    | ClientControlAction::DeleteModel { .. }
+                    | ClientControlAction::SetWorkspace { .. }
             );
             if mutates_local {
                 return Err(ERR_REMOTE_LOCAL_CONFIG_BLOCKED.to_string());

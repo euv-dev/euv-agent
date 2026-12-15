@@ -134,8 +134,13 @@ impl MemoryPlugin {
         &mut self,
         query: &str,
     ) -> Result<Vec<(u32, MemoryEntry)>, PluginActionError> {
-        let query_lower: String = query.trim().to_ascii_lowercase();
-        let terms: Vec<String> = tokenize_memory_query(query);
+        let raw_trimmed: &str = query.trim();
+        let query_lower: String = if raw_trimmed == "*" {
+            String::new()
+        } else {
+            raw_trimmed.to_ascii_lowercase()
+        };
+        let terms: Vec<String> = tokenize_memory_query(&query_lower);
         let mut matched_indices: Vec<(u32, usize)> = Vec::new();
         for (idx, entry) in self.get_store().get_entries().iter().enumerate() {
             let score: u32 = score_memory_entry(entry, &query_lower, &terms);

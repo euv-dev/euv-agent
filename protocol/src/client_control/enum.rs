@@ -182,4 +182,84 @@ pub enum ClientControlAction {
         /// Output transcript format (`Markdown` or `Json`).
         format: ClientExportFormat,
     },
+    /// Returns a complete structured snapshot of every user-visible client configuration, data store, and runtime state.
+    GetClientSnapshot,
+    /// Writes a persistent long-term memory entry and refreshes the live Memory view.
+    MemoryRemember {
+        /// Concrete fact, preference, decision, or playbook text to remember.
+        content: String,
+        /// Optional category label (`fact`, `preference`, `decision`, `playbook`).
+        category: Option<String>,
+    },
+    /// Searches or lists all persisted long-term memory entries.
+    MemoryRecall {
+        /// Optional search query; omitted or empty returns all persisted entries.
+        query: Option<String>,
+    },
+    /// Deletes a persisted long-term memory entry by identifier (or `"all"`).
+    MemoryForget {
+        /// Memory entry identifier or `"all"`.
+        id: String,
+    },
+    /// Creates or updates a configured LLM provider profile.
+    UpsertModel {
+        /// Stable unique profile identifier.
+        profile_id: String,
+        /// Human-readable display name.
+        name: String,
+        /// Optional wire protocol label (`openai_chat`, `openai_responses`, `anthropic`, `gemini`).
+        wire_api: Option<String>,
+        /// Provider endpoint base URL.
+        base_url: String,
+        /// Exact upstream model identifier.
+        model_id: String,
+        /// Optional raw API key or `{env:VAR}` reference (preserves existing key when omitted on update).
+        api_key: Option<String>,
+        /// Optional context window size in tokens.
+        context_window: Option<u32>,
+        /// Optional maximum output tokens per turn.
+        max_tokens: Option<u32>,
+        /// Optional sampling temperature (`0.0..=2.0`).
+        temperature: Option<f32>,
+        /// Whether to activate this profile immediately (defaults to `true`).
+        set_active: bool,
+    },
+    /// Deletes a configured LLM provider profile by identifier.
+    DeleteModel {
+        /// Target model profile identifier to delete.
+        profile_id: String,
+    },
+    /// Renames an existing conversation thread.
+    RenameThread {
+        /// Target conversation thread identifier.
+        thread_id: String,
+        /// New display title for the thread.
+        title: String,
+    },
+    /// Deletes a conversation thread by identifier.
+    DeleteThread {
+        /// Target conversation thread identifier to delete.
+        thread_id: String,
+    },
+    /// Switches the active workspace directory path.
+    SetWorkspace {
+        /// Absolute filesystem directory path to open as the active workspace.
+        path: String,
+    },
+    /// Switches the active thread inline chat execution mode (`standard`, `swarm`, `goal`, `loop`, `plan`).
+    SetChatMode {
+        /// Target mode keyword.
+        mode: String,
+        /// Optional objective/title seed for `swarm`, `goal`, `loop`, or `plan` modes.
+        objective: Option<String>,
+    },
+    /// Updates the active task charter goal, constraints, or acceptance criteria.
+    UpdateCharter {
+        /// Optional replacement goal statement.
+        goal: Option<String>,
+        /// Optional replacement constraint list.
+        constraints: Option<Vec<String>>,
+        /// Optional replacement acceptance criteria list.
+        acceptance_criteria: Option<Vec<String>>,
+    },
 }

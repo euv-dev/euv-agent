@@ -1076,9 +1076,15 @@ where
             return (output, false, None);
         }
     }
-    if ClientControlAction::is_client_control_tool(call.get_name()) {
+    let effective_client_tool: &str = match call.get_name().as_str() {
+        TOOL_ALIAS_MEMORY_REMEMBER => TOOL_CLIENT_MEMORY_REMEMBER,
+        TOOL_ALIAS_MEMORY_RECALL => TOOL_CLIENT_MEMORY_RECALL,
+        TOOL_ALIAS_MEMORY_FORGET => TOOL_CLIENT_MEMORY_FORGET,
+        other => other,
+    };
+    if ClientControlAction::is_client_control_tool(effective_client_tool) {
         let action: ClientControlAction =
-            match ClientControlAction::from_tool_call(call.get_name(), &normalized_args) {
+            match ClientControlAction::from_tool_call(effective_client_tool, &normalized_args) {
                 Ok(parsed) => parsed,
                 Err(err_msg) => {
                     return (
@@ -1094,6 +1100,17 @@ where
                 }
             };
         let Some(handler) = client_control else {
+            if effective_client_tool != call.get_name().as_str() {
+                let req: PluginToolCallRequest =
+                    PluginToolCallRequest::new(call.get_name().clone(), normalized_args.clone());
+                if let Some(plugin_res) = plugin_dispatch(&req) {
+                    let pending: Option<LlmPendingApproval> =
+                        extract_plugin_pending_approval(call, &plugin_res);
+                    let serialized: String =
+                        to_string(&plugin_res).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+                    return (serialized, false, pending);
+                }
+            }
             return (
                 format_tool_error_with_hint(
                     call.get_name(),
@@ -1428,6 +1445,168 @@ pub fn build_client_control_tool_schemas() -> Vec<Value> {
             TOOL_CLIENT_EXPORT_THREAD,
             TOOL_DESC_CLIENT_EXPORT_THREAD,
             vec![(JKEY_FORMAT, JVAL_STRING, PARAM_DESC_EXPORT_FORMAT)],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_GET_SNAPSHOT,
+            TOOL_DESC_CLIENT_GET_SNAPSHOT,
+            vec![],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_MEMORY_REMEMBER,
+            TOOL_DESC_CLIENT_MEMORY_REMEMBER,
+            vec![
+                (
+                    JKEY_CONTENT,
+                    JVAL_STRING,
+                    "Fact, user preference, decision, or playbook to store in long-term memory.",
+                ),
+                (
+                    JKEY_CATEGORY,
+                    JVAL_STRING,
+                    "Optional category: fact, preference, decision, or playbook.",
+                ),
+            ],
+            &[JKEY_CONTENT],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_MEMORY_RECALL,
+            TOOL_DESC_CLIENT_MEMORY_RECALL,
+            vec![(
+                JKEY_QUERY,
+                JVAL_STRING,
+                "Optional search query; omit or pass empty string to return all entries.",
+            )],
+            &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_MEMORY_FORGET,
+            TOOL_DESC_CLIENT_MEMORY_FORGET,
+            vec![(
+                JKEY_ID,
+                JVAL_STRING,
+                "Memory entry id to remove, or `all` to clear all entries.",
+            )],
+            &[JKEY_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_UPSERT_MODEL,
+            TOOL_DESC_CLIENT_UPSERT_MODEL,
+            vec![
+                (
+                    JKEY_PROFILE_ID,
+                    JVAL_STRING,
+                    "Unique model profile identifier.",
+                ),
+                (
+                    JKEY_NAME,
+                    JVAL_STRING,
+                    "Display name for the model profile.",
+                ),
+                (
+                    JKEY_WIRE_API,
+                    JVAL_STRING,
+                    "Wire protocol: openai_chat, openai_responses, anthropic, or gemini.",
+                ),
+                (JKEY_BASE_URL, JVAL_STRING, "Provider base URL."),
+                (
+                    JKEY_CLIENT_MODEL_ID,
+                    JVAL_STRING,
+                    "Upstream model identifier.",
+                ),
+                (
+                    JKEY_API_KEY,
+                    JVAL_STRING,
+                    "Optional API key or {env:VAR} reference.",
+                ),
+                (
+                    JKEY_CONTEXT_WINDOW,
+                    JVAL_INTEGER,
+                    "Optional context window size in tokens.",
+                ),
+                (
+                    JKEY_MAX_TOKENS,
+                    JVAL_INTEGER,
+                    "Optional max output tokens per turn.",
+                ),
+                (
+                    JKEY_TEMPERATURE,
+                    JVAL_NUMBER,
+                    "Optional sampling temperature (0.0..=2.0).",
+                ),
+                (
+                    JKEY_SET_ACTIVE,
+                    JVAL_BOOLEAN,
+                    "Activate this profile immediately (default true).",
+                ),
+            ],
+            &[JKEY_PROFILE_ID, JKEY_BASE_URL, JKEY_CLIENT_MODEL_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_DELETE_MODEL,
+            TOOL_DESC_CLIENT_DELETE_MODEL,
+            vec![(JKEY_PROFILE_ID, JVAL_STRING, "Model profile id to remove.")],
+            &[JKEY_PROFILE_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_RENAME_THREAD,
+            TOOL_DESC_CLIENT_RENAME_THREAD,
+            vec![
+                (JKEY_THREAD_ID, JVAL_STRING, "Conversation thread id."),
+                (JKEY_TITLE, JVAL_STRING, "New display title."),
+            ],
+            &[JKEY_THREAD_ID, JKEY_TITLE],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_DELETE_THREAD,
+            TOOL_DESC_CLIENT_DELETE_THREAD,
+            vec![(
+                JKEY_THREAD_ID,
+                JVAL_STRING,
+                "Conversation thread id to delete.",
+            )],
+            &[JKEY_THREAD_ID],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SET_WORKSPACE,
+            TOOL_DESC_CLIENT_SET_WORKSPACE,
+            vec![(JKEY_PATH, JVAL_STRING, "Absolute workspace directory path.")],
+            &[JKEY_PATH],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SET_CHAT_MODE,
+            TOOL_DESC_CLIENT_SET_CHAT_MODE,
+            vec![
+                (
+                    JKEY_MODE,
+                    JVAL_STRING,
+                    "Execution mode: standard, swarm, goal, loop, or plan.",
+                ),
+                (
+                    JKEY_OBJECTIVE,
+                    JVAL_STRING,
+                    "Optional objective or title for swarm/goal/loop/plan.",
+                ),
+            ],
+            &[JKEY_MODE],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_UPDATE_CHARTER,
+            TOOL_DESC_CLIENT_UPDATE_CHARTER,
+            vec![
+                (JKEY_GOAL, JVAL_STRING, "Optional replacement goal text."),
+                (
+                    JKEY_CONSTRAINTS,
+                    JVAL_ARRAY,
+                    "Optional array of constraint strings.",
+                ),
+                (
+                    JKEY_ACCEPTANCE_CRITERIA,
+                    JVAL_ARRAY,
+                    "Optional array of acceptance criteria strings.",
+                ),
+            ],
             &[],
         ),
     ]

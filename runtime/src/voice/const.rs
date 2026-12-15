@@ -37,6 +37,9 @@ pub const VOICE_MAX_REDIRECTS: usize = 10;
 /// Chunk size in bytes for HTTP `Range` streaming downloads (`8 MiB`), staying well under `http-request`'s 64 MiB single-response cap.
 pub const VOICE_RANGE_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Number of concurrent HTTP `Range` worker threads used for parallel resumable downloads.
+pub const VOICE_DOWNLOAD_PARALLEL_WORKERS: usize = 4;
+
 /// Duration in milliseconds of the pure-Rust instant acoustic feedback earcon chime (`55ms`).
 pub const VOICE_EARCON_DURATION_MS: u32 = 55;
 
@@ -77,6 +80,9 @@ pub(crate) const VOICE_TMP_EXT: &str = "tmp";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_PART_EXT: &str = "part";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_PART_MANIFEST_EXT: &str = "part.json";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_WAV_EXT: &str = "wav";

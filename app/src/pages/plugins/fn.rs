@@ -653,13 +653,6 @@ fn mount_dynamic_import_studio(
             { sample_skill_btn }
         }
     };
-    let path_input: NodeId = view! {
-        EuvInput {
-            value: state.get_plugin_import_path_input()
-            placeholder: PLG_FIELD_PATH_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
     let st_dir: AgentClientState = state.clone();
     let on_import_dir = move |_: &Event| {
         let raw_path: String = st_dir.get_plugin_import_path_input().get_untracked();
@@ -681,31 +674,18 @@ fn mount_dynamic_import_studio(
         EuvButton {
             label: PLG_BTN_IMPORT_FOLDER.to_string()
             tokens: tokens
-            outline()
+            ghost()
+            small()
             style: import_dir_btn_style
             on_click: on_import_dir
         }
     };
-    let path_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
-    };
-    let path_input_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-    };
     let path_control_row: NodeId = view! {
-        row {
-            style: path_row_style
-            column {
-                style: path_input_wrap_style
-                { path_input }
-            }
-            { import_dir_btn }
+        EuvInput {
+            value: state.get_plugin_import_path_input()
+            placeholder: PLG_FIELD_PATH_PLACEHOLDER.to_string()
+            tokens: tokens
+            trailing: import_dir_btn
         }
     };
     let path_field: NodeId = view! {
@@ -1042,12 +1022,13 @@ fn mount_plugin_card(
         Space::Gap(Length::Number(SPACE_SM))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(180.0))
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
     };
     let top_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
@@ -1451,7 +1432,6 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(180.0))
         Width::Min(Length::Number(0.0))
-        Width::Max(Length::Number(340.0))
         Flex::Direction(FlexDirection::Column)
     };
     let toolbar_style: Style = style! {

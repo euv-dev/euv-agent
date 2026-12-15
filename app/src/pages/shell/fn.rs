@@ -1661,6 +1661,7 @@ pub(crate) fn mount_slide_over_drawer(
         Width::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
         Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Hidden)
@@ -2411,6 +2412,7 @@ pub(crate) fn mount_responsive_files_drawer(
         Width::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
         Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Hidden)
@@ -6285,8 +6287,11 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     if init_show_left { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
                     Width::Size(Length::Number(init_left_w))
                     Height::Size(Length::Percent(100.0))
+                    Height::Min(Length::Number(0.0))
                     Space::Padding(Edges::new(init_desk_hdr_h, 0.0, 0.0, 0.0))
+                    Flex::Direction(FlexDirection::Column)
                     Flex::Shrink(FlexFactor::None)
+                    Layout::Overflow(Overflow::Hidden)
                 };
                 let left_inner: NodeId = view! {
                     HistoryPane {

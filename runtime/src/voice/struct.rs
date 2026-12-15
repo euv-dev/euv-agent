@@ -1,5 +1,21 @@
 use super::*;
 
+/// Persistent byte-range download checkpoint saved beside `.part` files so interrupted transfers resume without re-fetching completed chunks.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub(crate) struct VoiceDownloadResumeManifest {
+    /// Canonical source URL bound to this partial download file.
+    pub(crate) url: String,
+    /// Authoritative remote content length in bytes.
+    #[get(type(copy))]
+    pub(crate) total_bytes: u64,
+    /// Fixed chunk stride in bytes used to index `completed_chunks`.
+    #[get(type(copy))]
+    pub(crate) chunk_size: u64,
+    /// Sorted list of zero-based chunk indices already flushed into `.part`.
+    pub(crate) completed_chunks: Vec<usize>,
+}
+
 /// Pluggable platform audio output route hooks registered by mobile or desktop host bridges.
 #[derive(Default)]
 pub(crate) struct AudioOutputRouteHooks {

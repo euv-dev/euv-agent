@@ -53,8 +53,8 @@ use std::{
     collections::BTreeSet,
     ffi::{CString, NulError, OsString, c_char, c_float, c_void},
     fmt::{self, Debug, Formatter},
-    fs::ReadDir,
-    io::{BufReader, Write},
+    fs::{OpenOptions, ReadDir},
+    io::{BufReader, Seek, SeekFrom, Write},
     mem::transmute,
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
@@ -63,7 +63,10 @@ use std::{
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},
     ptr, slice,
     str::Lines,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        atomic::AtomicUsize,
+        mpsc::{Receiver, Sender, channel},
+    },
     thread::{JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
