@@ -95,10 +95,6 @@ pub type VoiceCallUtteranceChannel = (
     Receiver<Result<String, String>>,
 );
 
-/// Non-blocking UI-thread receiver delivering completed real-time voice-call STT transcripts from background capture.
-#[cfg(not(target_arch = "wasm32"))]
-pub type VoiceCallUtteranceRxSlot = Rc<RefCell<Option<Receiver<Result<String, String>>>>>;
-
 /// Thread-safe callback launching a host-provided native folder picker (such as Android `ACTION_OPEN_DOCUMENT_TREE`).
 pub type AndroidFolderPickerCallback = Arc<dyn Fn() + Send + Sync>;
 

@@ -2800,3 +2800,32 @@ fn round8_ai_full_client_control_memory_and_ui_layout_invariants() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&alt_ws);
 }
+
+#[test]
+fn round9_resource_pool_isolation_dispatches_voice_jobs_off_ui_thread() {
+    let ws: PathBuf = make_app_temp_dir("round9_res_pool");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let (workers, before, _): (usize, u64, u64) = state.voice_resource_pool_metrics();
+    assert!(workers >= 1);
+    let missing_wav: PathBuf = ws.join("missing.wav");
+    state.transcribe_voice_file_async(&missing_wav.to_string_lossy());
+    let (_, after_submit, _): (usize, u64, u64) = state.voice_resource_pool_metrics();
+    assert!(after_submit > before);
+    let mut drained: bool = false;
+    for _ in 0..80 {
+        if state.poll_voice_events() {
+            drained = true;
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(drained);
+    let (_, _, completed_after): (usize, u64, u64) = state.voice_resource_pool_metrics();
+    assert!(completed_after >= 1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

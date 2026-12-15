@@ -881,16 +881,6 @@ pub struct AgentClientState {
     /// Reactive list of all active Voice Call sessions powering multi-session floating pills with conversation badges.
     #[get(type(copy))]
     pub(crate) voice_call_sessions: Signal<Vec<VoiceCallSessionSummary>>,
-    /// Cooperative stop flag terminating the active background 16kHz PCM voice-call capture loop.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) voice_call_capture_stop: LlmCancelFlagSlot,
-    /// Non-blocking receiver delivering recognized user utterances from the active voice-call capture loop.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) voice_call_utterance_rx: VoiceCallUtteranceRxSlot,
     /// Thread-safe persistent A2A (Agent2Agent) peer registry and local server config (`~/.euv-agent/a2a_peers.json`).
     #[debug(skip)]
     #[get(skip)]
