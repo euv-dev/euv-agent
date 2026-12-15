@@ -740,6 +740,7 @@ pub const SET_STORAGE_IMPORT_EMPTY: &str =
     "Paste a valid exported config bundle JSON before importing.";
 
 /// Accessible label for the Light theme icon toggle button.
+pub(crate) const SET_MODE_SYSTEM_A11Y: &str = "Follow system appearance";
 pub(crate) const SET_MODE_LIGHT_A11Y: &str = "Switch to Light mode";
 
 /// Accessible label for the Dark theme icon toggle button.

@@ -1397,3 +1397,151 @@ fn state_voice_call_orb_telemetry_and_mic_error_surfacing() {
     assert!(!state.tick_voice_call_audio_frame(1.0 / 60.0));
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn agent_defaults_to_system_theme_and_updates_dynamically_without_restart() {
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("sys-theme-agent");
+    let mut window_cfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = window_cfg
+        .set_title(APP_WINDOW_TITLE.to_string())
+        .set_size(1280, 800)
+        .set_render(RenderConfig::default());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg);
+    let backend: Box<dyn PlatformBackend> =
+        Box::new(HeadlessPlatform::default().with_system_dark_mode(true));
+    let mut app: App = App::with_platform(app_cfg, backend).unwrap();
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let mount_state: AgentClientState = state.clone();
+    let mount_root = move || -> NodeId { render_agent_root(&mount_state) };
+    let _: NodeId = app.mount(mount_root);
+    let dark_stats: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::System
+    );
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Light));
+    let light_stats: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    assert_ne!(
+        light_stats.get_frame_hash(),
+        dark_stats.get_frame_hash(),
+        "live OS theme switch must repaint agent UI without restart"
+    );
+    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
+    let back_dark_stats: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert_ne!(
+        back_dark_stats.get_frame_hash(),
+        light_stats.get_frame_hash()
+    );
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Light
+    );
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light
+    );
+    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Light,
+        "manual Light preference must not be overridden by OS theme changes"
+    );
+    state.set_theme_mode_preference(ThemeModePreference::System, true);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_theme().get_mode().get_untracked(),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_theme_mode(),
+        THEME_MODE_SYSTEM
+    );
+    state.submit_user_input("/theme light");
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Light
+    );
+    state.submit_user_input("/theme dark");
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Dark
+    );
+    state.submit_user_input("/theme");
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Light
+    );
+    state.submit_user_input("/theme");
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Dark
+    );
+    state.submit_user_input("/theme system");
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::System
+    );
+    let rpc_light: Result<Value, String> =
+        state.execute_client_control_action(ClientControlAction::SetTheme {
+            scheme: None,
+            mode: Some(THEME_MODE_LIGHT.to_string()),
+        });
+    assert!(rpc_light.is_ok());
+    let rpc_dark: Result<Value, String> =
+        state.execute_client_control_action(ClientControlAction::SetTheme {
+            scheme: None,
+            mode: Some(THEME_MODE_DARK.to_string()),
+        });
+    assert!(rpc_dark.is_ok());
+    let rpc_toggle: Result<Value, String> =
+        state.execute_client_control_action(ClientControlAction::SetTheme {
+            scheme: None,
+            mode: Some(THEME_MODE_TOGGLE.to_string()),
+        });
+    assert!(rpc_toggle.is_ok());
+    let rpc_sys: Result<Value, String> =
+        state.execute_client_control_action(ClientControlAction::SetTheme {
+            scheme: None,
+            mode: Some(THEME_MODE_SYSTEM.to_string()),
+        });
+    assert!(rpc_sys.is_ok());
+    let fresh_ws: PathBuf = make_app_temp_dir("sys-theme-persist");
+    let fresh_state: AgentClientState = AgentClientState::initialize(
+        fresh_ws.clone(),
+        Some(fresh_ws.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let threads_file: PathBuf = fresh_state.active_threads_store_path();
+    let _: Result<(), io::Error> = fs::remove_file(&threads_file);
+    fresh_state.schedule_persist_threads_store();
+    assert!(threads_file.is_file());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&fresh_ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

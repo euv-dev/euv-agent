@@ -280,12 +280,20 @@ impl AgentClientState {
         let initial_prefs: UserPreferences = initial_bundle.get_preferences().sanitized();
         let initial_scheme: DesignScheme =
             resolve_design_scheme_by_name(initial_prefs.get_design_scheme());
-        let initial_theme_mode: ThemeMode = if initial_prefs.is_dark_mode() {
-            ThemeMode::Dark
+        let initial_pref: ThemeModePreference = if initial_prefs.is_dark_mode() {
+            ThemeModePreference::Dark
+        } else if initial_prefs.is_light_mode() {
+            ThemeModePreference::Light
         } else {
-            ThemeMode::Light
+            ThemeModePreference::System
         };
-        let theme: UiThemeState = use_theme(initial_scheme, initial_theme_mode);
+        let initial_sys_dark: bool = if has_context() {
+            current_context().get_system_prefers_dark().get_untracked()
+        } else {
+            false
+        };
+        let theme: UiThemeState =
+            UiThemeState::new_with_preference(initial_scheme, initial_pref, initial_sys_dark);
         let initial_git_statuses: BTreeMap<String, VscodeGitStatus> = if defer_startup_scans {
             BTreeMap::new()
         } else {
@@ -1154,7 +1162,44 @@ impl AgentClientState {
                 return;
             }
         }
-        self.persist_threads_store();
+        self.persist_threads_store_debounced();
+    }
+
+    /// Offloads debounced `threads.json` serialization to a background thread once the initial store file exists, falling back to synchronous write on first creation or WebAssembly.
+    fn persist_threads_store_debounced(&self) {
+        {
+            let Self {
+                threads_persist_dirty,
+                ..
+            } = self;
+            threads_persist_dirty.set(false);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                threads_last_persisted_at,
+                ..
+            } = self;
+            threads_last_persisted_at.set(Some(Instant::now()));
+        }
+        if self.is_headless_isolated() {
+            return;
+        }
+        let threads_path: PathBuf = self.active_threads_store_path();
+        let bundle: PersistedThreadsBundle = PersistedThreadsBundle::new(
+            THREADS_BUNDLE_VERSION,
+            self.get_active_thread_id().get_untracked(),
+            self.get_threads().get_untracked(),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        if threads_path.is_file() {
+            let save_job = move || {
+                let _: Result<(), String> = save_threads_bundle(&threads_path, &bundle);
+            };
+            let _: JoinHandle<()> = spawn(save_job);
+            return;
+        }
+        let _: Result<(), String> = save_threads_bundle(&threads_path, &bundle);
     }
 
     /// Persists the active chat messages, reasonings, call traces, and dynamic UI blocks back into the thread history list.
@@ -4439,6 +4484,30 @@ impl AgentClientState {
         }
     }
 
+    /// Sets the appearance mode preference (`System`, `Light`, or `Dark`), resolves live `ThemeMode`, and persists to user preferences.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared reactive client state reference.
+    /// - `ThemeModePreference` - Desired appearance preference.
+    /// - `bool` - Active host OS dark-mode flag used when `pref == ThemeModePreference::System`.
+    pub fn set_theme_mode_preference(&self, pref: ThemeModePreference, system_prefers_dark: bool) {
+        self.get_theme()
+            .set_mode_preference(pref, system_prefers_dark);
+        let mode_str: &str = match pref {
+            ThemeModePreference::System => THEME_MODE_SYSTEM,
+            ThemeModePreference::Light => THEME_MODE_LIGHT,
+            ThemeModePreference::Dark => THEME_MODE_DARK,
+        };
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.refresh_composer_telemetry();
+        self.persist_unified_client_config();
+        notify_frame_needed();
+    }
+
     /// Toggles Light and Dark theme modes cleanly in place and persists to user preferences.
     pub fn toggle_theme_mode(&self) {
         self.get_theme().toggle_mode();
@@ -4447,7 +4516,7 @@ impl AgentClientState {
         let mode_str: &str = if next_mode == ThemeMode::Dark {
             THEME_MODE_DARK
         } else {
-            DEFAULT_THEME_MODE
+            THEME_MODE_LIGHT
         };
         let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
         let clean: UserPreferences = prefs.sanitized();
@@ -8638,30 +8707,29 @@ impl AgentClientState {
                 self.push_overlay(OverlayLayer::SettingsModal);
             }
             AgentCommand::Theme(maybe_mode) => {
-                let next_mode: ThemeMode = match maybe_mode.as_deref() {
-                    Some(raw) if raw.eq_ignore_ascii_case(THEME_WORD_LIGHT) => ThemeMode::Light,
-                    Some(raw) if raw.eq_ignore_ascii_case(THEME_WORD_DARK) => ThemeMode::Dark,
+                let sys_dark: bool =
+                    has_context() && current_context().get_system_prefers_dark().get_untracked();
+                let next_pref: ThemeModePreference = match maybe_mode.as_deref() {
+                    Some(raw) if raw.eq_ignore_ascii_case(THEME_MODE_SYSTEM) => {
+                        ThemeModePreference::System
+                    }
+                    Some(raw) if raw.eq_ignore_ascii_case(THEME_WORD_LIGHT) => {
+                        ThemeModePreference::Light
+                    }
+                    Some(raw) if raw.eq_ignore_ascii_case(THEME_WORD_DARK) => {
+                        ThemeModePreference::Dark
+                    }
                     _ => match self.get_theme().get_mode().get_untracked() {
-                        ThemeMode::Light => ThemeMode::Dark,
-                        ThemeMode::Dark => ThemeMode::Light,
+                        ThemeMode::Light => ThemeModePreference::Dark,
+                        ThemeMode::Dark => ThemeModePreference::Light,
                     },
                 };
-                let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
-                let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
-                let mode_str: &str = if next_mode == ThemeMode::Dark {
-                    THEME_MODE_DARK
-                } else {
-                    DEFAULT_THEME_MODE
-                };
-                let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
-                let _: bool = self
-                    .get_user_preferences()
-                    .set_if_changed(prefs.sanitized());
-                self.persist_unified_client_config();
+                self.set_theme_mode_preference(next_pref, sys_dark);
+                let next_mode: ThemeMode = self.get_theme().get_mode().get_untracked();
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Switched UI theme to **{next_mode:?}** (persisted)."),
+                    format!("Switched UI theme to **{next_mode:?}** ({next_pref:?}, persisted)."),
                     Vec::new(),
                 );
             }
@@ -10703,13 +10771,20 @@ impl AgentClientState {
     pub fn update_preferences(&self, next: UserPreferences) {
         let clean: UserPreferences = next.sanitized();
         let next_scheme: DesignScheme = resolve_design_scheme_by_name(clean.get_design_scheme());
-        let next_mode: ThemeMode = if clean.is_dark_mode() {
-            ThemeMode::Dark
+        let next_pref: ThemeModePreference = if clean.is_dark_mode() {
+            ThemeModePreference::Dark
+        } else if clean.is_light_mode() {
+            ThemeModePreference::Light
         } else {
-            ThemeMode::Light
+            ThemeModePreference::System
+        };
+        let sys_dark: bool = if has_context() {
+            current_context().get_system_prefers_dark().get_untracked()
+        } else {
+            false
         };
         self.get_theme().select_scheme(next_scheme);
-        let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
+        self.get_theme().set_mode_preference(next_pref, sys_dark);
         let _: bool = self
             .get_reduced_motion()
             .set_if_changed(clean.get_reduced_motion());
@@ -10813,6 +10888,13 @@ impl AgentClientState {
     /// - `bool` - `true` when at least one ticking plugin reported an update.
     pub fn poll_plugin_background_ticks(&self) -> bool {
         let now_ms: u64 = current_epoch_ms();
+        if self
+            .read_plugin_registry()
+            .next_tick_delay_ms(now_ms)
+            .is_none()
+        {
+            return false;
+        }
         self.write_plugin_registry().poll_background_ticks(now_ms)
     }
 
@@ -14489,12 +14571,15 @@ impl AgentClientState {
                 }
                 if let Some(ref mode_raw) = mode {
                     let lower: String = mode_raw.trim().to_ascii_lowercase();
-                    let cur_dark: bool =
-                        self.get_theme().get_mode().get_untracked() == ThemeMode::Dark;
-                    let should_toggle: bool = (lower == THEME_MODE_DARK && !cur_dark)
-                        || (lower == DEFAULT_THEME_MODE && cur_dark)
-                        || (lower != THEME_MODE_DARK && lower != DEFAULT_THEME_MODE);
-                    if should_toggle {
+                    let sys_dark: bool = has_context()
+                        && current_context().get_system_prefers_dark().get_untracked();
+                    if lower == THEME_MODE_SYSTEM {
+                        self.set_theme_mode_preference(ThemeModePreference::System, sys_dark);
+                    } else if lower == THEME_MODE_DARK {
+                        self.set_theme_mode_preference(ThemeModePreference::Dark, sys_dark);
+                    } else if lower == THEME_MODE_LIGHT {
+                        self.set_theme_mode_preference(ThemeModePreference::Light, sys_dark);
+                    } else {
                         self.toggle_theme_mode();
                     }
                 }
