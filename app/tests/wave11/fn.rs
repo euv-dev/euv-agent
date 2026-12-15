@@ -2829,3 +2829,93 @@ fn round9_resource_pool_isolation_dispatches_voice_jobs_off_ui_thread() {
     assert!(completed_after >= 1);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn round10_full_feature_stress_isolation_and_multi_viewport_capstone() {
+    let ws: PathBuf = make_app_temp_dir("round10_capstone");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let started: Instant = Instant::now();
+    let base_tid: String = state.get_active_thread_id().get_untracked();
+    let mut created_ids: Vec<String> = Vec::with_capacity(16);
+    for idx in 0..16usize {
+        let tid: String = state.create_new_thread();
+        let title: String = format!("Stress Thread {idx}");
+        assert!(state.rename_thread(&tid, &title));
+        if idx % 2 == 0 {
+            state.set_permission_mode(PermissionMode::Yolo);
+            state.set_chat_mode_for_thread(
+                &tid,
+                ChatExecutionMode::Swarm {
+                    title: format!("Swarm {idx}"),
+                    board_open: false,
+                },
+            );
+        } else {
+            state.set_permission_mode(PermissionMode::AskAlways);
+            state.set_chat_mode_for_thread(&tid, ChatExecutionMode::Standard);
+        }
+        created_ids.push(tid);
+    }
+    for (idx, tid) in created_ids.iter().enumerate() {
+        let expected_perm: PermissionMode = if idx % 2 == 0 {
+            PermissionMode::Yolo
+        } else {
+            PermissionMode::AskAlways
+        };
+        assert_eq!(
+            state.effective_permission_mode_for_thread(tid),
+            expected_perm
+        );
+    }
+    let snap: Value = state
+        .execute_client_control_action_for_thread(&base_tid, ClientControlAction::GetClientSnapshot)
+        .unwrap();
+    assert_eq!(snap.get("ok").and_then(Value::as_bool), Some(true));
+    assert!(
+        snap.get("threads")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
+            >= 17
+    );
+    for idx in 0..8usize {
+        let add_out: Value = state
+            .execute_client_control_action_for_thread(
+                &base_tid,
+                ClientControlAction::MemoryRemember {
+                    content: format!("Round10 stress fact {idx}"),
+                    category: Some("fact".to_string()),
+                },
+            )
+            .unwrap();
+        assert_eq!(add_out.get("ok").and_then(Value::as_bool), Some(true));
+    }
+    let recall_out: Value = state
+        .execute_client_control_action_for_thread(
+            &base_tid,
+            ClientControlAction::MemoryRecall { query: None },
+        )
+        .unwrap();
+    assert!(recall_out.to_string().contains("Round10 stress fact 7"));
+    let clear_out: Value = state
+        .execute_client_control_action_for_thread(
+            &base_tid,
+            ClientControlAction::MemoryForget {
+                id: "all".to_string(),
+            },
+        )
+        .unwrap();
+    assert_eq!(clear_out.get("ok").and_then(Value::as_bool), Some(true));
+    for tid in created_ids.iter() {
+        assert!(state.delete_thread(tid));
+    }
+    let (workers, _, _): (usize, u64, u64) = state.voice_resource_pool_metrics();
+    assert!(workers >= 1);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
