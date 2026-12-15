@@ -18,3 +18,6 @@ pub(crate) type TopologyParts = (
 
 /// Cached mounted message subtree nodes paired with their render fingerprint, keyed by message ID.
 pub(crate) type MessageSubtreeCache = Rc<RefCell<HashMap<String, (u64, Vec<NodeId>)>>>;
+
+/// Cached `(fingerprint, bounds_bits, layout_map)` entry avoiding redundant DAG layout allocations during hover and paint.
+pub(crate) type TopologyDagLayoutCacheEntry = (u64, [u32; 4], BTreeMap<String, Rect>);

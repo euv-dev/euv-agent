@@ -210,9 +210,11 @@ where
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
+    let hover_colors: SurfaceColors =
+        pal.interaction_colors(InteractionRole::SecondarySurface, false, true, false);
     let hover_paint: PaintStyle = style! {
-        Paint::Background(pal.get_accent())
-        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Background(hover_colors.get_bg())
+        Paint::Border(Border::new(geo.get_border_width(), hover_colors.get_border()))
         Paint::Radius(Length::Number(RADIUS_PILL))
     }
     .get_paint();

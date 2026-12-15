@@ -830,12 +830,7 @@ where
         let git_trailing_opt: Option<NodeId> = if is_dir && git_status.has_folder_dot() {
             let raw_git_col: Color = palette.color_for_git_status(git_status);
             let dot_col: Color = blend_over(
-                Color::rgba(
-                    raw_git_col.get_red(),
-                    raw_git_col.get_green(),
-                    raw_git_col.get_blue(),
-                    VSCODE_EXPLORER_DOT_ALPHA,
-                ),
+                raw_git_col.with_alpha(VSCODE_EXPLORER_DOT_ALPHA),
                 effective_row_bg,
             );
             let dot_style: Style = style! {

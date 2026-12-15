@@ -1210,8 +1210,10 @@ fn mount_sessions_breakdown_card(
                 }
             }
         };
+        let row_hover_colors: SurfaceColors =
+            pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
         let hover_paint: PaintStyle = style! {
-            Paint::Background(pal.get_accent())
+            Paint::Background(row_hover_colors.get_bg())
             Paint::Radius(Length::Number(row_radius))
         }
         .get_paint();
@@ -1276,26 +1278,18 @@ where
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
-    let bg_color: Color = if is_active {
-        pal.get_primary()
+    let pill_role: InteractionRole = if is_active {
+        InteractionRole::SolidPrimary
     } else {
-        pal.get_card()
+        InteractionRole::SecondarySurface
     };
-    let fg_color: Color = if is_active {
-        pal.readable_foreground_with(pal.get_primary_foreground(), bg_color)
-    } else {
-        pal.get_foreground()
-    };
-    let border_color: Color = if is_active {
-        pal.get_primary()
-    } else {
-        pal.get_border()
-    };
-    let hover_bg: Color = if is_active {
-        blend_over(pal.get_foreground().with_alpha(24), bg_color)
-    } else {
-        pal.get_muted()
-    };
+    let idle_colors: SurfaceColors = pal.interaction_colors(pill_role, false, false, false);
+    let hover_colors: SurfaceColors = pal.interaction_colors(pill_role, false, true, false);
+    let bg_color: Color = idle_colors.get_bg();
+    let fg_color: Color = idle_colors.get_fg();
+    let border_color: Color = idle_colors.get_border();
+    let hover_bg: Color = hover_colors.get_bg();
+    let hover_border: Color = hover_colors.get_border();
     let lbl_style: Style = style! {
         Text::Size(Length::Number(12.0))
         Text::Weight(FontWeight::Medium)
@@ -1330,7 +1324,7 @@ where
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
-        Paint::Border(Border::new(geo.get_border_width(), border_color))
+        Paint::Border(Border::new(geo.get_border_width(), hover_border))
         Paint::Radius(Length::Number(RADIUS_PILL))
     }
     .get_paint();

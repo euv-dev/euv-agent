@@ -1718,3 +1718,104 @@ fn chat_bubble_shrink_wraps_and_sidebar_footer_stays_pinned_outside_scroll() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn topology_dag_layout_cache_reuses_and_invalidates_and_emoji_renders_verbatim() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let coord: AgentTopologyNode = AgentTopologyNode::new(
+        "coord".to_string(),
+        "Coordinator".to_string(),
+        "Main".to_string(),
+        TopologyNodeLayer::Coordinator,
+        TopologyNodeStatus::Running,
+    );
+    let peer: AgentTopologyNode = AgentTopologyNode::new(
+        "peer-1".to_string(),
+        "Worker 1".to_string(),
+        "Swarm".to_string(),
+        TopologyNodeLayer::AgentPeer,
+        TopologyNodeStatus::Succeeded,
+    );
+    let tool: AgentTopologyNode = AgentTopologyNode::new(
+        "tool-1".to_string(),
+        "Shell".to_string(),
+        "Tool".to_string(),
+        TopologyNodeLayer::ToolDomain,
+        TopologyNodeStatus::Idle,
+    );
+    let edge: AgentTopologyEdge = AgentTopologyEdge::new(
+        "coord".to_string(),
+        "peer-1".to_string(),
+        2,
+        true,
+        0,
+        42,
+        "delegate".to_string(),
+    );
+    let mut graph: AgentCallTopologyGraph =
+        AgentCallTopologyGraph::new(vec![coord, peer.clone()], vec![edge], true);
+    let bounds_a: Rect = Rect::new(0.0, 0.0, 480.0, 260.0);
+    let layout_a: BTreeMap<String, Rect> = compute_topology_dag_layout(&graph, bounds_a);
+    let peer_rect_a: Rect = *layout_a.get("peer-1").expect("peer rect in bounds_a");
+    let center_a: Point = Point::new(
+        peer_rect_a.get_x() + peer_rect_a.get_width() * 0.5,
+        peer_rect_a.get_y() + peer_rect_a.get_height() * 0.5,
+    );
+    assert_eq!(
+        hit_test_topology_node(&graph, bounds_a, center_a).as_deref(),
+        Some("peer-1")
+    );
+    assert_eq!(
+        hit_test_topology_node(&graph, bounds_a, center_a).as_deref(),
+        Some("peer-1")
+    );
+    assert_eq!(
+        hit_test_topology_node(&graph, bounds_a, Point::new(1.0, 1.0)),
+        None
+    );
+    let bounds_b: Rect = Rect::new(20.0, 10.0, 680.0, 340.0);
+    let layout_b: BTreeMap<String, Rect> = compute_topology_dag_layout(&graph, bounds_b);
+    let peer_rect_b: Rect = *layout_b.get("peer-1").expect("peer rect in bounds_b");
+    let center_b: Point = Point::new(
+        peer_rect_b.get_x() + peer_rect_b.get_width() * 0.5,
+        peer_rect_b.get_y() + peer_rect_b.get_height() * 0.5,
+    );
+    assert_eq!(
+        hit_test_topology_node(&graph, bounds_b, center_b).as_deref(),
+        Some("peer-1")
+    );
+    graph.get_mut_nodes().push(tool);
+    let layout_c: BTreeMap<String, Rect> = compute_topology_dag_layout(&graph, bounds_b);
+    let tool_rect_c: Rect = *layout_c
+        .get("tool-1")
+        .expect("tool rect after graph update");
+    let center_c: Point = Point::new(
+        tool_rect_c.get_x() + tool_rect_c.get_width() * 0.5,
+        tool_rect_c.get_y() + tool_rect_c.get_height() * 0.5,
+    );
+    assert_eq!(
+        hit_test_topology_node(&graph, bounds_b, center_c).as_deref(),
+        Some("tool-1")
+    );
+
+    let ws: PathBuf = make_app_temp_dir("round6-emoji-verbatim");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1120,
+        760,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let emoji_sample: &str = "Ship 🚀👨‍👩‍👧‍👦👍🏽🇨🇳";
+    state.push_chat_turn(ChatRole::User, "You", emoji_sample.to_string(), Vec::new());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        scene_visible_text_contains_w11(&app, emoji_sample),
+        "Chat message must render complex emoji clusters verbatim"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
