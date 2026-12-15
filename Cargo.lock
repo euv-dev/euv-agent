@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "http-compress"
-version = "23.9.0"
+version = "23.7.0"
 dependencies = [
  "brotli",
  "flate2",
@@ -554,11 +554,11 @@ dependencies = [
 
 [[package]]
 name = "http-constant"
-version = "23.9.0"
+version = "23.7.0"
 
 [[package]]
 name = "http-request"
-version = "23.9.0"
+version = "23.7.0"
 dependencies = [
  "bytes",
  "h2",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "http-type"
-version = "23.9.0"
+version = "23.7.0"
 dependencies = [
  "hex",
  "http-compress",
