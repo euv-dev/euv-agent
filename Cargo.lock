@@ -219,9 +219,9 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.73.5"
+version = "0.73.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bea29ef38eba3689893741b915e2e2d2bac5566090064f494f47aa94f07f793e"
+checksum = "39469f79e838e3fb271ba0c7ab82c5b5926d056717aff510eee9a01b2c05d25c"
 dependencies = [
  "console_error_panic_hook",
  "euv-core",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-kernel"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "euv-agent-protocol",
  "lombok-macros",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "flate2",
  "lombok-macros",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
@@ -304,9 +304,9 @@ dependencies = [
 
 [[package]]
 name = "euv-automation"
-version = "0.73.5"
+version = "0.73.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5405c0594cf94faac6439340cb224b1f3bbd80ebaf03936401ba8268f5a09681"
+checksum = "bc5f766d69cb9ba5ee2aa9d6875a12bde0e6fb212f29dc3935e763f924a30717"
 dependencies = [
  "euv",
  "euv-ui",
@@ -319,9 +319,9 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.73.5"
+version = "0.73.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7522dc1ab0a7af894867b45230a8f2218a50cacdfb3c29298f242d57ed48f5c2"
+checksum = "fe69107890b0d2cfbea6eddca4299ab1bcd299fadd92e585bc0baee69c1cadd3"
 dependencies = [
  "js-sys",
  "lombok-macros",
@@ -334,9 +334,9 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.73.5"
+version = "0.73.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d8bf3da9695cde50aa4862c548c5a6c850efd3eab09087850c41b865f98d52c"
+checksum = "d15571f2ca8e388e2e59157a605942178d7de91a3138cd8300ec2644955e4373"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -345,9 +345,9 @@ dependencies = [
 
 [[package]]
 name = "euv-ui"
-version = "0.73.5"
+version = "0.73.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32f1ec1a23e51f91da9159f79275ca00e8c21ee2148a0cfaff8b4bbfc5d2857e"
+checksum = "fa36d56ce338ccf12fc5aa4e049b6d9da1e36f0625d00db2dc538d0748356c9f"
 dependencies = [
  "euv",
  "flate2",

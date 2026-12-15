@@ -3927,10 +3927,9 @@ fn mount_header_overflow_popover(
     let coord_metrics_sig: Signal<CoordinationMetrics> = state.get_coordination_metrics();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
-    let overflow_ever_opened: Signal<bool> = Signal::new(open_sig.get_untracked());
     let st_menu: AgentClientState = state.clone();
     let build_items = move || -> Vec<NodeId> {
-        if !overflow_ever_opened.get() {
+        if !open_sig.get() {
             return Vec::new();
         }
         let live_tok: ThemeTokens = use_live_tokens(init_tok);
@@ -4219,9 +4218,6 @@ fn mount_header_overflow_popover(
     let (pop_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
-            if is_open {
-                let _: bool = overflow_ever_opened.set_if_changed(true);
-            }
             let was_open: bool = prev_pop_open.replace(is_open);
             if is_open == was_open {
                 return;
@@ -5540,26 +5536,18 @@ fn ensure_double_back_exit_toast(
         Text::Color(lp.get_background())
         Interact::PointerEvents(PointerEvents::None)
     };
-    let mut txt_node: NodeId = NodeId::default();
     let prompt_owned: String = prompt.to_string();
-    let portal: NodeId = view! {
-        portal {
-            style: portal_style
-            row {
-                style: pill_style
-                text {
-                    node_ref: txt_node
-                    style: txt_style
-                    { prompt_owned }
-                }
-            }
-        }
-    };
-    ctx.get_scene().with_write(
+    let (portal, txt_node): (NodeId, NodeId) = ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.append_child(host, portal);
+            let portal_id: NodeId = tree.create_node(NodeKind::Portal, portal_style);
+            let pill_id: NodeId = tree.create_node(NodeKind::View, pill_style);
+            let txt_id: NodeId = tree.create_node(NodeKind::Text(prompt_owned), txt_style);
+            tree.append_child(pill_id, txt_id);
+            tree.append_child(portal_id, pill_id);
+            tree.append_child(host, portal_id);
+            (portal_id, txt_id)
         },
-        (),
+        (NodeId::default(), NodeId::default()),
     );
     slot.set(Some((portal, txt_node)));
     (portal, txt_node)

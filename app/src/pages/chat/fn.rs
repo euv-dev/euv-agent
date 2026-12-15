@@ -7879,6 +7879,75 @@ fn mount_composer_plus_menu_row(
     item_node
 }
 
+/// Anchors a top-layer `Position::Fixed` composer floating portal directly above `dock_id` within viewport safe bounds without disturbing sibling layout.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Composer dock node serving as the horizontal and vertical anchor.
+/// - `NodeId` - Floating portal node positioned above `dock_id`.
+/// - `Size` - Active logical viewport size.
+/// - `SafeAreaInsets` - Active logical safe-area insets.
+/// - `bool` - When `true`, matches the dock's inner content width; otherwise sizes to content capped at dock width.
+fn position_composer_floating_portal(
+    tree: &mut SceneTree,
+    dock_id: NodeId,
+    portal_id: NodeId,
+    vp: Size,
+    safe: SafeAreaInsets,
+    match_dock_width: bool,
+) {
+    let vp_w: f32 = vp.get_width().max(240.0);
+    let vp_h: f32 = vp.get_height().max(240.0);
+    let safe_l: f32 = safe.get_left().max(0.0);
+    let safe_r: f32 = safe.get_right().max(0.0);
+    let safe_t: f32 = safe.get_top().max(0.0);
+    let safe_b: f32 = safe.get_bottom().max(0.0);
+    let (dock_x, dock_y, dock_w, pad_l, pad_r): (f32, f32, f32, f32, f32) = tree
+        .get_node(dock_id)
+        .map(|node: &SceneNode| {
+            let b: Rect = node.get_layout_box().get_bounds();
+            let pad: Edges = node.style_ref().get_layout().get_padding();
+            (
+                b.get_x(),
+                b.get_y(),
+                b.get_width(),
+                pad.get_left().max(0.0),
+                pad.get_right().max(0.0),
+            )
+        })
+        .unwrap_or((safe_l, vp_h - 120.0, vp_w - safe_l - safe_r, 12.0, 12.0));
+    let avail_w: f32 = (vp_w - safe_l - safe_r - 16.0).max(160.0);
+    let inner_w: f32 = (dock_w - pad_l - pad_r).clamp(160.0, avail_w);
+    let anchor_x: f32 =
+        (dock_x + pad_l).clamp(safe_l + 8.0, (vp_w - safe_r - 168.0).max(safe_l + 8.0));
+    let bottom_offset: f32 = if dock_y > 0.0 {
+        (vp_h - dock_y + CHAT_FLOATING_PORTAL_GAP_PX).max(safe_b + 8.0)
+    } else {
+        safe_b + 128.0
+    };
+    let max_h: f32 = (vp_h - bottom_offset - safe_t - 12.0).max(120.0);
+    if let Some(node) = tree.get_node_mut(portal_id) {
+        let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+        let _: &mut LayoutStyle = lay
+            .set_position(Position::Fixed)
+            .set_left(Some(anchor_x))
+            .set_right(None)
+            .set_top(None)
+            .set_bottom(Some(bottom_offset))
+            .set_max_height(Length::Number(max_h));
+        if match_dock_width {
+            let _: &mut LayoutStyle = lay
+                .set_width(Length::Number(inner_w))
+                .set_max_width(Length::Number(inner_w));
+        } else {
+            let _: &mut LayoutStyle = lay
+                .set_width(Length::Auto)
+                .set_max_width(Length::Number(inner_w));
+        }
+    }
+}
+
 /// Mounts the compact `+` popover menu offering Attach File, Camera, and Screen Share actions with `>= 44px` mobile touch targets.
 ///
 /// # Arguments
@@ -8237,6 +8306,7 @@ pub(crate) fn render_chat_panel(
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let vp_sig: Signal<Size> = use_viewport_size();
     let kb_vis_sig: Signal<bool> = current_context().get_keyboard_visible();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
@@ -9489,19 +9559,28 @@ pub(crate) fn render_chat_panel(
     let draft_sig: Signal<String> = state.get_composer_draft();
     let st_slash: AgentClientState = state.clone();
     let build_slash_suggestions = move || -> Vec<NodeId> {
+        let head_opt: Option<String> = draft_sig
+            .with(|raw: &String| {
+                let trimmed: &str = raw.trim_start();
+                if !trimmed.starts_with('/') || trimmed.contains('\n') {
+                    None
+                } else {
+                    Some(
+                        trimmed
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("/")
+                            .to_ascii_lowercase(),
+                    )
+                }
+            })
+            .flatten();
+        let Some(head_query): Option<String> = head_opt else {
+            return Vec::new();
+        };
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let draft: String = draft_sig.get();
-        let trimmed: &str = draft.trim_start();
-        if !trimmed.starts_with('/') || trimmed.contains('\n') {
-            return Vec::new();
-        }
-        let head_query: String = trimmed
-            .split_whitespace()
-            .next()
-            .unwrap_or("/")
-            .to_ascii_lowercase();
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let mut seen: BTreeSet<String> = BTreeSet::new();
         let mut merged: Vec<(String, String, bool, String)> = Vec::new();
@@ -9634,11 +9713,14 @@ pub(crate) fn render_chat_panel(
             Paint::Background(lp.get_card())
             Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
             Paint::Radius(Length::Number(lg.get_radius_md()))
+            Paint::Shadow(lg.get_shadow_md())
             Flex::Shrink(FlexFactor::None)
         };
         let tray: NodeId = view! {
             column {
                 style: tray_style
+                role: A11yRole::Menu
+                a11y_label: CHAT_SLASH_SUGGESTIONS_A11Y.to_string()
             }
         };
         let ctx: Context = current_context();
@@ -9653,19 +9735,17 @@ pub(crate) fn render_chat_panel(
         mark_chat_nodes_theme_owned(&[tray]);
         vec![tray]
     };
-    let init_has_slash: bool = {
-        let d: String = draft_sig.get_untracked();
-        let tr: &str = d.trim_start();
-        tr.starts_with('/') && !tr.contains('\n')
-    };
     let slash_host_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
+        Layout::Position(Position::Fixed)
+        Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 3))
         Flex::Direction(FlexDirection::Column)
-        Flex::Shrink(FlexFactor::None)
-        if init_has_slash { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+        Layout::Overflow(Overflow::Scroll)
+        Interact::StopScroll(Toggle::On)
+        Layout::Display(Display::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let slash_host: NodeId = view! {
-        column {
+        portal {
             style: slash_host_style
             bind_children: build_slash_suggestions
         }
@@ -9746,7 +9826,7 @@ pub(crate) fn render_chat_panel(
         }
     };
     let tb_loc_init: AppLocale = state.active_locale_untracked();
-    let plus_menu_open_sig: Signal<bool> = Signal::new(false);
+    let plus_menu_open_sig: Signal<bool> = state.get_composer_plus_menu_open();
     let st_plus_menu: AgentClientState = state.clone();
     let build_plus_menu = move || -> Vec<NodeId> {
         if !plus_menu_open_sig.get() {
@@ -9762,14 +9842,17 @@ pub(crate) fn render_chat_panel(
         vec![menu_node]
     };
     let plus_menu_host_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
+        Layout::Position(Position::Fixed)
+        Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 3))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
-        Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Scroll)
+        Interact::StopScroll(Toggle::On)
         Layout::Display(Display::None)
+        Interact::PointerEvents(PointerEvents::None)
     };
     let plus_menu_host: NodeId = view! {
-        column {
+        portal {
             style: plus_menu_host_style
             bind_children: build_plus_menu
         }
@@ -10895,6 +10978,8 @@ pub(crate) fn render_chat_panel(
                     }
                 }
                 { inspector_host }
+                { slash_host }
+                { plus_menu_host }
                 portal {
                     node_ref: bottom_chrome_portal
                     style: bottom_chrome_portal_style
@@ -10903,8 +10988,6 @@ pub(crate) fn render_chat_panel(
                         node_ref: composer_dock
                         style: dock_style
                         { approval_dock }
-                        { slash_host }
-                        { plus_menu_host }
                         { vision_preview_host }
                         { attachments_host }
                         { composer_toolbar_host }
@@ -11060,6 +11143,11 @@ pub(crate) fn render_chat_panel(
                 .unwrap_or(false);
             let has_vision: bool = cam_active_sig.get() || scr_active_sig.get();
             let has_plus_menu: bool = plus_menu_open_sig.get();
+            let (live_vp, live_safe): (Size, SafeAreaInsets) = if has_slash || has_plus_menu {
+                (vp_sig.get(), safe_sig.get())
+            } else {
+                (vp_sig.get_untracked(), safe_sig.get_untracked())
+            };
             let has_attachments: bool = !pending_attachments_sig.get().is_empty();
             let has_recovery: bool = !recovered_tasks_sig.get().is_empty();
             let active_tab_opt: Option<ChatInspectorTab> = inspector_tab_sig.get();
@@ -11081,8 +11169,6 @@ pub(crate) fn render_chat_panel(
                     let mut stream_changed: bool = false;
                     for (nid, show, is_dock_child) in [
                         (approval_dock, has_approval, true),
-                        (slash_host, has_slash, true),
-                        (plus_menu_host, has_plus_menu, true),
                         (vision_preview_host, has_vision, true),
                         (attachments_host, has_attachments, true),
                         (task_recovery_host, has_recovery, false),
@@ -11099,6 +11185,62 @@ pub(crate) fn render_chat_panel(
                                     stream_changed = true;
                                 }
                             }
+                        }
+                    }
+                    for (portal_id, show_portal, match_dock_w) in [
+                        (slash_host, has_slash, true),
+                        (plus_menu_host, has_plus_menu, false),
+                    ] {
+                        let next_disp: Display = if show_portal {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        let next_pe: PointerEvents = if show_portal {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        };
+                        if show_portal {
+                            position_composer_floating_portal(
+                                tree,
+                                composer_dock,
+                                portal_id,
+                                live_vp,
+                                live_safe,
+                                match_dock_w,
+                            );
+                        } else {
+                            tree.clear_subtree_hover(portal_id);
+                        }
+                        let mut focus_plus_portal: bool = false;
+                        let mut portal_dirty: bool = false;
+                        if let Some(node) = tree.get_node_mut(portal_id) {
+                            let st_mut: &mut Style = node.get_mut_style();
+                            let prev_disp: Display = st_mut.get_layout().get_display();
+                            let prev_pe: PointerEvents = st_mut.get_paint().get_pointer_events();
+                            if prev_disp != next_disp || prev_pe != next_pe || show_portal {
+                                let _: &mut LayoutStyle =
+                                    st_mut.get_mut_layout().set_display(next_disp);
+                                let _: &mut PaintStyle =
+                                    st_mut.get_mut_paint().set_pointer_events(next_pe);
+                                portal_dirty = true;
+                            }
+                            if show_portal
+                                && portal_id == plus_menu_host
+                                && prev_disp == Display::None
+                            {
+                                let _: &mut InteractionState =
+                                    node.get_mut_interaction().set_focusable(true);
+                                focus_plus_portal = true;
+                            }
+                        }
+                        if portal_dirty {
+                            tree.mark_dirty(portal_id, dirty_all);
+                        }
+                        if focus_plus_portal {
+                            let _: Vec<(EventHandler, Event)> =
+                                tree.update_focus(Some(plus_menu_host));
                         }
                     }
                     if dock_changed {

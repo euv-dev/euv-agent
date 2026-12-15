@@ -3129,3 +3129,123 @@ fn wave8_dark_to_light_live_theme_switch_full_tree_audit() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anomalies() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    fn read_bounds_by_a11y(app_ref: &App, target_label: &str) -> Option<Rect> {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if node_is_hidden_by_display_none(tree, nid) {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label().as_str() == target_label)
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some(bounds);
+                    }
+                }
+                None
+            },
+            None,
+        )
+    }
+    for (label, width, height) in [("desktop", 1440u32, 900u32), ("mobile", 390u32, 844u32)] {
+        reset_reactive_runtime();
+        let ws: PathBuf = make_app_temp_dir(&format!("chat_floating_portals_{label}"));
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            PlatformKind::MacOs,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        spec.set_initial_scale(2.0);
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).unwrap();
+        let _: usize = settle_motion_frames(&mut app, 12);
+
+        let scroll_before: Rect = read_bounds_by_a11y(&app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("chat stream scroll bounds before overlays");
+        let plus_btn_before: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("plus attach button bounds before overlays");
+        assert!(read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_none());
+        assert!(read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_none());
+
+        dispatch_click(
+            &mut app,
+            plus_btn_before.get_x() + plus_btn_before.get_width() * 0.5,
+            plus_btn_before.get_y() + plus_btn_before.get_height() * 0.5,
+        );
+        let _: usize = settle_motion_frames(&mut app, 12);
+
+        let plus_menu_rect: Rect = read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y)
+            .expect("floating plus menu portal must open visibly");
+        assert!(plus_menu_rect.bottom() <= plus_btn_before.get_y() + 4.0);
+        let scroll_with_plus: Rect = read_bounds_by_a11y(&app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("chat stream scroll bounds with plus menu");
+        let plus_btn_with_plus: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("plus button bounds with plus menu");
+        assert!((scroll_with_plus.get_y() - scroll_before.get_y()).abs() <= 0.01);
+        assert!((scroll_with_plus.get_height() - scroll_before.get_height()).abs() <= 0.01);
+        assert!((plus_btn_with_plus.get_y() - plus_btn_before.get_y()).abs() <= 0.01);
+        let plus_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            plus_rep.get_error_count(),
+            0,
+            "{label} floating plus portal UI errors: {:?}",
+            plus_rep.get_findings()
+        );
+
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+        ));
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_none());
+        let plus_btn_after_close: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("plus button bounds after Escape close");
+        assert!((plus_btn_after_close.get_y() - plus_btn_before.get_y()).abs() <= 0.01);
+
+        let _: bool = state.get_composer_draft().set("/he".to_string());
+        let _: usize = settle_motion_frames(&mut app, 12);
+        let slash_rect: Rect = read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y)
+            .expect("floating slash suggestions portal must open visibly");
+        assert!(slash_rect.bottom() <= plus_btn_before.get_y() + 4.0);
+        let scroll_with_slash: Rect = read_bounds_by_a11y(&app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("chat stream scroll bounds with slash portal");
+        let plus_btn_with_slash: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("plus button bounds with slash portal");
+        assert!((scroll_with_slash.get_y() - scroll_before.get_y()).abs() <= 0.01);
+        assert!((scroll_with_slash.get_height() - scroll_before.get_height()).abs() <= 0.01);
+        assert!((plus_btn_with_slash.get_y() - plus_btn_before.get_y()).abs() <= 0.01);
+        let slash_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            slash_rep.get_error_count(),
+            0,
+            "{label} floating slash portal UI errors: {:?}",
+            slash_rep.get_findings()
+        );
+
+        let _: bool = state.get_composer_draft().set(String::new());
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_none());
+        let plus_btn_final: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("plus button bounds after clearing slash draft");
+        assert!((plus_btn_final.get_y() - plus_btn_before.get_y()).abs() <= 0.01);
+        let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    }
+}
