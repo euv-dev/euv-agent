@@ -64,12 +64,14 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
+    collections::HashSet,
     env,
     ffi::OsString,
     fs::{DirEntry, File},
     io::{self, BufReader, Write},
     process::{self, Child, ChildStdout, ExitStatus},
     sync::{
+        Mutex, PoisonError,
         atomic::AtomicBool,
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
     },

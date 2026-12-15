@@ -7,3 +7,7 @@ pub(crate) static EMBEDDED_VSCODE_ICONS_BUNDLE: OnceLock<AgentEmbeddedVscodeIcon
 /// Monotonic counter generating unique sibling temporary filenames during atomic SVG icon materialization.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) static VSCODE_ICON_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Process-wide cache of SVG icon paths already materialized on disk to avoid redundant `stat` syscalls per render.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) static MATERIALIZED_VSCODE_ICONS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();

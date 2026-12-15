@@ -205,35 +205,49 @@ pub fn materialize_vscode_icon_from_bundle(
     bundle: &AgentEmbeddedVscodeIconsBundle,
     svg_path: &Path,
 ) -> bool {
-    if svg_path.is_file() {
+    let init_cache: fn() -> Mutex<HashSet<PathBuf>> =
+        || -> Mutex<HashSet<PathBuf>> { Mutex::new(HashSet::new()) };
+    let cache: &Mutex<HashSet<PathBuf>> = MATERIALIZED_VSCODE_ICONS.get_or_init(init_cache);
+    if cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(svg_path)
+    {
         return true;
     }
-    let Some(file_name): Option<&str> = svg_path.file_name().and_then(OsStr::to_str) else {
-        return false;
-    };
-    let Some(svg_bytes): Option<&Vec<u8>> = bundle.get_svg_by_name().get(file_name) else {
-        return false;
-    };
-    if let Some(parent) = svg_path.parent() {
-        let _: Result<(), io::Error> = fs::create_dir_all(parent);
-    }
-    let seq: u64 = VSCODE_ICON_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid: u32 = process::id();
-    let tmp_name: String = format!("{file_name}.{pid}.{seq}.{VSCODE_ICONS_TMP_EXT}");
-    let tmp_path: PathBuf = svg_path
-        .parent()
-        .map(|parent: &Path| parent.join(&tmp_name))
-        .unwrap_or_else(|| PathBuf::from(&tmp_name));
-    if fs::write(&tmp_path, svg_bytes).is_ok() {
-        if fs::rename(&tmp_path, svg_path).is_ok() {
-            return true;
+    let ready: bool = if svg_path.is_file() {
+        true
+    } else {
+        let Some(file_name): Option<&str> = svg_path.file_name().and_then(OsStr::to_str) else {
+            return false;
+        };
+        let Some(svg_bytes): Option<&Vec<u8>> = bundle.get_svg_by_name().get(file_name) else {
+            return false;
+        };
+        if let Some(parent) = svg_path.parent() {
+            let _: Result<(), io::Error> = fs::create_dir_all(parent);
         }
-        let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
-        if svg_path.is_file() {
-            return true;
+        let seq: u64 = VSCODE_ICON_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid: u32 = process::id();
+        let tmp_name: String = format!("{file_name}.{pid}.{seq}.{VSCODE_ICONS_TMP_EXT}");
+        let tmp_path: PathBuf = svg_path
+            .parent()
+            .map(|parent: &Path| parent.join(&tmp_name))
+            .unwrap_or_else(|| PathBuf::from(&tmp_name));
+        let renamed: bool =
+            fs::write(&tmp_path, svg_bytes).is_ok() && fs::rename(&tmp_path, svg_path).is_ok();
+        if !renamed {
+            let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
         }
+        renamed || svg_path.is_file() || fs::write(svg_path, svg_bytes).is_ok()
+    };
+    if ready {
+        let _: bool = cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(svg_path.to_path_buf());
     }
-    fs::write(svg_path, svg_bytes).is_ok() || svg_path.is_file()
+    ready
 }
 
 /// WebAssembly stub returning `false` because local filesystem icon caching is unavailable in browsers.
@@ -1174,8 +1188,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         };
         let st_rows: AgentClientState = st_pane.clone();
         let build_tree_rows = move || -> Vec<NodeId> {
-            let root_node: FileTreeNode = tree_sig.get();
-            if root_node.get_name().is_empty() && root_node.get_children().is_empty() {
+            let is_empty_tree: bool = tree_sig.with_ref(|root_node: &FileTreeNode| {
+                root_node.get_name().is_empty() && root_node.get_children().is_empty()
+            });
+            if is_empty_tree {
                 let empty: NodeId = view! {
                     EuvEmpty {
                         title: MSG_EMPTY_WORKSPACE.to_string()
@@ -1185,12 +1201,15 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 };
                 return vec![empty];
             }
-            let expanded: BTreeSet<String> = expanded_sig.get();
-            let query: String = filter_sig.get();
             let active_sel: Option<String> = selected_path_sig.get();
-            let git_map: BTreeMap<String, VscodeGitStatus> = git_sig.get();
             let flat_rows: Vec<CodeTreeVisibleRow> =
-                flatten_visible_tree_rows(&root_node, &expanded, &query);
+                tree_sig.with_ref(|root_node: &FileTreeNode| {
+                    expanded_sig.with_ref(|expanded: &BTreeSet<String>| {
+                        filter_sig.with_ref(|query: &String| {
+                            flatten_visible_tree_rows(root_node, expanded, query)
+                        })
+                    })
+                });
             if flat_rows.is_empty() {
                 let no_match_style: Style = style! {
                     Text::Size(Length::Number(12.0))
@@ -1205,23 +1224,26 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 };
                 return vec![no_match];
             }
-            let vscode_rows: Vec<EuvVscodeExplorerRow> = flat_rows
-                .into_iter()
-                .map(|entry: CodeTreeVisibleRow| {
-                    let rel: String = entry.get_rel_path().clone();
-                    let status: VscodeGitStatus =
-                        git_map.get(&rel).copied().unwrap_or(VscodeGitStatus::Clean);
-                    EuvVscodeExplorerRow::new(
-                        rel,
-                        entry.get_display_name().clone(),
-                        entry.get_parent_dir().clone(),
-                        entry.get_depth(),
-                        entry.get_is_dir(),
-                        entry.get_is_expanded(),
-                        status,
-                    )
-                })
-                .collect();
+            let vscode_rows: Vec<EuvVscodeExplorerRow> =
+                git_sig.with_ref(|git_map: &BTreeMap<String, VscodeGitStatus>| {
+                    flat_rows
+                        .into_iter()
+                        .map(|entry: CodeTreeVisibleRow| {
+                            let rel: String = entry.get_rel_path().clone();
+                            let status: VscodeGitStatus =
+                                git_map.get(&rel).copied().unwrap_or(VscodeGitStatus::Clean);
+                            EuvVscodeExplorerRow::new(
+                                rel,
+                                entry.get_display_name().clone(),
+                                entry.get_parent_dir().clone(),
+                                entry.get_depth(),
+                                entry.get_is_dir(),
+                                entry.get_is_expanded(),
+                                status,
+                            )
+                        })
+                        .collect()
+                });
             let st_click: AgentClientState = st_rows.clone();
             #[cfg(not(target_arch = "wasm32"))]
             {
