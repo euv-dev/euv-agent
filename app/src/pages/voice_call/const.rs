@@ -123,20 +123,8 @@ pub(crate) const VCALL_MINI_FALLBACK_W_PX: f32 = 186.0;
 /// Fallback logical height of the minimized voice call pill prior to first layout pass.
 pub(crate) const VCALL_MINI_FALLBACK_H_PX: f32 = 42.0;
 
-/// Iconic vivid red idle fill for the centered End Call button (`#E53935`).
-pub(crate) const VCALL_END_RED: Color = Color::rgb(229, 57, 53);
-
-/// Vivid red hover fill for the centered End Call button (`#D32F2F`).
-pub(crate) const VCALL_END_RED_HOVER: Color = Color::rgb(211, 47, 47);
-
-/// Pure crisp white glyph color for destructive End Call handset icon.
+/// Pure crisp white specular highlight color for Voice Orb catchlights and logo badge surface.
 pub(crate) const VCALL_PURE_WHITE: Color = Color::rgb(255, 255, 255);
-
-/// Crisp deep charcoal icon color for active luminous white Speaker / Mute circular buttons.
-pub(crate) const VCALL_ACTIVE_DARK_ICON: Color = Color::rgb(20, 24, 32);
-
-/// Live green status indicator dot color inside the minimized floating call mini-pill (`#22C55E`).
-pub(crate) const VCALL_LIVE_GREEN: Color = Color::rgb(34, 197, 94);
 
 /// Mini-pill quick action circular button diameter (`30px`).
 pub(crate) const VCALL_MINI_BTN_PX: f32 = 30.0;

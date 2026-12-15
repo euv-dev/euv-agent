@@ -2165,11 +2165,13 @@ impl VoiceEngineHandle {
     /// - `Result<VoiceTranscriptionResult, String>` - Transcribed speech result or error diagnostic.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn stop_mic_recording_and_transcribe(&self) -> Result<VoiceTranscriptionResult, String> {
-        let (mut child, audio_path, config, models_dir, rec_kind, started_at): (
+        let (mut child, audio_path, config, models_dir, fb_url, fb_key, rec_kind, started_at): (
             Child,
             PathBuf,
             VoiceConfig,
             PathBuf,
+            String,
+            String,
             u8,
             Instant,
         ) = {
@@ -2188,6 +2190,8 @@ impl VoiceEngineHandle {
                 wav_path,
                 guard.config.clone(),
                 guard.models_dir.clone(),
+                guard.fallback_api_base_url.clone(),
+                guard.fallback_api_key.clone(),
                 kind,
                 started,
             )
@@ -2222,8 +2226,23 @@ impl VoiceEngineHandle {
             self.set_last_error(Some(msg.clone()));
             return Err(msg);
         }
-        let result: Result<VoiceTranscriptionResult, String> =
-            transcribe_audio_file(&audio_path, &config, &models_dir);
+        let fb_url_opt: Option<&str> = if fb_url.is_empty() {
+            None
+        } else {
+            Some(fb_url.as_str())
+        };
+        let fb_key_opt: Option<&str> = if fb_key.is_empty() {
+            None
+        } else {
+            Some(fb_key.as_str())
+        };
+        let result: Result<VoiceTranscriptionResult, String> = transcribe_audio_file_with_fallback(
+            &audio_path,
+            &config,
+            &models_dir,
+            fb_url_opt,
+            fb_key_opt,
+        );
         let _: Result<(), io::Error> = fs::remove_file(&audio_path);
         match result {
             Ok(ok) => {

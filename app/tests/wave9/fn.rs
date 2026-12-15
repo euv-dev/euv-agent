@@ -1412,7 +1412,13 @@ fn wave9_open_settings_via_history(app: &mut App, state: &AgentClientState, touc
     assert!(state.get_tablet_history_drawer_open().get_untracked());
     let settings_button: NodeId = wave9_find_visible_a11y_node(app, HIST_BTN_SETTINGS)
         .expect("[wave9-interaction] settings history action");
-    wave9_scroll_to_node(app, settings_button);
+    let settings_bounds: Rect =
+        wave9_node_bounds(app, settings_button).expect("[wave9-interaction] settings bounds");
+    assert!(settings_bounds.get_y() >= 0.0);
+    assert!(
+        settings_bounds.get_y() + settings_bounds.get_height()
+            <= app.get_window_state().get_logical_height() + 1.0
+    );
     wave9_click_or_tap_node(app, HIST_BTN_SETTINGS, touch);
     assert!(state.get_settings_modal_open().get_untracked());
 }

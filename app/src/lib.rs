@@ -78,6 +78,8 @@ use std::{
     thread::{JoinHandle, spawn},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use std::{fs::Metadata, thread::sleep};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
 #[cfg(target_arch = "wasm32")]

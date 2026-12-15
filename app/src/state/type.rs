@@ -15,6 +15,16 @@ pub type LlmCancelFlagSlot = Rc<RefCell<Option<Arc<AtomicBool>>>>;
 #[cfg(not(target_arch = "wasm32"))]
 pub type ActiveThreadRunMap = Rc<RefCell<BTreeMap<String, ActiveThreadRun>>>;
 
+/// Partial rich artifacts (`call_records`, `dynamic_blocks`, `timeline`) preserved from a cancelled turn.
+pub(crate) type CancelledRunRichParts = (
+    Vec<AgentCallRecord>,
+    Vec<DynamicUiBlock>,
+    Vec<ChatTimelineSegment>,
+);
+
+/// Extracted partial output payload from a cancelled background LLM run (`text_parts`, `rich_parts`, `voice_call_bound`).
+pub(crate) type CancelledRunPayload = ((String, String, String), CancelledRunRichParts, bool);
+
 /// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`, `dynamic_blocks`, `live_timeline`).
 pub(crate) type ActiveThreadLiveSnapshot = (
     String,

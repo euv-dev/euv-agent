@@ -974,19 +974,12 @@ fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, bool) {
 fn resolve_circle_btn_colors(pal: ThemePalette, emphasis: (bool, bool)) -> (Color, Color, Color) {
     let (destructive, active): (bool, bool) = emphasis;
     if destructive {
-        (VCALL_END_RED, VCALL_END_RED_HOVER, VCALL_END_RED)
+        let idle: Color = pal.get_destructive();
+        let hover: Color = blend_over(pal.get_background().with_alpha(28), idle);
+        (idle, hover, idle)
     } else if active {
-        let is_dark: bool = pal.get_background().relative_luminance() < 0.35;
-        let bg: Color = if is_dark {
-            VCALL_PURE_WHITE.with_alpha(244)
-        } else {
-            pal.get_foreground()
-        };
-        let hover: Color = if is_dark {
-            VCALL_PURE_WHITE.with_alpha(222)
-        } else {
-            blend_over(pal.get_background().with_alpha(32), pal.get_foreground())
-        };
+        let bg: Color = pal.get_foreground();
+        let hover: Color = blend_over(pal.get_background().with_alpha(32), bg);
         (bg, hover, bg)
     } else {
         let frosted_bg: Color = blend_over(pal.get_foreground().with_alpha(22), pal.get_card());
@@ -1009,15 +1002,10 @@ fn resolve_circle_btn_colors(pal: ThemePalette, emphasis: (bool, bool)) -> (Colo
 fn resolve_circle_btn_icon_color(pal: ThemePalette, emphasis: (bool, bool)) -> Color {
     let (destructive, active): (bool, bool) = emphasis;
     if destructive {
-        return VCALL_PURE_WHITE;
+        return pal.get_destructive_foreground();
     }
     if active {
-        let is_dark: bool = pal.get_background().relative_luminance() < 0.35;
-        return if is_dark {
-            VCALL_ACTIVE_DARK_ICON
-        } else {
-            pal.get_background()
-        };
+        return pal.get_background();
     }
     pal.readable_foreground_with(pal.get_foreground(), pal.get_card())
 }
@@ -1907,7 +1895,13 @@ pub(crate) fn render_voice_call_overlay(
         (true, false),
         init_tok,
         move |bounds: Rect, dl: &mut DisplayList| {
-            draw_exquisite_icon_by_key(ICON_KEY_PHONE_OFF, bounds, dl, VCALL_PURE_WHITE);
+            let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+            draw_exquisite_icon_by_key(
+                ICON_KEY_PHONE_OFF,
+                bounds,
+                dl,
+                lp.get_destructive_foreground(),
+            );
         },
         move |ev: &Event| cb_end(ev),
     );
@@ -1919,7 +1913,8 @@ pub(crate) fn render_voice_call_overlay(
         init_tok,
         move |bounds: Rect, dl: &mut DisplayList| {
             let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
-            let is_muted_now: bool = snapshot_sig.get_untracked().get_muted();
+            let is_muted_now: bool =
+                snapshot_sig.with_ref(|snap: &VoiceCallSnapshot| snap.get_muted());
             let icon_key: &'static str = if is_muted_now {
                 ICON_KEY_MIC_OFF
             } else {
@@ -2058,21 +2053,25 @@ pub(crate) fn render_voice_call_overlay(
                     return;
                 }
                 let dt_secs: f32 = st_orb.orb_last_dt_secs();
-                let snap_now: VoiceCallSnapshot = snapshot_sig.get_untracked();
-                let (eff_rms, eff_bands, eff_src): (
+                let (call_state, eff_rms, eff_bands, eff_src): (
+                    VoiceCallState,
                     f32,
                     [f32; VCALL_ORB_BAND_COUNT],
                     OrbAudioSource,
-                ) = resolve_orb_audio_telemetry(
-                    &snap_now,
-                    orb_rms_sig.get_untracked(),
-                    orb_bands_sig.get_untracked(),
-                    orb_src_sig.get_untracked(),
-                );
+                ) = snapshot_sig.with_ref(|snap_now: &VoiceCallSnapshot| {
+                    let (rms, bands, src): (f32, [f32; VCALL_ORB_BAND_COUNT], OrbAudioSource) =
+                        resolve_orb_audio_telemetry(
+                            snap_now,
+                            orb_rms_sig.get_untracked(),
+                            orb_bands_sig.get_untracked(),
+                            orb_src_sig.get_untracked(),
+                        );
+                    (snap_now.get_state(), rms, bands, src)
+                });
                 let mut cur_phys: VoiceOrbPhysicsState = orb_phys_tick.get();
                 cur_phys.step(
                     dt_secs,
-                    snap_now.get_state(),
+                    call_state,
                     eff_rms,
                     eff_bands,
                     eff_src,
@@ -2612,7 +2611,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 Width::Size(Length::Number(8.0))
                 Height::Size(Length::Number(8.0))
                 Paint::Radius(Length::Number(RADIUS_PILL))
-                Paint::Background(VCALL_LIVE_GREEN)
+                Paint::Background(pal.get_success())
                 Flex::Shrink(FlexFactor::None)
                 Interact::PointerEvents(PointerEvents::None)
             };
@@ -2869,7 +2868,13 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 (true, false),
                 cur_tok,
                 move |bounds: Rect, dl: &mut DisplayList| {
-                    draw_exquisite_icon_by_key(ICON_KEY_PHONE_OFF, bounds, dl, VCALL_PURE_WHITE);
+                    let lp: ThemePalette = live_tokens_untracked(cur_tok).get_palette();
+                    draw_exquisite_icon_by_key(
+                        ICON_KEY_PHONE_OFF,
+                        bounds,
+                        dl,
+                        lp.get_destructive_foreground(),
+                    );
                 },
                 move |_: &Event| {
                     st_end.end_voice_call_for_thread(&tid_end_click);

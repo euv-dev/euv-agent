@@ -4501,7 +4501,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
-                full_width_bubble: true
+                full_width_bubble: false
                 style: msg_item_style
                 citations: citations_sig
                 on_copy: on_copy_msg
@@ -4522,7 +4522,7 @@ fn mount_primary_chat_message_bubble(
                 tool_calls: msg.get_tool_calls().clone()
                 token_usage: usage_str
                 code_blocks_collapsed_by_default: true
-                full_width_bubble: true
+                full_width_bubble: false
                 style: msg_item_style
                 on_copy: on_copy_msg
                 on_regenerate: on_regen_msg
@@ -4622,7 +4622,7 @@ fn mount_timeline_continuation_bubble_reactive(
         }
     };
     let bubble_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
+        Width::Size(Length::FitContent)
         Width::Max(Length::Percent(100.0))
         Width::Min(Length::Number(44.0))
         Flex::Direction(FlexDirection::Column)
