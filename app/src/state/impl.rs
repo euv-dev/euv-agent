@@ -947,10 +947,6 @@ impl AgentClientState {
             voice_calls: Rc::new(RefCell::new(BTreeMap::new())),
             expanded_voice_call_thread_id: Signal::new(None),
             voice_call_sessions: Signal::new(Vec::new()),
-            #[cfg(not(target_arch = "wasm32"))]
-            voice_call_capture_stop: Rc::new(RefCell::new(None)),
-            #[cfg(not(target_arch = "wasm32"))]
-            voice_call_utterance_rx: Rc::new(RefCell::new(None)),
             a2a_registry,
             a2a_server_host: Rc::new(RefCell::new(None)),
             a2a_peers: Signal::new(initial_a2a_peers),
@@ -11949,6 +11945,32 @@ impl AgentClientState {
         voice_engine.clone()
     }
 
+    /// Returns `(worker_count, submitted_count, completed_count)` telemetry from EUV's global [`ResourceIsolationPool`].
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, u64, u64)` - Active worker count, submitted job count, and completed job count.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn voice_resource_pool_metrics(&self) -> (usize, u64, u64) {
+        let pool: &ResourceIsolationPool = ResourceIsolationPool::global();
+        let workers: usize = pool.worker_count();
+        let submitted: u64 = pool.submitted_count();
+        let completed: u64 = pool.completed_count();
+        (workers, submitted, completed)
+    }
+
+    /// Returns `(0, 0, 0)` resource-pool telemetry on WebAssembly targets where execution is single-threaded.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, u64, u64)` - Zeroed pool telemetry tuple on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn voice_resource_pool_metrics(&self) -> (usize, u64, u64) {
+        (0, 0, 0)
+    }
+
     /// Mirrors a voice status, progress, or error notice into BOTH `voice_notice` (Chat toolbar) and `voice_studio_notice` (Voice Studio & Settings) so errors are never silently swallowed.
     ///
     /// # Arguments
@@ -12356,7 +12378,7 @@ impl AgentClientState {
         }
         self.set_voice_notice_unified(initial_notice.to_string());
         let expected_engine_gen: u64 = engine.playback_generation();
-        let _: JoinHandle<()> = spawn(move || {
+        ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
             let mut setup_warn: Option<String> = None;
             if needs_auto_setup {
                 let model_for_cb: String = active_tts_id.clone();
@@ -12565,7 +12587,7 @@ impl AgentClientState {
                 let _: bool = self
                     .get_voice_notice()
                     .set(MSG_VOICE_TRANSCRIBING.to_string());
-                let _: JoinHandle<()> = spawn(move || {
+                ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
                     let mut prev_len: u64 = 0;
                     for _ in 0..16 {
                         let cur_len: u64 = fs::metadata(&wav_path)
@@ -12616,7 +12638,7 @@ impl AgentClientState {
         let _: bool = self
             .get_voice_notice()
             .set(MSG_VOICE_TRANSCRIBING.to_string());
-        let _: JoinHandle<()> = spawn(move || {
+        ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
             let outcome: Result<VoiceTranscriptionResult, String> =
                 engine.stop_mic_recording_and_transcribe();
             let _: Result<(), SendError<VoiceAsyncEvent>> =
@@ -12681,7 +12703,7 @@ impl AgentClientState {
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let msg: String = format!("Transcribing {trimmed}…");
         let _: bool = self.get_voice_studio_notice().set(msg);
-        let _: JoinHandle<()> = spawn(move || {
+        ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
             let outcome: Result<VoiceTranscriptionResult, String> =
                 engine.transcribe_audio_file(Path::new(&trimmed));
             let _: Result<(), _> = tx.send(VoiceAsyncEvent::TranscriptionFinished {
@@ -12742,7 +12764,7 @@ impl AgentClientState {
             .get_voice_studio_notice()
             .set(MSG_VOICE_DOWNLOADING_RUNTIME.to_string());
         self.sync_voice_call_snapshot();
-        let _: JoinHandle<()> = spawn(move || {
+        ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
             let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
             let outcome: Result<PathBuf, String> = engine.ensure_runner_installed_with_progress(
                 &mut |done: u64, total: Option<u64>, stage: &str| {
@@ -12808,7 +12830,7 @@ impl AgentClientState {
         let _: bool = self.get_voice_studio_notice().set(start_msg);
         self.sync_voice_call_snapshot();
         let worker: VoiceDownloadWorker = VoiceDownloadWorker::new(voice_model_download_begin());
-        let _: JoinHandle<()> = spawn(move || {
+        ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
             let model_for_cb: String = owned_id.clone();
             let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
             let outcome: Result<PathBuf, String> = engine.download_model_with_progress(
