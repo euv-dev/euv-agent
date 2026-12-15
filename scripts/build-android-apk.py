@@ -627,7 +627,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
-        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_attachment_picked, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_vision_frame_captured, on_mobile_workspace_directory_picked};",
+        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_attachment_picked, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_vision_frame_captured, on_mobile_workspace_directory_picked, register_native_voice_bridge_hooks, register_native_voice_extended_hooks};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -645,7 +645,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    let Ok((mut app, state)) = create_showcase_app_for_platform(",
-        "    let Ok((mut app, state)) = create_agent_app_for_mobile_host(",
+        "    register_android_voice_hooks(env, cls);\n    let Ok((mut app, state)) = create_agent_app_for_mobile_host(",
         "host_lib create call",
     )
     host_lib_rs = replace_exact(
@@ -685,6 +685,276 @@ def generate_host_project(
         "host_lib foreground lifecycle flush",
     )
     host_lib_rs = host_lib_rs + """
+
+static VOICE_PLAY_WAV_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_STOP_WAV_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_TTS_SPEAK_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_TTS_STOP_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_IS_SPEAKING_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_STT_FILE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+fn with_android_voice_jni<T, F>(f: F) -> Option<T>
+where
+    F: FnOnce(JniEnv, JClass) -> T,
+{
+    let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
+    if cls_ptr.is_null() {
+        return None;
+    }
+    let active_env: *mut c_void = ACTIVE_JNI_ENV.with(Cell::get);
+    if !active_env.is_null() {
+        return Some(f(active_env.cast(), cls_ptr));
+    }
+    let vm_raw: *mut c_void = JAVA_VM_REF.load(Ordering::Acquire);
+    if vm_raw.is_null() {
+        return None;
+    }
+    let vm: *mut *const JniInvokeInterface = vm_raw.cast();
+    unsafe {
+        let invoke: &JniInvokeInterface = &*(*vm);
+        let mut env_out: *mut c_void = std::ptr::null_mut();
+        let status: i32 = (invoke.get_env)(vm, &mut env_out, JNI_VERSION_1_6);
+        if status == JNI_OK && !env_out.is_null() {
+            return Some(f(env_out.cast(), cls_ptr));
+        }
+        if status == JNI_EDETACHED {
+            let mut attached_env: JniEnv = std::ptr::null_mut();
+            if (invoke.attach_current_thread)(vm, &mut attached_env, std::ptr::null_mut()) == JNI_OK
+                && !attached_env.is_null()
+            {
+                let res: T = f(attached_env, cls_ptr);
+                let _: i32 = (invoke.detach_current_thread)(vm);
+                return Some(res);
+            }
+        }
+    }
+    None
+}
+
+fn android_voice_play_wav_hook(audio_path: &std::path::Path) -> Result<(), String> {
+    let mid: JMethodId = VOICE_PLAY_WAV_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return Err("Android playAndroidWavFile JNI hook unavailable".to_string());
+    }
+    let path_str: String = audio_path.to_string_lossy().into_owned();
+    let c_path: CString = CString::new(path_str).map_err(|err| err.to_string())?;
+    let played: bool = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let j_path: JObject = (table.new_string_utf)(env, c_path.as_ptr());
+        if jni_clear_pending_exception(env) || j_path.is_null() {
+            return false;
+        }
+        let args: [JValue; 1] = [JValue { l: j_path }];
+        let ok: u8 = (table.call_static_boolean_method_a)(env, cls, mid, args.as_ptr());
+        let threw: bool = jni_clear_pending_exception(env);
+        (table.delete_local_ref)(env, j_path);
+        !threw && ok != 0
+    })
+    .unwrap_or(false);
+    if played {
+        Ok(())
+    } else {
+        Err("Android MediaPlayer failed to play synthesized audio".to_string())
+    }
+}
+
+fn android_voice_tts_speak_hook(text: &str, voice: &str, rate: f32) -> Result<(), String> {
+    let mid: JMethodId = VOICE_TTS_SPEAK_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return Err("Android TextToSpeech JNI hook unavailable".to_string());
+    }
+    let c_text: CString = CString::new(text).map_err(|err| err.to_string())?;
+    let c_voice: CString = CString::new(voice).map_err(|err| err.to_string())?;
+    let spoke: bool = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let j_text: JObject = (table.new_string_utf)(env, c_text.as_ptr());
+        if jni_clear_pending_exception(env) || j_text.is_null() {
+            return false;
+        }
+        let j_voice: JObject = (table.new_string_utf)(env, c_voice.as_ptr());
+        if jni_clear_pending_exception(env) || j_voice.is_null() {
+            (table.delete_local_ref)(env, j_text);
+            return false;
+        }
+        let args: [JValue; 3] = [
+            JValue { l: j_text },
+            JValue { l: j_voice },
+            JValue { f: rate },
+        ];
+        let ok: u8 = (table.call_static_boolean_method_a)(env, cls, mid, args.as_ptr());
+        let threw: bool = jni_clear_pending_exception(env);
+        (table.delete_local_ref)(env, j_text);
+        (table.delete_local_ref)(env, j_voice);
+        !threw && ok != 0
+    })
+    .unwrap_or(false);
+    if spoke {
+        Ok(())
+    } else {
+        Err("Android TextToSpeech failed to speak utterance".to_string())
+    }
+}
+
+fn android_voice_stop_hook() {
+    let stop_tts_mid: JMethodId = VOICE_TTS_STOP_METHOD.load(Ordering::Acquire);
+    let stop_wav_mid: JMethodId = VOICE_STOP_WAV_METHOD.load(Ordering::Acquire);
+    let _: Option<()> = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        if !stop_tts_mid.is_null() {
+            let _: u8 = (table.call_static_boolean_method_a)(env, cls, stop_tts_mid, std::ptr::null());
+            let _: bool = jni_clear_pending_exception(env);
+        }
+        if !stop_wav_mid.is_null() {
+            let _: u8 = (table.call_static_boolean_method_a)(env, cls, stop_wav_mid, std::ptr::null());
+            let _: bool = jni_clear_pending_exception(env);
+        }
+    });
+}
+
+fn android_voice_is_speaking_hook() -> bool {
+    let mid: JMethodId = VOICE_IS_SPEAKING_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return false;
+    }
+    with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let ok: u8 = (table.call_static_boolean_method_a)(env, cls, mid, std::ptr::null());
+        let threw: bool = jni_clear_pending_exception(env);
+        !threw && ok != 0
+    })
+    .unwrap_or(false)
+}
+
+fn android_voice_stt_transcribe_hook(
+    audio_path: &std::path::Path,
+    language: &str,
+) -> Result<String, String> {
+    let mid: JMethodId = VOICE_STT_FILE_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return Err("Android SpeechRecognizer JNI hook unavailable".to_string());
+    }
+    let path_str: String = audio_path.to_string_lossy().into_owned();
+    let c_path: CString = CString::new(path_str).map_err(|err| err.to_string())?;
+    let c_lang: CString = CString::new(language).map_err(|err| err.to_string())?;
+    let raw_bytes: Vec<u8> = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let j_path: JObject = (table.new_string_utf)(env, c_path.as_ptr());
+        if jni_clear_pending_exception(env) || j_path.is_null() {
+            return Vec::new();
+        }
+        let j_lang: JObject = (table.new_string_utf)(env, c_lang.as_ptr());
+        if jni_clear_pending_exception(env) || j_lang.is_null() {
+            (table.delete_local_ref)(env, j_path);
+            return Vec::new();
+        }
+        let args: [JValue; 2] = [JValue { l: j_path }, JValue { l: j_lang }];
+        let arr: JByteArray = (table.call_static_object_method_a)(env, cls, mid, args.as_ptr());
+        let threw: bool = jni_clear_pending_exception(env);
+        (table.delete_local_ref)(env, j_path);
+        (table.delete_local_ref)(env, j_lang);
+        if threw || arr.is_null() {
+            return Vec::new();
+        }
+        let len: i32 = (table.get_array_length)(env, arr);
+        let mut buf: Vec<u8> = Vec::new();
+        if len > 0 {
+            buf.resize(len as usize, 0);
+            (table.get_byte_array_region)(env, arr, 0, len, buf.as_mut_ptr().cast::<i8>());
+            let _: bool = jni_clear_pending_exception(env);
+        }
+        (table.delete_local_ref)(env, arr);
+        buf
+    })
+    .unwrap_or_default();
+    let payload: String = String::from_utf8_lossy(&raw_bytes).into_owned();
+    if let Some(ok_text) = payload.strip_prefix("OK:") {
+        Ok(ok_text.trim().to_string())
+    } else if let Some(err_text) = payload.strip_prefix("ERR:") {
+        Err(err_text.trim().to_string())
+    } else {
+        Err("Android SpeechRecognizer returned empty response".to_string())
+    }
+}
+
+fn register_android_voice_hooks(env: JniEnv, cls: JClass) {
+    if env.is_null() || cls.is_null() {
+        return;
+    }
+    let global_cls: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
+    let target_cls: JClass = if global_cls.is_null() { cls } else { global_cls };
+    unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let play_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"playAndroidWavFile".as_ptr(),
+            c"(Ljava/lang/String;)Z".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let stop_wav_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"stopAndroidWavPlayback".as_ptr(),
+            c"()Z".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let speak_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"speakAndroidTts".as_ptr(),
+            c"(Ljava/lang/String;Ljava/lang/String;F)Z".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let stop_tts_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"stopAndroidTts".as_ptr(),
+            c"()Z".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let is_spk_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"isAndroidVoiceSpeaking".as_ptr(),
+            c"()Z".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let stt_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"transcribeAndroidAudioFile".as_ptr(),
+            c"(Ljava/lang/String;Ljava/lang/String;)[B".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        if !play_mid.is_null() {
+            VOICE_PLAY_WAV_METHOD.store(play_mid, Ordering::Release);
+        }
+        if !stop_wav_mid.is_null() {
+            VOICE_STOP_WAV_METHOD.store(stop_wav_mid, Ordering::Release);
+        }
+        if !speak_mid.is_null() {
+            VOICE_TTS_SPEAK_METHOD.store(speak_mid, Ordering::Release);
+        }
+        if !stop_tts_mid.is_null() {
+            VOICE_TTS_STOP_METHOD.store(stop_tts_mid, Ordering::Release);
+        }
+        if !is_spk_mid.is_null() {
+            VOICE_IS_SPEAKING_METHOD.store(is_spk_mid, Ordering::Release);
+        }
+        if !stt_mid.is_null() {
+            VOICE_STT_FILE_METHOD.store(stt_mid, Ordering::Release);
+        }
+    }
+    register_native_voice_bridge_hooks(
+        Some(std::sync::Arc::new(android_voice_play_wav_hook)),
+        Some(std::sync::Arc::new(android_voice_tts_speak_hook)),
+        Some(std::sync::Arc::new(android_voice_stop_hook)),
+    );
+    register_native_voice_extended_hooks(
+        Some(std::sync::Arc::new(android_voice_is_speaking_hook)),
+        Some(std::sync::Arc::new(android_voice_stt_transcribe_hook)),
+    );
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeHasActiveBackgroundWork(
@@ -957,6 +1227,34 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        }\n"
             "        return false;\n"
             "    }\n\n"
+            "    public static boolean speakAndroidTts(String text, String voice, float rate) {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).speakAndroidTts(text, voice, rate);\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static boolean stopAndroidTts() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).stopAndroidTts();\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static boolean isAndroidVoiceSpeaking() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).isAndroidVoiceSpeaking();\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static byte[] transcribeAndroidAudioFile(String wavPath, String lang) {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).transcribeAndroidAudioFile(wavPath, lang);\n"
+            "        }\n"
+            '        return "ERR:Android activity unavailable for speech recognition".getBytes(java.nio.charset.StandardCharsets.UTF_8);\n'
+            "    }\n\n"
             "    public static String getActiveAudioOutputRoute() {\n"
             "        Activity act = currentHostActivity();\n"
             "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
@@ -1116,11 +1414,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import android.media.projection.MediaProjectionManager;\n"
             "import android.net.Uri;\n"
             "import android.os.Environment;\n"
+            "import android.os.Bundle;\n"
             "import android.os.Handler;\n"
             "import android.os.HandlerThread;\n"
+            "import android.os.ParcelFileDescriptor;\n"
             "import android.provider.DocumentsContract;\n"
             "import android.provider.OpenableColumns;\n"
             "import android.provider.Settings;\n"
+            "import android.speech.RecognitionListener;\n"
+            "import android.speech.RecognizerIntent;\n"
+            "import android.speech.SpeechRecognizer;\n"
+            "import android.speech.tts.TextToSpeech;\n"
             "import android.util.Base64;\n"
             "import android.util.DisplayMetrics;\n"
             "import android.view.PixelCopy;\n"
@@ -1134,8 +1438,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import java.io.InputStream;\n"
             "import java.io.RandomAccessFile;\n"
             "import java.nio.ByteBuffer;\n"
+            "import java.nio.charset.StandardCharsets;\n"
+            "import java.util.ArrayList;\n"
             "import java.util.Collections;\n"
             "import java.util.List;\n"
+            "import java.util.Locale;\n"
+            "import java.util.concurrent.CountDownLatch;\n"
+            "import java.util.concurrent.TimeUnit;\n"
             "import java.util.concurrent.atomic.AtomicBoolean;\n"
             "import java.util.concurrent.atomic.AtomicReference;"
         ),
@@ -1176,6 +1485,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "    private volatile String pendingMicWavPath = null;\n"
             "    private final Object wavPlayerLock = new Object();\n"
             "    private MediaPlayer activeWavPlayer = null;\n"
+            "    private final Object androidTtsLock = new Object();\n"
+            "    private TextToSpeech androidTts = null;\n"
+            "    private volatile boolean androidTtsReady = false;\n"
+            "    private volatile CountDownLatch androidTtsInitLatch = null;\n"
             "    private AudioFocusRequest activeAudioFocusRequest = null;\n"
             "    private AudioDeviceCallback activeAudioDeviceCallback = null;\n"
             "    private final AudioManager.OnAudioFocusChangeListener safeAudioFocusListener = focusChange -> {\n"
@@ -2290,6 +2603,187 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        }\n"
             "        return false;\n"
             "    }\n\n"
+            "    private static boolean androidTextContainsCjk(String text) {\n"
+            "        if (text == null) { return false; }\n"
+            "        for (int i = 0; i < text.length(); i++) {\n"
+            "            char ch = text.charAt(i);\n"
+            "            if ((ch >= 0x4E00 && ch <= 0x9FFF) || (ch >= 0x3400 && ch <= 0x4DBF)) {\n"
+            "                return true;\n"
+            "            }\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    private TextToSpeech ensureAndroidTtsReady() {\n"
+            "        CountDownLatch latch;\n"
+            "        synchronized (androidTtsLock) {\n"
+            "            if (androidTts != null && androidTtsReady) {\n"
+            "                return androidTts;\n"
+            "            }\n"
+            "            if (androidTts == null) {\n"
+            "                androidTtsReady = false;\n"
+            "                final CountDownLatch initLatch = new CountDownLatch(1);\n"
+            "                androidTtsInitLatch = initLatch;\n"
+            "                androidTts = new TextToSpeech(getApplicationContext(), status -> {\n"
+            "                    androidTtsReady = (status == TextToSpeech.SUCCESS);\n"
+            "                    initLatch.countDown();\n"
+            "                });\n"
+            "            }\n"
+            "            latch = androidTtsInitLatch;\n"
+            "        }\n"
+            "        if (latch != null) {\n"
+            "            try { latch.await(3000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        synchronized (androidTtsLock) {\n"
+            "            return androidTtsReady ? androidTts : null;\n"
+            "        }\n"
+            "    }\n\n"
+            "    public boolean speakAndroidTts(String text, String voice, float rate) {\n"
+            "        if (activityDestroyed || isDestroyed() || text == null || text.trim().isEmpty()) {\n"
+            "            return false;\n"
+            "        }\n"
+            "        stopAndroidWavPlayback();\n"
+            "        requestVoiceCallAudioFocus();\n"
+            "        TextToSpeech tts = ensureAndroidTtsReady();\n"
+            "        if (tts == null) {\n"
+            "            return false;\n"
+            "        }\n"
+            "        try {\n"
+            "            tts.setAudioAttributes(buildVoiceAudioAttributes());\n"
+            "            float safeRate = Math.max(0.5f, Math.min(2.0f, rate > 0.0f ? rate : 1.0f));\n"
+            "            tts.setSpeechRate(safeRate);\n"
+            "            Locale targetLocale = androidTextContainsCjk(text) ? Locale.SIMPLIFIED_CHINESE : Locale.US;\n"
+            "            if (voice != null && !voice.trim().isEmpty()) {\n"
+            "                String lower = voice.trim().toLowerCase(Locale.US);\n"
+            '                if (lower.startsWith("zh")) { targetLocale = Locale.SIMPLIFIED_CHINESE; }\n'
+            '                else if (lower.startsWith("en")) { targetLocale = Locale.US; }\n'
+            '                else if (lower.startsWith("ja")) { targetLocale = Locale.JAPAN; }\n'
+            "            }\n"
+            "            tts.setLanguage(targetLocale);\n"
+            '            int rc = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "euv-tts-" + System.currentTimeMillis());\n'
+            "            EuvNativeBridge.requestFrameWakeup();\n"
+            "            return rc == TextToSpeech.SUCCESS;\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "speakAndroidTts failed: " + t.getMessage());\n'
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    public boolean stopAndroidTts() {\n"
+            "        boolean stoppedWav = stopAndroidWavPlayback();\n"
+            "        TextToSpeech tts;\n"
+            "        synchronized (androidTtsLock) {\n"
+            "            tts = androidTts;\n"
+            "        }\n"
+            "        boolean stoppedTts = false;\n"
+            "        if (tts != null) {\n"
+            "            try { tts.stop(); stoppedTts = true; } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        return stoppedWav || stoppedTts;\n"
+            "    }\n\n"
+            "    public boolean isAndroidVoiceSpeaking() {\n"
+            "        boolean wavPlaying = false;\n"
+            "        synchronized (wavPlayerLock) {\n"
+            "            try {\n"
+            "                wavPlaying = activeWavPlayer != null && activeWavPlayer.isPlaying();\n"
+            "            } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        boolean ttsPlaying = false;\n"
+            "        synchronized (androidTtsLock) {\n"
+            "            try {\n"
+            "                ttsPlaying = androidTts != null && androidTtsReady && androidTts.isSpeaking();\n"
+            "            } catch (Throwable ignored) {}\n"
+            "        }\n"
+            "        return wavPlaying || ttsPlaying;\n"
+            "    }\n\n"
+            "    public byte[] transcribeAndroidAudioFile(String wavPath, String lang) {\n"
+            "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
+            '            return "ERR:Missing Android audio file path".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        File wavFile = new File(wavPath.trim());\n"
+            "        if (!wavFile.isFile() || wavFile.length() <= 44L) {\n"
+            '            return "ERR:Recorded Android audio file is empty".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        if (Build.VERSION.SDK_INT < 33) {\n"
+            '            return "ERR:Android file SpeechRecognizer requires API 33+ or configured OpenAI STT fallback".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        final AtomicReference<String> outcome = new AtomicReference<>(\"ERR:Android SpeechRecognizer timed out\");\n"
+            "        final CountDownLatch doneLatch = new CountDownLatch(1);\n"
+            "        final String langTag = (lang != null && !lang.trim().isEmpty() && !lang.trim().equalsIgnoreCase(\"auto\"))\n"
+            "            ? lang.trim()\n"
+            '            : Locale.getDefault().toLanguageTag();\n'
+            "        runOnUiThread(() -> {\n"
+            "            SpeechRecognizer recognizer = null;\n"
+            "            ParcelFileDescriptor pfd = null;\n"
+            "            try {\n"
+            "                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
+            "                    recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
+            "                } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
+            "                    recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
+            "                }\n"
+            "                if (recognizer == null) {\n"
+            '                    outcome.set("ERR:Android SpeechRecognizer unavailable on device");\n'
+            "                    doneLatch.countDown();\n"
+            "                    return;\n"
+            "                }\n"
+            "                pfd = ParcelFileDescriptor.open(wavFile, ParcelFileDescriptor.MODE_READ_ONLY);\n"
+            "                final SpeechRecognizer activeRec = recognizer;\n"
+            "                final ParcelFileDescriptor activePfd = pfd;\n"
+            "                final AtomicReference<String> bestPartial = new AtomicReference<>(\"\");\n"
+            "                activeRec.setRecognitionListener(new RecognitionListener() {\n"
+            "                    private void finishWith(String msg) {\n"
+            "                        outcome.set(msg);\n"
+            "                        try { activeRec.destroy(); } catch (Throwable ignored) {}\n"
+            "                        try { activePfd.close(); } catch (Throwable ignored) {}\n"
+            "                        doneLatch.countDown();\n"
+            "                    }\n"
+            "                    @Override public void onReadyForSpeech(Bundle params) {}\n"
+            "                    @Override public void onBeginningOfSpeech() {}\n"
+            "                    @Override public void onRmsChanged(float rmsdB) {}\n"
+            "                    @Override public void onBufferReceived(byte[] buffer) {}\n"
+            "                    @Override public void onEndOfSpeech() {}\n"
+            "                    @Override public void onError(int error) {\n"
+            "                        String partial = bestPartial.get();\n"
+            "                        if (partial != null && !partial.trim().isEmpty()) {\n"
+            '                            finishWith("OK:" + partial.trim());\n'
+            "                        } else {\n"
+            '                            finishWith("ERR:Android SpeechRecognizer error code " + error);\n'
+            "                        }\n"
+            "                    }\n"
+            "                    @Override public void onResults(Bundle results) {\n"
+            "                        ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                        String text = (matches != null && !matches.isEmpty()) ? matches.get(0) : bestPartial.get();\n"
+            "                        if (text != null && !text.trim().isEmpty()) {\n"
+            '                            finishWith("OK:" + text.trim());\n'
+            "                        } else {\n"
+            '                            finishWith("ERR:Android SpeechRecognizer produced empty transcript");\n'
+            "                        }\n"
+            "                    }\n"
+            "                    @Override public void onPartialResults(Bundle partialResults) {\n"
+            "                        ArrayList<String> matches = partialResults != null ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                        if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {\n"
+            "                            bestPartial.set(matches.get(0).trim());\n"
+            "                        }\n"
+            "                    }\n"
+            "                    @Override public void onEvent(int eventType, Bundle params) {}\n"
+            "                });\n"
+            "                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);\n"
+            "                activeRec.startListening(intent);\n"
+            "            } catch (Throwable t) {\n"
+            '                outcome.set("ERR:Android SpeechRecognizer launch failed: " + t.getMessage());\n'
+            "                if (recognizer != null) { try { recognizer.destroy(); } catch (Throwable ignored) {} }\n"
+            "                if (pfd != null) { try { pfd.close(); } catch (Throwable ignored) {} }\n"
+            "                doneLatch.countDown();\n"
+            "            }\n"
+            "        });\n"
+            "        try { doneLatch.await(15000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
+            "        return outcome.get().getBytes(StandardCharsets.UTF_8);\n"
+            "    }\n\n"
             "    public boolean startAndroidMicRecording(String wavPath) {\n"
             "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
             "            return false;\n"
@@ -2579,7 +3073,14 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         ),
         (
             "        stopAndroidMicRecording();\n"
-            "        stopAndroidWavPlayback();\n"
+            "        stopAndroidTts();\n"
+            "        synchronized (androidTtsLock) {\n"
+            "            if (androidTts != null) {\n"
+            "                try { androidTts.shutdown(); } catch (Throwable ignored) {}\n"
+            "                androidTts = null;\n"
+            "                androidTtsReady = false;\n"
+            "            }\n"
+            "        }\n"
             "        abandonVoiceCallAudioFocus();\n"
             "        try {\n"
             "            if (activeAudioDeviceCallback != null) {\n"

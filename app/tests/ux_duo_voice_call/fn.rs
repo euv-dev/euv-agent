@@ -1912,7 +1912,7 @@ fn concurrent_mini_pills_hover_isolate_actions_drag_and_follow_live_theme_and_ti
     assert_ne!(badge_bg_before, node_background(&app, badge_row));
     assert_ne!(title_color_before, node_text_color(&app, second_title_node));
     assert_ne!(mute_hover_before, node_hover_background(&app, mutes[1].0));
-    assert_eq!(end_hover_before, node_hover_background(&app, ends[1].0));
+    assert_ne!(end_hover_before, node_hover_background(&app, ends[1].0));
     let mut renamed_sessions: Vec<VoiceCallSessionSummary> =
         state.get_voice_call_sessions().get_untracked();
     let second_summary: &mut VoiceCallSessionSummary = renamed_sessions

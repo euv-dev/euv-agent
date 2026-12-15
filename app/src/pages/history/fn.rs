@@ -974,20 +974,19 @@ where
 {
     let lp: ThemePalette = live_tok.get_palette();
     let lg: ThemeGeometry = live_tok.get_geometry();
-    let idle_surf: SurfaceColors =
-        lp.interaction_colors(InteractionRole::NavItem, emphasized, false, false);
-    let hov_surf: SurfaceColors =
-        lp.interaction_colors(InteractionRole::NavItem, emphasized, true, false);
-    let press_surf: SurfaceColors =
-        lp.interaction_colors(InteractionRole::NavItem, emphasized, true, true);
-    let bg_idle: Color = if emphasized {
-        idle_surf.get_bg()
+    let role: InteractionRole = if emphasized {
+        InteractionRole::SolidPrimary
     } else {
-        lp.get_secondary()
+        InteractionRole::SecondarySurface
     };
+    let idle_surf: SurfaceColors = lp.interaction_colors(role, false, false, false);
+    let hov_surf: SurfaceColors = lp.interaction_colors(role, false, true, false);
+    let press_surf: SurfaceColors = lp.interaction_colors(role, false, true, true);
+    let bg_idle: Color = idle_surf.get_bg();
     let fg_col: Color = idle_surf.get_fg();
-    let border: Border = Border::new(lg.get_border_width(), lp.get_border());
+    let border: Border = Border::new(lg.get_border_width(), idle_surf.get_border());
     let radius: f32 = lg.get_radius_md();
+    let btn_h: f32 = HIST_TOUCH_TARGET_PX;
     let icon_style: Style = style! {
         Width::Size(Length::Number(HIST_FOOTER_ICON_PX))
         Height::Size(Length::Number(HIST_FOOTER_ICON_PX))
@@ -1009,7 +1008,7 @@ where
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
-        Height::Size(Length::Number(HIST_TOUCH_TARGET_PX))
+        Height::Size(Length::Number(btn_h))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::Center)
@@ -2120,7 +2119,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let settings_btn: NodeId = mount_sidebar_footer_btn(
             AppIconGlyph::Gear,
             HIST_BTN_SETTINGS,
-            true,
+            false,
             live_tok,
             on_settings,
         );
@@ -2160,17 +2159,30 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let init_hist_bottom: f32 = safe_hist_sig.get_untracked().get_bottom().max(0.0);
     let pane_inner_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Height::Min(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let pane_scroll_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
+    };
+    let footer_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Space::Padding(Edges::new(0.0, 0.0, init_hist_bottom, 0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::Shrink(FlexFactor::None)
+        Paint::Background(pal.get_card())
     };
     let pane_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
         Height::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
-        Layout::Overflow(Overflow::Scroll)
+        Layout::Overflow(Overflow::Hidden)
         Paint::Background(pal.get_card())
     };
     let ctx_menu_portal: NodeId = {
@@ -2371,23 +2383,29 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         );
         menu_backdrop
     };
-    let mut pane_inner_node: NodeId = NodeId::default();
+    let mut footer_host_node: NodeId = NodeId::default();
     let pane_node: NodeId = view! {
-        scroll {
+        column {
             style: pane_style
+            scroll {
+                style: pane_scroll_style
+                column {
+                    style: pane_inner_style
+                    { top_header }
+                    { nav_section }
+                    { mid_divider }
+                    { threads_heading_host }
+                    { multi_select_bar_host }
+                    { thread_list_col }
+                }
+            }
             column {
-                node_ref: pane_inner_node
-                style: pane_inner_style
-                { top_header }
-                { nav_section }
-                { mid_divider }
-                { threads_heading_host }
-                { multi_select_bar_host }
-                { thread_list_col }
+                node_ref: footer_host_node
+                style: footer_host_style
                 { footer_divider }
                 { utility_footer }
-                { ctx_menu_portal }
             }
+            { ctx_menu_portal }
         }
     };
     let handle_theme: SceneHandle = ctx.get_scene().clone();
@@ -2406,11 +2424,11 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             let next_pad: Edges = Edges::new(0.0, 0.0, next_bottom, 0.0);
             handle_hist_safe.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(pane_inner_node) {
+                    if let Some(node) = tree.get_node_mut(footer_host_node) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         if layout.get_padding() != next_pad {
                             let _: &mut LayoutStyle = layout.set_padding(next_pad);
-                            tree.mark_dirty(pane_inner_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                            tree.mark_dirty(footer_host_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     }
                 },
@@ -2442,14 +2460,22 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 |tree: &mut SceneTree| {
                     mark_theme_owned(
                         tree,
-                        &[pane_node, sec_label_node, mid_divider, footer_divider],
+                        &[
+                            pane_node,
+                            footer_host_node,
+                            sec_label_node,
+                            mid_divider,
+                            footer_divider,
+                        ],
                     );
-                    if let Some(node) = tree.get_node_mut(pane_node) {
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(lp.get_card()));
-                        tree.mark_dirty(pane_node, DIRTY_PAINT);
+                    for &bg_id in [pane_node, footer_host_node].iter() {
+                        if let Some(node) = tree.get_node_mut(bg_id) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(lp.get_card()));
+                            tree.mark_dirty(bg_id, DIRTY_PAINT);
+                        }
                     }
                     if let Some(node) = tree.get_node_mut(sec_label_node) {
                         let _: &mut TextStyle = node

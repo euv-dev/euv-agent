@@ -3189,6 +3189,192 @@ impl AgentClientState {
         false
     }
 
+    /// Marks any in-flight `Running` or `AwaitingApproval` call records inside `records` as `Cancelled`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [AgentCallRecord]` - Mutable call record slice to sanitize on user cancellation or voice barge-in.
+    fn mark_in_flight_calls_cancelled(records: &mut [AgentCallRecord]) {
+        for rec in records.iter_mut() {
+            if matches!(
+                rec.get_status(),
+                AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
+            ) {
+                let _: &mut AgentCallRecord = rec.set_status(AgentCallStatus::Cancelled);
+                if rec.get_output_text().trim().is_empty() {
+                    let _: &mut AgentCallRecord =
+                        rec.set_output_text(MSG_CALL_CANCELLED_BY_USER.to_string());
+                }
+            }
+        }
+    }
+
+    /// Persists any non-empty partial streamed assistant reply, reasoning, calls, and timeline for a cancelled turn onto `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Client state reference.
+    /// - `&str` - Target conversation thread identifier.
+    /// - `(String, String, String)` - Partial `(author, content, reasoning)` strings.
+    /// - `CancelledRunRichParts` - Partial call records, dynamic UI blocks, and timeline segments.
+    fn persist_cancelled_turn_partial(
+        &self,
+        thread_id: &str,
+        text_parts: (String, String, String),
+        rich_parts: CancelledRunRichParts,
+    ) {
+        let (streaming_author, streaming_text, streaming_reasoning): (String, String, String) =
+            text_parts;
+        let (live_call_records, streaming_dynamic_blocks, live_timeline): (
+            Vec<AgentCallRecord>,
+            Vec<DynamicUiBlock>,
+            Vec<ChatTimelineSegment>,
+        ) = rich_parts;
+        let has_text: bool =
+            !streaming_text.trim().is_empty() || !streaming_reasoning.trim().is_empty();
+        let has_calls_or_blocks: bool =
+            !live_call_records.is_empty() || !streaming_dynamic_blocks.is_empty();
+        let has_rich: bool = has_calls_or_blocks || !live_timeline.is_empty();
+        if !has_text && !has_rich {
+            return;
+        }
+        let author_label: &str = if streaming_author.trim().is_empty() {
+            CHAT_AUTHOR_CLIENT
+        } else {
+            streaming_author.as_str()
+        };
+        let partial_msg_id: String = self.append_message_to_thread_returning_id(
+            thread_id,
+            ChatRole::Assistant,
+            author_label,
+            (streaming_text.clone(), streaming_reasoning.clone()),
+            streaming_dynamic_blocks.clone(),
+            None,
+        );
+        self.bind_turn_call_records_to_thread_message(
+            thread_id,
+            &partial_msg_id,
+            &live_call_records,
+        );
+        let persisted_partial_blocks: Vec<DynamicUiBlock> =
+            self.message_blocks_for_thread(thread_id, &partial_msg_id);
+        let partial_timeline: Vec<ChatTimelineSegment> = reconcile_final_timeline(
+            live_timeline,
+            (&streaming_text, &streaming_reasoning),
+            &live_call_records,
+            &streaming_dynamic_blocks,
+            &persisted_partial_blocks,
+        );
+        if !partial_timeline.is_empty() {
+            self.set_message_timeline_for_thread(thread_id, &partial_msg_id, partial_timeline);
+        }
+    }
+
+    /// Cancels an active or background streaming LLM turn for `thread_id`, preserving any partial output and marking in-flight calls `Cancelled`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Client state reference.
+    /// - `&str` - Target conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an in-flight turn on `thread_id` was cancelled.
+    pub fn cancel_llm_turn_for_thread(&self, thread_id: &str) -> bool {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            if self.get_composer_streaming().get_untracked() {
+                self.cancel_active_llm_turn();
+                return true;
+            }
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let extracted: Option<CancelledRunPayload> = {
+            let removed_run: Option<ActiveThreadRun> = {
+                let Self {
+                    active_thread_runs, ..
+                } = self;
+                active_thread_runs.borrow_mut().remove(thread_id)
+            };
+            removed_run.map(|run: ActiveThreadRun| {
+                run.get_cancel_flag().store(true, Ordering::Release);
+                let ActiveThreadRun {
+                    streaming_author,
+                    streaming_text,
+                    streaming_reasoning,
+                    live_call_records,
+                    streaming_dynamic_blocks,
+                    live_timeline,
+                    voice_call_bound,
+                    ..
+                } = run;
+                (
+                    (streaming_author, streaming_text, streaming_reasoning),
+                    (live_call_records, streaming_dynamic_blocks, live_timeline),
+                    voice_call_bound,
+                )
+            })
+        };
+        #[cfg(target_arch = "wasm32")]
+        let extracted: Option<CancelledRunPayload> = {
+            let removed_run: Option<WebActiveThreadRun> = {
+                let Self {
+                    web_active_thread_runs,
+                    ..
+                } = self;
+                web_active_thread_runs.borrow_mut().remove(thread_id)
+            };
+            removed_run.map(|run: WebActiveThreadRun| {
+                run.get_cancel_flag().set(true);
+                run.get_abort_controller().abort();
+                if let Some(peer) = run.try_get_remote_peer().clone() {
+                    web_dispatch_remote_chat_cancel(peer, thread_id.to_string());
+                }
+                let WebActiveThreadRun {
+                    streaming_author,
+                    streaming_text,
+                    streaming_reasoning,
+                    live_call_records,
+                    streaming_dynamic_blocks,
+                    live_timeline,
+                    voice_call_bound,
+                    ..
+                } = run;
+                (
+                    (streaming_author, streaming_text, streaming_reasoning),
+                    (live_call_records, streaming_dynamic_blocks, live_timeline),
+                    voice_call_bound,
+                )
+            })
+        };
+        let Some((text_parts, (mut call_records, dynamic_blocks, timeline), voice_call_bound)) =
+            extracted
+        else {
+            return false;
+        };
+        self.complete_in_flight_task_checkpoint(thread_id);
+        Self::mark_in_flight_calls_cancelled(&mut call_records);
+        self.persist_cancelled_turn_partial(
+            thread_id,
+            text_parts,
+            (call_records, dynamic_blocks, timeline),
+        );
+        self.clear_pending_tool_resume_for_thread(thread_id);
+        self.set_thread_run_state(
+            thread_id,
+            ThreadSidebarRuntime::new(ThreadRunStatus::Idle, 0, 0, String::new()),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        self.dispatch_remote_chat_cancel_async(thread_id);
+        if voice_call_bound && let Some(ctrl) = self.voice_call_controller_for_thread(thread_id) {
+            let _: VoiceCallSnapshot = ctrl.interrupt_ai_speech();
+            self.sync_voice_call_snapshot();
+        }
+        self.persist_threads_store();
+        true
+    }
+
     /// Immediately stops the active thread's streaming LLM turn, detaching any blocked worker thread, preserving partial streamed content/reasoning/timeline/calls (marking in-flight calls `Cancelled`), and resetting foreground streaming state without affecting background threads.
     pub fn cancel_active_llm_turn(&self) {
         let next_gen: u64 = self.get_active_llm_generation().get().wrapping_add(1);
@@ -3345,18 +3531,7 @@ impl AgentClientState {
                 )
             }
         };
-        for rec in live_call_records.iter_mut() {
-            if matches!(
-                rec.get_status(),
-                AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
-            ) {
-                let _: &mut AgentCallRecord = rec.set_status(AgentCallStatus::Cancelled);
-                if rec.get_output_text().trim().is_empty() {
-                    let _: &mut AgentCallRecord =
-                        rec.set_output_text(MSG_CALL_CANCELLED_BY_USER.to_string());
-                }
-            }
-        }
+        Self::mark_in_flight_calls_cancelled(&mut live_call_records);
         let mut active_records: Vec<AgentCallRecord> =
             self.get_thread_call_records().get_untracked();
         let mut records_changed: bool = false;
@@ -3388,43 +3563,11 @@ impl AgentClientState {
         let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_streaming_timeline().set(Vec::new());
         let _: bool = self.get_composer_streaming().set_if_changed(false);
-        let has_partial_output: bool = !streaming_text.trim().is_empty()
-            || !streaming_reasoning.trim().is_empty()
-            || !live_call_records.is_empty()
-            || !streaming_dynamic_blocks.is_empty()
-            || !live_timeline.is_empty();
-        if has_partial_output {
-            let author_label: &str = if streaming_author.trim().is_empty() {
-                CHAT_AUTHOR_CLIENT
-            } else {
-                streaming_author.as_str()
-            };
-            let partial_msg_id: String = self.append_message_to_thread_returning_id(
-                &active_id,
-                ChatRole::Assistant,
-                author_label,
-                (streaming_text.clone(), streaming_reasoning.clone()),
-                streaming_dynamic_blocks.clone(),
-                None,
-            );
-            self.bind_turn_call_records_to_thread_message(
-                &active_id,
-                &partial_msg_id,
-                &live_call_records,
-            );
-            let persisted_partial_blocks: Vec<DynamicUiBlock> =
-                self.message_blocks_for_thread(&active_id, &partial_msg_id);
-            let partial_timeline: Vec<ChatTimelineSegment> = reconcile_final_timeline(
-                live_timeline,
-                (&streaming_text, &streaming_reasoning),
-                &live_call_records,
-                &streaming_dynamic_blocks,
-                &persisted_partial_blocks,
-            );
-            if !partial_timeline.is_empty() {
-                self.set_message_timeline_for_thread(&active_id, &partial_msg_id, partial_timeline);
-            }
-        }
+        self.persist_cancelled_turn_partial(
+            &active_id,
+            (streaming_author, streaming_text, streaming_reasoning),
+            (live_call_records, streaming_dynamic_blocks, live_timeline),
+        );
         self.clear_pending_tool_resume_for_thread(&active_id);
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
@@ -11430,9 +11573,14 @@ impl AgentClientState {
             next_gen
         };
         let active_tts_id: String = engine.config().get_active_tts_model_id().clone();
-        let needs_auto_setup: bool = active_tts_id.as_str() != VOICE_MODEL_ID_API_TTS
-            && active_tts_id.as_str() != VOICE_MODEL_ID_SYSTEM_NATIVE
-            && !engine.is_active_tts_ready();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let needs_auto_setup: bool = false;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let needs_auto_setup: bool = {
+            let is_non_builtin: bool = active_tts_id.as_str() != VOICE_MODEL_ID_API_TTS
+                && active_tts_id.as_str() != VOICE_MODEL_ID_SYSTEM_NATIVE;
+            is_non_builtin && !engine.is_active_tts_ready()
+        };
         let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
         {
             let Self {
@@ -11677,6 +11825,17 @@ impl AgentClientState {
                     .get_voice_notice()
                     .set(MSG_VOICE_TRANSCRIBING.to_string());
                 let _: JoinHandle<()> = spawn(move || {
+                    let mut prev_len: u64 = 0;
+                    for _ in 0..16 {
+                        let cur_len: u64 = fs::metadata(&wav_path)
+                            .map(|meta: Metadata| meta.len())
+                            .unwrap_or(0);
+                        if cur_len > 44 && cur_len == prev_len {
+                            break;
+                        }
+                        prev_len = cur_len;
+                        sleep(Duration::from_millis(25));
+                    }
                     let outcome: Result<VoiceTranscriptionResult, String> =
                         engine.transcribe_audio_file(&wav_path);
                     let _: Result<(), io::Error> = fs::remove_file(&wav_path);
@@ -15434,7 +15593,8 @@ impl AgentClientState {
             Vec::new();
         let expanded_tid: Option<String> = self.get_expanded_voice_call_thread_id().get_untracked();
         let mut expanded_snap: Option<VoiceCallSnapshot> = None;
-        let mut summaries: Vec<VoiceCallSessionSummary> = Vec::new();
+        let mut summaries_dirty: bool = false;
+        let mut summaries: Option<Vec<VoiceCallSessionSummary>> = None;
         {
             let Self { voice_calls, .. } = self;
             let mut map_guard: RefMut<'_, BTreeMap<String, ThreadVoiceCallSession>> =
@@ -15472,27 +15632,59 @@ impl AgentClientState {
                     sess.elapsed_secs = next_elapsed;
                     sess.snapshot = next_snap.clone();
                     changed = true;
+                    summaries_dirty = true;
                 }
                 let is_exp: bool = expanded_tid.as_deref() == Some(tid.as_str());
-                if is_exp {
-                    expanded_snap = Some(next_snap.clone());
+                if is_exp && changed {
+                    expanded_snap = Some(next_snap);
                 }
-                summaries.push(VoiceCallSessionSummary {
-                    thread_id: tid.clone(),
-                    thread_title: sess.thread_title.clone(),
-                    elapsed_secs: next_elapsed,
-                    muted: next_snap.get_muted(),
-                    state: next_snap.get_state(),
-                    is_expanded: is_exp,
+            }
+            if !summaries_dirty {
+                let sessions_sig: Signal<Vec<VoiceCallSessionSummary>> =
+                    self.get_voice_call_sessions();
+                summaries_dirty = sessions_sig.with_ref(|cur: &Vec<VoiceCallSessionSummary>| {
+                    if cur.len() != map_guard.len() {
+                        return true;
+                    }
+                    cur.iter().zip(map_guard.iter()).any(
+                        |(item, (tid, sess)): (
+                            &VoiceCallSessionSummary,
+                            (&String, &ThreadVoiceCallSession),
+                        )| {
+                            let is_exp: bool = expanded_tid.as_deref() == Some(tid.as_str());
+                            let id_or_exp: bool = item.get_thread_id().as_str() != tid.as_str()
+                                || item.get_is_expanded() != is_exp;
+                            let time_or_mute: bool = item.get_elapsed_secs() != sess.elapsed_secs
+                                || item.get_muted() != sess.snapshot.get_muted();
+                            let state_diff: bool =
+                                time_or_mute || *item.get_state() != sess.snapshot.get_state();
+                            id_or_exp || state_diff
+                        },
+                    )
                 });
             }
+            if summaries_dirty {
+                let mut rebuilt: Vec<VoiceCallSessionSummary> = Vec::with_capacity(map_guard.len());
+                for (tid, sess) in map_guard.iter() {
+                    let is_exp: bool = expanded_tid.as_deref() == Some(tid.as_str());
+                    if is_exp && expanded_snap.is_none() {
+                        expanded_snap = Some(sess.snapshot.clone());
+                    }
+                    rebuilt.push(VoiceCallSessionSummary {
+                        thread_id: tid.clone(),
+                        thread_title: sess.thread_title.clone(),
+                        elapsed_secs: sess.elapsed_secs,
+                        muted: sess.snapshot.get_muted(),
+                        state: sess.snapshot.get_state(),
+                        is_expanded: is_exp,
+                    });
+                }
+                summaries = Some(rebuilt);
+            }
         }
-        let active_tid: String = self.get_active_thread_id().get_untracked();
         for tid in barge_in_tids.into_iter() {
             changed = true;
-            if tid == active_tid && self.get_composer_streaming().get_untracked() {
-                self.cancel_active_llm_turn();
-            }
+            let _: bool = self.cancel_llm_turn_for_thread(&tid);
         }
         for (tid, ctrl, item) in pending_utterances.into_iter() {
             changed = true;
@@ -15523,7 +15715,11 @@ impl AgentClientState {
                 changed = true;
             }
         }
-        if self.get_voice_call_sessions().set_if_changed(summaries) {
+        if let Some(rebuilt_summaries) = summaries
+            && self
+                .get_voice_call_sessions()
+                .set_if_changed(rebuilt_summaries)
+        {
             changed = true;
         }
         changed

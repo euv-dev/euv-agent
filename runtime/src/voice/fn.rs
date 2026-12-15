@@ -2891,6 +2891,64 @@ pub fn transcribe_audio_file(
     transcribe_audio_file_with_fallback(audio_path, config, models_dir, None, None)
 }
 
+/// Runs the shared native-bridge and OpenAI-compatible STT fallback chain after a primary local STT engine fails.
+///
+/// # Arguments
+///
+/// - `&Path` - Source audio file path.
+/// - `&VoiceConfig` - Sanitized voice configuration.
+/// - `Instant` - Start timestamp for latency reporting.
+/// - `Option<&str>` - Optional active LLM provider base URL fallback.
+/// - `Option<&str>` - Optional active LLM provider API key fallback.
+/// - `String` - Primary local STT diagnostic message preserved if all fallbacks fail.
+///
+/// # Returns
+///
+/// - `Result<VoiceTranscriptionResult, String>` - Fallback transcription result or combined error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+fn fallback_stt_after_local_error(
+    audio_path: &Path,
+    config: &VoiceConfig,
+    started: Instant,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
+    local_err: String,
+) -> Result<VoiceTranscriptionResult, String> {
+    let mut last_err: String = local_err;
+    if let Some(native_res) =
+        invoke_native_stt_transcribe_hook(audio_path, config.get_stt_language().as_str())
+    {
+        match native_res {
+            Ok(text) => {
+                return Ok(VoiceTranscriptionResult::new(
+                    config.get_active_stt_model_id().clone(),
+                    config.get_stt_language().clone(),
+                    text,
+                    started.elapsed().as_millis() as u64,
+                    VOICE_BACKEND_MOBILE_BRIDGE_STT.to_string(),
+                ));
+            }
+            Err(native_err) => {
+                last_err = format!("{last_err}; native STT fallback failed: {native_err}");
+            }
+        }
+    }
+    let api_key: String = resolve_voice_api_key_with_fallback(config, fallback_api_key);
+    if !api_key.is_empty() {
+        return transcribe_openai_audio_with_fallback(
+            audio_path,
+            config,
+            started,
+            fallback_base_url,
+            fallback_api_key,
+        )
+        .map_err(|remote_err: String| {
+            format!("{last_err}; remote STT fallback failed: {remote_err}")
+        });
+    }
+    Err(last_err)
+}
+
 /// Transcribes a local 16 kHz audio file at `audio_path` with optional fallback OpenAI-compatible credentials inherited from the active LLM profile.
 ///
 /// # Arguments
@@ -2927,74 +2985,30 @@ pub(crate) fn transcribe_audio_file_with_fallback(
         _ => SttBackendKind::LocalOnnxModel,
     };
     match backend {
-        SttBackendKind::BuiltInAppleSpeech => {
-            if let Some(native_res) =
-                invoke_native_stt_transcribe_hook(audio_path, clean.get_stt_language().as_str())
-            {
-                return native_res.map(|text: String| {
-                    VoiceTranscriptionResult::new(
-                        clean.get_active_stt_model_id().clone(),
-                        clean.get_stt_language().clone(),
-                        text,
-                        started.elapsed().as_millis() as u64,
-                        VOICE_BACKEND_MOBILE_BRIDGE_STT.to_string(),
-                    )
-                });
-            }
-            transcribe_local_onnx(audio_path, &clean, spec.as_ref(), models_dir, started)
-        }
-        SttBackendKind::LocalOnnxModel => {
+        SttBackendKind::BuiltInAppleSpeech | SttBackendKind::LocalOnnxModel => {
             match transcribe_local_onnx(audio_path, &clean, spec.as_ref(), models_dir, started) {
                 Ok(res) => Ok(res),
-                Err(onnx_err) => {
-                    if let Some(native_res) = invoke_native_stt_transcribe_hook(
-                        audio_path,
-                        clean.get_stt_language().as_str(),
-                    ) {
-                        native_res
-                            .map(|text: String| {
-                                VoiceTranscriptionResult::new(
-                                    clean.get_active_stt_model_id().clone(),
-                                    clean.get_stt_language().clone(),
-                                    text,
-                                    started.elapsed().as_millis() as u64,
-                                    VOICE_BACKEND_MOBILE_BRIDGE_STT.to_string(),
-                                )
-                            })
-                            .map_err(|native_err: String| {
-                                format!("{onnx_err}; native STT fallback failed: {native_err}")
-                            })
-                    } else {
-                        Err(onnx_err)
-                    }
-                }
+                Err(onnx_err) => fallback_stt_after_local_error(
+                    audio_path,
+                    &clean,
+                    started,
+                    fallback_base_url,
+                    fallback_api_key,
+                    onnx_err,
+                ),
             }
         }
         SttBackendKind::LocalWhisperModel => {
             match transcribe_local_whisper(audio_path, &clean, spec.as_ref(), models_dir, started) {
                 Ok(res) => Ok(res),
-                Err(whisper_err) => {
-                    if let Some(native_res) = invoke_native_stt_transcribe_hook(
-                        audio_path,
-                        clean.get_stt_language().as_str(),
-                    ) {
-                        native_res
-                            .map(|text: String| {
-                                VoiceTranscriptionResult::new(
-                                    clean.get_active_stt_model_id().clone(),
-                                    clean.get_stt_language().clone(),
-                                    text,
-                                    started.elapsed().as_millis() as u64,
-                                    VOICE_BACKEND_MOBILE_BRIDGE_STT.to_string(),
-                                )
-                            })
-                            .map_err(|native_err: String| {
-                                format!("{whisper_err}; native STT fallback failed: {native_err}")
-                            })
-                    } else {
-                        Err(whisper_err)
-                    }
-                }
+                Err(whisper_err) => fallback_stt_after_local_error(
+                    audio_path,
+                    &clean,
+                    started,
+                    fallback_base_url,
+                    fallback_api_key,
+                    whisper_err,
+                ),
             }
         }
         SttBackendKind::OpenAiCompatible => transcribe_openai_audio_with_fallback(

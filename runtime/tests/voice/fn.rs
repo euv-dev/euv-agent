@@ -2632,6 +2632,37 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
     );
     assert!(transcribe_audio_file(&stt_wav, &whisper_cfg, &dir).is_err());
     assert!(transcribe_audio_file(&stt_wav, &onnx_cfg, &dir).is_err());
+    let mut apple_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = apple_cfg
+        .set_active_stt_model_id(VOICE_MODEL_ID_APPLE_STT.to_string())
+        .set_stt_language("en".to_string());
+    assert!(transcribe_audio_file(&stt_wav, &apple_cfg, &dir).is_err());
+    let mut fallback_onnx_cfg: VoiceConfig = onnx_cfg.clone();
+    let _: &mut VoiceConfig = fallback_onnx_cfg
+        .set_api_base_url(format!("http://{addr}/v1"))
+        .set_api_key("sk-sim-test".to_string());
+    let fallback_onnx_ok: VoiceTranscriptionResult =
+        transcribe_audio_file(&stt_wav, &fallback_onnx_cfg, &dir).unwrap();
+    assert_eq!(fallback_onnx_ok.get_text(), "hello from openai stt");
+    let mut fallback_apple_cfg: VoiceConfig = apple_cfg.clone();
+    let _: &mut VoiceConfig = fallback_apple_cfg
+        .set_api_base_url(format!("http://{addr}/v1"))
+        .set_api_key("sk-sim-test".to_string());
+    let fallback_apple_ok: VoiceTranscriptionResult =
+        transcribe_audio_file(&stt_wav, &fallback_apple_cfg, &dir).unwrap();
+    assert_eq!(fallback_apple_ok.get_text(), "hello from openai stt");
+    let mut bad_remote_cfg: VoiceConfig = onnx_cfg.clone();
+    let _: &mut VoiceConfig = bad_remote_cfg
+        .set_api_base_url("http://127.0.0.1:1".to_string())
+        .set_api_key("sk-sim-test".to_string());
+    assert!(transcribe_audio_file(&stt_wav, &bad_remote_cfg, &dir).is_err());
+    let mut bad_apple_remote: VoiceConfig = apple_cfg.clone();
+    let _: &mut VoiceConfig = bad_apple_remote
+        .set_api_base_url("http://127.0.0.1:1".to_string())
+        .set_api_key("sk-sim-test".to_string());
+    assert!(transcribe_audio_file(&stt_wav, &bad_apple_remote, &dir).is_err());
+    register_native_voice_extended_hooks(None, None);
+    assert!(transcribe_audio_file(&stt_wav, &apple_cfg, &dir).is_err());
     let sf_q_restore: Arc<AtomicBool> = Arc::clone(&speaking_flag);
     register_native_voice_extended_hooks(
         Some(Arc::new(move || -> bool {
@@ -2643,6 +2674,9 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
             },
         )),
     );
+    let apple_native_ok: VoiceTranscriptionResult =
+        transcribe_audio_file(&stt_wav, &apple_cfg, &dir).unwrap();
+    assert_eq!(apple_native_ok.get_text(), "apple-stt-en");
 
     let mut handles: Vec<JoinHandle<()>> = Vec::new();
     for worker_idx in 0..4usize {

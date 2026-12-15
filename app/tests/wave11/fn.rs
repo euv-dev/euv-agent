@@ -1545,3 +1545,176 @@ fn agent_defaults_to_system_theme_and_updates_dynamically_without_restart() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&fresh_ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn voice_call_background_barge_in_cancels_turn_and_idle_poll_avoids_churn() {
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-bargein-bg");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(ws.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let active_tid: String = state.get_active_thread_id().get_untracked();
+    assert!(!state.cancel_llm_turn_for_thread(&active_tid));
+    assert!(!state.cancel_llm_turn_for_thread("nonexistent-thread"));
+    let _: bool = state.get_composer_streaming().set(true);
+    assert!(state.cancel_llm_turn_for_thread(&active_tid));
+    assert!(!state.get_composer_streaming().get_untracked());
+    state.create_new_thread();
+    let bg_tid: String = state.get_active_thread_id().get_untracked();
+    assert_ne!(bg_tid, active_tid);
+    state.select_thread(&active_tid);
+    assert_eq!(state.get_active_thread_id().get_untracked(), active_tid);
+    let (_tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let mut call_rec: AgentCallRecord = AgentCallRecord::default();
+    let _: &mut AgentCallRecord = call_rec
+        .set_id("call-bg-1".to_string())
+        .set_name("read_file".to_string())
+        .set_status(AgentCallStatus::Running);
+    let bg_ctrl: VoiceCallController = VoiceCallController::new(state.voice_engine().clone());
+    let bg_snap: VoiceCallSnapshot = bg_ctrl.snapshot();
+    let _: Option<ThreadVoiceCallSession> = state.voice_calls.borrow_mut().insert(
+        bg_tid.clone(),
+        ThreadVoiceCallSession {
+            thread_title: "BG Voice".to_string(),
+            controller: bg_ctrl,
+            capture_stop: None,
+            utterance_rx: None,
+            elapsed_secs: bg_snap.get_elapsed_secs(),
+            snapshot: bg_snap,
+        },
+    );
+    assert!(state.poll_voice_call());
+    assert!(!state.poll_voice_call());
+    let _: bool = state
+        .get_expanded_voice_call_thread_id()
+        .set_if_changed(Some(bg_tid.clone()));
+    assert!(state.poll_voice_call());
+    assert!(!state.poll_voice_call());
+    let bg_run: ActiveThreadRun = ActiveThreadRun {
+        generation: 1,
+        rx,
+        cancel_flag: Arc::clone(&cancel_flag),
+        started_at: Instant::now(),
+        streaming_author: String::new(),
+        streaming_text: "Partial background voice reply".to_string(),
+        streaming_reasoning: String::new(),
+        live_call_records: vec![call_rec],
+        streaming_dynamic_blocks: Vec::new(),
+        live_timeline: vec![ChatTimelineSegment::Text {
+            markdown: "Partial background voice reply".to_string(),
+        }],
+        client_control_rx: None,
+        queued_prompts: Vec::new(),
+        active_tool_hint: String::new(),
+        provider_name: String::new(),
+        model_id: String::new(),
+        voice_call_bound: true,
+    };
+    let _: Option<ActiveThreadRun> = state
+        .active_thread_runs
+        .borrow_mut()
+        .insert(bg_tid.clone(), bg_run);
+    assert!(state.cancel_llm_turn_for_thread(&bg_tid));
+    assert!(cancel_flag.load(Ordering::Acquire));
+    assert!(!state.active_thread_runs.borrow().contains_key(&bg_tid));
+    let threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
+    let bg_thread: &AgentConversationThread = threads
+        .iter()
+        .find(|t: &&AgentConversationThread| t.get_id().as_str() == bg_tid.as_str())
+        .expect("background thread exists");
+    assert!(
+        bg_thread
+            .get_messages()
+            .iter()
+            .any(|m: &ChatMessageData| m.get_content().contains("Partial background voice reply"))
+    );
+    assert!(
+        bg_thread
+            .get_call_records()
+            .iter()
+            .any(|c: &AgentCallRecord| c.get_status() == AgentCallStatus::Cancelled)
+    );
+    state.end_voice_call_for_thread(&bg_tid);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn chat_bubble_shrink_wraps_and_sidebar_footer_stays_pinned_outside_scroll() {
+    reset_reactive_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-wrap-sidebar-pin");
+    let mut window_cfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = window_cfg
+        .set_title(APP_WINDOW_TITLE.to_string())
+        .set_size(1440, 860)
+        .set_render(RenderConfig::default());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(ws.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    for idx in 0..24usize {
+        state.create_new_thread();
+        state.push_chat_turn(ChatRole::User, "You", format!("Thread {idx}"), Vec::new());
+    }
+    state.push_chat_turn(ChatRole::User, "You", "Hi".to_string(), Vec::new());
+    let mount_state: AgentClientState = state.clone();
+    let mount_root = move || -> NodeId { render_agent_root(&mount_state) };
+    let _: NodeId = app.mount(mount_root);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let settings_rect: Rect =
+        find_visible_a11y_bounds_w11(&app, HIST_BTN_SETTINGS).expect("Settings button visible");
+    let models_rect: Rect =
+        find_visible_a11y_bounds_w11(&app, HIST_BTN_MODELS).expect("Models button visible");
+    assert!(
+        (settings_rect.get_height() - models_rect.get_height()).abs() <= 0.5,
+        "Sidebar footer buttons must have consistent height: settings={settings_rect:?}, models={models_rect:?}"
+    );
+    assert!(
+        (settings_rect.get_y() - models_rect.get_y()).abs() <= 0.5,
+        "Sidebar footer buttons must align on the same pinned row"
+    );
+    assert!(
+        settings_rect.get_y() + settings_rect.get_height() <= 860.5,
+        "Pinned sidebar footer must stay visible at the bottom of the viewport: {settings_rect:?}"
+    );
+    let hi_bubble_w: Option<f32> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_w: Option<f32> = None;
+            let mut stack: Vec<(Option<NodeId>, NodeId)> = vec![(None, tree.get_root())];
+            while let Some((parent_opt, nid)) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(t) = node.get_kind()
+                        && t.as_str() == "Hi"
+                        && let Some(parent_id) = parent_opt
+                        && let Some(pnode) = tree.get_node(parent_id)
+                    {
+                        let bw: f32 = pnode.get_layout_box().get_bounds().get_width();
+                        if bw > 20.0 {
+                            found_w = Some(bw);
+                            break;
+                        }
+                    }
+                    for cid in tree.children_vec(nid) {
+                        stack.push((Some(nid), cid));
+                    }
+                }
+            }
+            found_w
+        },
+        None,
+    );
+    let bubble_w: f32 = hi_bubble_w.expect("short user message bubble must be rendered");
+    assert!(
+        bubble_w < 320.0,
+        "Short chat message bubble must shrink-wrap instead of stretching to max width (got {bubble_w:.1}px)"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
