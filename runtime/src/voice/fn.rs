@@ -2116,19 +2116,19 @@ fn strip_inline_markdown_for_speech(line: &str) -> String {
         .join(" ")
 }
 
-/// Returns the auto-tuned CPU thread count (`2..=8`) for local ONNX and Whisper voice runners.
+/// Returns the auto-tuned CPU thread count (`1..=4`) for local ONNX and Whisper voice runners, reserving cores for the UI render pipeline.
 ///
 /// # Returns
 ///
-/// - `usize` - Clamped worker thread count derived from `available_parallelism`.
+/// - `usize` - Clamped background worker thread count derived from `available_parallelism`.
 #[must_use]
 pub fn optimal_voice_cpu_threads() -> usize {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        available_parallelism()
+        let cpus: usize = available_parallelism()
             .map(|n: NonZeroUsize| n.get())
-            .unwrap_or(4)
-            .clamp(VOICE_MIN_CPU_THREADS, VOICE_MAX_CPU_THREADS)
+            .unwrap_or(4);
+        (cpus / 2).clamp(1, VOICE_UI_SAFE_MAX_CPU_THREADS)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -3376,15 +3376,145 @@ pub fn build_sherpa_tts_cli_args_for_config(
     Some(args)
 }
 
-/// Builds exact `--flag=value` CLI arguments for `sherpa-onnx-offline` (and `sherpa-onnx-microphone-offline`) SenseVoice STT execution.
+/// Normalizes a user-configured STT language tag (e.g. `"zh-CN"`, `"EN_US"`) to a valid SenseVoice language code (`auto`, `zh`, `en`, `ja`, `ko`, `yue`).
 ///
 /// # Arguments
 ///
-/// - `&Path` - Resolved SenseVoice `.onnx` weight path.
-/// - `&Path` - Outer model directory (`<models_dir>/<model_id>`).
-/// - `&str` - Configured STT BCP-47 language tag or `"auto"`.
-/// - `usize` - CPU worker thread count passed via `--num-threads`.
-/// - `Option<&Path>` - Optional trailing `.wav` input file path (`None` for live microphone mode).
+/// - `&str` - Raw configured STT language identifier.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - Validated lowercase SenseVoice language code, or `None` when empty/`auto`.
+#[must_use]
+pub fn normalize_sensevoice_language(raw: &str) -> Option<&'static str> {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
+        return None;
+    }
+    let base: String = trimmed
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "zh" | "cmn" => Some("zh"),
+        "en" => Some("en"),
+        "ja" | "jp" => Some("ja"),
+        "ko" | "kr" => Some("ko"),
+        "yue" | "cantonese" => Some("yue"),
+        _ => Some("auto"),
+    }
+}
+
+/// Extracts the first macOS AVFoundation audio input index (`":N"`) from `ffmpeg -f avfoundation -list_devices true -i ""` stderr output.
+///
+/// # Arguments
+///
+/// - `&str` - Raw stderr output produced by `ffmpeg -list_devices true`.
+///
+/// # Returns
+///
+/// - `Option<String>` - First discovered AVFoundation audio selector such as `":0"` or `":1"`, or `None` when no audio inputs exist.
+#[must_use]
+pub fn parse_avfoundation_audio_device_index(listing: &str) -> Option<String> {
+    let mut in_audio_section: bool = false;
+    for line in listing.lines() {
+        let lower: String = line.to_ascii_lowercase();
+        if lower.contains("avfoundation audio devices") {
+            in_audio_section = true;
+            continue;
+        }
+        if lower.contains("avfoundation video devices") {
+            in_audio_section = false;
+            continue;
+        }
+        if !in_audio_section {
+            continue;
+        }
+        let mut search_from: usize = 0;
+        while let Some(open_rel) = line[search_from..].find('[') {
+            let open_idx: usize = search_from + open_rel;
+            if let Some(close_rel) = line[open_idx + 1..].find(']') {
+                let inside: &str = line[open_idx + 1..open_idx + 1 + close_rel].trim();
+                if !inside.is_empty() && inside.chars().all(|c: char| c.is_ascii_digit()) {
+                    return Some(format!(":{inside}"));
+                }
+                search_from = open_idx + 1 + close_rel + 1;
+            } else {
+                break;
+            }
+        }
+    }
+    None
+}
+
+/// Probes macOS AVFoundation audio devices via `ffmpeg` and returns the first valid audio input selector when available.
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved `ffmpeg` binary path.
+///
+/// # Returns
+///
+/// - `Option<String>` - Discovered AVFoundation audio selector (e.g. `":0"`), or `None` if probing failed or no audio inputs are attached.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+fn discover_macos_avfoundation_audio_input(ffmpeg_bin: &Path) -> Option<String> {
+    let output: Output = Command::new(ffmpeg_bin)
+        .arg("-hide_banner")
+        .arg("-f")
+        .arg(VOICE_FFMPEG_FMT_MACOS)
+        .arg("-list_devices")
+        .arg("true")
+        .arg("-i")
+        .arg("")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    let stderr_text: String = String::from_utf8_lossy(&output.stderr).into_owned();
+    parse_avfoundation_audio_device_index(&stderr_text)
+}
+
+/// Verifies that a newly spawned microphone capture child remains alive past initial device/permission setup, returning collected stderr on immediate exit.
+///
+/// # Arguments
+///
+/// - `&mut Child` - Spawned recorder child process.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when the recorder stayed running, or `Err(stderr)` when it failed immediately.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn verify_recorder_child_started(child: &mut Child) -> Result<(), String> {
+    sleep(Duration::from_millis(VOICE_RECORDER_STARTUP_VERIFY_MS));
+    match child.try_wait() {
+        Ok(None) => Ok(()),
+        Ok(Some(status)) => {
+            let mut err_buf: String = String::new();
+            if let Some(mut stderr_pipe) = child.stderr.take() {
+                let _: Result<usize, io::Error> = stderr_pipe.read_to_string(&mut err_buf);
+            }
+            let detail: String = err_buf.trim().to_string();
+            if detail.is_empty() {
+                Err(format!("exited immediately with status {status}"))
+            } else {
+                Err(detail)
+            }
+        }
+        Err(err) => Err(format!("try_wait failed: {err}")),
+    }
+}
+
+/// Builds the exact `--flag=value` argument vector for `sherpa-onnx` SenseVoice offline or microphone STT.
+///
+/// # Arguments
+///
+/// - `&Path` - Local SenseVoice ONNX model weight path.
+/// - `&Path` - Outer model directory for fallback `tokens.txt` lookup.
+/// - `&str` - Configured STT language tag.
+/// - `usize` - CPU inference thread count.
+/// - `Option<&Path>` - Optional source `.wav` path for offline file transcription.
 ///
 /// # Returns
 ///
@@ -3408,12 +3538,7 @@ pub fn build_sherpa_stt_cli_args(
         VOICE_SHERPA_ARG_SENSEVOICE_ITN.to_string(),
         format!("{VOICE_SHERPA_ARG_NUM_THREADS}={safe_threads}"),
     ];
-    let lang_trimmed: &str = stt_language.trim();
-    if !lang_trimmed.is_empty() && !lang_trimmed.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
-        let iso_lang: &str = lang_trimmed
-            .split(['-', '_'])
-            .next()
-            .unwrap_or(lang_trimmed);
+    if let Some(iso_lang) = normalize_sensevoice_language(stt_language) {
         args.push(format!("{VOICE_SHERPA_ARG_SENSEVOICE_LANG}={iso_lang}"));
     }
     if let Some(tokens_path) =
@@ -5188,20 +5313,30 @@ pub(crate) fn spawn_mic_recorder(
     config: &VoiceConfig,
     models_dir: &Path,
 ) -> Result<(Child, u8), String> {
+    let mut last_failure: Option<String> = None;
     if let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) {
         prepare_runner_binary_for_exec(&ffmpeg_bin);
         #[cfg(target_os = "macos")]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
+        let (fmt, input): (&str, String) = {
+            let discovered: String = discover_macos_avfoundation_audio_input(&ffmpeg_bin)
+                .unwrap_or_else(|| VOICE_FFMPEG_INPUT_MACOS.to_string());
+            (VOICE_FFMPEG_FMT_MACOS, discovered)
+        };
         #[cfg(target_os = "linux")]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
+        let (fmt, input): (&str, String) =
+            (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
         #[cfg(target_os = "windows")]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
+        let (fmt, input): (&str, String) =
+            (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_FALLBACK, VOICE_FFMPEG_INPUT_FALLBACK);
-        let child: Child = Command::new(&ffmpeg_bin)
+        let (fmt, input): (&str, String) = (
+            VOICE_FFMPEG_FMT_FALLBACK,
+            VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
+        );
+        let spawned: Result<Child, io::Error> = Command::new(&ffmpeg_bin)
             .arg("-y")
             .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-            .arg(VOICE_FFMPEG_ARG_QUIET)
+            .arg(VOICE_FFMPEG_ARG_ERROR)
             .arg(VOICE_FFMPEG_ARG_FFLAGS)
             .arg(VOICE_FFMPEG_VAL_NOBUFFER)
             .arg(VOICE_FFMPEG_ARG_FLAGS)
@@ -5213,7 +5348,7 @@ pub(crate) fn spawn_mic_recorder(
             .arg("-f")
             .arg(fmt)
             .arg("-i")
-            .arg(input)
+            .arg(&input)
             .arg("-ac")
             .arg("1")
             .arg("-ar")
@@ -5224,13 +5359,22 @@ pub(crate) fn spawn_mic_recorder(
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFMPEG, &err))?;
-        return Ok((child, VOICE_RECORDER_KIND_FFMPEG));
+            .spawn();
+        match spawned {
+            Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok((child, VOICE_RECORDER_KIND_FFMPEG)),
+                Err(err) => {
+                    last_failure = Some(format!("ffmpeg ({fmt} {input}): {err}"));
+                }
+            },
+            Err(err) => {
+                last_failure = Some(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+            }
+        }
     }
     if let Some(rec_bin) = resolve_voice_runner_binary(&[VOICE_CMD_REC]) {
         prepare_runner_binary_for_exec(&rec_bin);
-        let child: Child = Command::new(&rec_bin)
+        if let Ok(mut child) = Command::new(&rec_bin)
             .arg("-q")
             .arg("-r")
             .arg(VOICE_FFMPEG_RATE_16K)
@@ -5245,12 +5389,18 @@ pub(crate) fn spawn_mic_recorder(
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_REC, &err))?;
-        return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV));
+        {
+            match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV)),
+                Err(err) => {
+                    last_failure = Some(format!("rec: {err}"));
+                }
+            }
+        }
     }
     if let Some(sox_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SOX]) {
         prepare_runner_binary_for_exec(&sox_bin);
-        let child: Child = Command::new(&sox_bin)
+        if let Ok(mut child) = Command::new(&sox_bin)
             .arg("-q")
             .arg("-d")
             .arg("-r")
@@ -5266,12 +5416,18 @@ pub(crate) fn spawn_mic_recorder(
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_SOX, &err))?;
-        return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV));
+        {
+            match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV)),
+                Err(err) => {
+                    last_failure = Some(format!("sox: {err}"));
+                }
+            }
+        }
     }
     #[cfg(target_os = "linux")]
-    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD]) {
-        let child: Child = Command::new(&arecord_bin)
+    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD])
+        && let Ok(mut child) = Command::new(&arecord_bin)
             .arg("-q")
             .arg("-f")
             .arg(VOICE_LINUX_RAW_FORMAT)
@@ -5286,8 +5442,13 @@ pub(crate) fn spawn_mic_recorder(
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_ARECORD, &err))?;
-        return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV));
+    {
+        match verify_recorder_child_started(&mut child) {
+            Ok(()) => return Ok((child, VOICE_RECORDER_KIND_SIGINT_WAV)),
+            Err(err) => {
+                last_failure = Some(format!("arecord: {err}"));
+            }
+        }
     }
     if let Some(sherpa_mic_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_MIC_OFFLINE]) {
         let stt_id: &str = config.get_active_stt_model_id().as_str();
@@ -5312,17 +5473,26 @@ pub(crate) fn spawn_mic_recorder(
             );
             let mut cmd: Command = Command::new(&sherpa_mic_bin);
             apply_runner_library_env(&mut cmd, &sherpa_mic_bin);
-            let child: Child = cmd
+            if let Ok(mut child) = cmd
                 .args(&cli_args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|err: io::Error| {
-                    format_runner_spawn_error(VOICE_CMD_SHERPA_MIC_OFFLINE, &err)
-                })?;
-            return Ok((child, VOICE_RECORDER_KIND_SHERPA_MIC));
+            {
+                match verify_recorder_child_started(&mut child) {
+                    Ok(()) => return Ok((child, VOICE_RECORDER_KIND_SHERPA_MIC)),
+                    Err(err) => {
+                        last_failure = Some(format!("sherpa-onnx-microphone-offline: {err}"));
+                    }
+                }
+            }
         }
+    }
+    if let Some(detail) = last_failure {
+        return Err(format!(
+            "microphone capture unavailable (check microphone connection and OS microphone permission): {detail}"
+        ));
     }
     #[cfg(target_os = "android")]
     {

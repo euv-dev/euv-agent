@@ -191,6 +191,23 @@ pub enum VoiceAsyncEvent {
     PairPcClaimed(Result<PairedPcProfile, String>),
     /// Background LAN full-configuration overwrite export fetch completed.
     ConfigSyncFetched(Result<Box<FullConfigTransferEnvelope>, String>),
+    /// Background approved tool or file write execution completed off the UI thread.
+    ApprovalResolved {
+        /// Owning conversation thread identifier.
+        owner_thread_id: String,
+        /// Resolved approval identifier (`apr-...`).
+        approval_id: String,
+        /// Whether execution was approved (`true`) or denied (`false`).
+        approve: bool,
+        /// Whether approval also promoted permission mode to YOLO.
+        switch_to_yolo: bool,
+        /// Whether the owning thread targets a paired remote PC.
+        is_remote_owner: bool,
+        /// Matching suspended LLM tool call descriptor when originated by an LLM turn.
+        pending_llm_match: Option<LlmPendingApproval>,
+        /// Completed local or remote RPC execution response.
+        response: AgentRpcResponse,
+    },
 }
 
 /// Typed outcome returned by the unified single-scanner QR protocol dispatcher (`handle_scanned_qr_payload`).

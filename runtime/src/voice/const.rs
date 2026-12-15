@@ -381,6 +381,22 @@ pub(crate) const VOICE_FFMPEG_ARG_LOGLEVEL: &str = "-loglevel";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_FFMPEG_ARG_QUIET: &str = "quiet";
 
+/// FFmpeg error-only loglevel value preserving actionable microphone failure diagnostics without noisy banners.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_ERROR: &str = "error";
+
+/// Startup verification window in milliseconds after spawning a microphone recorder to catch immediate device/permission failures.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_RECORDER_STARTUP_VERIFY_MS: u64 = 120;
+
+/// Maximum graceful exit wait in milliseconds after signaling a microphone recorder to finalize its WAV header.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_RECORDER_STOP_TIMEOUT_MS: u64 = 2500;
+
+/// Maximum background CPU threads assigned to voice inference so physical cores remain free for smooth UI rendering.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_UI_SAFE_MAX_CPU_THREADS: usize = 4;
+
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const VOICE_FFMPEG_FMT_MACOS: &str = "avfoundation";
 

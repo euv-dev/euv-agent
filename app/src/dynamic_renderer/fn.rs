@@ -870,7 +870,7 @@ pub(crate) fn render_approval_gate_card(
     let id_approve: String = approval_id.to_string();
     let st_approve: AgentClientState = state.clone();
     let on_approve = move |_: &Event| {
-        st_approve.resolve_approval(&id_approve, true, false);
+        st_approve.resolve_approval_async(&id_approve, true, false);
     };
     let approve_btn: NodeId = view! {
         EuvButton {
@@ -883,7 +883,7 @@ pub(crate) fn render_approval_gate_card(
     let id_deny: String = approval_id.to_string();
     let st_deny: AgentClientState = state.clone();
     let on_deny = move |_: &Event| {
-        st_deny.resolve_approval(&id_deny, false, false);
+        st_deny.resolve_approval_async(&id_deny, false, false);
     };
     let deny_btn: NodeId = view! {
         EuvButton {
@@ -899,7 +899,7 @@ pub(crate) fn render_approval_gate_card(
         let id_yolo: String = approval_id.to_string();
         let st_yolo: AgentClientState = state.clone();
         let on_yolo = move |_: &Event| {
-            st_yolo.resolve_approval(&id_yolo, true, true);
+            st_yolo.resolve_approval_async(&id_yolo, true, true);
         };
         let yolo_btn: NodeId = view! {
             EuvButton {
@@ -1428,7 +1428,7 @@ pub(crate) fn render_webview_surface_card(
     let actions_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)

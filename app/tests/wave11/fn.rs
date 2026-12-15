@@ -1819,3 +1819,642 @@ fn topology_dag_layout_cache_reuses_and_invalidates_and_emoji_renders_verbatim()
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
+    let ws: PathBuf = make_app_temp_dir("round7-isolation-sticky-overflow");
+    seed_sample_workspace(&ws);
+    reset_reactive_runtime();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1200,
+        780,
+        ws.clone(),
+        PermissionMode::AskAlways,
+    );
+    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    state.apply_provider_preset(&presets[0]);
+    assert!(
+        state.get_model_form_api_key().get_untracked().is_empty(),
+        "Provider preset must not prefill placeholder template text into password field"
+    );
+    let t1_id: String = state.get_active_thread_id().get_untracked();
+    let resp1: AgentRpcResponse = state.dispatch_rpc_for_thread(
+        &t1_id,
+        AgentRpcRequest::ExecuteCommand {
+            command: "echo first-ok".to_string(),
+            cwd: None,
+            harness: AgentHarnessKind::Native,
+            origin_device: "macos".to_string(),
+        },
+    );
+    let apr1: String = match resp1 {
+        AgentRpcResponse::CommandResult(out) => out.pending_approval_id().unwrap().to_string(),
+        other => panic!("expected gated cmd 1, got {other:?}"),
+    };
+    let resp2: AgentRpcResponse = state.dispatch_rpc_for_thread(
+        &t1_id,
+        AgentRpcRequest::ExecuteCommand {
+            command: "echo second-ok".to_string(),
+            cwd: None,
+            harness: AgentHarnessKind::Native,
+            origin_device: "macos".to_string(),
+        },
+    );
+    let apr2: String = match resp2 {
+        AgentRpcResponse::CommandResult(out) => out.pending_approval_id().unwrap().to_string(),
+        other => panic!("expected gated cmd 2, got {other:?}"),
+    };
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "Run both checks".to_string(),
+        Vec::new(),
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        "Agent",
+        "Pending two approvals".to_string(),
+        vec![
+            DynamicUiBlock::ApprovalGate {
+                approval_id: apr1.clone(),
+                title: GATE_TITLE_APPROVAL.to_string(),
+                command_or_path: "echo first-ok".to_string(),
+                risk_summary: "test 1".to_string(),
+                allow_yolo_shortcut: true,
+            },
+            DynamicUiBlock::ApprovalGate {
+                approval_id: apr2.clone(),
+                title: GATE_TITLE_APPROVAL.to_string(),
+                command_or_path: "echo second-ok".to_string(),
+                risk_summary: "test 2".to_string(),
+                allow_yolo_shortcut: true,
+            },
+        ],
+    );
+    let t2_id: String = state.create_new_thread();
+    let resp3: AgentRpcResponse = state.dispatch_rpc_for_thread(
+        &t2_id,
+        AgentRpcRequest::ExecuteCommand {
+            command: "echo third-ok".to_string(),
+            cwd: None,
+            harness: AgentHarnessKind::Native,
+            origin_device: "macos".to_string(),
+        },
+    );
+    let apr3: String = match resp3 {
+        AgentRpcResponse::CommandResult(out) => out.pending_approval_id().unwrap().to_string(),
+        other => panic!("expected gated cmd 3, got {other:?}"),
+    };
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        "Agent",
+        "Pending third approval".to_string(),
+        vec![DynamicUiBlock::ApprovalGate {
+            approval_id: apr3.clone(),
+            title: GATE_TITLE_APPROVAL.to_string(),
+            command_or_path: "echo third-ok".to_string(),
+            risk_summary: "test 3".to_string(),
+            allow_yolo_shortcut: true,
+        }],
+    );
+    state.select_thread(&t1_id);
+    state.resolve_approval_async(&apr1, true, true);
+    let t1_has_gate: bool = state
+        .get_message_blocks()
+        .get_untracked()
+        .values()
+        .flatten()
+        .any(|b: &DynamicUiBlock| matches!(b, DynamicUiBlock::ApprovalGate { .. }));
+    assert!(
+        !t1_has_gate,
+        "Clicking YOLO once must immediately close all simultaneous approval popups in the owning session"
+    );
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::Yolo
+    );
+    let deadline: Instant = Instant::now() + Duration::from_secs(4);
+    while state.has_active_background_work() && Instant::now() < deadline {
+        let _: bool = state.poll_voice_events();
+        sleep(Duration::from_millis(15));
+    }
+    state.submit_user_input("/swarm Audit UI layout");
+    let _: u64 =
+        state
+            .swarm_board_engine()
+            .add_worker("layout-auditor", "Auditor", "Check sticky banner");
+    state.refresh_swarm_board_snapshot();
+    let _: bool = state
+        .get_composer_draft()
+        .set("thread-1-draft-only".to_string());
+    assert!(matches!(
+        state.get_chat_execution_mode().get_untracked(),
+        ChatExecutionMode::Swarm { .. }
+    ));
+    let _: usize = state.dispatch_ai_subagent_directives_for_thread(
+        &t1_id,
+        "```subagent\n{\"action\":\"spawn\",\"name\":\"worker-alpha\",\"role\":\"Reviewer\",\"brief\":\"Inspect thread 1 only\"}\n```",
+    );
+    state.select_thread(&t2_id);
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::AskAlways,
+        "YOLO enabled in thread 1 must never bleed into thread 2"
+    );
+    assert_eq!(
+        state.get_chat_execution_mode().get_untracked(),
+        ChatExecutionMode::Standard,
+        "Swarm mode enabled in thread 1 must never bleed into thread 2"
+    );
+    assert!(
+        state
+            .get_swarm_board_snapshot()
+            .get_untracked()
+            .get_workers()
+            .is_empty(),
+        "Swarm worker roster from thread 1 must never bleed into thread 2"
+    );
+    assert!(
+        state.get_composer_draft().get_untracked().is_empty(),
+        "Composer draft from thread 1 must never bleed into thread 2"
+    );
+    let t2_has_gate: bool = state
+        .get_message_blocks()
+        .get_untracked()
+        .values()
+        .flatten()
+        .any(|b: &DynamicUiBlock| {
+            matches!(b, DynamicUiBlock::ApprovalGate { approval_id, .. } if approval_id == &apr3)
+        });
+    assert!(
+        t2_has_gate,
+        "Thread 2 approval gate must remain isolated and intact when thread 1 enters YOLO"
+    );
+    let _: bool = state.poll_async_subagents();
+    let t2_subagent_leaked: bool = state
+        .get_chat_messages()
+        .get_untracked()
+        .iter()
+        .any(is_subagent_dispatched_message);
+    assert!(
+        !t2_subagent_leaked,
+        "Sub-agent spawned from thread 1 must never deliver results into thread 2"
+    );
+    let t3_id: String = state.create_new_thread();
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::AskAlways
+    );
+    assert_eq!(
+        state.get_chat_execution_mode().get_untracked(),
+        ChatExecutionMode::Standard
+    );
+    assert!(state.get_composer_draft().get_untracked().is_empty());
+    let _: bool = state.delete_thread(&t3_id);
+    state.select_thread(&t1_id);
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::Yolo,
+        "Switching back to thread 1 must restore its isolated YOLO mode"
+    );
+    assert!(
+        matches!(
+            state.get_chat_execution_mode().get_untracked(),
+            ChatExecutionMode::Swarm { .. }
+        ),
+        "Switching back to thread 1 must restore its isolated Swarm mode"
+    );
+    assert_eq!(
+        state
+            .get_swarm_board_snapshot()
+            .get_untracked()
+            .get_workers()
+            .len(),
+        1
+    );
+    assert_eq!(
+        state.get_composer_draft().get_untracked(),
+        "thread-1-draft-only"
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        "@worker-alpha",
+        "**Sub-agent `@worker-alpha`** (Reviewer · `sub-1` · 12ms)\n\nDone.".to_string(),
+        Vec::new(),
+    );
+    let t1_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    let sub_msg: &ChatMessageData = t1_msgs
+        .iter()
+        .find(|m: &&ChatMessageData| is_subagent_dispatched_message(m))
+        .expect("sub-agent report must exist in thread 1");
+    assert!(
+        !state.regenerate_message(sub_msg.get_id().as_str()),
+        "Sub-agent dispatched messages must refuse Regenerate"
+    );
+    for idx in 0..16 {
+        state.push_chat_turn(
+            ChatRole::Assistant,
+            "Agent",
+            format!("Scroll filler message {idx} with enough text to scroll cleanly."),
+            Vec::new(),
+        );
+    }
+    let _: FrameStats = app.step_frame().unwrap();
+    let (banner_y_before, scroll_id, regen_count, non_sub_assistant_count): (
+        f32,
+        NodeId,
+        usize,
+        usize,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (f32, NodeId, usize, usize) {
+            let mut banner_y: f32 = -1.0;
+            let mut scroll_nid: NodeId = NodeId::default();
+            let mut regens: usize = 0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(a11y) = node.a11y_props_ref() {
+                    if a11y.get_label().as_str() == CHAT_MODE_BANNER_A11Y
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                    {
+                        banner_y = bounds.get_y();
+                    } else if a11y.get_label().as_str() == CHAT_STREAM_SCROLL_A11Y {
+                        scroll_nid = nid;
+                    } else if a11y.get_label().as_str() == CHAT_MSG_REGEN_A11Y {
+                        regens += 1;
+                    }
+                }
+            }
+            let non_sub: usize = state
+                .get_chat_messages()
+                .get_untracked()
+                .iter()
+                .filter(|m: &&ChatMessageData| {
+                    m.get_role() == ChatRole::Assistant
+                        && !m.get_content().trim().is_empty()
+                        && !is_subagent_dispatched_message(m)
+                })
+                .count();
+            (banner_y, scroll_nid, regens, non_sub)
+        },
+        (-1.0, NodeId::default(), 0, 0),
+    );
+    assert!(
+        banner_y_before >= 0.0,
+        "Swarm banner must be visibly mounted"
+    );
+    assert_eq!(
+        regen_count, non_sub_assistant_count,
+        "Sub-agent dispatched bubble must NOT render a Regenerate button"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_id, Point::new(0.0, 320.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let banner_y_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| -> f32 {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label().as_str() == CHAT_MODE_BANNER_A11Y)
+                    && let Some(bounds) = tree.node_screen_bounds(nid)
+                {
+                    return bounds.get_y();
+                }
+            }
+            -1.0
+        },
+        -1.0,
+    );
+    assert!(
+        (banner_y_after - banner_y_before).abs() < 1.0,
+        "Swarm mode top banner must stay pinned (sticky) when chat scrolls: before={banner_y_before}, after={banner_y_after}"
+    );
+    let mobile_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        360,
+        780,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut mobile_app, mobile_state): (App, AgentClientState) =
+        create_agent_app_for_platform(mobile_spec).unwrap();
+    let _: bool = mobile_state
+        .get_queued_user_prompts()
+        .set(vec!["queued narrow test".to_string()]);
+    let _: bool = mobile_state
+        .get_voice_notice()
+        .set("Recording audio notice".to_string());
+    let _: FrameStats = mobile_app.step_frame().unwrap();
+    let (visible_toolbar_count, clipped_toolbar_btns): (usize, Vec<String>) =
+        mobile_app.get_scene().with_read(
+            |tree: &SceneTree| -> (usize, Vec<String>) {
+                let mut visible_count: usize = 0;
+                let mut clipped: Vec<String> = Vec::new();
+                let mut toolbar_id: Option<NodeId> = None;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_label().as_str() == CHAT_COMPOSER_TOOLBAR_A11Y
+                    }) {
+                        toolbar_id = Some(NodeId::new(idx as u32, node.get_generation()));
+                        break;
+                    }
+                }
+                if let Some(tb_nid) = toolbar_id {
+                    for child_id in tree.children_vec(tb_nid) {
+                        if let Some(child) = tree.get_node(child_id)
+                            && child.style_ref().get_layout().get_display() != Display::None
+                            && (child.a11y_props_ref().is_some()
+                                || !tree.children_vec(child_id).is_empty())
+                        {
+                            visible_count += 1;
+                            if let Some(bounds) = tree.node_screen_bounds(child_id)
+                                && (bounds.get_width() <= 0.0 || bounds.right() > 361.0)
+                            {
+                                clipped.push(format!("{bounds:?}"));
+                            }
+                        }
+                    }
+                }
+                (visible_count, clipped)
+            },
+            (0, Vec::new()),
+        );
+    assert!(
+        visible_toolbar_count >= 5,
+        "Expected >= 5 visible composer toolbar controls on 360px mobile, got {visible_toolbar_count}"
+    );
+    assert!(
+        clipped_toolbar_btns.is_empty(),
+        "Composer toolbar buttons must wrap cleanly with zero right-edge clipping on 360px mobile: {clipped_toolbar_btns:?}"
+    );
+    let ve: VoiceEngineHandle = mobile_state.voice_engine();
+    assert_eq!(ve.try_is_speaking(), Some(false));
+    assert_eq!(ve.try_is_recording(), Some(false));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn round7_session_isolation_remote_approval_async_and_voice_poll_throttle_coverage() {
+    reset_reactive_runtime();
+    let ws: PathBuf = env::temp_dir().join(format!(
+        "euv-agent-round7-cov-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d: Duration| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _: Result<(), io::Error> = fs::create_dir_all(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AskAlways,
+    );
+    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    let tid_b: String = state.create_new_thread();
+    assert_eq!(
+        state.effective_permission_mode_for_thread(&tid_a),
+        PermissionMode::AskAlways
+    );
+    assert_eq!(
+        state.effective_chat_mode_for_thread(&tid_a),
+        ChatExecutionMode::Standard
+    );
+    let mut threads_with_uncached: Vec<AgentConversationThread> =
+        state.get_threads().get_untracked();
+    let mut extra_thread: AgentConversationThread = AgentConversationThread::new(
+        "thread-uncached-cov".to_string(),
+        "Uncached".to_string(),
+        "2026-12-15T00:00:00Z".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let plan_mode: ChatExecutionMode = ChatExecutionMode::Plan {
+        objective: "Ship release".to_string(),
+    };
+    let _: &mut AgentConversationThread = extra_thread
+        .set_permission_mode(Some(PermissionMode::AutoSafe))
+        .set_chat_execution_mode(plan_mode.clone());
+    threads_with_uncached.push(extra_thread);
+    let _: bool = state.get_threads().set(threads_with_uncached);
+    assert_eq!(
+        state.effective_permission_mode_for_thread("thread-uncached-cov"),
+        PermissionMode::AutoSafe
+    );
+    assert_eq!(
+        state.effective_chat_mode_for_thread("thread-uncached-cov"),
+        plan_mode
+    );
+    assert_eq!(
+        state.effective_permission_mode_for_thread("thread-missing-cov"),
+        PermissionMode::AskAlways
+    );
+    assert_eq!(
+        state.effective_chat_mode_for_thread("thread-missing-cov"),
+        ChatExecutionMode::Standard
+    );
+    state.submit_user_input("/swarm Coverage audit");
+    assert!(matches!(
+        state.effective_chat_mode_for_thread(&tid_b),
+        ChatExecutionMode::Swarm { .. }
+    ));
+    state.select_thread(&tid_a);
+    assert!(matches!(
+        state.effective_chat_mode_for_thread(&tid_b),
+        ChatExecutionMode::Swarm { .. }
+    ));
+    let gate_dyn: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: "apr-cov-dyn".to_string(),
+        title: "Approval".to_string(),
+        command_or_path: "echo dyn".to_string(),
+        risk_summary: "test".to_string(),
+        allow_yolo_shortcut: true,
+    };
+    let gate_msg_1: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: "apr-cov-msg-1".to_string(),
+        title: "Approval".to_string(),
+        command_or_path: "echo msg1".to_string(),
+        risk_summary: "test".to_string(),
+        allow_yolo_shortcut: true,
+    };
+    let gate_msg_2: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: "apr-cov-msg-2".to_string(),
+        title: "Approval".to_string(),
+        command_or_path: "echo msg2".to_string(),
+        risk_summary: "test".to_string(),
+        allow_yolo_shortcut: true,
+    };
+    let _: bool = state.get_dynamic_blocks().set(vec![gate_dyn.clone()]);
+    let mut msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
+    let _: Option<Vec<DynamicUiBlock>> = msg_blocks.insert(
+        "msg-cov-1".to_string(),
+        vec![gate_msg_1.clone(), gate_msg_2],
+    );
+    let _: bool = state.get_message_blocks().set(msg_blocks.clone());
+    state.sync_active_thread_snapshot();
+    state.resolve_approval("apr-cov-dyn", true, true);
+    assert_eq!(
+        state.effective_permission_mode_for_thread(&tid_a),
+        PermissionMode::Yolo
+    );
+    assert!(state.get_dynamic_blocks().get_untracked().is_empty());
+    assert!(
+        state
+            .get_message_blocks()
+            .get_untracked()
+            .values()
+            .all(|v: &Vec<DynamicUiBlock>| {
+                v.iter()
+                    .all(|b: &DynamicUiBlock| !matches!(b, DynamicUiBlock::ApprovalGate { .. }))
+            })
+    );
+    let _: bool = state.get_voice_is_speaking().set(true);
+    let _: bool = state.get_voice_is_recording().set(true);
+    let _: bool = state.poll_voice_events();
+    let _: bool = state.get_voice_is_speaking().set(true);
+    let _: bool = state.get_voice_is_recording().set(true);
+    let _: bool = state.poll_voice_events();
+    sleep(Duration::from_millis(165));
+    let _: bool = state.poll_voice_events();
+    assert!(!state.get_voice_is_speaking().get_untracked());
+    assert!(!state.get_voice_is_recording().get_untracked());
+    let remote_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let mut server: PeerBridgeServer =
+        PeerBridgeServer::start("127.0.0.1:0", "tok-cov-remote".to_string(), remote_engine)
+            .unwrap();
+    let missing_peer_tid: String =
+        state.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+            pc_id: "pc-missing-cov".to_string(),
+            pc_name: "Missing PC".to_string(),
+        });
+    assert!(!missing_peer_tid.is_empty());
+    state.resolve_approval_async("apr-remote-missing", true, false);
+    let mut live_peer: PairedPcProfile = PairedPcProfile::new(
+        "pc-live-cov".to_string(),
+        "Live PC".to_string(),
+        server.endpoint_url(),
+        "tok-cov-remote".to_string(),
+        "ws".to_string(),
+        "gpt-4.1".to_string(),
+    );
+    let _: &mut PairedPcProfile = live_peer.set_online(true);
+    let _: bool = state.get_paired_pcs().set(vec![live_peer]);
+    let live_peer_tid: String =
+        state.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+            pc_id: "pc-live-cov".to_string(),
+            pc_name: "Live PC".to_string(),
+        });
+    assert!(!live_peer_tid.is_empty());
+    state.resolve_approval_async("apr-remote-live", false, false);
+    state.select_thread(&tid_b);
+    let _: bool = state
+        .get_execution_target()
+        .set(ExecutionTarget::RemotePeer);
+    let mut disconnected_conn: PeerConnectionConfig = PeerConnectionConfig::default();
+    let _: &mut PeerConnectionConfig = disconnected_conn.set_connected(false);
+    let _: bool = state.get_peer_connection().set(disconnected_conn);
+    state.resolve_approval_async("apr-legacy-disc", true, false);
+    let mut connected_conn: PeerConnectionConfig = PeerConnectionConfig::default();
+    let _: &mut PeerConnectionConfig = connected_conn
+        .set_connected(true)
+        .set_endpoint_url(server.endpoint_url())
+        .set_auth_token("tok-cov-remote".to_string());
+    let _: bool = state.get_peer_connection().set(connected_conn);
+    state.resolve_approval_async("apr-legacy-conn", false, false);
+    let mut dead_peer: PairedPcProfile = PairedPcProfile::new(
+        "pc-dead-cov".to_string(),
+        "Dead PC".to_string(),
+        "http://127.0.0.1:1".to_string(),
+        "tok-dead".to_string(),
+        "ws".to_string(),
+        "gpt-4.1".to_string(),
+    );
+    let _: &mut PairedPcProfile = dead_peer.set_online(true);
+    let _: bool = state.get_paired_pcs().set(vec![dead_peer]);
+    let dead_peer_tid: String =
+        state.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+            pc_id: "pc-dead-cov".to_string(),
+            pc_name: "Dead PC".to_string(),
+        });
+    assert!(!dead_peer_tid.is_empty());
+    state.resolve_approval_async("apr-remote-dead", false, false);
+    state.select_thread(&tid_b);
+    let mut dead_legacy_conn: PeerConnectionConfig = PeerConnectionConfig::default();
+    let _: &mut PeerConnectionConfig = dead_legacy_conn
+        .set_connected(true)
+        .set_endpoint_url("http://127.0.0.1:1".to_string())
+        .set_auth_token("tok-dead".to_string());
+    let _: bool = state.get_peer_connection().set(dead_legacy_conn);
+    state.resolve_approval_async("apr-legacy-dead", false, false);
+    let bg_gate_1: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: "apr-bg-cov-1".to_string(),
+        title: "Approval".to_string(),
+        command_or_path: "echo bg1".to_string(),
+        risk_summary: "test".to_string(),
+        allow_yolo_shortcut: true,
+    };
+    let bg_gate_2: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
+        approval_id: "apr-bg-cov-2".to_string(),
+        title: "Approval".to_string(),
+        command_or_path: "echo bg2".to_string(),
+        risk_summary: "test".to_string(),
+        allow_yolo_shortcut: true,
+    };
+    let bg_tid: String = state.create_new_thread();
+    let _: bool = state.get_dynamic_blocks().set(vec![bg_gate_1.clone()]);
+    let mut bg_msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> = BTreeMap::new();
+    let _: Option<Vec<DynamicUiBlock>> =
+        bg_msg_blocks.insert("msg-bg-1".to_string(), vec![bg_gate_2.clone()]);
+    let _: bool = state.get_message_blocks().set(bg_msg_blocks);
+    state.sync_active_thread_snapshot();
+    state.select_thread(&tid_a);
+    let _: bool = state.get_execution_target().set(ExecutionTarget::Local);
+    let pending_item: LlmPendingApproval = LlmPendingApproval::new(
+        "apr-bg-pending-3".to_string(),
+        "echo bg3".to_string(),
+        "needs approval".to_string(),
+    );
+    let resume_entry: PendingToolResumeState =
+        PendingToolResumeState::new(bg_tid.clone(), Vec::new(), vec![pending_item]);
+    let _: Option<PendingToolResumeState> = state
+        .pending_tool_resumes
+        .borrow_mut()
+        .insert(bg_tid.clone(), resume_entry);
+    state.resolve_approval("apr-bg-cov-1", true, true);
+    assert_eq!(
+        state.effective_permission_mode_for_thread(&bg_tid),
+        PermissionMode::Yolo
+    );
+    state.set_chat_mode_for_thread("thread-uncached-cov", ChatExecutionMode::Standard);
+    for _ in 0..40 {
+        let _: bool = state.poll_voice_events();
+        sleep(Duration::from_millis(15));
+    }
+    server.stop();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

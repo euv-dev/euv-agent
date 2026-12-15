@@ -863,6 +863,12 @@ pub const LIVE_CONFIG_HOT_RELOAD_INTERVAL_MS: u64 = 500;
 /// Minimum debounce interval in milliseconds between background `threads.json` disk flushes.
 pub const THREADS_PERSIST_DEBOUNCE_MS: u64 = 500;
 
+/// Minimum interval in milliseconds between non-blocking voice speaking/recording status checks in the UI frame loop.
+pub const VOICE_STATUS_POLL_INTERVAL_MS: u64 = 150;
+
+/// Compact sidebar run hint shown while an approved tool/command is executing on a background worker thread.
+pub const THREAD_RUN_HINT_APPROVAL_EXEC: &str = "Executing approved action…";
+
 /// Minimum clamped frame delta in seconds for 60fps Voice Call orb telemetry ticks.
 pub const ORB_FRAME_DT_MIN_SECS: f32 = 0.001;
 
@@ -1248,6 +1254,15 @@ pub(crate) const TKEY_EXECUTION_TARGET: &str = "execution_target";
 
 /// JSON field key `permission_mode` inside `threads.json`.
 pub(crate) const TKEY_PERMISSION_MODE: &str = "permission_mode";
+
+/// JSON field key `chat_execution_mode` inside `threads.json`.
+pub(crate) const TKEY_CHAT_EXECUTION_MODE: &str = "chat_execution_mode";
+
+/// JSON field key `composer_draft` inside `threads.json`.
+pub(crate) const TKEY_COMPOSER_DRAFT: &str = "composer_draft";
+
+/// Markdown body prefix identifying sub-agent completion reports that must never expose Regenerate.
+pub(crate) const SUBAGENT_REPORT_BODY_PREFIX: &str = "**Sub-agent";
 
 /// Filename for persistent paired PC profiles stored alongside `config.json`.
 pub(crate) const PAIRED_PCS_STORE_FILE_NAME: &str = "paired_pcs.json";
