@@ -5844,6 +5844,90 @@ pub fn compute_topology_node_rect(node: &AgentTopologyNode, bounds: Rect) -> Rec
     Rect::new(x, y, card_w, card_h)
 }
 
+/// Computes a fast structural fingerprint of topology node IDs and layers for DAG layout caching.
+///
+/// # Arguments
+///
+/// - `&AgentCallTopologyGraph` - Active topology graph snapshot.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic 64-bit structural fingerprint covering node order, IDs, and layers.
+#[must_use]
+fn topology_dag_layout_fingerprint(graph: &AgentCallTopologyGraph) -> u64 {
+    let mut hasher: DefaultHasher = DefaultHasher::new();
+    graph.get_nodes().len().hash(&mut hasher);
+    for node in graph.get_nodes().iter() {
+        node.get_id().hash(&mut hasher);
+        let layer_disc: u8 = match node.get_layer() {
+            TopologyNodeLayer::Coordinator => 0,
+            TopologyNodeLayer::AgentPeer => 1,
+            TopologyNodeLayer::ToolDomain => 2,
+        };
+        layer_disc.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Packs canvas bounds into bit-exact `[x, y, width, height]` key components for layout cache comparison.
+///
+/// # Arguments
+///
+/// - `Rect` - Canvas logical bounds.
+///
+/// # Returns
+///
+/// - `[u32; 4]` - IEEE-754 bit patterns for `(x, y, width, height)`.
+#[must_use]
+fn topology_bounds_cache_key(bounds: Rect) -> [u32; 4] {
+    [
+        bounds.get_x().to_bits(),
+        bounds.get_y().to_bits(),
+        bounds.get_width().to_bits(),
+        bounds.get_height().to_bits(),
+    ]
+}
+
+/// Borrows the cached DAG layout for `(graph, bounds)` without reallocating on repeat hits, recomputing only when structure or bounds change.
+///
+/// # Arguments
+///
+/// - `&AgentCallTopologyGraph` - Active topology graph snapshot.
+/// - `Rect` - Canvas bounds in logical pixels.
+/// - `VisitFn` - Closure receiving the cached `&BTreeMap<String, Rect>` layout map.
+///
+/// # Returns
+///
+/// - `Out` - Return value produced by `visit`.
+fn with_cached_topology_dag_layout<Out, VisitFn>(
+    graph: &AgentCallTopologyGraph,
+    bounds: Rect,
+    visit: VisitFn,
+) -> Out
+where
+    VisitFn: FnOnce(&BTreeMap<String, Rect>) -> Out,
+{
+    let fp: u64 = topology_dag_layout_fingerprint(graph);
+    let bkey: [u32; 4] = topology_bounds_cache_key(bounds);
+    TOPOLOGY_DAG_LAYOUT_CACHE.with(|cell: &RefCell<Option<TopologyDagLayoutCacheEntry>>| {
+        let mut slot: RefMut<'_, Option<TopologyDagLayoutCacheEntry>> = cell.borrow_mut();
+        let hit: bool = slot.as_ref().is_some_and(
+            |&(cached_fp, cached_bkey, _): &TopologyDagLayoutCacheEntry| {
+                cached_fp == fp && cached_bkey == bkey
+            },
+        );
+        let entry: &TopologyDagLayoutCacheEntry = if hit {
+            match slot.as_ref() {
+                Some(cached) => cached,
+                None => slot.insert((fp, bkey, compute_topology_dag_layout(graph, bounds))),
+            }
+        } else {
+            slot.insert((fp, bkey, compute_topology_dag_layout(graph, bounds)))
+        };
+        visit(&entry.2)
+    })
+}
+
 /// Resolves which topology node card contains `point` within the painted canvas `bounds`.
 ///
 /// # Arguments
@@ -5863,19 +5947,20 @@ pub fn hit_test_topology_node(
 ) -> Option<String> {
     let px: f32 = point.get_x();
     let py: f32 = point.get_y();
-    let layout: BTreeMap<String, Rect> = compute_topology_dag_layout(graph, bounds);
-    for node in graph.get_nodes().iter() {
-        let r: Rect = layout
-            .get(node.get_id().as_str())
-            .copied()
-            .unwrap_or_else(|| compute_topology_node_rect(node, bounds));
-        let inside_x: bool = px >= r.get_x() && px <= r.get_x() + r.get_width();
-        let inside_y: bool = py >= r.get_y() && py <= r.get_y() + r.get_height();
-        if inside_x && inside_y {
-            return Some(node.get_id().clone());
+    with_cached_topology_dag_layout(graph, bounds, |layout: &BTreeMap<String, Rect>| {
+        for node in graph.get_nodes().iter() {
+            let r: Rect = layout
+                .get(node.get_id().as_str())
+                .copied()
+                .unwrap_or_else(|| compute_topology_node_rect(node, bounds));
+            let inside_x: bool = px >= r.get_x() && px <= r.get_x() + r.get_width();
+            let inside_y: bool = py >= r.get_y() && py <= r.get_y() + r.get_height();
+            if inside_x && inside_y {
+                return Some(node.get_id().clone());
+            }
         }
-    }
-    None
+        None
+    })
 }
 
 /// Resolves the theme-tokenized indicator color for a [`TopologyNodeStatus`].
@@ -5925,160 +6010,154 @@ fn paint_agent_call_topology_canvas(
         radius: bg_radius,
         border: Border::new(1.0, pal.get_border()),
     });
-    let dag_layout: BTreeMap<String, Rect> = compute_topology_dag_layout(graph, bounds);
-    let mut rects_by_id: BTreeMap<&str, Rect> = BTreeMap::new();
-    for node in graph.get_nodes().iter() {
-        let r: Rect = dag_layout
-            .get(node.get_id().as_str())
-            .copied()
-            .unwrap_or_else(|| compute_topology_node_rect(node, bounds));
-        let _: Option<Rect> = rects_by_id.insert(node.get_id().as_str(), r);
-    }
-    for edge in graph.get_edges().iter() {
-        let (Some(from_r), Some(to_r)) = (
-            rects_by_id.get(edge.get_from_id().as_str()).copied(),
-            rects_by_id.get(edge.get_to_id().as_str()).copied(),
-        ) else {
-            continue;
-        };
-        let from_cx: f32 = from_r.get_x() + from_r.get_width() * 0.5;
-        let from_cy: f32 = from_r.get_y() + from_r.get_height() * 0.5;
-        let to_cx: f32 = to_r.get_x() + to_r.get_width() * 0.5;
-        let to_cy: f32 = to_r.get_y() + to_r.get_height() * 0.5;
-        let same_row: bool = (to_cy - from_cy).abs() < 12.0;
-        let (start_pt, end_pt): (Point, Point) = if same_row {
-            if to_cx >= from_cx {
+    with_cached_topology_dag_layout(graph, bounds, |dag_layout: &BTreeMap<String, Rect>| {
+        for edge in graph.get_edges().iter() {
+            let (Some(from_r), Some(to_r)) = (
+                dag_layout.get(edge.get_from_id().as_str()).copied(),
+                dag_layout.get(edge.get_to_id().as_str()).copied(),
+            ) else {
+                continue;
+            };
+            let from_cx: f32 = from_r.get_x() + from_r.get_width() * 0.5;
+            let from_cy: f32 = from_r.get_y() + from_r.get_height() * 0.5;
+            let to_cx: f32 = to_r.get_x() + to_r.get_width() * 0.5;
+            let to_cy: f32 = to_r.get_y() + to_r.get_height() * 0.5;
+            let same_row: bool = (to_cy - from_cy).abs() < 12.0;
+            let (start_pt, end_pt): (Point, Point) = if same_row {
+                if to_cx >= from_cx {
+                    (
+                        Point::new(from_r.get_x() + from_r.get_width(), from_cy),
+                        Point::new(to_r.get_x() - 2.0, to_cy),
+                    )
+                } else {
+                    (
+                        Point::new(from_r.get_x(), from_cy),
+                        Point::new(to_r.get_x() + to_r.get_width() + 2.0, to_cy),
+                    )
+                }
+            } else if to_cy > from_cy {
                 (
-                    Point::new(from_r.get_x() + from_r.get_width(), from_cy),
-                    Point::new(to_r.get_x() - 2.0, to_cy),
+                    Point::new(from_cx, from_r.get_y() + from_r.get_height()),
+                    Point::new(to_cx, to_r.get_y() - 2.0),
                 )
             } else {
                 (
-                    Point::new(from_r.get_x(), from_cy),
-                    Point::new(to_r.get_x() + to_r.get_width() + 2.0, to_cy),
+                    Point::new(from_cx, from_r.get_y()),
+                    Point::new(to_cx, to_r.get_y() + to_r.get_height() + 2.0),
                 )
-            }
-        } else if to_cy > from_cy {
-            (
-                Point::new(from_cx, from_r.get_y() + from_r.get_height()),
-                Point::new(to_cx, to_r.get_y() - 2.0),
-            )
-        } else {
-            (
-                Point::new(from_cx, from_r.get_y()),
-                Point::new(to_cx, to_r.get_y() + to_r.get_height() + 2.0),
-            )
-        };
-        let is_selected_edge: bool = selected_id.is_some_and(|sel: &str| {
-            sel == edge.get_from_id().as_str() || sel == edge.get_to_id().as_str()
-        });
-        let edge_color: Color = if edge.get_active_running() {
-            pal.get_primary()
-        } else if edge.get_failed_count() > 0 {
-            pal.get_destructive()
-        } else if is_selected_edge {
-            pal.get_primary()
-        } else {
-            pal.get_muted_foreground().with_alpha(150)
-        };
-        let stroke_w: f32 = if edge.get_active_running() || is_selected_edge {
-            2.2
-        } else {
-            1.4
-        };
-        dl.push(DrawCommand::Line {
-            from: start_pt,
-            to: end_pt,
-            color: edge_color,
-            width: stroke_w,
-        });
-        let dx: f32 = end_pt.get_x() - start_pt.get_x();
-        let dy: f32 = end_pt.get_y() - start_pt.get_y();
-        let len: f32 = (dx * dx + dy * dy).sqrt().max(1.0);
-        let ux: f32 = dx / len;
-        let uy: f32 = dy / len;
-        let arrow_len: f32 = 6.5;
-        let arrow_half_w: f32 = 3.5;
-        let base_x: f32 = end_pt.get_x() - ux * arrow_len;
-        let base_y: f32 = end_pt.get_y() - uy * arrow_len;
-        let perp_x: f32 = -uy * arrow_half_w;
-        let perp_y: f32 = ux * arrow_half_w;
-        dl.push(DrawCommand::Triangle {
-            p0: end_pt,
-            p1: Point::new(base_x + perp_x, base_y + perp_y),
-            p2: Point::new(base_x - perp_x, base_y - perp_y),
-            color: edge_color,
-        });
-    }
-    let card_radius: CornerRadius = CornerRadius::all(7.0);
-    for node in graph.get_nodes().iter() {
-        let Some(card_r) = rects_by_id.get(node.get_id().as_str()).copied() else {
-            continue;
-        };
-        let is_selected: bool = selected_id == Some(node.get_id().as_str());
-        let st_col: Color = topology_status_color(node.get_status(), pal);
-        let border_col: Color = if is_selected {
-            pal.get_primary()
-        } else if matches!(
-            node.get_status(),
-            TopologyNodeStatus::Running | TopologyNodeStatus::Failed
-        ) {
-            st_col
-        } else {
-            pal.get_border()
-        };
-        let border_w: f32 = if is_selected { 2.0 } else { 1.0 };
-        dl.push(DrawCommand::FillRoundedRect {
-            rect: card_r,
-            color: pal.get_card(),
-            radius: card_radius,
-            border: Border::new(border_w, border_col),
-        });
-        let dot_cx: f32 = card_r.get_x() + 10.0;
-        let dot_cy: f32 = card_r.get_y() + card_r.get_height() * 0.5;
-        dl.push(DrawCommand::Circle {
-            center: Point::new(dot_cx, dot_cy),
-            radius: 3.5,
-            color: st_col,
-        });
-        let text_x: f32 = card_r.get_x() + 19.0;
-        let text_w: f32 = (card_r.get_width() - 24.0).max(20.0);
-        let mut title_style: TextStyle = TextStyle::default();
-        let _: &mut TextStyle = title_style
-            .set_font_size(10.5)
-            .set_weight(FontWeight::SemiBold)
-            .set_color(pal.get_foreground())
-            .set_overflow(TextOverflow::Ellipsis);
-        dl.push(DrawCommand::TextRun {
-            rect: Rect::new(text_x, card_r.get_y() + 4.0, text_w, 13.0),
-            text: node
-                .get_label()
-                .trim()
-                .replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP),
-            style: title_style,
-        });
-        let role: &str = node.get_role_badge().trim();
-        let meta_raw: String = if node.get_call_count() > 0 {
-            format!("{} ({})", role, node.get_call_count())
-        } else {
-            role.to_owned()
-        };
-        let meta_str: String = if meta_raw.contains(['\r', '\n']) {
-            meta_raw.replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP)
-        } else {
-            meta_raw
-        };
-        let mut meta_style: TextStyle = TextStyle::default();
-        let _: &mut TextStyle = meta_style
-            .set_font_size(9.0)
-            .set_color(pal.get_muted_foreground())
-            .set_overflow(TextOverflow::Ellipsis);
-        dl.push(DrawCommand::TextRun {
-            rect: Rect::new(text_x, card_r.get_y() + 20.0, text_w, 12.0),
-            text: meta_str,
-            style: meta_style,
-        });
-    }
+            };
+            let is_selected_edge: bool = selected_id.is_some_and(|sel: &str| {
+                sel == edge.get_from_id().as_str() || sel == edge.get_to_id().as_str()
+            });
+            let edge_color: Color = if edge.get_active_running() {
+                pal.get_primary()
+            } else if edge.get_failed_count() > 0 {
+                pal.get_destructive()
+            } else if is_selected_edge {
+                pal.get_primary()
+            } else {
+                pal.get_muted_foreground().with_alpha(150)
+            };
+            let stroke_w: f32 = if edge.get_active_running() || is_selected_edge {
+                2.2
+            } else {
+                1.4
+            };
+            dl.push(DrawCommand::Line {
+                from: start_pt,
+                to: end_pt,
+                color: edge_color,
+                width: stroke_w,
+            });
+            let dx: f32 = end_pt.get_x() - start_pt.get_x();
+            let dy: f32 = end_pt.get_y() - start_pt.get_y();
+            let len: f32 = (dx * dx + dy * dy).sqrt().max(1.0);
+            let ux: f32 = dx / len;
+            let uy: f32 = dy / len;
+            let arrow_len: f32 = 6.5;
+            let arrow_half_w: f32 = 3.5;
+            let base_x: f32 = end_pt.get_x() - ux * arrow_len;
+            let base_y: f32 = end_pt.get_y() - uy * arrow_len;
+            let perp_x: f32 = -uy * arrow_half_w;
+            let perp_y: f32 = ux * arrow_half_w;
+            dl.push(DrawCommand::Triangle {
+                p0: end_pt,
+                p1: Point::new(base_x + perp_x, base_y + perp_y),
+                p2: Point::new(base_x - perp_x, base_y - perp_y),
+                color: edge_color,
+            });
+        }
+        let card_radius: CornerRadius = CornerRadius::all(7.0);
+        for node in graph.get_nodes().iter() {
+            let card_r: Rect = dag_layout
+                .get(node.get_id().as_str())
+                .copied()
+                .unwrap_or_else(|| compute_topology_node_rect(node, bounds));
+            let is_selected: bool = selected_id == Some(node.get_id().as_str());
+            let st_col: Color = topology_status_color(node.get_status(), pal);
+            let border_col: Color = if is_selected {
+                pal.get_primary()
+            } else if matches!(
+                node.get_status(),
+                TopologyNodeStatus::Running | TopologyNodeStatus::Failed
+            ) {
+                st_col
+            } else {
+                pal.get_border()
+            };
+            let border_w: f32 = if is_selected { 2.0 } else { 1.0 };
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: card_r,
+                color: pal.get_card(),
+                radius: card_radius,
+                border: Border::new(border_w, border_col),
+            });
+            let dot_cx: f32 = card_r.get_x() + 10.0;
+            let dot_cy: f32 = card_r.get_y() + card_r.get_height() * 0.5;
+            dl.push(DrawCommand::Circle {
+                center: Point::new(dot_cx, dot_cy),
+                radius: 3.5,
+                color: st_col,
+            });
+            let text_x: f32 = card_r.get_x() + 19.0;
+            let text_w: f32 = (card_r.get_width() - 24.0).max(20.0);
+            let mut title_style: TextStyle = TextStyle::default();
+            let _: &mut TextStyle = title_style
+                .set_font_size(10.5)
+                .set_weight(FontWeight::SemiBold)
+                .set_color(pal.get_foreground())
+                .set_overflow(TextOverflow::Ellipsis);
+            dl.push(DrawCommand::TextRun {
+                rect: Rect::new(text_x, card_r.get_y() + 4.0, text_w, 13.0),
+                text: node
+                    .get_label()
+                    .trim()
+                    .replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP),
+                style: title_style,
+            });
+            let role: &str = node.get_role_badge().trim();
+            let meta_raw: String = if node.get_call_count() > 0 {
+                format!("{} ({})", role, node.get_call_count())
+            } else {
+                role.to_owned()
+            };
+            let meta_str: String = if meta_raw.contains(['\r', '\n']) {
+                meta_raw.replace(['\r', '\n'], CHAT_VOICE_NOTICE_LINE_SEP)
+            } else {
+                meta_raw
+            };
+            let mut meta_style: TextStyle = TextStyle::default();
+            let _: &mut TextStyle = meta_style
+                .set_font_size(9.0)
+                .set_color(pal.get_muted_foreground())
+                .set_overflow(TextOverflow::Ellipsis);
+            dl.push(DrawCommand::TextRun {
+                rect: Rect::new(text_x, card_r.get_y() + 20.0, text_w, 12.0),
+                text: meta_str,
+                style: meta_style,
+            });
+        }
+    });
 }
 
 /// Mounts a stably-retained GPU-vector Agent Call Topology canvas supporting flicker-free in-place repaints strictly when graph data, selection, or theme changes, plus optional 2D pointer drag-to-pan scrolling when `scroll_style` is `Some(...)`.

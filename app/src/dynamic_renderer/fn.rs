@@ -1817,10 +1817,9 @@ fn paint_dynamic_viewport_3d(
         let p0: Point = projected[tri[0]];
         let p1: Point = projected[tri[1]];
         let p2: Point = projected[tri[2]];
-        let r: u8 = ((f32::from(accent.get_red()) * lum).clamp(0.0, 255.0)) as u8;
-        let g: u8 = ((f32::from(accent.get_green()) * lum).clamp(0.0, 255.0)) as u8;
-        let b: u8 = ((f32::from(accent.get_blue()) * lum).clamp(0.0, 255.0)) as u8;
-        let face_col: Color = Color::rgba(r, g, b, 195);
+        let shade_alpha: u8 = ((1.0 - lum).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let face_col: Color =
+            blend_over(pal.get_background().with_alpha(shade_alpha), accent).with_alpha(195);
         dl.push(DrawCommand::Triangle {
             p0,
             p1,
