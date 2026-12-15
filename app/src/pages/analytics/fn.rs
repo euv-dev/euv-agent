@@ -173,12 +173,13 @@ fn mount_analytics_kpi_card(
     let card_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
+        Flex::AlignSelf(AlignSelf::Stretch)
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(3.0))
         Space::Padding(Edges::all(pad))
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(geo.get_radius_md()))
+        Paint::Radius(Length::Number(geo.get_radius_lg()))
         Paint::Shadow(geo.get_shadow_sm())
         Layout::Overflow(Overflow::Hidden)
     };
@@ -443,8 +444,11 @@ fn mount_token_trend_card(
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
     let chart_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Height::Size(Length::Number(chart_h))
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Layout::Overflow(Overflow::Hidden)
     };
     let chart_node: NodeId = view! {
         EuvEChart {
@@ -480,13 +484,15 @@ fn mount_token_trend_card(
     let head_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_XS))
     };
     let card_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(Edges::all(card_pad))
@@ -495,6 +501,7 @@ fn mount_token_trend_card(
         Paint::Radius(Length::Number(geo.get_radius_lg()))
         Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
     };
     view! {
         column {
@@ -547,6 +554,7 @@ fn mount_activity_heatmap_card(
         .map(|cell: &AnalyticsHeatmapCell| cell.get_intensity())
         .collect();
     let paint_heatmap = move |bounds: Rect, dl: &mut DisplayList| {
+        dl.push(DrawCommand::PushClip(bounds));
         let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
         let cur_pal: ThemePalette = cur_tok.get_palette();
         let narrow: bool = bounds.get_width() < 360.0;
@@ -624,6 +632,7 @@ fn mount_activity_heatmap_card(
                 });
             }
         }
+        dl.push(DrawCommand::PopClip);
     };
     let canvas_h: f32 = if is_compact { 132.0 } else { 156.0 };
     let card_pad: f32 = if is_compact { SPACE_SM } else { SPACE_MD };
@@ -708,13 +717,15 @@ fn mount_activity_heatmap_card(
     let head_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_XS))
     };
     let card_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(Edges::all(card_pad))
@@ -723,6 +734,7 @@ fn mount_activity_heatmap_card(
         Paint::Radius(Length::Number(geo.get_radius_lg()))
         Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
     };
     view! {
         column {
@@ -806,6 +818,8 @@ fn mount_model_distribution_card(
     };
     let card_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(Edges::all(card_pad))
@@ -814,6 +828,7 @@ fn mount_model_distribution_card(
         Paint::Radius(Length::Number(geo.get_radius_lg()))
         Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
     };
     let models: &[AnalyticsModelBreakdown] = snap.get_models().as_slice();
     if models.is_empty() {
@@ -1049,6 +1064,8 @@ fn mount_sessions_breakdown_card(
     };
     let card_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_XS))
         Space::Padding(Edges::all(card_pad))
@@ -1057,6 +1074,7 @@ fn mount_sessions_breakdown_card(
         Paint::Radius(Length::Number(geo.get_radius_lg()))
         Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
     };
     let threads: &[AnalyticsThreadBreakdown] = snap.get_threads().as_slice();
     if threads.is_empty() {
@@ -1434,7 +1452,6 @@ pub(crate) fn render_analytics_dashboard_view(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
-        Width::Max(Length::Number(300.0))
         Flex::Direction(FlexDirection::Column)
     };
     let refresh_btn: NodeId = mount_icon_action_btn(
@@ -1460,7 +1477,6 @@ pub(crate) fn render_analytics_dashboard_view(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
-        Width::Max(Length::Number(340.0))
         Flex::JustifyContent(JustifyContent::End)
     };
     let header_row_style: Style = style! {

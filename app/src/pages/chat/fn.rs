@@ -320,6 +320,9 @@ pub fn compute_chat_has_unread_below(
         return false;
     }
     let max_scroll_y: f32 = (content_h - viewport_h).max(0.0);
+    if max_scroll_y <= CHAT_UNREAD_PILL_THRESHOLD_PX {
+        return false;
+    }
     (max_scroll_y - scroll_y).max(0.0) > CHAT_UNREAD_PILL_THRESHOLD_PX
 }
 
@@ -4667,7 +4670,7 @@ fn mount_timeline_continuation_bubble_reactive(
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
         Space::Gap(Length::Number(SPACE_XS))
-        Space::Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
+        Space::Padding(Edges::new(11.0, 15.0, 11.0, 15.0))
         Flex::Shrink(FlexFactor::None)
         Paint::Background(card_surf.get_bg())
         Paint::Border(Border::new(geo.get_border_width(), card_surf.get_border()))
@@ -11819,6 +11822,16 @@ pub(crate) fn render_chat_panel(
                         next_unread = false;
                         return;
                     }
+                    let measured_content_h: f32 = if is_streaming_now {
+                        effective_content_h
+                    } else {
+                        content_h
+                    };
+                    let measured_max_scroll_y: f32 = (measured_content_h - viewport_h).max(0.0);
+                    let at_physical_bottom: bool = measured_max_scroll_y
+                        <= CHAT_UNREAD_PILL_THRESHOLD_PX
+                        || (measured_max_scroll_y - scroll_y).max(0.0)
+                            <= CHAT_UNREAD_PILL_THRESHOLD_PX;
                     let action: SmartScrollAction = resolve_smart_chat_auto_scroll(
                         stick_for_auto_scroll.get(),
                         scroll_y,
@@ -11838,28 +11851,33 @@ pub(crate) fn render_chat_panel(
                             } else {
                                 (turn_top - 16.0).max(0.0)
                             };
-                            if (scroll_y - desired_y).abs() > 2.0 {
+                            let clamped_desired_y: f32 = desired_y.min(measured_max_scroll_y);
+                            if (scroll_y - clamped_desired_y).abs() > 2.0 {
                                 tree.set_scroll_offset(
                                     stream_scroll_node,
-                                    Point::new(0.0, desired_y),
+                                    Point::new(0.0, clamped_desired_y),
                                 );
                             }
                             next_unread = compute_chat_has_unread_below(
                                 action,
-                                desired_y,
+                                clamped_desired_y,
                                 viewport_h,
-                                effective_content_h,
+                                measured_content_h,
                                 has_content,
                             );
                         }
                         SmartScrollAction::UserScrolledAway => {
-                            next_unread = compute_chat_has_unread_below(
-                                action,
-                                scroll_y,
-                                viewport_h,
-                                effective_content_h,
-                                has_content,
-                            );
+                            next_unread = if at_physical_bottom {
+                                false
+                            } else {
+                                compute_chat_has_unread_below(
+                                    action,
+                                    scroll_y,
+                                    viewport_h,
+                                    measured_content_h,
+                                    has_content,
+                                )
+                            };
                         }
                     }
                 },

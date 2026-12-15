@@ -3773,13 +3773,6 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             { stt_lang_field }
         }
     };
-    let test_input: NodeId = view! {
-        EuvInput {
-            value: test_text_sig
-            placeholder: SET_VOICE_TEST_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
     let st_test_actions: AgentClientState = state.clone();
     let build_test_actions = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
@@ -3838,7 +3831,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
                 EuvButton {
                     label: SET_VOICE_BTN_STOP_SPEAK.to_string()
                     tokens: cur_tok
-                    outline()
+                    ghost()
                     small()
                     style: stop_btn_style
                     on_click: on_stop
@@ -3849,7 +3842,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     };
     let test_actions_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
@@ -3906,13 +3899,20 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let test_no_shrink: Style = style! {
         Flex::Shrink(FlexFactor::None)
     };
+    let test_inline_row: NodeId = view! {
+        EuvInput {
+            value: test_text_sig
+            placeholder: SET_VOICE_TEST_PLACEHOLDER.to_string()
+            tokens: tokens
+            trailing: test_actions_host
+        }
+    };
     let test_section: NodeId = view! {
         EuvSection {
             title: SET_SEC_VOICE_TEST_TITLE.to_string()
             tokens: tokens
             style: test_no_shrink
-            { test_input }
-            { test_actions_host }
+            { test_inline_row }
             { voice_status_host }
         }
     };
@@ -4327,13 +4327,6 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             { host_fields_row }
         }
     };
-    let endpoint_input: NodeId = view! {
-        EuvInput {
-            value: state.get_peer_endpoint_input()
-            placeholder: SET_FIELD_ENDPOINT_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
     let st_connect: AgentClientState = state.clone();
     let on_connect = move |_: &Event| {
         let ep: String = st_connect.get_peer_endpoint_input().get_untracked();
@@ -4350,30 +4343,17 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         EuvButton {
             label: SET_BTN_CONNECT.to_string()
             tokens: tokens
+            small()
             style: connect_btn_style
             on_click: on_connect
         }
     };
-    let endpoint_input_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-    };
-    let endpoint_action_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
-    };
     let endpoint_control_row: NodeId = view! {
-        row {
-            style: endpoint_action_row_style
-            column {
-                style: endpoint_input_wrap_style
-                { endpoint_input }
-            }
-            { connect_btn }
+        EuvInput {
+            value: state.get_peer_endpoint_input()
+            placeholder: SET_FIELD_ENDPOINT_PLACEHOLDER.to_string()
+            tokens: tokens
+            trailing: connect_btn
         }
     };
     let endpoint_field: NodeId = view! {
@@ -4780,13 +4760,13 @@ where
         Flex::AlignItems(AlignItems::Stretch)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Paint::Background(COLOR_TRANSPARENT)
-        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_surf.get_bg())
-        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let tab_node: NodeId = view! {

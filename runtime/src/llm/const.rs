@@ -841,6 +841,78 @@ pub const TOOL_DESC_CLIENT_SET_LOCALE: &str = "Switch the live client UI languag
 /// Tool description for `client_export_thread`.
 pub const TOOL_DESC_CLIENT_EXPORT_THREAD: &str = "Export the privacy-redacted full active conversation transcript as Markdown (md) or JSON (json).";
 
+/// Tool description for `client_get_snapshot`.
+pub const TOOL_DESC_CLIENT_GET_SNAPSHOT: &str = "Read a complete snapshot of all user-visible client settings, theme, preferences, models, voice config, long-term memory, plugins, MCP servers, skills, schedules, paired PCs, threads, analytics, swarm state, task charter, and recent logs.";
+
+/// Tool description for `client_memory_remember`.
+pub const TOOL_DESC_CLIENT_MEMORY_REMEMBER: &str = "Persist a durable long-term memory entry (fact, preference, decision, or playbook) directly from conversation and refresh the live Memory view.";
+
+/// Tool description for `client_memory_recall`.
+pub const TOOL_DESC_CLIENT_MEMORY_RECALL: &str = "Search or list all persisted long-term memory entries (omit or pass empty query to list every entry).";
+
+/// Tool description for `client_memory_forget`.
+pub const TOOL_DESC_CLIENT_MEMORY_FORGET: &str =
+    "Delete a persisted long-term memory entry by id (or pass `all` to clear all entries).";
+
+/// Tool description for `client_upsert_model`.
+pub const TOOL_DESC_CLIENT_UPSERT_MODEL: &str =
+    "Create or update a configured LLM provider profile and optionally activate it immediately.";
+
+/// Tool description for `client_delete_model`.
+pub const TOOL_DESC_CLIENT_DELETE_MODEL: &str =
+    "Delete a configured LLM model profile by profile_id.";
+
+/// Tool description for `client_rename_thread`.
+pub const TOOL_DESC_CLIENT_RENAME_THREAD: &str =
+    "Rename an existing conversation thread by thread_id.";
+
+/// Tool description for `client_delete_thread`.
+pub const TOOL_DESC_CLIENT_DELETE_THREAD: &str =
+    "Delete an existing conversation thread by thread_id.";
+
+/// Tool description for `client_set_workspace`.
+pub const TOOL_DESC_CLIENT_SET_WORKSPACE: &str = "Switch the active workspace root directory path.";
+
+/// Tool description for `client_set_chat_mode`.
+pub const TOOL_DESC_CLIENT_SET_CHAT_MODE: &str = "Switch the active thread execution mode (standard, swarm, goal, loop, or plan) with an optional objective.";
+
+/// Tool description for `client_update_charter`.
+pub const TOOL_DESC_CLIENT_UPDATE_CHARTER: &str =
+    "Update the active task charter goal, constraints, or acceptance criteria.";
+
+/// JSON key `category` for `client_memory_remember`.
+pub const JKEY_CATEGORY: &str = "category";
+
+/// JSON key `model_id` for `client_upsert_model`.
+pub const JKEY_CLIENT_MODEL_ID: &str = "model_id";
+
+/// JSON key `context_window` for `client_upsert_model`.
+pub const JKEY_CONTEXT_WINDOW: &str = "context_window";
+
+/// JSON key `set_active` for `client_upsert_model`.
+pub const JKEY_SET_ACTIVE: &str = "set_active";
+
+/// JSON key `objective` for `client_set_chat_mode`.
+pub const JKEY_OBJECTIVE: &str = "objective";
+
+/// JSON key `goal` for `client_update_charter`.
+pub const JKEY_GOAL: &str = "goal";
+
+/// JSON key `constraints` for `client_update_charter`.
+pub const JKEY_CONSTRAINTS: &str = "constraints";
+
+/// JSON key `acceptance_criteria` for `client_update_charter`.
+pub const JKEY_ACCEPTANCE_CRITERIA: &str = "acceptance_criteria";
+
+/// Legacy memory plugin tool alias for remembering long-term facts.
+pub const TOOL_ALIAS_MEMORY_REMEMBER: &str = "memory_remember";
+
+/// Legacy memory plugin tool alias for recalling long-term facts.
+pub const TOOL_ALIAS_MEMORY_RECALL: &str = "memory_recall";
+
+/// Legacy memory plugin tool alias for forgetting long-term facts.
+pub const TOOL_ALIAS_MEMORY_FORGET: &str = "memory_forget";
+
 /// JSON key `locale` for `client_set_locale`.
 pub const JKEY_LOCALE: &str = "locale";
 

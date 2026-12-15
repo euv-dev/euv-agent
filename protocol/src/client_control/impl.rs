@@ -486,6 +486,17 @@ impl ClientControlAction {
                 | TOOL_CLIENT_VOICE_CONFIG
                 | TOOL_CLIENT_SET_LOCALE
                 | TOOL_CLIENT_EXPORT_THREAD
+                | TOOL_CLIENT_GET_SNAPSHOT
+                | TOOL_CLIENT_MEMORY_REMEMBER
+                | TOOL_CLIENT_MEMORY_RECALL
+                | TOOL_CLIENT_MEMORY_FORGET
+                | TOOL_CLIENT_UPSERT_MODEL
+                | TOOL_CLIENT_DELETE_MODEL
+                | TOOL_CLIENT_RENAME_THREAD
+                | TOOL_CLIENT_DELETE_THREAD
+                | TOOL_CLIENT_SET_WORKSPACE
+                | TOOL_CLIENT_SET_CHAT_MODE
+                | TOOL_CLIENT_UPDATE_CHARTER
         )
     }
 
@@ -523,6 +534,17 @@ impl ClientControlAction {
             Self::VoiceConfig(_) => TOOL_CLIENT_VOICE_CONFIG,
             Self::SetLocale { .. } => TOOL_CLIENT_SET_LOCALE,
             Self::ExportThread { .. } => TOOL_CLIENT_EXPORT_THREAD,
+            Self::GetClientSnapshot => TOOL_CLIENT_GET_SNAPSHOT,
+            Self::MemoryRemember { .. } => TOOL_CLIENT_MEMORY_REMEMBER,
+            Self::MemoryRecall { .. } => TOOL_CLIENT_MEMORY_RECALL,
+            Self::MemoryForget { .. } => TOOL_CLIENT_MEMORY_FORGET,
+            Self::UpsertModel { .. } => TOOL_CLIENT_UPSERT_MODEL,
+            Self::DeleteModel { .. } => TOOL_CLIENT_DELETE_MODEL,
+            Self::RenameThread { .. } => TOOL_CLIENT_RENAME_THREAD,
+            Self::DeleteThread { .. } => TOOL_CLIENT_DELETE_THREAD,
+            Self::SetWorkspace { .. } => TOOL_CLIENT_SET_WORKSPACE,
+            Self::SetChatMode { .. } => TOOL_CLIENT_SET_CHAT_MODE,
+            Self::UpdateCharter { .. } => TOOL_CLIENT_UPDATE_CHARTER,
         }
     }
 
@@ -696,6 +718,81 @@ impl ClientControlAction {
                     None => ClientExportFormat::Markdown,
                 };
                 Ok(Self::ExportThread { format })
+            }
+            TOOL_CLIENT_GET_SNAPSHOT => Ok(Self::GetClientSnapshot),
+            TOOL_CLIENT_MEMORY_REMEMBER => {
+                let content: String = Self::require_non_empty_str(&obj, CC_KEY_CONTENT)?;
+                let category: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_CATEGORY);
+                Ok(Self::MemoryRemember { content, category })
+            }
+            TOOL_CLIENT_MEMORY_RECALL => {
+                let query: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_QUERY);
+                Ok(Self::MemoryRecall { query })
+            }
+            TOOL_CLIENT_MEMORY_FORGET => {
+                let id: String = Self::require_non_empty_str(&obj, CC_KEY_ID)?;
+                Ok(Self::MemoryForget { id })
+            }
+            TOOL_CLIENT_UPSERT_MODEL => {
+                let profile_id: String = Self::require_non_empty_str(&obj, CC_KEY_PROFILE_ID)?;
+                let name: String = Self::opt_non_empty_str(&obj, CC_KEY_NAME)
+                    .unwrap_or_else(|| profile_id.clone());
+                let wire_api: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_WIRE_API);
+                let base_url: String = Self::require_non_empty_str(&obj, CC_KEY_BASE_URL)?;
+                let model_id: String = Self::require_non_empty_str(&obj, CC_KEY_MODEL_ID)?;
+                let api_key: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_API_KEY);
+                let context_window: Option<u32> = Self::opt_usize(&obj, CC_KEY_CONTEXT_WINDOW)?
+                    .map(|v: usize| v.min(u32::MAX as usize) as u32);
+                let max_tokens: Option<u32> = Self::opt_usize(&obj, CC_KEY_MAX_TOKENS)?
+                    .map(|v: usize| v.min(u32::MAX as usize) as u32);
+                let temperature: Option<f32> = Self::opt_f32(&obj, CC_KEY_TEMPERATURE)?;
+                let set_active: bool = Self::opt_bool(&obj, CC_KEY_SET_ACTIVE)?.unwrap_or(true);
+                Ok(Self::UpsertModel {
+                    profile_id,
+                    name,
+                    wire_api,
+                    base_url,
+                    model_id,
+                    api_key,
+                    context_window,
+                    max_tokens,
+                    temperature,
+                    set_active,
+                })
+            }
+            TOOL_CLIENT_DELETE_MODEL => {
+                let profile_id: String = Self::require_non_empty_str(&obj, CC_KEY_PROFILE_ID)?;
+                Ok(Self::DeleteModel { profile_id })
+            }
+            TOOL_CLIENT_RENAME_THREAD => {
+                let thread_id: String = Self::require_non_empty_str(&obj, CC_KEY_THREAD_ID)?;
+                let title: String = Self::require_non_empty_str(&obj, CC_KEY_TITLE)?;
+                Ok(Self::RenameThread { thread_id, title })
+            }
+            TOOL_CLIENT_DELETE_THREAD => {
+                let thread_id: String = Self::require_non_empty_str(&obj, CC_KEY_THREAD_ID)?;
+                Ok(Self::DeleteThread { thread_id })
+            }
+            TOOL_CLIENT_SET_WORKSPACE => {
+                let path: String = Self::require_non_empty_str(&obj, CC_KEY_PATH)?;
+                Ok(Self::SetWorkspace { path })
+            }
+            TOOL_CLIENT_SET_CHAT_MODE => {
+                let mode: String = Self::require_non_empty_str(&obj, CC_KEY_MODE)?;
+                let objective: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_OBJECTIVE);
+                Ok(Self::SetChatMode { mode, objective })
+            }
+            TOOL_CLIENT_UPDATE_CHARTER => {
+                let goal: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_GOAL);
+                let constraints: Option<Vec<String>> =
+                    Self::opt_string_list(&obj, CC_KEY_CONSTRAINTS)?;
+                let acceptance_criteria: Option<Vec<String>> =
+                    Self::opt_string_list(&obj, CC_KEY_ACCEPTANCE_CRITERIA)?;
+                Ok(Self::UpdateCharter {
+                    goal,
+                    constraints,
+                    acceptance_criteria,
+                })
             }
             other => Err(format!("unknown client control tool `{other}`")),
         }
@@ -892,6 +989,39 @@ impl ClientControlAction {
                 }
                 Ok(Some(f_val))
             }
+        }
+    }
+
+    /// Extracts an optional array of non-empty strings from `obj`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Map<String, serde_json::Value>` - Parsed arguments object.
+    /// - `&str` - Field key name.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<Vec<String>>, String>` - Parsed string list or type error.
+    fn opt_string_list(
+        obj: &Map<String, serde_json::Value>,
+        key: &str,
+    ) -> Result<Option<Vec<String>>, String> {
+        match obj.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(serde_json::Value::Array(items)) => {
+                let mut out: Vec<String> = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    let Some(s) = item.as_str() else {
+                        return Err(format!("field `{key}` elements must be strings"));
+                    };
+                    let trimmed: &str = s.trim();
+                    if !trimmed.is_empty() {
+                        out.push(trimmed.to_string());
+                    }
+                }
+                Ok(Some(out))
+            }
+            Some(_) => Err(format!("field `{key}` must be an array of strings")),
         }
     }
 

@@ -76,6 +76,39 @@ pub const TOOL_CLIENT_SET_LOCALE: &str = "client_set_locale";
 /// Tool name exporting the privacy-redacted full conversation transcript as Markdown or JSON.
 pub const TOOL_CLIENT_EXPORT_THREAD: &str = "client_export_thread";
 
+/// Tool name returning a complete JSON snapshot of all user-visible client settings, models, memory, plugins, MCP, skills, schedules, analytics, and state.
+pub const TOOL_CLIENT_GET_SNAPSHOT: &str = "client_get_snapshot";
+
+/// Tool name persisting a long-term memory entry directly from conversation and refreshing the live Memory view.
+pub const TOOL_CLIENT_MEMORY_REMEMBER: &str = "client_memory_remember";
+
+/// Tool name searching or listing all persisted long-term memory entries.
+pub const TOOL_CLIENT_MEMORY_RECALL: &str = "client_memory_recall";
+
+/// Tool name removing a persisted long-term memory entry by identifier (or `"all"`).
+pub const TOOL_CLIENT_MEMORY_FORGET: &str = "client_memory_forget";
+
+/// Tool name creating or updating a configured LLM provider profile.
+pub const TOOL_CLIENT_UPSERT_MODEL: &str = "client_upsert_model";
+
+/// Tool name deleting a configured LLM provider profile by identifier.
+pub const TOOL_CLIENT_DELETE_MODEL: &str = "client_delete_model";
+
+/// Tool name renaming an existing conversation thread.
+pub const TOOL_CLIENT_RENAME_THREAD: &str = "client_rename_thread";
+
+/// Tool name deleting a conversation thread by identifier.
+pub const TOOL_CLIENT_DELETE_THREAD: &str = "client_delete_thread";
+
+/// Tool name switching the active workspace root directory.
+pub const TOOL_CLIENT_SET_WORKSPACE: &str = "client_set_workspace";
+
+/// Tool name switching the active thread inline chat execution mode (`standard`, `swarm`, `goal`, `loop`, or `plan`).
+pub const TOOL_CLIENT_SET_CHAT_MODE: &str = "client_set_chat_mode";
+
+/// Tool name updating the active task charter goal, constraints, or acceptance criteria.
+pub const TOOL_CLIENT_UPDATE_CHARTER: &str = "client_update_charter";
+
 /// Canonical export format keyword for Markdown.
 pub const CLIENT_EXPORT_FORMAT_MD: &str = "md";
 
@@ -139,6 +172,22 @@ pub(crate) const CC_KEY_AUTO_SPEAK_REPLIES: &str = "auto_speak_replies";
 pub(crate) const CC_KEY_AUTO_SUBMIT_DICTATION: &str = "auto_submit_dictation";
 pub(crate) const CC_KEY_LOCALE: &str = "locale";
 pub(crate) const CC_KEY_FORMAT: &str = "format";
+pub(crate) const CC_KEY_CONTENT: &str = "content";
+pub(crate) const CC_KEY_CATEGORY: &str = "category";
+pub(crate) const CC_KEY_QUERY: &str = "query";
+pub(crate) const CC_KEY_ID: &str = "id";
+pub(crate) const CC_KEY_WIRE_API: &str = "wire_api";
+pub(crate) const CC_KEY_BASE_URL: &str = "base_url";
+pub(crate) const CC_KEY_MODEL_ID: &str = "model_id";
+pub(crate) const CC_KEY_API_KEY: &str = "api_key";
+pub(crate) const CC_KEY_CONTEXT_WINDOW: &str = "context_window";
+pub(crate) const CC_KEY_MAX_TOKENS: &str = "max_tokens";
+pub(crate) const CC_KEY_TEMPERATURE: &str = "temperature";
+pub(crate) const CC_KEY_SET_ACTIVE: &str = "set_active";
+pub(crate) const CC_KEY_OBJECTIVE: &str = "objective";
+pub(crate) const CC_KEY_GOAL: &str = "goal";
+pub(crate) const CC_KEY_CONSTRAINTS: &str = "constraints";
+pub(crate) const CC_KEY_ACCEPTANCE_CRITERIA: &str = "acceptance_criteria";
 pub(crate) const CC_KEY_AUTO_HIDE_CHROME_ON_SCROLL: &str = "auto_hide_chrome_on_scroll";
 pub(crate) const CC_KEY_DESIGN_SCHEME: &str = "design_scheme";
 pub(crate) const CC_KEY_THEME_MODE: &str = "theme_mode";

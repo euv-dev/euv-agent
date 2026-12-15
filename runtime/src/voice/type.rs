@@ -27,6 +27,10 @@ pub type NativeSttTranscribeHook = Arc<dyn Fn(&Path, &str) -> Result<String, Str
 pub(crate) type SherpaCreateOfflineTtsFn =
     unsafe extern "C" fn(*const SherpaOnnxOfflineTtsConfig) -> *const c_void;
 
+/// Result payload emitted by a parallel voice model chunk worker (`(chunk_index, byte_offset, payload)`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type VoiceDownloadChunkResult = Result<(usize, u64, Vec<u8>), String>;
+
 /// C-ABI function pointer signature for `SherpaOnnxDestroyOfflineTts`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type SherpaDestroyOfflineTtsFn = unsafe extern "C" fn(*const c_void);

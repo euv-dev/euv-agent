@@ -2156,6 +2156,20 @@ pub(crate) fn render_voice_call_overlay(
                 |tree: &mut SceneTree| {
                     tree.mark_dirty(orb_canvas, DIRTY_PAINT);
                     if state_changed {
+                        let logo_display: Display = if call_state == VoiceCallState::Inactive {
+                            Display::None
+                        } else {
+                            Display::Flex
+                        };
+                        for &logo_nid in [hd_logo_badge, hd_logo_image].iter() {
+                            if let Some(node) = tree.get_node_mut(logo_nid) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(logo_display);
+                                tree.mark_dirty(logo_nid, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        }
                         tree.set_text(status_text_node, next_status_text.to_string());
                         if let Some(node) = tree.get_node_mut(status_dot) {
                             let _: &mut PaintStyle = node

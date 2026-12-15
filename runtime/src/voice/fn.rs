@@ -711,7 +711,109 @@ fn fetch_http_range_with_retries(
     })
 }
 
-/// Streams a remote file at `url` to `dest_path` via atomic `.part` write, HTTP redirect following, 8 MiB `Range` chunking (bypassing the 64 MiB single-response cap), and live progress reporting.
+/// Persists a `VoiceDownloadResumeManifest` checkpoint next to the `.part` file so interrupted downloads resume cleanly.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination checkpoint JSON path (`<file>.part.json`).
+/// - `&str` - Canonical download URL.
+/// - `u64` - Total expected byte length.
+/// - `u64` - Chunk stride in bytes.
+/// - `&BTreeSet<usize>` - Completed zero-based chunk indices.
+#[cfg(not(target_arch = "wasm32"))]
+fn persist_download_resume_manifest(
+    manifest_path: &Path,
+    url: &str,
+    total_bytes: u64,
+    chunk_size: u64,
+    completed: &BTreeSet<usize>,
+) {
+    let manifest: VoiceDownloadResumeManifest = VoiceDownloadResumeManifest::new(
+        url.to_string(),
+        total_bytes,
+        chunk_size,
+        completed.iter().copied().collect(),
+    );
+    if let Ok(json_str) = to_string(&manifest) {
+        let _: Result<(), io::Error> = fs::write(manifest_path, json_str);
+    }
+}
+
+/// Loads an existing resumable chunk checkpoint if it matches `(url, total_bytes, chunk_size)` and the `.part` file has the expected pre-allocated length.
+///
+/// # Arguments
+///
+/// - `&Path` - Partial download data file path (`<file>.part`).
+/// - `&Path` - Checkpoint metadata JSON path (`<file>.part.json`).
+/// - `&str` - Canonical download URL.
+/// - `u64` - Authoritative total byte length reported by the server.
+/// - `u64` - Fixed chunk stride in bytes.
+/// - `usize` - Total chunk count for this file.
+///
+/// # Returns
+///
+/// - `BTreeSet<usize>` - Validated set of already-persisted chunk indices (empty when starting fresh).
+#[cfg(not(target_arch = "wasm32"))]
+fn load_resumable_download_chunks(
+    part_path: &Path,
+    manifest_path: &Path,
+    url: &str,
+    total_bytes: u64,
+    chunk_size: u64,
+    total_chunks: usize,
+) -> BTreeSet<usize> {
+    let part_ok: bool = fs::metadata(part_path)
+        .map(|meta: Metadata| meta.len() == total_bytes)
+        .unwrap_or(false);
+    if !part_ok {
+        return BTreeSet::new();
+    }
+    let raw: String = match fs::read_to_string(manifest_path) {
+        Ok(text) => text,
+        Err(_) => return BTreeSet::new(),
+    };
+    let manifest: VoiceDownloadResumeManifest = match from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(_) => return BTreeSet::new(),
+    };
+    if manifest.get_url().as_str() != url
+        || manifest.get_total_bytes() != total_bytes
+        || manifest.get_chunk_size() != chunk_size
+    {
+        return BTreeSet::new();
+    }
+    manifest
+        .get_completed_chunks()
+        .iter()
+        .copied()
+        .filter(|idx: &usize| *idx < total_chunks)
+        .collect()
+}
+
+/// Computes the inclusive `(start, end)` byte range and byte length for chunk `chunk_idx`.
+///
+/// # Arguments
+///
+/// - `usize` - Zero-based chunk index.
+/// - `u64` - Fixed chunk stride in bytes.
+/// - `u64` - Total file size in bytes.
+///
+/// # Returns
+///
+/// - `(u64, u64, u64)` - `(start_byte, inclusive_end_byte, expected_len)`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn compute_download_chunk_bounds(chunk_idx: usize, chunk_size: u64, total: u64) -> (u64, u64, u64) {
+    let start: u64 = (chunk_idx as u64).saturating_mul(chunk_size);
+    let end: u64 = start
+        .saturating_add(chunk_size)
+        .saturating_sub(1)
+        .min(total.saturating_sub(1));
+    let expected_len: u64 = end.saturating_sub(start).saturating_add(1);
+    (start, end, expected_len)
+}
+
+/// Streams a remote file at `url` to `dest_path` using parallel HTTP `Range` workers, automatic per-chunk retries, persistent `.part`/`.part.json` resume checkpoints, and live progress reporting.
 ///
 /// # Arguments
 ///
@@ -731,26 +833,57 @@ pub fn download_url_to_file_with_progress<F>(
 where
     F: FnMut(u64, Option<u64>, &str),
 {
+    download_url_to_file_parallel_with_options(
+        url,
+        dest_path,
+        VOICE_RANGE_CHUNK_BYTES,
+        VOICE_DOWNLOAD_PARALLEL_WORKERS,
+        on_progress,
+    )
+}
+
+/// Streams a remote file at `url` to `dest_path` with explicit chunk stride and parallel worker concurrency, preserving `.part` checkpoints on transient failure for seamless resume.
+///
+/// # Arguments
+///
+/// - `&str` - Source HTTP or HTTPS URL.
+/// - `&Path` - Final destination file path on disk.
+/// - `u64` - Fixed HTTP `Range` chunk stride in bytes.
+/// - `usize` - Maximum parallel worker threads.
+/// - `&mut F` - Progress callback invoked with `(downloaded_bytes, total_bytes_opt, status_label)`.
+///
+/// # Returns
+///
+/// - `Result<u64, String>` - Total bytes written on success or descriptive error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn download_url_to_file_parallel_with_options<F>(
+    url: &str,
+    dest_path: &Path,
+    chunk_size: u64,
+    worker_count: usize,
+    on_progress: &mut F,
+) -> Result<u64, String>
+where
+    F: FnMut(u64, Option<u64>, &str),
+{
     if let Some(parent) = dest_path.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)
             .map_err(|err: io::Error| format!("create download dir failed: {err}"))?;
     }
-    let part_name: String = format!(
-        "{}.{VOICE_PART_EXT}",
-        dest_path
-            .file_name()
-            .and_then(|n: &OsStr| n.to_str())
-            .unwrap_or(VOICE_ARCHIVE_DEFAULT_NAME)
-    );
-    let part_path: PathBuf = dest_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(part_name);
+    let base_name: &str = dest_path
+        .file_name()
+        .and_then(|n: &OsStr| n.to_str())
+        .unwrap_or(VOICE_ARCHIVE_DEFAULT_NAME);
+    let parent_dir: &Path = dest_path.parent().unwrap_or_else(|| Path::new("."));
+    let part_path: PathBuf = parent_dir.join(format!("{base_name}.{VOICE_PART_EXT}"));
+    let manifest_path: PathBuf = parent_dir.join(format!("{base_name}.{VOICE_PART_MANIFEST_EXT}"));
     let asset_kind: BinaryAssetKind = infer_binary_asset_kind_from_path(dest_path);
+    let stride: u64 = chunk_size.max(1);
     let client: HttpClient = build_voice_download_http_client(VOICE_DOWNLOAD_TIMEOUT_SECS);
-    let probe_end: u64 = VOICE_DOWNLOAD_PROBE_BYTES.saturating_sub(1);
+    let probe_len: u64 = VOICE_DOWNLOAD_PROBE_BYTES.min(stride);
+    let probe_end: u64 = probe_len.saturating_sub(1);
     let probe_res: Result<HttpResponse, String> =
         fetch_http_range_with_retries(&client, url, 0, probe_end);
     match probe_res {
@@ -765,60 +898,228 @@ where
                 None
             };
             validate_binary_download_payload(first_bytes, expected_full_len, asset_kind)?;
-            let mut file: File = File::create(&part_path)
-                .map_err(|err: io::Error| format!("create temp download file failed: {err}"))?;
-            file.write_all(first_bytes)
-                .map_err(|err: io::Error| format!("write download chunk failed: {err}"))?;
-            let mut written: u64 = first_bytes.len() as u64;
-            if status == 206 {
-                let total_opt: Option<u64> = first_resp
+            let total_opt: Option<u64> = if status == 206 {
+                first_resp
                     .get_header(VOICE_HEADER_CONTENT_RANGE)
-                    .and_then(parse_content_range_total);
-                on_progress(written, total_opt, "");
-                if let Some(total) = total_opt {
-                    while written < total {
-                        let chunk_end: u64 = written
-                            .saturating_add(VOICE_RANGE_CHUNK_BYTES)
-                            .saturating_sub(1)
-                            .min(total.saturating_sub(1));
-                        let chunk_resp: HttpResponse =
-                            fetch_http_range_with_retries(&client, url, written, chunk_end)?;
-                        let chunk_bytes: &[u8] = chunk_resp.bytes();
-                        if chunk_bytes.is_empty() {
-                            let _: Result<(), io::Error> = fs::remove_file(&part_path);
-                            return Err(format!(
-                                "unexpected EOF at byte {written}/{total} from {url}"
-                            ));
+                    .and_then(parse_content_range_total)
+            } else {
+                None
+            };
+            if status != 206 || total_opt.is_none() {
+                let mut file: File = File::create(&part_path)
+                    .map_err(|err: io::Error| format!("create temp download file failed: {err}"))?;
+                file.write_all(first_bytes)
+                    .map_err(|err: io::Error| format!("write download chunk failed: {err}"))?;
+                file.flush()
+                    .map_err(|err: io::Error| format!("flush temp download file failed: {err}"))?;
+                drop(file);
+                let _: Result<(), io::Error> = fs::remove_file(&manifest_path);
+                let written: u64 = first_bytes.len() as u64;
+                fs::rename(&part_path, dest_path)
+                    .map_err(|err: io::Error| format!("commit downloaded file failed: {err}"))?;
+                on_progress(written, Some(written), "");
+                return Ok(written);
+            }
+            let total: u64 = total_opt.unwrap_or(0);
+            if total == 0 {
+                let _: Result<(), io::Error> = fs::remove_file(&part_path);
+                let _: Result<(), io::Error> = fs::remove_file(&manifest_path);
+                return Err(format!("downloaded empty file from {url}"));
+            }
+            let first_len: u64 = first_bytes.len() as u64;
+            let stride: u64 = if first_len > 0 && first_len < probe_len && first_len < total {
+                stride.min(first_len)
+            } else {
+                stride
+            };
+            let total_chunks: usize = total.div_ceil(stride) as usize;
+            let mut completed: BTreeSet<usize> = load_resumable_download_chunks(
+                &part_path,
+                &manifest_path,
+                url,
+                total,
+                stride,
+                total_chunks,
+            );
+            let mut part_file: File = if completed.is_empty() {
+                let fresh: File = OpenOptions::new()
+                    .create(true)
+                    .truncate(true)
+                    .read(true)
+                    .write(true)
+                    .open(&part_path)
+                    .map_err(|err: io::Error| format!("create temp download file failed: {err}"))?;
+                fresh
+                    .set_len(total)
+                    .map_err(|err: io::Error| format!("preallocate temp file failed: {err}"))?;
+                fresh
+            } else {
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&part_path)
+                    .map_err(|err: io::Error| format!("reopen temp download file failed: {err}"))?
+            };
+            let (_, _, chunk0_len): (u64, u64, u64) =
+                compute_download_chunk_bounds(0, stride, total);
+            if !completed.contains(&0) && (first_bytes.len() as u64) == chunk0_len {
+                let _: u64 = part_file
+                    .seek(SeekFrom::Start(0))
+                    .map_err(|err: io::Error| format!("seek temp download file failed: {err}"))?;
+                part_file
+                    .write_all(first_bytes)
+                    .map_err(|err: io::Error| format!("write download chunk failed: {err}"))?;
+                let _: bool = completed.insert(0);
+                persist_download_resume_manifest(&manifest_path, url, total, stride, &completed);
+            }
+            let mut downloaded_bytes: u64 = completed
+                .iter()
+                .map(|idx: &usize| compute_download_chunk_bounds(*idx, stride, total).2)
+                .sum();
+            on_progress(downloaded_bytes, Some(total), "");
+            let pending_chunks: Vec<usize> = (0..total_chunks)
+                .filter(|idx: &usize| !completed.contains(idx))
+                .collect();
+            if !pending_chunks.is_empty() {
+                let pending_arc: Arc<Vec<usize>> = Arc::new(pending_chunks);
+                let cursor: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+                let abort_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+                let effective_workers: usize = worker_count
+                    .clamp(1, VOICE_DOWNLOAD_PARALLEL_WORKERS)
+                    .min(pending_arc.len());
+                let (tx, rx): (
+                    Sender<VoiceDownloadChunkResult>,
+                    Receiver<VoiceDownloadChunkResult>,
+                ) = channel();
+                let mut workers: Vec<JoinHandle<()>> = Vec::with_capacity(effective_workers);
+                for _ in 0..effective_workers {
+                    let tx_w: Sender<VoiceDownloadChunkResult> = tx.clone();
+                    let pending_w: Arc<Vec<usize>> = Arc::clone(&pending_arc);
+                    let cursor_w: Arc<AtomicUsize> = Arc::clone(&cursor);
+                    let abort_w: Arc<AtomicBool> = Arc::clone(&abort_flag);
+                    let url_w: String = url.to_string();
+                    let handle: JoinHandle<()> = spawn(move || {
+                        let worker_client: HttpClient =
+                            build_voice_download_http_client(VOICE_DOWNLOAD_TIMEOUT_SECS);
+                        loop {
+                            if abort_w.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let pos: usize = cursor_w.fetch_add(1, Ordering::AcqRel);
+                            let Some(&chunk_idx) = pending_w.get(pos) else {
+                                break;
+                            };
+                            let (c_start, c_end, expected_len): (u64, u64, u64) =
+                                compute_download_chunk_bounds(chunk_idx, stride, total);
+                            match fetch_http_range_with_retries(
+                                &worker_client,
+                                &url_w,
+                                c_start,
+                                c_end,
+                            ) {
+                                Ok(resp) => {
+                                    let bytes: Vec<u8> = resp.bytes().to_vec();
+                                    if bytes.len() as u64 != expected_len {
+                                        abort_w.store(true, Ordering::Release);
+                                        let _: bool = tx_w
+                                            .send(Err(format!(
+                                                "{HTTP_ERR_CONTENT_LENGTH_MISMATCH}: chunk {chunk_idx} expected {expected_len} bytes, got {}",
+                                                bytes.len()
+                                            )))
+                                            .is_ok();
+                                        break;
+                                    }
+                                    if tx_w.send(Ok((chunk_idx, c_start, bytes))).is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(err) => {
+                                    abort_w.store(true, Ordering::Release);
+                                    let _: bool = tx_w.send(Err(err)).is_ok();
+                                    break;
+                                }
+                            }
                         }
-                        file.write_all(chunk_bytes).map_err(|err: io::Error| {
-                            format!("write download chunk failed: {err}")
-                        })?;
-                        written = written.saturating_add(chunk_bytes.len() as u64);
-                        on_progress(written, Some(total), "");
-                    }
-                    if written != total {
-                        let _: Result<(), io::Error> = fs::remove_file(&part_path);
-                        return Err(format!(
-                            "{HTTP_ERR_CONTENT_LENGTH_MISMATCH}: expected {total} bytes, got {written}"
-                        ));
+                    });
+                    workers.push(handle);
+                }
+                drop(tx);
+                let mut first_error: Option<String> = None;
+                for msg in rx {
+                    match msg {
+                        Ok((chunk_idx, c_start, bytes)) => {
+                            if let Err(err) = part_file
+                                .seek(SeekFrom::Start(c_start))
+                                .and_then(|_| part_file.write_all(&bytes))
+                            {
+                                abort_flag.store(true, Ordering::Release);
+                                if first_error.is_none() {
+                                    first_error =
+                                        Some(format!("write download chunk failed: {err}"));
+                                }
+                                continue;
+                            }
+                            let _: bool = completed.insert(chunk_idx);
+                            downloaded_bytes = downloaded_bytes.saturating_add(bytes.len() as u64);
+                            persist_download_resume_manifest(
+                                &manifest_path,
+                                url,
+                                total,
+                                stride,
+                                &completed,
+                            );
+                            on_progress(downloaded_bytes, Some(total), "");
+                        }
+                        Err(err) => {
+                            abort_flag.store(true, Ordering::Release);
+                            if first_error.is_none() {
+                                first_error = Some(err);
+                            }
+                        }
                     }
                 }
-            } else {
-                on_progress(written, Some(written), "");
+                for worker in workers {
+                    let _: bool = worker.join().is_ok();
+                }
+                if let Some(err) = first_error {
+                    let _: Result<(), io::Error> = part_file.flush();
+                    persist_download_resume_manifest(
+                        &manifest_path,
+                        url,
+                        total,
+                        stride,
+                        &completed,
+                    );
+                    return Err(err);
+                }
             }
-            file.flush()
+            if completed.len() != total_chunks || downloaded_bytes != total {
+                let _: Result<(), io::Error> = part_file.flush();
+                persist_download_resume_manifest(&manifest_path, url, total, stride, &completed);
+                return Err(format!(
+                    "{HTTP_ERR_CONTENT_LENGTH_MISMATCH}: expected {total} bytes, got {downloaded_bytes}"
+                ));
+            }
+            part_file
+                .flush()
                 .map_err(|err: io::Error| format!("flush temp download file failed: {err}"))?;
-            drop(file);
+            drop(part_file);
+            let _: Result<(), io::Error> = fs::remove_file(&manifest_path);
             fs::rename(&part_path, dest_path)
                 .map_err(|err: io::Error| format!("commit downloaded file failed: {err}"))?;
-            Ok(written)
+            on_progress(total, Some(total), "");
+            Ok(total)
         }
         Err(http_err) => {
             if let Some(curl_bin) = resolve_voice_runner_binary(&[VOICE_CMD_CURL]) {
                 let output: Output = Command::new(&curl_bin)
                     .arg("-fL")
+                    .arg("-C")
+                    .arg("-")
                     .arg("--retry")
-                    .arg("3")
+                    .arg("4")
+                    .arg("--retry-delay")
+                    .arg("2")
                     .arg("--connect-timeout")
                     .arg("30")
                     .arg("-o")
@@ -829,7 +1130,6 @@ where
                         format!("download failed ({http_err}); curl launch failed: {err}")
                     })?;
                 if !output.status.success() {
-                    let _: Result<(), io::Error> = fs::remove_file(&part_path);
                     let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
                     return Err(format!(
                         "download failed ({http_err}); curl error: {stderr}"
@@ -850,8 +1150,10 @@ where
                     validate_binary_download_payload(&head_buf[..head_len], None, asset_kind)
                 {
                     let _: Result<(), io::Error> = fs::remove_file(&part_path);
+                    let _: Result<(), io::Error> = fs::remove_file(&manifest_path);
                     return Err(val_err);
                 }
+                let _: Result<(), io::Error> = fs::remove_file(&manifest_path);
                 fs::rename(&part_path, dest_path)
                     .map_err(|err: io::Error| format!("commit downloaded file failed: {err}"))?;
                 on_progress(size, Some(size), "");

@@ -2494,3 +2494,309 @@ fn round7_subagent_batch_dispatch_binds_results_to_origin_thread_only() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn round8_ai_full_client_control_memory_and_ui_layout_invariants() {
+    let ws: PathBuf = make_app_temp_dir("round8_ai_ctrl_mem");
+    let alt_ws: PathBuf = make_app_temp_dir("round8_ai_ctrl_alt");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let active_tid: String = state.get_active_thread_id().get_untracked();
+    let second_tid: String = state.create_new_thread();
+    state.select_thread(&active_tid);
+    let mut prog_seed: ProgressiveContextState = state.get_progressive_state().get_untracked();
+    let mut mcp_srv: DiscoveredMcpServer = DiscoveredMcpServer::default();
+    let _: &mut DiscoveredMcpServer = mcp_srv
+        .set_name("r8-mcp".to_string())
+        .set_transport("stdio".to_string())
+        .set_command_or_url("echo".to_string())
+        .set_args(vec!["ok".to_string()]);
+    let _: &mut ProgressiveContextState = prog_seed.set_mcp_servers(vec![mcp_srv]);
+    let _: bool = state.get_progressive_state().set(prog_seed);
+    let _: bool = state.get_paired_pcs().set(vec![PairedPcProfile::new(
+        "pc-r8-snap".to_string(),
+        "Snap PC".to_string(),
+        "http://127.0.0.1:1".to_string(),
+        "tok".to_string(),
+        "ws".to_string(),
+        "gpt-5".to_string(),
+    )]);
+    let _: Result<(), PluginActionError> = state.toggle_plugin(PLUGIN_ID_BUILTIN_MEMORY, false);
+    for tool_name in [
+        TOOL_CLIENT_GET_SNAPSHOT,
+        TOOL_CLIENT_MEMORY_REMEMBER,
+        TOOL_CLIENT_MEMORY_RECALL,
+        TOOL_CLIENT_MEMORY_FORGET,
+        TOOL_CLIENT_UPSERT_MODEL,
+        TOOL_CLIENT_DELETE_MODEL,
+        TOOL_CLIENT_RENAME_THREAD,
+        TOOL_CLIENT_DELETE_THREAD,
+        TOOL_CLIENT_SET_WORKSPACE,
+        TOOL_CLIENT_SET_CHAT_MODE,
+        TOOL_CLIENT_UPDATE_CHARTER,
+    ] {
+        assert!(ClientControlAction::is_client_control_tool(tool_name));
+    }
+    let snap_action: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_GET_SNAPSHOT, "{}").unwrap();
+    assert_eq!(snap_action.tool_name(), TOOL_CLIENT_GET_SNAPSHOT);
+    let snap_val: Value = state
+        .execute_client_control_action_for_thread(&active_tid, snap_action)
+        .unwrap();
+    assert_eq!(snap_val.get("ok").and_then(Value::as_bool), Some(true));
+    assert!(snap_val.get("models").is_some());
+    assert!(snap_val.get("plugins").is_some());
+    assert!(snap_val.get("long_term_memory").is_some());
+    assert!(snap_val.get("analytics").is_some());
+    assert!(snap_val.get("task_charter").is_some());
+    let mem_add: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_MEMORY_REMEMBER,
+        r#"{"content":"Always prefer rust-standards strict types","category":"preference"}"#,
+    )
+    .unwrap();
+    assert_eq!(mem_add.tool_name(), TOOL_CLIENT_MEMORY_REMEMBER);
+    let mem_add_out: Value = state
+        .execute_client_control_action_for_thread(&active_tid, mem_add)
+        .unwrap();
+    assert_eq!(mem_add_out.get("ok").and_then(Value::as_bool), Some(true));
+    let mem_recall_all: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_MEMORY_RECALL, "{}").unwrap();
+    assert_eq!(mem_recall_all.tool_name(), TOOL_CLIENT_MEMORY_RECALL);
+    let mem_list_val: Value = state
+        .execute_client_control_action_for_thread(&active_tid, mem_recall_all)
+        .unwrap();
+    assert!(
+        mem_list_val
+            .to_string()
+            .contains("Always prefer rust-standards strict types")
+    );
+    let mem_recall_q: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_MEMORY_RECALL,
+        r#"{"query":"rust-standards"}"#,
+    )
+    .unwrap();
+    let mem_q_val: Value = state
+        .execute_client_control_action_for_thread(&active_tid, mem_recall_q)
+        .unwrap();
+    assert!(mem_q_val.to_string().contains("rust-standards"));
+    let mem_id: String = mem_add_out
+        .get("entry")
+        .and_then(|e: &Value| e.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("all")
+        .to_string();
+    let mem_forget: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_MEMORY_FORGET,
+        &format!(r#"{{"id":"{mem_id}"}}"#),
+    )
+    .unwrap();
+    assert_eq!(mem_forget.tool_name(), TOOL_CLIENT_MEMORY_FORGET);
+    let mem_forget_out: Value = state
+        .execute_client_control_action_for_thread(&active_tid, mem_forget)
+        .unwrap();
+    assert_eq!(
+        mem_forget_out.get("ok").and_then(Value::as_bool),
+        Some(true)
+    );
+    let upsert_payload: String = json!({
+        "profile_id": "r8-model",
+        "name": "Round8 LLM",
+        "wire_api": "openai_chat",
+        "base_url": "https://api.example.com/v1",
+        "model_id": "gpt-5",
+        "api_key": "sk-r8-secret",
+        "context_window": 128000,
+        "max_tokens": 4096,
+        "temperature": 0.3,
+        "set_active": true,
+    })
+    .to_string();
+    let upsert_model: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_UPSERT_MODEL, &upsert_payload).unwrap();
+    assert_eq!(upsert_model.tool_name(), TOOL_CLIENT_UPSERT_MODEL);
+    let upsert_out: Value = state
+        .execute_client_control_action_for_thread(&active_tid, upsert_model)
+        .unwrap();
+    assert_eq!(upsert_out.get("ok").and_then(Value::as_bool), Some(true));
+    let upsert_update_payload: String = json!({
+        "profile_id": "r8-model",
+        "name": "Round8 LLM Updated",
+        "base_url": "https://api.example.com/v1",
+        "model_id": "gpt-5-mini",
+        "set_active": false,
+    })
+    .to_string();
+    let upsert_update: ClientControlAction =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_UPSERT_MODEL, &upsert_update_payload)
+            .unwrap();
+    let upsert_update_out: Value = state
+        .execute_client_control_action_for_thread(&active_tid, upsert_update)
+        .unwrap();
+    assert_eq!(
+        upsert_update_out.get("active").and_then(Value::as_bool),
+        Some(false)
+    );
+    let snap_after_model: Value = state
+        .execute_client_control_action_for_thread(
+            &active_tid,
+            ClientControlAction::GetClientSnapshot,
+        )
+        .unwrap();
+    assert!(!snap_after_model.to_string().contains("sk-r8-secret"));
+    let del_missing: Result<Value, String> = state.execute_client_control_action_for_thread(
+        &active_tid,
+        ClientControlAction::DeleteModel {
+            profile_id: "nonexistent-r8".to_string(),
+        },
+    );
+    assert!(del_missing.is_err());
+    let del_model: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_DELETE_MODEL,
+        r#"{"profile_id":"r8-model"}"#,
+    )
+    .unwrap();
+    assert_eq!(del_model.tool_name(), TOOL_CLIENT_DELETE_MODEL);
+    let del_out: Value = state
+        .execute_client_control_action_for_thread(&active_tid, del_model)
+        .unwrap();
+    assert_eq!(del_out.get("ok").and_then(Value::as_bool), Some(true));
+    let rename_ok: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_RENAME_THREAD,
+        &format!(r#"{{"thread_id":"{second_tid}","title":"Renamed R8"}}"#),
+    )
+    .unwrap();
+    assert_eq!(rename_ok.tool_name(), TOOL_CLIENT_RENAME_THREAD);
+    assert!(
+        state
+            .execute_client_control_action_for_thread(&active_tid, rename_ok)
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action_for_thread(
+                &active_tid,
+                ClientControlAction::RenameThread {
+                    thread_id: "missing-tid".to_string(),
+                    title: "Nope".to_string(),
+                },
+            )
+            .is_err()
+    );
+    let del_thread: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_DELETE_THREAD,
+        &format!(r#"{{"thread_id":"{second_tid}"}}"#),
+    )
+    .unwrap();
+    assert_eq!(del_thread.tool_name(), TOOL_CLIENT_DELETE_THREAD);
+    assert!(
+        state
+            .execute_client_control_action_for_thread(&active_tid, del_thread)
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action_for_thread(
+                &active_tid,
+                ClientControlAction::DeleteThread {
+                    thread_id: "missing-tid".to_string(),
+                },
+            )
+            .is_err()
+    );
+    let alt_ws_str: String = alt_ws.to_string_lossy().to_string();
+    let set_ws: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_SET_WORKSPACE,
+        &json!({ "path": alt_ws_str }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(set_ws.tool_name(), TOOL_CLIENT_SET_WORKSPACE);
+    assert!(
+        state
+            .execute_client_control_action_for_thread(&active_tid, set_ws)
+            .is_ok()
+    );
+    for (mode_raw, obj_json) in [
+        ("swarm_default", r#"{"mode":"swarm"}"#),
+        ("swarm", r#"{"mode":"swarm","objective":"Ship R8"}"#),
+        ("goal", r#"{"mode":"goal","objective":"Zero overflows"}"#),
+        ("loop", r#"{"mode":"loop","objective":"Check CI"}"#),
+        ("plan", r#"{"mode":"plan","objective":"Design UI"}"#),
+        ("standard", r#"{"mode":"standard"}"#),
+    ] {
+        let mode_act: ClientControlAction =
+            ClientControlAction::from_tool_call(TOOL_CLIENT_SET_CHAT_MODE, obj_json).unwrap();
+        assert_eq!(mode_act.tool_name(), TOOL_CLIENT_SET_CHAT_MODE);
+        let mode_res: Value = state
+            .execute_client_control_action_for_thread(&active_tid, mode_act)
+            .unwrap();
+        assert_eq!(mode_res.get("ok").and_then(Value::as_bool), Some(true));
+        assert!(!mode_raw.is_empty());
+    }
+    assert!(
+        state
+            .execute_client_control_action_for_thread(
+                &active_tid,
+                ClientControlAction::SetChatMode {
+                    mode: "bogus".to_string(),
+                    objective: None,
+                },
+            )
+            .is_err()
+    );
+    let charter_act: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_UPDATE_CHARTER,
+        r#"{"goal":"Full self-configuration","constraints":["Keep zero overflow"],"acceptance_criteria":["All tests green"]}"#,
+    )
+    .unwrap();
+    assert_eq!(charter_act.tool_name(), TOOL_CLIENT_UPDATE_CHARTER);
+    let charter_out: Value = state
+        .execute_client_control_action_for_thread(&active_tid, charter_act)
+        .unwrap();
+    assert_eq!(charter_out.get("ok").and_then(Value::as_bool), Some(true));
+    assert_eq!(
+        state.get_task_charter().get_untracked().get_goal().as_str(),
+        "Full self-configuration"
+    );
+    let remote_tid: String = state.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+        pc_id: "pc-r8-iso".to_string(),
+        pc_name: "Remote R8".to_string(),
+    });
+    assert!(
+        state
+            .execute_client_control_action_for_thread(
+                &remote_tid,
+                ClientControlAction::MemoryRemember {
+                    content: "blocked".to_string(),
+                    category: None,
+                },
+            )
+            .is_err()
+    );
+    assert!(!compute_chat_has_unread_below(
+        SmartScrollAction::UserScrolledAway,
+        0.0,
+        600.0,
+        600.0,
+        true
+    ));
+    assert!(!compute_chat_has_unread_below(
+        SmartScrollAction::UserScrolledAway,
+        400.0,
+        600.0,
+        1000.0,
+        true
+    ));
+    assert!(compute_chat_has_unread_below(
+        SmartScrollAction::UserScrolledAway,
+        120.0,
+        600.0,
+        1200.0,
+        true
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&alt_ws);
+}

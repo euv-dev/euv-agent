@@ -1227,13 +1227,6 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
             bind_children: build_board_children
         }
     };
-    let post_input: NodeId = view! {
-        EuvInput {
-            value: state.get_swarm_post_input()
-            placeholder: SWARM_POST_PLACEHOLDER.to_string()
-            tokens: live_tok
-        }
-    };
     let st_post: AgentClientState = state.clone();
     let on_post = move |_: &Event| {
         let body: String = st_post.get_swarm_post_input().get_untracked();
@@ -1248,17 +1241,25 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
             let _: bool = st_post.get_swarm_post_input().set_if_changed(String::new());
         }
     };
+    let post_btn_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
+    };
     let post_btn: NodeId = view! {
         EuvButton {
             label: SWARM_BTN_POST.to_string()
             tokens: live_tok
             small()
+            style: post_btn_style
             on_click: on_post
         }
     };
-    let post_actions: NodeId = view! {
-        EuvActionRow {
-            { post_btn }
+    let post_row: NodeId = view! {
+        EuvInput {
+            value: state.get_swarm_post_input()
+            placeholder: SWARM_POST_PLACEHOLDER.to_string()
+            tokens: live_tok
+            trailing: post_btn
         }
     };
     view! {
@@ -1267,8 +1268,7 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
             subtitle: SWARM_SEC_BOARD_SUB
             tokens: live_tok
             { board_host }
-            { post_input }
-            { post_actions }
+            { post_row }
         }
     }
 }
