@@ -439,7 +439,8 @@ impl AgentClientState {
         let init_form_key: String = seed_profile
             .as_ref()
             .map(|p: &ModelProviderProfile| p.get_api_key().clone())
-            .unwrap_or_else(|| PRESET_KEY_OPENAI.to_string());
+            .filter(|k: &String| !k.trim().starts_with(ENV_SECRET_PREFIX))
+            .unwrap_or_default();
         let init_form_model: String = seed_profile
             .as_ref()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
@@ -673,6 +674,20 @@ impl AgentClientState {
                 ThreadExecutionTarget::Local,
             )
         };
+        let default_permission_mode: PermissionMode = initial_policy.get_mode();
+        let (initial_chat_execution_mode, initial_composer_draft): (ChatExecutionMode, String) =
+            initial_threads
+                .iter()
+                .find(|t: &&AgentConversationThread| {
+                    t.get_id().as_str() == initial_active_thread_id.as_str()
+                })
+                .map(|t: &AgentConversationThread| {
+                    (
+                        t.get_chat_execution_mode().clone(),
+                        t.get_composer_draft().clone(),
+                    )
+                })
+                .unwrap_or((ChatExecutionMode::Standard, String::new()));
         if !initial_active_thread_target.is_remote()
             && let Some(saved_mode) = initial_threads
                 .iter()
@@ -831,7 +846,7 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             pending_dynamic_fetches: Rc::new(RefCell::new(Vec::new())),
             streaming_msg_author: Signal::new(CHAT_AUTHOR_CLIENT.to_string()),
-            composer_draft: Signal::new(String::new()),
+            composer_draft: Signal::new(initial_composer_draft),
             composer_streaming: Signal::new(false),
             queued_user_prompts: Signal::new(initial_queued_prompts),
             active_llm_generation: Rc::new(Cell::new(0)),
@@ -859,7 +874,7 @@ impl AgentClientState {
             progressive_state: Signal::new(initial_progressive),
             selected_skill_id: Signal::new(String::new()),
             swarm_session: Signal::new(initial_swarm),
-            chat_execution_mode: Signal::new(ChatExecutionMode::Standard),
+            chat_execution_mode: Signal::new(initial_chat_execution_mode),
             swarm_board_snapshot: Signal::new(SwarmBoardSnapshot::default()),
             swarm_board_engine: SwarmBoardEngine::create(),
             swarm_kanban_columns: Signal::new(initial_kanban),
@@ -911,6 +926,8 @@ impl AgentClientState {
             voice_studio_notice: Signal::new(String::new()),
             #[cfg(not(target_arch = "wasm32"))]
             pending_voice_rxs: Rc::new(RefCell::new(Vec::new())),
+            #[cfg(not(target_arch = "wasm32"))]
+            voice_status_last_poll_ms: Rc::new(Cell::new(0)),
             subagent_scheduler,
             analytics_store,
             analytics_granularity: Signal::new(initial_analytics_gran),
@@ -986,7 +1003,11 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             threads_last_persisted_at: Rc::new(Cell::new(None)),
             deferred_post_frame1_done: Rc::new(Cell::new(!defer_startup_scans)),
+            default_permission_mode,
+            session_isolations: Rc::new(RefCell::new(BTreeMap::new())),
+            subagent_task_threads: Rc::new(RefCell::new(BTreeMap::new())),
         };
+        client.capture_active_session_isolation();
         client.sync_voice_engine_fallback_credentials();
         client.sync_pc_bridge_active_model();
         client.sync_shared_config_export();
@@ -1202,8 +1223,244 @@ impl AgentClientState {
         let _: Result<(), String> = save_threads_bundle(&threads_path, &bundle);
     }
 
+    /// Captures all session-scoped runtime and UI state from the active foreground signals into [`Self::session_isolations`] for the current thread.
+    pub fn capture_active_session_isolation(&self) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if active_id.is_empty() {
+            return;
+        }
+        let mut iso: ThreadSessionIsolation = ThreadSessionIsolation::default();
+        let _: &mut ThreadSessionIsolation = iso
+            .set_permission_mode(self.get_permission_policy().get_untracked().get_mode())
+            .set_chat_execution_mode(self.get_chat_execution_mode().get_untracked())
+            .set_swarm_board_active(self.swarm_board_engine().is_active())
+            .set_swarm_board_snapshot(self.swarm_board_engine().snapshot())
+            .set_swarm_session(self.get_swarm_session().get_untracked())
+            .set_composer_draft(self.get_composer_draft().get_untracked())
+            .set_pending_attachments(self.get_pending_attachments().get_untracked())
+            .set_chat_inspector_tab(self.get_chat_inspector_tab().get_untracked())
+            .set_session_total_tokens(self.get_session_total_tokens().get())
+            .set_last_turn_elapsed_ms(self.get_last_turn_elapsed_ms().get())
+            .set_last_context_tokens(self.get_last_context_tokens().get());
+        let Self {
+            session_isolations, ..
+        } = self;
+        let _: Option<ThreadSessionIsolation> =
+            session_isolations.borrow_mut().insert(active_id, iso);
+    }
+
+    /// Restores every session-scoped signal and engine handle strictly for `thread_id` so YOLO, Swarm, drafts, attachments, telemetry, and inspector tabs never bleed across sessions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier being activated.
+    /// - `Option<&AgentConversationThread>` - Optional persisted thread metadata providing cold-start defaults when no in-memory snapshot exists yet.
+    fn restore_session_isolation(
+        &self,
+        thread_id: &str,
+        thread_opt: Option<&AgentConversationThread>,
+    ) {
+        let is_remote: bool = thread_opt
+            .map(|t: &AgentConversationThread| t.get_execution_target().is_remote())
+            .unwrap_or_else(|| self.thread_execution_target(thread_id).is_remote());
+        let restored: ThreadSessionIsolation = {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Some(existing) = session_isolations.borrow().get(thread_id).cloned() {
+                existing
+            } else {
+                let perm_mode: PermissionMode = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.get_permission_mode())
+                    .unwrap_or(self.get_default_permission_mode());
+                let exec_mode: ChatExecutionMode = thread_opt
+                    .map(|t: &AgentConversationThread| t.get_chat_execution_mode().clone())
+                    .unwrap_or(ChatExecutionMode::Standard);
+                let draft: String = thread_opt
+                    .map(|t: &AgentConversationThread| t.get_composer_draft().clone())
+                    .unwrap_or_default();
+                let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
+                let _: &mut ThreadSessionIsolation = fresh
+                    .set_permission_mode(perm_mode)
+                    .set_chat_execution_mode(exec_mode)
+                    .set_swarm_board_active(false)
+                    .set_swarm_board_snapshot(SwarmBoardSnapshot::default())
+                    .set_swarm_session(SwarmSession::default())
+                    .set_composer_draft(draft)
+                    .set_pending_attachments(Vec::new())
+                    .set_chat_inspector_tab(None)
+                    .set_session_total_tokens(0)
+                    .set_last_turn_elapsed_ms(0)
+                    .set_last_context_tokens(0);
+                let _: Option<ThreadSessionIsolation> = session_isolations
+                    .borrow_mut()
+                    .insert(thread_id.to_string(), fresh.clone());
+                fresh
+            }
+        };
+        let _: bool = self
+            .get_chat_execution_mode()
+            .set(restored.get_chat_execution_mode().clone());
+        self.swarm_board_engine().restore_snapshot(
+            restored.get_swarm_board_snapshot(),
+            restored.get_swarm_board_active(),
+        );
+        self.refresh_swarm_board_snapshot();
+        let next_kanban: Vec<EuvKanbanColumn> =
+            build_swarm_kanban_columns(restored.get_swarm_session());
+        let _: bool = self
+            .get_swarm_session()
+            .set(restored.get_swarm_session().clone());
+        let _: bool = self.get_swarm_kanban_columns().set(next_kanban);
+        let _: bool = self
+            .get_composer_draft()
+            .set_if_changed(restored.get_composer_draft().clone());
+        let _: bool = self
+            .get_pending_attachments()
+            .set(restored.get_pending_attachments().clone());
+        let _: bool = self
+            .get_chat_inspector_tab()
+            .set_if_changed(restored.get_chat_inspector_tab());
+        let _: bool = self.get_composer_plus_menu_open().set_if_changed(false);
+        let _: bool = self.get_voice_notice().set_if_changed(String::new());
+        self.get_session_total_tokens()
+            .set(restored.get_session_total_tokens());
+        self.get_last_turn_elapsed_ms()
+            .set(restored.get_last_turn_elapsed_ms());
+        self.get_last_context_tokens()
+            .set(restored.get_last_context_tokens());
+        if !is_remote {
+            let target_mode: PermissionMode = restored.get_permission_mode();
+            let cur_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+            if target_mode != cur_mode {
+                let policy: PermissionPolicy = match self
+                    .get_engine()
+                    .dispatch_rpc(AgentRpcRequest::SetPermissionMode { mode: target_mode })
+                {
+                    AgentRpcResponse::PermissionState(restored_policy) => restored_policy,
+                    _ => PermissionPolicy::with_mode(target_mode),
+                };
+                let _: bool = self.get_permission_policy().set(policy);
+                self.sync_shared_config_export();
+            }
+        }
+    }
+
+    /// Removes isolated session state and sub-agent ownership entries associated with a deleted conversation thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Deleted conversation thread identifier.
+    fn remove_session_isolation(&self, thread_id: &str) {
+        let Self {
+            session_isolations,
+            subagent_task_threads,
+            ..
+        } = self;
+        let _: Option<ThreadSessionIsolation> = session_isolations.borrow_mut().remove(thread_id);
+        subagent_task_threads
+            .borrow_mut()
+            .retain(|_: &String, owner: &mut String| owner.as_str() != thread_id);
+    }
+
+    /// Resolves the authoritative isolated [`PermissionMode`] owned by `thread_id` without leaking the foreground thread's posture.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `PermissionMode` - Permission posture owned strictly by `thread_id`.
+    #[must_use]
+    pub fn effective_permission_mode_for_thread(&self, thread_id: &str) -> PermissionMode {
+        if self.get_active_thread_id().get_untracked().as_str() == thread_id {
+            return self.get_permission_policy().get_untracked().get_mode();
+        }
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Some(iso) = session_isolations.borrow().get(thread_id) {
+                return iso.get_permission_mode();
+            }
+        }
+        self.get_threads()
+            .get_untracked()
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+            .and_then(|t: &AgentConversationThread| t.get_permission_mode())
+            .unwrap_or(self.get_default_permission_mode())
+    }
+
+    /// Resolves the authoritative isolated [`ChatExecutionMode`] owned by `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `ChatExecutionMode` - Inline execution mode (`Standard`, `Swarm`, `Goal`, `Loop`, `Plan`) owned by `thread_id`.
+    #[must_use]
+    pub fn effective_chat_mode_for_thread(&self, thread_id: &str) -> ChatExecutionMode {
+        if self.get_active_thread_id().get_untracked().as_str() == thread_id {
+            return self.get_chat_execution_mode().get_untracked();
+        }
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Some(iso) = session_isolations.borrow().get(thread_id) {
+                return iso.get_chat_execution_mode().clone();
+            }
+        }
+        self.get_threads()
+            .get_untracked()
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+            .map(|t: &AgentConversationThread| t.get_chat_execution_mode().clone())
+            .unwrap_or(ChatExecutionMode::Standard)
+    }
+
+    /// Updates the isolated [`ChatExecutionMode`] for `thread_id` without mutating any other active conversation thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `ChatExecutionMode` - Replacement execution mode for `thread_id`.
+    pub(crate) fn set_chat_mode_for_thread(&self, thread_id: &str, next_mode: ChatExecutionMode) {
+        if self.get_active_thread_id().get_untracked().as_str() == thread_id {
+            let _: bool = self.get_chat_execution_mode().set(next_mode.clone());
+        }
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
+                session_isolations.borrow_mut();
+            let entry: &mut ThreadSessionIsolation =
+                map.entry(thread_id.to_string()).or_insert_with(|| {
+                    let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
+                    let _: &mut ThreadSessionIsolation =
+                        fresh.set_permission_mode(self.get_default_permission_mode());
+                    fresh
+                });
+            let _: &mut ThreadSessionIsolation = entry.set_chat_execution_mode(next_mode.clone());
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == thread_id)
+        {
+            let _: &mut AgentConversationThread = entry.set_chat_execution_mode(next_mode);
+            let _: bool = self.get_threads().set(threads);
+        }
+    }
+
     /// Persists the active chat messages, reasonings, call traces, and dynamic UI blocks back into the thread history list.
     pub fn sync_active_thread_snapshot(&self) {
+        self.capture_active_session_isolation();
         let active_id: String = self.get_active_thread_id().get_untracked();
         let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
         let blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
@@ -1264,6 +1521,8 @@ impl AgentClientState {
                     self.get_permission_policy().get_untracked().get_mode(),
                 ));
             }
+            entry.set_chat_execution_mode(self.get_chat_execution_mode().get_untracked());
+            entry.set_composer_draft(self.get_composer_draft().get_untracked());
             if let Some(rt) = run_snap {
                 entry.set_last_run_status(rt.get_status());
                 entry.set_last_run_duration_secs(rt.get_elapsed_secs());
@@ -1309,9 +1568,12 @@ impl AgentClientState {
         );
         let _: &mut AgentConversationThread = new_thread
             .set_created_at(now_ts)
-            .set_execution_target(target.clone());
+            .set_execution_target(target.clone())
+            .set_permission_mode(Some(self.get_default_permission_mode()))
+            .set_chat_execution_mode(ChatExecutionMode::Standard)
+            .set_composer_draft(String::new());
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        threads.insert(0, new_thread);
+        threads.insert(0, new_thread.clone());
         let _: bool = self.get_threads().set(threads);
         let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
             self.get_thread_run_states().get_untracked();
@@ -1354,7 +1616,7 @@ impl AgentClientState {
         let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_streaming_timeline().set(Vec::new());
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
-        self.get_last_context_tokens().set(0);
+        self.restore_session_isolation(&next_id, Some(&new_thread));
         self.refresh_composer_telemetry();
         let _: bool = self
             .get_center_view()
@@ -1727,7 +1989,7 @@ impl AgentClientState {
             if !self.is_thread_running(&target_id) && !persisted_queued.is_empty() {
                 let _: bool = self.get_queued_user_prompts().set(persisted_queued);
             }
-            self.get_last_context_tokens().set(0);
+            self.restore_session_isolation(&target_id, Some(target));
             self.refresh_composer_telemetry();
             let _: bool = self
                 .get_center_view()
@@ -1742,15 +2004,6 @@ impl AgentClientState {
                 .get_mobile_nav_key()
                 .set_if_changed(MOBILE_TAB_CHAT.to_string());
             self.close_overlay(OverlayLayer::TabletHistoryDrawer);
-            if !next_target.is_remote()
-                && let Some(saved_mode) = target.get_permission_mode()
-                && saved_mode != self.get_permission_policy().get_untracked().get_mode()
-                && let AgentRpcResponse::PermissionState(restored_policy) = self
-                    .dispatch_target_rpc(AgentRpcRequest::SetPermissionMode { mode: saved_mode })
-            {
-                let _: bool = self.get_permission_policy().set(restored_policy);
-                self.sync_shared_config_export();
-            }
             if prev_target != next_target {
                 self.refresh_workspace_tree();
             }
@@ -1903,6 +2156,7 @@ impl AgentClientState {
         for removed_id in removed_ids.iter() {
             let _: u64 = self.bump_llm_generation_and_cancel_thread(removed_id);
             self.clear_pending_tool_resume_for_thread(removed_id);
+            self.remove_session_isolation(removed_id);
             let _: Option<ThreadSidebarRuntime> = run_states.remove(removed_id.as_str());
             let _: bool = selected.remove(removed_id.as_str());
         }
@@ -2123,9 +2377,7 @@ impl AgentClientState {
         let _: bool = self
             .get_model_form_base_url()
             .set_if_changed(preset.get_base_url().clone());
-        let _: bool = self
-            .get_model_form_api_key()
-            .set_if_changed(preset.get_api_key_template().clone());
+        let _: bool = self.get_model_form_api_key().set_if_changed(String::new());
         let _: bool = self
             .get_model_form_model_id()
             .set_if_changed(preset.get_default_model_id().clone());
@@ -3072,6 +3324,9 @@ impl AgentClientState {
         else {
             return false;
         };
+        if is_subagent_dispatched_message(&messages[target_idx]) {
+            return false;
+        }
         let keep_len: usize = match messages[target_idx].get_role() {
             ChatRole::Assistant => {
                 let mut walk: usize = target_idx;
@@ -4202,6 +4457,17 @@ impl AgentClientState {
             Ok(turn) => {
                 let pending_count: usize = turn.get_pending_approvals().len();
                 let final_secs: u64 = elapsed_secs.max(turn.get_elapsed_ms() / 1000);
+                let thread_yolo_active: bool = self
+                    .effective_permission_mode_for_thread(&thread_id)
+                    .is_yolo();
+                let auto_approve_ids: Vec<String> = if pending_count > 0 && thread_yolo_active {
+                    turn.get_pending_approvals()
+                        .iter()
+                        .map(|p: &LlmPendingApproval| p.get_approval_id().clone())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 if pending_count > 0 {
                     let resume_state: PendingToolResumeState = PendingToolResumeState::new(
                         thread_id.clone(),
@@ -4215,15 +4481,27 @@ impl AgentClientState {
                     let _: Option<PendingToolResumeState> = pending_tool_resumes
                         .borrow_mut()
                         .insert(thread_id.clone(), resume_state);
-                    self.set_thread_run_state(
-                        &thread_id,
-                        ThreadSidebarRuntime::new(
-                            ThreadRunStatus::AwaitingApproval,
-                            final_secs,
-                            pending_count,
-                            THREAD_RUN_HINT_APPROVAL.to_string(),
-                        ),
-                    );
+                    if thread_yolo_active {
+                        self.set_thread_run_state(
+                            &thread_id,
+                            ThreadSidebarRuntime::new(
+                                ThreadRunStatus::Running,
+                                final_secs,
+                                0,
+                                THREAD_RUN_HINT_APPROVAL_EXEC.to_string(),
+                            ),
+                        );
+                    } else {
+                        self.set_thread_run_state(
+                            &thread_id,
+                            ThreadSidebarRuntime::new(
+                                ThreadRunStatus::AwaitingApproval,
+                                final_secs,
+                                pending_count,
+                                THREAD_RUN_HINT_APPROVAL.to_string(),
+                            ),
+                        );
+                    }
                 } else {
                     self.clear_pending_tool_resume_for_thread(&thread_id);
                     self.set_thread_run_state(
@@ -4253,22 +4531,30 @@ impl AgentClientState {
                         extra_blocks.push(blk.clone());
                     }
                 }
-                for pending in turn.get_pending_approvals().iter() {
-                    let already_present: bool = extra_blocks.iter().any(|blk: &DynamicUiBlock| {
-                        matches!(
-                            blk,
-                            DynamicUiBlock::ApprovalGate { approval_id, .. }
-                                if approval_id.as_str() == pending.get_approval_id().as_str()
-                        )
-                    });
-                    if !already_present {
-                        extra_blocks.push(DynamicUiBlock::ApprovalGate {
-                            approval_id: pending.get_approval_id().clone(),
-                            title: GATE_TITLE_APPROVAL.to_string(),
-                            command_or_path: pending.get_command_or_path().clone(),
-                            risk_summary: pending.get_reason().clone(),
-                            allow_yolo_shortcut: true,
-                        });
+                if !thread_yolo_active {
+                    for pending in turn.get_pending_approvals().iter() {
+                        let already_present: bool =
+                            extra_blocks.iter().any(|blk: &DynamicUiBlock| {
+                                matches!(
+                                    blk,
+                                    DynamicUiBlock::ApprovalGate { approval_id, .. }
+                                        if approval_id.as_str() == pending.get_approval_id().as_str()
+                                )
+                            });
+                        if !already_present {
+                            extra_blocks.push(DynamicUiBlock::ApprovalGate {
+                                approval_id: pending.get_approval_id().clone(),
+                                title: GATE_TITLE_APPROVAL.to_string(),
+                                command_or_path: pending.get_command_or_path().clone(),
+                                risk_summary: pending.get_reason().clone(),
+                                allow_yolo_shortcut: true,
+                            });
+                        }
+                    }
+                }
+                if !auto_approve_ids.is_empty() {
+                    for apr_id in auto_approve_ids.iter() {
+                        self.resolve_approval_async(apr_id, true, false);
                     }
                 }
                 let author: String = turn.get_model_id().clone();
@@ -4493,7 +4779,8 @@ impl AgentClientState {
                     self.rescan_progressive_rules();
                 }
                 if pending_count == 0 {
-                    let _: usize = self.dispatch_ai_subagent_directives(&directive_source);
+                    let _: usize = self
+                        .dispatch_ai_subagent_directives_for_thread(&thread_id, &directive_source);
                     if is_foreground {
                         let _: bool = self.maybe_auto_compact_context();
                         self.refresh_composer_telemetry();
@@ -4509,7 +4796,7 @@ impl AgentClientState {
                             &next_prompt,
                             queued_prompts,
                         );
-                    } else if is_foreground {
+                    } else {
                         self.advance_chat_mode_after_turn(&thread_id, &directive_source);
                     }
                 }
@@ -6249,19 +6536,34 @@ impl AgentClientState {
         match resp {
             AgentRpcResponse::PermissionState(policy) => {
                 if !is_remote_thread {
-                    let _: bool = self.get_permission_policy().set(policy);
                     let active_tid: String = self.get_active_thread_id().get_untracked();
-                    let mut threads: Vec<AgentConversationThread> =
-                        self.get_threads().get_untracked();
-                    if let Some(entry) = threads
-                        .iter_mut()
-                        .find(|t: &&mut AgentConversationThread| t.get_id() == &active_tid)
-                    {
-                        let _: &mut AgentConversationThread = entry.set_permission_mode(Some(mode));
-                        let _: bool = self.get_threads().set(threads);
-                        self.persist_threads_store();
+                    if mode.is_yolo() {
+                        self.activate_yolo_for_thread(&active_tid, None, true);
+                    } else {
+                        let _: bool = self.get_permission_policy().set(policy);
+                        {
+                            let Self {
+                                session_isolations, ..
+                            } = self;
+                            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
+                                session_isolations.borrow_mut();
+                            let entry: &mut ThreadSessionIsolation =
+                                map.entry(active_tid.clone()).or_default();
+                            let _: &mut ThreadSessionIsolation = entry.set_permission_mode(mode);
+                        }
+                        let mut threads: Vec<AgentConversationThread> =
+                            self.get_threads().get_untracked();
+                        if let Some(entry) = threads
+                            .iter_mut()
+                            .find(|t: &&mut AgentConversationThread| t.get_id() == &active_tid)
+                        {
+                            let _: &mut AgentConversationThread =
+                                entry.set_permission_mode(Some(mode));
+                            let _: bool = self.get_threads().set(threads);
+                            self.persist_threads_store();
+                        }
+                        self.persist_unified_client_config();
                     }
-                    self.persist_unified_client_config();
                 }
                 let msg: String = format!("Permission mode: {}", mode.display_label());
                 let _: bool = self.get_status_banner().set_if_changed(msg.clone());
@@ -6493,13 +6795,368 @@ impl AgentClientState {
             .map(|(_, convo): (String, Vec<LlmChatMessage>)| convo)
     }
 
+    /// Collects every currently pending approval identifier owned strictly by `thread_id` (across suspended LLM resumes and open approval gates).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `Option<&str>` - Optional approval identifier already being resolved to exclude from the returned list.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Deduplicated pending approval identifiers owned by `thread_id`.
+    #[must_use]
+    fn collect_pending_approval_ids_for_thread(
+        &self,
+        thread_id: &str,
+        exclude_id: Option<&str>,
+    ) -> Vec<String> {
+        let mut collected: Vec<String> = Vec::new();
+        let is_foreground: bool = self.get_active_thread_id().get_untracked().as_str() == thread_id;
+        {
+            let Self {
+                pending_tool_resumes,
+                ..
+            } = self;
+            if let Ok(map) = pending_tool_resumes.try_borrow()
+                && let Some(resume) = map.get(thread_id)
+            {
+                for item in resume.get_pending().iter() {
+                    let apr_id: &str = item.get_approval_id().as_str();
+                    if exclude_id != Some(apr_id)
+                        && !apr_id.is_empty()
+                        && !collected.iter().any(|existing: &String| existing == apr_id)
+                    {
+                        collected.push(apr_id.to_string());
+                    }
+                }
+            }
+        }
+        if is_foreground {
+            for blk in self.get_dynamic_blocks().get_untracked().iter() {
+                if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk {
+                    let apr_id: &str = approval_id.as_str();
+                    if exclude_id != Some(apr_id)
+                        && !apr_id.is_empty()
+                        && !collected.iter().any(|existing: &String| existing == apr_id)
+                    {
+                        collected.push(apr_id.to_string());
+                    }
+                }
+            }
+            for blocks in self.get_message_blocks().get_untracked().values() {
+                for blk in blocks.iter() {
+                    if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk {
+                        let apr_id: &str = approval_id.as_str();
+                        if exclude_id != Some(apr_id)
+                            && !apr_id.is_empty()
+                            && !collected.iter().any(|existing: &String| existing == apr_id)
+                        {
+                            collected.push(apr_id.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        for thread in self.get_threads().get_untracked().iter() {
+            if thread.get_id().as_str() != thread_id {
+                continue;
+            }
+            for blk in thread.get_dynamic_blocks().iter() {
+                if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk {
+                    let apr_id: &str = approval_id.as_str();
+                    if exclude_id != Some(apr_id)
+                        && !apr_id.is_empty()
+                        && !collected.iter().any(|existing: &String| existing == apr_id)
+                    {
+                        collected.push(apr_id.to_string());
+                    }
+                }
+            }
+            for blocks in thread.get_message_blocks().values() {
+                for blk in blocks.iter() {
+                    if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk {
+                        let apr_id: &str = approval_id.as_str();
+                        if exclude_id != Some(apr_id)
+                            && !apr_id.is_empty()
+                            && !collected.iter().any(|existing: &String| existing == apr_id)
+                        {
+                            collected.push(apr_id.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        collected
+    }
+
+    /// Removes every open `DynamicUiBlock::ApprovalGate` belonging strictly to `thread_id` while keeping all other sessions isolated and untouched.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier whose simultaneous approval popups should be closed.
+    fn prune_all_approval_gates_for_thread(&self, thread_id: &str) {
+        let is_foreground: bool = self.get_active_thread_id().get_untracked().as_str() == thread_id;
+        if is_foreground {
+            let mut active_blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
+            let mut all_ids: Vec<String> = Vec::new();
+            for blk in active_blocks.iter() {
+                if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk {
+                    all_ids.push(approval_id.clone());
+                }
+            }
+            active_blocks
+                .retain(|b: &DynamicUiBlock| !matches!(b, DynamicUiBlock::ApprovalGate { .. }));
+            let _: bool = self.get_dynamic_blocks().set(active_blocks);
+            let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
+                self.get_message_blocks().get_untracked();
+            let mut per_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+                self.get_message_timelines().get_untracked();
+            for blocks in per_msg.values() {
+                for blk in blocks.iter() {
+                    if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk
+                        && !all_ids.contains(approval_id)
+                    {
+                        all_ids.push(approval_id.clone());
+                    }
+                }
+            }
+            for apr_id in all_ids.iter() {
+                prune_approval_gates_from_blocks_and_timelines(
+                    apr_id,
+                    &mut per_msg,
+                    &mut per_timelines,
+                );
+            }
+            let _: bool = self.get_message_blocks().set(per_msg);
+            let _: bool = self.get_message_timelines().set(per_timelines);
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        for entry in threads.iter_mut() {
+            if entry.get_id().as_str() != thread_id {
+                continue;
+            }
+            let mut thread_ids: Vec<String> = Vec::new();
+            for blk in entry.get_dynamic_blocks().iter() {
+                if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk {
+                    thread_ids.push(approval_id.clone());
+                }
+            }
+            entry
+                .get_mut_dynamic_blocks()
+                .retain(|b: &DynamicUiBlock| !matches!(b, DynamicUiBlock::ApprovalGate { .. }));
+            let mut bg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
+                entry.get_message_blocks().clone();
+            let mut bg_timelines: BTreeMap<String, Vec<ChatTimelineSegment>> =
+                entry.get_message_timelines().clone();
+            for blocks in bg_blocks.values() {
+                for blk in blocks.iter() {
+                    if let DynamicUiBlock::ApprovalGate { approval_id, .. } = blk
+                        && !thread_ids.contains(approval_id)
+                    {
+                        thread_ids.push(approval_id.clone());
+                    }
+                }
+            }
+            for apr_id in thread_ids.iter() {
+                prune_approval_gates_from_blocks_and_timelines(
+                    apr_id,
+                    &mut bg_blocks,
+                    &mut bg_timelines,
+                );
+            }
+            let _: &mut AgentConversationThread = entry
+                .set_message_blocks(bg_blocks)
+                .set_message_timelines(bg_timelines);
+        }
+        let _: bool = self.get_threads().set(threads);
+    }
+
+    /// Promotes strictly `thread_id` into persistent YOLO mode, immediately dismissing and approving all simultaneous pending approval gates owned by that session without leaking YOLO to other sessions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `Option<&str>` - Optional approval identifier currently being resolved by the caller so it is not double-dispatched.
+    /// - `bool` - When `true`, dispatches remaining pending approvals asynchronously off the UI thread.
+    fn activate_yolo_for_thread(
+        &self,
+        thread_id: &str,
+        exclude_approval_id: Option<&str>,
+        async_dispatch: bool,
+    ) {
+        let is_foreground: bool = self.get_active_thread_id().get_untracked().as_str() == thread_id;
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
+                session_isolations.borrow_mut();
+            let entry: &mut ThreadSessionIsolation = map.entry(thread_id.to_string()).or_default();
+            let _: &mut ThreadSessionIsolation = entry.set_permission_mode(PermissionMode::Yolo);
+        }
+        if is_foreground {
+            let yolo_resp: AgentRpcResponse =
+                self.get_engine()
+                    .dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+                        mode: PermissionMode::Yolo,
+                    });
+            let next_policy: PermissionPolicy = match yolo_resp {
+                AgentRpcResponse::PermissionState(policy) => policy,
+                _ => PermissionPolicy::with_mode(PermissionMode::Yolo),
+            };
+            let _: bool = self.get_permission_policy().set(next_policy);
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == thread_id)
+        {
+            let _: &mut AgentConversationThread =
+                entry.set_permission_mode(Some(PermissionMode::Yolo));
+        }
+        let _: bool = self.get_threads().set(threads);
+        let remaining_ids: Vec<String> =
+            self.collect_pending_approval_ids_for_thread(thread_id, exclude_approval_id);
+        self.prune_all_approval_gates_for_thread(thread_id);
+        self.persist_threads_store();
+        self.persist_unified_client_config();
+        self.sync_shared_config_export();
+        for apr_id in remaining_ids.iter() {
+            if async_dispatch {
+                self.resolve_approval_async(apr_id, true, false);
+            } else {
+                self.resolve_approval(apr_id, true, false);
+            }
+        }
+    }
+
+    /// Resolves a pending gated approval request asynchronously on a background worker thread so UI button clicks NEVER freeze the main render thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Pending approval identifier.
+    /// - `bool` - `true` to approve and execute, `false` to deny.
+    /// - `bool` - When `true`, promotes the client and all threads into persistent YOLO mode and dismisses/approves all simultaneous popups.
+    pub fn resolve_approval_async(&self, approval_id: &str, approve: bool, switch_to_yolo: bool) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.resolve_approval(approval_id, approve, switch_to_yolo);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let owner_thread_id: String = self.find_approval_owner_thread(approval_id);
+            let owner_target: ThreadExecutionTarget =
+                self.thread_execution_target(&owner_thread_id);
+            let is_remote_owner: bool = owner_target.is_remote();
+            let pending_llm_match: Option<LlmPendingApproval> =
+                self.find_pending_llm_approval(&owner_thread_id, approval_id);
+            self.prune_approval_gate_for_thread(&owner_thread_id, approval_id);
+            if approve && switch_to_yolo && !is_remote_owner {
+                self.activate_yolo_for_thread(&owner_thread_id, Some(approval_id), true);
+            }
+            let cur_rt: ThreadSidebarRuntime = self.thread_runtime_state(&owner_thread_id);
+            self.set_thread_run_state(
+                &owner_thread_id,
+                ThreadSidebarRuntime::new(
+                    ThreadRunStatus::Running,
+                    cur_rt.get_elapsed_secs(),
+                    0,
+                    THREAD_RUN_HINT_APPROVAL_EXEC.to_string(),
+                ),
+            );
+            let approval_owned: String = approval_id.to_string();
+            let owner_tid_bg: String = owner_thread_id.clone();
+            let engine_bg: AgentRuntimeEngine = self.get_engine().clone();
+            let remote_peer_opt: Option<PairedPcProfile> = match owner_target {
+                ThreadExecutionTarget::RemotePc { ref pc_id, .. } => self.find_paired_pc(pc_id),
+                ThreadExecutionTarget::Local => None,
+            };
+            let legacy_target: ExecutionTarget = self.get_execution_target().get_untracked();
+            let legacy_conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
+            let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+            {
+                let Self {
+                    pending_voice_rxs, ..
+                } = self;
+                pending_voice_rxs.borrow_mut().push(rx);
+            }
+            let _: JoinHandle<()> = spawn(move || {
+                let response: AgentRpcResponse = if is_remote_owner {
+                    if let Some(peer) = remote_peer_opt {
+                        let client: PeerBridgeClient = PeerBridgeClient::new(
+                            peer.get_endpoint_url().clone(),
+                            peer.get_token().clone(),
+                        );
+                        let req: RemoteApprovalResolveRequest = RemoteApprovalResolveRequest::new(
+                            approval_owned.clone(),
+                            approve,
+                            switch_to_yolo,
+                        );
+                        match client.resolve_remote_approval(&req) {
+                            Ok(ok_resp) => ok_resp,
+                            Err(message) => AgentRpcResponse::Error {
+                                code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                                message,
+                            },
+                        }
+                    } else {
+                        AgentRpcResponse::Error {
+                            code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                            message: ERR_PAIRED_PC_NOT_FOUND.to_string(),
+                        }
+                    }
+                } else if legacy_target == ExecutionTarget::RemotePeer {
+                    if !legacy_conn.get_connected() {
+                        AgentRpcResponse::Error {
+                            code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                            message: MSG_REMOTE_NOT_CONNECTED.to_string(),
+                        }
+                    } else {
+                        let client: PeerBridgeClient = PeerBridgeClient::new(
+                            legacy_conn.get_endpoint_url().clone(),
+                            legacy_conn.get_auth_token().clone(),
+                        );
+                        match client.call(&AgentRpcRequest::ResolveApproval {
+                            approval_id: approval_owned.clone(),
+                            approve,
+                            switch_to_yolo,
+                        }) {
+                            Ok(ok_resp) => ok_resp,
+                            Err(message) => AgentRpcResponse::Error {
+                                code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                                message,
+                            },
+                        }
+                    }
+                } else {
+                    engine_bg.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+                        approval_id: approval_owned.clone(),
+                        approve,
+                        switch_to_yolo,
+                    })
+                };
+                let _: Result<(), SendError<VoiceAsyncEvent>> =
+                    tx.send(VoiceAsyncEvent::ApprovalResolved {
+                        owner_thread_id: owner_tid_bg,
+                        approval_id: approval_owned,
+                        approve,
+                        switch_to_yolo,
+                        is_remote_owner,
+                        pending_llm_match,
+                        response,
+                    });
+            });
+        }
+    }
+
     /// Resolves a pending gated approval request on its exact owning conversation thread and resumes ONLY that thread without interrupting any other running thread.
     ///
     /// # Arguments
     ///
     /// - `&str` - Pending approval identifier.
     /// - `bool` - `true` to approve and execute, `false` to deny.
-    /// - `bool` - When `true`, also switches the active target into YOLO mode.
+    /// - `bool` - When `true`, also switches the client and all threads into persistent YOLO mode and dismisses/approves all simultaneous pending approvals.
     pub fn resolve_approval(&self, approval_id: &str, approve: bool, switch_to_yolo: bool) {
         let owner_thread_id: String = self.find_approval_owner_thread(approval_id);
         let owner_target: ThreadExecutionTarget = self.thread_execution_target(&owner_thread_id);
@@ -6542,6 +7199,36 @@ impl AgentClientState {
                     },
                 )
             };
+        self.finalize_resolved_approval(
+            (&owner_thread_id, approval_id),
+            (approve, switch_to_yolo, is_remote_owner, false),
+            pending_llm_match,
+            resp,
+        );
+    }
+
+    /// Commits a completed approval execution response onto the owning thread's call records, workspace tree, YOLO persistence, and suspended LLM conversation resume.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, &str)` - Tuple `(owner_thread_id, approval_id)` identifying the owning thread and resolved approval.
+    /// - `(bool, bool, bool, bool)` - Tuple `(approve, switch_to_yolo, is_remote_owner, async_yolo_cascade)` control flags.
+    /// - `Option<LlmPendingApproval>` - Matching suspended LLM tool call descriptor when present.
+    /// - `AgentRpcResponse` - Execution response returned by local engine or remote peer.
+    fn finalize_resolved_approval(
+        &self,
+        ids: (&str, &str),
+        flags: (bool, bool, bool, bool),
+        pending_llm_match: Option<LlmPendingApproval>,
+        resp: AgentRpcResponse,
+    ) {
+        let (owner_thread_id, approval_id): (&str, &str) = ids;
+        let (approve, switch_to_yolo, is_remote_owner, async_yolo_cascade): (
+            bool,
+            bool,
+            bool,
+            bool,
+        ) = flags;
         let tool_result_json: String = match resp {
             AgentRpcResponse::CommandResult(outcome) => {
                 if let Some(ref pending_info) = pending_llm_match {
@@ -6562,13 +7249,13 @@ impl AgentClientState {
                         MSG_TOOL_APPROVAL_DENIED.to_string()
                     };
                     self.update_approved_llm_call_record(
-                        &owner_thread_id,
+                        owner_thread_id,
                         pending_info,
                         (call_status, outcome.get_duration_ms()),
                         (Some(args_json), output_text),
                     );
                 } else {
-                    self.record_command_outcome_for_thread(&owner_thread_id, &outcome);
+                    self.record_command_outcome_for_thread(owner_thread_id, &outcome);
                 }
                 if approve {
                     format_command_outcome_tool_json(&outcome)
@@ -6603,7 +7290,7 @@ impl AgentClientState {
                         MSG_TOOL_APPROVAL_DENIED.to_string()
                     };
                     self.update_approved_llm_call_record(
-                        &owner_thread_id,
+                        owner_thread_id,
                         pending_info,
                         (call_status, 0),
                         (None, out_text),
@@ -6636,7 +7323,7 @@ impl AgentClientState {
                             MSG_TOOL_APPROVAL_DENIED.to_string()
                         })
                         .set_timestamp(current_runtime_timestamp());
-                    self.emit_direct_call_record_turn(&owner_thread_id, record);
+                    self.emit_direct_call_record_turn(owner_thread_id, record);
                 }
                 if approve {
                     write_json
@@ -6653,7 +7340,7 @@ impl AgentClientState {
                         message.clone()
                     };
                     self.update_approved_llm_call_record(
-                        &owner_thread_id,
+                        owner_thread_id,
                         pending_info,
                         (AgentCallStatus::Failed, 0),
                         (None, out_text),
@@ -6678,7 +7365,7 @@ impl AgentClientState {
                     let _: &mut AgentCallRecord = record
                         .set_output_text(MSG_TOOL_APPROVAL_DENIED.to_string())
                         .set_timestamp(current_runtime_timestamp());
-                    self.emit_direct_call_record_turn(&owner_thread_id, record);
+                    self.emit_direct_call_record_turn(owner_thread_id, record);
                     format_approval_denied_tool_json()
                 } else {
                     format_tool_error_json(&code, &message)
@@ -6692,7 +7379,7 @@ impl AgentClientState {
                         MSG_TOOL_APPROVAL_DENIED.to_string()
                     };
                     self.update_approved_llm_call_record(
-                        &owner_thread_id,
+                        owner_thread_id,
                         pending_info,
                         (AgentCallStatus::Failed, 0),
                         (None, out_text),
@@ -6707,24 +7394,18 @@ impl AgentClientState {
         };
         if !is_remote_owner {
             if approve && switch_to_yolo {
-                let yolo_resp: AgentRpcResponse = self.dispatch_rpc_for_thread(
-                    &owner_thread_id,
-                    AgentRpcRequest::SetPermissionMode {
-                        mode: PermissionMode::Yolo,
-                    },
-                );
-                if let AgentRpcResponse::PermissionState(policy) = yolo_resp {
-                    let _: bool = self.get_permission_policy().set(policy);
-                    self.sync_shared_config_export();
-                }
-            } else {
-                let cur_mode: PermissionMode =
-                    self.get_permission_policy().get_untracked().get_mode();
-                let _: AgentRpcResponse = self.dispatch_rpc_for_thread(
-                    &owner_thread_id,
-                    AgentRpcRequest::SetPermissionMode { mode: cur_mode },
+                self.activate_yolo_for_thread(
+                    owner_thread_id,
+                    Some(approval_id),
+                    async_yolo_cascade,
                 );
             }
+            let active_tid: String = self.get_active_thread_id().get_untracked();
+            let active_mode: PermissionMode =
+                self.effective_permission_mode_for_thread(&active_tid);
+            let _: AgentRpcResponse = self
+                .get_engine()
+                .dispatch_rpc(AgentRpcRequest::SetPermissionMode { mode: active_mode });
             self.refresh_workspace_tree();
         }
         self.sync_active_thread_snapshot();
@@ -6737,14 +7418,16 @@ impl AgentClientState {
                 Vec::new(),
             );
         } else if self
-            .pending_tool_resume_for_thread(&owner_thread_id)
+            .pending_tool_resume_for_thread(owner_thread_id)
             .is_none()
-            && !self.is_thread_running(&owner_thread_id)
+            && !self.is_thread_running(owner_thread_id)
         {
-            let cur_rt: ThreadSidebarRuntime = self.thread_runtime_state(&owner_thread_id);
-            if cur_rt.get_status() == ThreadRunStatus::AwaitingApproval {
+            let cur_rt: ThreadSidebarRuntime = self.thread_runtime_state(owner_thread_id);
+            if cur_rt.get_status() == ThreadRunStatus::AwaitingApproval
+                || cur_rt.get_status() == ThreadRunStatus::Running
+            {
                 self.set_thread_run_state(
-                    &owner_thread_id,
+                    owner_thread_id,
                     ThreadSidebarRuntime::new(
                         ThreadRunStatus::Idle,
                         cur_rt.get_elapsed_secs(),
@@ -12604,6 +13287,22 @@ impl AgentClientState {
                         self.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
                     }
                 },
+                VoiceAsyncEvent::ApprovalResolved {
+                    owner_thread_id,
+                    approval_id,
+                    approve,
+                    switch_to_yolo,
+                    is_remote_owner,
+                    pending_llm_match,
+                    response,
+                } => {
+                    self.finalize_resolved_approval(
+                        (&owner_thread_id, &approval_id),
+                        (approve, switch_to_yolo, is_remote_owner, true),
+                        pending_llm_match,
+                        response,
+                    );
+                }
             }
         }
         if self.poll_dynamic_fetches() {
@@ -12613,14 +13312,7 @@ impl AgentClientState {
         if self.get_voice_busy().set_if_changed(next_busy) {
             changed = true;
         }
-        let idle_speaking_check: bool =
-            remaining_channels == 0 && self.get_voice_is_speaking().get_untracked();
-        let needs_status_refresh: bool = if changed {
-            true
-        } else {
-            idle_speaking_check || self.get_voice_is_recording().get_untracked()
-        };
-        if needs_status_refresh {
+        if changed {
             let prev_speaking: bool = self.get_voice_is_speaking().get_untracked();
             let prev_speaking_id: Option<String> = self.get_speaking_message_id().get_untracked();
             let prev_recording: bool = self.get_voice_is_recording().get_untracked();
@@ -12635,6 +13327,44 @@ impl AgentClientState {
                 || self.get_voice_is_recording().get_untracked() != prev_recording
             {
                 changed = true;
+            }
+        } else {
+            let idle_speaking_check: bool =
+                remaining_channels == 0 && self.get_voice_is_speaking().get_untracked();
+            let rec_check: bool = self.get_voice_is_recording().get_untracked();
+            if idle_speaking_check || rec_check {
+                let now_ms: u64 = current_epoch_ms();
+                let should_probe: bool = {
+                    let Self {
+                        voice_status_last_poll_ms,
+                        ..
+                    } = self;
+                    let prev_ms: u64 = voice_status_last_poll_ms.get();
+                    if now_ms.saturating_sub(prev_ms) >= VOICE_STATUS_POLL_INTERVAL_MS {
+                        voice_status_last_poll_ms.set(now_ms);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if should_probe {
+                    let engine: VoiceEngineHandle = self.voice_engine();
+                    if idle_speaking_check
+                        && let Some(speaking_now) = engine.try_is_speaking()
+                        && !speaking_now
+                    {
+                        let _: bool = self.get_voice_is_speaking().set_if_changed(false);
+                        let _: bool = self.get_speaking_message_id().set_if_changed(None);
+                        changed = true;
+                    }
+                    if rec_check
+                        && let Some(rec_now) = engine.try_is_recording()
+                        && !rec_now
+                    {
+                        let _: bool = self.get_voice_is_recording().set_if_changed(false);
+                        changed = true;
+                    }
+                }
             }
         }
         changed
@@ -14174,6 +14904,25 @@ impl AgentClientState {
     ///
     /// - `usize` - Number of dynamic sub-agent directives processed (`Define`, `Spawn`, or `DispatchBatch` children).
     pub fn dispatch_ai_subagent_directives(&self, markdown: &str) -> usize {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.dispatch_ai_subagent_directives_for_thread(&active_id, markdown)
+    }
+
+    /// Parses fenced `subagent` / `agent-spawn` directives for `thread_id`, binding every spawned task strictly to `thread_id` so completions never leak into another session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Originating conversation thread identifier.
+    /// - `&str` - Completed assistant Markdown output to scan for sub-agent directives.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of dynamic sub-agent directives processed (`Define`, `Spawn`, or `DispatchBatch` children).
+    pub fn dispatch_ai_subagent_directives_for_thread(
+        &self,
+        thread_id: &str,
+        markdown: &str,
+    ) -> usize {
         let directives: Vec<AiSubAgentDirective> = parse_ai_subagent_directives(markdown);
         if directives.is_empty() {
             return 0;
@@ -14190,11 +14939,29 @@ impl AgentClientState {
                 }
                 AiSubAgentDirectiveAction::Spawn => {
                     let rec: AsyncSubAgentTaskRecord = self.spawn_directive_subagent(directive);
+                    {
+                        let Self {
+                            subagent_task_threads,
+                            ..
+                        } = self;
+                        let _: Option<String> = subagent_task_threads
+                            .borrow_mut()
+                            .insert(rec.get_task_id().clone(), thread_id.to_string());
+                    }
                     spawned_ids.push(format!("{} ({})", rec.get_agent_name(), rec.get_task_id()));
                 }
                 AiSubAgentDirectiveAction::DispatchBatch => {
                     for child in directive.get_agents().iter() {
                         let rec: AsyncSubAgentTaskRecord = self.spawn_directive_subagent(child);
+                        {
+                            let Self {
+                                subagent_task_threads,
+                                ..
+                            } = self;
+                            let _: Option<String> = subagent_task_threads
+                                .borrow_mut()
+                                .insert(rec.get_task_id().clone(), thread_id.to_string());
+                        }
                         spawned_ids.push(format!(
                             "{} ({})",
                             rec.get_agent_name(),
@@ -14266,12 +15033,22 @@ impl AgentClientState {
                     rec.get_duration_ms()
                 ),
             );
+            let origin_thread_id: String = {
+                let Self {
+                    subagent_task_threads,
+                    ..
+                } = self;
+                subagent_task_threads
+                    .borrow_mut()
+                    .remove(rec.get_task_id().as_str())
+                    .unwrap_or_else(|| self.get_active_thread_id().get_untracked())
+            };
             let succeeded: bool = rec.get_state() == AsyncSubAgentTaskState::Completed;
             let est_tokens: u64 = Self::estimate_text_tokens(rec.get_output().as_str());
             let mut sub_ev: SessionUsageEvent = SessionUsageEvent::default();
             let _: &mut SessionUsageEvent = sub_ev
                 .set_timestamp_epoch_secs(current_epoch_secs())
-                .set_thread_id(self.get_active_thread_id().get_untracked())
+                .set_thread_id(origin_thread_id.clone())
                 .set_thread_title(format!("@{}", rec.get_agent_name()))
                 .set_provider_name(LOG_SRC_SWARM.to_string())
                 .set_model_id(self.get_active_model().get_untracked())
@@ -14281,11 +15058,13 @@ impl AgentClientState {
                 .set_success(succeeded)
                 .set_source(UsageEventSource::SubAgent);
             self.record_usage_event(sub_ev);
-            self.push_chat_turn(
+            let _: String = self.append_message_to_thread_returning_id(
+                &origin_thread_id,
                 ChatRole::Assistant,
                 &format!("@{}", rec.get_agent_name()),
-                body,
+                (body, String::new()),
                 Vec::new(),
+                None,
             );
         }
         true
@@ -17312,7 +18091,7 @@ impl AgentClientState {
     /// - `&str` - Active thread identifier whose turn just completed.
     /// - `&str` - Final assistant Markdown output from the completed turn.
     fn advance_chat_mode_after_turn(&self, thread_id: &str, assistant_output: &str) {
-        let current: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
+        let current: ChatExecutionMode = self.effective_chat_mode_for_thread(thread_id);
         match current {
             ChatExecutionMode::Goal {
                 objective,
@@ -17327,40 +18106,42 @@ impl AgentClientState {
                 );
                 match decision {
                     GoalTurnDecision::Complete => {
-                        let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Goal {
-                            objective,
-                            iteration,
-                            max_iterations,
-                            verified: true,
-                        });
+                        self.set_chat_mode_for_thread(
+                            thread_id,
+                            ChatExecutionMode::Goal {
+                                objective,
+                                iteration,
+                                max_iterations,
+                                verified: true,
+                            },
+                        );
                         let _: bool = self
                             .get_status_banner()
                             .set_if_changed(MSG_CHAT_MODE_GOAL_VERIFIED.to_string());
                     }
                     GoalTurnDecision::Cancelled => {
-                        let _: bool = self
-                            .get_chat_execution_mode()
-                            .set(ChatExecutionMode::Standard);
+                        self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                         let _: bool = self
                             .get_status_banner()
                             .set_if_changed(MSG_CHAT_MODE_GOAL_STOPPED.to_string());
                     }
                     GoalTurnDecision::ReachedLimit => {
-                        let _: bool = self
-                            .get_chat_execution_mode()
-                            .set(ChatExecutionMode::Standard);
+                        self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                         let _: bool = self
                             .get_status_banner()
                             .set_if_changed(MSG_CHAT_MODE_GOAL_LIMIT.to_string());
                     }
                     GoalTurnDecision::ContinueWithAudit(audit_prompt) => {
                         let next_iter: u32 = iteration.saturating_add(1);
-                        let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Goal {
-                            objective,
-                            iteration: next_iter,
-                            max_iterations,
-                            verified: false,
-                        });
+                        self.set_chat_mode_for_thread(
+                            thread_id,
+                            ChatExecutionMode::Goal {
+                                objective,
+                                iteration: next_iter,
+                                max_iterations,
+                                verified: false,
+                            },
+                        );
                         self.dispatch_user_prompt_for_thread(thread_id, &audit_prompt, Vec::new());
                     }
                 }
@@ -17374,21 +18155,22 @@ impl AgentClientState {
             } => {
                 let next_runs: u32 = completed_runs.saturating_add(1);
                 if max_iterations > 0 && next_runs >= max_iterations {
-                    let _: bool = self
-                        .get_chat_execution_mode()
-                        .set(ChatExecutionMode::Standard);
+                    self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                     let _: bool = self
                         .get_status_banner()
                         .set_if_changed(MSG_CHAT_MODE_LOOP_FINISHED.to_string());
                 } else {
                     let next_due: u64 = current_epoch_secs().saturating_add(interval_secs.max(1));
-                    let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Loop {
-                        prompt,
-                        interval_secs,
-                        max_iterations,
-                        completed_runs: next_runs,
-                        next_tick_epoch_secs: next_due,
-                    });
+                    self.set_chat_mode_for_thread(
+                        thread_id,
+                        ChatExecutionMode::Loop {
+                            prompt,
+                            interval_secs,
+                            max_iterations,
+                            completed_runs: next_runs,
+                            next_tick_epoch_secs: next_due,
+                        },
+                    );
                 }
             }
             _ => {}

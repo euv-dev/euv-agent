@@ -62,6 +62,12 @@ pub type SharedPluginRegistry = Arc<RwLock<PluginRegistry>>;
 /// Concurrent per-thread map of suspended LLM tool conversations awaiting interactive user permission approvals, keyed by thread ID.
 pub type PendingToolResumeMap = Rc<RefCell<BTreeMap<String, PendingToolResumeState>>>;
 
+/// Per-session isolation registry mapping each conversation thread ID to its owned [`ThreadSessionIsolation`] state.
+pub type ThreadSessionIsolationMap = Rc<RefCell<BTreeMap<String, ThreadSessionIsolation>>>;
+
+/// Ownership map associating every dispatched asynchronous sub-agent `task_id` with its originating conversation `thread_id`.
+pub type SubAgentTaskThreadMap = Rc<RefCell<BTreeMap<String, String>>>;
+
 /// Non-blocking shared queue of active background voice operation channels.
 #[cfg(not(target_arch = "wasm32"))]
 pub type PendingVoiceEventSlot = Rc<RefCell<Vec<Receiver<VoiceAsyncEvent>>>>;

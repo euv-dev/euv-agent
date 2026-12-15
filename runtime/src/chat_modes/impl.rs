@@ -359,6 +359,22 @@ impl SwarmBoardEngine {
         )
     }
 
+    /// Restores the Swarm board engine state from an isolated session snapshot so switching conversation threads never leaks Swarm workers or board logs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SwarmBoardSnapshot` - Snapshot belonging to the target conversation session.
+    /// - `bool` - Whether the inline Swarm session is active for the target thread.
+    pub fn restore_snapshot(&self, snap: &SwarmBoardSnapshot, active: bool) {
+        let mut guard: RwLockWriteGuard<'_, SwarmBoardEngineInner> = self.write_inner();
+        guard.active = active;
+        guard.title = snap.get_title().clone();
+        guard.goal = String::new();
+        guard.head_seq = snap.get_head_seq();
+        guard.workers = snap.get_workers().clone();
+        guard.messages = snap.get_messages().clone();
+    }
+
     /// Builds a concise Antigravity (`agy`) style Coordinator directive instructing parallel worker spawning and board verification for `task`.
     ///
     /// # Arguments

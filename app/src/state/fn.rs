@@ -1093,7 +1093,10 @@ fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageData> {
 #[must_use]
 fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
     let AgentConversationThread {
-        permission_mode, ..
+        permission_mode,
+        chat_execution_mode,
+        composer_draft,
+        ..
     } = thread;
     let messages: Vec<Value> = thread
         .get_messages()
@@ -1118,6 +1121,8 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_QUEUED_PROMPTS: thread.get_queued_prompts(),
         TKEY_EXECUTION_TARGET: thread.get_execution_target(),
         TKEY_PERMISSION_MODE: permission_mode,
+        TKEY_CHAT_EXECUTION_MODE: chat_execution_mode,
+        TKEY_COMPOSER_DRAFT: composer_draft,
     })
 }
 
@@ -1214,6 +1219,15 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .get(TKEY_PERMISSION_MODE)
         .and_then(|v: &Value| from_str::<Option<PermissionMode>>(&v.to_string()).ok())
         .flatten();
+    let chat_execution_mode: ChatExecutionMode = obj
+        .get(TKEY_CHAT_EXECUTION_MODE)
+        .and_then(|v: &Value| from_str::<ChatExecutionMode>(&v.to_string()).ok())
+        .unwrap_or_default();
+    let composer_draft: String = obj
+        .get(TKEY_COMPOSER_DRAFT)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let mut thread: AgentConversationThread =
         AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
     let _: &mut AgentConversationThread = thread
@@ -1228,8 +1242,33 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .set_last_run_duration_secs(last_run_duration_secs)
         .set_queued_prompts(queued_prompts)
         .set_execution_target(execution_target)
-        .set_permission_mode(permission_mode);
+        .set_permission_mode(permission_mode)
+        .set_chat_execution_mode(chat_execution_mode)
+        .set_composer_draft(composer_draft);
     Some(thread)
+}
+
+/// Returns `true` when `msg` is a dispatched sub-agent or Swarm worker report message that should never display or execute a user-prompt Regenerate action.
+///
+/// # Arguments
+///
+/// - `&ChatMessageData` - Persisted chat message to classify.
+///
+/// # Returns
+///
+/// - `bool` - `true` if `msg` originated from a delegated sub-agent (`@name` author or sub-agent report header).
+#[must_use]
+pub fn is_subagent_dispatched_message(msg: &ChatMessageData) -> bool {
+    if msg.get_role() != ChatRole::Assistant {
+        return false;
+    }
+    let author: &str = msg.get_author().trim();
+    if author.starts_with('@') && author.len() > 1 {
+        return true;
+    }
+    msg.get_content()
+        .trim_start()
+        .starts_with(SUBAGENT_REPORT_BODY_PREFIX)
 }
 
 /// Normalizes a restored [`AgentConversationThread`] loaded from disk so stale `Running` / `AwaitingApproval` statuses from terminated processes recover cleanly.

@@ -69,6 +69,47 @@ pub struct AgentConversationThread {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) permission_mode: Option<PermissionMode>,
+    /// Persisted per-session inline execution mode (`Standard`, `Swarm`, `Goal`, `Loop`, `Plan`) isolated strictly per conversation thread.
+    #[new(skip)]
+    pub(crate) chat_execution_mode: ChatExecutionMode,
+    /// Persisted per-session unsent composer draft text isolated strictly per conversation thread.
+    #[new(skip)]
+    pub(crate) composer_draft: String,
+}
+
+/// Authoritative per-session isolated runtime and UI state owned exclusively by one conversation thread (`thread_id`).
+///
+/// Any future session-scoped mode, draft, permission posture, inspector drawer, or orchestration state MUST be stored on this struct so thread switches atomically swap every field with zero cross-session bleed.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct ThreadSessionIsolation {
+    /// Isolated permission mode (`AskAlways`, `AutoSafe`, `PlanReadOnly`, `Yolo`) owned by this session.
+    #[get(type(copy))]
+    pub(crate) permission_mode: PermissionMode,
+    /// Isolated inline execution mode (`Standard`, `Swarm`, `Goal`, `Loop`, `Plan`) owned by this session.
+    pub(crate) chat_execution_mode: ChatExecutionMode,
+    /// Whether the inline Swarm board engine is active for this session.
+    #[get(type(copy))]
+    pub(crate) swarm_board_active: bool,
+    /// Isolated inline Swarm shared message board snapshot owned exclusively by this session.
+    pub(crate) swarm_board_snapshot: SwarmBoardSnapshot,
+    /// Isolated Antigravity Swarm Kanban session snapshot owned exclusively by this session.
+    pub(crate) swarm_session: SwarmSession,
+    /// Isolated composer draft text preserved across thread switches.
+    pub(crate) composer_draft: String,
+    /// Isolated staged multimodal attachments preserved across thread switches.
+    pub(crate) pending_attachments: Vec<LlmMediaAttachment>,
+    /// Isolated Chat inspector drawer tab (`None` = collapsed) preserved across thread switches.
+    #[get(type(copy))]
+    pub(crate) chat_inspector_tab: Option<ChatInspectorTab>,
+    /// Isolated cumulative session token counter.
+    #[get(type(copy))]
+    pub(crate) session_total_tokens: u64,
+    /// Isolated last completed turn elapsed duration in milliseconds.
+    #[get(type(copy))]
+    pub(crate) last_turn_elapsed_ms: u64,
+    /// Isolated last observed context window occupancy in tokens.
+    #[get(type(copy))]
+    pub(crate) last_context_tokens: u64,
 }
 
 /// Versioned atomic persistence bundle storing all conversation threads and active thread selection in `~/.euv-agent/threads.json`.
@@ -778,6 +819,11 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) pending_voice_rxs: PendingVoiceEventSlot,
+    /// Last monotonic epoch millisecond timestamp when throttled voice speaking/recording state was polled.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) voice_status_last_poll_ms: Rc<Cell<u64>>,
     /// Shared asynchronous sub-agent scheduler backed by `tokio::sync::RwLock` and unified `config.json`.
     #[debug(skip)]
     #[get(skip)]
@@ -1007,6 +1053,17 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) deferred_post_frame1_done: Rc<Cell<bool>>,
+    /// Baseline default permission posture assigned to newly created isolated conversation threads (never inherits YOLO from another thread).
+    #[get(type(copy))]
+    pub(crate) default_permission_mode: PermissionMode,
+    /// Authoritative per-thread isolated session registry guaranteeing YOLO, Swarm, drafts, attachments, and inspector state never bleed across sessions.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) session_isolations: ThreadSessionIsolationMap,
+    /// Ownership map binding every spawned async sub-agent `task_id` to its originating `thread_id`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) subagent_task_threads: SubAgentTaskThreadMap,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.

@@ -109,3 +109,82 @@ fn yolo_engine_allows_mutating_piped_commands_and_file_writes_unconditionally() 
     assert!(!workspace.join("temp.txt").exists());
     let _: Result<(), io::Error> = fs::remove_dir_all(&workspace);
 }
+
+#[cfg(unix)]
+#[test]
+fn execute_shell_command_with_timeout_reaps_hanging_command_and_returns_124() {
+    let workspace: PathBuf = make_temp_dir("cmd-timeout");
+    let started: Instant = Instant::now();
+    let outcome: CommandExecutionOutcome = execute_shell_command_with_timeout(
+        &workspace,
+        "sleep 15",
+        AgentHarnessKind::Native,
+        PermissionMode::Yolo,
+        Duration::from_millis(160),
+    )
+    .expect("timeout returns structured CommandExecutionOutcome");
+    assert_eq!(outcome.get_exit_code(), SHELL_COMMAND_TIMEOUT_EXIT_CODE);
+    assert!(outcome.get_stderr().contains("timed out"));
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&workspace);
+}
+
+#[test]
+fn sensevoice_language_normalizer_and_avfoundation_device_parser_cover_all_variants() {
+    assert_eq!(normalize_sensevoice_language("zh-CN"), Some("zh"));
+    assert_eq!(normalize_sensevoice_language("EN_US"), Some("en"));
+    assert_eq!(normalize_sensevoice_language("ja-JP"), Some("ja"));
+    assert_eq!(normalize_sensevoice_language("ko_KR"), Some("ko"));
+    assert_eq!(normalize_sensevoice_language("yue-HK"), Some("yue"));
+    assert_eq!(normalize_sensevoice_language("fr-FR"), Some("auto"));
+    assert_eq!(normalize_sensevoice_language("auto"), None);
+    assert_eq!(normalize_sensevoice_language("   "), None);
+    let listing_with_mic: &str = "[AVFoundation indev @ 0x1] AVFoundation video devices:\n[AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n[AVFoundation indev @ 0x1] AVFoundation audio devices:\n[AVFoundation indev @ 0x1] [1] MacBook Pro Microphone\n";
+    assert_eq!(
+        parse_avfoundation_audio_device_index(listing_with_mic).as_deref(),
+        Some(":1")
+    );
+    let listing_no_mic: &str = "[AVFoundation indev @ 0x1] AVFoundation video devices:\n[AVFoundation indev @ 0x1] [0] Capture screen 0\n[AVFoundation indev @ 0x1] AVFoundation audio devices:\n";
+    assert_eq!(parse_avfoundation_audio_device_index(listing_no_mic), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_recorder_child_started_distinguishes_running_from_immediate_exit() {
+    let mut alive_child: Child = Command::new("sh")
+        .arg("-c")
+        .arg("sleep 1")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let alive_res: Result<(), String> = verify_recorder_child_started(&mut alive_child);
+    let _: Result<(), io::Error> = alive_child.kill();
+    let _: Result<ExitStatus, io::Error> = alive_child.wait();
+    assert!(alive_res.is_ok());
+    let mut stderr_child: Child = Command::new("sh")
+        .arg("-c")
+        .arg("echo mic-denied >&2; exit 1")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr_res: Result<(), String> = verify_recorder_child_started(&mut stderr_child);
+    assert!(
+        stderr_res
+            .as_ref()
+            .err()
+            .is_some_and(|e: &String| e.contains("mic-denied"))
+    );
+    let mut silent_child: Child = Command::new("sh")
+        .arg("-c")
+        .arg("exit 2")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let silent_res: Result<(), String> = verify_recorder_child_started(&mut silent_child);
+    assert!(
+        silent_res
+            .as_ref()
+            .err()
+            .is_some_and(|e: &String| e.contains("exited immediately"))
+    );
+}

@@ -658,6 +658,9 @@ pub(crate) const CHAT_VISION_THUMB_W_PX: f32 = 96.0;
 /// Desktop thumbnail height in logical pixels for live vision preview cards.
 pub(crate) const CHAT_VISION_THUMB_H_PX: f32 = 60.0;
 
+/// Additional vertical top spacer offset in logical pixels reserved when the sticky Chat mode banner (Swarm/Goal/Loop/Plan) is pinned at the top of the reading lane.
+pub(crate) const CHAT_MODE_STICKY_SPACER_PX: f32 = 50.0;
+
 /// Compact mobile thumbnail width in logical pixels for live vision preview cards.
 pub(crate) const CHAT_VISION_THUMB_W_COMPACT_PX: f32 = 76.0;
 

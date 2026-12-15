@@ -149,6 +149,8 @@ pub(crate) struct VoiceEngineInner {
     pub(crate) fallback_api_key: String,
     pub(crate) last_error: Option<String>,
     pub(crate) cached_runners: Vec<String>,
+    pub(crate) cached_installed_models: Vec<String>,
+    pub(crate) installed_models_loaded: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) runners_loaded: bool,
     #[cfg(not(target_arch = "wasm32"))]

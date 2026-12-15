@@ -109,7 +109,166 @@ pub fn derive_clone_folder_name(url: &str) -> String {
     }
 }
 
-/// Executes a shell or mainstream agent harness command inside `cwd`, capturing stdout, stderr, exit code, and timing.
+/// Reads at most `max_bytes` from `reader` into a byte vector while draining any remaining bytes so the child never blocks on a full pipe.
+///
+/// # Arguments
+///
+/// - `R` - Readable stdout or stderr pipe stream.
+/// - `usize` - Maximum retained byte count.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Captured prefix bytes.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_bounded_stream<R>(mut reader: R, max_bytes: usize) -> Vec<u8>
+where
+    R: Read,
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut chunk: [u8; 8192] = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if out.len() < max_bytes {
+                    let take_n: usize = (max_bytes - out.len()).min(n);
+                    out.extend_from_slice(&chunk[..take_n]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Terminates a timed-out shell child process and its Unix descendant tree so orphaned subprocesses cannot hold stdout/stderr pipes open.
+///
+/// # Arguments
+///
+/// - `&mut Child` - Running child process handle to terminate.
+#[cfg(not(target_arch = "wasm32"))]
+fn terminate_child_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid_str: String = child.id().to_string();
+        let _: Result<ExitStatus, io::Error> = Command::new(UNIX_PKILL_BIN)
+            .arg("-KILL")
+            .arg("-P")
+            .arg(&pid_str)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _: Result<(), io::Error> = child.kill();
+    let _: Result<ExitStatus, io::Error> = child.wait();
+}
+
+/// Executes a shell or mainstream agent harness command inside `cwd` with a hard wall-clock `timeout_dur`, capturing stdout, stderr, exit code, and timing.
+///
+/// # Arguments
+///
+/// - `&Path` - Working directory for the spawned process.
+/// - `&str` - Raw command or prompt text.
+/// - `AgentHarnessKind` - Target harness (`Native` runs platform shell; others invoke CLI binary with permission flags).
+/// - `PermissionMode` - Active permission mode translated into CLI flags.
+/// - `Duration` - Maximum wall-clock execution budget before terminating the child tree.
+///
+/// # Returns
+///
+/// - `Result<CommandExecutionOutcome, String>` - Execution telemetry or spawn error.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_shell_command_with_timeout(
+    cwd: &Path,
+    command: &str,
+    harness: AgentHarnessKind,
+    mode: PermissionMode,
+    timeout_dur: Duration,
+) -> Result<CommandExecutionOutcome, String> {
+    let trimmed: &str = command.trim();
+    if trimmed.is_empty() {
+        return Err(ERR_EMPTY_COMMAND_INPUT.to_string());
+    }
+    let (program, args): (String, Vec<String>) = build_harness_invocation(harness, mode, trimmed);
+    let started: Instant = Instant::now();
+    let mut child: Child = Command::new(&program)
+        .args(&args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err: io::Error| format!("failed to spawn `{program}`: {err}"))?;
+    let stdout_handle: Option<JoinHandle<Vec<u8>>> = child
+        .stdout
+        .take()
+        .map(|pipe: ChildStdout| spawn(move || read_bounded_stream(pipe, MAX_SHELL_CAPTURE_BYTES)));
+    let stderr_handle: Option<JoinHandle<Vec<u8>>> = child
+        .stderr
+        .take()
+        .map(|pipe: ChildStderr| spawn(move || read_bounded_stream(pipe, MAX_SHELL_CAPTURE_BYTES)));
+    let safe_timeout: Duration = timeout_dur.max(Duration::from_millis(50));
+    let mut timed_out: bool = false;
+    let mut final_status: Option<ExitStatus> = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                final_status = Some(status);
+                break;
+            }
+            Ok(None) => {
+                if started.elapsed() >= safe_timeout {
+                    timed_out = true;
+                    terminate_child_tree(&mut child);
+                    break;
+                }
+                sleep(Duration::from_millis(SHELL_COMMAND_POLL_INTERVAL_MS));
+            }
+            Err(_) => {
+                terminate_child_tree(&mut child);
+                break;
+            }
+        }
+    }
+    let stdout_bytes: Vec<u8> = stdout_handle
+        .and_then(|h: JoinHandle<Vec<u8>>| h.join().ok())
+        .unwrap_or_default();
+    let stderr_bytes: Vec<u8> = stderr_handle
+        .and_then(|h: JoinHandle<Vec<u8>>| h.join().ok())
+        .unwrap_or_default();
+    let elapsed_ms: u64 = started.elapsed().as_millis() as u64;
+    let exit_code: i32 = if timed_out {
+        SHELL_COMMAND_TIMEOUT_EXIT_CODE
+    } else {
+        final_status
+            .and_then(|s: ExitStatus| s.code())
+            .unwrap_or(-1)
+    };
+    let stdout_str: String = String::from_utf8_lossy(&stdout_bytes).to_string();
+    let mut stderr_str: String = String::from_utf8_lossy(&stderr_bytes).to_string();
+    if timed_out {
+        let note: String = format!(
+            "Command timed out after {}ms and was terminated.",
+            safe_timeout.as_millis()
+        );
+        if stderr_str.trim().is_empty() {
+            stderr_str = note;
+        } else {
+            stderr_str.push('\n');
+            stderr_str.push_str(&note);
+        }
+    }
+    Ok(CommandExecutionOutcome::new(
+        trimmed.to_string(),
+        cwd.to_string_lossy().to_string(),
+        exit_code,
+        stdout_str,
+        stderr_str,
+        elapsed_ms,
+        PermissionVerdict::Allow,
+    ))
+}
+
+/// Executes a shell or mainstream agent harness command inside `cwd`, capturing stdout, stderr, exit code, and timing with bounded wall-clock protection.
 ///
 /// # Arguments
 ///
@@ -128,30 +287,13 @@ pub fn execute_shell_command(
     harness: AgentHarnessKind,
     mode: PermissionMode,
 ) -> Result<CommandExecutionOutcome, String> {
-    let trimmed: &str = command.trim();
-    if trimmed.is_empty() {
-        return Err(ERR_EMPTY_COMMAND_INPUT.to_string());
-    }
-    let (program, args): (String, Vec<String>) = build_harness_invocation(harness, mode, trimmed);
-    let started: Instant = Instant::now();
-    let output: Output = Command::new(&program)
-        .args(&args)
-        .current_dir(cwd)
-        .output()
-        .map_err(|err: io::Error| format!("failed to spawn `{program}`: {err}"))?;
-    let elapsed_ms: u64 = started.elapsed().as_millis() as u64;
-    let exit_code: i32 = output.status.code().unwrap_or(-1);
-    let stdout_str: String = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr_str: String = String::from_utf8_lossy(&output.stderr).to_string();
-    Ok(CommandExecutionOutcome::new(
-        trimmed.to_string(),
-        cwd.to_string_lossy().to_string(),
-        exit_code,
-        stdout_str,
-        stderr_str,
-        elapsed_ms,
-        PermissionVerdict::Allow,
-    ))
+    execute_shell_command_with_timeout(
+        cwd,
+        command,
+        harness,
+        mode,
+        Duration::from_secs(DEFAULT_SHELL_COMMAND_TIMEOUT_SECS),
+    )
 }
 
 /// WebAssembly fallback returning a clear peer-forwarding notice when local OS process execution is unavailable.

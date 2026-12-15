@@ -2297,6 +2297,7 @@ fn mount_push_to_talk_mic_btn(
     let hold_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let hold_timer_id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let hold_started_recording: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let was_recording_on_down: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let hold_down_ms: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
     ctx.on_pointer_enter(btn_node, move |_: &Event| {
         let _: bool = hov_sig.set_if_changed(true);
@@ -2309,6 +2310,7 @@ fn mount_push_to_talk_mic_btn(
     let gen_down: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let timer_down: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
     let rec_down: Rc<Cell<bool>> = Rc::clone(&hold_started_recording);
+    let was_rec_down: Rc<Cell<bool>> = Rc::clone(&was_recording_on_down);
     let ms_down: Rc<Cell<Option<u64>>> = Rc::clone(&hold_down_ms);
     ctx.on_pointer_down(btn_node, move |_: &Event| {
         let prev_tid: u64 = timer_down.replace(0);
@@ -2316,8 +2318,13 @@ fn mount_push_to_talk_mic_btn(
         let next_gen: u64 = gen_down.get().wrapping_add(1);
         gen_down.set(next_gen);
         rec_down.set(false);
+        let already_rec: bool = voice_recording_sig.get_untracked();
+        was_rec_down.set(already_rec);
         ms_down.set(Some(ctx_down.elapsed_ms()));
         let _: bool = press_sig.set_if_changed(true);
+        if already_rec {
+            return;
+        }
         let st_arm: AgentClientState = st_down.clone();
         let gen_arm: Rc<Cell<u64>> = Rc::clone(&gen_down);
         let rec_arm: Rc<Cell<bool>> = Rc::clone(&rec_down);
@@ -2335,6 +2342,7 @@ fn mount_push_to_talk_mic_btn(
     let gen_up: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let timer_up: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
     let rec_up: Rc<Cell<bool>> = Rc::clone(&hold_started_recording);
+    let was_rec_up: Rc<Cell<bool>> = Rc::clone(&was_recording_on_down);
     let ms_up: Rc<Cell<Option<u64>>> = Rc::clone(&hold_down_ms);
     ctx.on_pointer_up(btn_node, move |_: &Event| {
         let was_pressed: bool = press_sig.get_untracked();
@@ -2343,8 +2351,10 @@ fn mount_push_to_talk_mic_btn(
         ctx_up.cancel_timeout(prev_tid);
         gen_up.set(gen_up.get().wrapping_add(1));
         let started_rec: bool = rec_up.replace(false);
+        let had_rec: bool = was_rec_up.replace(false);
         let down_at: Option<u64> = ms_up.replace(None);
-        if started_rec || voice_recording_sig.get_untracked() {
+        let is_active_rec: bool = voice_recording_sig.get_untracked();
+        if (had_rec || started_rec) || is_active_rec {
             st_up.stop_voice_recording();
         } else if was_pressed {
             let held_ms: u64 = down_at
@@ -2354,7 +2364,7 @@ fn mount_push_to_talk_mic_btn(
                 let loc: AppLocale = st_up.active_locale_untracked();
                 let _: bool = st_up
                     .get_voice_notice()
-                    .set(t(loc, I18N_KEY_VOICE_HOLD_TO_SPEAK).to_string());
+                    .set_if_changed(t(loc, I18N_KEY_VOICE_HOLD_TO_SPEAK).to_string());
             }
         }
     });
@@ -2363,12 +2373,14 @@ fn mount_push_to_talk_mic_btn(
     let gen_cancel: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let timer_cancel: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
     let rec_cancel: Rc<Cell<bool>> = Rc::clone(&hold_started_recording);
+    let was_rec_cancel: Rc<Cell<bool>> = Rc::clone(&was_recording_on_down);
     let ms_cancel: Rc<Cell<Option<u64>>> = Rc::clone(&hold_down_ms);
     ctx.on_pointer_cancel(btn_node, move |_: &Event| {
         let _: bool = press_sig.set_if_changed(false);
         let prev_tid: u64 = timer_cancel.replace(0);
         ctx_cancel.cancel_timeout(prev_tid);
         gen_cancel.set(gen_cancel.get().wrapping_add(1));
+        was_rec_cancel.set(false);
         ms_cancel.set(None);
         if rec_cancel.replace(false) || voice_recording_sig.get_untracked() {
             st_cancel.stop_voice_recording();
@@ -4113,6 +4125,7 @@ fn mount_streaming_working_indicator(tokens: ThemeTokens) -> NodeId {
 /// - `String` - Unique assistant message identifier tracked by `speaking_message_id`.
 /// - `String` - Markdown reply text read aloud on click.
 /// - `bool` - `true` on compact mobile viewports for `>= 44px` touch target sizing.
+/// - `bool` - `true` to display the Regenerate button (suppressed for delegated sub-agent reports).
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
 ///
@@ -4124,6 +4137,7 @@ fn mount_assistant_read_aloud_bar(
     message_id: String,
     spoken_text: String,
     is_compact: bool,
+    allow_regenerate: bool,
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
@@ -4303,42 +4317,63 @@ fn mount_assistant_read_aloud_bar(
             }
         }
     };
-    let paint_regen_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_exquisite_icon_by_key(ICON_KEY_REFRESH, bounds, dl, cur_pal.get_muted_foreground());
-    };
-    let regen_btn: NodeId = view! {
-        row {
-            style: copy_btn_style
-            role: A11yRole::Button
-            a11y_label: CHAT_MSG_REGEN_A11Y.to_string()
-            on_click: move |_: &Event| {
-                let _: bool = st_regen_btn.regenerate_message(&mid_regen);
+    let regen_btn_opt: Option<NodeId> = if allow_regenerate {
+        let paint_regen_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            draw_exquisite_icon_by_key(
+                ICON_KEY_REFRESH,
+                bounds,
+                dl,
+                cur_pal.get_muted_foreground(),
+            );
+        };
+        Some(view! {
+            row {
+                style: copy_btn_style
+                role: A11yRole::Button
+                a11y_label: CHAT_MSG_REGEN_A11Y.to_string()
+                on_click: move |_: &Event| {
+                    let _: bool = st_regen_btn.regenerate_message(&mid_regen);
+                }
+                canvas {
+                    style: copy_icon_style
+                    painter: paint_regen_icon
+                }
+                text {
+                    style: copy_lbl_style
+                    { CHAT_MSG_REGEN_LABEL }
+                }
             }
-            canvas {
-                style: copy_icon_style
-                painter: paint_regen_icon
-            }
-            text {
-                style: copy_lbl_style
-                { CHAT_MSG_REGEN_LABEL }
-            }
-        }
+        })
+    } else {
+        None
     };
     let bar_style: Style = style! {
         Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(4.0))
         Space::Padding(Edges::new(0.0, 0.0, 0.0, 2.0))
         Flex::Shrink(FlexFactor::None)
     };
-    let bar_node: NodeId = view! {
-        row {
-            style: bar_style
-            { copy_btn }
-            { read_btn }
-            { regen_btn }
+    let bar_node: NodeId = if let Some(regen_btn) = regen_btn_opt {
+        view! {
+            row {
+                style: bar_style
+                { copy_btn }
+                { read_btn }
+                { regen_btn }
+            }
+        }
+    } else {
+        view! {
+            row {
+                style: bar_style
+                { copy_btn }
+                { read_btn }
+            }
         }
     };
     let read_hover: PaintStyle = style! {
@@ -4434,7 +4469,9 @@ fn mount_assistant_read_aloud_bar(
                 let _: &mut SceneNode = node.set_hover_style(Some(copy_hover));
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
-            if let Some(node) = tree.get_node_mut(regen_btn) {
+            if let Some(regen_btn) = regen_btn_opt
+                && let Some(node) = tree.get_node_mut(regen_btn)
+            {
                 let _: &mut SceneNode = node.set_hover_style(Some(copy_hover));
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
@@ -4536,10 +4573,12 @@ fn mount_primary_chat_message_bubble(
         } else {
             msg.get_content().clone()
         };
+        let allow_regenerate: bool = !is_subagent_dispatched_message(msg);
         let action_bar: NodeId = mount_assistant_read_aloud_bar(
             msg.get_id().clone(),
             spoken_payload,
             is_compact,
+            allow_regenerate,
             state,
             tokens,
         );
@@ -9092,7 +9131,7 @@ pub(crate) fn render_chat_panel(
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(4.0))
         Paint::Background(COLOR_TRANSPARENT)
-        Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 1))
+        Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 2))
         Layout::Display(Display::None)
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
@@ -10059,6 +10098,7 @@ pub(crate) fn render_chat_panel(
     let mode_chip_style: Style = style! {
         if mode_init_show { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
         Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
         Height::Size(Length::Number(tb_btn_h))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
@@ -10226,6 +10266,7 @@ pub(crate) fn render_chat_panel(
     let queue_chip_style: Style = style! {
         Layout::Display(queue_init_display)
         Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
         Height::Size(Length::Number(tb_btn_h))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
@@ -10440,7 +10481,9 @@ pub(crate) fn render_chat_panel(
         }
     };
     let context_chip_row_style: Style = style! {
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(tb_gap))
         Flex::Shrink(FlexFactor::None)
@@ -10455,15 +10498,13 @@ pub(crate) fn render_chat_panel(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::Wrap(FlexWrap::Wrap)
         Space::Gap(Length::Number(tb_gap))
         Flex::Shrink(FlexFactor::None)
         Width::Min(Length::Number(0.0))
-        Layout::Overflow(Overflow::Scroll)
-        Interact::StopScroll(Toggle::On)
     };
     let composer_toolbar_host: NodeId = view! {
-        scroll {
+        row {
             style: composer_toolbar_host_style
             role: A11yRole::Group
             a11y_label: CHAT_COMPOSER_TOOLBAR_A11Y.to_string()
@@ -10984,12 +11025,14 @@ pub(crate) fn render_chat_panel(
             bind_children: build_approval_dock
         }
     };
+    let chat_mode_sig: Signal<ChatExecutionMode> = state.get_chat_execution_mode();
+    let init_mode_active: bool = chat_mode_sig.get_untracked().is_active();
     let st_mode_toggle: AgentClientState = state.clone();
     let st_mode_stop: AgentClientState = state.clone();
     let st_mode_exit: AgentClientState = state.clone();
     let mode_banner_node: NodeId = view! {
         ActiveChatModeBanner {
-            mode_sig: state.get_chat_execution_mode()
+            mode_sig: chat_mode_sig
             board_sig: state.get_swarm_board_snapshot()
             tokens: tokens
             on_toggle_board: move || st_mode_toggle.toggle_swarm_board()
@@ -10999,10 +11042,13 @@ pub(crate) fn render_chat_panel(
     };
     let mode_banner_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Space::Padding(Edges::new(init_inspector_top, init_lane_pad, 4.0, init_lane_pad))
         Flex::Direction(FlexDirection::Column)
+        Paint::Background(pal.get_background())
         Flex::Shrink(FlexFactor::None)
         Height::Min(Length::Number(0.0))
         Width::Min(Length::Number(0.0))
+        if init_mode_active { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
     };
     let mode_banner_host: NodeId = view! {
         column {
@@ -11026,6 +11072,7 @@ pub(crate) fn render_chat_panel(
             column {
                 node_ref: reading_lane_node
                 style: reading_lane_style
+                { mode_banner_host }
                 scroll {
                     node_ref: stream_scroll_node
                     style: stream_scroll_style
@@ -11041,7 +11088,6 @@ pub(crate) fn render_chat_panel(
                             a11y_label: CHAT_TOP_SPACER_A11Y.to_string()
                         }
                         { task_recovery_host }
-                        { mode_banner_host }
                         { messages_host }
                         { streaming_host }
                         view {
@@ -11130,12 +11176,6 @@ pub(crate) fn render_chat_panel(
         }
         let kb_open: bool = kb_vis_sig.get_untracked();
         st_scroll_chat.handle_chat_scroll(scroll_y, event_dy, kb_open, focused_input);
-    });
-    let st_ptt_up: AgentClientState = state.clone();
-    ctx.on_pointer_up(root, move |_: &Event| {
-        if st_ptt_up.get_voice_is_recording().get_untracked() {
-            st_ptt_up.stop_voice_recording();
-        }
     });
     let st_ptt_cancel: AgentClientState = state.clone();
     ctx.on_pointer_cancel(root, move |_: &Event| {
@@ -11558,6 +11598,13 @@ pub(crate) fn render_chat_panel(
                             .set_background(Some(bg.with_alpha(244)));
                         tree.mark_dirty(composer_dock, DIRTY_PAINT);
                     }
+                    if let Some(node) = tree.get_node_mut(mode_banner_host) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(bg));
+                        tree.mark_dirty(mode_banner_host, DIRTY_PAINT);
+                    }
                 },
                 (),
             );
@@ -11568,6 +11615,7 @@ pub(crate) fn render_chat_panel(
             let vp_now: Size = vp_sig_chat.get();
             let kb_vis: bool = kb_vis_sig.get();
             let prefs: UserPreferences = prefs_sig.get();
+            let mode_active_now: bool = chat_mode_sig.get().is_active();
             let chrome_hidden_now: bool = chrome_hidden_sig.get()
                 && st_hdr_geom.active_device_platform().is_mobile()
                 && prefs.get_auto_hide_chrome_on_scroll();
@@ -11586,7 +11634,8 @@ pub(crate) fn render_chat_panel(
                     chrome_hidden_now,
                     chat_host_platform,
                 );
-            let next_top_pad: f32 = compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform);
+            let base_top_pad: f32 = compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform);
+            let next_top_pad: f32 = if mode_active_now { 4.0 } else { base_top_pad };
             let next_sym_pad: f32 = compute_chat_symmetric_chrome_pad(vp_now, safe, is_compact);
             let next_pop_max_h: f32 = safe_clamp_f32(vp_now.get_height() * 0.52, 180.0, 460.0);
             let next_inspector_pad: Edges = Edges::new(
@@ -11612,10 +11661,30 @@ pub(crate) fn render_chat_panel(
                             .set_padding(lane_safe_pad);
                         tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
+                    let banner_top: f32 = (next_hdr_h - safe.get_top().max(0.0)).max(0.0)
+                        + 1.0
+                        + CHAT_TOP_CHROME_GAP_PX;
+                    let next_mode_banner_pad: Edges =
+                        Edges::new(banner_top, lane_pad, 4.0, lane_pad);
+                    if let Some(node) = tree.get_node_mut(mode_banner_host) {
+                        let banner_disp: Display = if mode_active_now {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(next_mode_banner_pad)
+                            .set_display(banner_disp);
+                        tree.mark_dirty(mode_banner_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    let inspector_top: f32 = if mode_active_now {
+                        banner_top + CHAT_MODE_STICKY_SPACER_PX
+                    } else {
+                        banner_top
+                    };
                     if let Some(node) = tree.get_node_mut(inspector_host) {
-                        let inspector_top: f32 = (next_hdr_h - safe.get_top().max(0.0)).max(0.0)
-                            + 1.0
-                            + CHAT_TOP_CHROME_GAP_PX;
                         let _: &mut LayoutStyle = node
                             .get_mut_style()
                             .get_mut_layout()

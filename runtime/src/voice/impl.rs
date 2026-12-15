@@ -1194,6 +1194,8 @@ impl VoiceEngineHandle {
             fallback_api_key: String::new(),
             last_error: None,
             cached_runners: Vec::new(),
+            cached_installed_models: Vec::new(),
+            installed_models_loaded: false,
             #[cfg(not(target_arch = "wasm32"))]
             runners_loaded: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1623,10 +1625,36 @@ impl VoiceEngineHandle {
         guard.models_dir = models_dir;
         guard.config = config.sanitized();
         guard.cached_runners.clear();
+        guard.cached_installed_models.clear();
+        guard.installed_models_loaded = false;
         #[cfg(not(target_arch = "wasm32"))]
         {
             guard.runners_loaded = false;
         }
+    }
+
+    /// Checks active speaking state without blocking the UI thread if a background voice operation holds the write lock.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Live speaking state when immediately available without lock contention, or `None` when busy.
+    #[must_use]
+    pub fn try_is_speaking(&self) -> Option<bool> {
+        let Self { inner, .. } = self;
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = inner.try_write().ok()?;
+        Some(guard.refresh_playback_state())
+    }
+
+    /// Checks active recording state without blocking the UI thread if a background voice operation holds the write lock.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Live recording state when immediately available without lock contention, or `None` when busy.
+    #[must_use]
+    pub fn try_is_recording(&self) -> Option<bool> {
+        let Self { inner, .. } = self;
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = inner.try_write().ok()?;
+        Some(guard.refresh_recording_state())
     }
 
     /// Returns `true` when asynchronous TTS playback is currently active.
@@ -1666,7 +1694,11 @@ impl VoiceEngineHandle {
             guard.cached_runners = list_open_source_voice_runners();
             guard.runners_loaded = true;
         }
-        let installed: Vec<String> = list_installed_voice_models(&guard.models_dir);
+        if !guard.installed_models_loaded {
+            guard.cached_installed_models = list_installed_voice_models(&guard.models_dir);
+            guard.installed_models_loaded = true;
+        }
+        let installed: Vec<String> = guard.cached_installed_models.clone();
         VoiceEngineStatus::new(
             is_speaking,
             is_recording,
@@ -2203,6 +2235,32 @@ impl VoiceEngineHandle {
             }
         } else {
             signal_recorder_interrupt(&mut child);
+        }
+        let stop_deadline: Instant =
+            Instant::now() + Duration::from_millis(VOICE_RECORDER_STOP_TIMEOUT_MS);
+        let mut sent_sigint_fallback: bool = false;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if Instant::now() >= stop_deadline {
+                        if !sent_sigint_fallback && rec_kind == VOICE_RECORDER_KIND_FFMPEG {
+                            sent_sigint_fallback = true;
+                            signal_recorder_interrupt(&mut child);
+                            sleep(Duration::from_millis(250));
+                        } else {
+                            let _: Result<(), io::Error> = child.kill();
+                            break;
+                        }
+                    } else {
+                        sleep(Duration::from_millis(20));
+                    }
+                }
+                Err(_) => {
+                    let _: Result<(), io::Error> = child.kill();
+                    break;
+                }
+            }
         }
         let output: Output = child
             .wait_with_output()
