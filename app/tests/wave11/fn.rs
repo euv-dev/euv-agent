@@ -2458,3 +2458,39 @@ fn round7_session_isolation_remote_approval_async_and_voice_poll_throttle_covera
     server.stop();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn round7_subagent_batch_dispatch_binds_results_to_origin_thread_only() {
+    let ws: PathBuf = make_app_temp_dir("round7_subagent_batch_iso");
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    let tid_b: String = state.create_new_thread();
+    state.select_thread(&tid_b);
+    let batch_md: &str = "```subagent\n{\"action\":\"define\",\"name\":\"batch-cov\",\"role\":\"Auditor\",\"read_only\":true,\"system_prompt\":\"Check isolation.\"}\n```\n```subagent\n{\"action\":\"dispatch_batch\",\"agents\":[{\"action\":\"spawn\",\"name\":\"batch-cov\",\"brief\":\"Verify thread A isolation\",\"workspace_mode\":\"inherit\"}]}\n```";
+    let dispatched: usize = state.dispatch_ai_subagent_directives_for_thread(&tid_a, batch_md);
+    assert!(dispatched >= 2);
+    let mut delivered: bool = false;
+    for _ in 0..80 {
+        if state.poll_async_subagents() {
+            delivered = true;
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    assert!(delivered);
+    let tid_b_msgs: usize = state.get_chat_messages().get_untracked().len();
+    assert_eq!(tid_b_msgs, 0);
+    state.select_thread(&tid_a);
+    let tid_a_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        tid_a_msgs
+            .iter()
+            .any(|m: &ChatMessageData| m.get_content().contains("batch-cov"))
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
