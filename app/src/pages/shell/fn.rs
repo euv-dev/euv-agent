@@ -6188,6 +6188,12 @@ pub fn mobile_nav_route_for_view(view_id: &str) -> &'static str {
 /// - `NodeId` - Root scene node handle.
 #[must_use]
 pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
+    let ctx: Context = current_context();
+    let init_sys_dark: bool = ctx.get_system_prefers_dark().get_untracked();
+    let init_pref: ThemeModePreference = state.get_theme().get_mode_preference().get_untracked();
+    state
+        .get_theme()
+        .set_mode_preference(init_pref, init_sys_dark);
     provide_theme(state.get_theme().clone());
     let runtime_store_sig: Signal<WorkspaceRuntimeStore> =
         state!(global WorkspaceRuntimeStore = WorkspaceRuntimeStore::default());
@@ -6205,7 +6211,6 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         }
     };
     attach_live_theme_remap(state, root_node, tokens);
-    let ctx: Context = current_context();
     let vp_sig: Signal<Size> = use_viewport_size();
     let safe_area_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
@@ -6745,6 +6750,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             });
             let _: bool = explorer_enabled_sig.set_if_changed(enabled);
         });
+        let _: Effect = state.get_theme().bind_system_color_scheme(&ctx);
         let _: Effect = watch!((prefs_watch_sig) => move |prefs: UserPreferences| {
             let _: bool = sidebar_w_sig.set_if_changed(prefs.get_sidebar_width_px());
         });

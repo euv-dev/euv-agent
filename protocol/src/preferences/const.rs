@@ -3,10 +3,16 @@ use super::*;
 /// Default `euv-ui` design scheme identifier.
 pub const DEFAULT_DESIGN_SCHEME: &str = "shadcn";
 
-/// Default light appearance mode identifier.
-pub const DEFAULT_THEME_MODE: &str = "light";
+/// System-following appearance mode identifier.
+pub const THEME_MODE_SYSTEM: &str = "system";
 
-/// Dark appearance mode identifier.
+/// Explicit light appearance mode identifier.
+pub const THEME_MODE_LIGHT: &str = "light";
+
+/// Default appearance mode identifier (follows host OS system appearance when unset).
+pub const DEFAULT_THEME_MODE: &str = THEME_MODE_SYSTEM;
+
+/// Explicit dark appearance mode identifier.
 pub const THEME_MODE_DARK: &str = "dark";
 
 /// Minimum desktop left sidebar width in logical pixels.

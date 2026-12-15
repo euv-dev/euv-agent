@@ -227,7 +227,16 @@ fn preferences_sanitize_empty_unknown_and_non_finite_values() {
         .set_theme_mode("unknown".to_string());
     let clean: UserPreferences = dirty.sanitized();
     assert_eq!(clean.get_design_scheme(), DEFAULT_DESIGN_SCHEME);
-    assert_eq!(clean.get_theme_mode(), DEFAULT_THEME_MODE);
+    assert_eq!(clean.get_theme_mode(), THEME_MODE_SYSTEM);
+    assert!(clean.is_system_mode());
+    assert!(!clean.is_light_mode());
+    assert!(!clean.is_dark_mode());
+    let mut explicit_light: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = explicit_light.set_theme_mode(" LIGHT ".to_string());
+    let clean_light: UserPreferences = explicit_light.sanitized();
+    assert_eq!(clean_light.get_theme_mode(), THEME_MODE_LIGHT);
+    assert!(clean_light.is_light_mode());
+    assert!(!clean_light.is_system_mode());
     let widths: [(f32, f32); 4] = [
         (f32::NAN, DEFAULT_SIDEBAR_WIDTH_PX),
         (f32::INFINITY, DEFAULT_SIDEBAR_WIDTH_PX),
@@ -279,4 +288,27 @@ fn preference_enum_helpers_cover_locale_aliases_and_layout_presets() {
         ReadingLaneWidth::Wide.max_width_px(),
         Some(READING_LANE_WIDE_PX)
     );
+}
+
+#[test]
+fn client_control_set_theme_accepts_system_light_dark_toggle_and_rejects_invalid() {
+    for mode in [
+        THEME_MODE_SYSTEM,
+        THEME_MODE_LIGHT,
+        THEME_MODE_DARK,
+        THEME_MODE_TOGGLE,
+    ] {
+        let payload: String = format!(r#"{{"mode":"{mode}"}}"#);
+        let parsed: Result<ClientControlAction, String> =
+            ClientControlAction::from_tool_call(TOOL_CLIENT_SET_THEME, &payload);
+        assert!(parsed.is_ok(), "mode {mode} should parse: {parsed:?}");
+    }
+    let bad: Result<ClientControlAction, String> =
+        ClientControlAction::from_tool_call(TOOL_CLIENT_SET_THEME, r#"{"mode":"sepia"}"#);
+    assert!(bad.is_err());
+    let patch_ok: Result<ClientControlAction, String> = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_UPDATE_PREFERENCES,
+        r#"{"theme_mode":"system"}"#,
+    );
+    assert!(patch_ok.is_ok());
 }

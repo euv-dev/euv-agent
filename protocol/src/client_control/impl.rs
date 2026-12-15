@@ -910,14 +910,15 @@ impl ClientControlAction {
         let mode: Option<String> = match Self::opt_non_empty_str(obj, CC_KEY_MODE) {
             Some(raw_mode) => {
                 let lower: String = raw_mode.to_ascii_lowercase();
-                if lower == DEFAULT_THEME_MODE
+                if lower == THEME_MODE_SYSTEM
+                    || lower == THEME_MODE_LIGHT
                     || lower == THEME_MODE_DARK
                     || lower == THEME_MODE_TOGGLE
                 {
                     Some(lower)
                 } else {
                     return Err(format!(
-                        "invalid theme mode `{raw_mode}`; expected `light`, `dark`, or `toggle`"
+                        "invalid theme mode `{raw_mode}`; expected `system`, `light`, `dark`, or `toggle`"
                     ));
                 }
             }
@@ -1052,11 +1053,11 @@ impl ClientControlAction {
             .or_else(|| Self::opt_non_empty_str(obj, CC_KEY_MODE))
         {
             let lower: String = raw_mode.to_ascii_lowercase();
-            if lower == DEFAULT_THEME_MODE || lower == THEME_MODE_DARK {
+            if lower == THEME_MODE_SYSTEM || lower == THEME_MODE_LIGHT || lower == THEME_MODE_DARK {
                 let _: &mut ClientPreferencesPatch = patch.set_theme_mode(Some(lower));
             } else {
                 return Err(format!(
-                    "invalid theme_mode `{raw_mode}`; expected `light` or `dark`"
+                    "invalid theme_mode `{raw_mode}`; expected `system`, `light`, or `dark`"
                 ));
             }
         }

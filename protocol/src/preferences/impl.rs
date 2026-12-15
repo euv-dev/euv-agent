@@ -262,16 +262,38 @@ impl ReadingLaneWidth {
 
 /// Validation and normalization helpers for [`UserPreferences`].
 impl UserPreferences {
-    /// Returns `true` when the persisted appearance mode selects dark mode.
+    /// Returns `true` when the persisted appearance mode explicitly selects dark mode.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` for dark appearance, `false` for light appearance.
+    /// - `bool` - `true` for explicit dark appearance, `false` otherwise.
     #[must_use]
     pub fn is_dark_mode(&self) -> bool {
         self.get_theme_mode()
             .trim()
             .eq_ignore_ascii_case(THEME_MODE_DARK)
+    }
+
+    /// Returns `true` when the persisted appearance mode explicitly selects light mode.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for explicit light appearance, `false` otherwise.
+    #[must_use]
+    pub fn is_light_mode(&self) -> bool {
+        self.get_theme_mode()
+            .trim()
+            .eq_ignore_ascii_case(THEME_MODE_LIGHT)
+    }
+
+    /// Returns `true` when the persisted appearance mode follows the host OS system appearance.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when following system appearance (`"system"` or unspecified).
+    #[must_use]
+    pub fn is_system_mode(&self) -> bool {
+        !self.is_dark_mode() && !self.is_light_mode()
     }
 
     /// Returns a sanitized copy with clamped sidebar dimensions and normalized scheme/mode keys.
@@ -291,6 +313,8 @@ impl UserPreferences {
         let _: &mut Self = out.set_design_scheme(clean_scheme);
         let clean_mode: String = if out.is_dark_mode() {
             THEME_MODE_DARK.to_string()
+        } else if out.is_light_mode() {
+            THEME_MODE_LIGHT.to_string()
         } else {
             DEFAULT_THEME_MODE.to_string()
         };

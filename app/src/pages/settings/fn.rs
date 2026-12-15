@@ -827,7 +827,7 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
 ///
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `Signal<bool>` - Reactive Light/Dark mode switch signal.
+/// - `Signal<ThemeModePreference>` - Reactive System/Light/Dark preference signal.
 /// - `Signal<usize>` - Reactive Output Display Level segmented index signal.
 ///
 /// # Returns
@@ -836,33 +836,45 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
 fn mount_general_tab(
     state: &AgentClientState,
     tokens: ThemeTokens,
-    dark_checked: Signal<bool>,
+    mode_pref_sig: Signal<ThemeModePreference>,
     output_level_idx: Signal<usize>,
 ) -> NodeId {
     let loc: AppLocale = state.active_locale_untracked();
     let language_section: NodeId = mount_language_section(state, tokens);
     let build_mode_icons = move || -> Vec<NodeId> {
-        let is_dark: bool = dark_checked.get();
+        let cur_pref: ThemeModePreference = mode_pref_sig.get();
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let on_sys = move |_: &Event| {
+            let _: bool = mode_pref_sig.set_if_changed(ThemeModePreference::System);
+        };
+        let sys_btn: NodeId = mount_settings_icon_toggle_btn(
+            AppIconGlyph::Cpu,
+            SET_MODE_SYSTEM_A11Y,
+            cur_pref == ThemeModePreference::System,
+            cur_tok,
+            on_sys,
+        );
+        let on_light = move |_: &Event| {
+            let _: bool = mode_pref_sig.set_if_changed(ThemeModePreference::Light);
+        };
         let light_btn: NodeId = mount_settings_icon_toggle_btn(
             AppIconGlyph::Sun,
             SET_MODE_LIGHT_A11Y,
-            !is_dark,
+            cur_pref == ThemeModePreference::Light,
             cur_tok,
-            move |_: &Event| {
-                let _: bool = dark_checked.set_if_changed(false);
-            },
+            on_light,
         );
+        let on_dark = move |_: &Event| {
+            let _: bool = mode_pref_sig.set_if_changed(ThemeModePreference::Dark);
+        };
         let dark_btn: NodeId = mount_settings_icon_toggle_btn(
             AppIconGlyph::Moon,
             SET_MODE_DARK_A11Y,
-            is_dark,
+            cur_pref == ThemeModePreference::Dark,
             cur_tok,
-            move |_: &Event| {
-                let _: bool = dark_checked.set_if_changed(true);
-            },
+            on_dark,
         );
-        vec![light_btn, dark_btn]
+        vec![sys_btn, light_btn, dark_btn]
     };
     let mode_icons_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
@@ -1240,7 +1252,7 @@ fn mount_agent_safety_tab(
     let build_ctx_status = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let prefs: UserPreferences = prefs_sig.get();
-        let _msg_len: usize = msgs_sig.get().len();
+        let _msg_len: usize = msgs_sig.with_ref(|items: &Vec<ChatMessageData>| items.len());
         let _tele: String = tele_sig.get();
         let _store: ModelConfigStore = model_store_sig.get();
         let pct: u8 = st_ctx_badge.context_occupancy_pct();
@@ -4841,10 +4853,10 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
 pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let tokens: ThemeTokens = live_tokens_untracked(tokens);
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
-    let init_mode: ThemeMode = state.get_theme().get_mode().get_untracked();
+    let init_pref: ThemeModePreference = state.get_theme().get_mode_preference().get_untracked();
     let init_perm: PermissionMode = state.get_permission_policy().get_untracked().get_mode();
     let active_tab: Signal<usize> = Signal::new(0);
-    let dark_checked: Signal<bool> = Signal::new(init_mode == ThemeMode::Dark);
+    let mode_pref_sig: Signal<ThemeModePreference> = Signal::new(init_pref);
     let output_level_idx: Signal<usize> = Signal::new(init_prefs.get_output_level().to_index());
     let persona_draft: Signal<String> = Signal::new(init_prefs.get_custom_system_persona().clone());
     let auto_compact_checked: Signal<bool> = Signal::new(init_prefs.get_auto_compact_enabled());
@@ -4863,7 +4875,8 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let plan_mode_checked: Signal<bool> = Signal::new(init_perm == PermissionMode::PlanReadOnly);
     let prev_approval_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_approval_idx));
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
-    let theme_mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
+    let theme_pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
+    let sys_dark_sig: Signal<bool> = current_context().get_system_prefers_dark();
     let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
     let vp_size_sig: Signal<Size> = current_context().get_viewport_size();
     let vp_sig: Signal<WorkspaceViewportMode> = Signal::new(AgentClientState::classify_viewport(
@@ -4895,10 +4908,11 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             prev_keep_sync.set(next_kp);
             let _: bool = compact_keep_idx.set_if_changed(next_kp);
         });
-        let _: Effect = Effect::new(move || {
-            let is_dark: bool = theme_mode_sig.get() == ThemeMode::Dark;
-            let _: bool = dark_checked.set_if_changed(is_dark);
-        });
+        let sync_pref_fx = move || {
+            let cur_pref: ThemeModePreference = theme_pref_sig.get();
+            let _: bool = mode_pref_sig.set_if_changed(cur_pref);
+        };
+        let _: Effect = Effect::new(sync_pref_fx);
         let _: Effect = Effect::new(move || {
             let mode: PermissionMode = perm_policy_sig.get().get_mode();
             let is_plan: bool = mode == PermissionMode::PlanReadOnly;
@@ -4907,14 +4921,15 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 let _: bool = approval_idx.set_if_changed(tier_idx);
             }
         });
-        let _: Effect = Effect::new(move || {
-            let want_dark: bool = dark_checked.get();
-            let is_dark_now: bool =
-                st_dark.get_theme().get_mode().get_untracked() == ThemeMode::Dark;
-            if want_dark != is_dark_now {
-                st_dark.toggle_theme_mode();
+        let apply_pref_fx = move || {
+            let want_pref: ThemeModePreference = mode_pref_sig.get();
+            let cur_pref: ThemeModePreference =
+                st_dark.get_theme().get_mode_preference().get_untracked();
+            if want_pref != cur_pref {
+                st_dark.set_theme_mode_preference(want_pref, sys_dark_sig.get_untracked());
             }
-        });
+        };
+        let _: Effect = Effect::new(apply_pref_fx);
         let _: Effect = Effect::new(move || {
             let desired: ChatOutputLevel = ChatOutputLevel::from_index(output_level_idx.get());
             let mut next: UserPreferences = st_output_level.get_user_preferences().get_untracked();
@@ -5015,7 +5030,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                     (compact_threshold_idx, compact_keep_idx),
                 ),
                 4 => mount_extensions_sync_tab(&st_tabs, live_tok),
-                _ => mount_general_tab(&st_tabs, live_tok, dark_checked, output_level_idx),
+                _ => mount_general_tab(&st_tabs, live_tok, mode_pref_sig, output_level_idx),
             };
             vec![content]
         };

@@ -102,17 +102,17 @@ impl AnalyticsStore {
     ///
     /// - `Result<(), String>` - `Ok(())` when recorded and persisted cleanly.
     pub fn record_event(&self, event: SessionUsageEvent) -> Result<(), String> {
-        let snapshot: Vec<SessionUsageEvent> = {
+        let target: PathBuf = self.path();
+        {
             let mut guard: RwLockWriteGuard<'_, Vec<SessionUsageEvent>> = self.write_events();
             guard.push(event.sanitized());
             if guard.len() > ANALYTICS_MAX_EVENTS {
                 let excess: usize = guard.len() - ANALYTICS_MAX_EVENTS;
                 let _: Vec<SessionUsageEvent> = guard.drain(..excess).collect();
             }
-            guard.clone()
-        };
-        let target: PathBuf = self.path();
-        save_analytics_events(&target, &snapshot)
+        }
+        let guard: RwLockReadGuard<'_, Vec<SessionUsageEvent>> = self.read_events();
+        save_analytics_events(&target, guard.as_slice())
     }
 
     /// Clears all recorded events in memory and persists an empty `analytics.json` array.
