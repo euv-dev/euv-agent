@@ -494,34 +494,33 @@ fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
     );
 }
 
-/// Builds the status pill badge node and formatted metadata line for one conversation thread row.
+/// Builds the status badge pill, metadata line, and accessibility status suffix for a single conversation thread row.
 ///
 /// # Arguments
 ///
-/// - `&AgentConversationThread` - Persisted conversation thread metadata.
-/// - `ThreadRunStatus` - Resolved live or persisted lifecycle status for this thread.
-/// - `u64` - Live ticking or final elapsed turn duration in whole seconds.
-/// - `usize` - Number of unresolved interactive approvals pausing this thread.
-/// - `&str` - Optional active tool or execution stage hint.
-/// - `Color` - Effective opaque resting background of the thread row for WCAG-safe pill contrast.
-/// - `ThemePalette` - Active live theme palette.
+/// - `usize` - Number of messages in the conversation thread.
+/// - `&str` - Last-updated timestamp display label.
+/// - `ThreadRunStatus` - Effective live or persisted thread run status.
+/// - `u64` - Active or last run elapsed duration in seconds.
+/// - `usize` - Number of pending approval gates on this thread.
+/// - `&str` - Active tool or runtime status hint text.
+/// - `(Color, ThemePalette)` - Effective row background color and live theme palette tokens.
 ///
 /// # Returns
 ///
-/// - `(Option<NodeId>, String, String)` - Tuple of `(optional_badge_node, meta_caption, a11y_status_suffix)`.
+/// - `(Option<NodeId>, String, String)` - Optional status badge node, formatted metadata line, and a11y label suffix.
 #[must_use]
 fn build_thread_status_decoration(
-    entry: &AgentConversationThread,
+    msg_count: usize,
+    updated_at: &str,
     status: ThreadRunStatus,
     elapsed_secs: u64,
     pending_approvals: usize,
     active_hint: &str,
-    row_eff_bg: Color,
-    lp: ThemePalette,
+    row_theme: (Color, ThemePalette),
 ) -> (Option<NodeId>, String, String) {
+    let (row_eff_bg, lp): (Color, ThemePalette) = row_theme;
     let locale: AppLocale = current_ui_locale();
-    let msg_count: usize = entry.get_messages().len();
-    let updated_at: &str = entry.get_updated_at().as_str();
     let elapsed_text: String = format_elapsed_compact(elapsed_secs);
     let msgs_lbl: &str = t(locale, I18N_KEY_SIDEBAR_MSGS_SUFFIX);
     let approval_lbl: &str = t(locale, I18N_KEY_SIDEBAR_STATUS_APPROVAL);
@@ -1097,10 +1096,10 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         init_tok,
         on_new,
     );
-    let ws_tree_sig: Signal<FileTreeNode> = state.get_workspace_tree();
+    let ws_path_sig: Signal<String> = state.get_workspace_path();
     let st_brand: AgentClientState = state.clone();
     let build_brand_name = move || -> Vec<NodeId> {
-        let _tree: FileTreeNode = ws_tree_sig.get();
+        let _ws_path: String = ws_path_sig.get();
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
@@ -1638,6 +1637,24 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 })
                 .collect()
         });
+    let thread_meta_memo: Memo<Vec<ThreadSidebarRowMeta>> = Memo::new(move || {
+        threads_sig.with_ref(|items: &Vec<AgentConversationThread>| {
+            items
+                .iter()
+                .map(|item: &AgentConversationThread| {
+                    ThreadSidebarRowMeta::new(
+                        item.get_id().clone(),
+                        item.get_title().clone(),
+                        item.get_updated_at().clone(),
+                        item.get_messages().len(),
+                        item.get_last_run_status(),
+                        item.get_last_run_duration_secs(),
+                        item.get_execution_target().clone(),
+                    )
+                })
+                .collect()
+        })
+    });
     let locale_list_sig: Signal<AppLocale> = state.get_active_locale();
     let st_list: AgentClientState = state.clone();
     let build_thread_rows = move || -> Vec<NodeId> {
@@ -1645,7 +1662,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let threads: Vec<AgentConversationThread> = threads_sig.get();
+        let threads: Vec<ThreadSidebarRowMeta> = thread_meta_memo.get();
         let active_id: String = active_id_sig.get();
         let run_struct: BTreeMap<String, (ThreadRunStatus, usize, String)> = run_struct_memo.get();
         let run_states_snap: BTreeMap<String, ThreadSidebarRuntime> =
@@ -1668,16 +1685,16 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             mark_history_nodes_theme_owned(&[empty_node]);
             return vec![empty_node];
         }
-        let local_threads: Vec<&AgentConversationThread> = threads
+        let local_threads: Vec<&ThreadSidebarRowMeta> = threads
             .iter()
-            .filter(|entry: &&AgentConversationThread| !entry.get_execution_target().is_remote())
+            .filter(|entry: &&ThreadSidebarRowMeta| !entry.get_execution_target().is_remote())
             .collect();
-        let remote_threads: Vec<&AgentConversationThread> = threads
+        let remote_threads: Vec<&ThreadSidebarRowMeta> = threads
             .iter()
-            .filter(|entry: &&AgentConversationThread| entry.get_execution_target().is_remote())
+            .filter(|entry: &&ThreadSidebarRowMeta| entry.get_execution_target().is_remote())
             .collect();
         let show_split_headers: bool = !remote_threads.is_empty();
-        let thread_groups: [(&str, Vec<&AgentConversationThread>); 2] = [
+        let thread_groups: [(&str, Vec<&ThreadSidebarRowMeta>); 2] = [
             (t(list_loc, I18N_KEY_SIDEBAR_LOCAL_THREADS), local_threads),
             (t(list_loc, I18N_KEY_SIDEBAR_REMOTE_THREADS), remote_threads),
         ];
@@ -1794,13 +1811,13 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 };
                 let (badge_opt, meta_line, a11y_suffix): (Option<NodeId>, String, String) =
                     build_thread_status_decoration(
-                        entry,
+                        entry.get_message_count(),
+                        entry.get_updated_at().as_str(),
                         status,
                         elapsed_secs,
                         pending_approvals,
                         active_hint,
-                        row_eff_bg,
-                        lp,
+                        (row_eff_bg, lp),
                     );
                 let st_sel: AgentClientState = st_list.clone();
                 let consumed_click: Rc<Cell<bool>> = Rc::clone(&consumed_list);
@@ -1976,13 +1993,14 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     status,
                     ThreadRunStatus::Running | ThreadRunStatus::AwaitingApproval
                 ) {
-                    let entry_for_tick: AgentConversationThread = entry.clone();
+                    let msg_count_tick: usize = entry.get_message_count();
+                    let updated_at_tick: String = entry.get_updated_at().clone();
                     let tid_tick: String = thread_id.clone();
                     let last_elapsed_seen: Cell<u64> = Cell::new(elapsed_secs);
                     let ctx_tick: Context = current_context();
                     let sc_tick: SceneHandle = ctx_tick.get_scene().clone();
-                    let (tick_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                        Effect::new(move || {
+                    let run_tick_scope = move |_: Scope| -> Effect {
+                        let tick_eff = move || {
                             let next_secs_opt: Option<u64> = run_states_sig
                                 .with(|map: &BTreeMap<String, ThreadSidebarRuntime>| {
                                     map.get(tid_tick.as_str())
@@ -2008,32 +2026,30 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                 .unwrap_or_default();
                             let (_, next_meta, _): (Option<NodeId>, String, String) =
                                 build_thread_status_decoration(
-                                    &entry_for_tick,
+                                    msg_count_tick,
+                                    updated_at_tick.as_str(),
                                     status,
                                     next_secs,
                                     pending_approvals,
                                     &next_hint,
-                                    row_eff_bg,
-                                    lp,
+                                    (row_eff_bg, lp),
                                 );
-                            sc_tick.with_write(
-                                |tree: &mut SceneTree| {
-                                    if let Some(mnode) = tree.get_node_mut(meta_text_node) {
-                                        let _: &mut SceneNode =
-                                            mnode.set_kind(NodeKind::Text(next_meta));
-                                        tree.mark_dirty(meta_text_node, DIRTY_TEXT | DIRTY_PAINT);
-                                    }
-                                },
-                                (),
-                            );
-                        })
-                    });
-                    ctx_tick.get_scene().with_write(
-                        |tree: &mut SceneTree| {
-                            tree.attach_scope(item_node, tick_scope);
-                        },
-                        (),
-                    );
+                            let write_meta = move |tree: &mut SceneTree| {
+                                if let Some(mnode) = tree.get_node_mut(meta_text_node) {
+                                    let _: &mut SceneNode =
+                                        mnode.set_kind(NodeKind::Text(next_meta));
+                                    tree.mark_dirty(meta_text_node, DIRTY_TEXT | DIRTY_PAINT);
+                                }
+                            };
+                            sc_tick.with_write(write_meta, ());
+                        };
+                        Effect::new(tick_eff)
+                    };
+                    let (tick_scope, _): (Scope, Effect) = Scope::run(run_tick_scope);
+                    let attach_tick = move |tree: &mut SceneTree| {
+                        tree.attach_scope(item_node, tick_scope);
+                    };
+                    ctx_tick.get_scene().with_write(attach_tick, ());
                 }
                 let press_bg: Color = lp
                     .interaction_colors(InteractionRole::NavItem, is_active, true, true)

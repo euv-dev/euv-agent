@@ -205,3 +205,63 @@ fn embedded_vscode_icons_rasterize_common_and_specialized_folders_and_files_with
     assert!(count_opaque_alpha_pixels(&helper_folder_raster) > 20);
     let _: Result<(), io::Error> = fs::remove_dir_all(&fake_home);
 }
+
+#[test]
+fn round3_icon_materialization_cache_and_sidebar_meta_projection() {
+    let fake_home: PathBuf = make_app_temp_dir("r3-icon-cache");
+    let bundle: AgentEmbeddedVscodeIconsBundle =
+        agent_decode_embedded_vscode_icons_bundle_into(&fake_home).expect("decode embedded bundle");
+    let theme: Arc<VscodeIconTheme> = Arc::clone(bundle.get_theme());
+    let svg_path: &PathBuf = theme
+        .resolve_file_icon_path("Cargo.toml", ThemeMode::Dark)
+        .expect("Cargo.toml icon path");
+    assert!(materialize_vscode_icon_from_bundle(&bundle, svg_path));
+    assert!(svg_path.is_file());
+    assert!(materialize_vscode_icon_from_bundle(&bundle, svg_path));
+    let pre_existing_path: PathBuf = fake_home.join("preexisting.svg");
+    fs::write(&pre_existing_path, b"<svg/>").expect("write pre-existing svg");
+    assert!(materialize_vscode_icon_from_bundle(
+        &bundle,
+        &pre_existing_path
+    ));
+    assert!(!materialize_vscode_icon_from_bundle(
+        &bundle,
+        &fake_home.join("nonexistent-icon.svg")
+    ));
+    let dir_collision: PathBuf = fake_home.join("file_type_rust.svg");
+    fs::create_dir_all(&dir_collision).expect("create colliding dir");
+    assert!(!materialize_vscode_icon_from_bundle(
+        &bundle,
+        &dir_collision
+    ));
+    let meta_a: ThreadSidebarRowMeta = ThreadSidebarRowMeta::new(
+        "t1".to_string(),
+        "Alpha".to_string(),
+        "now".to_string(),
+        3,
+        ThreadRunStatus::Idle,
+        12,
+        ThreadExecutionTarget::Local,
+    );
+    let meta_b: ThreadSidebarRowMeta = ThreadSidebarRowMeta::new(
+        "t1".to_string(),
+        "Alpha".to_string(),
+        "now".to_string(),
+        3,
+        ThreadRunStatus::Idle,
+        12,
+        ThreadExecutionTarget::Local,
+    );
+    let meta_c: ThreadSidebarRowMeta = ThreadSidebarRowMeta::new(
+        "t1".to_string(),
+        "Beta".to_string(),
+        "now".to_string(),
+        4,
+        ThreadRunStatus::Running,
+        15,
+        ThreadExecutionTarget::Local,
+    );
+    assert_eq!(meta_a, meta_b);
+    assert_ne!(meta_a, meta_c);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&fake_home);
+}

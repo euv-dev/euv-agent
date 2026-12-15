@@ -1,5 +1,27 @@
 use super::*;
 
+/// Lightweight metadata projection of an `AgentConversationThread` used by the history sidebar without cloning message payloads.
+#[derive(Clone, Data, Debug, New, PartialEq)]
+pub(crate) struct ThreadSidebarRowMeta {
+    /// Conversation thread identifier.
+    pub(crate) id: String,
+    /// Conversation display title.
+    pub(crate) title: String,
+    /// Formatted last-updated timestamp label.
+    pub(crate) updated_at: String,
+    /// Number of messages currently in the thread.
+    #[get(type(copy))]
+    pub(crate) message_count: usize,
+    /// Persisted terminal/active run status fallback when runtime status map has no live entry.
+    #[get(type(copy))]
+    pub(crate) last_run_status: ThreadRunStatus,
+    /// Persisted run duration in seconds fallback.
+    #[get(type(copy))]
+    pub(crate) last_run_duration_secs: u64,
+    /// Execution target (`Local` or `RemotePc`) determining sidebar grouping and badge.
+    pub(crate) execution_target: ThreadExecutionTarget,
+}
+
 /// Declarative `euv` component rendering the conversation history sidebar pane.
 #[component]
 #[derive(Clone, CustomDebug, Data, Props)]
