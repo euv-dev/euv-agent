@@ -336,8 +336,8 @@ pub(crate) const SHELL_TOPBAR_ICON_PX: f32 = 17.0;
 /// Logical icon size inside compact `24-30px` icon action buttons (`14px`, aligned with `euv-ui`).
 pub(crate) const SHELL_COMPACT_ICON_PX: f32 = 14.0;
 
-/// Z-index layer hosting the root double-back exit confirmation toast pill above workspace chrome.
-pub(crate) const SHELL_EXIT_TOAST_Z_INDEX: i32 = 980;
+/// Z-index layer hosting the root double-back exit confirmation toast pill above modals and fullscreen overlays.
+pub(crate) const SHELL_EXIT_TOAST_Z_INDEX: i32 = 1260;
 
 /// Width percentage for compact configuration modals rendered as a mobile full-width sheet (`98%`).
 pub(crate) const SHELL_MOBILE_SHEET_WIDTH_PERCENT: f32 = 98.0;

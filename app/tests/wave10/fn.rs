@@ -520,7 +520,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
         let _req: String = read_full_http_request(&mut stream);
         send_http_json_response(&mut stream, r#"{"status":"fetched-live-42"}"#);
     });
-    let spec: AgentBootSpec = AgentBootSpec::new(
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
         1280,
@@ -528,6 +528,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
+    let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
     configure_test_profile(
         &state,
@@ -563,6 +564,12 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
         assert!(
             (sheet_bounds.get_y() + sheet_bounds.get_height() - vh as f32).abs() <= 1.0,
             "WebView sheet must stay bottom-anchored at {vw}x{vh}: {sheet_bounds:?}"
+        );
+        let (webview_bounds, _): (Rect, f32) =
+            last_webview_sheet_frame().expect("native WebView sheet frame");
+        assert!(
+            (webview_bounds.get_y() + webview_bounds.get_height() - vh as f32).abs() <= 1.0,
+            "Native WebView frame must stay bottom-anchored at {vw}x{vh}: {webview_bounds:?}"
         );
         let light_v: Vec<String> =
             collect_wave10_ui_violations(&app, &format!("webview-{vw}x{vh}-light"));

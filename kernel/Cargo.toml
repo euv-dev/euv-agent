@@ -9,7 +9,7 @@ repository.workspace = true
 description = """Microkernel plugin SDK, O(1) capability registry with mandatory core lock enforcement, synchronous event bus, and runtime dynamic plugin import engine for euv-agent."""
 keywords = ["agent", "plugin", "microkernel", "sdk", "wasm"]
 categories = ["development-tools", "gui"]
-exclude = ["target", "sh", ".github", "Cargo.lock"]
+exclude.workspace = true
 autotests = false
 
 [lib]

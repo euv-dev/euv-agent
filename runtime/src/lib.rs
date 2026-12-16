@@ -51,7 +51,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::{
     any::Any,
     collections::BTreeSet,
-    ffi::{CString, NulError, OsString, c_char, c_float, c_void},
+    ffi::{CStr, CString, NulError, OsString, c_char, c_float, c_void},
     fmt::{self, Debug, Formatter},
     fs::{OpenOptions, ReadDir},
     io::{BufReader, Seek, SeekFrom, Write},

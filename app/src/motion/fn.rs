@@ -114,12 +114,14 @@ pub fn animate_mobile_page_slide_enter(
         return;
     }
     if let Some(node) = tree.get_node_mut(container) {
-        let _: &mut PaintStyle = node
-            .get_mut_style()
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
             .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto)
             .set_opacity(1.0)
             .set_transform(Transform2D::new(start_x, 0.0, 1.0, 1.0, 0.0));
-        tree.mark_dirty(container, DIRTY_PAINT);
+        tree.mark_dirty(container, DIRTY_LAYOUT | DIRTY_PAINT);
     }
     let transition: NodeTransition = NodeTransition::slide_fade(
         container,
@@ -130,7 +132,40 @@ pub fn animate_mobile_page_slide_enter(
         dur,
         false,
     )
-    .with_easing(MOTION_EASE_EXIT);
+    .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(transition);
+}
+
+/// Plays a unified lightweight upward fade-glide entrance when switching inner tab or panel views.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Tab body host node handle.
+/// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling animation frames.
+pub(crate) fn animate_tab_content_enter(
+    tree: &mut SceneTree,
+    container: NodeId,
+    reduced_motion: bool,
+) {
+    if reduced_motion {
+        snap_node_motion_rest(tree, container);
+        return;
+    }
+    tree.cancel_node_transitions(container);
+    if let Some(node) = tree.get_node_mut(container) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(MOTION_OVERLAY_FROM_OPACITY)
+            .set_transform(Transform2D::new(0.0, MOTION_REVEAL_Y_PX, 1.0, 1.0, 0.0));
+        tree.mark_dirty(container, DIRTY_PAINT);
+    }
+    let transition: NodeTransition = NodeTransition::for_node(container)
+        .with_duration(MOTION_VIEW_SECS)
+        .with_easing(MOTION_EASE_DEFAULT)
+        .with_opacity(MOTION_OVERLAY_FROM_OPACITY, 1.0)
+        .with_offset(Point::new(0.0, MOTION_REVEAL_Y_PX), Point::new(0.0, 0.0));
     tree.start_transition(transition);
 }
 
@@ -461,19 +496,19 @@ pub fn animate_drawer_exit(
         1.0,
         1.0,
         MOTION_DRAWER_EXIT_SECS,
-        false,
+        true,
     )
     .with_easing(MOTION_EASE_EXIT);
     tree.start_transition(panel_out);
 }
 
-/// Springs an open drawer smoothly back to its settled `0px` resting position after an incomplete drag or cancelled touch gesture.
+/// Springs an open drawer or vertical bottom sheet smoothly back to its settled `(0, 0)` resting position after an incomplete drag or cancelled touch gesture.
 ///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Portal backdrop mask node.
-/// - `NodeId` - Sliding drawer panel node.
+/// - `NodeId` - Sliding drawer or bottom-sheet panel node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling animation frames.
 pub fn animate_drawer_snap_back(
     tree: &mut SceneTree,
@@ -487,9 +522,9 @@ pub fn animate_drawer_snap_back(
         return;
     }
     let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
-    let (cur_tx, _, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
+    let (cur_tx, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
     tree.cancel_subtree_transitions(backdrop);
-    if cur_tx.abs() <= 0.5 && (1.0 - cur_bg_op).abs() <= 0.01 {
+    if cur_tx.abs() <= 0.5 && cur_ty.abs() <= 0.5 && (1.0 - cur_bg_op).abs() <= 0.01 {
         snap_node_motion_rest(tree, backdrop);
         snap_node_motion_rest(tree, panel);
         return;
@@ -500,7 +535,7 @@ pub fn animate_drawer_snap_back(
     tree.start_transition(bg_back);
     let panel_back: NodeTransition = NodeTransition::slide_fade(
         panel,
-        Point::new(cur_tx, 0.0),
+        Point::new(cur_tx, cur_ty),
         Point::new(0.0, 0.0),
         1.0,
         1.0,
@@ -509,6 +544,132 @@ pub fn animate_drawer_snap_back(
     )
     .with_easing(MOTION_EASE_DEFAULT);
     tree.start_transition(panel_back);
+}
+
+/// Plays a symmetric vertical bottom-sheet entrance (`translateY: slide_h -> 0`) without scale distortion.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Portal backdrop mask node.
+/// - `NodeId` - Sliding bottom-sheet panel node.
+/// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
+pub(crate) fn animate_bottom_sheet_enter(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    panel: NodeId,
+    reduced_motion: bool,
+) {
+    let was_visible: bool = is_node_displayed(tree, backdrop) && is_node_displayed(tree, panel);
+    let slide_y: f32 = compute_fullscreen_slide_distance(tree, backdrop, panel);
+    let start_bg_op: f32 = if was_visible {
+        read_node_opacity(tree, backdrop, MOTION_OVERLAY_FROM_OPACITY)
+    } else {
+        MOTION_OVERLAY_FROM_OPACITY
+    };
+    let start_ty: f32 = if was_visible {
+        read_node_transform_metrics(tree, panel).1
+    } else {
+        slide_y
+    };
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto);
+    }
+    if let Some(node) = tree.get_node_mut(panel) {
+        let _: &mut LayoutStyle = node
+            .get_mut_style()
+            .get_mut_layout()
+            .set_display(Display::Flex);
+    }
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
+    tree.mark_dirty(backdrop, dirty_all);
+    if reduced_motion {
+        snap_node_motion_rest(tree, backdrop);
+        snap_node_motion_rest(tree, panel);
+        tree.mark_dirty(panel, dirty_all);
+        return;
+    }
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(start_bg_op);
+    }
+    if let Some(node) = tree.get_node_mut(panel) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_opacity(1.0)
+            .set_transform(Transform2D::new(0.0, start_ty, 1.0, 1.0, 0.0));
+        tree.mark_dirty(panel, dirty_all);
+    }
+    let bg_in: NodeTransition =
+        NodeTransition::fade(backdrop, start_bg_op, 1.0, MOTION_DRAWER_SECS, false)
+            .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(bg_in);
+    let panel_in: NodeTransition = NodeTransition::slide_fade(
+        panel,
+        Point::new(0.0, start_ty),
+        Point::new(0.0, 0.0),
+        1.0,
+        1.0,
+        MOTION_DRAWER_SECS,
+        false,
+    )
+    .with_easing(MOTION_EASE_DEFAULT);
+    tree.start_transition(panel_in);
+}
+
+/// Plays a symmetric vertical bottom-sheet exit (`translateY: cur_y -> slide_h`) hiding both backdrop and panel on completion.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Portal backdrop mask node.
+/// - `NodeId` - Sliding bottom-sheet panel node.
+/// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
+pub(crate) fn animate_bottom_sheet_exit(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    panel: NodeId,
+    reduced_motion: bool,
+) {
+    if reduced_motion || !is_node_displayed(tree, backdrop) {
+        hide_overlay_immediately(tree, backdrop, panel);
+        return;
+    }
+    let slide_y: f32 = compute_fullscreen_slide_distance(tree, backdrop, panel);
+    let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
+    let (_, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
+    tree.clear_subtree_hover(backdrop);
+    tree.cancel_subtree_transitions(backdrop);
+    if let Some(node) = tree.get_node_mut(backdrop) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        tree.mark_dirty(backdrop, DIRTY_PAINT);
+    }
+    let bg_out: NodeTransition =
+        NodeTransition::fade(backdrop, cur_bg_op, 0.0, MOTION_DRAWER_EXIT_SECS, true)
+            .with_easing(MOTION_EASE_EXIT);
+    tree.start_transition(bg_out);
+    let panel_out: NodeTransition = NodeTransition::slide_fade(
+        panel,
+        Point::new(0.0, cur_ty),
+        Point::new(0.0, slide_y),
+        1.0,
+        1.0,
+        MOTION_DRAWER_EXIT_SECS,
+        true,
+    )
+    .with_easing(MOTION_EASE_EXIT);
+    tree.start_transition(panel_out);
 }
 
 /// Computes a responsive vertical slide distance in logical pixels from the live viewport height in `tree`.
@@ -779,7 +940,7 @@ pub fn animate_popover_enter(
     let (start_tx, start_ty, start_sc): (f32, f32, f32) = if was_visible {
         read_node_transform_metrics(tree, card)
     } else {
-        (0.0, -8.0, 0.96)
+        (0.0, MOTION_POPOVER_OFFSET_Y_PX, MOTION_POPOVER_FROM_SCALE)
     };
     tree.cancel_subtree_transitions(backdrop);
     if let Some(node) = tree.get_node_mut(backdrop) {
@@ -859,8 +1020,11 @@ pub fn animate_popover_exit(
         .with_duration(MOTION_REVEAL_SECS)
         .with_easing(MOTION_EASE_EXIT)
         .with_opacity(cur_op, 0.0)
-        .with_offset(Point::new(cur_tx, cur_ty), Point::new(0.0, -8.0))
-        .with_scale(cur_sc, 0.96)
+        .with_offset(
+            Point::new(cur_tx, cur_ty),
+            Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
+        )
+        .with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE)
         .with_hide_on_complete(true);
     tree.start_transition(card_out);
 }

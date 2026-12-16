@@ -2867,9 +2867,9 @@ pub(crate) fn mount_responsive_files_drawer(
                 |tree: &mut SceneTree| {
                     if mobile_sheet {
                         if render_open {
-                            animate_fullscreen_sheet_enter(tree, backdrop, panel, reduced);
+                            animate_bottom_sheet_enter(tree, backdrop, panel, reduced);
                         } else {
-                            animate_fullscreen_sheet_exit(tree, backdrop, panel, reduced);
+                            animate_bottom_sheet_exit(tree, backdrop, panel, reduced);
                         }
                     } else if render_open {
                         animate_drawer_enter(tree, backdrop, panel, offscreen_x, reduced);
@@ -3585,10 +3585,15 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             let reduced: bool = is_app_reduced_motion(&st_picker_vis);
             handle_open.with_write(
                 |tree: &mut SceneTree| {
+                    let target_card: NodeId = tree
+                        .children_vec(dismiss_wrap)
+                        .first()
+                        .copied()
+                        .unwrap_or(dismiss_wrap);
                     if is_open {
-                        animate_modal_enter(tree, backdrop, dismiss_wrap, reduced);
+                        animate_modal_enter(tree, backdrop, target_card, reduced);
                     } else {
-                        animate_modal_exit(tree, backdrop, dismiss_wrap, reduced);
+                        animate_modal_exit(tree, backdrop, target_card, reduced);
                     }
                 },
                 (),
@@ -5334,11 +5339,15 @@ fn mount_attach_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         st_sys.close_overlay(OverlayLayer::AttachModal);
         st_sys.pick_attachment_file_native();
     };
+    let sys_btn_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+    };
     let sys_btn: NodeId = view! {
         EuvButton {
             label: t(loc, I18N_KEY_ATTACH_BTN_SYSTEM).to_string()
             tokens: init_tok
             small()
+            style: sys_btn_style
             on_click: on_system_pick
         }
     };
@@ -6702,6 +6711,11 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let armed_exit_at_ms: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
     let exit_toast_visible: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let exit_toast_slot: Rc<Cell<Option<(NodeId, NodeId)>>> = Rc::new(Cell::new(None));
+    let armed_exit_ov: Rc<Cell<Option<u64>>> = Rc::clone(&armed_exit_at_ms);
+    let toast_vis_ov: Rc<Cell<bool>> = Rc::clone(&exit_toast_visible);
+    let toast_slot_ov: Rc<Cell<Option<(NodeId, NodeId)>>> = Rc::clone(&exit_toast_slot);
+    let ov_stack_exit_sig: Signal<Vec<OverlayLayer>> = state.get_overlay_stack();
+    let scene_ov_exit: SceneHandle = ctx.get_scene().clone();
     let ctx_back_eff: Context = ctx.clone();
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = on!(WorkspaceNoticeEvent => move |ev: &WorkspaceNoticeEvent| {
@@ -6722,6 +6736,28 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     &exit_toast_visible,
                     &exit_toast_slot,
                 );
+            }
+        });
+        let _: Effect = watch!((ov_stack_exit_sig) => move |stack: Vec<OverlayLayer>| {
+            if !stack.is_empty() {
+                armed_exit_ov.set(None);
+                if toast_vis_ov.replace(false)
+                    && let Some((tid, _)) = toast_slot_ov.get()
+                {
+                    scene_ov_exit.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(tid) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::None);
+                            }
+                            tree.cancel_subtree_transitions(tid);
+                            tree.mark_dirty(tid, DIRTY_LAYOUT | DIRTY_PAINT);
+                        },
+                        (),
+                    );
+                }
             }
         });
         let _: Effect = watch!((vp_sig) => move |vp_sz: Size| {

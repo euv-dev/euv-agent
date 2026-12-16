@@ -1015,3 +1015,78 @@ pub(crate) const VOICE_STEM_OS_TTS: &str = "os-tts";
 pub(crate) const VOICE_METER_SOURCE_SILENT: u8 = 0;
 pub(crate) const VOICE_METER_SOURCE_MIC: u8 = 1;
 pub(crate) const VOICE_METER_SOURCE_TTS: u8 = 2;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_AUTO_TAG_LOWER: &str = "auto";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ENV_NATIVE_LIB_DIR: &str = "EUV_AGENT_NATIVE_LIB_DIR";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_LOCAL_SHERPA_CAPI_STT: &str =
+    "sherpa-onnx-c-api (In-Process SenseVoice ONNX)";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_CREATE_OFFLINE_RECOGNIZER: &[u8] =
+    b"SherpaOnnxCreateOfflineRecognizer\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_DESTROY_OFFLINE_RECOGNIZER: &[u8] =
+    b"SherpaOnnxDestroyOfflineRecognizer\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_CREATE_OFFLINE_STREAM: &[u8] = b"SherpaOnnxCreateOfflineStream\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_DESTROY_OFFLINE_STREAM: &[u8] = b"SherpaOnnxDestroyOfflineStream\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_ACCEPT_WAVEFORM_OFFLINE: &[u8] = b"SherpaOnnxAcceptWaveformOffline\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_DECODE_OFFLINE_STREAM: &[u8] = b"SherpaOnnxDecodeOfflineStream\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_GET_OFFLINE_STREAM_RESULT: &[u8] = b"SherpaOnnxGetOfflineStreamResult\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SYM_DESTROY_OFFLINE_RESULT: &[u8] =
+    b"SherpaOnnxDestroyOfflineRecognizerResult\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_DECODING_GREEDY_SEARCH: &[u8] = b"greedy_search\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_SHERPA_EMPTY_CSTR: &[u8] = b"\0";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_STEPFUN_HOST: &str = "api.stepfun.com";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_STEPFUN_ASR_MODEL: &str = "step-asr";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_CANONICAL_V1_SUFFIX: &str = "/v1";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_HTTP_404_MARKER: &str = "HTTP 404";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_HTTP_400_MARKER: &str = "HTTP 400";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_WAV_FMT_CHUNK: &[u8; 4] = b"fmt ";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_WAV_DATA_CHUNK: &[u8; 4] = b"data";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_WAV_INVALID: &str =
+    "audio file is not a valid PCM16 RIFF/WAVE stream for in-process STT";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_SHERPA_STT_NULL_HANDLE: &str =
+    "SherpaOnnxCreateOfflineRecognizer returned null for SenseVoice model";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_SHERPA_STT_EMPTY: &str =
+    "in-process sherpa-onnx SenseVoice recognizer produced empty transcript";

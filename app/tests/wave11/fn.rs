@@ -2919,3 +2919,289 @@ fn round10_full_feature_stress_isolation_and_multi_viewport_capstone() {
     assert!(started.elapsed() < Duration::from_secs(10));
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn layout_containment_tabs_equal_buttons_slots_and_transitions_audit() {
+    let ws: PathBuf = make_app_temp_dir("layout_containment_audit");
+    seed_sample_workspace(&ws);
+    for (plat, w, h) in [
+        (PlatformKind::Android, 360u32, 800u32),
+        (PlatformKind::MacOs, 1280u32, 820u32),
+    ] {
+        reset_reactive_runtime();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            plat,
+            RenderMode::Software,
+            w,
+            h,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        spec.set_initial_scale(1.0);
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).unwrap();
+        let mut reduced_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = reduced_prefs.set_reduced_motion(true);
+        state.update_preferences(reduced_prefs);
+        let _: FrameStats = app.step_frame().unwrap();
+        for view_id in [
+            VIEW_ID_ANALYTICS,
+            VIEW_ID_BUILTIN_SWARM,
+            VIEW_ID_BUILTIN_TERMINAL,
+            VIEW_ID_BUILTIN_SKILLS,
+            VIEW_ID_BUILTIN_SCHEDULES,
+            VIEW_ID_CORE_PLUGINS,
+            VIEW_ID_REPLAY,
+            VIEW_ID_VOICE,
+            VIEW_ID_COMPUTER_USE,
+            VIEW_ID_DEEPSEARCH,
+            VIEW_ID_MEMORY,
+        ] {
+            state.select_plugin_view(view_id);
+            let _: FrameStats = app.step_frame().unwrap();
+            let report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                report.get_error_count(),
+                0,
+                "View {view_id} at {w}x{h} reported anomalies: {:?}",
+                report.get_findings()
+            );
+        }
+        state.push_overlay(OverlayLayer::SettingsModal);
+        let _: FrameStats = app.step_frame().unwrap();
+        let set_report: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            set_report.get_error_count(),
+            0,
+            "SettingsModal at {w}x{h} reported anomalies: {:?}",
+            set_report.get_findings()
+        );
+        state.close_overlay(OverlayLayer::SettingsModal);
+        let _: FrameStats = app.step_frame().unwrap();
+        let root_id: NodeId = app
+            .get_scene()
+            .with_read(|t: &SceneTree| t.get_root(), NodeId::default());
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let b: NodeId = tree.create_node(NodeKind::View, Style::default());
+                let p: NodeId = tree.create_node(NodeKind::View, Style::default());
+                tree.append_child(root_id, b);
+                tree.append_child(b, p);
+                animate_bottom_sheet_enter(tree, b, p, false);
+                animate_bottom_sheet_exit(tree, b, p, false);
+                animate_bottom_sheet_enter(tree, b, p, true);
+                animate_bottom_sheet_exit(tree, b, p, true);
+                animate_tab_content_enter(tree, p, false);
+                animate_tab_content_enter(tree, p, true);
+                animate_drawer_snap_back(tree, b, p, false);
+                animate_drawer_snap_back(tree, b, p, true);
+                animate_drawer_exit(tree, b, p, -120.0, false);
+                animate_drawer_exit(tree, b, p, -120.0, true);
+            },
+            (),
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn euv_agent_all_pages_overlays_and_events_headless_suite() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("all_pages_overlays_headless");
+    seed_sample_workspace(&ws);
+    let view_ids: [&str; 12] = [
+        VIEW_ID_CORE_CHAT,
+        VIEW_ID_ANALYTICS,
+        VIEW_ID_BUILTIN_SWARM,
+        VIEW_ID_BUILTIN_TERMINAL,
+        VIEW_ID_BUILTIN_SKILLS,
+        VIEW_ID_BUILTIN_SCHEDULES,
+        VIEW_ID_CORE_PLUGINS,
+        VIEW_ID_REPLAY,
+        VIEW_ID_VOICE,
+        VIEW_ID_COMPUTER_USE,
+        VIEW_ID_DEEPSEARCH,
+        VIEW_ID_MEMORY,
+    ];
+    let overlays: [OverlayLayer; 9] = [
+        OverlayLayer::SettingsModal,
+        OverlayLayer::ModelsModal,
+        OverlayLayer::CommandPalette,
+        OverlayLayer::CodeViewer,
+        OverlayLayer::ExportModal,
+        OverlayLayer::AttachModal,
+        OverlayLayer::VoiceCallOverlay,
+        OverlayLayer::TopologyFullscreenModal,
+        OverlayLayer::ChartFullscreenModal,
+    ];
+    for (plat, w, h, dark, safe) in [
+        (
+            PlatformKind::MacOs,
+            1280u32,
+            820u32,
+            false,
+            SafeAreaInsets::default(),
+        ),
+        (
+            PlatformKind::Android,
+            390u32,
+            844u32,
+            true,
+            SafeAreaInsets::new(44.0, 0.0, 34.0, 0.0),
+        ),
+    ] {
+        reset_reactive_runtime();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            plat,
+            RenderMode::Software,
+            w,
+            h,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        spec.set_initial_scale(1.0);
+        let (mut app, state): (App, AgentClientState) =
+            create_agent_app_for_platform(spec).unwrap();
+        let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_reduced_motion(true).set_theme_mode(if dark {
+            "dark".to_string()
+        } else {
+            "light".to_string()
+        });
+        state.update_preferences(prefs);
+        let wid: WindowId = app.get_window_state().get_id();
+        let mut bot: UiAutomator<'_> = UiAutomator::new(&mut app);
+        let _: FrameStats = bot.set_safe_area(safe).unwrap();
+        let _: FrameStats = bot
+            .set_theme(if dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            })
+            .unwrap();
+        let _: FrameStats = bot.set_window_focused(true).unwrap();
+        let _: usize = bot.settle_animations(8).unwrap();
+        let hash_initial: u64 = bot.capture_frame_hash().unwrap();
+        assert_ne!(hash_initial, 0);
+        let (snap_w, snap_h, snap_rgba): (u32, u32, Vec<u8>) = bot.capture_rgba_snapshot().unwrap();
+        assert_eq!(snap_w, w);
+        assert_eq!(snap_h, h);
+        assert_eq!(snap_rgba.len(), (w * h * 4) as usize);
+
+        for vid in view_ids.iter().copied() {
+            state.select_plugin_view(vid);
+            let _: FrameStats = bot.app_mut().step_frame().unwrap();
+            let _: usize = bot.settle_animations(8).unwrap();
+            let report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(bot.app_mut(), &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                report.get_error_count(),
+                0,
+                "Headless audit failed on view {vid} ({w}x{h} dark={dark}): {:?}",
+                report.get_findings()
+            );
+            let _: FrameStats = bot
+                .dispatch_event(WindowEvent::Scroll(wid, Point::new(0.0, 96.0)))
+                .unwrap();
+            let _: FrameStats = bot
+                .right_click_at((w as f32) * 0.5, (h as f32) * 0.5)
+                .unwrap();
+            let _: FrameStats = bot
+                .press_key_with_modifiers(KeyCode::Escape, Modifiers::default())
+                .unwrap();
+            if vid == VIEW_ID_COMPUTER_USE && !dark {
+                assert_eq!(normalize_computer_use_command("  "), PUI_CMD_COMPUTER_APPS);
+                assert_eq!(normalize_computer_use_command("/a11y tree"), "/a11y tree");
+                assert_eq!(
+                    normalize_computer_use_command("tree Finder 3"),
+                    format!("{PUI_CMD_COMPUTER_PREFIX}tree Finder 3")
+                );
+                let _: Result<FrameStats, AutomationError> =
+                    bot.click(&UiSelector::text(PUI_CU_BTN_LIST_APPS));
+                let _: Result<FrameStats, AutomationError> =
+                    bot.click(&UiSelector::text(PUI_CU_BTN_FOREGROUND_TREE));
+                let _: Result<FrameStats, AutomationError> =
+                    bot.click(&UiSelector::text(PUI_CU_BTN_INSPECT));
+                let _: FrameStats = bot.app_mut().step_frame().unwrap();
+            }
+            let _: FrameStats = bot.pointer_leave().unwrap();
+        }
+
+        state.select_plugin_view(VIEW_ID_CORE_CHAT);
+        let _: FrameStats = bot.app_mut().step_frame().unwrap();
+        let _: usize = bot.settle_animations(6).unwrap();
+        let _: FrameStats = bot
+            .dispatch_ime(ImeEvent::Preedit("nihao".to_string(), Some((0, 5))))
+            .unwrap();
+        let _: FrameStats = bot
+            .dispatch_ime(ImeEvent::Commit("hello".to_string()))
+            .unwrap();
+        let _: FrameStats = bot
+            .press_key_name_with_modifiers("k", Modifiers::new(false, false, false, true))
+            .unwrap();
+        let _: FrameStats = bot
+            .press_key_with_modifiers(KeyCode::Escape, Modifiers::default())
+            .unwrap();
+
+        for layer in overlays.iter().copied() {
+            state.push_overlay(layer);
+            let _: FrameStats = bot.app_mut().step_frame().unwrap();
+            let _: usize = bot.settle_animations(8).unwrap();
+            if layer == OverlayLayer::SettingsModal && !dark {
+                state.toggle_theme_mode();
+                let _: FrameStats = bot.app_mut().step_frame().unwrap();
+                state.toggle_theme_mode();
+                let _: FrameStats = bot.app_mut().step_frame().unwrap();
+                let qr: QrCodeMatrix = QrCodeMatrix::new(2, vec![true, false, false, true]);
+                let qr_empty: QrCodeMatrix = QrCodeMatrix::default();
+                let mut dl_small: DisplayList = DisplayList::default();
+                draw_qr_matrix_canvas(&qr, Rect::new(0.0, 0.0, 2.0, 2.0), &mut dl_small);
+                assert!(dl_small.get_commands().is_empty());
+                let mut dl_empty: DisplayList = DisplayList::default();
+                draw_qr_matrix_canvas(&qr_empty, Rect::new(0.0, 0.0, 180.0, 180.0), &mut dl_empty);
+                assert!(!dl_empty.get_commands().is_empty());
+                let mut dl_ok: DisplayList = DisplayList::default();
+                draw_qr_matrix_canvas(&qr, Rect::new(0.0, 0.0, 180.0, 180.0), &mut dl_ok);
+                assert!(!dl_ok.get_commands().is_empty());
+            }
+            let ov_report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(bot.app_mut(), &UiAnomalyAuditConfig::default());
+            assert_eq!(
+                ov_report.get_error_count(),
+                0,
+                "Headless audit failed on overlay {layer:?} ({w}x{h} dark={dark}): {:?}",
+                ov_report.get_findings()
+            );
+            state.close_overlay(layer);
+            let _: FrameStats = bot.app_mut().step_frame().unwrap();
+            let _: usize = bot.settle_animations(8).unwrap();
+        }
+
+        let script: UiTestScript = UiTestScript::new(
+            "agent_headless_events".to_string(),
+            vec![
+                UiTestStep::SetSafeArea {
+                    top: safe.get_top(),
+                    right: safe.get_right(),
+                    bottom: safe.get_bottom(),
+                    left: safe.get_left(),
+                },
+                UiTestStep::SetTheme { dark },
+                UiTestStep::SetWindowFocused { focused: true },
+                UiTestStep::SettleAnimations { max_frames: 6 },
+                UiTestStep::AssertNoActiveAnimations,
+                UiTestStep::PressKey {
+                    key: "Tab".to_string(),
+                },
+            ],
+        );
+        let script_report: UiTestReport = bot.run_script(&script);
+        assert!(
+            script_report.get_passed(),
+            "UiTestScript failed ({w}x{h} dark={dark}): {script_report:?}"
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

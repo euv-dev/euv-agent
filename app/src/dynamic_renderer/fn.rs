@@ -156,11 +156,26 @@ pub(crate) fn render_dynamic_ui_block(
                             tokens: live_tok
                         }
                     };
+                    let ctx_mg: Context = current_context();
+                    ctx_mg.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(card) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_flex_grow(1.0)
+                                    .set_min_width(Length::Number(0.0));
+                            }
+                        },
+                        (),
+                    );
                     let cell_style: Style = style! {
                         Flex::Grow(FlexFactor::One)
                         Flex::Shrink(FlexFactor::One)
+                        Flex::Basis(Length::Number(0.0))
                         Width::Min(Length::Number(0.0))
                         Flex::Direction(FlexDirection::Column)
+                        Flex::AlignItems(AlignItems::Stretch)
                     };
                     let cell: NodeId = view! {
                         column {
@@ -246,12 +261,16 @@ pub(crate) fn render_dynamic_ui_block(
             let geo: ThemeGeometry = live_tok.get_geometry();
             let table_wrap_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::One)
                 Flex::Direction(FlexDirection::Column)
                 Space::Gap(Length::Number(SPACE_XS))
                 Space::Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
                 Paint::Background(palette.get_card())
                 Paint::Border(Border::new(geo.get_border_width(), palette.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_lg()))
+                Layout::Overflow(Overflow::Hidden)
             };
             let table_title_style: Style = style! {
                 Text::Size(Length::Number(13.0))
@@ -1351,6 +1370,7 @@ pub(crate) fn render_webview_surface_card(
             label: BTN_OPEN_WEBVIEW.to_string()
             tokens: init_tok
             small()
+            fill(true)
             on_click: move |_: &Event| {
                 let _: bool = st_open.open_dynamic_webview(&open_url, &open_title);
             }
@@ -1365,6 +1385,7 @@ pub(crate) fn render_webview_surface_card(
             tokens: init_tok
             outline()
             small()
+            fill(true)
             on_click: move |_: &Event| {
                 let _: bool = st_reload.open_dynamic_webview(&reload_url, &reload_title);
             }
@@ -1425,10 +1446,16 @@ pub(crate) fn render_webview_surface_card(
         Text::Color(pal.get_muted_foreground())
         Text::Overflow(TextOverflow::Wrap)
     };
+    let actions_cell_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+    };
     let actions_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
@@ -1460,8 +1487,14 @@ pub(crate) fn render_webview_surface_card(
             }
             row {
                 style: actions_row_style
-                { open_btn }
-                { reload_btn }
+                column {
+                    style: actions_cell_style
+                    { open_btn }
+                }
+                column {
+                    style: actions_cell_style
+                    { reload_btn }
+                }
             }
         }
     }
@@ -3039,17 +3072,8 @@ fn mount_euv_dynamic_node(
             gap,
             children,
         } => {
-            let cols: usize = (*columns).clamp(1, 6);
+            let cols: u16 = (*columns).clamp(1, 6) as u16;
             let grid_gap: f32 = gap.clamp(0.0, 24.0);
-            let basis_pct: f32 = (100.0 / (cols as f32) - 4.0).max(20.0);
-            let grid_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Flex::Direction(FlexDirection::Row)
-                Flex::Wrap(FlexWrap::Wrap)
-                Flex::AlignItems(AlignItems::Stretch)
-                Space::Gap(Length::Number(grid_gap))
-                Flex::Shrink(FlexFactor::None)
-            };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
                 (app_state_sig, toast_sig),
@@ -3057,31 +3081,16 @@ fn mount_euv_dynamic_node(
                 state,
                 live_tok,
             );
-            let cells: Vec<NodeId> = mounted
-                .into_iter()
-                .map(|inner_node: NodeId| {
-                    let cell_style: Style = style! {
-                        Flex::Grow(FlexFactor::One)
-                        Flex::Shrink(FlexFactor::One)
-                        Flex::Basis(Length::Percent(basis_pct))
-                        Width::Min(Length::Number(110.0))
-                        Flex::Direction(FlexDirection::Column)
-                    };
-                    view! {
-                        column {
-                            style: cell_style
-                            { inner_node }
-                        }
-                    }
-                })
-                .collect();
-            let grid_node: NodeId = view! {
-                row {
-                    style: grid_style
+            view! {
+                EuvResponsiveGrid {
+                    tokens: live_tok
+                    cols_compact: cols.min(2)
+                    cols_medium: cols.min(3)
+                    cols_expanded: cols
+                    gap: grid_gap
+                    children: mounted
                 }
-            };
-            append_dynamic_children(grid_node, &cells);
-            grid_node
+            }
         }
         EuvDynamicNode::Tabs { state_key, tabs } => {
             let labels: Vec<String> = tabs
@@ -3113,13 +3122,16 @@ fn mount_euv_dynamic_node(
             let locals_tabs: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let meta_tabs: Rc<(String, String)> = Rc::clone(&app_meta);
             let state_tabs: AgentClientState = state.clone();
+            let prev_dyn_tab: Cell<usize> = Cell::new(init_idx);
             let build_pane = move || -> Vec<NodeId> {
                 let tok_now: ThemeTokens = use_live_tokens(live_tok);
                 let idx: usize = active_tab_sig.get();
+                let switched: bool = prev_dyn_tab.replace(idx) != idx;
                 let Some(pane) = panes_owned.get(idx) else {
                     return Vec::new();
                 };
-                pane.get_children()
+                let mounted_pane: Vec<NodeId> = pane
+                    .get_children()
                     .iter()
                     .map(|child: &EuvDynamicNode| {
                         mount_euv_dynamic_node(
@@ -3135,7 +3147,19 @@ fn mount_euv_dynamic_node(
                             tok_now,
                         )
                     })
-                    .collect()
+                    .collect();
+                if switched {
+                    let reduced_tab: bool = state_tabs.get_reduced_motion().get_untracked();
+                    if let Some(&first_node) = mounted_pane.first() {
+                        current_context().get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                animate_tab_content_enter(tree, first_node, reduced_tab);
+                            },
+                            (),
+                        );
+                    }
+                }
+                mounted_pane
             };
             let wrap_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -3678,12 +3702,14 @@ fn mount_euv_dynamic_node(
             let ops_owned: Vec<DynamicCanvasOp> = ops.clone();
             let canvas_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Width::Max(Length::Number(w))
                 Height::Size(Length::Number(h))
                 Paint::Background(pal.get_background())
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_md()))
-                Flex::Shrink(FlexFactor::None)
+                Layout::Overflow(Overflow::Hidden)
+                Flex::Shrink(FlexFactor::One)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -4641,12 +4667,14 @@ fn mount_euv_dynamic_node(
             let locals_cv: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let canvas_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Width::Max(Length::Number(w))
                 Height::Size(Length::Number(h))
                 Paint::Background(canvas_bg)
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_md()))
-                Flex::Shrink(FlexFactor::None)
+                Layout::Overflow(Overflow::Hidden)
+                Flex::Shrink(FlexFactor::One)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
@@ -4854,12 +4882,15 @@ fn mount_euv_dynamic_node(
             let last_pt: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((0.0, 0.0)));
             let canvas_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
                 Height::Size(Length::Number(VIEWPORT3D_CANVAS_HEIGHT_PX))
                 Paint::Background(pal.get_background())
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
                 Interact::Cursor(CursorIcon::Grab)
-                Flex::Shrink(FlexFactor::None)
+                Flex::Shrink(FlexFactor::One)
             };
             let (mesh_verts, mesh_tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) =
                 build_dynamic_3d_mesh(shape_val);

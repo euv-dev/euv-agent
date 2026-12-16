@@ -96,9 +96,6 @@ pub(crate) const VCALL_ACTION_ICON_PX: f32 = 22.0;
 /// Maximum horizontal width in logical pixels of the 3-column bottom call action bar.
 pub(crate) const VCALL_BOTTOM_BAR_MAX_W_PX: f32 = 340.0;
 
-/// Fixed logical column width for each of the 3 bottom call action columns preventing horizontal jitter on label change.
-pub(crate) const VCALL_ACTION_COL_WIDTH_PX: f32 = 86.0;
-
 /// Fixed single-line logical height for bottom call action labels preventing vertical jitter on text updates.
 pub(crate) const VCALL_ACTION_LABEL_HEIGHT_PX: f32 = 20.0;
 

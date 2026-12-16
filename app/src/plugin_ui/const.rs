@@ -152,6 +152,25 @@ pub const PUI_VOICE_BTN_DISMISS: &str = "Dismiss voice notice";
 /// Voice Studio badge shown when the portable runtime binary is not yet installed.
 pub const PUI_VOICE_RUNTIME_MISSING: &str = "Auto-installs on Download";
 
+/// Computer Use workbench page heading.
+pub const PUI_CU_WORKBENCH_TITLE: &str = "Computer Use (Accessibility)";
+
+/// Computer Use quick-inspect input placeholder.
+pub const PUI_CU_INPUT_PLACEHOLDER: &str = "App name, or subcommand: tree | find App | button";
+
+/// Computer Use inline run button label.
+pub const PUI_CU_BTN_INSPECT: &str = "Inspect";
+
+/// Computer Use quick action listing running accessible desktop applications.
+pub const PUI_CU_BTN_LIST_APPS: &str = "List Apps";
+
+/// Computer Use quick action capturing the foreground app accessibility tree.
+pub const PUI_CU_BTN_FOREGROUND_TREE: &str = "Foreground Tree";
+
+/// Computer Use empty-state guidance caption.
+pub const PUI_CU_EMPTY_HINT: &str =
+    "List accessible desktop apps or inspect the foreground accessibility tree (zero screenshots).";
+
 pub(crate) const PUI_CMD_REMEMBER_PREFIX: &str = "/remember ";
 pub(crate) const PUI_CMD_RECALL_PREFIX: &str = "/recall ";
 pub(crate) const PUI_CMD_MEMORY_LIST: &str = "/memory";
@@ -164,6 +183,9 @@ pub(crate) const PUI_VOICE_RUNNER_SHERPA_TTS: &str = "sherpa-onnx-offline-tts";
 pub(crate) const PUI_VOICE_RUNNER_PIPER: &str = "piper";
 pub(crate) const PUI_VOICE_RUNNER_KOKORO: &str = "kokoro-tts";
 pub(crate) const PUI_CMD_DEEPSEARCH_PREFIX: &str = "/deepsearch ";
+pub(crate) const PUI_CMD_COMPUTER_PREFIX: &str = "/computer ";
+pub(crate) const PUI_CMD_COMPUTER_APPS: &str = "/computer apps";
+pub(crate) const PUI_CMD_COMPUTER_TREE: &str = "/computer tree";
 pub(crate) const PUI_CMD_REPLAY_SHOW: &str = "/replay";
 pub(crate) const PUI_CMD_EVALS_SHOW: &str = "/evals";
 pub(crate) const PUI_CMD_EVALS_ADD_PREFIX: &str = "/evals add ";
@@ -192,7 +214,5 @@ pub(crate) const PUI_VOICE_ERR_NOT_FOUND: &str = "not found";
 pub(crate) const PUI_VOICE_ERR_MISSING: &str = "missing";
 pub(crate) const PUI_VOICE_ERR_UNSUPPORTED: &str = "unsupported";
 pub(crate) const PUI_VOICE_ERR_INVALID: &str = "invalid";
-pub(crate) const PUI_VOICE_RATE_SEG_WIDTH_PX: f32 = 212.0;
-pub(crate) const PUI_VOICE_LANG_SEG_WIDTH_PX: f32 = 186.0;
 pub(crate) const PUI_MAX_WIDTH_DEFAULT_PX: f32 = 960.0;
 pub(crate) const PUI_FALLBACK_VP_HEIGHT_PX: f32 = 720.0;

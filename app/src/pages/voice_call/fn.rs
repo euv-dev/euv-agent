@@ -633,16 +633,21 @@ pub fn draw_voice_call_orb(
     } else {
         0.0
     };
-    let cx: f32 = if bounds.get_x().is_finite() {
-        bounds.get_x() + safe_w * 0.5
+    let safe_x: f32 = if bounds.get_x().is_finite() {
+        bounds.get_x()
     } else {
         0.0
     };
-    let cy: f32 = if bounds.get_y().is_finite() {
-        bounds.get_y() + safe_h * 0.5
+    let safe_y: f32 = if bounds.get_y().is_finite() {
+        bounds.get_y()
     } else {
         0.0
     };
+    dl.push(DrawCommand::PushClip(Rect::new(
+        safe_x, safe_y, safe_w, safe_h,
+    )));
+    let cx: f32 = safe_x + safe_w * 0.5;
+    let cy: f32 = safe_y + safe_h * 0.5;
     let center: Point = Point::new(cx, cy);
     let max_r: f32 = (safe_w.min(safe_h) * 0.5 - 3.0).max(24.0);
     let core_r: f32 = physics.resolved_core_radius(max_r, reduced_motion);
@@ -916,6 +921,7 @@ pub fn draw_voice_call_orb(
             2.4,
         );
     }
+    dl.push(DrawCommand::PopClip);
 }
 
 /// Selects a calm, bounded single-stream borderless live caption from the active [`VoiceCallSnapshot`].
@@ -1216,17 +1222,18 @@ fn apply_download_pill_theme(
     let border_col: Color = pal.get_border();
     let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
     let border: Border = Border::new(geo.get_border_width(), border_col);
+    let btn_rad: f32 = geo.get_radius_md();
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_rad))
     }
     .get_paint();
     if let Some(node) = tree.get_node_mut(pill_btn) {
         let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
         let _: &mut PaintStyle = paint.set_background(Some(bg));
         let _: &mut PaintStyle = paint.set_border(border);
-        let _: &mut PaintStyle = paint.set_radius(CornerRadius::all(RADIUS_PILL));
+        let _: &mut PaintStyle = paint.set_radius(CornerRadius::all(btn_rad));
         let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
     }
     if let Some(lbl) = tree.get_node_mut(pill_label) {
@@ -1281,6 +1288,7 @@ where
             { init_label }
         }
     };
+    let btn_rad: f32 = geo.get_radius_md();
     let mut pill_style: Style = style! {
         Width::Size(Length::FitContent)
         Height::Size(Length::Number(32.0))
@@ -1290,7 +1298,7 @@ where
         Space::Padding(Edges::symmetric(0.0, 14.0))
         Paint::Background(bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_rad))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
@@ -1300,7 +1308,7 @@ where
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_rad))
     }
     .get_paint();
     let btn: NodeId = view! {
@@ -1756,7 +1764,8 @@ pub(crate) fn render_voice_call_overlay(
         Width::Size(Length::Number(init_orb_edge))
         Height::Size(Length::Number(init_orb_edge))
         Width::Max(Length::Percent(100.0))
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Layout::Overflow(Overflow::Hidden)
     };
     let orb_physics_paint: Rc<Cell<VoiceOrbPhysicsState>> = Rc::clone(&orb_physics);
     let paint_orb = move |bounds: Rect, dl: &mut DisplayList| {
@@ -1854,6 +1863,7 @@ pub(crate) fn render_voice_call_overlay(
         Flex::JustifyContent(JustifyContent::Center)
         Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(Edges::symmetric(SPACE_XS, 0.0))
+        Layout::Overflow(Overflow::Hidden)
     };
     let center_zone: NodeId = view! {
         column {
@@ -1963,9 +1973,10 @@ pub(crate) fn render_voice_call_overlay(
         }
     };
     let action_col_style: Style = style! {
-        Width::Size(Length::Number(VCALL_ACTION_COL_WIDTH_PX))
-        Flex::Grow(FlexFactor::None)
-        Flex::Shrink(FlexFactor::None)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::Center)
@@ -3200,20 +3211,24 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             if prev_vis.replace(show) == show {
                 return;
             }
-            let next_disp: Display = if show { Display::Flex } else { Display::None };
-            let next_pe: PointerEvents = if show {
-                PointerEvents::Auto
-            } else {
-                PointerEvents::None
-            };
             handle_vis.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(pill) {
-                        let style_mut: &mut Style = node.get_mut_style();
-                        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(next_disp);
-                        let _: &mut PaintStyle =
-                            style_mut.get_mut_paint().set_pointer_events(next_pe);
-                        tree.mark_dirty(pill, DIRTY_LAYOUT | DIRTY_PAINT);
+                    if show {
+                        if let Some(node) = tree.get_node_mut(pill) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_pointer_events(PointerEvents::Auto);
+                        }
+                        animate_reveal_section(tree, pill, is_reduced_motion());
+                    } else {
+                        if let Some(node) = tree.get_node_mut(pill) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_pointer_events(PointerEvents::None);
+                        }
+                        animate_reveal_exit(tree, pill, is_reduced_motion());
                     }
                 },
                 (),

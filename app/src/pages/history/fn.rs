@@ -1007,6 +1007,7 @@ where
     let btn_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
         Width::Min(Length::Number(0.0))
         Height::Size(Length::Number(btn_h))
         Flex::Direction(FlexDirection::Row)
@@ -1507,6 +1508,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 tokens: live_tok
                 outline()
                 small()
+                fill(true)
                 on_click: move |_: &Event| {
                     st_all.toggle_history_select_all();
                 }
@@ -1519,6 +1521,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 tokens: live_tok
                 destructive()
                 small()
+                fill(true)
                 disabled: selected_count == 0
                 on_click: move |_: &Event| {
                     let _: usize = st_del.delete_selected_history_threads();
@@ -1550,10 +1553,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let actions_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Space::Gap(Length::Number(4.0))
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let bar_card_style: Style = style! {
             Width::Size(Length::Percent(100.0))

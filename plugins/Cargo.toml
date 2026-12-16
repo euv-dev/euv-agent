@@ -9,7 +9,7 @@ repository.workspace = true
 description = """First-party mandatory core and optional toggleable plugins for the euv-agent microkernel."""
 keywords = ["agent", "plugins", "swarm", "mcp", "terminal"]
 categories = ["development-tools", "gui"]
-exclude = ["target", "sh", ".github", "Cargo.lock"]
+exclude.workspace = true
 autotests = false
 
 [lib]
@@ -23,3 +23,6 @@ euv-agent-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
+
+[target.'cfg(any(target_os="macos",target_os="windows",target_os="linux"))'.dependencies]
+xa11y = { workspace = true }

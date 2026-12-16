@@ -1795,17 +1795,22 @@ where
         Text::Color(fg_color)
         Interact::PointerEvents(PointerEvents::None)
     };
+    let btn_rad: f32 = geo.get_radius_md();
     let btn_style: Style = style! {
-        Width::Size(Length::FitContent)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(48.0))
         Height::Size(Length::Number(CHAT_VISION_ACTION_H_PX))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
         Space::Gap(Length::Number(4.0))
         Space::Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
         Paint::Background(bg_color)
         Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Flex::Shrink(FlexFactor::None)
+        Paint::Radius(Length::Number(btn_rad))
+        Layout::Overflow(Overflow::Hidden)
         Interact::Cursor(CursorIcon::Pointer)
     };
     let label_owned: String = label.to_string();
@@ -1829,7 +1834,7 @@ where
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_rad))
     }
     .get_paint();
     attach_chat_hover_paint(btn, hover_paint);
@@ -1976,9 +1981,10 @@ fn mount_live_vision_preview_card(
         Width::Min(Length::Number(0.0))
     };
     let actions_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Space::Gap(Length::Number(4.0))
         Width::Min(Length::Number(0.0))
     };
@@ -2045,8 +2051,12 @@ fn mount_live_vision_preview_card(
         Flex::Shrink(FlexFactor::One)
     };
     let card_style: Style = style! {
-        Width::Size(Length::FitContent)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(180.0))
         Width::Max(Length::Percent(100.0))
+        Flex::AlignSelf(AlignSelf::Stretch)
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(8.0))
@@ -2054,13 +2064,13 @@ fn mount_live_vision_preview_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_md()))
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
     };
     let thumb_node: NodeId = view! {
         canvas {
             style: thumb_style
             painter: move |bounds: Rect, dl: &mut DisplayList| {
+                dl.push(DrawCommand::PushClip(bounds));
                 let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
                 let radius: CornerRadius = CornerRadius::all(CHAT_VISION_THUMB_RADIUS_PX);
                 dl.push(DrawCommand::FillRoundedRect {
@@ -2103,6 +2113,7 @@ fn mount_live_vision_preview_card(
                         cur_pal.get_muted_foreground(),
                     );
                 }
+                dl.push(DrawCommand::PopClip);
             }
         }
     };
@@ -3195,6 +3206,7 @@ where
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
+    let chip_rad: f32 = geo.get_radius_md();
     let chip_style: Style = style! {
         Width::Size(Length::FitContent)
         Height::Size(Length::Number(CHAT_INSPECTOR_MINI_CHIP_HEIGHT_PX))
@@ -3205,7 +3217,7 @@ where
         Space::Padding(Edges::new(0.0, 9.0, 0.0, 9.0))
         Paint::Background(bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(chip_rad))
         Layout::Overflow(Overflow::Hidden)
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
@@ -3255,7 +3267,7 @@ where
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(chip_rad))
     }
     .get_paint();
     let ctx: Context = current_context();
@@ -6045,6 +6057,7 @@ fn paint_agent_call_topology_canvas(
     if bounds.get_width() < 24.0 || bounds.get_height() < 24.0 {
         return;
     }
+    dl.push(DrawCommand::PushClip(bounds));
     let bg_radius: CornerRadius = CornerRadius::all(8.0);
     dl.push(DrawCommand::FillRoundedRect {
         rect: bounds,
@@ -6200,6 +6213,7 @@ fn paint_agent_call_topology_canvas(
             });
         }
     });
+    dl.push(DrawCommand::PopClip);
 }
 
 /// Mounts a stably-retained GPU-vector Agent Call Topology canvas supporting flicker-free in-place repaints strictly when graph data, selection, or theme changes, plus optional 2D pointer drag-to-pan scrolling when `scroll_style` is `Some(...)`.
@@ -6639,14 +6653,23 @@ pub(crate) fn render_agent_call_topology_panel(
     } else {
         CHAT_TOPOLOGY_CANVAS_H_PX
     };
-    let min_canvas_w: f32 = if is_compact { 300.0 } else { 460.0 };
+    let min_canvas_w: f32 = if is_compact { 260.0 } else { 420.0 };
+    let inline_scroll_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Start)
+        Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Scroll)
+    };
     let (canvas_viewport, _): (NodeId, NodeId) = mount_live_topology_viewport(
         initial_graph.clone(),
         state,
         graph_memo,
         min_canvas_w,
         viewport_h,
-        None,
+        Some(inline_scroll_style),
         tokens,
     );
     let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
@@ -6872,9 +6895,12 @@ pub(crate) fn render_agent_call_topology_panel(
     };
     let panel_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(6.0))
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Layout::Overflow(Overflow::Hidden)
     };
     view! {
         column {
@@ -7587,6 +7613,16 @@ fn mount_chat_inspector_drawer_inner(
         ctx_f.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for chip in f_chips {
+                    if let Some(chip_node) = tree.get_node_mut(chip) {
+                        let _: &mut LayoutStyle = chip_node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_width(Length::Auto)
+                            .set_flex_grow(1.0)
+                            .set_flex_shrink(1.0)
+                            .set_flex_basis(Length::Number(0.0))
+                            .set_min_width(Length::Number(0.0));
+                    }
                     tree.append_child(f_row, chip);
                 }
             },
@@ -7614,21 +7650,18 @@ fn mount_chat_inspector_drawer_inner(
     } else {
         CHAT_INSPECTOR_MAX_BODY_PX
     };
-    let scroll_box_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Height::Max(Length::Number(max_body_px))
-        Flex::Direction(FlexDirection::Column)
-        Layout::Overflow(Overflow::Scroll)
-    };
     let drawer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_XS))
         Space::Padding(Edges::all(10.0))
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_md()))
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Layout::Overflow(Overflow::Hidden)
     };
     let drawer_node: NodeId = view! {
         column {
@@ -7645,10 +7678,30 @@ fn mount_chat_inspector_drawer_inner(
             }
         }
     };
-    let scroll_node: NodeId = view! {
-        scroll {
-            style: scroll_box_style
-            { scroll_inner }
+    let scroll_node: NodeId = if tab == ChatInspectorTab::Topology {
+        let topo_host_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Hidden)
+        };
+        view! {
+            column {
+                style: topo_host_style
+                { scroll_inner }
+            }
+        }
+    } else {
+        let scroll_box_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Max(Length::Number(max_body_px))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Scroll)
+        };
+        view! {
+            scroll {
+                style: scroll_box_style
+                { scroll_inner }
+            }
         }
     };
     let ctx: Context = current_context();
@@ -9906,7 +9959,7 @@ pub(crate) fn render_chat_panel(
         let strip_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
+            Flex::AlignItems(AlignItems::Stretch)
             Flex::Wrap(FlexWrap::Wrap)
             Space::Gap(Length::Number(8.0))
             Flex::Shrink(FlexFactor::None)
@@ -10916,9 +10969,10 @@ pub(crate) fn render_chat_panel(
             Space::Gap(Length::Number(2.0))
         };
         let btn_row_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(6.0))
+            Space::Gap(Length::Number(SPACE_XS))
             Flex::Shrink(FlexFactor::None)
         };
         let resume_btn: NodeId = view! {
@@ -10926,6 +10980,7 @@ pub(crate) fn render_chat_panel(
                 label: t(cur_loc, I18N_KEY_RECOVERY_BTN_RESUME).to_string()
                 tokens: live_tok
                 small()
+                fill(true)
                 on_click: move |_: &Event| {
                     let _: bool = st_res.resume_interrupted_task(&tid_resume);
                 }
@@ -10937,6 +10992,7 @@ pub(crate) fn render_chat_panel(
                 tokens: live_tok
                 outline()
                 small()
+                fill(true)
                 on_click: move |_: &Event| {
                     let _: bool = st_dis.dismiss_interrupted_task(&tid_dismiss);
                 }
@@ -11554,7 +11610,11 @@ pub(crate) fn render_chat_panel(
                             snap_now,
                         );
                     }
-                    if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+                    if (has_overlay
+                        || popover_disp == Display::Flex
+                        || !tree.has_active_transitions())
+                        && let Some(node) = tree.get_node_mut(inspector_popover_host)
+                    {
                         let style_mut: &mut Style = node.get_mut_style();
                         if style_mut.get_layout().get_display() != popover_disp {
                             let _: &mut LayoutStyle =

@@ -7,6 +7,7 @@ mod analytics;
 mod catalog;
 mod command_palette;
 mod common;
+mod computer_use;
 mod core_chat;
 mod core_models;
 mod core_permissions;
@@ -28,9 +29,10 @@ mod voice;
 mod tests;
 
 pub use {
-    analytics::*, catalog::*, command_palette::*, common::*, core_chat::*, core_models::*,
-    core_permissions::*, core_plugins::*, core_theme::*, deepsearch::*, explorer::*, memory::*,
-    peer_bridge::*, replay::*, schedules::*, skills::*, swarm::*, terminal::*, voice::*,
+    analytics::*, catalog::*, command_palette::*, common::*, computer_use::*, core_chat::*,
+    core_models::*, core_permissions::*, core_plugins::*, core_theme::*, deepsearch::*,
+    explorer::*, memory::*, peer_bridge::*, replay::*, schedules::*, skills::*, swarm::*,
+    terminal::*, voice::*,
 };
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -54,6 +56,8 @@ use std::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Error, to_string_pretty};
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use xa11y::{AppExt, CaptureOptions, CapturedNode, Element, Locator};
 use {
     euv_agent_kernel::{
         AgentPlugin, BoxedAgentPlugin, PluginEventKind, PluginHostContext, PluginRegistry,

@@ -128,12 +128,6 @@ pub(crate) const TERM_COUNT_PLURAL: &str = "entries";
 /// Fallback source tag shown when a log entry omits its source field.
 pub(crate) const TERM_FALLBACK_SOURCE: &str = "runtime";
 
-/// Fixed width for the Local/Remote target segmented switcher.
-pub(crate) const TERM_TARGET_SEG_WIDTH: f32 = 176.0;
-
-/// Fixed width for the 3-tier Ask/Auto/YOLO approval segmented switcher.
-pub(crate) const TERM_APPROVAL_SEG_WIDTH: f32 = 216.0;
-
 /// Disclosure chevron icon size inside each log row.
 pub(crate) const TERM_CHEVRON_PX: f32 = 12.0;
 

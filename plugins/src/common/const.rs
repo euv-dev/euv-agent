@@ -13,6 +13,9 @@ pub const PLUGIN_ID_BUILTIN_DEEPSEARCH: &str = "builtin.deepsearch";
 /// Optional first-party plugin identifier for Execution Audit Ledger, Session Replay, and Agent Evals.
 pub const PLUGIN_ID_BUILTIN_REPLAY: &str = "builtin.replay";
 
+/// Optional first-party plugin identifier for Cross-Platform OS Accessibility Computer Use (`xa11y`).
+pub const PLUGIN_ID_BUILTIN_COMPUTER_USE: &str = "builtin.computer_use";
+
 /// Canonical sidebar view identifier for Agent Chat (`core.chat`).
 pub const VIEW_ID_CORE_CHAT: &str = "core.chat";
 
@@ -30,6 +33,9 @@ pub const VIEW_ID_REPLAY: &str = "view.replay";
 
 /// Canonical sidebar view identifier for Built-in Voice Studio (`builtin.voice`).
 pub const VIEW_ID_VOICE: &str = "view.voice";
+
+/// Canonical sidebar view identifier for OS Accessibility Computer Use (`builtin.computer_use`).
+pub const VIEW_ID_COMPUTER_USE: &str = "view.computer_use";
 
 /// Canonical sidebar view identifier for Skills, Rules, and MCP (`builtin.skills`).
 pub const VIEW_ID_BUILTIN_SKILLS: &str = "builtin.skills";
@@ -60,6 +66,9 @@ pub const SIDEBAR_ORDER_REPLAY: u16 = 50;
 
 /// Canonical sidebar order for Built-in Voice Studio (`builtin.voice`).
 pub const SIDEBAR_ORDER_VOICE: u16 = 55;
+
+/// Canonical sidebar order for OS Accessibility Computer Use (`builtin.computer_use`).
+pub const SIDEBAR_ORDER_COMPUTER_USE: u16 = 58;
 
 /// Canonical sidebar order for Skills and MCP (`builtin.skills`).
 pub const SIDEBAR_ORDER_SKILLS: u16 = 60;

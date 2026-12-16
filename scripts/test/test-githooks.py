@@ -278,6 +278,8 @@ class AgentGitHooksTests(unittest.TestCase):
             job = re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
             self.assertIn("ref: ${{ github.sha }}", job, name)
             self.assertNotIn("ref: ${{ github.ref }}", job, name)
+        for wf in sorted(RUST_WORKFLOW.parent.glob("*.yml")):
+            self.assertNotIn("fail-fast: false", wf.read_text(encoding="utf-8"), wf.name)
 
     def test_release_never_replaces_an_existing_version(self) -> None:
         repo = "euv-agent"
@@ -292,6 +294,12 @@ class AgentGitHooksTests(unittest.TestCase):
             "EuvAgent-1.2.3-ios-sim.tar.gz",
             "EuvAgent-1.2.3-ios-arm64.tar.gz",
             "EuvAgent-1.2.3-ios-sim-x86_64.tar.gz",
+            "EuvAgent-1.2.3-macos-arm64.dmg",
+            "EuvAgent-1.2.3-macos-x86_64.dmg",
+            "EuvAgent-1.2.3-windows-x86_64-setup.exe",
+            "EuvAgent-1.2.3-windows-aarch64-setup.exe",
+            "euv-agent-1.2.3-linux-amd64.deb",
+            "euv-agent-1.2.3-linux-arm64.deb",
             f"{repo}-1.2.3-macos-arm64.tar.gz",
             f"{repo}-1.2.3-macos-x86_64.tar.gz",
             f"{repo}-1.2.3-windows-x86_64.zip",
@@ -862,7 +870,7 @@ class AgentGitHooksTests(unittest.TestCase):
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("\n  android-check:\n", workflow)
         matrix = workflow.split("\n  android-check:\n", 1)[1].split("\n  build:\n", 1)[0]
-        self.assertIn("fail-fast: false", matrix)
+        self.assertIn("fail-fast: true", matrix)
         self.assertIn("target:\n          [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]", matrix)
         self.assertIn("targets: ${{ matrix.target }}", matrix)
         self.assertIn("target: ${{ matrix.target }}", matrix)

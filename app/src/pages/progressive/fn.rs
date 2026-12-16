@@ -69,14 +69,14 @@ where
         Space::Padding(Edges::new(0.0, 9.0, 0.0, 7.0))
         Paint::Background(idle_bg)
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(pal.get_accent())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let btn: NodeId = view! {
@@ -360,8 +360,11 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         Space::Gap(Length::Number(SPACE_SM))
     };
     let seg_wrap_style: Style = style! {
-        Width::Size(Length::Number(156.0))
-        Flex::Shrink(FlexFactor::None)
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
     };
     let seg_wrap: NodeId = view! {
         row {
@@ -370,6 +373,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let right_hdr_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
@@ -377,11 +381,9 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     };
     let header_bar_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::SpaceBetween)
-        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Stretch)
+        Space::Gap(Length::Number(SPACE_XS))
         Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
         Paint::Background(pal.get_background())
         Flex::Shrink(FlexFactor::None)
@@ -389,7 +391,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     let prog_loc: AppLocale = state.active_locale_untracked();
     let prog_title: &str = t(prog_loc, I18N_KEY_SKILLS_TITLE);
     let header_bar: NodeId = view! {
-        row {
+        column {
             style: header_bar_style
             row {
                 style: left_hdr_style

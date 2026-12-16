@@ -89,3 +89,9 @@ pub const MOTION_CHROME_TOP_FALLBACK_Y_PX: f32 = 64.0;
 
 /// Fallback downward slide distance in logical pixels when bottom composer chrome layout height is unavailable (`128px`).
 pub const MOTION_CHROME_BOTTOM_FALLBACK_Y_PX: f32 = 128.0;
+
+/// Vertical lift offset in logical pixels for floating popover entrances and exits (`-8px`).
+pub const MOTION_POPOVER_OFFSET_Y_PX: f32 = -8.0;
+
+/// Subtle scale factor for floating popover entrances and exits (`0.96 -> 1.0`).
+pub const MOTION_POPOVER_FROM_SCALE: f32 = 0.96;

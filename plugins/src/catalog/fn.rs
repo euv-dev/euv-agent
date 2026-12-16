@@ -63,7 +63,7 @@ fn resolve_analytics_path_for_registry(config_path: &Path) -> PathBuf {
     default_analytics_path()
 }
 
-/// Registers all 17 first-party plugins (5 mandatory locked core + 12 optional toggleable) into `registry`.
+/// Registers all 18 first-party plugins (5 mandatory locked core + 13 optional toggleable) into `registry`.
 ///
 /// # Arguments
 ///
@@ -80,7 +80,7 @@ pub fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
     register_all_first_party_plugins_with_scheduler(registry, scheduler);
 }
 
-/// Registers all 17 first-party plugins into `registry`, sharing `scheduler` with `SwarmPlugin`.
+/// Registers all 18 first-party plugins into `registry`, sharing `scheduler` with `SwarmPlugin`.
 ///
 /// # Arguments
 ///
@@ -95,7 +95,7 @@ pub fn register_all_first_party_plugins_with_scheduler(
     register_all_first_party_plugins_with_handles(registry, scheduler, analytics_store);
 }
 
-/// Registers all 17 first-party plugins into `registry`, sharing both `scheduler` and `analytics_store` with the host application.
+/// Registers all 18 first-party plugins into `registry`, sharing both `scheduler` and `analytics_store` with the host application.
 ///
 /// # Arguments
 ///
@@ -112,7 +112,7 @@ pub fn register_all_first_party_plugins_with_handles(
     register_all_first_party_plugins_with_voice(registry, scheduler, analytics_store, voice_engine);
 }
 
-/// Registers all 17 first-party plugins into `registry`, sharing `scheduler`, `analytics_store`, and the live `voice_engine` handle with the host application.
+/// Registers all 18 first-party plugins into `registry`, sharing `scheduler`, `analytics_store`, and the live `voice_engine` handle with the host application.
 ///
 /// # Arguments
 ///
@@ -150,6 +150,7 @@ pub fn register_all_first_party_plugins_with_voice(
         Box::new(DeepSearchPlugin::create()),
         Box::new(ReplayPlugin::create()),
         Box::new(VoicePlugin::with_engine(voice_engine)),
+        Box::new(ComputerUsePlugin::create()),
         Box::new(AnalyticsPlugin::with_store(analytics_store)),
     ];
     for plugin in plugins.into_iter() {

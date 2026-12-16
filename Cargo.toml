@@ -3,35 +3,52 @@ members = ["protocol", "kernel", "runtime", "plugins", "app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.6.13"
+version = "0.6.14"
 readme = "README.md"
 edition = "2024"
 authors = ["vshengbro"]
 license = "MIT"
 repository = "https://github.com/vshengbro/euv-agent.git"
-exclude = ["target", "sh", ".github"]
+exclude = [
+    "target",
+    "sh",
+    "dist",
+    "scripts",
+    ".github",
+    ".githooks",
+    ".agents",
+    ".claude",
+    ".codex",
+    ".cursor",
+    ".codegraph",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "Cargo.lock",
+    "**/.DS_Store",
+]
 
 [workspace.dependencies]
 http-request = { path = "../hyperlane/request" }
-euv-agent-kernel = { path = "kernel", version = "0.6.13" }
-euv-agent-plugins = { path = "plugins", version = "0.6.13" }
-euv-agent-runtime = { path = "runtime", version = "0.6.13" }
-euv-agent-protocol = { path = "protocol", version = "0.6.13" }
+euv-agent-kernel = { path = "kernel", version = "0.6.14" }
+euv-agent-plugins = { path = "plugins", version = "0.6.14" }
+euv-agent-runtime = { path = "runtime", version = "0.6.14" }
+euv-agent-protocol = { path = "protocol", version = "0.6.14" }
 
-euv = "0.73.15"
-chrono = "0.4.45"
+euv = "0.73.16"
+chrono = "0.4.46"
 flate2 = "1.1.11"
-euv-ui = "0.73.15"
+euv-ui = "0.73.16"
 js-sys = "0.3.107"
 serde_yaml = "0.9.34"
 serde_json = "1.0.157"
-lombok-macros = "11.4.1"
+lombok-macros = "11.8.0"
 wasm-bindgen = "0.2.130"
-euv-automation = "0.73.15"
+euv-automation = "0.73.16"
 wasm-bindgen-futures = "0.4.80"
 console_error_panic_hook = "0.1.7"
 serde = { version = "1.0.230", features = ["derive"] }
-tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
+xa11y = { version = "0.16.4", default-features = false }
+tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
 web-sys = { version = "0.3.107", features = [
     "Url",
     "Blob",

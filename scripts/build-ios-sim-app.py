@@ -711,16 +711,54 @@ def generate_ios_host_project(
             "                if (mappedRate > AVSpeechUtteranceMaximumSpeechRate) { mappedRate = AVSpeechUtteranceMaximumSpeechRate; }\n"
             "                utt.rate = mappedRate;\n"
             "                AVSpeechSynthesisVoice *chosenVoice = nil;\n"
-            "                if (voice_utf8 && voice_utf8[0] != '\\0') {\n"
-            "                    NSString *vStr = [NSString stringWithUTF8String:voice_utf8];\n"
+            "                NSString *vStr = (voice_utf8 && voice_utf8[0] != '\\0') ? [NSString stringWithUTF8String:voice_utf8] : @\"\";\n"
+            "                NSString *lowerV = [vStr lowercaseString];\n"
+            "                float pitchMult = 1.0f;\n"
+            "                NSUInteger preferredSlot = 0;\n"
+            '                if ([lowerV containsString:@"breeze2"]) { pitchMult = 1.08f; preferredSlot = 1; }\n'
+            '                else if ([lowerV containsString:@"kokoro"]) { pitchMult = 1.02f; preferredSlot = 2; }\n'
+            '                else if ([lowerV containsString:@"huayan"] || [lowerV containsString:@"piper-zh"]) { pitchMult = 1.12f; preferredSlot = 3; }\n'
+            '                else if ([lowerV containsString:@"matcha"]) { pitchMult = 0.92f; preferredSlot = 4; }\n'
+            '                else if ([lowerV containsString:@"lessac"] || [lowerV containsString:@"piper-en"]) { pitchMult = 0.96f; preferredSlot = 5; }\n'
+            '                else if (lowerV.length > 0 && ![lowerV isEqualToString:@"auto"] && ![lowerV containsString:@"system-native"]) {\n'
+            "                    NSUInteger h = [lowerV hash];\n"
+            "                    preferredSlot = h;\n"
+            "                    pitchMult = 0.90f + ((float)(h % 5) * 0.05f);\n"
+            "                }\n"
+            "                utt.pitchMultiplier = pitchMult;\n"
+            "                if (vStr.length > 0) {\n"
             "                    chosenVoice = [AVSpeechSynthesisVoice voiceWithIdentifier:vStr];\n"
             "                    if (!chosenVoice) {\n"
             "                        chosenVoice = [AVSpeechSynthesisVoice voiceWithLanguage:vStr];\n"
             "                    }\n"
             "                }\n"
             "                if (!chosenVoice) {\n"
-            '                    NSString *lang = euv_agent_ios_has_cjk(text) ? @"zh-CN" : @"en-US";\n'
-            "                    chosenVoice = [AVSpeechSynthesisVoice voiceWithLanguage:lang];\n"
+            '                    NSString *langPrefix = euv_agent_ios_has_cjk(text) ? @"zh" : @"en";\n'
+            '                    if ([lowerV containsString:@"zh-tw"] || [lowerV containsString:@"breeze2"]) { langPrefix = @"zh-TW"; }\n'
+            '                    else if ([lowerV containsString:@"zh_cn"] || [lowerV containsString:@"zh-cn"]) { langPrefix = @"zh-CN"; }\n'
+            '                    else if ([lowerV containsString:@"en_us"] || [lowerV containsString:@"en-us"]) { langPrefix = @"en-US"; }\n'
+            '                    else if ([lowerV containsString:@"ja"]) { langPrefix = @"ja"; }\n'
+            "                    NSMutableArray<AVSpeechSynthesisVoice *> *candidates = [NSMutableArray array];\n"
+            "                    for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {\n"
+            "                        if ([v.language.lowercaseString hasPrefix:langPrefix.lowercaseString]) {\n"
+            "                            [candidates addObject:v];\n"
+            "                        }\n"
+            "                    }\n"
+            '                    if (candidates.count == 0 && [langPrefix hasPrefix:@"zh"]) {\n'
+            "                        for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {\n"
+            '                            if ([v.language.lowercaseString hasPrefix:@"zh"]) { [candidates addObject:v]; }\n'
+            "                        }\n"
+            "                    }\n"
+            "                    if (candidates.count > 0) {\n"
+            "                        [candidates sortUsingComparator:^NSComparisonResult(AVSpeechSynthesisVoice *a, AVSpeechSynthesisVoice *b) {\n"
+            "                            if (a.quality != b.quality) { return a.quality > b.quality ? NSOrderedAscending : NSOrderedDescending; }\n"
+            "                            return [a.identifier compare:b.identifier];\n"
+            "                        }];\n"
+            "                        chosenVoice = candidates[preferredSlot % candidates.count];\n"
+            "                    } else {\n"
+            '                        NSString *fallbackLang = euv_agent_ios_has_cjk(text) ? @"zh-CN" : @"en-US";\n'
+            "                        chosenVoice = [AVSpeechSynthesisVoice voiceWithLanguage:fallbackLang];\n"
+            "                    }\n"
             "                }\n"
             "                if (chosenVoice) {\n"
             "                    utt.voice = chosenVoice;\n"

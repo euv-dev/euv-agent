@@ -1,0 +1,60 @@
+<div align="center">
+
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="euv-agent-protocol logo" height="120">
+
+# euv-agent-protocol
+
+**Zero-OS domain models, provider configs, permissions and dynamic UI schemas**
+
+[![CI Status](https://img.shields.io/github/actions/workflow/status/euv-dev/euv-agent/rust.yml?style=flat-square&label=CI)](https://github.com/euv-dev/euv-agent/actions)
+[![Rust 2024](https://img.shields.io/badge/edition-2024-orange.svg?style=flat-square)](https://www.rust-lang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](../LICENSE)
+
+[Workspace Overview](../README.md)
+
+</div>
+
+---
+
+## Overview
+
+`euv-agent-protocol` defines all serializable, OS-independent data contracts shared across `euv-agent`, including multi-provider LLM configurations, permission policies, progressive skill tiers, Swarm state machines, plugin manifests, dynamic UI blocks, voice profiles, and peer RPC payloads.
+
+## Installation
+
+Add the workspace crate in `Cargo.toml`:
+
+```toml
+[dependencies]
+euv-agent-protocol = { path = "../protocol" }
+```
+
+## Usage
+
+```rust
+use euv_agent_protocol::{PermissionMode, PluginCategory, PluginLockPolicy};
+
+fn main() {
+    let mode: PermissionMode = PermissionMode::default();
+    let policy: PluginLockPolicy = PluginLockPolicy::Optional;
+    println!("{mode:?} / {policy:?} / {:?}", PluginCategory::Automation);
+}
+```
+
+## Verification
+
+From the workspace root:
+
+```sh
+cargo clippy -p euv-agent-protocol --all-targets -- -D warnings
+cargo test -p euv-agent-protocol
+cargo check -p euv-agent-protocol --lib --target wasm32-unknown-unknown
+```
+
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](../LICENSE) file for details.
+
+## Contact
+
+For inquiries, please contact the author at [root@devhub.vip](mailto:root@devhub.vip).

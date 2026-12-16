@@ -9,7 +9,7 @@ repository.workspace = true
 description = """Cross-platform agent client protocol, progressive disclosure models, mainstream command/permission engine, dynamic UI schema, Antigravity Swarm state machine, and PC-mobile RPC contracts."""
 keywords = ["agent", "protocol", "swarm", "ui", "cross-platform"]
 categories = ["development-tools", "gui"]
-exclude = ["target", "sh", ".github", "Cargo.lock"]
+exclude.workspace = true
 autotests = false
 
 [lib]

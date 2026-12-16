@@ -1087,7 +1087,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Space::Padding(Edges::new(0.0, 8.0, 0.0, 8.0))
-            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Radius(Length::Number(lg.get_radius_md()))
             Paint::Background(COLOR_TRANSPARENT)
             Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
             Flex::Shrink(FlexFactor::None)
@@ -1552,6 +1552,7 @@ pub(crate) fn render_code_editor_surface(
                     }
                 };
                 let ctx_cb: Context = current_context();
+                let reduced_stage: bool = st_stage.get_reduced_motion().get_untracked();
                 ctx_cb.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some(cb_node) = tree.get_node_mut(code_block) {
@@ -1568,6 +1569,7 @@ pub(crate) fn render_code_editor_surface(
                                 .set_radius(CornerRadius::all(0.0));
                             tree.mark_dirty(code_block, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
+                        animate_tab_content_enter(tree, code_block, reduced_stage);
                     },
                     (),
                 );
