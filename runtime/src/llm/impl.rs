@@ -1406,3 +1406,233 @@ impl ProviderStepResponse {
         test_provider_connection(_profile)
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Read`] for [`LiveHttpStream`].
+impl Read for LiveHttpStream {
+    /// Implements the `read` operation on [`LiveHttpStream`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [u8]` - Mutable reference to a `[u8]` (mutated in place).
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<usize>` - A `io::Result<usize>` value.
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(tcp) => tcp.read(buf),
+            Self::Tls(tls) => tls.read(buf),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Write`] for [`LiveHttpStream`].
+impl Write for LiveHttpStream {
+    /// Implements the `write` operation on [`LiveHttpStream`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Shared reference to a `[u8]`.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<usize>` - A `io::Result<usize>` value.
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(tcp) => tcp.write(buf),
+            Self::Tls(tls) => tls.write(buf),
+        }
+    }
+
+    /// Implements the `flush` operation on [`LiveHttpStream`].
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<()>` - A `io::Result<()>` value.
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Plain(tcp) => tcp.flush(),
+            Self::Tls(tls) => tls.flush(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<R> Read for CancelAwareStreamReader<'_, R>
+where
+    R: Read,
+{
+    /// Implements the `read` operation on [`CancelAwareStreamReader`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [u8]` - Mutable reference to a `[u8]` (mutated in place).
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<usize>` - A `io::Result<usize>` value.
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Self {
+            inner,
+            cancel_flag,
+            idle_timeout,
+        } = self;
+        let idle_start: Instant = Instant::now();
+        loop {
+            if cancel_flag.load(Ordering::Acquire) {
+                return Ok(0);
+            }
+            match inner.read(buf) {
+                Ok(n) => return Ok(n),
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err)
+                    if err.kind() == io::ErrorKind::WouldBlock
+                        || err.kind() == io::ErrorKind::TimedOut =>
+                {
+                    if cancel_flag.load(Ordering::Acquire) {
+                        return Ok(0);
+                    }
+                    if idle_start.elapsed() >= *idle_timeout {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            STREAM_ERR_IDLE_TIMEOUT,
+                        ));
+                    }
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<R> HttpChunkedReader<R>
+where
+    R: BufRead,
+{
+    /// Wraps `inner` in an incremental HTTP/1.1 chunked transfer decoder.
+    ///
+    /// # Arguments
+    ///
+    /// - `R` - Buffered HTTP response stream positioned at the first chunk header.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready chunked stream decoder.
+    pub(crate) fn new(inner: R) -> Self {
+        Self {
+            inner,
+            remaining_in_chunk: 0,
+            finished: false,
+            line_buf: Vec::with_capacity(64),
+        }
+    }
+
+    /// Reads the next non-empty hex chunk-size line, skipping optional chunk extensions.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<usize>` - Parsed chunk byte length (`0` on terminating chunk or clean EOF).
+    fn read_next_chunk_size(&mut self) -> io::Result<usize> {
+        let Self {
+            inner,
+            finished,
+            line_buf,
+            ..
+        } = self;
+        loop {
+            line_buf.clear();
+            let n: usize = inner.read_until(b'\n', line_buf)?;
+            if n == 0 {
+                *finished = true;
+                return Ok(0);
+            }
+            let line_str: &str = from_utf8(line_buf)
+                .map_err(|err: Utf8Error| io::Error::new(io::ErrorKind::InvalidData, err))?
+                .trim();
+            if line_str.is_empty() {
+                continue;
+            }
+            let hex_part: &str = line_str
+                .split(';')
+                .next()
+                .map(str::trim)
+                .unwrap_or_default();
+            let size: usize =
+                usize::from_str_radix(hex_part, 16).map_err(|err: ParseIntError| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("invalid HTTP chunk size `{hex_part}`: {err}"),
+                    )
+                })?;
+            if size == 0 {
+                loop {
+                    line_buf.clear();
+                    let tn: usize = inner.read_until(b'\n', line_buf)?;
+                    if tn == 0 || line_buf.as_slice() == b"\r\n" || line_buf.as_slice() == b"\n" {
+                        break;
+                    }
+                }
+                *finished = true;
+            }
+            return Ok(size);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<R> Read for HttpChunkedReader<R>
+where
+    R: BufRead,
+{
+    /// Implements the `read` operation on [`HttpChunkedReader`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [u8]` - Mutable reference to a `[u8]` (mutated in place).
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<usize>` - A `io::Result<usize>` value.
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Self {
+            finished,
+            remaining_in_chunk,
+            ..
+        } = self;
+        if *finished || buf.is_empty() {
+            return Ok(0);
+        }
+        if *remaining_in_chunk == 0 {
+            let next_len: usize = self.read_next_chunk_size()?;
+            if next_len == 0 {
+                return Ok(0);
+            }
+            let Self {
+                remaining_in_chunk: rem_slot,
+                ..
+            } = self;
+            *rem_slot = next_len;
+        }
+        let Self {
+            inner,
+            remaining_in_chunk,
+            finished,
+            line_buf,
+        } = self;
+        let to_read: usize = buf.len().min(*remaining_in_chunk);
+        let n: usize = inner.read(&mut buf[..to_read])?;
+        if n == 0 {
+            *finished = true;
+            return Ok(0);
+        }
+        *remaining_in_chunk = remaining_in_chunk.saturating_sub(n);
+        if *remaining_in_chunk == 0 {
+            line_buf.clear();
+            let _: usize = inner.read_until(b'\n', line_buf)?;
+        }
+        Ok(n)
+    }
+}

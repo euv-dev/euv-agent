@@ -1579,3 +1579,95 @@ pub(crate) const CACHE_KEY_SEP_UNIT: &[u8] = b"\x1f";
 /// ASCII record separator byte folded between system prompt and first user prompt in cache key hashing.
 pub(crate) const CACHE_KEY_SEP_RECORD: &[u8] = b"\x1e";
 pub(crate) const JKEY_RESULT_COUNT: &str = "count";
+
+/// Short socket read timeout slice in milliseconds allowing responsive mid-stream cancellation polling.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LIVE_STREAM_READ_POLL_MS: u64 = 250;
+
+/// Maximum cumulative HTTP response header section size in bytes accepted by the live SSE transport.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LIVE_STREAM_MAX_HEADER_BYTES: usize = 64 * 1024;
+
+/// Maximum error response body bytes drained when formatting upstream HTTP 4xx/5xx diagnostics.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LIVE_STREAM_ERR_BODY_LIMIT: usize = 16 * 1024;
+
+/// Environment variable names indicating an active outbound HTTP/HTTPS proxy requiring buffered proxy fallback.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_PROXY_ENV_KEYS: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+
+/// HTTPS URL prefix parsed by the live HTTP/1.1 streaming transport.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_URL_PREFIX_HTTPS: &str = "https://";
+
+/// HTTP URL prefix parsed by the live HTTP/1.1 streaming transport.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_URL_PREFIX_HTTP: &str = "http://";
+
+/// HTTPS scheme name used when normalizing relative redirect URLs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_SCHEME_HTTPS: &str = "https";
+
+/// HTTP scheme name used when normalizing relative redirect URLs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_SCHEME_HTTP: &str = "http";
+
+/// Root path fallback when a streaming URL omits an explicit request path.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_DEFAULT_PATH: &str = "/";
+
+/// Lowercase HTTP header name `host`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_HDR_HOST: &str = "host";
+
+/// Lowercase HTTP header name `content-length`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_HDR_CONTENT_LENGTH: &str = "content-length";
+
+/// Lowercase HTTP header name `connection`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_HDR_CONNECTION: &str = "connection";
+
+/// Lowercase HTTP header name `accept-encoding`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_HDR_ACCEPT_ENCODING: &str = "accept-encoding";
+
+/// Lowercase HTTP header name `location`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_HDR_LOCATION: &str = "location";
+
+/// Lowercase HTTP header name `transfer-encoding`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_HDR_TRANSFER_ENCODING: &str = "transfer-encoding";
+
+/// Lowercase HTTP header value token `chunked`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_TRANSFER_CHUNKED: &str = "chunked";
+
+/// Lowercase HTTP header name `content-type`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_HDR_CONTENT_TYPE: &str = "content-type";
+
+/// Error diagnostic when upstream HTTP response headers exceed the safety byte ceiling.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_ERR_HEADERS_TOO_LARGE: &str = "HTTP response headers exceeded safety limit";
+
+/// Error diagnostic when the upstream TCP/TLS connection closes before sending an HTTP status line.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_ERR_CLOSED_BEFORE_STATUS: &str =
+    "connection closed before HTTP status line";
+
+/// Error diagnostic when an in-flight live LLM stream is cancelled cooperatively.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_ERR_CANCELLED: &str = "LLM stream cancelled";
+
+/// Error diagnostic when an in-flight live LLM stream exceeds its idle read timeout.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_ERR_IDLE_TIMEOUT: &str = "LLM stream idle timeout exceeded";

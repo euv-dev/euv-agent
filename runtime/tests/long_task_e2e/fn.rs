@@ -172,9 +172,9 @@ fn assert_valid_wire_alternation(step_num: usize, payload: &Value, expected_syst
         .iter()
         .filter(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("system"))
         .count();
-    assert_eq!(
-        system_count, 1,
-        "step {step_num} must merge leading system messages into one static prefix"
+    assert!(
+        (1..=2).contains(&system_count),
+        "step {step_num} must keep static system prefix separate from volatile trailing system block (got {system_count})"
     );
     assert_eq!(
         msgs[0].get("role").and_then(|v: &Value| v.as_str()),

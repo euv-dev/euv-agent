@@ -41,6 +41,10 @@ pub struct AgentTopologyNode {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) norm_y: f32,
+    /// First 1-based chronological invocation sequence observed for this node (`0` for root coordinator).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) first_seq: usize,
 }
 
 /// Directed weighted call edge linking two nodes in the live Agent Call Topology Graph.
@@ -64,6 +68,10 @@ pub struct AgentTopologyEdge {
     pub(crate) total_duration_ms: u64,
     /// Latest call target or message label associated with this edge.
     pub(crate) latest_label: String,
+    /// First 1-based chronological invocation sequence observed along this directed edge.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) first_seq: usize,
 }
 
 /// Complete layered directed graph snapshot rendered by the live GPU-vector Agent Call Topology inspector.

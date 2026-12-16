@@ -16,10 +16,37 @@ pub const DEFAULT_THEME_MODE: &str = THEME_MODE_SYSTEM;
 pub const THEME_MODE_DARK: &str = "dark";
 
 /// Minimum desktop left sidebar width in logical pixels.
-pub const MIN_SIDEBAR_WIDTH_PX: f32 = 220.0;
+pub const MIN_SIDEBAR_WIDTH_PX: f32 = 200.0;
 
 /// Maximum desktop left sidebar width in logical pixels.
-pub const MAX_SIDEBAR_WIDTH_PX: f32 = 340.0;
+pub const MAX_SIDEBAR_WIDTH_PX: f32 = 440.0;
+
+/// Default desktop right Code Explorer panel width in logical pixels.
+pub const DEFAULT_RIGHT_EXPLORER_WIDTH_PX: f32 = 300.0;
+
+/// Minimum desktop right Code Explorer panel width in logical pixels.
+pub const MIN_RIGHT_EXPLORER_WIDTH_PX: f32 = 220.0;
+
+/// Maximum desktop right Code Explorer panel width in logical pixels.
+pub const MAX_RIGHT_EXPLORER_WIDTH_PX: f32 = 520.0;
+
+/// Default desktop docked Code Viewer panel width in logical pixels.
+pub const DEFAULT_CODE_VIEWER_WIDTH_PX: f32 = 520.0;
+
+/// Minimum desktop docked Code Viewer panel width in logical pixels.
+pub const MIN_CODE_VIEWER_WIDTH_PX: f32 = 320.0;
+
+/// Maximum desktop docked Code Viewer panel width in logical pixels.
+pub const MAX_CODE_VIEWER_WIDTH_PX: f32 = 960.0;
+
+/// Default maximum concurrent sub-agents permitted per session.
+pub const DEFAULT_MAX_SUBAGENTS: usize = 6;
+
+/// Minimum configurable concurrent sub-agent limit (`1`).
+pub const MIN_MAX_SUBAGENTS: usize = 1;
+
+/// Maximum configurable concurrent sub-agent limit (`32`).
+pub const MAX_MAX_SUBAGENTS: usize = 32;
 
 /// Narrow reading lane max width in logical pixels.
 pub const READING_LANE_NARROW_PX: f32 = 720.0;

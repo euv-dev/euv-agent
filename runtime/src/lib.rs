@@ -56,13 +56,13 @@ use std::{
     fs::{OpenOptions, ReadDir},
     io::{BufRead, BufReader, Seek, SeekFrom, Write},
     mem::transmute,
-    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
-    num::NonZeroUsize,
+    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    num::{NonZeroUsize, ParseIntError},
     panic::{AssertUnwindSafe, catch_unwind},
     pin::Pin,
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio},
     ptr, slice,
-    str::Lines,
+    str::{Lines, Utf8Error, from_utf8},
     sync::{
         atomic::AtomicUsize,
         mpsc::{Receiver, Sender, channel},
@@ -108,7 +108,10 @@ use {
 };
 #[cfg(not(target_arch = "wasm32"))]
 use {
-    http_request::{HttpClient, HttpResponse, RequestBuilder, RequestError},
+    http_request::{
+        ClientConfig, ClientConnection, HttpClient, HttpResponse, RequestBuilder, RequestError,
+        RootCertStore, ServerName, StreamOwned, TLS_SERVER_ROOTS,
+    },
     serde_json::{from_slice, from_value, to_vec},
     tokio::{
         runtime::{Builder, Handle, Runtime, RuntimeFlavor},

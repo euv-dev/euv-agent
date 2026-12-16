@@ -4682,11 +4682,24 @@ pub(crate) fn mount_workspace_header(
         vp_hdr_sig,
         safe_sig,
     );
-    let ctx_hdr: Context = Context::current();
+    let mut ctx_hdr: Context = Context::current();
     let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_theme: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_vis: SceneHandle = ctx_hdr.get_scene().clone();
     let is_mobile_platform: bool = state.active_device_platform().is_mobile();
+    if !is_mobile_platform {
+        let last_hdr_click_ms: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        ctx_hdr.on_click(header_row, move |_: &Event| {
+            let now_ms: u64 = current_epoch_ms();
+            let prev_ms: u64 = last_hdr_click_ms.get();
+            if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 380 {
+                last_hdr_click_ms.set(0);
+                Context::request_toggle_window_maximize();
+            } else {
+                last_hdr_click_ms.set(now_ms);
+            }
+        });
+    }
     let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
     let hdr_prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let hdr_view_sig: Signal<String> = state.get_active_plugin_view_id();
@@ -6125,18 +6138,158 @@ fn attach_reactive_mobile_top_padding(
     );
 }
 
-/// Mounts a docked split read-only code viewer column and its leading vertical divider for Desktop and Tablet layouts.
+/// Mounts an interactive `euv-ui` [`EuvSplitPane`]-styled vertical resize gutter allowing users to drag-resize desktop workspace panels (`Sidebar`, `Chat`, `Right Explorer`, and `Code Viewer`) or double-click to reset.
 ///
 /// # Arguments
 ///
-/// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
-/// - `f32` - Flex grow weight balancing chat and code split proportions.
-/// - `f32` - Top header clearance padding in logical pixels.
+/// - `NodeId` - Parent layout host receiving pointer drag move/up events.
+/// - `Signal<f32>` - Reactive target panel width signal updated live on drag.
+/// - `(f32, f32, f32)` - Tuple `(min_px, max_px, default_px)` width constraints.
+/// - `f32` - Direction sign (`+1.0` when dragging right widens target, `-1.0` when dragging left widens target).
+/// - `PersistFn` - Callback invoked on drag release or double-click reset to persist the final width.
 ///
 /// # Returns
 ///
-/// - `(NodeId, NodeId)` - Pair `(vertical_divider, code_column_wrap)`.
+/// - `NodeId` - Mounted interactive split-pane resize gutter node.
+#[must_use]
+fn mount_workspace_split_gutter<PersistFn>(
+    tokens: ThemeTokens,
+    drag_host: NodeId,
+    width_sig: Signal<f32>,
+    bounds: (f32, f32, f32),
+    direction_sign: f32,
+    on_commit: PersistFn,
+) -> NodeId
+where
+    PersistFn: Fn(f32) + 'static,
+{
+    let (min_w, max_w, default_w): (f32, f32, f32) = bounds;
+    let hovered: Signal<bool> = Signal::new(false);
+    let dragging: Signal<bool> = Signal::new(false);
+    let drag_start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let drag_start_w: Rc<Cell<f32>> = Rc::new(Cell::new(default_w));
+    let last_click_ms: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let on_commit_rc: Rc<PersistFn> = Rc::new(on_commit);
+    let gutter_style = move || -> Style {
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let pal: ThemePalette = live.get_palette();
+        let (gutter_bg, _): (Color, Color) =
+            EuvSplitPane::gutter_colors(pal, hovered.get(), dragging.get());
+        let bg: Color = if hovered.get() || dragging.get() {
+            gutter_bg
+        } else {
+            Color::rgba(0, 0, 0, 0)
+        };
+        style! {
+            Width::Size(Length::Number(6.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
+            Flex::Direction(FlexDirection::Column)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Paint::Background(bg)
+            Interact::Cursor(CursorIcon::EwResize)
+        }
+    };
+    let line_style = move || -> Style {
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let pal: ThemePalette = live.get_palette();
+        let (_, grip_col): (Color, Color) =
+            EuvSplitPane::gutter_colors(pal, hovered.get(), dragging.get());
+        let line_w: f32 = if dragging.get() {
+            2.0
+        } else if hovered.get() {
+            1.5
+        } else {
+            1.0
+        };
+        style! {
+            Width::Size(Length::Number(line_w))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(grip_col)
+            Interact::PointerEvents(PointerEvents::None)
+        }
+    };
+    let gutter_node: NodeId = view! {
+        column {
+            bind_style: gutter_style
+            view {
+                bind_style: line_style
+            }
+        }
+    };
+    let mut ctx: Context = Context::current();
+    let on_enter = move |_: &Event| {
+        let _: bool = hovered.set_if_changed(true);
+    };
+    let on_leave = move |_: &Event| {
+        let _: bool = hovered.set_if_changed(false);
+    };
+    let start_x_down: Rc<Cell<f32>> = Rc::clone(&drag_start_x);
+    let start_w_down: Rc<Cell<f32>> = Rc::clone(&drag_start_w);
+    let click_ts: Rc<Cell<u64>> = Rc::clone(&last_click_ms);
+    let commit_reset: Rc<PersistFn> = Rc::clone(&on_commit_rc);
+    let on_down = move |ev: &Event| {
+        if let EventKind::PointerDown(pt) = ev.get_kind() {
+            let now_ms: u64 = current_epoch_ms();
+            let prev_ms: u64 = click_ts.replace(now_ms);
+            if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 360 {
+                let reset_val: f32 = default_w.clamp(min_w, max_w);
+                let _: bool = width_sig.set_if_changed(reset_val);
+                commit_reset(reset_val);
+                let _: bool = dragging.set_if_changed(false);
+                return;
+            }
+            start_x_down.set(pt.get_x());
+            start_w_down.set(width_sig.get_untracked().clamp(min_w, max_w));
+            let _: bool = dragging.set_if_changed(true);
+        }
+    };
+    ctx.on_pointer_enter(gutter_node, on_enter);
+    ctx.on_pointer_leave(gutter_node, on_leave);
+    ctx.on_pointer_down(gutter_node, on_down);
+    for target in [gutter_node, drag_host].into_iter() {
+        let start_x_move: Rc<Cell<f32>> = Rc::clone(&drag_start_x);
+        let start_w_move: Rc<Cell<f32>> = Rc::clone(&drag_start_w);
+        let on_move = move |ev: &Event| {
+            if dragging.get_untracked()
+                && let EventKind::PointerMove(pt) = ev.get_kind()
+            {
+                let dx: f32 = (pt.get_x() - start_x_move.get()) * direction_sign;
+                let next_w: f32 = (start_w_move.get() + dx).clamp(min_w, max_w);
+                let _: bool = width_sig.set_if_changed(next_w);
+            }
+        };
+        let commit_up: Rc<PersistFn> = Rc::clone(&on_commit_rc);
+        let on_up = move |_: &Event| {
+            if dragging.get_untracked() {
+                let _: bool = dragging.set_if_changed(false);
+                commit_up(width_sig.get_untracked().clamp(min_w, max_w));
+            }
+        };
+        let on_cancel = move |_: &Event| {
+            let _: bool = dragging.set_if_changed(false);
+        };
+        ctx.on_pointer_move(target, on_move);
+        ctx.on_pointer_up(target, on_up);
+        ctx.on_pointer_cancel(target, on_cancel);
+    }
+    gutter_node
+}
+
+/// Body of the `mount_docked_code_split` free function.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reference to a `AgentClientState`.
+/// - `ThemeTokens` - A `ThemeTokens` parameter.
+/// - `f32` - A 32-bit float (`f32`).
+/// - `f32` - A 32-bit float (`f32`).
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId)` - A `(NodeId, NodeId)` value.
 #[must_use]
 fn mount_docked_code_split(
     state: &AgentClientState,
@@ -6253,6 +6406,18 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             .get_untracked()
             .get_sidebar_width_px(),
     );
+    let right_explorer_w_sig: Signal<f32> = Signal::new(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_right_explorer_width_px(),
+    );
+    let code_viewer_w_sig: Signal<f32> = Signal::new(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_code_viewer_width_px(),
+    );
     let st_shell: AgentClientState = state.clone();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let left_open_sig: Signal<bool> = state.get_left_pane_open();
@@ -6317,16 +6482,26 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         { left_inner }
                     }
                 };
-                let left_div: NodeId = view! {
-                    { EuvDivider::vertical(live_tok) }
-                };
+                let st_commit_left: AgentClientState = st_shell.clone();
+                let left_div: NodeId = mount_workspace_split_gutter(
+                    live_tok,
+                    body_row,
+                    sidebar_w_sig,
+                    (
+                        MIN_SIDEBAR_WIDTH_PX,
+                        MAX_SIDEBAR_WIDTH_PX,
+                        DEFAULT_SIDEBAR_WIDTH_PX,
+                    ),
+                    1.0,
+                    move |w: f32| {
+                        st_commit_left.set_workspace_panel_widths(Some(w), None, None);
+                    },
+                );
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
-                let init_tree_w: f32 = if init_show_code {
-                    SHELL_DESKTOP_FILES_SPLIT_WIDTH_PX
-                } else {
-                    SHELL_DESKTOP_FILES_WIDTH_PX
-                };
+                let init_tree_w: f32 = right_explorer_w_sig
+                    .get_untracked()
+                    .clamp(MIN_RIGHT_EXPLORER_WIDTH_PX, MAX_RIGHT_EXPLORER_WIDTH_PX);
                 let right_wrap_style: Style = style! {
                     if init_show_right { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
                     Width::Size(Length::Number(init_tree_w))
@@ -6346,13 +6521,43 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         { right_inner }
                     }
                 };
-                let right_div: NodeId = view! {
-                    { EuvDivider::vertical(live_tok) }
-                };
-                let (code_div, code_wrap): (NodeId, NodeId) =
-                    mount_docked_code_split(&st_shell, live_tok, 1.15, init_desk_hdr_h);
+                let st_commit_right: AgentClientState = st_shell.clone();
+                let right_div: NodeId = mount_workspace_split_gutter(
+                    live_tok,
+                    body_row,
+                    right_explorer_w_sig,
+                    (
+                        MIN_RIGHT_EXPLORER_WIDTH_PX,
+                        MAX_RIGHT_EXPLORER_WIDTH_PX,
+                        DEFAULT_RIGHT_EXPLORER_WIDTH_PX,
+                    ),
+                    -1.0,
+                    move |w: f32| {
+                        st_commit_right.set_workspace_panel_widths(None, Some(w), None);
+                    },
+                );
+                let (_, code_wrap): (NodeId, NodeId) =
+                    mount_docked_code_split(&st_shell, live_tok, 0.0, init_desk_hdr_h);
+                let st_commit_code: AgentClientState = st_shell.clone();
+                let code_div: NodeId = mount_workspace_split_gutter(
+                    live_tok,
+                    body_row,
+                    code_viewer_w_sig,
+                    (
+                        MIN_CODE_VIEWER_WIDTH_PX,
+                        MAX_CODE_VIEWER_WIDTH_PX,
+                        DEFAULT_CODE_VIEWER_WIDTH_PX,
+                    ),
+                    -1.0,
+                    move |w: f32| {
+                        st_commit_code.set_workspace_panel_widths(None, None, Some(w));
+                    },
+                );
                 let mut cur_ctx: Context = Context::current();
                 let desk_scene: SceneHandle = cur_ctx.get_scene().clone();
+                let init_code_w: f32 = code_viewer_w_sig
+                    .get_untracked()
+                    .clamp(MIN_CODE_VIEWER_WIDTH_PX, MAX_CODE_VIEWER_WIDTH_PX);
                 cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         sync_pane_node_layout(tree, left_div, init_show_left, None, None);
@@ -6362,7 +6567,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                             tree,
                             code_wrap,
                             init_show_code,
-                            None,
+                            Some(init_code_w),
                             Some(init_desk_hdr_h),
                         );
                         tree.append_children(
@@ -6390,18 +6595,21 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         let allow_tree: bool = !show_code
                             || vp_now.get_width() >= SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX;
                         let show_right: bool = right_open_sig.get() && exp_on && allow_tree;
-                        let left_w: f32 = if show_code {
-                            SHELL_DESKTOP_SIDEBAR_MIN_PX
-                        } else {
-                            sidebar_w_sig
-                                .get()
-                                .clamp(SHELL_DESKTOP_SIDEBAR_MIN_PX, SHELL_DESKTOP_SIDEBAR_MAX_PX)
-                        };
-                        let tree_w: f32 = if show_code {
-                            SHELL_DESKTOP_FILES_SPLIT_WIDTH_PX
-                        } else {
-                            SHELL_DESKTOP_FILES_WIDTH_PX
-                        };
+                        let left_w: f32 = sidebar_w_sig
+                            .get()
+                            .clamp(MIN_SIDEBAR_WIDTH_PX, MAX_SIDEBAR_WIDTH_PX);
+                        let tree_w: f32 = right_explorer_w_sig
+                            .get()
+                            .clamp(MIN_RIGHT_EXPLORER_WIDTH_PX, MAX_RIGHT_EXPLORER_WIDTH_PX);
+                        let max_code_budget: f32 = (vp_now.get_width()
+                            - if show_left { left_w } else { 0.0 }
+                            - if show_right { tree_w } else { 0.0 }
+                            - 320.0)
+                            .max(MIN_CODE_VIEWER_WIDTH_PX);
+                        let code_w: f32 = code_viewer_w_sig
+                            .get()
+                            .clamp(MIN_CODE_VIEWER_WIDTH_PX, MAX_CODE_VIEWER_WIDTH_PX)
+                            .min(max_code_budget);
                         let (hdr_h_now, _, _, _): (f32, Edges, f32, f32) =
                             compute_workspace_header_geometry_for_platform(
                                 vp_now,
@@ -6433,7 +6641,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                     tree,
                                     code_wrap,
                                     show_code,
-                                    None,
+                                    Some(code_w),
                                     Some(hdr_h_now),
                                 );
                             },

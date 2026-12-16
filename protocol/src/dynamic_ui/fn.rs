@@ -244,7 +244,15 @@ pub(crate) fn is_valid_dynamic_webview_url(url: &str) -> bool {
 #[must_use]
 pub(crate) fn is_dynamic_ui_fence_tag(tag: &str) -> bool {
     let lower: String = tag.trim().to_ascii_lowercase();
-    lower == FENCE_TAG_EUV_UI || lower == FENCE_TAG_UI_COMPONENT || lower == FENCE_TAG_JSON_UI
+    matches!(
+        lower.as_str(),
+        FENCE_TAG_OPENUI
+            | FENCE_TAG_OPENUI_LANG
+            | FENCE_TAG_OPENUI_UNDERSCORE
+            | FENCE_TAG_EUV_UI
+            | FENCE_TAG_UI_COMPONENT
+            | FENCE_TAG_JSON_UI
+    )
 }
 
 /// Recursively validates an [`EuvDynamicNode`] subtree against depth, count, and WebView URL safety invariants.
@@ -775,9 +783,13 @@ pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse
         } else if trimmed == MARKDOWN_FENCE_PREFIX {
             let payload: String = ui_payload_lines.join("\n");
             let parsed_block: Result<DynamicUiBlock, String> =
-                from_str::<serde_json::Value>(&payload)
-                    .map_err(|err: Error| err.to_string())
-                    .and_then(|val: serde_json::Value| parse_dynamic_ui_payload(&val));
+                if OpenUiLangParser::looks_like_openui(&payload) {
+                    OpenUiLangParser::compile_to_block(&payload, false)
+                } else {
+                    from_str::<serde_json::Value>(&payload)
+                        .map_err(|err: Error| err.to_string())
+                        .and_then(|val: serde_json::Value| parse_dynamic_ui_payload(&val))
+                };
             match parsed_block {
                 Ok(block) => {
                     segments.push(ParsedResponseSegment::UiBlock(block));
@@ -798,14 +810,22 @@ pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse
     }
     if in_ui_fence {
         has_pending_ui_stream = true;
-        let bytes_received: usize = ui_payload_lines
-            .iter()
-            .map(|entry: &String| entry.len() + 1)
-            .sum();
-        segments.push(ParsedResponseSegment::StreamingUiPlaceholder {
-            tag: active_tag,
-            bytes_received,
-        });
+        let partial_payload: String = ui_payload_lines.join("\n");
+        if OpenUiLangParser::looks_like_openui(&partial_payload)
+            && let Ok(live_block) = OpenUiLangParser::compile_to_block(&partial_payload, true)
+        {
+            segments.push(ParsedResponseSegment::UiBlock(live_block));
+            ui_block_count += 1;
+        } else {
+            let bytes_received: usize = ui_payload_lines
+                .iter()
+                .map(|entry: &String| entry.len() + 1)
+                .sum();
+            segments.push(ParsedResponseSegment::StreamingUiPlaceholder {
+                tag: active_tag,
+                bytes_received,
+            });
+        }
     } else if !markdown_buf.is_empty() {
         let md_text: String = markdown_buf.join("\n").trim().to_string();
         if !md_text.is_empty() {

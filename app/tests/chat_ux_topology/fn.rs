@@ -3404,3 +3404,164 @@ fn motion_reveal_and_popover_enter_exit_cover_animated_and_reduced_modes() {
     animate_popover_exit(&mut tree, backdrop, card, true);
     animate_popover_exit(&mut tree, backdrop, card, false);
 }
+
+#[test]
+fn chronological_call_topology_and_resizable_workspace_panel_widths_and_subagent_limits() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("round2-topology-split-ws");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1360,
+        820,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    state.set_max_subagents(12);
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_max_subagents(),
+        12
+    );
+    assert_eq!(
+        state
+            .subagent_config_store_snapshot()
+            .get_max_concurrent_agents(),
+        12
+    );
+
+    state.set_workspace_panel_widths(Some(320.0), Some(360.0), Some(600.0));
+    let prefs_after: UserPreferences = state.get_user_preferences().get_untracked();
+    assert!((prefs_after.get_sidebar_width_px() - 320.0).abs() < 0.5);
+    assert!((prefs_after.get_right_explorer_width_px() - 360.0).abs() < 0.5);
+    assert!((prefs_after.get_code_viewer_width_px() - 600.0).abs() < 0.5);
+
+    let swarm_engine: SwarmBoardEngine = SwarmBoardEngine::create();
+    let _: SwarmBoardSnapshot = swarm_engine.start_swarm("Audit", "Verify topology order");
+    let _: u64 = swarm_engine.add_worker("researcher", "Researcher", "Scan workspace");
+    let swarm_snap: SwarmBoardSnapshot = swarm_engine.snapshot();
+    let mut call_shell: AgentCallRecord = AgentCallRecord::new(
+        "c-1".to_string(),
+        AgentCallCategory::ToolCall,
+        "subagent:researcher".to_string(),
+        "run_command".to_string(),
+        r#"{"command":"cargo check"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_shell.set_duration_ms(42);
+    let mut call_fs: AgentCallRecord = AgentCallRecord::new(
+        "c-2".to_string(),
+        AgentCallCategory::ToolCall,
+        "coordinator".to_string(),
+        "read_file".to_string(),
+        r#"{"path":"Cargo.toml"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_fs.set_duration_ms(12);
+    let graph: AgentCallTopologyGraph =
+        build_session_call_topology("gpt-5", &[call_shell, call_fs], &[], &swarm_snap, &[]);
+    let researcher_edge: &AgentTopologyEdge = graph
+        .get_edges()
+        .iter()
+        .find(|e: &&AgentTopologyEdge| e.get_latest_label().contains("#1 · run_command"))
+        .expect("chronological #1 edge from researcher");
+    assert_eq!(researcher_edge.get_from_id(), "swarm:researcher");
+    let fs_edge: &AgentTopologyEdge = graph
+        .get_edges()
+        .iter()
+        .find(|e: &&AgentTopologyEdge| e.get_latest_label().contains("#2 · read_file"))
+        .expect("chronological #2 edge from coordinator");
+    assert_eq!(fs_edge.get_from_id(), CHAT_TOPOLOGY_NODE_COORDINATOR);
+    assert!(researcher_edge.get_first_seq() < fs_edge.get_first_seq());
+
+    assert_zero_ui_anomaly_errors(&mut app, "round2-resizable-workspace");
+
+    let wid: WindowId = app.get_window_state().get_id();
+    let gutter_x: f32 = 323.0;
+    let gutter_y: f32 = 360.0;
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(gutter_x, gutter_y),
+    ));
+    let _: FrameStats = app.step_frame().expect("hover gutter");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(gutter_x, gutter_y),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(gutter_x + 40.0, gutter_y),
+    ));
+    let _: FrameStats = app.step_frame().expect("drag gutter");
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(gutter_x + 40.0, gutter_y),
+    ));
+    let _: FrameStats = app.step_frame().expect("release gutter");
+    let widened_w: f32 = state
+        .get_user_preferences()
+        .get_untracked()
+        .get_sidebar_width_px();
+    assert!(
+        widened_w > 340.0,
+        "dragging left workspace gutter right must widen sidebar (got {widened_w})"
+    );
+    let reset_x: f32 = widened_w + 3.0;
+    for _ in 0..2 {
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(reset_x, gutter_y),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(reset_x, gutter_y),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(reset_x, gutter_y),
+        ));
+    }
+    let _: FrameStats = app.step_frame().expect("double click reset gutter");
+    let reset_w: f32 = state
+        .get_user_preferences()
+        .get_untracked()
+        .get_sidebar_width_px();
+    assert!(
+        (reset_w - DEFAULT_SIDEBAR_WIDTH_PX).abs() < 1.0,
+        "double-clicking gutter must reset sidebar to default (got {reset_w})"
+    );
+
+    let _: bool = Context::take_toggle_window_maximize_request();
+    let hdr_x: f32 = 760.0;
+    let hdr_y: f32 = 24.0;
+    for _ in 0..2 {
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(hdr_x, hdr_y),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(hdr_x, hdr_y),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(hdr_x, hdr_y),
+        ));
+    }
+    assert!(
+        Context::take_toggle_window_maximize_request(),
+        "double-clicking desktop header bar must request OS window maximize toggle"
+    );
+    let _: FrameStats = app.step_frame().expect("step after header double-click");
+
+    drop(app);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

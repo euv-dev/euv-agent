@@ -79,4 +79,16 @@ pub struct UserPreferences {
     #[serde(default)]
     #[get(type(copy))]
     pub(crate) output_level: ChatOutputLevel,
+    /// Desktop right Code Explorer panel width in logical pixels (`220.0..=520.0`).
+    #[serde(default = "default_right_explorer_width_px")]
+    #[get(type(copy))]
+    pub(crate) right_explorer_width_px: f32,
+    /// Desktop docked Code Viewer panel width in logical pixels (`320.0..=960.0`).
+    #[serde(default = "default_code_viewer_width_px")]
+    #[get(type(copy))]
+    pub(crate) code_viewer_width_px: f32,
+    /// Maximum concurrent sub-agents permitted for orchestration (`1..=32`).
+    #[serde(default = "default_max_subagents")]
+    #[get(type(copy))]
+    pub(crate) max_subagents: usize,
 }
