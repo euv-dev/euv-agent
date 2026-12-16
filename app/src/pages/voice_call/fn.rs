@@ -463,6 +463,32 @@ fn resolve_voice_call_status_badge(
     (text, orb_pal.get_core_mid())
 }
 
+/// Validates finite center/radius bounds and non-zero opacity before pushing orb draw primitives.
+///
+/// # Arguments
+///
+/// - `Point` - Target circle center in logical pixels.
+/// - `f32` - Target radius in logical pixels.
+/// - `f32` - Minimum positive radius threshold.
+/// - `Color` - Paint color with alpha channel.
+///
+/// # Returns
+///
+/// - `bool` - `true` when geometry and opacity are valid for rendering.
+#[must_use]
+pub(crate) fn is_valid_orb_draw_target(
+    center: Point,
+    radius: f32,
+    min_radius: f32,
+    color: Color,
+) -> bool {
+    center.get_x().is_finite()
+        && center.get_y().is_finite()
+        && radius.is_finite()
+        && radius > min_radius
+        && color.get_alpha() > 0
+}
+
 /// Paints a silky multi-shell anti-aliased concentric radial bloom using smooth translucent `Circle` primitives (zero BoxShadow dither grain).
 ///
 /// # Arguments
@@ -479,12 +505,7 @@ fn draw_orb_smooth_radial_bloom(
     color: Color,
     shells: usize,
 ) {
-    if !center.get_x().is_finite()
-        || !center.get_y().is_finite()
-        || !outer_radius.is_finite()
-        || outer_radius <= 1.0
-        || color.get_alpha() == 0
-    {
+    if !is_valid_orb_draw_target(center, outer_radius, 1.0, color) {
         return;
     }
     let count: usize = shells.max(2);
@@ -520,12 +541,7 @@ fn draw_orb_expanding_ripple_ring(
     stroke_w: f32,
     color: Color,
 ) {
-    if !center.get_x().is_finite()
-        || !center.get_y().is_finite()
-        || !radius.is_finite()
-        || radius <= 2.0
-        || color.get_alpha() == 0
-    {
+    if !is_valid_orb_draw_target(center, radius, 2.0, color) {
         return;
     }
     let safe_w: f32 = if stroke_w.is_finite() {

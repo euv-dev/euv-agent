@@ -754,3 +754,72 @@ fn voice_call_overlay_cycles_all_states_locales_themes_and_telemetry_fallbacks()
     let _: FrameStats = settle_app_animations(&mut app);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn voice_orb_draw_target_guard_and_desktop_docked_code_viewer_branches() {
+    let opaque: Color = Color::rgba(80, 160, 255, 220);
+    let clear: Color = Color::rgba(80, 160, 255, 0);
+    assert!(!is_valid_orb_draw_target(
+        Point::new(f32::NAN, 10.0),
+        20.0,
+        1.0,
+        opaque
+    ));
+    assert!(!is_valid_orb_draw_target(
+        Point::new(10.0, f32::NAN),
+        20.0,
+        1.0,
+        opaque
+    ));
+    assert!(!is_valid_orb_draw_target(
+        Point::new(10.0, 10.0),
+        f32::NAN,
+        1.0,
+        opaque
+    ));
+    assert!(!is_valid_orb_draw_target(
+        Point::new(10.0, 10.0),
+        1.0,
+        1.0,
+        opaque
+    ));
+    assert!(!is_valid_orb_draw_target(
+        Point::new(10.0, 10.0),
+        20.0,
+        1.0,
+        clear
+    ));
+    assert!(is_valid_orb_draw_target(
+        Point::new(10.0, 10.0),
+        20.0,
+        1.0,
+        opaque
+    ));
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("desktop-docked-code-viewer-branch");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .expect("desktop app");
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let wid: WindowId = app.get_window_state().get_id();
+    let ptr: PointerEvent = PointerEvent::mouse(400.0, 400.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::CommandPalette);
+    let _: FrameStats = settle_app_animations(&mut app);
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
