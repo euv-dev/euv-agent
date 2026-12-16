@@ -130,11 +130,11 @@ fn registry_config_helpers_queries_and_error_paths_work_deterministically() {
             .to_string_lossy()
             .contains("plugins")
     );
-    let missing_cfg: PluginRegistryConfig = load_plugin_registry_config(&root.join("absent.json"));
+    let missing_cfg: PluginRegistryConfig = PluginRegistry::load_config(&root.join("absent.json"));
     assert!(missing_cfg.get_enabled_overrides().is_empty());
     let bad_path: PathBuf = root.join("bad.json");
     fs::write(&bad_path, "{not-json").unwrap();
-    let bad_cfg: PluginRegistryConfig = load_plugin_registry_config(&bad_path);
+    let bad_cfg: PluginRegistryConfig = PluginRegistry::load_config(&bad_path);
     assert!(bad_cfg.get_enabled_overrides().is_empty());
     let cfg_path: PathBuf = root.join("nested/plugins.json");
     let mut cfg: PluginRegistryConfig = PluginRegistryConfig::default();
@@ -142,7 +142,7 @@ fn registry_config_helpers_queries_and_error_paths_work_deterministically() {
         .get_mut_enabled_overrides()
         .insert("opt.one".to_string(), false);
     save_plugin_registry_config(&cfg_path, &cfg).unwrap();
-    let reloaded: PluginRegistryConfig = load_plugin_registry_config(&cfg_path);
+    let reloaded: PluginRegistryConfig = PluginRegistry::load_config(&cfg_path);
     assert_eq!(
         reloaded.get_enabled_overrides().get("opt.one"),
         Some(&false)

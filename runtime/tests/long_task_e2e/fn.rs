@@ -295,7 +295,7 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
         DevicePlatform::MacOs,
         PermissionMode::Yolo,
     );
-    let a2a_card: A2aAgentCard = build_local_a2a_agent_card(
+    let a2a_card: A2aAgentCard = A2aServerHandle::build_local_agent_card(
         &engine,
         "",
         Some("Remote Audit Peer"),
@@ -305,7 +305,7 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
         Ok(format!("a2a-audit-pass[{task_id}]: {text}"))
     });
     let mut a2a_server: A2aServerHandle =
-        start_a2a_server("127.0.0.1:0", a2a_card, None, a2a_executor)
+        A2aServerHandle::start_server("127.0.0.1:0", a2a_card, None, a2a_executor)
             .expect("start live A2A server");
     let a2a_base_url: String = a2a_server.base_url();
     let sse_steps: Vec<String> = vec![
@@ -565,7 +565,7 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
     let cancel: AtomicBool = AtomicBool::new(false);
     let mut streamed_deltas: Vec<String> = Vec::new();
     let mut charter_updates: usize = 0;
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
         &[LlmChatMessage::new(
@@ -1063,7 +1063,7 @@ fn live_a2a_protocol_full_end_to_end_discovery_auth_send_sse_stream_get_cancel_a
         DevicePlatform::MacOs,
         PermissionMode::Yolo,
     );
-    let card: A2aAgentCard = build_local_a2a_agent_card(
+    let card: A2aAgentCard = A2aServerHandle::build_local_agent_card(
         &engine,
         "",
         Some("Live Verification A2A Node"),
@@ -1072,7 +1072,7 @@ fn live_a2a_protocol_full_end_to_end_discovery_auth_send_sse_stream_get_cancel_a
     let executor: A2aTaskExecutor = Arc::new(|task_id: &str, ctx_id: &str, text: &str| {
         Ok(format!("live-a2a[{task_id}|{ctx_id}]: {text}"))
     });
-    let mut server: A2aServerHandle = start_a2a_server(
+    let mut server: A2aServerHandle = A2aServerHandle::start_server(
         "127.0.0.1:0",
         card,
         Some("live-bearer-99".to_string()),
@@ -1081,7 +1081,7 @@ fn live_a2a_protocol_full_end_to_end_discovery_auth_send_sse_stream_get_cancel_a
     .expect("start live A2A server");
     let base_url: String = server.base_url();
     let discovered: A2aAgentCard =
-        discover_a2a_agent_card(&base_url, None).expect("discover agent card");
+        A2aServerHandle::discover_agent_card(&base_url, None).expect("discover agent card");
     assert_eq!(discovered.get_name(), "Live Verification A2A Node");
     assert!(discovered.get_capabilities().get_streaming());
     assert!(
@@ -1136,7 +1136,7 @@ fn live_a2a_protocol_full_end_to_end_discovery_auth_send_sse_stream_get_cancel_a
     assert_eq!(fetched.get_id(), "t-conc-2");
     assert_eq!(fetched.get_status().get_state(), A2aTaskState::Completed);
     let mut sse_events: Vec<A2aStreamEvent> = Vec::new();
-    let streamed: A2aTask = stream_a2a_message(
+    let streamed: A2aTask = A2aServerHandle::stream_message(
         &authed_peer,
         "streamed-live-check",
         Some("t-stream-live"),
@@ -1164,7 +1164,11 @@ fn live_a2a_protocol_full_end_to_end_discovery_auth_send_sse_stream_get_cancel_a
     let active_task: A2aTask = A2aTask::create(
         "t-cancel-me".to_string(),
         "ctx-cancel".to_string(),
-        A2aTaskStatus::create(A2aTaskState::Working, None, current_a2a_timestamp()),
+        A2aTaskStatus::create(
+            A2aTaskState::Working,
+            None,
+            A2aServerHandle::current_timestamp(),
+        ),
         Vec::new(),
         Vec::new(),
     );
@@ -1395,7 +1399,7 @@ fn wave8_multistep_delivery_anthropic_openai_and_gemini_live_loopback_sse() {
     let anth_cancel: AtomicBool = AtomicBool::new(false);
     let mut anth_reasoning_chunks: Vec<String> = Vec::new();
     let mut anth_text_chunks: Vec<String> = Vec::new();
-    let anth_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let anth_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &anth_profile,
         &[LlmChatMessage::new(
@@ -1521,7 +1525,7 @@ fn wave8_multistep_delivery_anthropic_openai_and_gemini_live_loopback_sse() {
     let oai_cancel: AtomicBool = AtomicBool::new(false);
     let mut oai_reasoning_chunks: Vec<String> = Vec::new();
     let mut oai_text_chunks: Vec<String> = Vec::new();
-    let oai_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let oai_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &oai_profile,
         &[LlmChatMessage::new(
@@ -1590,7 +1594,7 @@ fn wave8_multistep_delivery_anthropic_openai_and_gemini_live_loopback_sse() {
     let gem_cancel: AtomicBool = AtomicBool::new(false);
     let mut gem_reasoning_chunks: Vec<String> = Vec::new();
     let mut gem_text_chunks: Vec<String> = Vec::new();
-    let gem_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let gem_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &gem_profile,
         &[LlmChatMessage::new(

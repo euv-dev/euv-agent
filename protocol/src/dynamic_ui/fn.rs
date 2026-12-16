@@ -190,7 +190,7 @@ pub(crate) fn default_viewport3d_auto_rotate() -> bool {
 ///
 /// - `&str` - Inner JSON text slice ready for `serde_json` parsing.
 #[must_use]
-pub fn strip_dynamic_ui_json_fence(raw: &str) -> &str {
+pub(crate) fn strip_dynamic_ui_json_fence(raw: &str) -> &str {
     let trimmed: &str = raw.trim();
     let Some(after_open) = trimmed.strip_prefix(MARKDOWN_FENCE_PREFIX) else {
         return trimmed;
@@ -217,7 +217,7 @@ pub fn strip_dynamic_ui_json_fence(raw: &str) -> &str {
 ///
 /// - `bool` - `true` when `url` begins with `http://` or `https://` followed by a host.
 #[must_use]
-pub fn is_valid_dynamic_webview_url(url: &str) -> bool {
+pub(crate) fn is_valid_dynamic_webview_url(url: &str) -> bool {
     let trimmed: &str = url.trim();
     if trimmed.contains('\n') || trimmed.contains('\r') {
         return false;
@@ -242,7 +242,7 @@ pub fn is_valid_dynamic_webview_url(url: &str) -> bool {
 ///
 /// - `bool` - `true` for `euv-ui`, `ui-component`, or `json:ui`.
 #[must_use]
-pub fn is_dynamic_ui_fence_tag(tag: &str) -> bool {
+pub(crate) fn is_dynamic_ui_fence_tag(tag: &str) -> bool {
     let lower: String = tag.trim().to_ascii_lowercase();
     lower == FENCE_TAG_EUV_UI || lower == FENCE_TAG_UI_COMPONENT || lower == FENCE_TAG_JSON_UI
 }
@@ -361,7 +361,7 @@ fn count_dynamic_logic_ops(ops: &[DynamicLogicOp], total: &mut usize) -> Result<
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` when compliant or an explanation of the violated invariant.
-pub fn validate_dynamic_ui_block(block: &DynamicUiBlock) -> Result<(), String> {
+pub(crate) fn validate_dynamic_ui_block(block: &DynamicUiBlock) -> Result<(), String> {
     match block {
         DynamicUiBlock::ActionPanel { actions, .. } => {
             let primary_count: usize = actions
@@ -624,7 +624,7 @@ fn unwrap_dynamic_ui_object(
 /// # Returns
 ///
 /// - `Result<DynamicUiBlock, String>` - Validated [`DynamicUiBlock`] or human-readable schema error.
-pub fn parse_dynamic_ui_payload(args: &serde_json::Value) -> Result<DynamicUiBlock, String> {
+pub(crate) fn parse_dynamic_ui_payload(args: &serde_json::Value) -> Result<DynamicUiBlock, String> {
     let mut obj: Map<String, serde_json::Value> = unwrap_dynamic_ui_object(args)?;
     let raw_tag: String = obj
         .get(PAYLOAD_KEY_COMPONENT)
@@ -743,7 +743,7 @@ pub fn parse_dynamic_ui_payload(args: &serde_json::Value) -> Result<DynamicUiBlo
 ///
 /// - `ParsedAiResponse` - Ordered segments, extracted UI block count, and streaming placeholder status.
 #[must_use]
-pub fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse {
+pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse {
     let normalized: String = raw_markdown.replace("\r\n", "\n");
     let mut segments: Vec<ParsedResponseSegment> = Vec::new();
     let mut markdown_buf: Vec<String> = Vec::new();
@@ -825,7 +825,7 @@ pub fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse {
 ///
 /// - `String` - Human-readable string representation (unquoted for strings, clean integers when integral).
 #[must_use]
-pub fn format_dynamic_value(val: &serde_json::Value) -> String {
+pub(crate) fn format_dynamic_value(val: &serde_json::Value) -> String {
     match val {
         serde_json::Value::Null => String::new(),
         serde_json::Value::Bool(flag) => flag.to_string(),
@@ -861,7 +861,7 @@ pub fn format_dynamic_value(val: &serde_json::Value) -> String {
 ///
 /// - `bool` - `false` for `null`, `false`, `0`, empty string, empty array, or empty object; `true` otherwise.
 #[must_use]
-pub fn value_is_truthy(val: &serde_json::Value) -> bool {
+pub(crate) fn value_is_truthy(val: &serde_json::Value) -> bool {
     match val {
         serde_json::Value::Null => false,
         serde_json::Value::Bool(flag) => *flag,
@@ -885,7 +885,7 @@ pub fn value_is_truthy(val: &serde_json::Value) -> bool {
 ///
 /// - `Option<&'a serde_json::Value>` - Matching value when found.
 #[must_use]
-pub fn lookup_dynamic_state_path<'a>(
+pub(crate) fn lookup_dynamic_state_path<'a>(
     raw_path: &str,
     state: &'a BTreeMap<String, serde_json::Value>,
 ) -> Option<&'a serde_json::Value> {
@@ -923,7 +923,7 @@ pub fn lookup_dynamic_state_path<'a>(
 ///
 /// - `String` - Expanded string with live state values substituted.
 #[must_use]
-pub fn interpolate_dynamic_template(
+pub(crate) fn interpolate_dynamic_template(
     template: &str,
     state: &BTreeMap<String, serde_json::Value>,
 ) -> String {
@@ -964,7 +964,7 @@ pub fn interpolate_dynamic_template(
 ///
 /// - `String` - Resolved string result.
 #[must_use]
-pub fn resolve_dynamic_string_expr(
+pub(crate) fn resolve_dynamic_string_expr(
     raw_expr: &str,
     state: &BTreeMap<String, serde_json::Value>,
 ) -> String {
@@ -1746,7 +1746,7 @@ fn tokenize_dynamic_expr(input: &str) -> Result<Vec<DynamicExprToken>, String> {
 /// # Returns
 ///
 /// - `Result<serde_json::Value, String>` - Evaluated value or human-readable syntax/runtime error.
-pub fn evaluate_dynamic_expr(
+pub(crate) fn evaluate_dynamic_expr(
     expr: &str,
     state: &BTreeMap<String, serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
@@ -1854,7 +1854,7 @@ fn find_auto_open_webview_in_node(
 ///
 /// - `Option<(String, String)>` - Validated `(url, title)` pair to open immediately, or `None`.
 #[must_use]
-pub fn find_auto_open_webview(block: &DynamicUiBlock) -> Option<(String, String)> {
+pub(crate) fn find_auto_open_webview(block: &DynamicUiBlock) -> Option<(String, String)> {
     match block {
         DynamicUiBlock::WebViewSurface {
             title,
@@ -1887,7 +1887,8 @@ pub fn find_auto_open_webview(block: &DynamicUiBlock) -> Option<(String, String)
 /// # Returns
 ///
 /// - `Result<Vec<DynamicLogicOp>, String>` - Validated logic operations bounded by [`MAX_DYNAMIC_LOGIC_OPS`].
-pub fn parse_dynamic_logic_ops_json(
+#[cfg(test)]
+pub(crate) fn parse_dynamic_logic_ops_json(
     raw_ops: &serde_json::Value,
 ) -> Result<Vec<DynamicLogicOp>, String> {
     let mut normalized: serde_json::Value = if let Some(s) = raw_ops.as_str() {
@@ -1917,7 +1918,7 @@ pub fn parse_dynamic_logic_ops_json(
 /// - `&mut BTreeMap<String, serde_json::Value>` - Mutable reactive state map.
 /// - `&str` - Dotted path (optionally prefixed with `state.`).
 /// - `serde_json::Value` - Value to write at the resolved path.
-pub fn set_dynamic_state_path(
+pub(crate) fn set_dynamic_state_path(
     state: &mut BTreeMap<String, serde_json::Value>,
     raw_path: &str,
     value: serde_json::Value,
@@ -1992,7 +1993,7 @@ pub fn set_dynamic_state_path(
 ///
 /// - `serde_json::Value` - Evaluated JSON value.
 #[must_use]
-pub fn eval_dynamic_value_expr_with_state(
+pub(crate) fn eval_dynamic_value_expr_with_state(
     raw_expr: &str,
     state: &BTreeMap<String, serde_json::Value>,
 ) -> serde_json::Value {
@@ -2028,7 +2029,7 @@ pub fn eval_dynamic_value_expr_with_state(
 ///
 /// - `String` - Resolved display string.
 #[must_use]
-pub fn resolve_dynamic_string_expr_with_state(
+pub(crate) fn resolve_dynamic_string_expr_with_state(
     raw_expr: &str,
     state: &BTreeMap<String, serde_json::Value>,
 ) -> String {
@@ -2080,7 +2081,7 @@ fn eval_dynamic_index_with_state(
 ///
 /// - `Cow<'a, BTreeMap<String, serde_json::Value>>` - Zero-clone borrowed map when `locals` is empty.
 #[must_use]
-pub fn borrow_or_merge_dynamic_state<'a>(
+pub(crate) fn borrow_or_merge_dynamic_state<'a>(
     state: &'a BTreeMap<String, serde_json::Value>,
     locals: &BTreeMap<String, serde_json::Value>,
 ) -> Cow<'a, BTreeMap<String, serde_json::Value>> {
@@ -2110,7 +2111,7 @@ pub fn borrow_or_merge_dynamic_state<'a>(
 ///
 /// - `DynamicLogicExecutionReport` - Final state, emitted events, toasts, step count, return value, and optional error.
 #[must_use]
-pub fn execute_dynamic_logic_pipeline(
+pub(crate) fn execute_dynamic_logic_pipeline(
     ops: &[DynamicLogicOp],
     start_state: &BTreeMap<String, serde_json::Value>,
     handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,

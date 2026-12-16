@@ -29,9 +29,9 @@ fn omni_web_html_url_base64_and_image_helpers_handle_boundaries() {
     assert_eq!(hits[0].get_title(), "Example Guide");
     assert!(hits[0].get_url().contains("example.com/guide"));
     assert!(parse_web_search_html(ddg_html, 0).is_empty());
-    assert_eq!(encode_base64_standard(b"euv"), "ZXV2");
-    assert_eq!(encode_base64_standard(b"ab"), "YWI=");
-    assert_eq!(encode_base64_standard(b"a"), "YQ==");
+    assert_eq!(OmniMemoryStore::encode_base64_standard(b"euv"), "ZXV2");
+    assert_eq!(OmniMemoryStore::encode_base64_standard(b"ab"), "YWI=");
+    assert_eq!(OmniMemoryStore::encode_base64_standard(b"a"), "YQ==");
     let png_header: [u8; 24] = [
         0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
         0, 64, 0, 0, 0, 32,
@@ -183,17 +183,22 @@ fn llm_cline_parser_tool_formatters_and_analytics_from_events_cover_edge_cases()
     assert!(parse_cline_json_providers("{bad-json").is_empty());
     assert!(parse_cline_json_providers("{}").is_empty());
     let cmd_out: CommandExecutionOutcome = CommandExecutionOutcome::default();
-    assert!(format_command_outcome_tool_json(&cmd_out).contains("exit_code"));
+    assert!(ProviderStepResponse::format_command_outcome_tool_json(&cmd_out).contains("exit_code"));
     let write_out: FileWriteOutcome = FileWriteOutcome::default();
-    assert!(format_file_write_outcome_tool_json(&write_out).contains("bytes_written"));
-    assert!(format_approval_denied_tool_json().contains("denied"));
-    assert!(format_tool_error_json("ERR_TEST", "failed").contains("ERR_TEST"));
+    assert!(
+        ProviderStepResponse::format_file_write_outcome_tool_json(&write_out)
+            .contains("bytes_written")
+    );
+    assert!(ProviderStepResponse::format_approval_denied_tool_json().contains("denied"));
+    assert!(
+        ProviderStepResponse::format_tool_error_json("ERR_TEST", "failed").contains("ERR_TEST")
+    );
     assert!(
         format_tool_error_with_hint("read_file", "ERR_MISSING", "not found", "check path")
             .contains("check path")
     );
     let long_text: String = "x".repeat(500);
-    let budgeted: String = budget_tool_output(&long_text, 120);
+    let budgeted: String = ProviderStepResponse::budget_tool_output(&long_text, 120);
     assert!(budgeted.len() <= 240);
     assert!(budgeted.contains("truncated"));
     let mut evt: SessionUsageEvent = SessionUsageEvent::default();
@@ -222,7 +227,7 @@ fn dynamic_ui_runtime_registry_telemetry_and_run_dynamic_logic_tools_work_end_to
         PermissionMode::default(),
     );
     let schemas: Vec<Value> = build_agent_tool_schemas();
-    let web_schemas: Vec<Value> = build_web_client_safe_tool_schemas();
+    let web_schemas: Vec<Value> = ProviderStepResponse::build_web_client_safe_tool_schemas();
     for expected in [
         TOOL_GET_DYNAMIC_UI_STATE,
         TOOL_GET_DYNAMIC_UI_EVENTS,
@@ -281,7 +286,7 @@ fn dynamic_ui_runtime_registry_telemetry_and_run_dynamic_logic_tools_work_end_to
         .to_string(),
     );
     let (render_out, _, _): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&engine, &render_call);
+        ProviderStepResponse::execute_agent_tool_call(&engine, &render_call);
     assert!(render_out.contains("\"mounted\":true"));
 
     engine.update_dynamic_scroll_metrics(
@@ -305,7 +310,7 @@ fn dynamic_ui_runtime_registry_telemetry_and_run_dynamic_logic_tools_work_end_to
         json!({"app_id": "feed_app"}).to_string(),
     );
     let (state_out, _, _): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&engine, &state_call);
+        ProviderStepResponse::execute_agent_tool_call(&engine, &state_call);
     let state_json: Value = serde_json::from_str(&state_out).unwrap();
     assert_eq!(
         state_json.pointer("/ok").and_then(Value::as_bool),
@@ -330,7 +335,7 @@ fn dynamic_ui_runtime_registry_telemetry_and_run_dynamic_logic_tools_work_end_to
         json!({"app_id": "feed_app", "event_type": "click", "limit": 5}).to_string(),
     );
     let (events_out, _, _): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&engine, &events_call);
+        ProviderStepResponse::execute_agent_tool_call(&engine, &events_call);
     let events_json: Value = serde_json::from_str(&events_out).unwrap();
     assert_eq!(
         events_json.pointer("/count").and_then(Value::as_u64),
@@ -354,7 +359,7 @@ fn dynamic_ui_runtime_registry_telemetry_and_run_dynamic_logic_tools_work_end_to
         .to_string(),
     );
     let (logic_out, _, _): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&engine, &logic_call);
+        ProviderStepResponse::execute_agent_tool_call(&engine, &logic_call);
     let logic_json: Value = serde_json::from_str(&logic_out).unwrap();
     assert_eq!(
         logic_json.pointer("/ok").and_then(Value::as_bool),

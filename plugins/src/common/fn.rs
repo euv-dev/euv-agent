@@ -345,7 +345,7 @@ pub(crate) fn current_epoch_ms() -> u64 {
 ///
 /// - `Result<Option<String>, String>` - Selected absolute directory path, `Ok(None)` on cancel, or actionable platform message.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>, String> {
+pub(crate) fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
         let start_str: String = initial_dir.to_string_lossy().into_owned();
@@ -467,7 +467,7 @@ pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>
 ///
 /// - `Result<Option<String>, String>` - Actionable unsupported diagnostic.
 #[cfg(target_arch = "wasm32")]
-pub fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>, String> {
+pub(crate) fn pick_native_directory_dialog(initial_dir: &Path) -> Result<Option<String>, String> {
     let _: &Path = initial_dir;
     Err(ERR_PICKER_WASM.to_string())
 }

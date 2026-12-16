@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` when valid or a descriptive validation error.
-pub fn validate_swarm_member_name(name: &str) -> Result<(), String> {
+pub(crate) fn validate_swarm_member_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > SWARM_MAX_MEMBER_NAME_LEN {
         return Err(ERR_SWARM_NAME_LENGTH.to_string());
     }
@@ -44,7 +44,7 @@ pub fn validate_swarm_member_name(name: &str) -> Result<(), String> {
 ///
 /// - `String` - Valid lowercase roster identifier.
 #[must_use]
-pub fn normalize_subagent_name(raw: &str) -> String {
+pub(crate) fn normalize_subagent_name(raw: &str) -> String {
     let mut out: String = String::new();
     let mut prev_sep: bool = false;
     for ch in raw.trim().chars() {
@@ -151,7 +151,7 @@ fn strip_markdown_code_regions(body: &str) -> String {
 ///
 /// - `(Vec<String>, bool)` - Deduplicated mentioned roster names and whether `@all` appeared.
 #[must_use]
-pub fn extract_board_mentions(body: &str) -> (Vec<String>, bool) {
+pub(crate) fn extract_board_mentions(body: &str) -> (Vec<String>, bool) {
     let scrubbed: String = strip_markdown_code_regions(body);
     let chars: Vec<char> = scrubbed.chars().collect();
     let mut mentions: Vec<String> = Vec::new();
@@ -210,7 +210,7 @@ pub fn extract_board_mentions(body: &str) -> (Vec<String>, bool) {
 ///
 /// - `Vec<String>` - Ordered deduplicated list of `@mention` targets.
 #[must_use]
-pub fn extract_mention_targets(text: &str) -> Vec<String> {
+pub(crate) fn extract_mention_targets(text: &str) -> Vec<String> {
     let (mut mentions, broadcast_all): (Vec<String>, bool) = extract_board_mentions(text);
     if broadcast_all && !mentions.iter().any(|m: &String| m == SWARM_RESERVED_ALL) {
         mentions.push(SWARM_RESERVED_ALL.to_string());
@@ -228,7 +228,7 @@ pub fn extract_mention_targets(text: &str) -> Vec<String> {
 ///
 /// - `SubAgentProfile` - Ready-to-save sanitized starter profile.
 #[must_use]
-pub fn starter_subagent_template(kind: &str) -> SubAgentProfile {
+pub(crate) fn starter_subagent_template(kind: &str) -> SubAgentProfile {
     let normalized: String = kind.trim().to_ascii_lowercase();
     match normalized.as_str() {
         SUBAGENT_TEMPLATE_RESEARCHER => {

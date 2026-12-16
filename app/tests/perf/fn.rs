@@ -10,7 +10,7 @@ fn benchmark_desktop_and_mobile_frame_latency_and_streaming_placeholder() {
         (PlatformKind::IpadOs, 820_u32, 1024_u32, 2.0_f32),
         (PlatformKind::Ios, 390_u32, 844_u32, 3.0_f32),
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -21,7 +21,7 @@ fn benchmark_desktop_and_mobile_frame_latency_and_streaming_placeholder() {
         );
         spec.set_initial_scale(scale);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let mut active_total_ms: f64 = 0.0;
         let mut idle_total_ms: f64 = 0.0;
         let mut frames: usize = 0;
@@ -72,7 +72,7 @@ fn benchmark_desktop_and_mobile_frame_latency_and_streaming_placeholder() {
             platform
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let placeholder_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -82,9 +82,9 @@ fn benchmark_desktop_and_mobile_frame_latency_and_streaming_placeholder() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform(placeholder_spec).unwrap();
+        AgentClientState::create_app_for_platform(placeholder_spec).unwrap();
     let placeholder_root: NodeId = app.mount(move || {
-        let tok: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+        let tok: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
         mount_streaming_ui_placeholder("euv-ui", 128, tok)
     });
     let _: NodeId = placeholder_root;
@@ -111,7 +111,7 @@ fn benchmark_dynamic_ui_parser_progressive_economy_and_peer_rpc_rtt() {
     let parse_start: Instant = Instant::now();
     let mut parsed_blocks: usize = 0;
     for _ in 0..100 {
-        let doc: ParsedAiResponse = parse_ai_response_segments(sample_md);
+        let doc: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(sample_md);
         parsed_blocks += doc.get_ui_block_count();
     }
     let parse_us_per_doc: f64 = parse_start.elapsed().as_secs_f64() * 1_000_000.0 / 100.0;
@@ -170,7 +170,7 @@ fn benchmark_dynamic_ui_parser_progressive_economy_and_peer_rpc_rtt() {
 #[test]
 fn benchmark_composer_telemetry_borrows_history_and_stream() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("perf-telemetry");
     seed_sample_workspace(&ws);
     let state: AgentClientState = AgentClientState::initialize(
@@ -201,14 +201,14 @@ fn benchmark_composer_telemetry_borrows_history_and_stream() {
         allocations <= 1_000,
         "telemetry refresh still clones history or stream buffers: {allocations}"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn benchmark_state_topology_matches_borrowed_base_without_input_copies() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("perf-topology");
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),
@@ -260,14 +260,14 @@ fn benchmark_state_topology_matches_borrowed_base_without_input_copies() {
         state_allocations <= base_allocations + 256,
         "state topology clones inputs or intermediate graphs: base={base_allocations} state={state_allocations}"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn benchmark_idle_stream_poll_avoids_snapshot_and_sidebar_copies() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("perf-idle-stream");
     seed_sample_workspace(&ws);
     let state: AgentClientState = AgentClientState::initialize(
@@ -307,7 +307,7 @@ fn benchmark_idle_stream_poll_avoids_snapshot_and_sidebar_copies() {
     );
     drop(tx);
     let _: bool = state.poll_pending_llm_turn();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -315,7 +315,7 @@ fn benchmark_idle_stream_poll_avoids_snapshot_and_sidebar_copies() {
 fn concurrent_voice_badges_do_not_clone_the_session_list_per_badge() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("perf-voice-badges");
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -359,17 +359,17 @@ fn concurrent_voice_badges_do_not_clone_the_session_list_per_badge() {
         0,
     );
     assert_eq!(advanced, 1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn benchmark_mounted_chat_long_session_topology_and_call_index() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("perf-mounted-chat");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -417,7 +417,7 @@ fn benchmark_mounted_chat_long_session_topology_and_call_index() {
     let _: bool = state.get_thread_call_records().set(calls);
     let _: FrameStats = settle_app_animations(&mut app);
     let mount_state: AgentClientState = state.clone();
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let started: Instant = Instant::now();
     begin_test_allocations();
     let root: NodeId = app.mount(move || mount_chat_panel(&mount_state, tokens, false, 820.0));
@@ -435,7 +435,7 @@ fn benchmark_mounted_chat_long_session_topology_and_call_index() {
         allocations <= 60_000,
         "mounted long-session chat still repeats call indexes or topology builds: {allocations}"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -444,7 +444,7 @@ fn benchmark_mounted_terminal_filtered_log_render_allocations() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let mut measurements: Vec<(usize, usize, Vec<String>, Vec<String>)> = Vec::new();
     for history_len in [4_usize, 2_000] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let ws: PathBuf = make_app_temp_dir("perf-mounted-terminal-logs");
         seed_sample_workspace(&ws);
         let spec: AgentBootSpec = AgentBootSpec::new(
@@ -456,7 +456,7 @@ fn benchmark_mounted_terminal_filtered_log_render_allocations() {
             PermissionMode::Yolo,
         );
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let mut entries: Vec<LogEntry> = Vec::with_capacity(history_len);
         for index in 0..history_len.saturating_sub(4) {
             entries.push(LogEntry::new(
@@ -478,7 +478,8 @@ fn benchmark_mounted_terminal_filtered_log_render_allocations() {
         }
         let _: bool = state.get_log_entries().set(entries);
         let mount_state: AgentClientState = state.clone();
-        let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+        let tokens: ThemeTokens =
+            ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
         let root: NodeId = app.mount(move || mount_terminal_panel(&mount_state, tokens));
         let _: FrameStats = settle_app_animations(&mut app);
         assert_ne!(root, NodeId::default());
@@ -519,7 +520,7 @@ fn benchmark_mounted_terminal_filtered_log_render_allocations() {
             (),
         );
         measurements.push((history_len, allocations, labels, texts));
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     }
     let small: &(usize, usize, Vec<String>, Vec<String>) = &measurements[0];
@@ -615,7 +616,7 @@ fn click_terminal_rect(app: &mut App, rect: Rect) {
 #[test]
 fn streaming_call_events_publish_one_batched_snapshot_per_poll() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("perf-call-batch");
     seed_sample_workspace(&ws);
     let state: AgentClientState = AgentClientState::initialize(
@@ -691,7 +692,7 @@ fn streaming_call_events_publish_one_batched_snapshot_per_poll() {
     );
     drop(tx);
     let _: bool = state.poll_pending_llm_turn();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -778,10 +779,10 @@ fn benchmark_chat_message_fingerprint_zero_alloc_across_200_rich_messages() {
 #[test]
 fn benchmark_sse_streaming_500_deltas_incremental_allocations() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("perf-sse-500-deltas");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -829,6 +830,48 @@ fn benchmark_sse_streaming_500_deltas_incremental_allocations() {
     drop(tx);
     let _: bool = state.poll_pending_llm_turn();
     drop(app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn cold_start_deferred_init_skips_directory_walk_and_web_shell_streams_wasm() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("perf-cold-start-deferred");
+    seed_sample_workspace(&ws);
+    let state: AgentClientState = AgentClientState::initialize_deferred(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert!(
+        state
+            .get_workspace_tree()
+            .get_untracked()
+            .get_children()
+            .is_empty(),
+        "deferred cold start must skip synchronous directory walk before Frame 1"
+    );
+    state.run_deferred_post_frame1_init();
+    assert!(
+        !state
+            .get_workspace_tree()
+            .get_untracked()
+            .get_children()
+            .is_empty(),
+        "post-Frame-1 init must hydrate workspace file tree"
+    );
+    let html_path: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("web")
+        .join("index.html");
+    let html: String = fs::read_to_string(&html_path).unwrap();
+    assert!(html.contains("WebAssembly.compileStreaming"));
+    assert!(html.contains("rel=\"modulepreload\""));
+    assert!(html.contains("name=\"color-scheme\""));
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

@@ -2404,6 +2404,53 @@ impl VoiceEngineHandle {
         }
     }
 
+    /// Returns `true` when a native host/mobile STT bridge hook is registered for direct microphone transcription.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when native STT hook fallback is available.
+    #[must_use]
+    pub fn has_native_stt_hook(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            has_native_stt_transcribe_hook()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Executes one direct live microphone STT turn through the registered native mobile/host STT bridge hook.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Trimmed recognized utterance text or diagnostic error.
+    pub fn listen_native_stt_turn(&self) -> Result<String, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let lang: String = {
+                let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+                guard.config.get_stt_language().clone()
+            };
+            match invoke_native_stt_transcribe_hook(Path::new(""), &lang) {
+                Some(Ok(text)) => {
+                    self.set_last_error(None);
+                    Ok(text.trim().to_string())
+                }
+                Some(Err(err)) => {
+                    self.set_last_error(Some(err.clone()));
+                    Err(err)
+                }
+                None => Err(ERR_VOICE_FFMPEG_MISSING.to_string()),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(ERR_VOICE_FFMPEG_MISSING.to_string())
+        }
+    }
+
     /// Refreshes the cached list of installed cross-platform open-source voice runner binaries on disk.
     pub fn refresh_runners(&self) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -4631,5 +4678,333 @@ impl VoiceCallController {
     fn write_call_inner(&self) -> RwLockWriteGuard<'_, VoiceCallInner> {
         let Self { inner, .. } = self;
         safe_rwlock_write(inner)
+    }
+}
+
+/// Static associated API wrappers on `VoiceEngineHandle`.
+impl VoiceEngineHandle {
+    /// Builds the JSON request body for an OpenAI-compatible `POST /v1/audio/speech` synthesis request.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceConfig` - Active voice configuration providing API model, voice name, and speed.
+    /// - `&str` - Non-empty input text to synthesize.
+    /// - `bool` - Whether to request `wav` (`true`) or `mp3` (`false`) output format.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Structured JSON payload ready for serialization.
+    #[must_use]
+    pub fn build_openai_tts_payload(config: &VoiceConfig, text: &str, prefer_wav: bool) -> Value {
+        build_openai_tts_payload(config, text, prefer_wav)
+    }
+
+    /// Returns the cross-platform open-source local and OpenAI-compatible TTS and STT model catalog (zero OS speech dependencies).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<BuiltInVoiceModelSpec>` - Ordered catalog of 6 TTS models and 5 STT models.
+    #[must_use]
+    pub fn builtin_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
+        builtin_voice_model_catalog()
+    }
+
+    /// Cycles from `current` to the next logical hardware [`AudioOutputRoute`], honoring any connected Bluetooth or wired headset before falling back to `Speaker <-> Earpiece`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputRoute` - Currently selected audio output route.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Newly applied active audio output route.
+    #[must_use]
+    pub fn cycle_audio_output_route(current: AudioOutputRoute) -> AudioOutputRoute {
+        cycle_audio_output_route(current)
+    }
+
+    /// Returns the default local weights directory (`~/.euv-agent/models/voice/`).
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Resolved local directory for downloaded open-source ONNX and GGML weights.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn default_models_dir() -> PathBuf {
+        default_voice_models_dir()
+    }
+
+    /// Returns the relative fallback voice models directory on WebAssembly targets.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Relative models directory path.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn default_models_dir() -> PathBuf {
+        default_voice_models_dir()
+    }
+
+    /// Detects the currently active hardware [`AudioOutputRoute`] without ever blocking UI frames.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Active route reported by the platform hook or cached non-blocking OS audio probe.
+    #[must_use]
+    pub fn detect_active_audio_output_route() -> AudioOutputRoute {
+        detect_active_audio_output_route()
+    }
+
+    /// Downloads an open-source voice model weight or archive into `<models_dir>/<model_id>/` with live progress callbacks, extracting `.tar.bz2`/`.tar.gz`/`.zip` bundles automatically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&BuiltInVoiceModelSpec` - Catalog specification describing the weight URL and filename.
+    /// - `&Path` - Target root directory (`~/.euv-agent/models/voice/`).
+    /// - `&mut F` - Progress callback invoked with `(downloaded_bytes, total_bytes_opt, stage_label)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Final local weight path on success or descriptive error diagnostic.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn download_spec_with_progress<F>(
+        spec: &BuiltInVoiceModelSpec,
+        models_dir: &Path,
+        on_progress: &mut F,
+    ) -> Result<PathBuf, String>
+    where
+        F: FnMut(u64, Option<u64>, &str),
+    {
+        download_voice_model_with_progress(spec, models_dir, on_progress)
+    }
+
+    /// Looks up a voice model descriptor by identifier from the open-source catalog.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target voice model identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<BuiltInVoiceModelSpec>` - Matching catalog entry when found.
+    #[must_use]
+    pub fn find_model_spec(model_id: &str) -> Option<BuiltInVoiceModelSpec> {
+        find_voice_model_spec(model_id)
+    }
+
+    /// Loads persisted voice configuration from `path`, always returning a sanitized open-source copy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Path to `voice.json`.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceConfig` - Loaded and sanitized configuration or sanitized defaults when absent or invalid.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn load_voice_config(path: &Path) -> VoiceConfig {
+        load_voice_config(path)
+    }
+
+    /// Returns sanitized default voice configuration on WebAssembly targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored configuration path on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceConfig` - Sanitized default voice configuration.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn load_voice_config(path: &Path) -> VoiceConfig {
+        load_voice_config(path)
+    }
+
+    /// Converts a raw displayed assistant Markdown message into clean natural spoken prose matching on-screen text while stripping hidden `euv-ui`/`subagent` JSON fences and Markdown markers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw displayed assistant response text.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Sanitized natural spoken text ready for local open-source TTS.
+    #[must_use]
+    pub fn prepare_spoken_response_text(raw: &str) -> String {
+        prepare_spoken_response_text(raw)
+    }
+
+    /// Reads one mono 16-bit little-endian PCM frame from a live `ffmpeg` stdout pipe while polling `stop_flag` between reads so capture cancels cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut BufReader<ChildStdout>` - Buffered stdout reader attached to a live PCM capture stream.
+    /// - `usize` - Number of 16-bit PCM samples to read.
+    /// - `&AtomicBool` - Cooperative cancellation flag checked before and between blocking reads.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<Vec<i16>>` - Decoded signed 16-bit PCM samples (`empty` when cancelled or on EOF).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_pcm_frame_from_stdout_cancellable(
+        reader: &mut BufReader<ChildStdout>,
+        frame_samples: usize,
+        stop_flag: &AtomicBool,
+    ) -> io::Result<Vec<i16>> {
+        read_pcm_frame_from_stdout_cancellable(reader, frame_samples, stop_flag)
+    }
+
+    /// Registers pluggable native audio playback and speech synthesis bridge hooks for mobile hosts (Android JNI `AudioTrack`/`TextToSpeech`, iOS `AVAudioPlayer`/`AVSpeechSynthesizer`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<NativeAudioPlaybackHook>` - Optional callback playing a local audio file natively.
+    /// - `Option<NativeTtsSpeakHook>` - Optional callback speaking UTF-8 text natively.
+    /// - `Option<NativeTtsStopHook>` - Optional callback stopping native playback or speech immediately.
+    pub fn register_native_bridge_hooks(
+        playback_hook: Option<NativeAudioPlaybackHook>,
+        speak_hook: Option<NativeTtsSpeakHook>,
+        stop_hook: Option<NativeTtsStopHook>,
+    ) {
+        register_native_voice_bridge_hooks(playback_hook, speak_hook, stop_hook)
+    }
+
+    /// Registers extended pluggable native mobile/host hooks for live speaking-state polling and on-device speech recognition (`SFSpeechRecognizer` / `SpeechRecognizer`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<NativeTtsIsSpeakingHook>` - Optional callback returning `true` while native TTS or audio playback is actively playing.
+    /// - `Option<NativeSttTranscribeHook>` - Optional callback transcribing a local WAV/audio file with `(audio_path, language_hint)`.
+    pub fn register_native_extended_hooks(
+        is_speaking_hook: Option<NativeTtsIsSpeakingHook>,
+        stt_transcribe_hook: Option<NativeSttTranscribeHook>,
+    ) {
+        register_native_voice_extended_hooks(is_speaking_hook, stt_transcribe_hook)
+    }
+
+    /// Registers optional platform-specific audio output route query and setter hooks (for example Android `AudioManager` or iOS `AVAudioSession` FFI bridges).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<AudioRouteQueryHook>` - Optional callback returning the live hardware [`AudioOutputRoute`].
+    /// - `Option<AudioRouteSetHook>` - Optional callback switching the OS output route and returning the resulting route.
+    pub fn register_platform_audio_output_route_hooks(
+        query_hook: Option<AudioRouteQueryHook>,
+        set_hook: Option<AudioRouteSetHook>,
+    ) {
+        register_platform_audio_output_route_hooks(query_hook, set_hook)
+    }
+
+    /// Resolves the OpenAI-compatible audio API base URL for `config`, inheriting `fallback_base_url` from the active LLM `ModelProviderProfile` whenever `VoiceConfig` leaves its own credentials blank or uses the default placeholder URL without a dedicated voice API key.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceConfig` - Active voice configuration.
+    /// - `Option<&str>` - Optional fallback API base URL from the active LLM profile.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Effective trimmed base URL without trailing slash.
+    #[must_use]
+    pub fn resolve_api_base_url(config: &VoiceConfig, fallback_base_url: Option<&str>) -> String {
+        resolve_voice_api_base_url(config, fallback_base_url)
+    }
+
+    /// Resolves the API key string for `config`, falling back to `fallback_api_key` (e.g. from the active LLM `ModelProviderProfile`) when `VoiceConfig::api_key` is blank, and expanding `{secret:<key_id>}`, `{env:VAR}`, or `$VAR` references safely.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceConfig` - Active voice configuration.
+    /// - `Option<&str>` - Optional fallback API key or secret reference from the active LLM profile.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved bearer token or empty string when unset.
+    #[must_use]
+    pub fn resolve_api_key_with_fallback(
+        config: &VoiceConfig,
+        fallback_api_key: Option<&str>,
+    ) -> String {
+        resolve_voice_api_key_with_fallback(config, fallback_api_key)
+    }
+
+    /// Requests switching the active audio output route via any registered platform hook and updates the cached runtime route.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputRoute` - Desired audio output route.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Resulting active audio output route confirmed by the host platform or runtime cache.
+    #[must_use]
+    pub fn set_audio_output_route(route: AudioOutputRoute) -> AudioOutputRoute {
+        set_audio_output_route(route)
+    }
+
+    /// Spawns a zero-buffering cross-platform open-source live 16 kHz mono `s16le` PCM capture stream to `stdout` (`pipe:1`), preferring `ffmpeg` and falling back cleanly to `rec`/`sox` or Linux `parecord`/`arecord`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Child, String>` - Live PCM capture child process with `stdout` piped.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn spawn_low_latency_pcm_stream() -> Result<Child, String> {
+        spawn_low_latency_ffmpeg_pcm_stream()
+    }
+
+    /// Returns `true` when `text` contains at least one CJK ideograph for bilingual speech routing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Input text to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any CJK Unified Ideograph or CJK punctuation character is present.
+    #[must_use]
+    pub fn text_contains_cjk(text: &str) -> bool {
+        text_contains_cjk(text)
+    }
+
+    /// Transcribes a local 16 kHz audio file at `audio_path` using cross-platform open-source local ONNX/GGML STT or OpenAI-compatible API.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Source audio file path (`.wav`, `.m4a`, `.mp3`).
+    /// - `&VoiceConfig` - Active voice configuration selecting STT model and language.
+    /// - `&Path` - Local voice models directory containing downloaded ONNX/GGML weights.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text and timing telemetry.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn transcribe_audio_file_with_config(
+        audio_path: &Path,
+        config: &VoiceConfig,
+        models_dir: &Path,
+    ) -> Result<VoiceTranscriptionResult, String> {
+        transcribe_audio_file(audio_path, config, models_dir)
+    }
+
+    /// WebAssembly stub rejecting local audio file transcription cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored audio path on WebAssembly.
+    /// - `&VoiceConfig` - Ignored configuration on WebAssembly.
+    /// - `&Path` - Ignored models directory on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<VoiceTranscriptionResult, String>` - Unsupported error diagnostic on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn transcribe_audio_file_with_config(
+        audio_path: &Path,
+        config: &VoiceConfig,
+        models_dir: &Path,
+    ) -> Result<VoiceTranscriptionResult, String> {
+        transcribe_audio_file(audio_path, config, models_dir)
     }
 }

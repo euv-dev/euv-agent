@@ -248,7 +248,7 @@ impl AsyncSubAgentScheduler {
             runtime,
         } = self;
         let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-        let norm_name: String = normalize_subagent_name(req.get_agent_name());
+        let norm_name: String = SwarmSession::normalize_subagent_name(req.get_agent_name());
         let role: String = if req.get_role().trim().is_empty() {
             DEFAULT_DYNAMIC_ROLE.to_string()
         } else {
@@ -436,7 +436,7 @@ impl AsyncSubAgentScheduler {
             ..
         } = self;
         let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-        let norm_name: String = normalize_subagent_name(req.get_agent_name());
+        let norm_name: String = SwarmSession::normalize_subagent_name(req.get_agent_name());
         let role: String = if req.get_role().trim().is_empty() {
             DEFAULT_DYNAMIC_ROLE.to_string()
         } else {
@@ -733,5 +733,170 @@ impl AsyncSubAgentScheduler {
                 })
                 .unwrap_or(0)
         }
+    }
+}
+
+/// Static associated API wrappers on `AsyncSubAgentScheduler`.
+impl AsyncSubAgentScheduler {
+    /// Returns the default persistent path (`~/.euv-agent/subagents.json`) for storing sub-agent configurations.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Resolved local JSON configuration file path.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn default_config_path() -> PathBuf {
+        default_subagents_config_path()
+    }
+
+    /// Returns the relative fallback sub-agent configuration path on WebAssembly targets.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Relative `subagents.json` path.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn default_config_path() -> PathBuf {
+        default_subagents_config_path()
+    }
+
+    /// Executes a sub-agent strictly scoped to a [`WorkContract`], enforcing territory leases on `blackboard`, role-scoped tool filtering, and returning a bounded [`HandoverReport`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
+    /// - `&ModelConfigStore` - User-configured custom model provider catalog.
+    /// - `&SubAgentProfile` - Target sub-agent profile.
+    /// - `&WorkContract` - Scoped work order replacing raw parent chat history.
+    /// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
+    /// - `&AtomicBool` - Cooperative cancellation flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<HandoverReport, String>` - Compact bounded handover report or execution error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn execute_work_contract(
+        parent_engine: &AgentRuntimeEngine,
+        model_store: &ModelConfigStore,
+        profile: &SubAgentProfile,
+        contract: &WorkContract,
+        blackboard: &CoordinationBlackboard,
+        cancel_flag: &AtomicBool,
+    ) -> Result<HandoverReport, String> {
+        execute_subagent_work_contract(
+            parent_engine,
+            model_store,
+            profile,
+            contract,
+            blackboard,
+            cancel_flag,
+        )
+    }
+
+    /// WebAssembly stub returning an unsupported error for native coordinated sub-agent work-contract execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Unused parent runtime engine on WebAssembly.
+    /// - `&ModelConfigStore` - Unused model store on WebAssembly.
+    /// - `&SubAgentProfile` - Unused sub-agent profile on WebAssembly.
+    /// - `&WorkContract` - Unused scoped work contract on WebAssembly.
+    /// - `&CoordinationBlackboard` - Unused shared blackboard on WebAssembly.
+    /// - `&AtomicBool` - Unused cancellation flag on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<HandoverReport, String>` - Always returns `Err(ERR_SUBAGENT_WASM_UNSUPPORTED)`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn execute_work_contract(
+        _parent_engine: &AgentRuntimeEngine,
+        _model_store: &ModelConfigStore,
+        _profile: &SubAgentProfile,
+        _contract: &WorkContract,
+        _blackboard: &CoordinationBlackboard,
+        _cancel_flag: &AtomicBool,
+    ) -> Result<HandoverReport, String> {
+        execute_subagent_work_contract(
+            _parent_engine,
+            _model_store,
+            _profile,
+            _contract,
+            _blackboard,
+            _cancel_flag,
+        )
+    }
+
+    /// Loads persisted sub-agent configurations from `path`, returning a clean empty store when absent or invalid.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Path to `subagents.json`.
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentConfigStore` - Sanitized loaded sub-agent store or clean default store.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn load_config_store(path: &Path) -> SubAgentConfigStore {
+        load_subagent_config_store(path)
+    }
+
+    /// Returns an empty sub-agent configuration store stub on WebAssembly targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored path on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentConfigStore` - Clean empty sub-agent store.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn load_config_store(path: &Path) -> SubAgentConfigStore {
+        load_subagent_config_store(path)
+    }
+
+    /// Parses fenced ```` ```subagent ```` and ```` ```agent-spawn ```` JSON blocks emitted directly inside AI Markdown output so models can dynamically define, spawn, batch-dispatch, and wait on sub-agents even without native tool-calling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw Markdown output emitted by an assistant turn.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AiSubAgentDirective>` - Validated sub-agent directives in order of appearance.
+    #[must_use]
+    pub fn parse_ai_directives(markdown: &str) -> Vec<AiSubAgentDirective> {
+        parse_ai_subagent_directives(markdown)
+    }
+
+    /// Atomically persists a sanitized [`SubAgentConfigStore`] to `path`, creating parent directories as needed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination `subagents.json` file path.
+    /// - `&SubAgentConfigStore` - Sub-agent configuration store to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on durable write or filesystem error diagnostic.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save_config_store(path: &Path, store: &SubAgentConfigStore) -> Result<(), String> {
+        save_subagent_config_store(path, store)
+    }
+
+    /// No-op sub-agent configuration persistence stub on WebAssembly targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored destination path on WebAssembly.
+    /// - `&SubAgentConfigStore` - Ignored sub-agent store on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Always `Ok(())` on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn save_config_store(path: &Path, store: &SubAgentConfigStore) -> Result<(), String> {
+        save_subagent_config_store(path, store)
     }
 }

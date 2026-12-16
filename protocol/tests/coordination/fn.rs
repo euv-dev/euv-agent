@@ -52,7 +52,7 @@ fn task_charter_preserves_goal_constraints_milestones_and_anchor_cap() {
     assert!(anchor.contains("[x] m-1"));
     assert!(anchor.contains("[>] m-2"));
     assert!(anchor.contains("[ ] m-3"));
-    assert!(estimate_coordination_tokens(&anchor) <= DEFAULT_MISSION_ANCHOR_MAX_TOKENS as u64);
+    assert!(TaskCharter::estimate_tokens(&anchor) <= DEFAULT_MISSION_ANCHOR_MAX_TOKENS as u64);
     let tiny_anchor: String = charter.render_mission_anchor(40);
     assert!(tiny_anchor.starts_with(MISSION_ANCHOR_OPEN_TAG));
     assert!(tiny_anchor.ends_with(MISSION_ANCHOR_CLOSE_TAG));
@@ -117,13 +117,13 @@ fn coordination_metrics_and_charter_slash_commands_work() {
     assert_eq!(base.tool_success_rate_pct(), 90);
     assert_eq!(base.get_budget_tier(), BudgetTier::AggressiveFold);
     assert_eq!(
-        parse_agent_command("/charter pin constraint Zero Mutex"),
+        AgentCommand::parse("/charter pin constraint Zero Mutex"),
         Ok(AgentCommand::Charter(Some(
             "pin constraint Zero Mutex".to_string()
         )))
     );
     assert_eq!(
-        parse_agent_command("/coord status"),
+        AgentCommand::parse("/coord status"),
         Ok(AgentCommand::Charter(Some("status".to_string())))
     );
     assert_eq!(

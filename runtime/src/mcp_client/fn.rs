@@ -9,6 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Value` - Constructed JSON object value.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn mcp_json_obj(entries: Vec<(&str, Value)>) -> Value {
     let mut map: Map<String, Value> = Map::with_capacity(entries.len());
@@ -27,7 +28,8 @@ fn mcp_json_obj(entries: Vec<(&str, Value)>) -> Value {
 /// # Returns
 ///
 /// - `Result<Value, String>` - Parsed JSON-RPC response object or parse error.
-pub fn parse_mcp_sse_or_json_response(body: &str) -> Result<Value, String> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_mcp_sse_or_json_response(body: &str) -> Result<Value, String> {
     let trimmed: &str = body.trim();
     if trimmed.is_empty() {
         return Err(ERR_MCP_INVALID_RESPONSE.to_string());
@@ -80,8 +82,9 @@ pub fn parse_mcp_sse_or_json_response(body: &str) -> Result<Value, String> {
 /// # Returns
 ///
 /// - `Value` - OpenAI-compatible function tool schema JSON object.
+#[cfg(test)]
 #[must_use]
-pub fn mcp_discovered_tool_to_openai_schema(tool: &McpDiscoveredTool) -> Value {
+pub(crate) fn mcp_discovered_tool_to_openai_schema(tool: &McpDiscoveredTool) -> Value {
     let params_val: Value = from_str::<Value>(tool.get_input_schema_json())
         .ok()
         .filter(|v: &Value| v.is_object())
@@ -544,7 +547,9 @@ fn run_http_mcp_session(
 ///
 /// - `Result<Vec<McpDiscoveredTool>, String>` - List of discovered tools or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn discover_mcp_server_tools(spec: &McpServerSpec) -> Result<Vec<McpDiscoveredTool>, String> {
+pub(crate) fn discover_mcp_server_tools(
+    spec: &McpServerSpec,
+) -> Result<Vec<McpDiscoveredTool>, String> {
     let result_val: Value = match spec.get_transport() {
         McpTransportKind::Stdio => {
             run_stdio_mcp_session(spec, MCP_CLIENT_METHOD_TOOLS_LIST, mcp_json_obj(Vec::new()))?
@@ -566,7 +571,9 @@ pub fn discover_mcp_server_tools(spec: &McpServerSpec) -> Result<Vec<McpDiscover
 ///
 /// - `Result<Vec<McpDiscoveredTool>, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn discover_mcp_server_tools(spec: &McpServerSpec) -> Result<Vec<McpDiscoveredTool>, String> {
+pub(crate) fn discover_mcp_server_tools(
+    spec: &McpServerSpec,
+) -> Result<Vec<McpDiscoveredTool>, String> {
     let _: &McpServerSpec = spec;
     Err(ERR_MCP_WASM_UNSUPPORTED.to_string())
 }
@@ -583,7 +590,7 @@ pub fn discover_mcp_server_tools(spec: &McpServerSpec) -> Result<Vec<McpDiscover
 ///
 /// - `Result<String, String>` - Rendered tool result text/JSON or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn call_mcp_server_tool(
+pub(crate) fn call_mcp_server_tool(
     spec: &McpServerSpec,
     tool_name: &str,
     args: &Value,
@@ -622,7 +629,7 @@ pub fn call_mcp_server_tool(
 ///
 /// - `Result<String, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn call_mcp_server_tool(
+pub(crate) fn call_mcp_server_tool(
     spec: &McpServerSpec,
     tool_name: &str,
     args: &Value,

@@ -49,7 +49,7 @@ fn scroll_to_hide_chrome_hides_topbar_and_composer_and_passes_audit_across_viewp
     ];
     for (idx_vp, (platform, width, height, dark_mode)) in matrix.into_iter().enumerate() {
         let iter_home: PathBuf = home.join(format!("vp-{idx_vp}"));
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -59,7 +59,7 @@ fn scroll_to_hide_chrome_hides_topbar_and_composer_and_passes_audit_across_viewp
             PermissionMode::AutoSafe,
         );
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform_with_home(spec, Some(iter_home)).unwrap();
+            AgentClientState::create_app_for_platform_with_home(spec, Some(iter_home)).unwrap();
         if dark_mode != state.get_user_preferences().get_untracked().is_dark_mode() {
             state.toggle_theme_mode();
         }
@@ -188,7 +188,7 @@ fn chat_floating_chrome_zero_jump_symmetric_spacers_detached_popovers_and_jump_t
     let home: PathBuf = make_app_temp_dir("chat-zero-jump-home");
     let ws: PathBuf = make_app_temp_dir("chat-zero-jump-ws");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Ios,
         RenderMode::Software,
@@ -198,7 +198,7 @@ fn chat_floating_chrome_zero_jump_symmetric_spacers_detached_popovers_and_jump_t
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
     for idx in 0..10 {
         state.push_chat_turn(
             ChatRole::User,
@@ -346,7 +346,7 @@ fn explorer_file_preview_guards_binary_files_and_multibyte_escape_boundaries() {
         [0x7F, b'E', b'L', b'F', 0x00, 0xD4, 0xBC],
     )
     .unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -356,7 +356,7 @@ fn explorer_file_preview_guards_binary_files_and_multibyte_escape_boundaries() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
 
     state.open_file_preview("tricky.txt");
@@ -409,7 +409,7 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
     let home: PathBuf = make_app_temp_dir("shell-cov-home");
     let ws: PathBuf = make_app_temp_dir("shell-cov-ws");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let desk_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -419,7 +419,8 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
         PermissionMode::AutoSafe,
     );
     let (mut desk_app, desk_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(desk_spec, Some(home.join("desk"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(desk_spec, Some(home.join("desk")))
+            .unwrap();
     let _: FrameStats = settle_app_animations(&mut desk_app);
     let _: Rect = click_a11y_target(&mut desk_app, SHELL_BTN_NEW_CHAT);
     desk_state.push_overlay(OverlayLayer::SettingsModal);
@@ -441,7 +442,7 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
     let _: FrameStats = settle_app_animations(&mut desk_app);
     let _: bool = desk_state.get_left_pane_open().set_if_changed(true);
     let _: FrameStats = settle_app_animations(&mut desk_app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tab_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::IpadOs,
         RenderMode::Software,
@@ -451,13 +452,14 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
         PermissionMode::AutoSafe,
     );
     let (mut tab_app, tab_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(tab_spec, Some(home.join("tab"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(tab_spec, Some(home.join("tab")))
+            .unwrap();
     let _: FrameStats = settle_app_animations(&mut tab_app);
     let _: Rect = click_a11y_target(&mut tab_app, SHELL_BTN_FILES);
     assert!(tab_state.get_mobile_files_drawer_open().get_untracked());
     tab_state.close_overlay(OverlayLayer::MobileFilesDrawer);
     let _: FrameStats = settle_app_animations(&mut tab_app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut mob_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Ios,
         RenderMode::Software,
@@ -468,7 +470,8 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
     );
     let _: &mut AgentBootSpec = mob_spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut mob_app, mob_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(mob_spec, Some(home.join("mob"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(mob_spec, Some(home.join("mob")))
+            .unwrap();
     let _: FrameStats = settle_app_animations(&mut mob_app);
     let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
     let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_FILES);

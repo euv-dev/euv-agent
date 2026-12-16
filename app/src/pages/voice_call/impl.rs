@@ -90,7 +90,7 @@ impl VoiceOrbPhysicsState {
         reduced_motion: bool,
     ) {
         let safe_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
-            safe_clamp_f32(dt_secs, VCALL_ORB_MIN_DT_SECS, VCALL_ORB_MAX_DT_SECS)
+            AgentSafeSync::clamp_f32(dt_secs, VCALL_ORB_MIN_DT_SECS, VCALL_ORB_MAX_DT_SECS)
         } else {
             0.0
         };
@@ -104,7 +104,7 @@ impl VoiceOrbPhysicsState {
         if safe_dt <= 0.0 {
             return;
         }
-        let next_blend: f32 = safe_clamp_f32(
+        let next_blend: f32 = AgentSafeSync::clamp_f32(
             self.get_state_blend() + safe_dt * VCALL_ORB_STATE_BLEND_RATE,
             0.0,
             1.0,
@@ -115,7 +115,7 @@ impl VoiceOrbPhysicsState {
         let clean_rms: f32 = if suppress_input || !rms.is_finite() {
             0.0
         } else {
-            safe_clamp_f32(rms, 0.0, 1.0)
+            AgentSafeSync::clamp_f32(rms, 0.0, 1.0)
         };
         let shaped_rms: f32 = if clean_rms > 0.0 {
             clean_rms.powf(0.75)
@@ -131,7 +131,7 @@ impl VoiceOrbPhysicsState {
             let clean_b: f32 = if suppress_input || !raw_band.is_finite() {
                 0.0
             } else {
-                safe_clamp_f32(raw_band, 0.0, 1.0)
+                AgentSafeSync::clamp_f32(raw_band, 0.0, 1.0)
             };
             let shaped_b: f32 = if clean_b > 0.0 {
                 clean_b.powf(0.75)
@@ -140,18 +140,20 @@ impl VoiceOrbPhysicsState {
             };
             band_sum += shaped_b;
             let cur_b: f32 = if next_bands[idx].is_finite() {
-                safe_clamp_f32(next_bands[idx], 0.0, 1.0)
+                AgentSafeSync::clamp_f32(next_bands[idx], 0.0, 1.0)
             } else {
                 0.0
             };
             let alpha_b: f32 = if shaped_b > cur_b { band_atk } else { band_rel };
-            next_bands[idx] = safe_clamp_f32(cur_b + (shaped_b - cur_b) * alpha_b, 0.0, 1.0);
+            next_bands[idx] =
+                AgentSafeSync::clamp_f32(cur_b + (shaped_b - cur_b) * alpha_b, 0.0, 1.0);
         }
         let _: &mut Self = self.set_band_envelopes(next_bands);
         let avg_band: f32 = band_sum / (VCALL_ORB_BAND_COUNT as f32);
-        let target_energy: f32 = safe_clamp_f32(shaped_rms.max(avg_band * 0.92), 0.0, 1.0);
+        let target_energy: f32 =
+            AgentSafeSync::clamp_f32(shaped_rms.max(avg_band * 0.92), 0.0, 1.0);
         let cur_energy: f32 = if self.get_smoothed_energy().is_finite() {
-            safe_clamp_f32(self.get_smoothed_energy(), 0.0, 1.0)
+            AgentSafeSync::clamp_f32(self.get_smoothed_energy(), 0.0, 1.0)
         } else {
             0.0
         };
@@ -160,7 +162,7 @@ impl VoiceOrbPhysicsState {
         } else {
             orb_exp_smoothing_alpha(VCALL_ORB_RELEASE_COEFF, frames)
         };
-        let next_energy: f32 = safe_clamp_f32(
+        let next_energy: f32 = AgentSafeSync::clamp_f32(
             cur_energy + (target_energy - cur_energy) * energy_alpha,
             0.0,
             1.0,
@@ -186,18 +188,18 @@ impl VoiceOrbPhysicsState {
         } else {
             0.0
         };
-        let next_speak: f32 = safe_clamp_f32(
+        let next_speak: f32 = AgentSafeSync::clamp_f32(
             self.get_speaking_radiance()
                 + (speak_target - self.get_speaking_radiance()) * mode_alpha,
             0.0,
             1.0,
         );
-        let next_think: f32 = safe_clamp_f32(
+        let next_think: f32 = AgentSafeSync::clamp_f32(
             self.get_thinking_orbit() + (think_target - self.get_thinking_orbit()) * mode_alpha,
             0.0,
             1.0,
         );
-        let next_mute: f32 = safe_clamp_f32(
+        let next_mute: f32 = AgentSafeSync::clamp_f32(
             self.get_muted_calm() + (mute_target - self.get_muted_calm()) * mode_alpha,
             0.0,
             1.0,
@@ -250,26 +252,26 @@ impl VoiceOrbPhysicsState {
             24.0
         };
         let energy: f32 = if self.get_smoothed_energy().is_finite() {
-            safe_clamp_f32(self.get_smoothed_energy(), 0.0, 1.0)
+            AgentSafeSync::clamp_f32(self.get_smoothed_energy(), 0.0, 1.0)
         } else {
             0.0
         };
-        let speak: f32 = safe_clamp_f32(self.get_speaking_radiance(), 0.0, 1.0);
-        let calm: f32 = safe_clamp_f32(self.get_muted_calm(), 0.0, 1.0);
+        let speak: f32 = AgentSafeSync::clamp_f32(self.get_speaking_radiance(), 0.0, 1.0);
+        let calm: f32 = AgentSafeSync::clamp_f32(self.get_muted_calm(), 0.0, 1.0);
         let scale_gain: f32 = VCALL_ORB_SCALE_BOOST_MIC
             + (VCALL_ORB_SCALE_BOOST_TTS - VCALL_ORB_SCALE_BOOST_MIC) * speak;
         let breathe: f32 = if reduced_motion {
             0.0
         } else {
             let phase: f32 = self.get_phase_rad();
-            (phase * 1.15).sin() * (0.028 * (1.0 - calm * 0.72))
+            (phase * 1.25).sin() * (0.028 * (1.0 - calm * 0.70))
         };
         let energy_factor: f32 = if reduced_motion {
             energy * 0.14
         } else {
             energy * scale_gain * (1.0 - calm * 0.75)
         };
-        let ratio: f32 = safe_clamp_f32(
+        let ratio: f32 = AgentSafeSync::clamp_f32(
             VCALL_ORB_BASE_RADIUS_RATIO + energy_factor + breathe,
             VCALL_ORB_MIN_CORE_RATIO,
             VCALL_ORB_MAX_CORE_RATIO,
@@ -306,7 +308,7 @@ impl VoiceOrbPhysicsState {
             24.0
         };
         let safe_core: f32 = if core_r.is_finite() && core_r > 1.0 {
-            safe_clamp_f32(core_r, 1.0, safe_max * 0.95)
+            AgentSafeSync::clamp_f32(core_r, 1.0, safe_max * 0.95)
         } else {
             safe_max * VCALL_ORB_BASE_RADIUS_RATIO
         };
@@ -316,10 +318,10 @@ impl VoiceOrbPhysicsState {
             0.0
         };
         let theta: f32 = frac * VCALL_TAU;
-        let energy: f32 = safe_clamp_f32(self.get_smoothed_energy(), 0.0, 1.0);
-        let speak: f32 = safe_clamp_f32(self.get_speaking_radiance(), 0.0, 1.0);
-        let think: f32 = safe_clamp_f32(self.get_thinking_orbit(), 0.0, 1.0);
-        let calm: f32 = safe_clamp_f32(self.get_muted_calm(), 0.0, 1.0);
+        let energy: f32 = AgentSafeSync::clamp_f32(self.get_smoothed_energy(), 0.0, 1.0);
+        let speak: f32 = AgentSafeSync::clamp_f32(self.get_speaking_radiance(), 0.0, 1.0);
+        let think: f32 = AgentSafeSync::clamp_f32(self.get_thinking_orbit(), 0.0, 1.0);
+        let calm: f32 = AgentSafeSync::clamp_f32(self.get_muted_calm(), 0.0, 1.0);
         let live_activity: f32 = 1.0 - calm * 0.88;
         let phase: f32 = self.get_phase_rad();
         let orbit: f32 = self.get_orbit_rad();
@@ -360,7 +362,7 @@ impl VoiceOrbPhysicsState {
             lobe * think * safe_max * (if layer_idx == 0 { 0.075 } else { 0.045 })
         };
         let raw_r: f32 = safe_core + base_offset + harmonic + band_push + orbit_crest;
-        safe_clamp_f32(raw_r, safe_core * 0.90, safe_max * 0.97)
+        AgentSafeSync::clamp_f32(raw_r, safe_core * 0.90, safe_max * 0.97)
     }
 }
 
@@ -380,7 +382,7 @@ impl VoiceOrbPalette {
     #[must_use]
     pub fn lerp(self, other: Self, t: f32) -> Self {
         let w: f32 = if t.is_finite() {
-            safe_clamp_f32(t, 0.0, 1.0)
+            AgentSafeSync::clamp_f32(t, 0.0, 1.0)
         } else {
             1.0
         };

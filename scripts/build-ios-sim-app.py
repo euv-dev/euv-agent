@@ -237,15 +237,11 @@ def generate_ios_host_project(
     host_lib_rs = host_lib_tmpl
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
+        "use euv_example::ShowcaseState;",
         (
             "use std::path::Path;\n"
             "use std::sync::Arc;\n"
-            "use euv_agent_app::{\n"
-            "    AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work,\n"
-            "    on_mobile_attachment_picked, on_mobile_foreground_resume,\n"
-            "    register_native_voice_bridge_hooks, register_native_voice_extended_hooks,\n"
-            "};\n"
+            "use euv_agent_app::{AgentClientState, VoiceEngineHandle};\n"
             "unsafe extern \"C\" {\n"
             "    fn euv_agent_ios_take_picked_attachment_path(out_buf: *mut u8, out_cap: usize) -> i32;\n"
             "    fn euv_agent_ios_tts_speak(text_utf8: *const std::ffi::c_char, voice_utf8: *const std::ffi::c_char, rate: f32) -> i32;\n"
@@ -255,7 +251,7 @@ def generate_ios_host_project(
             "    fn euv_agent_ios_stt_transcribe_file(wav_path_utf8: *const std::ffi::c_char, lang_utf8: *const std::ffi::c_char, out_buf: *mut u8, out_cap: usize) -> i32;\n"
             "}\n"
             "fn install_ios_native_voice_hooks() {\n"
-            "    register_native_voice_bridge_hooks(\n"
+            "    VoiceEngineHandle::register_native_bridge_hooks(\n"
             "        Some(Arc::new(|audio_path: &Path| -> Result<(), String> {\n"
             "            let c_path: CString = CString::new(audio_path.to_string_lossy().as_bytes())\n"
             "                .map_err(|e| format!(\"invalid audio path: {e}\"))?;\n"
@@ -272,7 +268,7 @@ def generate_ios_host_project(
             "            unsafe { euv_agent_ios_tts_stop(); }\n"
             "        })),\n"
             "    );\n"
-            "    register_native_voice_extended_hooks(\n"
+            "    VoiceEngineHandle::register_native_extended_hooks(\n"
             "        Some(Arc::new(|| -> bool {\n"
             "            unsafe { euv_agent_ios_tts_is_speaking() != 0 }\n"
             "        })),\n"
@@ -315,8 +311,8 @@ def generate_ios_host_project(
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "        create_showcase_app_for_platform(platform, host_config::HOST_RENDER_MODE)",
-        "        ({ install_ios_native_voice_hooks(); create_agent_app_for_mobile_host(platform, host_config::HOST_RENDER_MODE) })",
+        "        ShowcaseState::create_app_for_platform(platform, host_config::HOST_RENDER_MODE)",
+        "        ({ install_ios_native_voice_hooks(); AgentClientState::create_app_for_mobile_host(platform, host_config::HOST_RENDER_MODE) })",
         "ios host_lib create call",
     )
     host_lib_rs = replace_exact(
@@ -330,10 +326,10 @@ def generate_ios_host_project(
         "    h.app.dispatch_system_event(ev);",
         (
             "    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n"
-            "        if tag == 3 {\n"
-            "            let _: bool = on_mobile_foreground_resume(&h.state);\n"
-            "        }\n"
             "        h.app.dispatch_system_event(ev);\n"
+            "        if tag == 3 {\n"
+            "            let _: bool = AgentClientState::on_mobile_foreground_resume(&h.state);\n"
+            "        }\n"
             "    }));"
         ),
         "ios host_lib panic-safe lifecycle dispatch",
@@ -345,7 +341,7 @@ def generate_ios_host_project(
             "    if h.width == 0\n"
             "        || h.height == 0\n"
             "        || h.app.has_pending_work()\n"
-            "        || has_mobile_background_work(&h.state)\n"
+            "        || AgentClientState::has_mobile_background_work(&h.state)\n"
             "        || h.state.has_pending_mobile_runtime_work()\n"
             "    {"
         ),
@@ -359,7 +355,7 @@ def generate_ios_host_project(
             "    let att_len: i32 = unsafe { euv_agent_ios_take_picked_attachment_path(att_buf.as_mut_ptr(), att_buf.len()) };\n"
             "    if att_len > 0 {\n"
             "        if let Ok(path_str) = std::str::from_utf8(&att_buf[..(att_len as usize).min(att_buf.len())]) {\n"
-            "            let _: bool = on_mobile_attachment_picked(&h.state, path_str);\n"
+            "            let _: bool = AgentClientState::on_mobile_attachment_picked(&h.state, path_str);\n"
             "        }\n"
             "    }\n"
             "    let _: bool = h.state.poll_mobile_runtime();\n"

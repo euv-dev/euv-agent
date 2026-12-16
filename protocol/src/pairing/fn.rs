@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Unpadded base64url ASCII string.
 #[must_use]
-pub fn encode_base64url(input: &[u8]) -> String {
+pub(crate) fn encode_base64url(input: &[u8]) -> String {
     let mut out: String = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut idx: usize = 0;
     while idx + 3 <= input.len() {
@@ -66,7 +66,7 @@ fn decode_base64url_val(byte: u8) -> Option<u8> {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decoded raw bytes or error on malformed input.
-pub fn decode_base64url(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_base64url(input: &str) -> Result<Vec<u8>, String> {
     let trimmed: &str = input.trim().trim_end_matches('=');
     if trimmed.is_empty() || trimmed.len() % 4 == 1 {
         return Err(ERR_UNIFIED_QR_INVALID_BASE64.to_string());
@@ -121,7 +121,7 @@ pub fn decode_base64url(input: &str) -> Result<Vec<u8>, String> {
 /// # Returns
 ///
 /// - `Result<String, String>` - Encoded inline configuration QR URI or serialization/compression error.
-pub fn encode_config_inline_qr_uri(
+pub(crate) fn encode_config_inline_qr_uri(
     envelope: &FullConfigTransferEnvelope,
 ) -> Result<String, String> {
     let clean: FullConfigTransferEnvelope = envelope.sanitized();
@@ -149,7 +149,7 @@ pub fn encode_config_inline_qr_uri(
 /// # Returns
 ///
 /// - `Result<FullConfigTransferEnvelope, String>` - Validated decompressed configuration envelope or error.
-pub fn decode_config_inline_qr_uri(raw: &str) -> Result<FullConfigTransferEnvelope, String> {
+pub(crate) fn decode_config_inline_qr_uri(raw: &str) -> Result<FullConfigTransferEnvelope, String> {
     let trimmed: &str = raw.trim();
     let Some(after_scheme) = trimmed.strip_prefix(UNIFIED_QR_CONFIG_INLINE_PREFIX) else {
         return Err(ERR_UNIFIED_QR_UNSUPPORTED_SCHEME.to_string());
@@ -203,7 +203,7 @@ pub fn decode_config_inline_qr_uri(raw: &str) -> Result<FullConfigTransferEnvelo
 /// # Returns
 ///
 /// - `Result<EuvAgentQrProtocol, String>` - Typed protocol dispatch target or crisp user-facing validation error.
-pub fn parse_euv_agent_qr_protocol(raw: &str) -> Result<EuvAgentQrProtocol, String> {
+pub(crate) fn parse_euv_agent_qr_protocol(raw: &str) -> Result<EuvAgentQrProtocol, String> {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() {
         return Err(ERR_PAIR_URI_EMPTY.to_string());

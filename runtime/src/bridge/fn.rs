@@ -10,8 +10,9 @@ use super::*;
 /// # Returns
 ///
 /// - `bool` - `true` only when lengths and every byte match identically.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn constant_time_token_eq(expected: &str, provided: &str) -> bool {
+pub(crate) fn constant_time_token_eq(expected: &str, provided: &str) -> bool {
     let left: &[u8] = expected.as_bytes();
     let right: &[u8] = provided.as_bytes();
     let max_len: usize = left.len().max(right.len());
@@ -33,7 +34,8 @@ pub fn constant_time_token_eq(expected: &str, provided: &str) -> bool {
 /// # Returns
 ///
 /// - `Result<String, String>` - Clean `host:port` socket authority or parse error.
-pub fn parse_peer_authority(endpoint_url: &str) -> Result<String, String> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_peer_authority(endpoint_url: &str) -> Result<String, String> {
     let trimmed: &str = endpoint_url.trim().trim_end_matches('/');
     let without_scheme: &str = trimmed
         .strip_prefix(HTTP_SCHEME_PREFIX)
@@ -635,7 +637,7 @@ pub(crate) fn handle_bridge_connection(mut stream: TcpStream, ctx: &BridgeRuntim
 /// # Returns
 ///
 /// - `Result<Option<Result<LlmAgentTurnResult, String>>, String>` - `Some(outcome)` on terminal `Completed`, `None` for incremental or non-data lines, or decode error.
-pub fn consume_remote_sse_line<EventFn>(
+pub(crate) fn consume_remote_sse_line<EventFn>(
     line: &str,
     on_event: &mut EventFn,
 ) -> Result<Option<Result<LlmAgentTurnResult, String>>, String>
@@ -672,7 +674,7 @@ where
 ///
 /// - `Option<usize>` - First matching byte index if found.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn find_header_delimiter(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+pub(crate) fn find_header_delimiter(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > haystack.len() {
         return None;
     }

@@ -101,7 +101,7 @@ fn long_press_enters_multi_select_and_suppresses_trailing_click_while_quick_tap_
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     state.set_ui_locale(AppLocale::En);
     let t1: String = state.get_active_thread_id().get_untracked();
     assert!(state.rename_thread(&t1, "Alpha Thread"));
@@ -249,7 +249,8 @@ fn batch_delete_selected_threads_handles_active_thread_all_threads_and_persists_
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec.clone(), Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec.clone(), Some(home.clone()))
+            .unwrap();
     state.set_ui_locale(AppLocale::En);
     let t1: String = state.get_active_thread_id().get_untracked();
     assert!(state.rename_thread(&t1, "Thread One"));
@@ -324,7 +325,7 @@ fn batch_delete_selected_threads_handles_active_thread_all_threads_and_persists_
     assert!(!run_states.contains_key(&t1));
     assert!(!run_states.contains_key(&t3));
     let (_, reloaded_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let reloaded_threads: Vec<AgentConversationThread> =
         reloaded_state.get_threads().get_untracked();
     assert_eq!(reloaded_threads.len(), 1);
@@ -358,7 +359,7 @@ fn system_back_exits_history_multi_select_before_dismissing_history_drawer() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let t1: String = state.get_active_thread_id().get_untracked();
     let _: String = state.create_new_thread();
     state.push_overlay(OverlayLayer::TabletHistoryDrawer);
@@ -424,7 +425,7 @@ fn sidebar_right_click_context_menu_deletes_thread_and_enters_multiselect_cleanl
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("history-right-click-ctx-menu");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -433,7 +434,8 @@ fn sidebar_right_click_context_menu_deletes_thread_and_enters_multiselect_cleanl
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.set_ui_locale(AppLocale::En);
     let tid_a: String = state.get_active_thread_id().get_untracked();
     let tid_b: String = state.create_new_thread();
@@ -573,7 +575,7 @@ fn sidebar_right_click_context_menu_deletes_thread_and_enters_multiselect_cleanl
     let _: FrameStats = settle_app_animations(&mut app);
 
     drop(app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -582,7 +584,7 @@ fn half_sheet_and_inspector_popover_close_animations_and_multistep_context_occup
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("half-sheet-close-anim-and-ctx");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Ios,
         RenderMode::Software,
@@ -591,7 +593,8 @@ fn half_sheet_and_inspector_popover_close_animations_and_multistep_context_occup
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences = prefs.set_reduced_motion(false);
     let _: bool = state.get_user_preferences().set(prefs);
@@ -660,6 +663,6 @@ fn half_sheet_and_inspector_popover_close_animations_and_multistep_context_occup
     assert!(!state.maybe_auto_compact_context());
 
     drop(app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

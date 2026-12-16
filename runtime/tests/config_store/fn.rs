@@ -41,7 +41,7 @@ fn save_client_config_bundle_redacts_all_plaintext_secrets_to_vault_and_sets_060
         .set_voice(voice)
         .set_peer(peer);
     let (redacted, vault): (ClientConfigBundle, SecretVaultStore) =
-        save_client_config_bundle(&config_path, &bundle).unwrap();
+        AgentConfigStore::save_bundle(&config_path, &bundle).unwrap();
     let raw_config_json: String = fs::read_to_string(&config_path).unwrap();
     assert!(!raw_config_json.contains("sk-live-super-secret-model-key"));
     assert!(!raw_config_json.contains("sk-voice-plaintext-secret-99"));
@@ -50,7 +50,7 @@ fn save_client_config_bundle_redacts_all_plaintext_secrets_to_vault_and_sets_060
     assert!(raw_config_json.contains("{env:MY_ENV_API_KEY}"));
     assert!(raw_config_json.contains("{secret:voice.api_key}"));
     assert!(raw_config_json.contains("{secret:peer.pairing_token}"));
-    let vault_path: PathBuf = resolve_secrets_vault_path(&config_path, &redacted);
+    let vault_path: PathBuf = AgentConfigStore::resolve_secrets_vault_path(&config_path, &redacted);
     assert!(vault_path.is_file());
     #[cfg(unix)]
     {
@@ -70,22 +70,25 @@ fn save_client_config_bundle_redacts_all_plaintext_secrets_to_vault_and_sets_060
         Some("peer-secret-token-xyz")
     );
     assert_eq!(
-        resolve_secret_value("{secret:model.openai-prod.api_key}", &vault),
+        AgentConfigStore::resolve_secret_value("{secret:model.openai-prod.api_key}", &vault),
         "sk-live-super-secret-model-key"
     );
     assert_eq!(
-        resolve_secret_value_from_path("{secret:voice.api_key}", &vault_path),
+        AgentConfigStore::resolve_secret_value_from_path("{secret:voice.api_key}", &vault_path),
         "sk-voice-plaintext-secret-99"
     );
     assert_eq!(
-        resolve_secret_value_from_path("{secret:peer.pairing_token}", &vault_path),
+        AgentConfigStore::resolve_secret_value_from_path(
+            "{secret:peer.pairing_token}",
+            &vault_path
+        ),
         "peer-secret-token-xyz"
     );
     let copy_dir: PathBuf = make_temp_dir("unified-config-portable-copy");
     let copied_config: PathBuf = copy_dir.join(CLIENT_CONFIG_FILE_NAME);
     let _: u64 = fs::copy(&config_path, &copied_config).unwrap();
     let (loaded_portable, empty_vault): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&copied_config);
+        AgentConfigStore::load_bundle(&copied_config);
     assert!(empty_vault.get_secrets().is_empty());
     assert!(loaded_portable.get_preferences().get_reduced_motion());
     assert_eq!(loaded_portable.get_models().get_profiles().len(), 2);
@@ -98,9 +101,13 @@ fn save_client_config_bundle_redacts_all_plaintext_secrets_to_vault_and_sets_060
         "{secret:model.openai-prod.api_key}"
     );
     assert!((loaded_portable.get_voice().get_tts_rate() - 1.25).abs() < 0.001);
-    let missing_vault: PathBuf = resolve_secrets_vault_path(&copied_config, &loaded_portable);
+    let missing_vault: PathBuf =
+        AgentConfigStore::resolve_secrets_vault_path(&copied_config, &loaded_portable);
     assert_eq!(
-        resolve_secret_value_from_path("{secret:model.openai-prod.api_key}", &missing_vault),
+        AgentConfigStore::resolve_secret_value_from_path(
+            "{secret:model.openai-prod.api_key}",
+            &missing_vault
+        ),
         ""
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
@@ -123,7 +130,8 @@ fn load_client_config_bundle_auto_migrates_legacy_files_and_redacts_keys() {
         "claude-sonnet-4-6".to_string(),
     );
     legacy_models.upsert_profile(profile, true).unwrap();
-    save_model_config_store(&dir.join("models.json"), &legacy_models).unwrap();
+    ProviderStepResponse::save_model_config_store(&dir.join("models.json"), &legacy_models)
+        .unwrap();
     let mut legacy_voice: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = legacy_voice
         .set_api_key("sk-voice-legacy-888".to_string())
@@ -147,7 +155,7 @@ fn load_client_config_bundle_auto_migrates_legacy_files_and_redacts_keys() {
     let config_path: PathBuf = dir.join(CLIENT_CONFIG_FILE_NAME);
     assert!(!config_path.exists());
     let (bundle, vault): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&config_path);
+        AgentConfigStore::load_bundle(&config_path);
     assert!(config_path.is_file());
     let raw_unified: String = fs::read_to_string(&config_path).unwrap();
     assert!(!raw_unified.contains("sk-ant-legacy-secret-777"));
@@ -169,13 +177,16 @@ fn load_client_config_bundle_auto_migrates_legacy_files_and_redacts_keys() {
         vault.get_secret("model.legacy-claude.api_key"),
         Some("sk-ant-legacy-secret-777")
     );
-    let vault_path: PathBuf = resolve_secrets_vault_path(&config_path, &bundle);
+    let vault_path: PathBuf = AgentConfigStore::resolve_secrets_vault_path(&config_path, &bundle);
     assert_eq!(
-        resolve_secret_value_from_path("{secret:model.legacy-claude.api_key}", &vault_path),
+        AgentConfigStore::resolve_secret_value_from_path(
+            "{secret:model.legacy-claude.api_key}",
+            &vault_path
+        ),
         "sk-ant-legacy-secret-777"
     );
     assert_eq!(
-        resolve_secret_value_from_path("{secret:voice.api_key}", &vault_path),
+        AgentConfigStore::resolve_secret_value_from_path("{secret:voice.api_key}", &vault_path),
         "sk-voice-legacy-888"
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
@@ -188,12 +199,18 @@ fn load_client_config_bundle_imports_legacy_subagents_when_existing_config_is_em
     let mut initial_bundle: ClientConfigBundle = ClientConfigBundle::default();
     let _: &mut ClientConfigBundle = initial_bundle.set_permission_mode(PermissionMode::Yolo);
     let _: (ClientConfigBundle, SecretVaultStore) =
-        save_client_config_bundle(&config_path, &initial_bundle).unwrap();
+        AgentConfigStore::save_bundle(&config_path, &initial_bundle).unwrap();
     let mut legacy_subagents: SubAgentConfigStore = SubAgentConfigStore::default();
-    legacy_subagents.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_RESEARCHER));
-    save_subagent_config_store(&dir.join(SUBAGENTS_CONFIG_FILE_NAME), &legacy_subagents).unwrap();
+    legacy_subagents.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_RESEARCHER,
+    ));
+    AsyncSubAgentScheduler::save_config_store(
+        &dir.join(SUBAGENTS_CONFIG_FILE_NAME),
+        &legacy_subagents,
+    )
+    .unwrap();
     let (loaded, _vault): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&config_path);
+        AgentConfigStore::load_bundle(&config_path);
     assert_eq!(loaded.get_permission_mode(), PermissionMode::Yolo);
     assert_eq!(loaded.get_subagents().get_profiles().len(), 1);
     assert_eq!(
@@ -203,10 +220,13 @@ fn load_client_config_bundle_imports_legacy_subagents_when_existing_config_is_em
     let raw_saved: String = fs::read_to_string(&config_path).unwrap();
     assert!(raw_saved.contains(SUBAGENT_TEMPLATE_RESEARCHER));
     let mut extra_legacy: SubAgentConfigStore = SubAgentConfigStore::default();
-    extra_legacy.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_CODER));
-    save_subagent_config_store(&dir.join(SUBAGENTS_CONFIG_FILE_NAME), &extra_legacy).unwrap();
+    extra_legacy.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_CODER,
+    ));
+    AsyncSubAgentScheduler::save_config_store(&dir.join(SUBAGENTS_CONFIG_FILE_NAME), &extra_legacy)
+        .unwrap();
     let (reloaded, _vault2): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&config_path);
+        AgentConfigStore::load_bundle(&config_path);
     assert_eq!(reloaded.get_subagents().get_profiles().len(), 1);
     assert_eq!(
         reloaded.get_subagents().get_profiles()[0].get_name(),

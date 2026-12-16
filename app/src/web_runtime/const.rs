@@ -25,45 +25,59 @@ pub(crate) const WEB_STORAGE_KEY_PAIRED_PCS: &str = "euv_agent_paired_pcs_v1";
 pub(crate) const WEB_STORAGE_KEY_COLD_START_RECOVERY: &str = "euv_agent_cold_start_recovery_v1";
 
 /// MIME content type assigned to Markdown browser download blobs.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_EXPORT_MIME_MD: &str = "text/markdown;charset=utf-8";
 
 /// MIME content type assigned to JSON browser download blobs.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_EXPORT_MIME_JSON: &str = "application/json;charset=utf-8";
 
 /// File extension for Markdown transcript downloads.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_EXPORT_EXT_MD: &str = "md";
 
 /// File extension for JSON transcript downloads.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_EXPORT_EXT_JSON: &str = "json";
 
 /// Fallback thread slug used when sanitizing an empty or invalid thread identifier for export filenames.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_EXPORT_FALLBACK_SLUG: &str = "session";
 
 /// MIME prefix matching browser image attachments encoded as base64 multimodal blocks.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MIME_PREFIX_IMAGE: &str = "image/";
 
 /// Default MIME type assigned to plain-text and source-code browser file attachments.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_ATTACHMENT_MIME_TEXT_PLAIN: &str = "text/plain";
 
 /// Default MIME type assigned to JPEG vision captures encoded from HTML5 `<canvas>`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MIME_IMAGE_JPEG: &str = "image/jpeg";
 
 /// Default MIME type assigned to PNG image attachments inferred by filename extension.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MIME_IMAGE_PNG: &str = "image/png";
 
 /// Default MIME type assigned to WebP image attachments inferred by filename extension.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MIME_IMAGE_WEBP: &str = "image/webp";
 
 /// Default MIME type assigned to GIF image attachments inferred by filename extension.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MIME_IMAGE_GIF: &str = "image/gif";
 
 /// Default MIME type assigned to unrecognized binary browser attachments.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MIME_OCTET_STREAM: &str = "application/octet-stream";
 
 /// Lowercase image file extensions inferred when browser `File.type` is empty.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_IMAGE_EXT_JPEG: &str = "jpeg";
 
 /// Lowercase WebP image extension inferred when browser `File.type` is empty.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_IMAGE_EXT_WEBP: &str = "webp";
 
 /// JavaScript property name for `video.srcObject`.
@@ -78,19 +92,28 @@ pub(crate) const WEB_PROP_PLAYS_INLINE: &str = "playsInline";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_IDEAL: &str = "ideal";
 
+/// JavaScript method name invoked on Web Speech `SpeechRecognition` instances to start listening.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_SR_METHOD_START: &str = "start";
+
 /// MIME prefix matching browser image attachments encoded as base64 multimodal blocks.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_EXPORT_PREFIX: &str = "euv-agent-";
 
 /// Maximum text attachment excerpt length (64 KiB) inlined into outgoing Web prompts.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MAX_TEXT_ATTACHMENT_CHARS: usize = 65_536;
 
 /// Maximum binary file attachment byte size (12 MiB) accepted from the browser file picker.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
 
 /// Validation error returned when an attached browser file is empty.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const ERR_WEB_ATTACHMENT_EMPTY: &str = "Selected file is empty and cannot be attached.";
 
 /// Validation error returned when an attached browser file exceeds the size limit.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const ERR_WEB_ATTACHMENT_TOO_LARGE: &str =
     "Selected file exceeds the 12 MiB browser attachment limit.";
 
@@ -322,11 +345,6 @@ pub(crate) const ERR_WEB_MIC_UNAVAILABLE: &str =
 #[cfg(target_arch = "wasm32")]
 pub(crate) const MSG_WEB_TTS_NO_KEY_FALLBACK: &str = "Remote TTS API key is not configured; set it in Settings > Voice & Audio or switch TTS Engine to Native.";
 
-/// Diagnostic shown on native builds if Web-only TTS helper is invoked directly.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ERR_WEB_TTS_NATIVE_NOOP: &str =
-    "Browser Web TTS is only active on WebAssembly targets.";
-
 /// Eight log-spaced frequency bin ranges `[start, end)` inside a 128-bin `AnalyserNode` spectrum.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_BAND_RANGES: [(usize, usize); 8] = [
@@ -341,6 +359,7 @@ pub(crate) const WEB_AUDIO_BAND_RANGES: [(usize, usize); 8] = [
 ];
 
 /// Relative formant weights across 8 bands for smooth synthetic browser `speechSynthesis` cadence metering.
+#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_TTS_CADENCE_BAND_WEIGHTS: [f32; 8] =
     [0.52, 0.88, 1.00, 0.94, 0.78, 0.62, 0.48, 0.34];
 

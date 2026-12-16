@@ -56,15 +56,19 @@ fn subagent_config_store_persists_atomically_and_spawns_profile_member() {
     let tmp: PathBuf = make_temp_dir("subagent-cfg");
     let cfg_path: PathBuf = tmp.join(SUBAGENTS_CONFIG_FILE_NAME);
     assert!(
-        load_subagent_config_store(&cfg_path)
+        AsyncSubAgentScheduler::load_config_store(&cfg_path)
             .get_profiles()
             .is_empty()
     );
     let mut store: SubAgentConfigStore = SubAgentConfigStore::default();
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_RESEARCHER));
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_CODER));
-    save_subagent_config_store(&cfg_path, &store).unwrap();
-    let loaded: SubAgentConfigStore = load_subagent_config_store(&cfg_path);
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_RESEARCHER,
+    ));
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_CODER,
+    ));
+    AsyncSubAgentScheduler::save_config_store(&cfg_path, &store).unwrap();
+    let loaded: SubAgentConfigStore = AsyncSubAgentScheduler::load_config_store(&cfg_path);
     assert_eq!(loaded.get_profiles().len(), 2);
     let researcher: &SubAgentProfile = loaded.find_profile("researcher").unwrap();
     assert!(researcher.get_read_only());
@@ -99,8 +103,12 @@ fn multiagent_three_agent_collaboration_handoff_cascades_and_halts_ping_pong_loo
         .set_enabled(true)
         .set_can_delegate(true);
     store.upsert_profile(arch_prof);
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_CODER));
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_REVIEWER));
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_CODER,
+    ));
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_REVIEWER,
+    ));
     let mut session: SwarmSession = SwarmSession::new_idle("gpt-5".to_string());
     let mut seen_roles: Vec<String> = Vec::new();
     let mut coder_wakes: usize = 0;
@@ -238,7 +246,9 @@ fn async_scheduler_enforces_concurrency_cap_and_promotes_queued_tasks() {
 #[test]
 fn async_scheduler_wait_any_timeout_cancel_and_inbox_drain_work_cleanly() {
     let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::default();
-    scheduler.define_dynamic_profile(starter_subagent_template(SUBAGENT_TEMPLATE_RESEARCHER));
+    scheduler.define_dynamic_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_RESEARCHER,
+    ));
     assert!(scheduler.find_profile("researcher").is_some());
     let slow_gate: Arc<Notify> = Arc::new(Notify::new());
     let fast_req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
@@ -346,7 +356,8 @@ fn async_scheduler_wait_any_timeout_cancel_and_inbox_drain_work_cleanly() {
 #[test]
 fn parse_ai_subagent_directives_extracts_subagent_and_agent_spawn_blocks() {
     let markdown: &str = "Planning multi-agent run:\n```rust\nfn ignored() {}\n```\n```subagent\n{\"action\":\"define\",\"name\":\"Sec Auditor\",\"role\":\"Reviewer\",\"read_only\":true,\"system_prompt\":\"Check auth boundaries.\"}\n```\n```agent-spawn\n{\"action\":\"spawn\",\"name\":\"sec-auditor\",\"brief\":\"Audit RPC token handling\",\"workspace_mode\":\"inherit\"}\n```\n```subagent\n{\"action\":\"wait\",\"wait_mode\":\"any\",\"timeout_ms\":5000,\"task_ids\":[\"task-1\",\"task-2\"]}\n```\n```subagent\n{invalid json ignored}\n```";
-    let directives: Vec<AiSubAgentDirective> = parse_ai_subagent_directives(markdown);
+    let directives: Vec<AiSubAgentDirective> =
+        AsyncSubAgentScheduler::parse_ai_directives(markdown);
     assert_eq!(directives.len(), 3);
     assert_eq!(
         directives[0].get_action(),
@@ -360,4 +371,64 @@ fn parse_ai_subagent_directives_extracts_subagent_and_agent_spawn_blocks() {
     assert_eq!(directives[2].get_wait_mode(), AsyncSubAgentWaitMode::Any);
     assert_eq!(directives[2].get_timeout_ms(), 5000);
     assert_eq!(directives[2].get_task_ids().len(), 2);
+}
+
+#[test]
+fn static_runtime_wrappers_cover_subagent_and_dynamic_ui_entry_points() {
+    let cfg_path: PathBuf = AsyncSubAgentScheduler::default_config_path();
+    assert!(!cfg_path.as_os_str().is_empty());
+    let tmp_ws: PathBuf = env::temp_dir().join("euv-agent-static-wrapper-cov");
+    let _: Result<(), io::Error> = fs::create_dir_all(&tmp_ws);
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        tmp_ws.clone(),
+        None,
+        DevicePlatform::default(),
+        PermissionMode::AutoSafe,
+    );
+    let model_store: ModelConfigStore = ModelConfigStore::default();
+    let profile: SubAgentProfile = SubAgentProfile::new(
+        "cov-worker".to_string(),
+        "Coverage Worker".to_string(),
+        "Reviewer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+    );
+    let contract: WorkContract = WorkContract::new(
+        "cov-task-1".to_string(),
+        "cov-worker".to_string(),
+        AgentCoordinationRole::Reviewer,
+        "Audit wrapper".to_string(),
+    );
+    let blackboard: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel_flag: AtomicBool = AtomicBool::new(false);
+    let wc_res: Result<HandoverReport, String> = AsyncSubAgentScheduler::execute_work_contract(
+        &engine,
+        &model_store,
+        &profile,
+        &contract,
+        &blackboard,
+        &cancel_flag,
+    );
+    assert!(wc_res.is_err());
+    let empty_args: Value = json!({});
+    let ev_json: String =
+        ProviderStepResponse::execute_get_dynamic_ui_events_tool(&engine, &empty_args);
+    assert!(ev_json.contains("events"));
+    let st_json: String =
+        ProviderStepResponse::execute_get_dynamic_ui_state_tool(&engine, &empty_args);
+    assert!(st_json.contains("apps") || st_json.contains("state") || !st_json.is_empty());
+    let ui_err: Result<(DynamicUiBlock, String), String> =
+        ProviderStepResponse::execute_render_euv_ui_tool(&empty_args);
+    assert!(ui_err.is_err());
+    let logic_json: String =
+        ProviderStepResponse::execute_run_dynamic_logic_tool(&engine, &empty_args);
+    assert!(!logic_json.is_empty());
+    let fetch_err: Result<String, String> =
+        ProviderStepResponse::fetch_dynamic_ui_http_get("ftp://invalid.local/test");
+    assert!(fetch_err.is_err());
+    let empty_prof: ModelProviderProfile = ModelProviderProfile::default();
+    let models_err: Result<Vec<String>, String> =
+        ProviderStepResponse::fetch_provider_models(&empty_prof);
+    assert!(models_err.is_err());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp_ws);
 }

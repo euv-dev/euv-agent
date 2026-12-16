@@ -430,3 +430,232 @@ impl<'a> DynamicExprParser<'a> {
         *self.get_mut_depth() = depth;
     }
 }
+
+/// Static associated API wrappers on `DynamicUiBlock`.
+impl DynamicUiBlock {
+    /// Borrows `state` directly when `locals` is empty, otherwise overlays `locals` on a cloned map.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a BTreeMap<String, serde_json::Value>` - Base reactive state map.
+    /// - `&BTreeMap<String, serde_json::Value>` - Optional scoped local variables (`item`, `index`, `event`).
+    ///
+    /// # Returns
+    ///
+    /// - `Cow<'a, BTreeMap<String, serde_json::Value>>` - Zero-clone borrowed map when `locals` is empty.
+    #[must_use]
+    pub fn borrow_or_merge_state<'a>(
+        state: &'a BTreeMap<String, serde_json::Value>,
+        locals: &BTreeMap<String, serde_json::Value>,
+    ) -> Cow<'a, BTreeMap<String, serde_json::Value>> {
+        borrow_or_merge_dynamic_state(state, locals)
+    }
+
+    /// Evaluates a safe sandboxed expression supporting arithmetic (`+ - * / %`), parentheses, comparisons (`== != < <= > >=`), boolean logic (`&& || !`), string concatenation, `{{state.key}}` lookup, `len(...)`, and `round(...)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Expression source string.
+    /// - `&BTreeMap<String, serde_json::Value>` - Reactive state map consulted during variable lookups.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<serde_json::Value, String>` - Evaluated value or human-readable syntax/runtime error.
+    pub fn evaluate_expr(
+        expr: &str,
+        state: &BTreeMap<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        evaluate_dynamic_expr(expr, state)
+    }
+
+    /// Executes a pure sandboxed [`DynamicLogicOp`] pipeline headlessly with strict step and recursion budgets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+    /// - `&BTreeMap<String, serde_json::Value>` - Starting reactive state map.
+    /// - `&BTreeMap<String, Vec<DynamicLogicOp>>` - Named subroutine handlers callable via `CallHandler`.
+    /// - `&BTreeMap<String, serde_json::Value>` - Initial state snapshot used by `ResetState`.
+    /// - `&BTreeMap<String, serde_json::Value>` - Scoped local bindings (`event`, `$event`, `item`, `index`).
+    /// - `&str` - Owning `app_id` attached to any emitted [`DynamicUiEventRecord`].
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicLogicExecutionReport` - Final state, emitted events, toasts, step count, return value, and optional error.
+    #[must_use]
+    pub fn execute_logic_pipeline(
+        ops: &[DynamicLogicOp],
+        start_state: &BTreeMap<String, serde_json::Value>,
+        handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+        initial_state: &BTreeMap<String, serde_json::Value>,
+        locals: &BTreeMap<String, serde_json::Value>,
+        app_id: &str,
+    ) -> DynamicLogicExecutionReport {
+        execute_dynamic_logic_pipeline(ops, start_state, handlers, initial_state, locals, app_id)
+    }
+
+    /// Returns `(url, title)` when `block` requests immediate native `EuvWebViewSheet` auto-opening on fresh AI mount.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DynamicUiBlock` - Freshly mounted dynamic UI block.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, String)>` - Validated `(url, title)` pair to open immediately, or `None`.
+    #[must_use]
+    pub fn find_auto_open_webview(block: &DynamicUiBlock) -> Option<(String, String)> {
+        find_auto_open_webview(block)
+    }
+
+    /// Formats a [`serde_json::Value`] concisely for live `{{state.key}}` template interpolation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&serde_json::Value` - Value stored in a reactive `LiveEuvApp` state map.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Human-readable string representation (unquoted for strings, clean integers when integral).
+    #[must_use]
+    pub fn format_value(val: &serde_json::Value) -> String {
+        format_dynamic_value(val)
+    }
+
+    /// Interpolates all `{{state.key}}` and `{{key}}` placeholders inside `template` from `state`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Template string containing zero or more `{{...}}` placeholders.
+    /// - `&BTreeMap<String, serde_json::Value>` - Active reactive state map.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Expanded string with live state values substituted.
+    #[must_use]
+    pub fn interpolate_template(
+        template: &str,
+        state: &BTreeMap<String, serde_json::Value>,
+    ) -> String {
+        interpolate_dynamic_template(template, state)
+    }
+
+    /// Returns `true` when `url` is a syntactically safe non-empty `http://` or `https://` web URL.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate URL string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `url` begins with `http://` or `https://` followed by a host.
+    #[must_use]
+    pub fn is_valid_webview_url(url: &str) -> bool {
+        is_valid_dynamic_webview_url(url)
+    }
+
+    /// Resolves a `key` or dotted `state.key.nested` lookup path against a reactive state map.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Lookup path (`"count"`, `"state.count"`, or `"state.user.name"`).
+    /// - `&'a BTreeMap<String, serde_json::Value>` - Reactive app state map.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'a serde_json::Value>` - Matching value when found.
+    #[must_use]
+    pub fn lookup_state_path<'a>(
+        raw_path: &str,
+        state: &'a BTreeMap<String, serde_json::Value>,
+    ) -> Option<&'a serde_json::Value> {
+        lookup_dynamic_state_path(raw_path, state)
+    }
+
+    /// Parses an AI response (complete or mid-stream) into ordered Markdown prose and validated native `DynamicUiBlock` segments.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw AI assistant response Markdown text.
+    ///
+    /// # Returns
+    ///
+    /// - `ParsedAiResponse` - Ordered segments, extracted UI block count, and streaming placeholder status.
+    #[must_use]
+    pub fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse {
+        parse_ai_response_segments(raw_markdown)
+    }
+
+    /// Parses and validates a flexible JSON payload from either the `render_euv_ui` tool or a ```` ```euv-ui ```` fenced block into a canonical [`DynamicUiBlock`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&serde_json::Value` - Raw JSON tool arguments or parsed fenced JSON value.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<DynamicUiBlock, String>` - Validated [`DynamicUiBlock`] or human-readable schema error.
+    pub fn parse_payload(args: &serde_json::Value) -> Result<DynamicUiBlock, String> {
+        parse_dynamic_ui_payload(args)
+    }
+
+    /// Resolves a string expression or `{{state.key}}` template to a concrete string value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Template string or sandboxed expression.
+    /// - `&BTreeMap<String, serde_json::Value>` - Active reactive state map.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved string result.
+    #[must_use]
+    pub fn resolve_string_expr(
+        raw_expr: &str,
+        state: &BTreeMap<String, serde_json::Value>,
+    ) -> String {
+        resolve_dynamic_string_expr(raw_expr, state)
+    }
+
+    /// Updates a nested dotted or indexed state path (for example `user.profile.score` or `items.0.done`) in place.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut BTreeMap<String, serde_json::Value>` - Mutable reactive state map.
+    /// - `&str` - Dotted path (optionally prefixed with `state.`).
+    /// - `serde_json::Value` - Value to write at the resolved path.
+    pub fn set_state_path(
+        state: &mut BTreeMap<String, serde_json::Value>,
+        raw_path: &str,
+        value: serde_json::Value,
+    ) {
+        set_dynamic_state_path(state, raw_path, value)
+    }
+
+    /// Validates a parsed [`DynamicUiBlock`] against `euv-ui-standards` design and safety invariants.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DynamicUiBlock` - Candidate dynamic UI block emitted by an AI model or runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when compliant or an explanation of the violated invariant.
+    pub fn validate_block(block: &DynamicUiBlock) -> Result<(), String> {
+        validate_dynamic_ui_block(block)
+    }
+
+    /// Evaluates JavaScript-like truthiness of a reactive [`serde_json::Value`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&serde_json::Value` - Candidate value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` for `null`, `false`, `0`, empty string, empty array, or empty object; `true` otherwise.
+    #[must_use]
+    pub fn value_is_truthy(val: &serde_json::Value) -> bool {
+        value_is_truthy(val)
+    }
+}

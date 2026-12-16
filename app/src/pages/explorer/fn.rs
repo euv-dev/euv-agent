@@ -107,7 +107,7 @@ fn resolve_vscode_icons_cache_root() -> PathBuf {
 ///
 /// - `Option<AgentEmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
 #[must_use]
-pub fn agent_decode_embedded_vscode_icons_bundle_into(
+pub(crate) fn agent_decode_embedded_vscode_icons_bundle_into(
     cache_root: &Path,
 ) -> Option<AgentEmbeddedVscodeIconsBundle> {
     let header: &[u8] = AGENT_VSCODE_ICONS_BUNDLE_BYTES.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
@@ -163,7 +163,7 @@ pub fn agent_decode_embedded_vscode_icons_bundle_into(
 ///
 /// - `&'static AgentEmbeddedVscodeIconsBundle` - Static reference to the decoded bundle and parsed icon theme.
 #[must_use]
-pub fn agent_embedded_vscode_icons_bundle() -> &'static AgentEmbeddedVscodeIconsBundle {
+pub(crate) fn agent_embedded_vscode_icons_bundle() -> &'static AgentEmbeddedVscodeIconsBundle {
     EMBEDDED_VSCODE_ICONS_BUNDLE.get_or_init(|| {
         let cache_root: PathBuf = resolve_vscode_icons_cache_root();
         agent_decode_embedded_vscode_icons_bundle_into(&cache_root).unwrap_or_else(|| {
@@ -184,8 +184,9 @@ pub fn agent_embedded_vscode_icons_bundle() -> &'static AgentEmbeddedVscodeIcons
 /// # Returns
 ///
 /// - `Arc<VscodeIconTheme>` - Parsed `vscode-icons` theme with full folder, file, extension, light override, and language mappings.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn agent_embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
+pub(crate) fn agent_embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
     Arc::clone(agent_embedded_vscode_icons_bundle().get_theme())
 }
 
@@ -201,7 +202,7 @@ pub fn agent_embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
 /// - `bool` - `true` when `svg_path` exists on disk and is ready for `resvg` rasterization.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn materialize_vscode_icon_from_bundle(
+pub(crate) fn materialize_vscode_icon_from_bundle(
     bundle: &AgentEmbeddedVscodeIconsBundle,
     svg_path: &Path,
 ) -> bool {
@@ -262,7 +263,7 @@ pub fn materialize_vscode_icon_from_bundle(
 /// - `bool` - Always `false` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn materialize_vscode_icon_from_bundle(
+pub(crate) fn materialize_vscode_icon_from_bundle(
     _bundle: &AgentEmbeddedVscodeIconsBundle,
     _svg_path: &Path,
 ) -> bool {
@@ -276,7 +277,7 @@ pub fn materialize_vscode_icon_from_bundle(
 /// - `&[EuvVscodeExplorerRow]` - Visible flattened workspace rows about to be mounted.
 /// - `ThemeMode` - Active light or dark theme polarity.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn agent_materialize_embedded_vscode_icons_for_rows(
+pub(crate) fn agent_materialize_embedded_vscode_icons_for_rows(
     rows: &[EuvVscodeExplorerRow],
     mode: ThemeMode,
 ) {
@@ -311,7 +312,7 @@ pub fn agent_materialize_embedded_vscode_icons_for_rows(
 ///
 /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` on WebAssembly.
 #[must_use]
-pub fn agent_embedded_vscode_file_raster_icon(
+pub(crate) fn agent_embedded_vscode_file_raster_icon(
     filename: &str,
     mode: ThemeMode,
     dimmed: bool,
@@ -321,7 +322,7 @@ pub fn agent_embedded_vscode_file_raster_icon(
     if !materialize_vscode_icon_from_bundle(bundle, svg_path) {
         return None;
     }
-    rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
+    VscodeIconTheme::rasterize_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
 }
 
 /// Resolves, materializes, and rasterizes an official `vscode-icons` SVG for a directory basename.
@@ -338,7 +339,7 @@ pub fn agent_embedded_vscode_file_raster_icon(
 ///
 /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` on WebAssembly.
 #[must_use]
-pub fn agent_embedded_vscode_folder_raster_icon(
+pub(crate) fn agent_embedded_vscode_folder_raster_icon(
     folder_name: &str,
     expanded: bool,
     is_root: bool,
@@ -353,7 +354,7 @@ pub fn agent_embedded_vscode_folder_raster_icon(
     if !materialize_vscode_icon_from_bundle(bundle, svg_path) {
         return None;
     }
-    rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
+    VscodeIconTheme::rasterize_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed)
 }
 
 /// Extracts a concise folder display name from a canonical workspace directory path.
@@ -685,7 +686,7 @@ fn mount_builtin_explorer_rows<OnClick>(
 where
     OnClick: Fn(&str, bool) + Clone + 'static,
 {
-    let scene_handle: SceneHandle = current_context().get_scene().clone();
+    let scene_handle: SceneHandle = Context::current().get_scene().clone();
     let mut out: Vec<NodeId> = Vec::with_capacity(rows.len());
     for row_data in rows {
         let rel_path: String = row_data.get_rel_path().clone();
@@ -738,7 +739,7 @@ where
         };
         let guide_color: Color = palette.get_indent_guide();
         let paint_guides = move |bounds: Rect, dl: &mut DisplayList| {
-            draw_vscode_indent_guides(depth, bounds, dl, guide_color);
+            VscodeIconTheme::draw_indent_guides(depth, bounds, dl, guide_color);
         };
         let chevron_style: Style = style! {
             Width::Size(Length::Number(VSCODE_EXPLORER_ICON_SIZE))
@@ -755,7 +756,7 @@ where
         };
         let chevron_node: NodeId = if is_dir {
             let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
-                draw_disclosure_chevron(is_expanded, bounds, dl, chevron_color);
+                EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, chevron_color);
             };
             view! {
                 canvas {
@@ -829,7 +830,7 @@ where
         };
         let git_trailing_opt: Option<NodeId> = if is_dir && git_status.has_folder_dot() {
             let raw_git_col: Color = palette.color_for_git_status(git_status);
-            let dot_col: Color = blend_over(
+            let dot_col: Color = ThemeTokens::blend_over(
                 raw_git_col.with_alpha(VSCODE_EXPLORER_DOT_ALPHA),
                 effective_row_bg,
             );
@@ -932,8 +933,9 @@ where
 /// # Returns
 ///
 /// - `NodeId` - Mounted Explorer tree pane handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_code_tree_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         CodeTreePane {
             state: state.clone()
@@ -1037,7 +1039,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                     radius: CornerRadius::all(0.0),
                 });
             } else {
-                let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+                let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
                 let cur_mode: ThemeMode = cur_tok.get_mode();
                 let cur_pal: ThemePalette = cur_tok.get_palette();
                 let cur_vsc: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(cur_mode)
@@ -1143,7 +1145,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             }
         };
         let hdr_hover_paint: PaintStyle = section_hdr_hover.get_paint();
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(section_header) {
                     let _: &mut SceneNode = node.set_hover_style(Some(hdr_hover_paint));
@@ -1244,7 +1246,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             {
                 agent_materialize_embedded_vscode_icons_for_rows(&vscode_rows, mode);
                 let icon_theme: Arc<VscodeIconTheme> = agent_embedded_vscode_icon_theme();
-                mount_vscode_explorer_rows(
+                VscodeIconTheme::mount_explorer_rows(
                     &vscode_rows,
                     active_sel.as_deref(),
                     mode,
@@ -1331,7 +1333,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 bind_children: build_footer_path
             }
         };
-        let safe_bottom_exp: f32 = current_context()
+        let safe_bottom_exp: f32 = Context::current()
             .get_safe_area()
             .get()
             .get_bottom()
@@ -1369,7 +1371,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         };
         vec![inner_pane]
     };
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let outer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -1397,8 +1399,9 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
 /// # Returns
 ///
 /// - `NodeId` - Mounted full-height read-only code editor surface handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_code_editor_surface(
+pub(crate) fn mount_code_editor_surface(
     state: &AgentClientState,
     tokens: ThemeTokens,
     is_mobile: bool,
@@ -1422,7 +1425,7 @@ pub fn mount_code_editor_surface(
 ///
 /// - `String` - Preview text safe for `EuvCodeBlock` syntax highlighting.
 #[must_use]
-pub fn sanitize_code_preview_utf8_boundaries(raw: &str) -> String {
+pub(crate) fn sanitize_code_preview_utf8_boundaries(raw: &str) -> String {
     if !raw.contains('\\') || raw.is_ascii() {
         return raw.to_string();
     }
@@ -1461,14 +1464,14 @@ pub(crate) fn render_code_editor_surface(
     tokens: ThemeTokens,
     is_mobile: bool,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let mode_sig: Signal<CodeStageMode> = state.get_code_stage_mode();
     let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
     let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
     let st_stage: AgentClientState = state.clone();
     let build_stage_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(init_tok);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
         let lp: ThemePalette = live_tok.get_palette();
         let active_mode: CodeStageMode = mode_sig.get();
         let has_changes: bool = diff_sig
@@ -1551,7 +1554,7 @@ pub(crate) fn render_code_editor_surface(
                         fill_height: true
                     }
                 };
-                let ctx_cb: Context = current_context();
+                let ctx_cb: Context = Context::current();
                 let reduced_stage: bool = st_stage.get_reduced_motion().get_untracked();
                 ctx_cb.get_scene().with_write(
                     |tree: &mut SceneTree| {
@@ -1696,8 +1699,9 @@ pub(crate) fn render_code_editor_surface(
 /// # Returns
 ///
 /// - `NodeId` - Mounted Mobile direct full-screen code viewer portal handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         CodeViewerModal {
             state: state.clone()
@@ -1718,14 +1722,14 @@ pub fn mount_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) ->
 /// - `NodeId` - Mounted mobile code viewer portal handle.
 #[must_use]
 pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let mut ctx: Context = current_context();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mut ctx: Context = Context::current();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let open: Signal<bool> = state.get_code_modal_open();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
     let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_bottom: f32 = effective_bottom_clearance(
         init_safe,
@@ -1792,7 +1796,7 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
         let _: Effect =
             EuvOverlayStack::bind_signal(open, EXP_CODE_MODAL_OVERLAY_NAME, Z_INDEX_MODAL);
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_code_theme.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -1878,7 +1882,7 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[backdrop, page_node]);
+            UiThemeState::mark_owned(tree, &[backdrop, page_node]);
             tree.attach_scope(backdrop, modal_scope);
         },
         (),
@@ -1896,8 +1900,9 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
 /// # Returns
 ///
 /// - `NodeId` - Mounted canonical right slide-over drawer portal handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         MobileFilesDrawer {
             state: state.clone()
@@ -1918,7 +1923,7 @@ pub fn mount_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) 
 /// - `NodeId` - Mounted canonical right slide-over drawer portal handle.
 #[must_use]
 pub(crate) fn render_mobile_files_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let tree_body: NodeId = view! {
         CodeTreePane {
             state: state.clone()

@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `Vec<BuiltInVoiceModelSpec>` - Ordered catalog of 6 TTS models and 5 STT models.
 #[must_use]
-pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
+pub(crate) fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
     let mut breeze2: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
         VOICE_MODEL_ID_BREEZE2_TW.to_string(),
         VOICE_NAME_BREEZE2_TW.to_string(),
@@ -203,7 +203,7 @@ pub fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
 ///
 /// - `Option<BuiltInVoiceModelSpec>` - Matching catalog entry when found.
 #[must_use]
-pub fn find_voice_model_spec(model_id: &str) -> Option<BuiltInVoiceModelSpec> {
+pub(crate) fn find_voice_model_spec(model_id: &str) -> Option<BuiltInVoiceModelSpec> {
     let needle: &str = model_id.trim();
     builtin_voice_model_catalog()
         .into_iter()
@@ -215,8 +215,9 @@ pub fn find_voice_model_spec(model_id: &str) -> Option<BuiltInVoiceModelSpec> {
 /// # Returns
 ///
 /// - `&'static str` - HTTPS download URL for the cross-platform `sherpa-onnx` portable runtime.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn open_source_runtime_download_url() -> &'static str {
+pub(crate) fn open_source_runtime_download_url() -> &'static str {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         VOICE_RUNTIME_URL_MACOS_ARM64
@@ -261,7 +262,7 @@ fn resolve_voice_home_dir() -> Option<PathBuf> {
 /// - `PathBuf` - Resolved local JSON configuration file path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_voice_config_path() -> PathBuf {
+pub(crate) fn default_voice_config_path() -> PathBuf {
     resolve_voice_home_dir()
         .map(|h: PathBuf| h.join(AGENT_CONFIG_DIR_NAME).join(VOICE_CONFIG_FILE_NAME))
         .unwrap_or_else(|| PathBuf::from(AGENT_CONFIG_DIR_NAME).join(VOICE_CONFIG_FILE_NAME))
@@ -274,7 +275,7 @@ pub fn default_voice_config_path() -> PathBuf {
 /// - `PathBuf` - Relative `voice.json` path.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_voice_config_path() -> PathBuf {
+pub(crate) fn default_voice_config_path() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME).join(VOICE_CONFIG_FILE_NAME)
 }
 
@@ -285,7 +286,7 @@ pub fn default_voice_config_path() -> PathBuf {
 /// - `PathBuf` - Resolved local directory for downloaded open-source ONNX and GGML weights.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_voice_models_dir() -> PathBuf {
+pub(crate) fn default_voice_models_dir() -> PathBuf {
     resolve_voice_home_dir()
         .map(|h: PathBuf| {
             h.join(AGENT_CONFIG_DIR_NAME)
@@ -306,7 +307,7 @@ pub fn default_voice_models_dir() -> PathBuf {
 /// - `PathBuf` - Relative models directory path.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_voice_models_dir() -> PathBuf {
+pub(crate) fn default_voice_models_dir() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME)
         .join(VOICE_MODELS_PARENT_DIR)
         .join(VOICE_MODELS_SUBDIR_NAME)
@@ -319,7 +320,7 @@ pub fn default_voice_models_dir() -> PathBuf {
 /// - `PathBuf` - Resolved local directory for portable open-source voice runner binaries.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_voice_bin_dir() -> PathBuf {
+pub(crate) fn default_voice_bin_dir() -> PathBuf {
     resolve_voice_home_dir()
         .map(|h: PathBuf| {
             h.join(AGENT_CONFIG_DIR_NAME)
@@ -338,9 +339,10 @@ pub fn default_voice_bin_dir() -> PathBuf {
 /// # Returns
 ///
 /// - `PathBuf` - Relative bin directory path.
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_voice_bin_dir() -> PathBuf {
+pub(crate) fn default_voice_bin_dir() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME)
         .join(VOICE_BIN_PARENT_DIR)
         .join(VOICE_MODELS_SUBDIR_NAME)
@@ -357,7 +359,7 @@ pub fn default_voice_bin_dir() -> PathBuf {
 /// - `VoiceConfig` - Loaded and sanitized configuration or sanitized defaults when absent or invalid.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_voice_config(path: &Path) -> VoiceConfig {
+pub(crate) fn load_voice_config(path: &Path) -> VoiceConfig {
     let Ok(raw) = fs::read_to_string(path) else {
         return VoiceConfig::default().sanitized();
     };
@@ -377,7 +379,7 @@ pub fn load_voice_config(path: &Path) -> VoiceConfig {
 /// - `VoiceConfig` - Sanitized default voice configuration.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_voice_config(path: &Path) -> VoiceConfig {
+pub(crate) fn load_voice_config(path: &Path) -> VoiceConfig {
     let _: &Path = path;
     VoiceConfig::default().sanitized()
 }
@@ -392,8 +394,8 @@ pub fn load_voice_config(path: &Path) -> VoiceConfig {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on durable atomic write or error diagnostic.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String> {
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String> {
     let clean: VoiceConfig = config.sanitized();
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -420,8 +422,8 @@ pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String
 /// # Returns
 ///
 /// - `Result<(), String>` - Always returns `Ok(())` on WebAssembly.
-#[cfg(target_arch = "wasm32")]
-pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String> {
+#[cfg(all(test, target_arch = "wasm32"))]
+pub(crate) fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String> {
     let _: (&Path, &VoiceConfig) = (path, config);
     Ok(())
 }
@@ -435,8 +437,9 @@ pub fn save_voice_config(path: &Path, config: &VoiceConfig) -> Result<(), String
 /// # Returns
 ///
 /// - `Option<u64>` - Parsed total byte size when known and numeric.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn parse_content_range_total(header_val: &str) -> Option<u64> {
+pub(crate) fn parse_content_range_total(header_val: &str) -> Option<u64> {
     let (_, total_part): (&str, &str) = header_val.trim().rsplit_once('/')?;
     let trimmed: &str = total_part.trim();
     if trimmed == "*" || trimmed.is_empty() {
@@ -455,8 +458,9 @@ pub fn parse_content_range_total(header_val: &str) -> Option<u64> {
 /// # Returns
 ///
 /// - `String` - Clean extracted transcript text, or empty string when absent.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn parse_sherpa_stt_output(stdout: &str, stderr: &str) -> String {
+pub(crate) fn parse_sherpa_stt_output(stdout: &str, stderr: &str) -> String {
     for stream in [stdout, stderr] {
         for line in stream.lines().rev() {
             let trimmed: &str = line.trim();
@@ -567,7 +571,7 @@ fn find_model_weight_in_dir(dir: &Path, filename: &str, max_depth: usize) -> Opt
 ///
 /// - `PathBuf` - Resolved existing path or canonical per-model destination path.
 #[must_use]
-pub fn resolve_voice_model_path(models_dir: &Path, spec: &BuiltInVoiceModelSpec) -> PathBuf {
+pub(crate) fn resolve_voice_model_path(models_dir: &Path, spec: &BuiltInVoiceModelSpec) -> PathBuf {
     let filename: &str = spec.get_filename().as_str();
     let model_dir: PathBuf = models_dir.join(spec.get_id().as_str());
     let nested: PathBuf = model_dir.join(filename);
@@ -596,7 +600,7 @@ pub fn resolve_voice_model_path(models_dir: &Path, spec: &BuiltInVoiceModelSpec)
 ///
 /// - `Vec<String>` - Installed local catalog model identifiers.
 #[must_use]
-pub fn list_installed_voice_models(models_dir: &Path) -> Vec<String> {
+pub(crate) fn list_installed_voice_models(models_dir: &Path) -> Vec<String> {
     let mut installed: Vec<String> = Vec::new();
     for spec in builtin_voice_model_catalog() {
         let filename: &str = spec.get_filename().as_str();
@@ -825,7 +829,7 @@ fn compute_download_chunk_bounds(chunk_idx: usize, chunk_size: u64, total: u64) 
 ///
 /// - `Result<u64, String>` - Total bytes written on success or descriptive error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn download_url_to_file_with_progress<F>(
+pub(crate) fn download_url_to_file_with_progress<F>(
     url: &str,
     dest_path: &Path,
     on_progress: &mut F,
@@ -1189,7 +1193,7 @@ fn is_shared_library_filename(filename: &str) -> bool {
 /// - `&Path` - Extracted archive root directory.
 /// - `usize` - Remaining directory recursion depth.
 #[cfg(all(not(target_arch = "wasm32"), unix))]
-pub fn chmod_extracted_binaries(root: &Path, max_depth: usize) {
+pub(crate) fn chmod_extracted_binaries(root: &Path, max_depth: usize) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -1249,7 +1253,7 @@ fn clear_macos_quarantine(target: &Path, recursive: bool) {
 ///
 /// - `&Path` - Resolved runner executable path about to be spawned.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn prepare_runner_binary_for_exec(runner_bin: &Path) {
+pub(crate) fn prepare_runner_binary_for_exec(runner_bin: &Path) {
     let effective_bin: PathBuf = mirror_runner_binary_for_exec(runner_bin);
     let target_bin: &Path = effective_bin.as_path();
     #[cfg(unix)]
@@ -1327,7 +1331,7 @@ fn format_runner_spawn_error(runner_name: &str, err: &io::Error) -> String {
 ///
 /// - `Result<(), String>` - `Ok(())` when extraction succeeds or actionable error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn extract_archive_into_dir(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
+pub(crate) fn extract_archive_into_dir(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dest_dir)
         .map_err(|err: io::Error| format!("create extraction dir failed: {err}"))?;
     let name_lower: String = archive_path
@@ -1396,7 +1400,7 @@ pub fn extract_archive_into_dir(archive_path: &Path, dest_dir: &Path) -> Result<
 ///
 /// - `Result<PathBuf, String>` - Final local weight path on success or descriptive error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn download_voice_model_with_progress<F>(
+pub(crate) fn download_voice_model_with_progress<F>(
     spec: &BuiltInVoiceModelSpec,
     models_dir: &Path,
     on_progress: &mut F,
@@ -1529,7 +1533,7 @@ where
 ///
 /// - `Result<PathBuf, String>` - Final local weight path on success or descriptive error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn download_voice_model(
+pub(crate) fn download_voice_model(
     spec: &BuiltInVoiceModelSpec,
     models_dir: &Path,
 ) -> Result<PathBuf, String> {
@@ -1547,7 +1551,7 @@ pub fn download_voice_model(
 ///
 /// - `Result<PathBuf, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn download_voice_model(
+pub(crate) fn download_voice_model(
     spec: &BuiltInVoiceModelSpec,
     models_dir: &Path,
 ) -> Result<PathBuf, String> {
@@ -1566,7 +1570,7 @@ pub fn download_voice_model(
 ///
 /// - `Result<PathBuf, String>` - Path to the ready `sherpa-onnx-offline-tts` executable or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn ensure_voice_runner_installed_with_progress<F>(
+pub(crate) fn ensure_voice_runner_installed_with_progress<F>(
     bin_dir: &Path,
     on_progress: &mut F,
 ) -> Result<PathBuf, String>
@@ -1660,7 +1664,10 @@ fn push_runner_search_subdirs(
 /// - `Option<PathBuf>` - First matching executable file path on disk.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_binary_in_search_dirs(search_dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
+pub(crate) fn resolve_binary_in_search_dirs(
+    search_dirs: &[PathBuf],
+    names: &[&str],
+) -> Option<PathBuf> {
     for name in names.iter() {
         #[cfg(target_os = "windows")]
         let bin_name: String = if name.ends_with(".exe") {
@@ -1692,7 +1699,10 @@ pub fn resolve_binary_in_search_dirs(search_dirs: &[PathBuf], names: &[&str]) ->
 /// - `Option<PathBuf>` - First existing executable path on disk.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_voice_runner_binary_in_dir(bin_dir: &Path, names: &[&str]) -> Option<PathBuf> {
+pub(crate) fn resolve_voice_runner_binary_in_dir(
+    bin_dir: &Path,
+    names: &[&str],
+) -> Option<PathBuf> {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut search_dirs: Vec<PathBuf> = Vec::new();
     push_runner_search_subdirs(
@@ -1833,7 +1843,7 @@ fn mirror_exec_dir_contents(src_dir: &Path, dst_dir: &Path, mark_all_exec: bool)
 /// - `PathBuf` - Mirrored executable path inside `exec_root`, or `runner_bin` unchanged when already executable/system-managed.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn mirror_runner_binary_for_exec_in_dir(runner_bin: &Path, exec_root: &Path) -> PathBuf {
+pub(crate) fn mirror_runner_binary_for_exec_in_dir(runner_bin: &Path, exec_root: &Path) -> PathBuf {
     if !runner_bin.is_file() || exec_root.as_os_str().is_empty() {
         return runner_bin.to_path_buf();
     }
@@ -1924,7 +1934,7 @@ pub fn mirror_runner_binary_for_exec_in_dir(runner_bin: &Path, exec_root: &Path)
 /// - `PathBuf` - Executable path inside `EUV_AGENT_EXEC_DIR`, or `runner_bin` unchanged when `EUV_AGENT_EXEC_DIR` is unset.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
+pub(crate) fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
     let Ok(raw_exec_dir) = env::var(ENV_VAR_EUV_AGENT_EXEC_DIR) else {
         return runner_bin.to_path_buf();
     };
@@ -1944,9 +1954,10 @@ pub fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
 /// # Returns
 ///
 /// - `PathBuf` - Unchanged path on WebAssembly.
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
+pub(crate) fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
     runner_bin.to_path_buf()
 }
 
@@ -1959,9 +1970,9 @@ pub fn mirror_runner_binary_for_exec(runner_bin: &Path) -> PathBuf {
 /// # Returns
 ///
 /// - `Option<PathBuf>` - First matching native WAV player or `ffplay` binary path.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[must_use]
-pub fn resolve_wav_player_in_dirs(search_dirs: &[PathBuf]) -> Option<PathBuf> {
+pub(crate) fn resolve_wav_player_in_dirs(search_dirs: &[PathBuf]) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         resolve_binary_in_search_dirs(search_dirs, &[VOICE_CMD_AFPLAY, VOICE_CMD_FFPLAY])
@@ -1994,7 +2005,7 @@ pub fn resolve_wav_player_in_dirs(search_dirs: &[PathBuf]) -> Option<PathBuf> {
 /// - `Option<PathBuf>` - First existing executable path on disk.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_voice_runner_binary(names: &[&str]) -> Option<PathBuf> {
+pub(crate) fn resolve_voice_runner_binary(names: &[&str]) -> Option<PathBuf> {
     let bin_dir: PathBuf = default_voice_bin_dir();
     resolve_voice_runner_binary_in_dir(&bin_dir, names)
 }
@@ -2168,7 +2179,7 @@ fn find_model_dict_dir(base_dir: &Path, outer_dir: &Path, models_dir: &Path) -> 
 /// - `Vec<String>` - Discovered runner binary names (`sherpa-onnx-offline-tts`, `whisper-cli`, `piper`, `ffmpeg`, etc.).
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn list_open_source_voice_runners() -> Vec<String> {
+pub(crate) fn list_open_source_voice_runners() -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for name in VOICE_ALL_OPEN_RUNNERS.iter() {
         if resolve_voice_runner_binary(&[*name]).is_some() {
@@ -2183,9 +2194,10 @@ pub fn list_open_source_voice_runners() -> Vec<String> {
 /// # Returns
 ///
 /// - `Vec<String>` - Always empty on WebAssembly.
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn list_open_source_voice_runners() -> Vec<String> {
+pub(crate) fn list_open_source_voice_runners() -> Vec<String> {
     Vec::new()
 }
 
@@ -2199,7 +2211,7 @@ pub fn list_open_source_voice_runners() -> Vec<String> {
 ///
 /// - `bool` - `true` when any CJK Unified Ideograph or CJK punctuation character is present.
 #[must_use]
-pub fn text_contains_cjk(text: &str) -> bool {
+pub(crate) fn text_contains_cjk(text: &str) -> bool {
     text.chars().any(|ch: char| {
         let code: u32 = ch as u32;
         (0x3400..=0x4DBF).contains(&code)
@@ -2218,8 +2230,9 @@ pub fn text_contains_cjk(text: &str) -> bool {
 /// # Returns
 ///
 /// - `u32` - Clamped words-per-minute rate.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn tts_rate_to_macos_wpm(tts_rate: f32) -> u32 {
+pub(crate) fn tts_rate_to_macos_wpm(tts_rate: f32) -> u32 {
     let safe_rate: f32 = if tts_rate.is_finite() {
         safe_clamp_f32(tts_rate, VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
     } else {
@@ -2423,8 +2436,9 @@ fn strip_inline_markdown_for_speech(line: &str) -> String {
 /// # Returns
 ///
 /// - `usize` - Clamped background worker thread count derived from `available_parallelism`.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn optimal_voice_cpu_threads() -> usize {
+pub(crate) fn optimal_voice_cpu_threads() -> usize {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let cpus: usize = available_parallelism()
@@ -2448,7 +2462,7 @@ pub fn optimal_voice_cpu_threads() -> usize {
 ///
 /// - `u16` - Quantized integer rate bucket (`10..=40`).
 #[must_use]
-pub fn tts_rate_to_speed_bucket(tts_rate: f32) -> u16 {
+pub(crate) fn tts_rate_to_speed_bucket(tts_rate: f32) -> u16 {
     let clamped: f32 = if tts_rate.is_finite() {
         safe_clamp_f32(tts_rate, VOICE_TTS_RATE_MIN, VOICE_TTS_RATE_MAX)
     } else {
@@ -2467,7 +2481,7 @@ pub fn tts_rate_to_speed_bucket(tts_rate: f32) -> u16 {
 ///
 /// - `String` - Normalized lowercase collapsed phrase string.
 #[must_use]
-pub fn normalize_phrase_cache_text(text: &str) -> String {
+pub(crate) fn normalize_phrase_cache_text(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<&str>>()
         .join(" ")
@@ -2485,8 +2499,9 @@ pub fn normalize_phrase_cache_text(text: &str) -> String {
 /// # Returns
 ///
 /// - `Vec<i16>` - Smoothly enveloped signed 16-bit mono PCM samples (`55ms` duration).
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn generate_earcon_pcm_i16(kind: VoiceEarconKind, sample_rate_hz: u32) -> Vec<i16> {
+pub(crate) fn generate_earcon_pcm_i16(kind: VoiceEarconKind, sample_rate_hz: u32) -> Vec<i16> {
     let sr: u32 = sample_rate_hz.max(8_000);
     let total_samples: usize = ((u64::from(sr).saturating_mul(u64::from(VOICE_EARCON_DURATION_MS)))
         / 1_000)
@@ -2522,8 +2537,9 @@ pub fn generate_earcon_pcm_i16(kind: VoiceEarconKind, sample_rate_hz: u32) -> Ve
 /// # Returns
 ///
 /// - `i32` - Resolved non-negative Kokoro speaker ID.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_kokoro_speaker_id(voice_name: &str, text: &str) -> i32 {
+pub(crate) fn resolve_kokoro_speaker_id(voice_name: &str, text: &str) -> i32 {
     let trimmed: &str = voice_name.trim();
     if trimmed.is_empty() {
         return if text_contains_cjk(text) {
@@ -2566,8 +2582,9 @@ pub fn resolve_kokoro_speaker_id(voice_name: &str, text: &str) -> i32 {
 /// # Returns
 ///
 /// - `String` - Normalized text using only Breeze2-supported punctuation (`，`, `。`, `！`, `？`, `—`, `…`) and spoken Chinese digits.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn normalize_breeze2_tw_text(text: &str) -> String {
+pub(crate) fn normalize_breeze2_tw_text(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let len: usize = chars.len();
     let mut out: String = String::with_capacity(text.len().saturating_add(16));
@@ -2690,8 +2707,9 @@ pub fn normalize_breeze2_tw_text(text: &str) -> String {
 /// # Returns
 ///
 /// - `Vec<u8>` - Packed little-endian signed 16-bit mono PCM bytes (`samples.len() * 2` bytes).
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn float_samples_to_pcm_le_bytes(samples: &[f32]) -> Vec<u8> {
+pub(crate) fn float_samples_to_pcm_le_bytes(samples: &[f32]) -> Vec<u8> {
     let mut max_abs: f32 = 0.0;
     for &sample in samples.iter() {
         if sample.is_finite() {
@@ -2728,8 +2746,9 @@ pub fn float_samples_to_pcm_le_bytes(samples: &[f32]) -> Vec<u8> {
 /// # Returns
 ///
 /// - `Vec<u8>` - Packed little-endian raw PCM byte buffer (`samples.len() * 2` bytes).
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn pcm_i16_to_le_bytes(samples: &[i16]) -> Vec<u8> {
+pub(crate) fn pcm_i16_to_le_bytes(samples: &[i16]) -> Vec<u8> {
     let mut bytes: Vec<u8> = Vec::with_capacity(samples.len().saturating_mul(2));
     for &sample in samples.iter() {
         bytes.extend_from_slice(&sample.to_le_bytes());
@@ -2746,8 +2765,9 @@ pub fn pcm_i16_to_le_bytes(samples: &[i16]) -> Vec<u8> {
 /// # Returns
 ///
 /// - `Option<(u32, Vec<u8>)>` - Extracted PCM sample rate in Hz and raw `data` chunk bytes when valid.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn parse_wav_pcm_bytes(wav_bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
+pub(crate) fn parse_wav_pcm_bytes(wav_bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
     if wav_bytes.len() < 44 {
         return None;
     }
@@ -2803,8 +2823,9 @@ pub fn parse_wav_pcm_bytes(wav_bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
 /// # Returns
 ///
 /// - `Vec<u8>` - Complete RIFF/WAVE binary payload.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn encode_pcm_le_to_wav_bytes(sample_rate_hz: u32, pcm_le_bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn encode_pcm_le_to_wav_bytes(sample_rate_hz: u32, pcm_le_bytes: &[u8]) -> Vec<u8> {
     let sr: u32 = sample_rate_hz.max(8_000);
     let data_len: u32 = pcm_le_bytes.len().min(u32::MAX as usize) as u32;
     let riff_size: u32 = 36u32.saturating_add(data_len);
@@ -2837,8 +2858,9 @@ pub fn encode_pcm_le_to_wav_bytes(sample_rate_hz: u32, pcm_le_bytes: &[u8]) -> V
 /// # Returns
 ///
 /// - `Vec<u8>` - Complete RIFF/WAVE binary payload.
+#[cfg(test)]
 #[must_use]
-pub fn encode_pcm_i16_to_wav_bytes(sample_rate_hz: u32, samples: &[i16]) -> Vec<u8> {
+pub(crate) fn encode_pcm_i16_to_wav_bytes(sample_rate_hz: u32, samples: &[i16]) -> Vec<u8> {
     let raw_le: Vec<u8> = pcm_i16_to_le_bytes(samples);
     encode_pcm_le_to_wav_bytes(sample_rate_hz, &raw_le)
 }
@@ -2877,7 +2899,7 @@ pub(crate) fn warm_file_os_page_cache(path: &Path, max_bytes: usize) {
 ///
 /// - `String` - Sanitized natural spoken text ready for local open-source TTS.
 #[must_use]
-pub fn prepare_spoken_response_text(raw: &str) -> String {
+pub(crate) fn prepare_spoken_response_text(raw: &str) -> String {
     let without_think: String = strip_thinking_blocks_for_speech(raw);
     let mut lines_out: Vec<String> = Vec::new();
     let mut active_fence: Option<&'static str> = None;
@@ -2953,7 +2975,11 @@ pub fn prepare_spoken_response_text(raw: &str) -> String {
 ///
 /// - `Value` - Structured JSON payload ready for serialization.
 #[must_use]
-pub fn build_openai_tts_payload(config: &VoiceConfig, text: &str, prefer_wav: bool) -> Value {
+pub(crate) fn build_openai_tts_payload(
+    config: &VoiceConfig,
+    text: &str,
+    prefer_wav: bool,
+) -> Value {
     let clean: VoiceConfig = config.sanitized();
     let voice: &str = if clean.get_tts_voice_name().is_empty() {
         VOICE_OPENAI_DEFAULT_VOICE
@@ -3002,8 +3028,9 @@ pub fn build_openai_tts_payload(config: &VoiceConfig, text: &str, prefer_wav: bo
 /// # Returns
 ///
 /// - `Vec<u8>` - Complete multipart HTTP request body bytes.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_openai_stt_multipart_body(
+pub(crate) fn build_openai_stt_multipart_body(
     boundary: &str,
     audio_bytes: &[u8],
     filename: &str,
@@ -3041,27 +3068,6 @@ pub fn build_openai_stt_multipart_body(
     body
 }
 
-/// Synthesizes `text` into a local `.wav` file using the active open-source local neural or OpenAI-compatible TTS backend.
-///
-/// # Arguments
-///
-/// - `&str` - Non-empty text to synthesize.
-/// - `&VoiceConfig` - Active voice configuration selecting TTS model and rate.
-/// - `&Path` - Destination `.wav` file path.
-///
-/// # Returns
-///
-/// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata or actionable open-source model error diagnostic.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn synthesize_to_wav(
-    text: &str,
-    config: &VoiceConfig,
-    output_path: &Path,
-) -> Result<VoiceSynthesisResult, String> {
-    let models_dir: PathBuf = default_voice_models_dir();
-    synthesize_to_wav_in_dir(text, config, &models_dir, output_path)
-}
-
 /// Synthesizes `text` into `output_path` resolving open-source local TTS weights from `models_dir`.
 ///
 /// # Arguments
@@ -3074,8 +3080,8 @@ pub fn synthesize_to_wav(
 /// # Returns
 ///
 /// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata or actionable error diagnostic.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn synthesize_to_wav_in_dir(
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn synthesize_to_wav_in_dir(
     text: &str,
     config: &VoiceConfig,
     models_dir: &Path,
@@ -3099,7 +3105,7 @@ pub fn synthesize_to_wav_in_dir(
 ///
 /// - `Result<VoiceSynthesisResult, String>` - Synthesis metadata or actionable error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn synthesize_to_wav_in_dir_with_fallback(
+pub(crate) fn synthesize_to_wav_in_dir_with_fallback(
     text: &str,
     config: &VoiceConfig,
     models_dir: &Path,
@@ -3152,27 +3158,6 @@ pub fn synthesize_to_wav_in_dir_with_fallback(
     }
 }
 
-/// WebAssembly stub rejecting local WAV synthesis cleanly.
-///
-/// # Arguments
-///
-/// - `&str` - Ignored text on WebAssembly.
-/// - `&VoiceConfig` - Ignored configuration on WebAssembly.
-/// - `&Path` - Ignored output path on WebAssembly.
-///
-/// # Returns
-///
-/// - `Result<VoiceSynthesisResult, String>` - Unsupported error diagnostic on WebAssembly.
-#[cfg(target_arch = "wasm32")]
-pub fn synthesize_to_wav(
-    text: &str,
-    config: &VoiceConfig,
-    output_path: &Path,
-) -> Result<VoiceSynthesisResult, String> {
-    let _: (&str, &VoiceConfig, &Path) = (text, config, output_path);
-    Err(ERR_VOICE_WASM_UNSUPPORTED.to_string())
-}
-
 /// Transcribes a local 16 kHz audio file at `audio_path` using cross-platform open-source local ONNX/GGML STT or OpenAI-compatible API.
 ///
 /// # Arguments
@@ -3185,7 +3170,7 @@ pub fn synthesize_to_wav(
 ///
 /// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text and timing telemetry.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn transcribe_audio_file(
+pub(crate) fn transcribe_audio_file(
     audio_path: &Path,
     config: &VoiceConfig,
     models_dir: &Path,
@@ -3335,7 +3320,7 @@ pub(crate) fn transcribe_audio_file_with_fallback(
 ///
 /// - `Result<VoiceTranscriptionResult, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn transcribe_audio_file(
+pub(crate) fn transcribe_audio_file(
     audio_path: &Path,
     config: &VoiceConfig,
     models_dir: &Path,
@@ -3380,7 +3365,7 @@ pub(crate) fn build_voice_http_client(timeout_secs: u64) -> HttpClient {
 ///
 /// - `String` - Resolved bearer token or empty string when unset.
 #[must_use]
-pub fn resolve_voice_api_key_with_fallback(
+pub(crate) fn resolve_voice_api_key_with_fallback(
     config: &VoiceConfig,
     fallback_api_key: Option<&str>,
 ) -> String {
@@ -3404,7 +3389,10 @@ pub fn resolve_voice_api_key_with_fallback(
 ///
 /// - `String` - Effective trimmed base URL without trailing slash.
 #[must_use]
-pub fn resolve_voice_api_base_url(config: &VoiceConfig, fallback_base_url: Option<&str>) -> String {
+pub(crate) fn resolve_voice_api_base_url(
+    config: &VoiceConfig,
+    fallback_base_url: Option<&str>,
+) -> String {
     let direct_url: &str = config.get_api_base_url().trim().trim_end_matches('/');
     let direct_key: &str = config.get_api_key().trim();
     let fallback_trimmed: &str = fallback_base_url
@@ -3459,9 +3447,9 @@ pub(crate) fn make_voice_temp_path(stem: &str, ext: &str) -> PathBuf {
 /// # Returns
 ///
 /// - `Option<Vec<String>>` - Exact `--flag=value` argument vector, or `None` when a required sidecar file (such as `tokens.txt` for VITS/Piper/Breeze2) is absent.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[must_use]
-pub fn build_sherpa_tts_cli_args(
+pub(crate) fn build_sherpa_tts_cli_args(
     model_id: &str,
     weight_file: &Path,
     outer_model_dir: &Path,
@@ -3501,7 +3489,7 @@ pub fn build_sherpa_tts_cli_args(
 /// - `Option<Vec<String>>` - Exact `--flag=value` argument vector, or `None` when a required sidecar file is absent.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_sherpa_tts_cli_args_for_config(
+pub(crate) fn build_sherpa_tts_cli_args_for_config(
     config: &VoiceConfig,
     weight_file: &Path,
     outer_model_dir: &Path,
@@ -3687,8 +3675,9 @@ pub fn build_sherpa_tts_cli_args_for_config(
 /// # Returns
 ///
 /// - `Option<&'static str>` - Validated lowercase SenseVoice language code, or `None` when empty/`auto`.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn normalize_sensevoice_language(raw: &str) -> Option<&'static str> {
+pub(crate) fn normalize_sensevoice_language(raw: &str) -> Option<&'static str> {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(VOICE_LANG_AUTO) {
         return None;
@@ -3717,8 +3706,9 @@ pub fn normalize_sensevoice_language(raw: &str) -> Option<&'static str> {
 /// # Returns
 ///
 /// - `Option<String>` - First discovered AVFoundation audio selector such as `":0"` or `":1"`, or `None` when no audio inputs exist.
+#[cfg(any(test, target_os = "macos"))]
 #[must_use]
-pub fn parse_avfoundation_audio_device_index(listing: &str) -> Option<String> {
+pub(crate) fn parse_avfoundation_audio_device_index(listing: &str) -> Option<String> {
     let mut in_audio_section: bool = false;
     for line in listing.lines() {
         let lower: String = line.to_ascii_lowercase();
@@ -3823,7 +3813,7 @@ pub(crate) fn verify_recorder_child_started(child: &mut Child) -> Result<(), Str
 /// - `Vec<String>` - Exact `--flag=value` argument vector ready for `sherpa-onnx`.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_sherpa_stt_cli_args(
+pub(crate) fn build_sherpa_stt_cli_args(
     model_path: &Path,
     outer_model_dir: &Path,
     stt_language: &str,
@@ -4094,7 +4084,7 @@ fn find_named_file_recursive(
 /// - `Option<PathBuf>` - Existing path to `libsherpa-onnx-c-api` when installed.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_sherpa_capi_library_in_dir(bin_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_sherpa_capi_library_in_dir(bin_dir: &Path) -> Option<PathBuf> {
     if let Some(runner_bin) = resolve_voice_runner_binary_in_dir(bin_dir, &[VOICE_CMD_SHERPA_TTS])
         && let Some(bin_parent) = runner_bin.parent()
     {
@@ -4131,7 +4121,7 @@ pub fn resolve_sherpa_capi_library_in_dir(bin_dir: &Path) -> Option<PathBuf> {
 /// - `Option<PathBuf>` - Existing path to `libsherpa-onnx-c-api` when available.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_sherpa_capi_library() -> Option<PathBuf> {
+pub(crate) fn resolve_sherpa_capi_library() -> Option<PathBuf> {
     if let Ok(native_dir) = env::var(VOICE_ENV_NATIVE_LIB_DIR) {
         let trimmed: &str = native_dir.trim();
         if !trimmed.is_empty() {
@@ -4683,7 +4673,10 @@ pub(crate) fn build_warm_sherpa_model_spec(
 ///
 /// - `Result<(), String>` - `Ok(())` once resident weights are warm in RAM, or descriptive diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn warmup_warm_sherpa_tts(config: &VoiceConfig, models_dir: &Path) -> Result<(), String> {
+pub(crate) fn warmup_warm_sherpa_tts(
+    config: &VoiceConfig,
+    models_dir: &Path,
+) -> Result<(), String> {
     let clean: VoiceConfig = config.sanitized();
     let Some(model_spec) = build_warm_sherpa_model_spec(&clean, models_dir) else {
         return Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string());
@@ -4715,7 +4708,7 @@ pub fn warmup_warm_sherpa_tts(config: &VoiceConfig, models_dir: &Path) -> Result
 ///
 /// - `Result<WarmSherpaPcmOutput, String>` - In-memory raw PCM output with sample rate, elapsed ms, and warm-cache hit indicator.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn synthesize_warm_sherpa_pcm(
+pub(crate) fn synthesize_warm_sherpa_pcm(
     text: &str,
     config: &VoiceConfig,
     models_dir: &Path,
@@ -6258,20 +6251,30 @@ pub(crate) fn spawn_mic_recorder(
 ///
 /// - `Result<Child, String>` - Live PCM capture child process with `stdout` piped.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
+pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
+    let mut last_failure: Option<String> = None;
     if let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) {
         prepare_runner_binary_for_exec(&ffmpeg_bin);
         #[cfg(target_os = "macos")]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_MACOS, VOICE_FFMPEG_INPUT_MACOS);
+        let (fmt, input): (&str, String) = {
+            let discovered: String = discover_macos_avfoundation_audio_input(&ffmpeg_bin)
+                .unwrap_or_else(|| VOICE_FFMPEG_INPUT_MACOS.to_string());
+            (VOICE_FFMPEG_FMT_MACOS, discovered)
+        };
         #[cfg(target_os = "linux")]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX);
+        let (fmt, input): (&str, String) =
+            (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
         #[cfg(target_os = "windows")]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN);
+        let (fmt, input): (&str, String) =
+            (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        let (fmt, input): (&str, &str) = (VOICE_FFMPEG_FMT_FALLBACK, VOICE_FFMPEG_INPUT_FALLBACK);
-        return Command::new(&ffmpeg_bin)
+        let (fmt, input): (&str, String) = (
+            VOICE_FFMPEG_FMT_FALLBACK,
+            VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
+        );
+        let spawned: Result<Child, io::Error> = Command::new(&ffmpeg_bin)
             .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-            .arg(VOICE_FFMPEG_ARG_QUIET)
+            .arg(VOICE_FFMPEG_ARG_ERROR)
             .arg(VOICE_FFMPEG_ARG_FFLAGS)
             .arg(VOICE_FFMPEG_VAL_NOBUFFER)
             .arg(VOICE_FFMPEG_ARG_FLAGS)
@@ -6283,7 +6286,7 @@ pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             .arg("-f")
             .arg(fmt)
             .arg("-i")
-            .arg(input)
+            .arg(&input)
             .arg("-ac")
             .arg("1")
             .arg("-ar")
@@ -6293,13 +6296,23 @@ pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             .arg(VOICE_FFMPEG_VAL_PIPE1)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+            .stderr(Stdio::piped())
+            .spawn();
+        match spawned {
+            Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok(child),
+                Err(err) => {
+                    last_failure = Some(format!("ffmpeg ({fmt} {input}): {err}"));
+                }
+            },
+            Err(err) => {
+                last_failure = Some(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+            }
+        }
     }
     if let Some(rec_bin) = resolve_voice_runner_binary(&[VOICE_CMD_REC]) {
         prepare_runner_binary_for_exec(&rec_bin);
-        return Command::new(&rec_bin)
+        let spawned: Result<Child, io::Error> = Command::new(&rec_bin)
             .arg("-q")
             .arg("-t")
             .arg("raw")
@@ -6314,13 +6327,23 @@ pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             .arg("-")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_REC, &err));
+            .stderr(Stdio::piped())
+            .spawn();
+        match spawned {
+            Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok(child),
+                Err(err) => {
+                    last_failure = Some(format!("rec: {err}"));
+                }
+            },
+            Err(err) => {
+                last_failure = Some(format_runner_spawn_error(VOICE_CMD_REC, &err));
+            }
+        }
     }
     if let Some(sox_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SOX]) {
         prepare_runner_binary_for_exec(&sox_bin);
-        return Command::new(&sox_bin)
+        let spawned: Result<Child, io::Error> = Command::new(&sox_bin)
             .arg("-q")
             .arg("-d")
             .arg("-t")
@@ -6336,26 +6359,38 @@ pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             .arg("-")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_SOX, &err));
+            .stderr(Stdio::piped())
+            .spawn();
+        match spawned {
+            Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok(child),
+                Err(err) => {
+                    last_failure = Some(format!("sox: {err}"));
+                }
+            },
+            Err(err) => {
+                last_failure = Some(format_runner_spawn_error(VOICE_CMD_SOX, &err));
+            }
+        }
     }
     #[cfg(target_os = "linux")]
-    if let Some(parecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PARECORD]) {
-        return Command::new(&parecord_bin)
+    if let Some(parecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PARECORD])
+        && let Ok(mut child) = Command::new(&parecord_bin)
             .arg(VOICE_PARECORD_ARG_RAW)
             .arg(VOICE_PARECORD_ARG_RATE)
             .arg(VOICE_PARECORD_ARG_CHANNELS)
             .arg(VOICE_PARECORD_ARG_FORMAT)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_PARECORD, &err));
+        && verify_recorder_child_started(&mut child).is_ok()
+    {
+        return Ok(child);
     }
     #[cfg(target_os = "linux")]
-    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD]) {
-        return Command::new(&arecord_bin)
+    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD])
+        && let Ok(mut child) = Command::new(&arecord_bin)
             .arg("-q")
             .arg("-f")
             .arg(VOICE_LINUX_RAW_FORMAT)
@@ -6367,9 +6402,14 @@ pub fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             .arg("raw")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
-            .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_ARECORD, &err));
+        && verify_recorder_child_started(&mut child).is_ok()
+    {
+        return Ok(child);
+    }
+    if let Some(reason) = last_failure {
+        return Err(reason);
     }
     #[cfg(target_os = "android")]
     {
@@ -6489,7 +6529,7 @@ pub(crate) fn synthesize_to_pcm_in_dir_with_fallback(
 ///
 /// - `io::Result<Vec<i16>>` - Decoded signed 16-bit PCM samples (`empty` when cancelled or on EOF).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn read_pcm_frame_from_stdout_cancellable(
+pub(crate) fn read_pcm_frame_from_stdout_cancellable(
     reader: &mut BufReader<ChildStdout>,
     frame_samples: usize,
     stop_flag: &AtomicBool,
@@ -6527,47 +6567,10 @@ pub fn read_pcm_frame_from_stdout_cancellable(
 /// # Arguments
 ///
 /// - `&mut Child` - Running capture child process to terminate.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn kill_voice_capture_child(child: &mut Child) {
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn kill_voice_capture_child(child: &mut Child) {
     let _: Result<(), io::Error> = child.kill();
     let _: Result<ExitStatus, io::Error> = child.wait();
-}
-
-/// Reads one mono 16-bit little-endian PCM frame (`frame_samples` samples) from a live `ffmpeg` stdout pipe for real-time VAD analysis.
-///
-/// # Arguments
-///
-/// - `&mut BufReader<ChildStdout>` - Buffered stdout reader attached to a live `ffmpeg` PCM capture stream.
-/// - `usize` - Number of 16-bit PCM samples to read (e.g. `320` for a 20 ms frame at 16 kHz).
-///
-/// # Returns
-///
-/// - `io::Result<Vec<i16>>` - Decoded signed 16-bit PCM samples (`empty` on clean EOF).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn read_pcm_frame_from_stdout(
-    reader: &mut BufReader<ChildStdout>,
-    frame_samples: usize,
-) -> io::Result<Vec<i16>> {
-    let byte_len: usize = frame_samples.saturating_mul(2);
-    if byte_len == 0 {
-        return Ok(Vec::new());
-    }
-    let mut raw: Vec<u8> = vec![0u8; byte_len];
-    let mut filled: usize = 0;
-    while filled < byte_len {
-        let n: usize = reader.read(&mut raw[filled..])?;
-        if n == 0 {
-            break;
-        }
-        filled += n;
-    }
-    let sample_count: usize = filled / 2;
-    let mut out: Vec<i16> = Vec::with_capacity(sample_count);
-    let (pairs, _): (&[[u8; 2]], &[u8]) = raw[..sample_count * 2].as_chunks::<2>();
-    for pair in pairs.iter() {
-        out.push(i16::from_le_bytes(*pair));
-    }
-    Ok(out)
 }
 
 /// Plays a synthesized `.wav` (or `.mp3`) audio file non-blockingly using native OS WAV players first (`afplay` on macOS, `paplay`/`aplay` on Linux, PowerShell `SoundPlayer` on Windows) so TTS playback NEVER requires `ffmpeg` or `ffplay`.
@@ -6580,7 +6583,7 @@ pub fn read_pcm_frame_from_stdout(
 ///
 /// - `Result<Child, String>` - Tracked playback child process handle.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn play_wav_file(audio_path: &Path) -> Result<Child, String> {
+pub(crate) fn play_wav_file(audio_path: &Path) -> Result<Child, String> {
     spawn_audio_file_playback(audio_path)
 }
 
@@ -6708,7 +6711,7 @@ pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, Stri
 /// - `Option<NativeAudioPlaybackHook>` - Optional callback playing a local audio file natively.
 /// - `Option<NativeTtsSpeakHook>` - Optional callback speaking UTF-8 text natively.
 /// - `Option<NativeTtsStopHook>` - Optional callback stopping native playback or speech immediately.
-pub fn register_native_voice_bridge_hooks(
+pub(crate) fn register_native_voice_bridge_hooks(
     playback_hook: Option<NativeAudioPlaybackHook>,
     speak_hook: Option<NativeTtsSpeakHook>,
     stop_hook: Option<NativeTtsStopHook>,
@@ -6772,7 +6775,7 @@ pub(crate) fn invoke_native_tts_speak_hook(
 ///
 /// - `Option<NativeTtsIsSpeakingHook>` - Optional callback returning `true` while native TTS or audio playback is actively playing.
 /// - `Option<NativeSttTranscribeHook>` - Optional callback transcribing a local WAV/audio file with `(audio_path, language_hint)`.
-pub fn register_native_voice_extended_hooks(
+pub(crate) fn register_native_voice_extended_hooks(
     is_speaking_hook: Option<NativeTtsIsSpeakingHook>,
     stt_transcribe_hook: Option<NativeSttTranscribeHook>,
 ) {
@@ -6836,6 +6839,22 @@ pub(crate) fn invoke_native_stt_transcribe_hook(
     Some(hook(audio_path, language))
 }
 
+/// Returns `true` when a native mobile/host STT bridge hook is registered.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a host-provided STT callback is installed.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn has_native_stt_transcribe_hook() -> bool {
+    NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .is_some_and(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.stt_transcribe_hook.is_some()
+        })
+}
+
 /// Computes a real-time normalized [`VoiceAudioMeterSample`] (`rms` + 8 log-spaced Goertzel voice formant bands) from 16 kHz mono signed 16-bit PCM samples.
 ///
 /// # Arguments
@@ -6847,7 +6866,7 @@ pub(crate) fn invoke_native_stt_transcribe_hook(
 ///
 /// - `VoiceAudioMeterSample` - Clamped real-time RMS and 8-band spectrum sample.
 #[must_use]
-pub fn compute_pcm_meter_sample(
+pub(crate) fn compute_pcm_meter_sample(
     pcm_i16: &[i16],
     source: VoiceAudioMeterSource,
 ) -> VoiceAudioMeterSample {
@@ -6921,7 +6940,7 @@ pub(crate) fn compute_pcm_meter_sample_at_rate(
 ///
 /// - `AudioOutputRoute` - Classified output route (`Bluetooth`, `Headphones`, `Earpiece`, or `Speaker`).
 #[must_use]
-pub fn classify_audio_output_device_name(device_name: &str) -> AudioOutputRoute {
+pub(crate) fn classify_audio_output_device_name(device_name: &str) -> AudioOutputRoute {
     let lower: String = device_name.trim().to_ascii_lowercase();
     if lower.is_empty() {
         return AudioOutputRoute::Speaker;
@@ -6953,7 +6972,7 @@ pub fn classify_audio_output_device_name(device_name: &str) -> AudioOutputRoute 
 ///
 /// - `Option<AudioRouteQueryHook>` - Optional callback returning the live hardware [`AudioOutputRoute`].
 /// - `Option<AudioRouteSetHook>` - Optional callback switching the OS output route and returning the resulting route.
-pub fn register_platform_audio_output_route_hooks(
+pub(crate) fn register_platform_audio_output_route_hooks(
     query_hook: Option<AudioRouteQueryHook>,
     set_hook: Option<AudioRouteSetHook>,
 ) {
@@ -7074,7 +7093,7 @@ fn trigger_nonblocking_desktop_route_probe() {
 ///
 /// - `AudioOutputRoute` - Active route reported by the platform hook or cached non-blocking OS audio probe.
 #[must_use]
-pub fn detect_active_audio_output_route() -> AudioOutputRoute {
+pub(crate) fn detect_active_audio_output_route() -> AudioOutputRoute {
     let hook_opt: Option<AudioRouteQueryHook> = AUDIO_ROUTE_HOOKS
         .get()
         .and_then(|lock: &RwLock<AudioOutputRouteHooks>| lock.try_read().ok())
@@ -7100,7 +7119,7 @@ pub fn detect_active_audio_output_route() -> AudioOutputRoute {
 ///
 /// - `AudioOutputRoute` - Resulting active audio output route confirmed by the host platform or runtime cache.
 #[must_use]
-pub fn set_audio_output_route(route: AudioOutputRoute) -> AudioOutputRoute {
+pub(crate) fn set_audio_output_route(route: AudioOutputRoute) -> AudioOutputRoute {
     let hook_opt: Option<AudioRouteSetHook> = AUDIO_ROUTE_HOOKS
         .get()
         .and_then(|lock: &RwLock<AudioOutputRouteHooks>| lock.try_read().ok())
@@ -7122,7 +7141,7 @@ pub fn set_audio_output_route(route: AudioOutputRoute) -> AudioOutputRoute {
 ///
 /// - `AudioOutputRoute` - Newly applied active audio output route.
 #[must_use]
-pub fn cycle_audio_output_route(current: AudioOutputRoute) -> AudioOutputRoute {
+pub(crate) fn cycle_audio_output_route(current: AudioOutputRoute) -> AudioOutputRoute {
     let detected: AudioOutputRoute = detect_active_audio_output_route();
     let target: AudioOutputRoute = match current {
         AudioOutputRoute::Speaker => {

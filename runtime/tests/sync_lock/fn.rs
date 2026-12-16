@@ -2,32 +2,35 @@ use super::*;
 
 #[test]
 fn safe_clamp_f32_handles_finite_normal_and_inverted_bounds() {
-    assert_eq!(safe_clamp_f32(5.0, 0.0, 10.0), 5.0);
-    assert_eq!(safe_clamp_f32(-1.0, 0.0, 10.0), 0.0);
-    assert_eq!(safe_clamp_f32(11.0, 0.0, 10.0), 10.0);
-    assert_eq!(safe_clamp_f32(5.0, 10.0, 0.0), 5.0);
-    assert_eq!(safe_clamp_f32(-1.0, 10.0, 0.0), 0.0);
-    assert_eq!(safe_clamp_f32(11.0, 10.0, 0.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, 0.0, 10.0), 5.0);
+    assert_eq!(AgentSafeSync::clamp_f32(-1.0, 0.0, 10.0), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(11.0, 0.0, 10.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, 10.0, 0.0), 5.0);
+    assert_eq!(AgentSafeSync::clamp_f32(-1.0, 10.0, 0.0), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(11.0, 10.0, 0.0), 10.0);
 }
 
 #[test]
 fn safe_clamp_f32_normalizes_non_finite_values() {
-    assert_eq!(safe_clamp_f32(f32::NAN, 0.0, 10.0), 0.0);
-    assert_eq!(safe_clamp_f32(f32::INFINITY, 0.0, 10.0), 10.0);
-    assert_eq!(safe_clamp_f32(f32::NEG_INFINITY, 0.0, 10.0), 0.0);
-    assert_eq!(safe_clamp_f32(f32::NAN, 10.0, 0.0), 0.0);
-    assert_eq!(safe_clamp_f32(f32::INFINITY, 10.0, 0.0), 10.0);
-    assert_eq!(safe_clamp_f32(f32::NEG_INFINITY, 10.0, 0.0), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::NAN, 0.0, 10.0), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::INFINITY, 0.0, 10.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::NEG_INFINITY, 0.0, 10.0), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::NAN, 10.0, 0.0), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::INFINITY, 10.0, 0.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::NEG_INFINITY, 10.0, 0.0), 0.0);
 }
 
 #[test]
 fn safe_clamp_f32_normalizes_non_finite_bounds() {
-    assert_eq!(safe_clamp_f32(5.0, f32::NAN, 10.0), 10.0);
-    assert_eq!(safe_clamp_f32(5.0, 0.0, f32::NAN), 0.0);
-    assert_eq!(safe_clamp_f32(5.0, f32::NAN, f32::NAN), 0.0);
-    assert_eq!(safe_clamp_f32(5.0, f32::INFINITY, 10.0), 10.0);
-    assert_eq!(safe_clamp_f32(5.0, 0.0, f32::NEG_INFINITY), 0.0);
-    assert_eq!(safe_clamp_f32(5.0, f32::NEG_INFINITY, f32::INFINITY), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, f32::NAN, 10.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, 0.0, f32::NAN), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, f32::NAN, f32::NAN), 0.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, f32::INFINITY, 10.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, 0.0, f32::NEG_INFINITY), 0.0);
+    assert_eq!(
+        AgentSafeSync::clamp_f32(5.0, f32::NEG_INFINITY, f32::INFINITY),
+        0.0
+    );
 }
 
 #[test]
@@ -70,7 +73,7 @@ fn safe_rwlock_and_voice_phrase_cache_never_panic_on_contended_current_thread_to
         let entered: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let entered_bg: Arc<AtomicBool> = Arc::clone(&entered);
         let holder: JoinHandle<()> = spawn(move || {
-            let mut w: RwLockWriteGuard<'_, u64> = safe_rwlock_write(&holder_lock);
+            let mut w: RwLockWriteGuard<'_, u64> = AgentSafeSync::rwlock_write(&holder_lock);
             *w = 42;
             entered_bg.store(true, Ordering::Release);
             sleep(Duration::from_millis(15));
@@ -78,13 +81,13 @@ fn safe_rwlock_and_voice_phrase_cache_never_panic_on_contended_current_thread_to
         while !entered.load(Ordering::Acquire) {
             yield_now();
         }
-        let read_val: u64 = *safe_rwlock_read(&lock);
+        let read_val: u64 = *AgentSafeSync::rwlock_read(&lock);
         assert_eq!(read_val, 42);
         {
-            let mut w: RwLockWriteGuard<'_, u64> = safe_rwlock_write(&lock);
+            let mut w: RwLockWriteGuard<'_, u64> = AgentSafeSync::rwlock_write(&lock);
             *w = 99;
         }
-        assert_eq!(*safe_rwlock_read(&lock), 99);
+        assert_eq!(*AgentSafeSync::rwlock_read(&lock), 99);
         holder.join().expect("join holder thread");
 
         let cache_bg: VoicePhraseAudioCache = cache.clone();

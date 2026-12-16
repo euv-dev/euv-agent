@@ -267,7 +267,7 @@ pub(crate) fn finalize_task_run(
                 let max_retries: u32 = task.effective_max_retries();
                 if task.get_enabled() && retry_attempt < max_retries {
                     let next_attempt: u32 = retry_attempt.saturating_add(1);
-                    let backoff_secs: u64 = compute_schedule_retry_backoff_secs(
+                    let backoff_secs: u64 = ScheduledAgentTask::compute_retry_backoff_secs(
                         task.effective_retry_backoff_secs(),
                         retry_attempt,
                     );

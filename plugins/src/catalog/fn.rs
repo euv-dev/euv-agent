@@ -28,6 +28,7 @@ fn resolve_memory_path_for_registry(config_path: &Path) -> PathBuf {
 /// # Returns
 ///
 /// - `VoiceEngineHandle` - Initialized thread-safe voice runtime handle.
+#[cfg(test)]
 #[must_use]
 fn resolve_voice_engine_for_registry(config_path: &Path) -> VoiceEngineHandle {
     if let Some(parent) = config_path.parent()
@@ -37,11 +38,11 @@ fn resolve_voice_engine_for_registry(config_path: &Path) -> VoiceEngineHandle {
         let voice_models_dir: PathBuf = parent
             .join(VOICE_MODELS_PARENT_DIR)
             .join(VOICE_MODELS_SUBDIR_NAME);
-        let cfg: VoiceConfig = load_voice_config(&voice_cfg_path);
+        let cfg: VoiceConfig = VoiceEngineHandle::load_voice_config(&voice_cfg_path);
         return VoiceEngineHandle::new(cfg, voice_models_dir);
     }
     let cfg: VoiceConfig = VoiceConfig::default().sanitized();
-    VoiceEngineHandle::new(cfg, default_voice_models_dir())
+    VoiceEngineHandle::new(cfg, VoiceEngineHandle::default_models_dir())
 }
 
 /// Resolves the `analytics.json` persistence path sibling to `config_path`, or falls back to `~/.euv-agent/analytics.json`.
@@ -53,6 +54,7 @@ fn resolve_voice_engine_for_registry(config_path: &Path) -> VoiceEngineHandle {
 /// # Returns
 ///
 /// - `PathBuf` - Isolated or canonical `analytics.json` path.
+#[cfg(test)]
 #[must_use]
 fn resolve_analytics_path_for_registry(config_path: &Path) -> PathBuf {
     if let Some(parent) = config_path.parent()
@@ -60,7 +62,7 @@ fn resolve_analytics_path_for_registry(config_path: &Path) -> PathBuf {
     {
         return parent.join(ANALYTICS_FILE_NAME);
     }
-    default_analytics_path()
+    AnalyticsStore::default_path()
 }
 
 /// Registers all 18 first-party plugins (5 mandatory locked core + 13 optional toggleable) into `registry`.
@@ -68,15 +70,17 @@ fn resolve_analytics_path_for_registry(config_path: &Path) -> PathBuf {
 /// # Arguments
 ///
 /// - `&mut PluginRegistry` - Target microkernel plugin registry.
-pub fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
+#[cfg(test)]
+pub(crate) fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
     let subagents_path: PathBuf = registry
         .get_config_path()
         .parent()
         .filter(|p: &&Path| !p.as_os_str().is_empty())
         .map(|parent: &Path| parent.join(SUBAGENTS_CONFIG_FILE_NAME))
-        .unwrap_or_else(default_subagents_config_path);
-    let scheduler: AsyncSubAgentScheduler =
-        AsyncSubAgentScheduler::with_store(load_subagent_config_store(&subagents_path));
+        .unwrap_or_else(AsyncSubAgentScheduler::default_config_path);
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(
+        AsyncSubAgentScheduler::load_config_store(&subagents_path),
+    );
     register_all_first_party_plugins_with_scheduler(registry, scheduler);
 }
 
@@ -86,7 +90,8 @@ pub fn register_all_first_party_plugins(registry: &mut PluginRegistry) {
 ///
 /// - `&mut PluginRegistry` - Target microkernel plugin registry.
 /// - `AsyncSubAgentScheduler` - Shared asynchronous sub-agent scheduler owned by the host application.
-pub fn register_all_first_party_plugins_with_scheduler(
+#[cfg(test)]
+pub(crate) fn register_all_first_party_plugins_with_scheduler(
     registry: &mut PluginRegistry,
     scheduler: AsyncSubAgentScheduler,
 ) {
@@ -102,7 +107,8 @@ pub fn register_all_first_party_plugins_with_scheduler(
 /// - `&mut PluginRegistry` - Target microkernel plugin registry.
 /// - `AsyncSubAgentScheduler` - Shared asynchronous sub-agent scheduler owned by the host application.
 /// - `AnalyticsStore` - Shared local session usage analytics store owned by the host application.
-pub fn register_all_first_party_plugins_with_handles(
+#[cfg(test)]
+pub(crate) fn register_all_first_party_plugins_with_handles(
     registry: &mut PluginRegistry,
     scheduler: AsyncSubAgentScheduler,
     analytics_store: AnalyticsStore,
@@ -120,7 +126,7 @@ pub fn register_all_first_party_plugins_with_handles(
 /// - `AsyncSubAgentScheduler` - Shared asynchronous sub-agent scheduler owned by the host application.
 /// - `AnalyticsStore` - Shared local session usage analytics store owned by the host application.
 /// - `VoiceEngineHandle` - Shared cross-platform open-source voice engine handle owned by the host application.
-pub fn register_all_first_party_plugins_with_voice(
+pub(crate) fn register_all_first_party_plugins_with_voice(
     registry: &mut PluginRegistry,
     scheduler: AsyncSubAgentScheduler,
     analytics_store: AnalyticsStore,
@@ -132,7 +138,7 @@ pub fn register_all_first_party_plugins_with_voice(
         .parent()
         .filter(|p: &&Path| !p.as_os_str().is_empty())
         .map(|parent: &Path| parent.join(SUBAGENTS_CONFIG_FILE_NAME))
-        .unwrap_or_else(default_subagents_config_path);
+        .unwrap_or_else(AsyncSubAgentScheduler::default_config_path);
     let plugins: Vec<BoxedAgentPlugin> = vec![
         Box::new(CoreChatPlugin::create()),
         Box::new(CoreModelsPlugin::create()),

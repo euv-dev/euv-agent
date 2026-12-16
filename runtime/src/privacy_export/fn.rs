@@ -10,7 +10,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Result<SanitizedExportPayload, String>` - Verified non-bypassable [`SanitizedExportPayload`] or diagnostic error if serialization or post-condition verification failed.
-pub fn export_sanitized_transcript(
+pub(crate) fn export_sanitized_transcript(
     input: &ConversationExportInput,
     format: ExportFormat,
 ) -> Result<SanitizedExportPayload, String> {
@@ -49,7 +49,7 @@ pub fn export_sanitized_transcript(
 ///
 /// - `Result<PathBuf, String>` - Final written file path on success or filesystem error message.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_sanitized_export_to_dir(
+pub(crate) fn write_sanitized_export_to_dir(
     dir: &Path,
     filename_stem: &str,
     payload: &SanitizedExportPayload,
@@ -76,7 +76,7 @@ pub fn write_sanitized_export_to_dir(
 ///
 /// - `Result<PathBuf, String>` - Virtual destination path matching native naming.
 #[cfg(target_arch = "wasm32")]
-pub fn write_sanitized_export_to_dir(
+pub(crate) fn write_sanitized_export_to_dir(
     dir: &Path,
     filename_stem: &str,
     payload: &SanitizedExportPayload,

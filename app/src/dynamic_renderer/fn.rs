@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `EuvTone` - Canonical `euv-ui` semantic tone.
 #[must_use]
-pub fn map_dynamic_tone(tone: DynamicTone) -> EuvTone {
+pub(crate) fn map_dynamic_tone(tone: DynamicTone) -> EuvTone {
     match tone {
         DynamicTone::Neutral => EuvTone::Neutral,
         DynamicTone::Primary => EuvTone::Primary,
@@ -30,7 +30,7 @@ pub fn map_dynamic_tone(tone: DynamicTone) -> EuvTone {
 ///
 /// - `EuvChartKind` - Native vector `EuvChart` kind.
 #[must_use]
-pub fn map_dynamic_chart_kind(kind: DynamicChartKind) -> EuvChartKind {
+pub(crate) fn map_dynamic_chart_kind(kind: DynamicChartKind) -> EuvChartKind {
     match kind {
         DynamicChartKind::Bar => EuvChartKind::Bar,
         DynamicChartKind::Line => EuvChartKind::Line,
@@ -49,8 +49,9 @@ pub fn map_dynamic_chart_kind(kind: DynamicChartKind) -> EuvChartKind {
 /// # Returns
 ///
 /// - `NodeId` - Mounted native `euv-ui` scene node.
+#[cfg(test)]
 #[must_use]
-pub fn mount_dynamic_ui_block(
+pub(crate) fn mount_dynamic_ui_block(
     block: &DynamicUiBlock,
     state: &AgentClientState,
     tokens: ThemeTokens,
@@ -134,7 +135,7 @@ pub(crate) fn render_dynamic_ui_block(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let card_no_shrink: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -142,7 +143,7 @@ pub(crate) fn render_dynamic_ui_block(
     };
     let inner: NodeId = match block {
         DynamicUiBlock::MetricGrid { title, items } => {
-            let vp_w: f32 = use_viewport_size().get_untracked().get_width();
+            let vp_w: f32 = EuvHooks::use_viewport_size().get_untracked().get_width();
             let cols_per_row: usize = resolve_balanced_metric_grid_columns(items.len(), vp_w);
             let mut row_nodes: Vec<NodeId> = Vec::new();
             for chunk in items.chunks(cols_per_row) {
@@ -156,7 +157,7 @@ pub(crate) fn render_dynamic_ui_block(
                             tokens: live_tok
                         }
                     };
-                    let ctx_mg: Context = current_context();
+                    let ctx_mg: Context = Context::current();
                     ctx_mg.get_scene().with_write(
                         |tree: &mut SceneTree| {
                             if let Some(node) = tree.get_node_mut(card) {
@@ -438,7 +439,7 @@ pub(crate) fn render_dynamic_ui_block(
                     }
                 })
             });
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(q_node, q_scope);
@@ -758,8 +759,9 @@ pub(crate) fn render_dynamic_ui_block(
 /// # Returns
 ///
 /// - `NodeId` - Mounted interactive permission gate card handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_approval_gate_card(
+pub(crate) fn mount_approval_gate_card(
     approval_id: &str,
     title: &str,
     command_or_path: &str,
@@ -806,13 +808,13 @@ pub(crate) fn render_approval_gate_card(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let (warn_bg, _): (Color, Color) = EuvTone::Warning.colors(pal);
     let card_bg: Color = pal.get_card();
-    let header_bg: Color = blend_over(warn_bg.with_alpha(30), card_bg);
-    let code_bg: Color = blend_over(pal.get_muted().with_alpha(180), card_bg);
+    let header_bg: Color = ThemeTokens::blend_over(warn_bg.with_alpha(30), card_bg);
+    let code_bg: Color = ThemeTokens::blend_over(pal.get_muted().with_alpha(180), card_bg);
     let heading_fg: Color = pal.readable_foreground_with(pal.get_foreground(), header_bg);
     let code_fg: Color = pal.readable_foreground_with(pal.get_foreground(), code_bg);
     let summary_fg: Color = pal.readable_foreground_with(pal.get_muted_foreground(), card_bg);
@@ -1021,8 +1023,9 @@ pub(crate) fn render_approval_gate_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted sticky pending-approval dock handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_pending_approval_dock(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         PendingApprovalDock {
             state: state.clone()
@@ -1053,7 +1056,7 @@ pub(crate) fn render_pending_approval_dock(
         .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
     let st_dock: AgentClientState = state.clone();
     let build_pending_cards = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live_tok.get_palette();
         let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
         let mut pending_gates: Vec<&DynamicUiBlock> = Vec::new();
@@ -1124,7 +1127,7 @@ pub(crate) fn render_pending_approval_dock(
         }
         nodes
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let init_max_h: f32 = (vp_sig.get_untracked().get_height() * 0.42).clamp(160.0, 300.0);
     let dock_style: Style = style! {
@@ -1212,8 +1215,9 @@ pub(crate) fn render_pending_approval_dock(
 /// # Returns
 ///
 /// - `NodeId` - Mounted placeholder card handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_streaming_ui_placeholder(
+pub(crate) fn mount_streaming_ui_placeholder(
     tag: &str,
     bytes_received: usize,
     tokens: ThemeTokens,
@@ -1244,7 +1248,7 @@ pub(crate) fn render_streaming_ui_placeholder(
     bytes_received: usize,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let sk_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Number(48.0))
@@ -1304,8 +1308,9 @@ fn resolve_dynamic_tone_color(tone: DynamicTone, palette: ThemePalette) -> Color
 /// # Returns
 ///
 /// - `NodeId` - Mounted interactive WebView surface card node handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_webview_surface_card(
+pub(crate) fn mount_webview_surface_card(
     title: &str,
     url: &str,
     height_px: f32,
@@ -1344,7 +1349,7 @@ pub(crate) fn render_webview_surface_card(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let clean_title: String = if title.trim().is_empty() {
@@ -1582,7 +1587,7 @@ fn eval_dynamic_value_expr(expr: &str, eval_map: &BTreeMap<String, Value>) -> Va
         return Value::Null;
     }
     let expanded: String = if trimmed.contains("{{") {
-        interpolate_dynamic_template(trimmed, eval_map)
+        DynamicUiBlock::interpolate_template(trimmed, eval_map)
     } else {
         trimmed.to_string()
     };
@@ -1592,7 +1597,7 @@ fn eval_dynamic_value_expr(expr: &str, eval_map: &BTreeMap<String, Value>) -> Va
     if is_json_container && let Ok(parsed) = from_str::<Value>(clean) {
         return parsed;
     }
-    if let Ok(val) = evaluate_dynamic_expr(trimmed, eval_map)
+    if let Ok(val) = DynamicUiBlock::evaluate_expr(trimmed, eval_map)
         && !val.is_null()
     {
         return val;
@@ -1619,7 +1624,7 @@ fn eval_dynamic_index_expr(expr: &str, eval_map: &BTreeMap<String, Value>) -> Op
     if trimmed.is_empty() {
         return None;
     }
-    if let Ok(val) = evaluate_dynamic_expr(trimmed, eval_map) {
+    if let Ok(val) = DynamicUiBlock::evaluate_expr(trimmed, eval_map) {
         if let Some(u) = val.as_u64() {
             return Some(u as usize);
         }
@@ -1635,7 +1640,7 @@ fn eval_dynamic_index_expr(expr: &str, eval_map: &BTreeMap<String, Value>) -> Op
             return Some(u);
         }
     }
-    let expanded: String = interpolate_dynamic_template(trimmed, eval_map);
+    let expanded: String = DynamicUiBlock::interpolate_template(trimmed, eval_map);
     expanded.trim().parse::<usize>().ok()
 }
 
@@ -1845,14 +1850,15 @@ fn paint_dynamic_viewport_3d(
     }
     sorted_faces
         .sort_by(|a: &(f32, [usize; 3], f32), b: &(f32, [usize; 3], f32)| b.0.total_cmp(&a.0));
-    let edge_color: Color = blend_over(accent.with_alpha(230), pal.get_foreground());
+    let edge_color: Color = ThemeTokens::blend_over(accent.with_alpha(230), pal.get_foreground());
     for (_, tri, lum) in sorted_faces.into_iter() {
         let p0: Point = projected[tri[0]];
         let p1: Point = projected[tri[1]];
         let p2: Point = projected[tri[2]];
         let shade_alpha: u8 = ((1.0 - lum).clamp(0.0, 1.0) * 255.0).round() as u8;
         let face_col: Color =
-            blend_over(pal.get_background().with_alpha(shade_alpha), accent).with_alpha(195);
+            ThemeTokens::blend_over(pal.get_background().with_alpha(shade_alpha), accent)
+                .with_alpha(195);
         dl.push(DrawCommand::Triangle {
             p0,
             p1,
@@ -1895,7 +1901,7 @@ fn compare_dynamic_json_values_ui(a: &Value, b: &Value) -> cmp::Ordering {
     if let (Some(na), Some(nb)) = (a.as_f64(), b.as_f64()) {
         return na.partial_cmp(&nb).unwrap_or(cmp::Ordering::Equal);
     }
-    format_dynamic_value(a).cmp(&format_dynamic_value(b))
+    DynamicUiBlock::format_value(a).cmp(&DynamicUiBlock::format_value(b))
 }
 
 /// Core recursive sandboxed [`DynamicLogicOp`] executor supporting loops, functional transforms, subroutine calls, and live telemetry.
@@ -1938,12 +1944,12 @@ fn execute_dynamic_logic_ops_inner(
             break;
         }
         let eval_map: Cow<'_, BTreeMap<String, Value>> =
-            borrow_or_merge_dynamic_state(map, repeat_locals);
+            DynamicUiBlock::borrow_or_merge_state(map, repeat_locals);
         match op {
             DynamicLogicOp::SetState { key, value } => {
                 let resolved_val: Value = match value {
                     Value::String(raw) if raw.contains("{{") => {
-                        Value::String(interpolate_dynamic_template(raw, eval_map.as_ref()))
+                        Value::String(DynamicUiBlock::interpolate_template(raw, eval_map.as_ref()))
                     }
                     other => other.clone(),
                 };
@@ -1952,11 +1958,11 @@ fn execute_dynamic_logic_ops_inner(
             }
             DynamicLogicOp::SetPath { path, value_expr } => {
                 let next_val: Value = eval_dynamic_value_expr(value_expr, eval_map.as_ref());
-                set_dynamic_state_path(map, path, next_val);
+                DynamicUiBlock::set_state_path(map, path, next_val);
                 *dirty = true;
             }
             DynamicLogicOp::ToggleState { key } => {
-                let next_flag: bool = !map.get(key).is_some_and(value_is_truthy);
+                let next_flag: bool = !map.get(key).is_some_and(DynamicUiBlock::value_is_truthy);
                 let _: Option<Value> = map.insert(key.clone(), Value::Bool(next_flag));
                 *dirty = true;
             }
@@ -1982,7 +1988,7 @@ fn execute_dynamic_logic_ops_inner(
                 *dirty = true;
             }
             DynamicLogicOp::EvalExpr { target_key, expr } => {
-                match evaluate_dynamic_expr(expr, eval_map.as_ref()) {
+                match DynamicUiBlock::evaluate_expr(expr, eval_map.as_ref()) {
                     Ok(result) => {
                         let _: Option<Value> = map.insert(target_key.clone(), result);
                         *dirty = true;
@@ -1997,20 +2003,23 @@ fn execute_dynamic_logic_ops_inner(
                 url_expr,
                 title_expr,
             } => {
-                let url: String = resolve_dynamic_string_expr(url_expr, eval_map.as_ref());
-                let title: String = resolve_dynamic_string_expr(title_expr, eval_map.as_ref());
+                let url: String = DynamicUiBlock::resolve_string_expr(url_expr, eval_map.as_ref());
+                let title: String =
+                    DynamicUiBlock::resolve_string_expr(title_expr, eval_map.as_ref());
                 let _: bool = state.open_dynamic_webview(&url, &title);
             }
             DynamicLogicOp::CloseWebView => {
                 state.close_dynamic_webview();
             }
             DynamicLogicOp::CopyText { text_expr } => {
-                let text: String = resolve_dynamic_string_expr(text_expr, eval_map.as_ref());
-                let _: bool = current_context().copy_to_clipboard(&text);
+                let text: String =
+                    DynamicUiBlock::resolve_string_expr(text_expr, eval_map.as_ref());
+                let _: bool = Context::current().copy_to_clipboard(&text);
                 let _: bool = toast_sig.set(TOAST_COPIED_TO_CLIPBOARD.to_string());
             }
             DynamicLogicOp::SendPrompt { prompt_expr } => {
-                let prompt: String = resolve_dynamic_string_expr(prompt_expr, eval_map.as_ref());
+                let prompt: String =
+                    DynamicUiBlock::resolve_string_expr(prompt_expr, eval_map.as_ref());
                 if !prompt.trim().is_empty() {
                     state.submit_user_input(&prompt);
                 }
@@ -2019,14 +2028,15 @@ fn execute_dynamic_logic_ops_inner(
                 url_expr,
                 target_key,
             } => {
-                let url: String = resolve_dynamic_string_expr(url_expr, eval_map.as_ref());
-                if is_valid_dynamic_webview_url(&url) {
+                let url: String = DynamicUiBlock::resolve_string_expr(url_expr, eval_map.as_ref());
+                if DynamicUiBlock::is_valid_webview_url(&url) {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         let (tx, rx): DynamicFetchChannel = channel();
                         let fetch_url: String = url.clone();
                         let _: JoinHandle<()> = spawn(move || {
-                            let res: Result<String, String> = fetch_dynamic_ui_http_get(&fetch_url);
+                            let res: Result<String, String> =
+                                ProviderStepResponse::fetch_dynamic_ui_http_get(&fetch_url);
                             let _: Result<(), _> = tx.send(res);
                         });
                         let target_owned: String = target_key.clone();
@@ -2062,9 +2072,10 @@ fn execute_dynamic_logic_ops_inner(
                 then_ops,
                 else_ops,
             } => {
-                let cond_ok: bool = evaluate_dynamic_expr(condition_expr, eval_map.as_ref())
-                    .map(|val: Value| value_is_truthy(&val))
-                    .unwrap_or(false);
+                let cond_ok: bool =
+                    DynamicUiBlock::evaluate_expr(condition_expr, eval_map.as_ref())
+                        .map(|val: Value| DynamicUiBlock::value_is_truthy(&val))
+                        .unwrap_or(false);
                 drop(eval_map);
                 let branch: &[DynamicLogicOp] = if cond_ok { then_ops } else { else_ops };
                 execute_dynamic_logic_ops_inner(
@@ -2126,10 +2137,11 @@ fn execute_dynamic_logic_ops_inner(
                 let mut iter_count: usize = 0;
                 while iter_count < cap && !*returned && *steps <= MAX_DYNAMIC_LOGIC_STEPS {
                     let cur_eval: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(map, repeat_locals);
-                    let keep_going: bool = evaluate_dynamic_expr(condition_expr, cur_eval.as_ref())
-                        .map(|val: Value| value_is_truthy(&val))
-                        .unwrap_or(false);
+                        DynamicUiBlock::borrow_or_merge_state(map, repeat_locals);
+                    let keep_going: bool =
+                        DynamicUiBlock::evaluate_expr(condition_expr, cur_eval.as_ref())
+                            .map(|val: Value| DynamicUiBlock::value_is_truthy(&val))
+                            .unwrap_or(false);
                     drop(cur_eval);
                     if !keep_going {
                         break;
@@ -2152,10 +2164,11 @@ fn execute_dynamic_logic_ops_inner(
                 item_var,
                 predicate_expr,
             } => {
-                let src: Vec<Value> = lookup_dynamic_state_path(source_key, eval_map.as_ref())
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let src: Vec<Value> =
+                    DynamicUiBlock::lookup_state_path(source_key, eval_map.as_ref())
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
                 drop(eval_map);
                 let iv: &str = if item_var.trim().is_empty() {
                     DEFAULT_REPEAT_ITEM_VAR
@@ -2175,9 +2188,9 @@ fn execute_dynamic_logic_ops_inner(
                         Value::from(idx as u64),
                     );
                     let cur_eval: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(map, &loop_locals);
-                    if evaluate_dynamic_expr(predicate_expr, cur_eval.as_ref())
-                        .map(|v: Value| value_is_truthy(&v))
+                        DynamicUiBlock::borrow_or_merge_state(map, &loop_locals);
+                    if DynamicUiBlock::evaluate_expr(predicate_expr, cur_eval.as_ref())
+                        .map(|v: Value| DynamicUiBlock::value_is_truthy(&v))
                         .unwrap_or(false)
                     {
                         kept.push(item);
@@ -2193,10 +2206,11 @@ fn execute_dynamic_logic_ops_inner(
                 index_var,
                 value_expr,
             } => {
-                let src: Vec<Value> = lookup_dynamic_state_path(source_key, eval_map.as_ref())
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let src: Vec<Value> =
+                    DynamicUiBlock::lookup_state_path(source_key, eval_map.as_ref())
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
                 drop(eval_map);
                 let iv: &str = if item_var.trim().is_empty() {
                     DEFAULT_REPEAT_ITEM_VAR
@@ -2219,7 +2233,7 @@ fn execute_dynamic_logic_ops_inner(
                     let _: Option<Value> =
                         loop_locals.insert(idx_v.to_string(), Value::from(idx as u64));
                     let cur_eval: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(map, &loop_locals);
+                        DynamicUiBlock::borrow_or_merge_state(map, &loop_locals);
                     mapped.push(eval_dynamic_value_expr(value_expr, cur_eval.as_ref()));
                 }
                 let _: Option<Value> = map.insert(target_key.clone(), Value::Array(mapped));
@@ -2292,7 +2306,8 @@ fn execute_dynamic_logic_ops_inner(
                 *returned = true;
             }
             DynamicLogicOp::Toast { message_expr } => {
-                let msg: String = resolve_dynamic_string_expr(message_expr, eval_map.as_ref());
+                let msg: String =
+                    DynamicUiBlock::resolve_string_expr(message_expr, eval_map.as_ref());
                 let _: bool = toast_sig.set(msg);
             }
             DynamicLogicOp::AppendItem { key, value_expr } => {
@@ -2341,7 +2356,8 @@ fn execute_dynamic_logic_ops_inner(
                     && let Some(Value::Array(arr)) = map.get_mut(key)
                     && let Some(Value::Object(obj)) = arr.get_mut(idx)
                 {
-                    let next_flag: bool = !obj.get(field).is_some_and(value_is_truthy);
+                    let next_flag: bool =
+                        !obj.get(field).is_some_and(DynamicUiBlock::value_is_truthy);
                     let _: Option<Value> = obj.insert(field.clone(), Value::Bool(next_flag));
                     *dirty = true;
                 }
@@ -2365,7 +2381,7 @@ fn execute_dynamic_logic_ops_inner(
 /// - `&AgentClientState` - Shared client state for external effects.
 /// - `usize` - Current recursive nesting depth.
 /// - `DynamicLogicExecutionContext<'_>` - Handler registry, initial state, repeat locals, application ID and title.
-pub fn execute_dynamic_logic_ops_full(
+pub(crate) fn execute_dynamic_logic_ops_full(
     ops: &[DynamicLogicOp],
     app_state_sig: Signal<BTreeMap<String, Value>>,
     toast_sig: Signal<String>,
@@ -2409,7 +2425,8 @@ pub fn execute_dynamic_logic_ops_full(
 /// - `usize` - Current recursive nesting depth.
 /// - `&Rc<BTreeMap<String, Value>>` - Shared initial state snapshot.
 /// - `&BTreeMap<String, Value>` - Scoped repeat locals.
-pub fn execute_dynamic_logic_ops_with_context(
+#[cfg(test)]
+pub(crate) fn execute_dynamic_logic_ops_with_context(
     ops: &[DynamicLogicOp],
     app_state_sig: Signal<BTreeMap<String, Value>>,
     toast_sig: Signal<String>,
@@ -2521,13 +2538,13 @@ fn attach_dynamic_click_listener(
     let app_meta_c: Rc<(String, String)> = Rc::clone(&ctx_maps.3);
     let st_c: AgentClientState = state.clone();
     let lbl_owned: String = label_tpl.to_string();
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     ctx.on_click(node_id, move |ev: &Event| {
         let cur_state: BTreeMap<String, Value> = app_state_sig.get_untracked();
         let merged: Cow<'_, BTreeMap<String, Value>> =
-            borrow_or_merge_dynamic_state(&cur_state, &locals_c);
+            DynamicUiBlock::borrow_or_merge_state(&cur_state, &locals_c);
         let resolved_label: String = if lbl_owned.contains("{{") {
-            interpolate_dynamic_template(&lbl_owned, merged.as_ref())
+            DynamicUiBlock::interpolate_template(&lbl_owned, merged.as_ref())
         } else {
             lbl_owned.clone()
         };
@@ -2576,7 +2593,8 @@ fn attach_dynamic_click_listener(
 /// - `Signal<String>` - Reactive per-app toast banner signal.
 /// - `&AgentClientState` - Shared client state for `OpenWebView`, `CloseWebView`, `SendPrompt`, and `HttpFetch`.
 /// - `usize` - Current recursive `If` nesting depth.
-pub fn execute_dynamic_logic_ops(
+#[cfg(test)]
+pub(crate) fn execute_dynamic_logic_ops(
     ops: &[DynamicLogicOp],
     app_state_sig: Signal<BTreeMap<String, Value>>,
     toast_sig: Signal<String>,
@@ -2611,8 +2629,9 @@ pub fn execute_dynamic_logic_ops(
 /// # Returns
 ///
 /// - `NodeId` - Mounted interactive live app card handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_live_euv_app(
+pub(crate) fn mount_live_euv_app(
     app_id: &str,
     title: &str,
     initial_state: &BTreeMap<String, Value>,
@@ -2659,7 +2678,7 @@ pub(crate) fn render_live_euv_app(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let app_state_sig: Signal<BTreeMap<String, Value>> = Signal::new(initial_state.clone());
@@ -2726,11 +2745,12 @@ pub(crate) fn render_live_euv_app(
         Text::Overflow(TextOverflow::Ellipsis)
     };
     let toast_box_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(init_tok);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let visible: bool = !toast_sig.get().trim().is_empty();
-        let tint_bg: Color = blend_over(lp.get_primary().with_alpha(24), lp.get_card());
+        let tint_bg: Color =
+            ThemeTokens::blend_over(lp.get_primary().with_alpha(24), lp.get_card());
         style! {
             Width::Size(Length::Percent(100.0))
             if visible { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
@@ -2744,7 +2764,7 @@ pub(crate) fn render_live_euv_app(
         }
     };
     let toast_text_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(init_tok).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(init_tok).get_palette();
         style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::Medium)
@@ -2795,7 +2815,7 @@ pub(crate) fn render_live_euv_app(
             sync_st.sync_dynamic_app_state(&sync_meta.0, &sync_meta.1, latest);
         })
     });
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(root_card, state_sync_scope);
@@ -2852,7 +2872,7 @@ fn mount_euv_dynamic_children(
 /// - `NodeId` - Destination parent scene node handle.
 /// - `&[NodeId]` - Ordered mounted child handles to append.
 fn append_dynamic_children(parent: NodeId, children: &[NodeId]) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.append_children(parent, children);
@@ -2884,7 +2904,7 @@ fn mount_euv_dynamic_node(
 ) -> NodeId {
     let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
     let (handlers, initial_state, repeat_locals, app_meta): DynamicNodeCtxMaps = ctx_maps;
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let shared_maps: DynamicNodeCtxMaps = (
@@ -3020,8 +3040,8 @@ fn mount_euv_dynamic_node(
                 }
                 let st_snap: BTreeMap<String, Value> = app_state_sig.get();
                 let merged: Cow<'_, BTreeMap<String, Value>> =
-                    borrow_or_merge_dynamic_state(&st_snap, &title_locals);
-                interpolate_dynamic_template(&title_tpl, merged.as_ref())
+                    DynamicUiBlock::borrow_or_merge_state(&st_snap, &title_locals);
+                DynamicUiBlock::interpolate_template(&title_tpl, merged.as_ref())
             };
             let sub_closure = move || -> String {
                 if !sub_dynamic {
@@ -3029,8 +3049,8 @@ fn mount_euv_dynamic_node(
                 }
                 let st_snap: BTreeMap<String, Value> = app_state_sig.get();
                 let merged: Cow<'_, BTreeMap<String, Value>> =
-                    borrow_or_merge_dynamic_state(&st_snap, &sub_locals);
-                interpolate_dynamic_template(&sub_tpl, merged.as_ref())
+                    DynamicUiBlock::borrow_or_merge_state(&st_snap, &sub_locals);
+                DynamicUiBlock::interpolate_template(&sub_tpl, merged.as_ref())
             };
             let mounted: Vec<NodeId> = mount_euv_dynamic_children(
                 children,
@@ -3124,7 +3144,7 @@ fn mount_euv_dynamic_node(
             let state_tabs: AgentClientState = state.clone();
             let prev_dyn_tab: Cell<usize> = Cell::new(init_idx);
             let build_pane = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let tok_now: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 let idx: usize = active_tab_sig.get();
                 let switched: bool = prev_dyn_tab.replace(idx) != idx;
                 let Some(pane) = panes_owned.get(idx) else {
@@ -3151,7 +3171,7 @@ fn mount_euv_dynamic_node(
                 if switched {
                     let reduced_tab: bool = state_tabs.get_reduced_motion().get_untracked();
                     if let Some(&first_node) = mounted_pane.first() {
-                        current_context().get_scene().with_write(
+                        Context::current().get_scene().with_write(
                             |tree: &mut SceneTree| {
                                 animate_tab_content_enter(tree, first_node, reduced_tab);
                             },
@@ -3206,7 +3226,7 @@ fn mount_euv_dynamic_node(
                         }
                     })
                 });
-                let ctx: Context = current_context();
+                let ctx: Context = Context::current();
                 ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         tree.attach_scope(root_tabs, sync_scope);
@@ -3264,7 +3284,7 @@ fn mount_euv_dynamic_node(
             let locals_sc: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let meta_sc: Rc<(String, String)> = Rc::clone(&app_meta);
             let st_sc: AgentClientState = state.clone();
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             let scene_sc: SceneHandle = ctx.get_scene().clone();
             ctx.on_scroll(scroll_node, move |ev: &Event| {
                 let (dx, dy): (f32, f32) = match ev.get_kind() {
@@ -3396,8 +3416,8 @@ fn mount_euv_dynamic_node(
                 let text_closure = move || -> String {
                     let st_snap: BTreeMap<String, Value> = app_state_sig.get();
                     let merged: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(&st_snap, &txt_locals);
-                    interpolate_dynamic_template(&tpl, merged.as_ref())
+                        DynamicUiBlock::borrow_or_merge_state(&st_snap, &txt_locals);
+                    DynamicUiBlock::interpolate_template(&tpl, merged.as_ref())
                 };
                 view! {
                     text {
@@ -3442,8 +3462,8 @@ fn mount_euv_dynamic_node(
                 let hd_closure = move || -> String {
                     let st_snap: BTreeMap<String, Value> = app_state_sig.get();
                     let merged: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(&st_snap, &hd_locals);
-                    interpolate_dynamic_template(&tpl, merged.as_ref())
+                        DynamicUiBlock::borrow_or_merge_state(&st_snap, &hd_locals);
+                    DynamicUiBlock::interpolate_template(&tpl, merged.as_ref())
                 };
                 view! {
                     text {
@@ -3485,8 +3505,8 @@ fn mount_euv_dynamic_node(
                 let lbl_closure = move || -> String {
                     let st_snap: BTreeMap<String, Value> = app_state_sig.get();
                     let merged: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(&st_snap, &lbl_locals);
-                    interpolate_dynamic_template(&tpl, merged.as_ref())
+                        DynamicUiBlock::borrow_or_merge_state(&st_snap, &lbl_locals);
+                    DynamicUiBlock::interpolate_template(&tpl, merged.as_ref())
                 };
                 view! {
                     text {
@@ -3517,8 +3537,9 @@ fn mount_euv_dynamic_node(
             tone,
         } => {
             let init_state: BTreeMap<String, Value> = app_state_sig.get_untracked();
-            let resolved_title: String = interpolate_dynamic_template(title, &init_state);
-            let resolved_desc: String = interpolate_dynamic_template(description, &init_state);
+            let resolved_title: String = DynamicUiBlock::interpolate_template(title, &init_state);
+            let resolved_desc: String =
+                DynamicUiBlock::interpolate_template(description, &init_state);
             view! {
                 EuvAlert {
                     title: resolved_title
@@ -3532,10 +3553,10 @@ fn mount_euv_dynamic_node(
             let expr_owned: String = value_expr.clone();
             let lbl_owned: String = label.clone();
             let build_prog = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let tok_now: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 let lp: ThemePalette = tok_now.get_palette();
                 let map: BTreeMap<String, Value> = app_state_sig.get();
-                let raw_val: f32 = evaluate_dynamic_expr(&expr_owned, &map)
+                let raw_val: f32 = DynamicUiBlock::evaluate_expr(&expr_owned, &map)
                     .ok()
                     .and_then(|v: Value| v.as_f64())
                     .map(|n: f64| n as f32)
@@ -3553,7 +3574,7 @@ fn mount_euv_dynamic_node(
                 };
                 let mut out: Vec<NodeId> = Vec::with_capacity(2);
                 if !lbl_owned.trim().is_empty() {
-                    let expanded: String = interpolate_dynamic_template(&lbl_owned, &map);
+                    let expanded: String = DynamicUiBlock::interpolate_template(&lbl_owned, &map);
                     let lbl_style: Style = style! {
                         Text::Size(Length::Number(11.5))
                         Text::Color(lp.get_muted_foreground())
@@ -3584,7 +3605,7 @@ fn mount_euv_dynamic_node(
         EuvDynamicNode::Markdown { source } => {
             let src_tpl: String = source.clone();
             let init_md: String =
-                interpolate_dynamic_template(&src_tpl, &app_state_sig.get_untracked());
+                DynamicUiBlock::interpolate_template(&src_tpl, &app_state_sig.get_untracked());
             view! {
                 EuvMarkdown {
                     source: init_md
@@ -3598,7 +3619,7 @@ fn mount_euv_dynamic_node(
             code,
         } => {
             let init_code: String =
-                interpolate_dynamic_template(code, &app_state_sig.get_untracked());
+                DynamicUiBlock::interpolate_template(code, &app_state_sig.get_untracked());
             if !filename.trim().is_empty() {
                 view! {
                     EuvCodeBlock {
@@ -3676,8 +3697,8 @@ fn mount_euv_dynamic_node(
                 .iter()
                 .map(|kv: &DynamicKeyValue| {
                     EuvDescriptionItem::new(
-                        interpolate_dynamic_template(kv.get_key(), &map),
-                        interpolate_dynamic_template(kv.get_value(), &map),
+                        DynamicUiBlock::interpolate_template(kv.get_key(), &map),
+                        DynamicUiBlock::interpolate_template(kv.get_value(), &map),
                     )
                 })
                 .collect();
@@ -3712,7 +3733,7 @@ fn mount_euv_dynamic_node(
                 Flex::Shrink(FlexFactor::One)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
-                let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+                let lp: ThemePalette = UiThemeState::live_tokens_untracked(live_tok).get_palette();
                 let map: BTreeMap<String, Value> = app_state_sig.get_untracked();
                 let ox: f32 = bounds.get_x();
                 let oy: f32 = bounds.get_y();
@@ -3794,7 +3815,7 @@ fn mount_euv_dynamic_node(
                             tone,
                         } => {
                             let col: Color = resolve_dynamic_tone_color(*tone, lp);
-                            let expanded: String = interpolate_dynamic_template(text, &map);
+                            let expanded: String = DynamicUiBlock::interpolate_template(text, &map);
                             let mut ts: TextStyle = TextStyle::default();
                             let _: &mut TextStyle =
                                 ts.set_font_size(size.clamp(9.0, 48.0)).set_color(col);
@@ -3819,7 +3840,7 @@ fn mount_euv_dynamic_node(
                     painter: painter
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             let paint_scene: SceneHandle = ctx.get_scene().clone();
             let (canvas_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
@@ -3847,8 +3868,8 @@ fn mount_euv_dynamic_node(
             ..
         } => {
             let map: BTreeMap<String, Value> = app_state_sig.get_untracked();
-            let resolved_title: String = interpolate_dynamic_template(title, &map);
-            let resolved_url: String = interpolate_dynamic_template(url, &map);
+            let resolved_title: String = DynamicUiBlock::interpolate_template(title, &map);
+            let resolved_url: String = DynamicUiBlock::interpolate_template(url, &map);
             if !url.contains("{{") && !title.contains("{{") {
                 return view! {
                     WebviewSurfaceCard {
@@ -3865,10 +3886,11 @@ fn mount_euv_dynamic_node(
             let h_px: f32 = *height_px;
             let st_web: AgentClientState = state.clone();
             let build_web = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let tok_now: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 let live_map: BTreeMap<String, Value> = app_state_sig.get();
-                let next_title: String = interpolate_dynamic_template(&title_tpl, &live_map);
-                let next_url: String = interpolate_dynamic_template(&url_tpl, &live_map);
+                let next_title: String =
+                    DynamicUiBlock::interpolate_template(&title_tpl, &live_map);
+                let next_url: String = DynamicUiBlock::interpolate_template(&url_tpl, &live_map);
                 vec![view! {
                     WebviewSurfaceCard {
                         title: next_title
@@ -3900,8 +3922,9 @@ fn mount_euv_dynamic_node(
         } => {
             let init_state_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
             let init_merged: Cow<'_, BTreeMap<String, Value>> =
-                borrow_or_merge_dynamic_state(&init_state_snap, &repeat_locals);
-            let init_label: String = interpolate_dynamic_template(label, init_merged.as_ref());
+                DynamicUiBlock::borrow_or_merge_state(&init_state_snap, &repeat_locals);
+            let init_label: String =
+                DynamicUiBlock::interpolate_template(label, init_merged.as_ref());
             let clean_label: String = if init_label.trim().is_empty() {
                 LIVE_BTN_FALLBACK_LABEL.to_string()
             } else {
@@ -3969,7 +3992,7 @@ fn mount_euv_dynamic_node(
             let init_str: String = app_state_sig
                 .get_untracked()
                 .get(state_key)
-                .map(format_dynamic_value)
+                .map(DynamicUiBlock::format_value)
                 .unwrap_or_default();
             let input_sig: Signal<String> = Signal::new(init_str);
             let input_node: NodeId = view! {
@@ -3989,7 +4012,7 @@ fn mount_euv_dynamic_node(
                     let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
                     let prev_str: String = map
                         .get(&key_to_state)
-                        .map(format_dynamic_value)
+                        .map(DynamicUiBlock::format_value)
                         .unwrap_or_default();
                     if prev_str != typed {
                         let _: Option<Value> =
@@ -4009,12 +4032,12 @@ fn mount_euv_dynamic_node(
                     let map: BTreeMap<String, Value> = app_state_sig.get();
                     let next_str: String = map
                         .get(&key_from_state)
-                        .map(format_dynamic_value)
+                        .map(DynamicUiBlock::format_value)
                         .unwrap_or_default();
                     let _: bool = input_sig.set_if_changed(next_str);
                 })
             });
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(input_node, sync_scope);
@@ -4027,7 +4050,7 @@ fn mount_euv_dynamic_node(
             let init_checked: bool = app_state_sig
                 .get_untracked()
                 .get(state_key)
-                .is_some_and(value_is_truthy);
+                .is_some_and(DynamicUiBlock::value_is_truthy);
             let checked_sig: Signal<bool> = Signal::new(init_checked);
             let sw_node: NodeId = view! {
                 EuvSwitch {
@@ -4045,7 +4068,9 @@ fn mount_euv_dynamic_node(
                 let _: Effect = Effect::new(move || {
                     let flag: bool = checked_sig.get();
                     let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
-                    let prev: bool = map.get(&key_to_state).is_some_and(value_is_truthy);
+                    let prev: bool = map
+                        .get(&key_to_state)
+                        .is_some_and(DynamicUiBlock::value_is_truthy);
                     if prev != flag {
                         let _: Option<Value> = map.insert(key_to_state.clone(), Value::Bool(flag));
                         let _: bool = app_state_sig.set(map);
@@ -4061,11 +4086,13 @@ fn mount_euv_dynamic_node(
                 });
                 Effect::new(move || {
                     let map: BTreeMap<String, Value> = app_state_sig.get();
-                    let next_flag: bool = map.get(&key_from_state).is_some_and(value_is_truthy);
+                    let next_flag: bool = map
+                        .get(&key_from_state)
+                        .is_some_and(DynamicUiBlock::value_is_truthy);
                     let _: bool = checked_sig.set_if_changed(next_flag);
                 })
             });
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(sw_node, sync_scope);
@@ -4095,7 +4122,7 @@ fn mount_euv_dynamic_node(
                 .get_untracked()
                 .get(state_key)
                 .and_then(|v: &Value| v.as_f64())
-                .map(|n: f64| safe_clamp_f32(n as f32, lo, hi))
+                .map(|n: f64| AgentSafeSync::clamp_f32(n as f32, lo, hi))
                 .unwrap_or(lo);
             let slider_sig: Signal<f32> = Signal::new(init_num);
             let slider_node: NodeId = view! {
@@ -4113,8 +4140,11 @@ fn mount_euv_dynamic_node(
             let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
                     let raw: f32 = slider_sig.get();
-                    let quantized: f32 =
-                        safe_clamp_f32(((raw - lo) / step_val).round() * step_val + lo, lo, hi);
+                    let quantized: f32 = AgentSafeSync::clamp_f32(
+                        ((raw - lo) / step_val).round() * step_val + lo,
+                        lo,
+                        hi,
+                    );
                     let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
                     let prev: f32 = map
                         .get(&key_to_state)
@@ -4140,7 +4170,7 @@ fn mount_euv_dynamic_node(
                     if let Some(next_num) = map
                         .get(&key_from_state)
                         .and_then(|v: &Value| v.as_f64())
-                        .map(|n: f64| safe_clamp_f32(n as f32, lo, hi))
+                        .map(|n: f64| AgentSafeSync::clamp_f32(n as f32, lo, hi))
                     {
                         let cur: f32 = slider_sig.get_untracked();
                         if (cur - next_num).abs() > 1e-4 {
@@ -4149,7 +4179,7 @@ fn mount_euv_dynamic_node(
                     }
                 })
             });
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(slider_node, sync_scope);
@@ -4163,7 +4193,7 @@ fn mount_euv_dynamic_node(
             let init_str: String = app_state_sig
                 .get_untracked()
                 .get(state_key)
-                .map(format_dynamic_value)
+                .map(DynamicUiBlock::format_value)
                 .unwrap_or_default();
             let init_idx: usize = opts
                 .iter()
@@ -4192,7 +4222,7 @@ fn mount_euv_dynamic_node(
                         let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
                         let prev: String = map
                             .get(&key_to_state)
-                            .map(format_dynamic_value)
+                            .map(DynamicUiBlock::format_value)
                             .unwrap_or_default();
                         if prev != *chosen {
                             let _: Option<Value> =
@@ -4213,7 +4243,7 @@ fn mount_euv_dynamic_node(
                     let map: BTreeMap<String, Value> = app_state_sig.get();
                     let current_str: String = map
                         .get(&key_from_state)
-                        .map(format_dynamic_value)
+                        .map(DynamicUiBlock::format_value)
                         .unwrap_or_default();
                     if let Some(idx) = opts_from_state
                         .iter()
@@ -4223,7 +4253,7 @@ fn mount_euv_dynamic_node(
                     }
                 })
             });
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(sel_node, sync_scope);
@@ -4247,9 +4277,9 @@ fn mount_euv_dynamic_node(
             let st_c: AgentClientState = state.clone();
             let init_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
             let init_merged: Cow<'_, BTreeMap<String, Value>> =
-                borrow_or_merge_dynamic_state(&init_snap, &locals_c);
-            let init_ok: bool = evaluate_dynamic_expr(&cond_expr, init_merged.as_ref())
-                .map(|val: Value| value_is_truthy(&val))
+                DynamicUiBlock::borrow_or_merge_state(&init_snap, &locals_c);
+            let init_ok: bool = DynamicUiBlock::evaluate_expr(&cond_expr, init_merged.as_ref())
+                .map(|val: Value| DynamicUiBlock::value_is_truthy(&val))
                 .unwrap_or(false);
             let branch_sig: Signal<bool> = Signal::new(init_ok);
             let cond_expr_eff: String = cond_expr;
@@ -4258,15 +4288,15 @@ fn mount_euv_dynamic_node(
                 Effect::new(move || {
                     let st_now: BTreeMap<String, Value> = app_state_sig.get();
                     let merged: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(&st_now, &locals_eff);
-                    let ok: bool = evaluate_dynamic_expr(&cond_expr_eff, merged.as_ref())
-                        .map(|val: Value| value_is_truthy(&val))
+                        DynamicUiBlock::borrow_or_merge_state(&st_now, &locals_eff);
+                    let ok: bool = DynamicUiBlock::evaluate_expr(&cond_expr_eff, merged.as_ref())
+                        .map(|val: Value| DynamicUiBlock::value_is_truthy(&val))
                         .unwrap_or(false);
                     let _: bool = branch_sig.set_if_changed(ok);
                 })
             });
             let build_branch = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let tok_now: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 let ok: bool = branch_sig.get();
                 let active_nodes: &[EuvDynamicNode] = if ok { &then_owned } else { &else_owned };
                 active_nodes
@@ -4299,7 +4329,7 @@ fn mount_euv_dynamic_node(
                     bind_children: build_branch
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(cond_node, cond_scope);
@@ -4335,9 +4365,9 @@ fn mount_euv_dynamic_node(
             let st_r: AgentClientState = state.clone();
             let init_snap: BTreeMap<String, Value> = app_state_sig.get_untracked();
             let init_merged: Cow<'_, BTreeMap<String, Value>> =
-                borrow_or_merge_dynamic_state(&init_snap, &parent_locals);
+                DynamicUiBlock::borrow_or_merge_state(&init_snap, &parent_locals);
             let init_items: Vec<Value> =
-                lookup_dynamic_state_path(&key_owned, init_merged.as_ref())
+                DynamicUiBlock::lookup_state_path(&key_owned, init_merged.as_ref())
                     .and_then(|val: &Value| val.as_array())
                     .cloned()
                     .unwrap_or_default();
@@ -4348,9 +4378,9 @@ fn mount_euv_dynamic_node(
                 Effect::new(move || {
                     let st_now: BTreeMap<String, Value> = app_state_sig.get();
                     let merged: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(&st_now, &locals_eff);
+                        DynamicUiBlock::borrow_or_merge_state(&st_now, &locals_eff);
                     let next_items: Vec<Value> =
-                        lookup_dynamic_state_path(&key_eff, merged.as_ref())
+                        DynamicUiBlock::lookup_state_path(&key_eff, merged.as_ref())
                             .and_then(|val: &Value| val.as_array())
                             .cloned()
                             .unwrap_or_default();
@@ -4358,7 +4388,7 @@ fn mount_euv_dynamic_node(
                 })
             });
             let build_rows = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let tok_now: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 let lp: ThemePalette = tok_now.get_palette();
                 let items_slice: Vec<Value> = items_sig.get();
                 if items_slice.is_empty() {
@@ -4373,9 +4403,9 @@ fn mount_euv_dynamic_node(
                     };
                     let st_now: BTreeMap<String, Value> = app_state_sig.get_untracked();
                     let merged: Cow<'_, BTreeMap<String, Value>> =
-                        borrow_or_merge_dynamic_state(&st_now, &parent_locals);
+                        DynamicUiBlock::borrow_or_merge_state(&st_now, &parent_locals);
                     let empty_str: String =
-                        interpolate_dynamic_template(&empty_owned, merged.as_ref());
+                        DynamicUiBlock::interpolate_template(&empty_owned, merged.as_ref());
                     return vec![view! {
                         text {
                             style: empty_style
@@ -4416,7 +4446,7 @@ fn mount_euv_dynamic_node(
                     bind_children: build_rows
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(repeat_node, repeat_scope);
@@ -4439,15 +4469,18 @@ fn mount_euv_dynamic_node(
             let stat_tone: DynamicTone = *tone;
             let locals_s: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let build_stat = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let tok_now: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 let lp: ThemePalette = tok_now.get_palette();
                 let lg: ThemeGeometry = tok_now.get_geometry();
                 let st_snap: BTreeMap<String, Value> = app_state_sig.get();
                 let merged: Cow<'_, BTreeMap<String, Value>> =
-                    borrow_or_merge_dynamic_state(&st_snap, &locals_s);
-                let exp_lbl: String = interpolate_dynamic_template(&lbl_tpl, merged.as_ref());
-                let exp_val: String = interpolate_dynamic_template(&val_tpl, merged.as_ref());
-                let exp_delta: String = interpolate_dynamic_template(&delta_tpl, merged.as_ref());
+                    DynamicUiBlock::borrow_or_merge_state(&st_snap, &locals_s);
+                let exp_lbl: String =
+                    DynamicUiBlock::interpolate_template(&lbl_tpl, merged.as_ref());
+                let exp_val: String =
+                    DynamicUiBlock::interpolate_template(&val_tpl, merged.as_ref());
+                let exp_delta: String =
+                    DynamicUiBlock::interpolate_template(&delta_tpl, merged.as_ref());
                 let tone_col: Color = resolve_dynamic_tone_color(stat_tone, lp);
                 let card_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
@@ -4565,7 +4598,7 @@ fn mount_euv_dynamic_node(
                     let _: bool = active_sig.set_if_changed(next_idx);
                 })
             });
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(steps_node, steps_scope);
@@ -4581,7 +4614,7 @@ fn mount_euv_dynamic_node(
         } => {
             let init_merged: BTreeMap<String, Value> =
                 merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
-            let expanded_title: String = interpolate_dynamic_template(title, &init_merged);
+            let expanded_title: String = DynamicUiBlock::interpolate_template(title, &init_merged);
             let clean_title: String = if expanded_title.trim().is_empty() {
                 COLLAPSIBLE_FALLBACK_TITLE.to_string()
             } else {
@@ -4620,15 +4653,15 @@ fn mount_euv_dynamic_node(
             let items_owned: Vec<DynamicKeyValue> = items.clone();
             let locals_kv: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let build_kv = move || -> Vec<NodeId> {
-                let tok_now: ThemeTokens = use_live_tokens(live_tok);
+                let tok_now: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 let merged: BTreeMap<String, Value> =
                     merged_dynamic_state(&app_state_sig.get(), &locals_kv);
                 let desc_items: Vec<EuvDescriptionItem> = items_owned
                     .iter()
                     .map(|kv: &DynamicKeyValue| {
                         EuvDescriptionItem::new(
-                            interpolate_dynamic_template(kv.get_key(), &merged),
-                            interpolate_dynamic_template(kv.get_value(), &merged),
+                            DynamicUiBlock::interpolate_template(kv.get_key(), &merged),
+                            DynamicUiBlock::interpolate_template(kv.get_value(), &merged),
                         )
                     })
                     .collect();
@@ -4677,7 +4710,7 @@ fn mount_euv_dynamic_node(
                 Flex::Shrink(FlexFactor::One)
             };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
-                let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+                let lp: ThemePalette = UiThemeState::live_tokens_untracked(live_tok).get_palette();
                 let merged: BTreeMap<String, Value> =
                     merged_dynamic_state(&app_state_sig.get_untracked(), &locals_cv);
                 let ox: f32 = bounds.get_x();
@@ -4802,7 +4835,8 @@ fn mount_euv_dynamic_node(
                         } => {
                             let col: Color = parse_dynamic_hex_color(color)
                                 .unwrap_or_else(|| resolve_dynamic_tone_color(*tone, lp));
-                            let expanded: String = interpolate_dynamic_template(text, &merged);
+                            let expanded: String =
+                                DynamicUiBlock::interpolate_template(text, &merged);
                             let mut ts: TextStyle = TextStyle::default();
                             let _: &mut TextStyle =
                                 ts.set_font_size(size.clamp(9.0, 48.0)).set_color(col);
@@ -4827,7 +4861,7 @@ fn mount_euv_dynamic_node(
                     painter: painter
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             let paint_scene: SceneHandle = ctx.get_scene().clone();
             let (canvas_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
@@ -4856,7 +4890,7 @@ fn mount_euv_dynamic_node(
         } => {
             let init_merged: BTreeMap<String, Value> =
                 merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
-            let resolved_title: String = interpolate_dynamic_template(title, &init_merged);
+            let resolved_title: String = DynamicUiBlock::interpolate_template(title, &init_merged);
             let display_title: String = if resolved_title.trim().is_empty() {
                 VIEWPORT3D_FALLBACK_TITLE.to_string()
             } else {
@@ -4895,7 +4929,7 @@ fn mount_euv_dynamic_node(
             let (mesh_verts, mesh_tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) =
                 build_dynamic_3d_mesh(shape_val);
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
-                let lp: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+                let lp: ThemePalette = UiThemeState::live_tokens_untracked(live_tok).get_palette();
                 let accent: Color = accent_override.unwrap_or_else(|| lp.get_primary());
                 paint_dynamic_viewport_3d(
                     dl,
@@ -4913,7 +4947,7 @@ fn mount_euv_dynamic_node(
                     painter: painter
                 }
             };
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             let drag_down: Rc<Cell<bool>> = Rc::clone(&dragging);
             let pt_down: Rc<Cell<(f32, f32)>> = Rc::clone(&last_pt);
             ctx.on_pointer_down(canvas_node, move |ev: &Event| {

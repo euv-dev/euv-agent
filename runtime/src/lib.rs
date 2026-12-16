@@ -54,7 +54,7 @@ use std::{
     ffi::{CStr, CString, NulError, OsString, c_char, c_float, c_void},
     fmt::{self, Debug, Formatter},
     fs::{OpenOptions, ReadDir},
-    io::{BufReader, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
     mem::transmute,
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroUsize,
@@ -77,7 +77,7 @@ use std::{
     f32::consts::PI,
     ffi::OsStr,
     fs::{self, DirEntry, File, Metadata},
-    io::{self, BufRead, Read},
+    io::{self, Read},
     mem::take,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Component, Path, PathBuf},
@@ -97,9 +97,8 @@ use std::{
 use {
     chrono::Local,
     euv_agent_kernel::{
-        ExternalToolExecutor, PluginRegistry, SharedToolExecutor, VAR_ARGS, VAR_ARGS_JSON,
-        VAR_PLUGIN_ID, VAR_WORKSPACE, VAR_WORKSPACE_NAME, render_block_template_vars,
-        render_template_vars,
+        ExternalDynamicPlugin, ExternalToolExecutor, PluginRegistry, SharedToolExecutor, VAR_ARGS,
+        VAR_ARGS_JSON, VAR_PLUGIN_ID, VAR_WORKSPACE, VAR_WORKSPACE_NAME,
     },
     euv_agent_protocol::*,
     lombok_macros::{Data, New},
@@ -109,7 +108,6 @@ use {
 };
 #[cfg(not(target_arch = "wasm32"))]
 use {
-    euv_agent_kernel::load_plugin_registry_config,
     http_request::{HttpClient, HttpResponse, RequestBuilder, RequestError},
     serde_json::{from_slice, from_value, to_vec},
     tokio::{

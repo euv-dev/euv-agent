@@ -10,8 +10,8 @@ use super::*;
 ///
 /// - `bool` - `true` when all non-essential UI animations must settle instantaneously (`0ms`).
 #[must_use]
-pub fn is_app_reduced_motion(state: &AgentClientState) -> bool {
-    state.get_reduced_motion().get_untracked() || is_reduced_motion()
+pub(crate) fn is_app_reduced_motion(state: &AgentClientState) -> bool {
+    state.get_reduced_motion().get_untracked() || ThemeTokens::is_reduced_motion()
 }
 
 /// Resets opacity and 2D transform to settled identity values and cancels any active transitions on `node`.
@@ -20,7 +20,7 @@ pub fn is_app_reduced_motion(state: &AgentClientState) -> bool {
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Target scene node to snap cleanly to rest state.
-pub fn snap_node_motion_rest(tree: &mut SceneTree, node: NodeId) {
+pub(crate) fn snap_node_motion_rest(tree: &mut SceneTree, node: NodeId) {
     tree.cancel_node_transitions(node);
     if let Some(scene_node) = tree.get_node_mut(node) {
         let _: &mut PaintStyle = scene_node
@@ -39,7 +39,7 @@ pub fn snap_node_motion_rest(tree: &mut SceneTree, node: NodeId) {
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Interactive target node handle.
 /// - `bool` - When `true`, snaps immediately without scheduling any animation frames.
-pub fn attach_micro_transition(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
+pub(crate) fn attach_micro_transition(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
     if reduced_motion {
         snap_node_motion_rest(tree, node);
         return;
@@ -59,7 +59,11 @@ pub fn attach_micro_transition(tree: &mut SceneTree, node: NodeId, reduced_motio
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Incoming center view container node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
-pub fn animate_center_view_enter(tree: &mut SceneTree, container: NodeId, reduced_motion: bool) {
+pub(crate) fn animate_center_view_enter(
+    tree: &mut SceneTree,
+    container: NodeId,
+    reduced_motion: bool,
+) {
     if reduced_motion {
         snap_node_motion_rest(tree, container);
         return;
@@ -93,7 +97,7 @@ pub fn animate_center_view_enter(tree: &mut SceneTree, container: NodeId, reduce
 /// - `f32` - Slide direction (`+1.0` entering from right edge, `-1.0` entering from left edge).
 /// - `f32` - Viewport logical width in pixels (clamped to `>= 320.0`).
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
-pub fn animate_mobile_page_slide_enter(
+pub(crate) fn animate_mobile_page_slide_enter(
     tree: &mut SceneTree,
     container: NodeId,
     direction: f32,
@@ -107,7 +111,7 @@ pub fn animate_mobile_page_slide_enter(
     let dir: f32 = if direction < 0.0 { -1.0 } else { 1.0 };
     let slide_w: f32 = viewport_width.max(320.0);
     let start_x: f32 = dir * slide_w;
-    let dur: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
+    let dur: f32 = ThemeTokens::motion_duration(MOTION_EMPHASIZED_SECS);
     tree.cancel_node_transitions(container);
     if dur <= 0.0 {
         snap_node_motion_rest(tree, container);
@@ -268,7 +272,7 @@ fn hide_overlay_immediately(tree: &mut SceneTree, backdrop: NodeId, surface: Nod
 /// - `NodeId` - Portal backdrop mask node.
 /// - `NodeId` - Modal dialog surface card node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
-pub fn animate_modal_enter(
+pub(crate) fn animate_modal_enter(
     tree: &mut SceneTree,
     backdrop: NodeId,
     dialog: NodeId,
@@ -342,7 +346,7 @@ pub fn animate_modal_enter(
 /// - `NodeId` - Portal backdrop mask node.
 /// - `NodeId` - Modal dialog surface card node.
 /// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
-pub fn animate_modal_exit(
+pub(crate) fn animate_modal_exit(
     tree: &mut SceneTree,
     backdrop: NodeId,
     dialog: NodeId,
@@ -390,7 +394,7 @@ pub fn animate_modal_exit(
 /// - `NodeId` - Sliding drawer panel node.
 /// - `f32` - Full off-screen horizontal offset in logical pixels (`-panel_width` for left drawer, `+panel_width` for right drawer).
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
-pub fn animate_drawer_enter(
+pub(crate) fn animate_drawer_enter(
     tree: &mut SceneTree,
     backdrop: NodeId,
     panel: NodeId,
@@ -463,7 +467,7 @@ pub fn animate_drawer_enter(
 /// - `NodeId` - Sliding drawer panel node.
 /// - `f32` - Destination off-screen horizontal offset in logical pixels (`-panel_width` for left drawer, `+panel_width` for right drawer).
 /// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
-pub fn animate_drawer_exit(
+pub(crate) fn animate_drawer_exit(
     tree: &mut SceneTree,
     backdrop: NodeId,
     panel: NodeId,
@@ -510,7 +514,7 @@ pub fn animate_drawer_exit(
 /// - `NodeId` - Portal backdrop mask node.
 /// - `NodeId` - Sliding drawer or bottom-sheet panel node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling animation frames.
-pub fn animate_drawer_snap_back(
+pub(crate) fn animate_drawer_snap_back(
     tree: &mut SceneTree,
     backdrop: NodeId,
     panel: NodeId,
@@ -716,7 +720,7 @@ fn compute_fullscreen_slide_distance(tree: &SceneTree, backdrop: NodeId, surface
 /// - `NodeId` - Full-screen portal container node.
 /// - `NodeId` - Edge-to-edge overlay surface node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
-pub fn animate_fullscreen_sheet_enter(
+pub(crate) fn animate_fullscreen_sheet_enter(
     tree: &mut SceneTree,
     backdrop: NodeId,
     surface: NodeId,
@@ -795,7 +799,7 @@ pub fn animate_fullscreen_sheet_enter(
 /// - `NodeId` - Full-screen portal container node.
 /// - `NodeId` - Edge-to-edge overlay surface node.
 /// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
-pub fn animate_fullscreen_sheet_exit(
+pub(crate) fn animate_fullscreen_sheet_exit(
     tree: &mut SceneTree,
     backdrop: NodeId,
     surface: NodeId,
@@ -839,7 +843,7 @@ pub fn animate_fullscreen_sheet_exit(
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Newly revealed or expanded section node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
-pub fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
+pub(crate) fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
     tree.cancel_node_transitions(node);
     if let Some(scene_node) = tree.get_node_mut(node) {
         let style_mut: &mut Style = scene_node.get_mut_style();
@@ -877,7 +881,7 @@ pub fn animate_reveal_section(tree: &mut SceneTree, node: NodeId, reduced_motion
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Collapsing or closing section node.
 /// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
-pub fn animate_reveal_exit(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
+pub(crate) fn animate_reveal_exit(tree: &mut SceneTree, node: NodeId, reduced_motion: bool) {
     if reduced_motion || !is_node_displayed(tree, node) {
         tree.clear_subtree_hover(node);
         tree.cancel_node_transitions(node);
@@ -925,7 +929,7 @@ pub fn animate_reveal_exit(tree: &mut SceneTree, node: NodeId, reduced_motion: b
 /// - `NodeId` - Transparent full-screen dismissal backdrop portal node.
 /// - `NodeId` - Floating popover menu card node.
 /// - `bool` - When `true`, snaps immediately (`0ms`) with zero active animations.
-pub fn animate_popover_enter(
+pub(crate) fn animate_popover_enter(
     tree: &mut SceneTree,
     backdrop: NodeId,
     card: NodeId,
@@ -992,7 +996,7 @@ pub fn animate_popover_enter(
 /// - `NodeId` - Transparent full-screen dismissal backdrop portal node.
 /// - `NodeId` - Floating popover menu card node.
 /// - `bool` - When `true`, hides immediately (`0ms`) with zero active animations.
-pub fn animate_popover_exit(
+pub(crate) fn animate_popover_exit(
     tree: &mut SceneTree,
     backdrop: NodeId,
     card: NodeId,
@@ -1039,7 +1043,7 @@ pub fn animate_popover_exit(
 /// - `f32` - Signed vertical off-screen slide offset in logical pixels (negative slides upward, positive slides downward).
 /// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling transition frames.
 /// - `PointerEvents` - Pointer-event mode applied when visible (`PointerEvents::None` for pass-through portals).
-pub fn animate_chrome_bar_visibility_with_pointer(
+pub(crate) fn animate_chrome_bar_visibility_with_pointer(
     tree: &mut SceneTree,
     node: NodeId,
     hidden: bool,
@@ -1179,7 +1183,7 @@ pub fn animate_chrome_bar_visibility_with_pointer(
 /// - `bool` - `true` to slide out and hide, `false` to slide back in and show.
 /// - `f32` - Signed vertical off-screen slide offset in logical pixels (negative slides upward, positive slides downward).
 /// - `bool` - When `true`, snaps immediately (`0ms`) without scheduling transition frames.
-pub fn animate_chrome_bar_visibility(
+pub(crate) fn animate_chrome_bar_visibility(
     tree: &mut SceneTree,
     node: NodeId,
     hidden: bool,

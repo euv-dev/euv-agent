@@ -346,7 +346,7 @@ impl AgentPlugin for MemoryPlugin {
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
         let _: &mut PluginHostContext = host;
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         let args: &str = request.get_args().trim();
         match trigger.as_str() {
             CMD_REMEMBER => {
@@ -582,5 +582,18 @@ impl AgentPlugin for MemoryPlugin {
             }
             _ => None,
         }
+    }
+}
+
+/// Static associated API wrappers on `MemoryPlugin`.
+impl MemoryPlugin {
+    /// Resolves the canonical `~/.euv-agent/memory.json` storage path.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Default memory persistence file path.
+    #[must_use]
+    pub fn default_store_path() -> PathBuf {
+        default_memory_store_path()
     }
 }

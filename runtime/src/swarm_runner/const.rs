@@ -54,9 +54,12 @@ pub(crate) const SCHEDULER_WORKER_THREADS: usize = 2;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SCHEDULER_THREAD_NAME: &str = "euv-subagent";
+#[cfg(test)]
 pub(crate) const COLLAB_READONLY_RULE: &str =
     "Execution policy: READ-ONLY. Never modify workspace files or run mutating commands.";
+#[cfg(test)]
 pub(crate) const COLLAB_HANDOFF_RULE: &str = "Collaboration protocol: Address peer sub-agents via @name (or @coordinator when reporting final deliverables).";
+#[cfg(test)]
 pub(crate) const COLLAB_BOARD_EMPTY: &str = "(no unread board messages)";
 pub(crate) const DEFAULT_DYNAMIC_ROLE: &str = "Specialist";
 

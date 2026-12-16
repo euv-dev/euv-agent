@@ -5,7 +5,7 @@ fn app_export_active_thread_scrubs_all_live_secrets_and_exports_full_chronologic
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("app-privacy-export-full");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -27,7 +27,7 @@ fn app_export_active_thread_scrubs_all_live_secrets_and_exports_full_chronologic
         .get_mut_secrets()
         .insert("custom.vault.secret".to_string(), vault_secret.to_string());
     let vault_path: PathBuf = state.active_secrets_vault_path();
-    save_secret_vault(&vault_path, &vault).unwrap();
+    AgentConfigStore::save_secret_vault(&vault_path, &vault).unwrap();
     let mut store: ModelConfigStore = state.get_model_store().get_untracked();
     let mut profile: ModelProviderProfile = ModelProviderProfile::default();
     let _: &mut ModelProviderProfile = profile
@@ -209,7 +209,7 @@ fn app_header_export_button_triggers_sanitized_export_and_renders_confirmation_b
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("app-privacy-export-ui");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -330,7 +330,7 @@ fn export_modal_renders_code_block_preview_and_keeps_modal_open_on_share() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("app-export-codeblock-share");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,

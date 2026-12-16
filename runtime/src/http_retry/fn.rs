@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `bool` - `true` when retrying the request is safe and expected to recover.
 #[must_use]
-pub fn is_retryable_http_status(code: u16) -> bool {
+pub(crate) fn is_retryable_http_status(code: u16) -> bool {
     if HTTP_NON_RETRYABLE_STATUS_CODES.contains(&code) {
         return false;
     }
@@ -27,7 +27,7 @@ pub fn is_retryable_http_status(code: u16) -> bool {
 ///
 /// - `bool` - `true` when the error reflects a transient transport drop or retryable HTTP status.
 #[must_use]
-pub fn is_retryable_transport_error(message: &str) -> bool {
+pub(crate) fn is_retryable_transport_error(message: &str) -> bool {
     let lower: String = message.to_ascii_lowercase();
     for code in HTTP_NON_RETRYABLE_STATUS_CODES.iter() {
         let marker: String = format!("http {code}");
@@ -57,7 +57,7 @@ pub fn is_retryable_transport_error(message: &str) -> bool {
 ///
 /// - `HttpRetryDisposition` - `Retryable` for transient faults or `NonRetryable` for immediate fast-fail.
 #[must_use]
-pub fn classify_http_failure(status: Option<u16>, error_text: &str) -> HttpRetryDisposition {
+pub(crate) fn classify_http_failure(status: Option<u16>, error_text: &str) -> HttpRetryDisposition {
     if let Some(code) = status {
         if is_retryable_http_status(code) {
             return HttpRetryDisposition::Retryable;
@@ -82,7 +82,7 @@ pub fn classify_http_failure(status: Option<u16>, error_text: &str) -> HttpRetry
 ///
 /// - `Option<u64>` - Parsed delay in seconds clamped to `1..=cap_secs`, or `None` if absent/unparseable.
 #[must_use]
-pub fn parse_retry_after_secs(header_value: &str, cap_secs: u64) -> Option<u64> {
+pub(crate) fn parse_retry_after_secs(header_value: &str, cap_secs: u64) -> Option<u64> {
     let trimmed: &str = header_value.trim();
     if trimmed.is_empty() {
         return None;
@@ -112,7 +112,7 @@ pub fn parse_retry_after_secs(header_value: &str, cap_secs: u64) -> Option<u64> 
 ///
 /// - `String` - Extracted structured error detail (`error.message`, `message`, `detail`, `msg`, `error_description`) or bounded text snippet.
 #[must_use]
-pub fn extract_structured_http_error(body: &str, max_chars: usize) -> String {
+pub(crate) fn extract_structured_http_error(body: &str, max_chars: usize) -> String {
     let limit: usize = max_chars.max(32);
     let trimmed: &str = body.trim();
     if trimmed.is_empty() {
@@ -172,7 +172,7 @@ pub fn extract_structured_http_error(body: &str, max_chars: usize) -> String {
 ///
 /// - `String` - Formatted diagnostic string containing status code, URL, and structured detail.
 #[must_use]
-pub fn format_http_status_error(url: &str, status: u16, body: &str) -> String {
+pub(crate) fn format_http_status_error(url: &str, status: u16, body: &str) -> String {
     let detail: String = extract_structured_http_error(body, HTTP_ERROR_SNIPPET_MAX_CHARS);
     format!("Upstream HTTP {status} from `{url}`: {detail}")
 }
@@ -187,7 +187,7 @@ pub fn format_http_status_error(url: &str, status: u16, body: &str) -> String {
 ///
 /// - `bool` - `true` when payload appears to be an HTML document rather than binary data.
 #[must_use]
-pub fn looks_like_html_document(bytes: &[u8]) -> bool {
+pub(crate) fn looks_like_html_document(bytes: &[u8]) -> bool {
     let sample_len: usize = bytes.len().min(512);
     let sample: Cow<'_, str> = String::from_utf8_lossy(&bytes[..sample_len]);
     let trimmed: String = sample.trim_start().to_ascii_lowercase();
@@ -205,8 +205,9 @@ pub fn looks_like_html_document(bytes: &[u8]) -> bool {
 /// # Returns
 ///
 /// - `BinaryAssetKind` - Matching container/model magic validation kind.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn infer_binary_asset_kind_from_path(path: &Path) -> BinaryAssetKind {
+pub(crate) fn infer_binary_asset_kind_from_path(path: &Path) -> BinaryAssetKind {
     let lower_name: String = path
         .file_name()
         .and_then(|name: &OsStr| name.to_str())
@@ -241,7 +242,8 @@ pub fn infer_binary_asset_kind_from_path(path: &Path) -> BinaryAssetKind {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` when payload passes all integrity checks, or descriptive rejection error.
-pub fn validate_binary_download_payload(
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn validate_binary_download_payload(
     bytes: &[u8],
     expected_content_length: Option<u64>,
     kind: BinaryAssetKind,
@@ -295,7 +297,11 @@ pub fn validate_binary_download_payload(
 /// - `bool` - `true` if cancelled before sleep elapsed, `false` if full backoff elapsed normally.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn sleep_with_cancel_polling(total_ms: u64, poll_ms: u64, cancel_flag: &AtomicBool) -> bool {
+pub(crate) fn sleep_with_cancel_polling(
+    total_ms: u64,
+    poll_ms: u64,
+    cancel_flag: &AtomicBool,
+) -> bool {
     let step: u64 = poll_ms.max(1);
     let mut remaining: u64 = total_ms;
     while remaining > 0 {
@@ -322,7 +328,7 @@ pub fn sleep_with_cancel_polling(total_ms: u64, poll_ms: u64, cancel_flag: &Atom
 ///
 /// - `Result<HttpResponse, String>` - Successful or non-retryable [`HttpResponse`] (HTTP 2xx guaranteed when `Ok`), or structured error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn send_http_with_retry<BuildFn>(
+pub(crate) fn send_http_with_retry<BuildFn>(
     policy: &HttpRetryPolicy,
     cancel_flag: &AtomicBool,
     url: &str,

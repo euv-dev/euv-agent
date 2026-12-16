@@ -9,7 +9,7 @@ impl SwarmPlugin {
     /// - `Self` - Initialized [`SwarmPlugin`].
     #[must_use]
     pub fn create() -> Self {
-        Self::with_config_path(default_subagents_config_path())
+        Self::with_config_path(AsyncSubAgentScheduler::default_config_path())
     }
 
     /// Creates the optional `builtin.swarm` plugin backed by an explicit sub-agent configuration file path.
@@ -23,7 +23,7 @@ impl SwarmPlugin {
     /// - `Self` - Initialized [`SwarmPlugin`].
     #[must_use]
     pub fn with_config_path(config_path: PathBuf) -> Self {
-        let store: SubAgentConfigStore = load_subagent_config_store(&config_path);
+        let store: SubAgentConfigStore = AsyncSubAgentScheduler::load_config_store(&config_path);
         let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(store);
         Self::with_scheduler(scheduler, config_path)
     }
@@ -149,7 +149,8 @@ impl SwarmPlugin {
             ..
         } = self;
         let snapshot: SubAgentConfigStore = scheduler.config_store_snapshot();
-        let _: Result<(), String> = save_subagent_config_store(config_path, &snapshot);
+        let _: Result<(), String> =
+            AsyncSubAgentScheduler::save_config_store(config_path, &snapshot);
     }
 
     /// Builds a [`DynamicUiBlock::DataTable`] summarizing all registered sub-agent profiles.
@@ -322,7 +323,7 @@ impl SwarmPlugin {
                         Some(VIEW_ID_BUILTIN_SWARM),
                     );
                 };
-                let profile: SubAgentProfile = starter_subagent_template(kind);
+                let profile: SubAgentProfile = SwarmSession::starter_subagent_template(kind);
                 self.get_scheduler().define_dynamic_profile(profile.clone());
                 self.persist_profiles();
                 let mut res: PluginCommandResult = make_callout_result(
@@ -366,7 +367,9 @@ impl SwarmPlugin {
                 }
                 let targets: Vec<String> = targets_raw
                     .split(',')
-                    .map(|part: &str| normalize_subagent_name(part.trim().trim_start_matches('@')))
+                    .map(|part: &str| {
+                        SwarmSession::normalize_subagent_name(part.trim().trim_start_matches('@'))
+                    })
                     .filter(|part: &String| !part.is_empty())
                     .collect();
                 let mention_prefix: String = targets
@@ -493,7 +496,7 @@ impl AgentPlugin for SwarmPlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         if trigger == CMD_AGENT {
             return Some(self.handle_agent_command(request.get_args().trim(), host));
         }

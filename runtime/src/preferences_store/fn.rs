@@ -5,9 +5,9 @@ use super::*;
 /// # Returns
 ///
 /// - `PathBuf` - Resolved local JSON preferences file path.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[must_use]
-pub fn default_preferences_path() -> PathBuf {
+pub(crate) fn default_preferences_path() -> PathBuf {
     default_persistent_data_dir().join(PREFERENCES_FILE_NAME)
 }
 
@@ -16,9 +16,9 @@ pub fn default_preferences_path() -> PathBuf {
 /// # Returns
 ///
 /// - `PathBuf` - Relative preferences file path.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn default_preferences_path() -> PathBuf {
+pub(crate) fn default_preferences_path() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME).join(PREFERENCES_FILE_NAME)
 }
 
@@ -33,7 +33,7 @@ pub fn default_preferences_path() -> PathBuf {
 /// - `UserPreferences` - Loaded and sanitized customization preferences or sanitized defaults when absent or invalid.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_user_preferences(path: &Path) -> UserPreferences {
+pub(crate) fn load_user_preferences(path: &Path) -> UserPreferences {
     let Ok(raw) = fs::read_to_string(path) else {
         return UserPreferences::default().sanitized();
     };
@@ -53,7 +53,7 @@ pub fn load_user_preferences(path: &Path) -> UserPreferences {
 /// - `UserPreferences` - Sanitized default user preferences.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_user_preferences(path: &Path) -> UserPreferences {
+pub(crate) fn load_user_preferences(path: &Path) -> UserPreferences {
     let _: &Path = path;
     UserPreferences::default().sanitized()
 }
@@ -68,8 +68,8 @@ pub fn load_user_preferences(path: &Path) -> UserPreferences {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on durable atomic write or filesystem error diagnostic.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn save_user_preferences(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn save_user_preferences(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
     let clean: UserPreferences = prefs.sanitized();
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -96,8 +96,8 @@ pub fn save_user_preferences(path: &Path, prefs: &UserPreferences) -> Result<(),
 /// # Returns
 ///
 /// - `Result<(), String>` - Always returns `Ok(())` on WebAssembly.
-#[cfg(target_arch = "wasm32")]
-pub fn save_user_preferences(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
+#[cfg(all(test, target_arch = "wasm32"))]
+pub(crate) fn save_user_preferences(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
     let _: (&Path, &UserPreferences) = (path, prefs);
     Ok(())
 }

@@ -87,6 +87,18 @@ pub(crate) struct WebMicMeterState {
     pub(crate) analyser: Option<AnalyserNode>,
 }
 
+/// Active browser Web Speech `SpeechRecognition` state for continuous WebAssembly Voice Call STT.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct WebSttRuntimeState {
+    pub(crate) generation: u64,
+    pub(crate) active: bool,
+    pub(crate) recognition: Option<JsValue>,
+    pub(crate) on_result_cb: Option<Closure<dyn FnMut(JsValue)>>,
+    pub(crate) on_error_cb: Option<Closure<dyn FnMut(JsValue)>>,
+    pub(crate) on_end_cb: Option<Closure<dyn FnMut(JsValue)>>,
+}
+
 /// Retained browser user-gesture unlock state keeping `AudioContext` and `speechSynthesis` primed without leaks.
 #[cfg(target_arch = "wasm32")]
 #[derive(Default)]

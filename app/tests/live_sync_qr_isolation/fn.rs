@@ -60,16 +60,17 @@ fn analytics_cache_hit_kpi_chart_series_and_live_refresh_work_without_page_switc
             .iter()
             .any(|name: &String| name == ANALYTICS_SERIES_CACHED)
     );
-    let (mut app, live_state): (App, AgentClientState) = create_agent_app_with_viewport(
-        true,
-        RenderMode::Software,
-        1280,
-        820,
-        1.0,
-        ws.clone(),
-        PermissionMode::AutoSafe,
-    )
-    .unwrap();
+    let (mut app, live_state): (App, AgentClientState) =
+        AgentClientState::create_app_with_viewport(
+            true,
+            RenderMode::Software,
+            1280,
+            820,
+            1.0,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
     live_state.record_session_usage_event(
         state
             .analytics_store()
@@ -145,7 +146,7 @@ fn live_ai_config_mutation_and_filesystem_hot_reload_update_signals_without_echo
     assert!(!state.poll_live_config_hot_reload());
     let cfg_path: PathBuf = state.active_client_config_path();
     let (mut disk_bundle, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&cfg_path);
+        AgentConfigStore::load_bundle(&cfg_path);
     let mut ext_prefs: UserPreferences = disk_bundle.get_preferences().clone();
     let _: &mut UserPreferences = ext_prefs
         .set_design_scheme("linear".to_string())
@@ -155,7 +156,7 @@ fn live_ai_config_mutation_and_filesystem_hot_reload_update_signals_without_echo
     let _: &mut ClientConfigBundle = disk_bundle.set_preferences(ext_prefs);
     sleep(Duration::from_millis(20));
     let _: (ClientConfigBundle, SecretVaultStore) =
-        save_client_config_bundle(&cfg_path, &disk_bundle).unwrap();
+        AgentConfigStore::save_bundle(&cfg_path, &disk_bundle).unwrap();
     assert!(state.poll_live_config_hot_reload());
     assert_eq!(
         state.get_theme().get_mode().get_untracked(),
@@ -199,7 +200,7 @@ fn live_ai_config_mutation_and_filesystem_hot_reload_update_signals_without_echo
         "repo".to_string(),
         "gpt-5.4".to_string(),
     ));
-    let _: Result<(), String> = save_paired_pcs(&paired_path, &ext_peers);
+    let _: Result<(), String> = QrCodeMatrix::save_paired_pcs(&paired_path, &ext_peers);
     let analytics_path: PathBuf = state.analytics_store().path();
     fs::write(&analytics_path, "[]").unwrap();
     let a2a_path: PathBuf = state.a2a_registry().path();
@@ -329,7 +330,7 @@ fn unified_qr_scanner_dispatches_inline_and_lan_full_config_overwrite_and_reject
         .set_paired_pcs(vec![paired_pc])
         .set_a2a_peers(vec![a2a_peer])
         .set_permission_mode(PermissionMode::AutoSafe);
-    let inline_uri: String = encode_config_inline_qr_uri(&env_inline).unwrap();
+    let inline_uri: String = PeerPairingPayload::encode_config_inline_qr_uri(&env_inline).unwrap();
     let outcome: QrScanDispatchOutcome = state.handle_scanned_qr_payload(&inline_uri).unwrap();
     assert_eq!(outcome, QrScanDispatchOutcome::FullConfigOverwritten);
     let sync_inline_outcome: QrScanDispatchOutcome =
@@ -520,16 +521,17 @@ fn remote_pc_approval_and_usage_strictly_isolated_and_ui_classified() {
     )
     .unwrap();
     remote_server.set_active_model_label("claude-opus-4".to_string());
-    let (mut app, controller): (App, AgentClientState) = create_agent_app_with_viewport(
-        true,
-        RenderMode::Software,
-        1280,
-        820,
-        1.0,
-        controller_ws.clone(),
-        PermissionMode::AskAlways,
-    )
-    .unwrap();
+    let (mut app, controller): (App, AgentClientState) =
+        AgentClientState::create_app_with_viewport(
+            true,
+            RenderMode::Software,
+            1280,
+            820,
+            1.0,
+            controller_ws.clone(),
+            PermissionMode::AskAlways,
+        )
+        .unwrap();
     controller.set_permission_mode(PermissionMode::AskAlways);
     assert_eq!(
         controller

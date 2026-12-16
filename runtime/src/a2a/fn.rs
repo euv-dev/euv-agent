@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `PathBuf` - Resolved local JSON path for A2A peer and server configuration.
 #[must_use]
-pub fn default_a2a_peers_path() -> PathBuf {
+pub(crate) fn default_a2a_peers_path() -> PathBuf {
     if let Some(home) = default_skill_user_home() {
         return home.join(AGENT_CONFIG_DIR_NAME).join(A2A_PEERS_FILE_NAME);
     }
@@ -23,7 +23,7 @@ pub fn default_a2a_peers_path() -> PathBuf {
 ///
 /// - `A2aPeerRegistry` - Loaded peer registry scoped to the engine's persistence posture.
 #[must_use]
-pub fn a2a_registry_for_engine(engine: &AgentRuntimeEngine) -> A2aPeerRegistry {
+pub(crate) fn a2a_registry_for_engine(engine: &AgentRuntimeEngine) -> A2aPeerRegistry {
     let path: PathBuf = match engine.user_home() {
         Some(home) => home.join(AGENT_CONFIG_DIR_NAME).join(A2A_PEERS_FILE_NAME),
         None => engine
@@ -45,7 +45,7 @@ pub fn a2a_registry_for_engine(engine: &AgentRuntimeEngine) -> A2aPeerRegistry {
 /// - `A2aPeerStore` - Loaded or default peer store.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_a2a_peer_store(path: &Path) -> A2aPeerStore {
+pub(crate) fn load_a2a_peer_store(path: &Path) -> A2aPeerStore {
     let Ok(raw) = fs::read_to_string(path) else {
         return A2aPeerStore::default();
     };
@@ -63,7 +63,7 @@ pub fn load_a2a_peer_store(path: &Path) -> A2aPeerStore {
 /// - `A2aPeerStore` - Empty default peer store.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_a2a_peer_store(path: &Path) -> A2aPeerStore {
+pub(crate) fn load_a2a_peer_store(path: &Path) -> A2aPeerStore {
     let _: &Path = path;
     A2aPeerStore::default()
 }
@@ -79,7 +79,7 @@ pub fn load_a2a_peer_store(path: &Path) -> A2aPeerStore {
 ///
 /// - `Result<(), String>` - `Ok(())` on success or serialization/filesystem error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_a2a_peer_store(path: &Path, store: &A2aPeerStore) -> Result<(), String> {
+pub(crate) fn save_a2a_peer_store(path: &Path, store: &A2aPeerStore) -> Result<(), String> {
     let json_text: String = to_string_pretty(store)
         .map_err(|err: Error| format!("serialize A2A peer store failed: {err}"))?;
     atomic_write_text_file(path, &json_text)
@@ -96,7 +96,7 @@ pub fn save_a2a_peer_store(path: &Path, store: &A2aPeerStore) -> Result<(), Stri
 ///
 /// - `Result<(), String>` - Always `Ok(())` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn save_a2a_peer_store(path: &Path, store: &A2aPeerStore) -> Result<(), String> {
+pub(crate) fn save_a2a_peer_store(path: &Path, store: &A2aPeerStore) -> Result<(), String> {
     let _: (&Path, &A2aPeerStore) = (path, store);
     Ok(())
 }
@@ -110,7 +110,7 @@ pub fn save_a2a_peer_store(path: &Path, store: &A2aPeerStore) -> Result<(), Stri
 /// # Returns
 ///
 /// - `Result<String, String>` - Normalized URL string or validation error.
-pub fn normalize_a2a_url(raw: &str) -> Result<String, String> {
+pub(crate) fn normalize_a2a_url(raw: &str) -> Result<String, String> {
     let trimmed: &str = raw.trim().trim_end_matches('/');
     let valid_scheme: bool =
         trimmed.starts_with(A2A_HTTP_SCHEME) || trimmed.starts_with(A2A_HTTPS_SCHEME);
@@ -137,7 +137,7 @@ pub fn normalize_a2a_url(raw: &str) -> Result<String, String> {
 ///
 /// - `String` - Deterministic lowercase slug.
 #[must_use]
-pub fn slugify_a2a_peer_id(raw: &str) -> String {
+pub(crate) fn slugify_a2a_peer_id(raw: &str) -> String {
     let mut out: String = String::with_capacity(raw.len());
     let mut prev_dash: bool = false;
     for ch in raw.trim().chars() {
@@ -164,7 +164,7 @@ pub fn slugify_a2a_peer_id(raw: &str) -> String {
 ///
 /// - `String` - Formatted timestamp string.
 #[must_use]
-pub fn current_a2a_timestamp() -> String {
+pub(crate) fn current_a2a_timestamp() -> String {
     Local::now().format(A2A_TIMESTAMP_FMT).to_string()
 }
 
@@ -177,8 +177,9 @@ pub fn current_a2a_timestamp() -> String {
 /// # Returns
 ///
 /// - `String` - Unique monotonic identifier string.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn next_a2a_id(prefix: &str) -> String {
+pub(crate) fn next_a2a_id(prefix: &str) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
         static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -208,7 +209,7 @@ pub fn next_a2a_id(prefix: &str) -> String {
 ///
 /// - `A2aAgentCard` - Populated standards-compliant A2A v0.3 Agent Card.
 #[must_use]
-pub fn build_local_a2a_agent_card(
+pub(crate) fn build_local_a2a_agent_card(
     engine: &AgentRuntimeEngine,
     endpoint_url: &str,
     custom_name: Option<&str>,
@@ -262,7 +263,7 @@ pub fn build_local_a2a_agent_card(
 ///
 /// - `A2aTaskExecutor` - Shared thread-safe task execution handler.
 #[must_use]
-pub fn build_default_a2a_executor(engine: AgentRuntimeEngine) -> A2aTaskExecutor {
+pub(crate) fn build_default_a2a_executor(engine: AgentRuntimeEngine) -> A2aTaskExecutor {
     Arc::new(move |task_id: &str, _context_id: &str, prompt: &str| {
         let ws_path: PathBuf = engine.workspace_root();
         let ws_name: String = ws_path
@@ -350,7 +351,7 @@ fn apply_a2a_headers(
 ///
 /// - `Result<A2aAgentCard, String>` - Decoded [`A2aAgentCard`] or descriptive network/decode error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn discover_a2a_agent_card(
+pub(crate) fn discover_a2a_agent_card(
     base_url: &str,
     bearer_token: Option<&str>,
 ) -> Result<A2aAgentCard, String> {
@@ -403,7 +404,7 @@ pub fn discover_a2a_agent_card(
 ///
 /// - `Result<A2aAgentCard, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
 #[cfg(target_arch = "wasm32")]
-pub fn discover_a2a_agent_card(
+pub(crate) fn discover_a2a_agent_card(
     base_url: &str,
     bearer_token: Option<&str>,
 ) -> Result<A2aAgentCard, String> {
@@ -565,7 +566,7 @@ fn call_a2a_jsonrpc(peer: &A2aPeerProfile, method: &str, params: Value) -> Resul
 ///
 /// - `Result<A2aTask, String>` - Completed or active [`A2aTask`] snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn send_a2a_message(
+pub(crate) fn send_a2a_message(
     peer: &A2aPeerProfile,
     text: &str,
     task_id: Option<&str>,
@@ -589,7 +590,7 @@ pub fn send_a2a_message(
 ///
 /// - `Result<A2aTask, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
 #[cfg(target_arch = "wasm32")]
-pub fn send_a2a_message(
+pub(crate) fn send_a2a_message(
     peer: &A2aPeerProfile,
     text: &str,
     task_id: Option<&str>,
@@ -691,7 +692,7 @@ fn apply_stream_event_to_task(task: &mut A2aTask, event: &A2aStreamEvent) {
 ///
 /// - `Result<A2aTask, String>` - Final accumulated [`A2aTask`] snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn stream_a2a_message<EventFn>(
+pub(crate) fn stream_a2a_message<EventFn>(
     peer: &A2aPeerProfile,
     text: &str,
     task_id: Option<&str>,
@@ -809,7 +810,7 @@ where
 ///
 /// - `Result<A2aTask, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
 #[cfg(target_arch = "wasm32")]
-pub fn stream_a2a_message<EventFn>(
+pub(crate) fn stream_a2a_message<EventFn>(
     peer: &A2aPeerProfile,
     text: &str,
     task_id: Option<&str>,
@@ -835,7 +836,7 @@ where
 ///
 /// - `Result<A2aTask, String>` - Retrieved [`A2aTask`] snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn get_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
+pub(crate) fn get_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
     let params: Value = a2a_json_obj(vec![(
         A2A_KEY_ID,
         Value::String(task_id.trim().to_string()),
@@ -855,7 +856,7 @@ pub fn get_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, Str
 ///
 /// - `Result<A2aTask, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
 #[cfg(target_arch = "wasm32")]
-pub fn get_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
+pub(crate) fn get_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
     let _: (&A2aPeerProfile, &str) = (peer, task_id);
     Err(ERR_A2A_WASM_UNSUPPORTED.to_string())
 }
@@ -871,7 +872,7 @@ pub fn get_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, Str
 ///
 /// - `Result<A2aTask, String>` - Updated canceled [`A2aTask`] snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn cancel_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
+pub(crate) fn cancel_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
     let params: Value = a2a_json_obj(vec![(
         A2A_KEY_ID,
         Value::String(task_id.trim().to_string()),
@@ -891,7 +892,7 @@ pub fn cancel_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, 
 ///
 /// - `Result<A2aTask, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
 #[cfg(target_arch = "wasm32")]
-pub fn cancel_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
+pub(crate) fn cancel_a2a_task(peer: &A2aPeerProfile, task_id: &str) -> Result<A2aTask, String> {
     let _: (&A2aPeerProfile, &str) = (peer, task_id);
     Err(ERR_A2A_WASM_UNSUPPORTED.to_string())
 }
@@ -1395,7 +1396,7 @@ fn handle_a2a_connection(
 ///
 /// - `Result<A2aServerHandle, String>` - Active server handle or bind error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn start_a2a_server(
+pub(crate) fn start_a2a_server(
     bind_addr: &str,
     mut card: A2aAgentCard,
     auth_token: Option<String>,
@@ -1453,7 +1454,7 @@ pub fn start_a2a_server(
 ///
 /// - `Result<A2aServerHandle, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
 #[cfg(target_arch = "wasm32")]
-pub fn start_a2a_server(
+pub(crate) fn start_a2a_server(
     bind_addr: &str,
     card: A2aAgentCard,
     auth_token: Option<String>,
@@ -1474,7 +1475,7 @@ pub fn start_a2a_server(
 ///
 /// - `bool` - `true` for any `a2a_*` built-in tool.
 #[must_use]
-pub fn is_a2a_tool_name(tool_name: &str) -> bool {
+pub(crate) fn is_a2a_tool_name(tool_name: &str) -> bool {
     matches!(
         tool_name,
         TOOL_A2A_LIST_PEERS
@@ -1497,6 +1498,7 @@ pub fn is_a2a_tool_name(tool_name: &str) -> bool {
 /// # Returns
 ///
 /// - `Value` - Constructed JSON tool schema.
+#[cfg(not(target_arch = "wasm32"))]
 fn build_a2a_single_schema(
     name: &str,
     description: &str,
@@ -1542,8 +1544,9 @@ fn build_a2a_single_schema(
 /// # Returns
 ///
 /// - `Vec<Value>` - Ordered JSON tool schema array.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_a2a_tool_schemas() -> Vec<Value> {
+pub(crate) fn build_a2a_tool_schemas() -> Vec<Value> {
     vec![
         build_a2a_single_schema(TOOL_A2A_LIST_PEERS, TOOL_DESC_A2A_LIST_PEERS, vec![], &[]),
         build_a2a_single_schema(
@@ -1642,7 +1645,11 @@ fn resolve_a2a_peer_target(
 ///
 /// - `String` - Compact structured JSON tool result payload for LLM consumption.
 #[must_use]
-pub fn execute_a2a_tool_call(registry: &A2aPeerRegistry, tool_name: &str, args: &Value) -> String {
+pub(crate) fn execute_a2a_tool_call(
+    registry: &A2aPeerRegistry,
+    tool_name: &str,
+    args: &Value,
+) -> String {
     let bearer_opt: Option<&str> = args
         .get(A2A_KEY_BEARER_TOKEN)
         .and_then(|v: &Value| v.as_str())

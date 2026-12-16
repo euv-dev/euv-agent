@@ -243,7 +243,7 @@ fn mount_segmented_field(
 fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let ws_path_sig: Signal<String> = state.get_workspace_path();
     let build_ws_path = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let active_ws: String = ws_path_sig.get();
         let folder_name: String = Path::new(&active_ws)
@@ -502,7 +502,7 @@ fn mount_scheme_swatch_card(
         Paint::Radius(Length::Number(card_radius))
     }
     .get_paint();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(card_node) {
@@ -538,7 +538,7 @@ fn mount_settings_icon_toggle_btn<F>(
 where
     F: Fn(&Event) + 'static,
 {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let idle_bg: Color = if active {
@@ -577,7 +577,7 @@ where
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_glyph = move |bounds: Rect, dl: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(init_tok).get_palette();
         let fg: Color = if active {
             lp.get_foreground()
         } else {
@@ -600,12 +600,12 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (toggle_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_key.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -649,7 +649,7 @@ where
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
-            mark_theme_owned(tree, &[btn]);
+            UiThemeState::mark_owned(tree, &[btn]);
             tree.attach_scope(btn, toggle_scope);
         },
         (),
@@ -676,7 +676,7 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
     let build_lang_body = move || -> Vec<NodeId> {
         let selected_pref: AppLocale = prefs_sig.get().get_ui_locale();
         let active_loc: AppLocale = locale_sig.get();
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let lg: ThemeGeometry = cur_tok.get_geometry();
         let pill_radius: f32 = lg.get_radius_md();
@@ -696,7 +696,7 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
             }
         };
         let mut pills: Vec<NodeId> = Vec::with_capacity(AppLocale::all_picker().len());
-        let ctx_p: Context = current_context();
+        let ctx_p: Context = Context::current();
         for option_ref in AppLocale::all_picker() {
             let option: AppLocale = *option_ref;
             let is_selected: bool = option == selected_pref;
@@ -843,7 +843,7 @@ fn mount_general_tab(
     let language_section: NodeId = mount_language_section(state, tokens);
     let build_mode_icons = move || -> Vec<NodeId> {
         let cur_pref: ThemeModePreference = mode_pref_sig.get();
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let on_sys = move |_: &Event| {
             let _: bool = mode_pref_sig.set_if_changed(ThemeModePreference::System);
         };
@@ -928,7 +928,7 @@ fn mount_general_tab(
     let build_swatch_grid = move || -> Vec<NodeId> {
         let cur_mode: ThemeMode = mode_sig.get();
         let active_scheme: DesignScheme = scheme_sig.get();
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let mut cards: Vec<NodeId> = Vec::with_capacity(17);
         for scheme in DesignScheme::all().into_iter() {
             let is_active: bool = scheme == active_scheme;
@@ -1031,7 +1031,7 @@ fn mount_output_level_section(
     };
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let build_level_guide = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let cur_loc: AppLocale = locale_sig.get();
@@ -1182,7 +1182,7 @@ fn mount_agent_safety_tab(
         }
     };
     let build_policy_hint = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let tier: usize = approval_idx.get();
         let is_plan: bool = plan_mode_checked.get();
@@ -1258,7 +1258,7 @@ fn mount_agent_safety_tab(
     let model_store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_ctx_badge: AgentClientState = state.clone();
     let build_ctx_status = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let prefs: UserPreferences = prefs_sig.get();
         let _msg_len: usize = msgs_sig.with_ref(|items: &Vec<ChatMessageData>| items.len());
         let _tele: String = tele_sig.get();
@@ -1368,7 +1368,7 @@ fn mount_agent_safety_tab(
         }
     };
     let build_status = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let text: String = persona_draft.get();
         let trimmed_len: usize = text.trim().len();
         let (label, tone): (String, EuvTone) = if trimmed_len == 0 {
@@ -1482,7 +1482,7 @@ fn mount_storage_path_row(
     let st_copy: AgentClientState = state.clone();
     let on_copy = move |_: &Event| {
         let current_path: String = path_sig.get_untracked();
-        let _: bool = current_context().copy_to_clipboard(current_path.as_str());
+        let _: bool = Context::current().copy_to_clipboard(current_path.as_str());
         st_copy.push_log(
             LogLevel::Info,
             SET_LOG_SRC_SETTINGS,
@@ -1497,7 +1497,7 @@ fn mount_storage_path_row(
         on_copy,
     );
     let build_path_text = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let current_path: String = path_sig.get();
         let path_style: Style = style! {
@@ -1592,7 +1592,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
     let note_sig: Signal<String> = state.get_persistent_storage_status_note();
     let st_card: AgentClientState = state.clone();
     let build_card = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live_tok.get_palette();
         let geo: ThemeGeometry = live_tok.get_geometry();
         let active_dir: String = home_sig.get();
@@ -1641,7 +1641,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
         let copy_path: String = active_dir.clone();
         let st_copy: AgentClientState = st_card.clone();
         let on_copy = move |_: &Event| {
-            let _: bool = current_context().copy_to_clipboard(copy_path.as_str());
+            let _: bool = Context::current().copy_to_clipboard(copy_path.as_str());
             st_copy.push_log(
                 LogLevel::Info,
                 SET_LOG_SRC_SETTINGS,
@@ -1737,7 +1737,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
             }
         };
         if !action_nodes.is_empty() {
-            current_context().get_scene().with_write(
+            Context::current().get_scene().with_write(
                 |tree: &mut SceneTree| {
                     for btn_row in action_nodes.into_iter() {
                         tree.append_child(card, btn_row);
@@ -1787,21 +1787,21 @@ fn mount_a2a_pill_btn<F>(
 where
     F: Fn(&Event) + 'static,
 {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
         EuvTone::Primary => {
             let bg: Color = pal.get_primary();
             let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
             (bg, hov, text_col, bg)
         }
         EuvTone::Destructive => {
             let bg: Color = pal.get_destructive();
             let text_col: Color =
                 pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
             (bg, hov, text_col, bg)
         }
         EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
@@ -1855,12 +1855,12 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_key.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -1872,14 +1872,16 @@ where
                         let bg: Color = lp.get_primary();
                         let text_col: Color =
                             lp.readable_foreground_with(lp.get_primary_foreground(), bg);
-                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        let hov: Color =
+                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
                         (bg, hov, text_col, bg)
                     }
                     EuvTone::Destructive => {
                         let bg: Color = lp.get_destructive();
                         let text_col: Color =
                             lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
-                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        let hov: Color =
+                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
                         (bg, hov, text_col, bg)
                     }
                     EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
@@ -1922,7 +1924,7 @@ where
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
-            mark_theme_owned(tree, &[btn, lbl_node]);
+            UiThemeState::mark_owned(tree, &[btn, lbl_node]);
             tree.attach_scope(btn, pill_scope);
         },
         (),
@@ -1952,7 +1954,7 @@ fn mount_a2a_protocol_section(
     let srv_running_sig: Signal<bool> = state.get_a2a_server_running();
     let srv_url_sig: Signal<String> = state.get_a2a_server_url();
     let build_a2a_status = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let running: bool = srv_running_sig.get();
         let url_text: String = srv_url_sig.get();
@@ -2251,7 +2253,7 @@ fn mount_a2a_protocol_section(
     };
     let notice_sig: Signal<String> = state.get_a2a_status_notice();
     let build_notice = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let text_val: String = notice_sig.get();
         if text_val.trim().is_empty() {
@@ -2284,7 +2286,7 @@ fn mount_a2a_protocol_section(
     let peers_sig: Signal<Vec<A2aPeerProfile>> = state.get_a2a_peers();
     let st_cards: AgentClientState = state.clone();
     let build_peer_cards = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let geo: ThemeGeometry = live_tok.get_geometry();
         let peers: Vec<A2aPeerProfile> = peers_sig.get();
@@ -2541,21 +2543,21 @@ fn mount_pair_fit_pill_btn<F>(
 where
     F: Fn(&Event) + 'static,
 {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
         EuvTone::Primary => {
             let bg: Color = pal.get_primary();
             let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
             (bg, hov, text_col, bg)
         }
         EuvTone::Destructive => {
             let bg: Color = pal.get_destructive();
             let text_col: Color =
                 pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
             (bg, hov, text_col, bg)
         }
         EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
@@ -2605,12 +2607,12 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_key.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -2622,14 +2624,16 @@ where
                         let bg: Color = lp.get_primary();
                         let text_col: Color =
                             lp.readable_foreground_with(lp.get_primary_foreground(), bg);
-                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        let hov: Color =
+                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
                         (bg, hov, text_col, bg)
                     }
                     EuvTone::Destructive => {
                         let bg: Color = lp.get_destructive();
                         let text_col: Color =
                             lp.readable_foreground_with(lp.get_destructive_foreground(), bg);
-                        let hov: Color = blend_over(lp.get_background().with_alpha(32), bg);
+                        let hov: Color =
+                            ThemeTokens::blend_over(lp.get_background().with_alpha(32), bg);
                         (bg, hov, text_col, bg)
                     }
                     EuvTone::Neutral | EuvTone::Success | EuvTone::Warning => (
@@ -2672,7 +2676,7 @@ where
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
-            mark_theme_owned(tree, &[btn, lbl_node]);
+            UiThemeState::mark_owned(tree, &[btn, lbl_node]);
             tree.attach_scope(btn, pill_scope);
         },
         (),
@@ -2695,7 +2699,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
     let qr_matrix_hdr_sig: Signal<Option<QrCodeMatrix>> = state.get_local_pair_qr_matrix();
     let st_hdr_action: AgentClientState = state.clone();
     let build_hdr_action = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let running: bool = qr_matrix_hdr_sig.get().is_some();
         if running {
             let st_stop: AgentClientState = st_hdr_action.clone();
@@ -2743,7 +2747,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
     let qr_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let st_qr_body: AgentClientState = state.clone();
     let build_qr_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let loc: AppLocale = qr_locale_sig.get();
@@ -2809,7 +2813,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             };
             return vec![idle_col];
         }
-        let dev_name: String = detect_local_device_name();
+        let dev_name: String = QrCodeMatrix::detect_local_device_name();
         let ws_name: String = st_qr_body.workspace_folder_name();
         let dev_meta: String = format!("{dev_name} · {ws_name}");
         let url_caption: String = if is_lan_mode && !host_url.trim().is_empty() {
@@ -2868,7 +2872,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             EuvTone::Neutral,
             live_tok,
             move |_: &Event| {
-                let _: bool = current_context().copy_to_clipboard(uri_to_copy.as_str());
+                let _: bool = Context::current().copy_to_clipboard(uri_to_copy.as_str());
                 let _: bool = st_copy
                     .get_status_banner()
                     .set_if_changed(SET_QR_LOG_URI_COPIED.to_string());
@@ -3084,7 +3088,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
     let paired_pcs_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
     let st_cards: AgentClientState = state.clone();
     let build_paired_pc_cards = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let pcs: Vec<PairedPcProfile> = paired_pcs_sig.get();
@@ -3572,7 +3576,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         }
     };
     let build_engine_hint = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let hint_text: &'static str = settings_voice_engine_hint(engine_idx.get());
         let hint_style: Style = style! {
@@ -3786,7 +3790,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     };
     let st_test_actions: AgentClientState = state.clone();
     let build_test_actions = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let is_spk: bool = speaking_sig.get();
         let st_spk: AgentClientState = st_test_actions.clone();
         let on_speak = move |_: &Event| {
@@ -3865,7 +3869,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         }
     };
     let build_voice_status = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let v_msg: String = voice_notice_sig.get();
         let s_msg: String = studio_notice_sig.get();
         let v_trim: &str = v_msg.trim();
@@ -3942,7 +3946,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             { test_section }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(col_node, voice_scope);
@@ -3966,7 +3970,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let st_plugins: AgentClientState = state.clone();
     let build_plugin_rows = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let optional_snaps: Vec<PluginStatusSnapshot> = snaps
             .into_iter()
@@ -4101,7 +4105,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let st_mcp: AgentClientState = state.clone();
     let build_mcp_list = move || -> Vec<NodeId> {
         let _tick: u64 = mcp_refresh_sig.get();
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let servers: Vec<LoadedMcpSummary> = st_mcp.loaded_mcp_summaries();
         if servers.is_empty() {
             let empty_style: Style = style! {
@@ -4285,7 +4289,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     );
     let host_url_sig: Signal<String> = state.get_host_bridge_url();
     let build_host_badge = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let url_text: String = host_url_sig.get();
         let tone: EuvTone = if url_text == STATUS_BRIDGE_STOPPED {
             EuvTone::Neutral
@@ -4478,7 +4482,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         let env: FullConfigTransferEnvelope = st_export.export_full_config_transfer_envelope();
         match to_string_pretty(&env) {
             Ok(json_text) => {
-                let _: bool = current_context().copy_to_clipboard(json_text.as_str());
+                let _: bool = Context::current().copy_to_clipboard(json_text.as_str());
                 let _: bool = transfer_json_sig.set(json_text);
                 let _: bool = transfer_notice_sig.set(SET_STORAGE_EXPORT_OK.to_string());
             }
@@ -4556,7 +4560,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         }
     };
     let build_xfer_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let msg: String = transfer_notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -4727,7 +4731,7 @@ where
                 }
             }
         };
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(n) = tree.get_node_mut(node) {
                     let _: &mut SceneNode = n.set_hover_style(Some(hover_paint));
@@ -4808,7 +4812,7 @@ where
             }
         }
     };
-    current_context().get_scene().with_write(
+    Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(n) = tree.get_node_mut(tab_node) {
                 let _: &mut SceneNode = n.set_hover_style(Some(hover_paint));
@@ -4830,8 +4834,9 @@ where
 /// # Returns
 ///
 /// - `NodeId` - Mounted tabbed settings studio body handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         SettingsModalBody {
             state: state.clone()
@@ -4852,7 +4857,7 @@ pub fn mount_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) 
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let init_pref: ThemeModePreference = state.get_theme().get_mode_preference().get_untracked();
     let init_perm: PermissionMode = state.get_permission_policy().get_untracked().get_mode();
@@ -4877,9 +4882,9 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let prev_approval_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_approval_idx));
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let theme_pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
-    let sys_dark_sig: Signal<bool> = current_context().get_system_prefers_dark();
+    let sys_dark_sig: Signal<bool> = Context::current().get_system_prefers_dark();
     let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
-    let vp_size_sig: Signal<Size> = current_context().get_viewport_size();
+    let vp_size_sig: Signal<Size> = Context::current().get_viewport_size();
     let vp_sig: Signal<WorkspaceViewportMode> = Signal::new(AgentClientState::classify_viewport(
         vp_size_sig.get_untracked().get_width(),
     ));
@@ -5010,14 +5015,14 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     });
     let st_layout: AgentClientState = state.clone();
     let build_responsive_layout = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cur_vp: WorkspaceViewportMode = vp_sig.get();
         let is_desktop: bool = cur_vp == WorkspaceViewportMode::Desktop;
         let is_compact: bool = cur_vp == WorkspaceViewportMode::Mobile;
         let st_tabs: AgentClientState = st_layout.clone();
         let prev_tab: Cell<usize> = Cell::new(active_tab.get_untracked());
         let build_tab_body = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let tab: usize = active_tab.get();
             let switched: bool = prev_tab.replace(tab) != tab;
             let content: NodeId = match tab {
@@ -5037,7 +5042,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             };
             if switched {
                 let reduced_tab: bool = st_tabs.get_reduced_motion().get_untracked();
-                current_context().get_scene().with_write(
+                Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
                         animate_tab_content_enter(tree, content, reduced_tab);
                     },
@@ -5047,7 +5052,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             vec![content]
         };
         let build_category_nav = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let current_idx: usize = active_tab.get();
             let categories: [&'static str; 5] = [
                 SET_TAB_GENERAL,
@@ -5185,7 +5190,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             bind_children: build_responsive_layout
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(body_node, settings_scope);

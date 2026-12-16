@@ -55,7 +55,7 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
     let mobile_tabs: [&str; 3] = [MOBILE_TAB_HISTORY, MOBILE_TAB_CHAT, MOBILE_TAB_TOOLS];
     for (platform, w, h, scale, safe_area, expected_mode) in viewports.into_iter() {
         assert_eq!(AgentClientState::classify_viewport(w as f32), expected_mode);
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -67,7 +67,7 @@ fn desktop_tablet_and_mobile_single_page_codex_workspace_pass_ui_anomaly_auditor
         spec.set_initial_scale(scale);
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         state.open_file_preview("src/lib.rs");
         assert!(state.get_code_modal_open().get_untracked());
         assert_eq!(
@@ -193,9 +193,10 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.set_model_config_path(ws.join("models.json"));
-    let presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    let presets: Vec<ProviderPresetSpec> = ModelConfigStore::default_provider_presets();
     state.apply_provider_preset(&presets[4]);
     let _: bool = state
         .get_model_form_api_key()
@@ -249,9 +250,11 @@ fn headless_smoke_renders_deterministic_frame_hash() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("smoke");
     seed_sample_workspace(&ws);
-    let first: FrameStats = run_headless_agent_smoke(RenderMode::Software, ws.clone()).unwrap();
-    reset_reactive_runtime();
-    let second: FrameStats = run_headless_agent_smoke(RenderMode::Software, ws.clone()).unwrap();
+    let first: FrameStats =
+        AgentClientState::run_headless_smoke(RenderMode::Software, ws.clone()).unwrap();
+    ReactiveRuntime::reset();
+    let second: FrameStats =
+        AgentClientState::run_headless_smoke(RenderMode::Software, ws.clone()).unwrap();
     assert!(first.get_draw_commands() > 0);
     assert_eq!(first.get_frame_hash(), second.get_frame_hash());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
@@ -278,7 +281,8 @@ fn right_code_tree_displays_clean_basenames_supports_collapse_and_filter() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let tree: FileTreeNode = state.get_workspace_tree().get_untracked();
     let expanded: BTreeSet<String> = state.get_expanded_dirs().get_untracked();
     let initial_rows: Vec<CodeTreeVisibleRow> = flatten_visible_tree_rows(&tree, &expanded, "");
@@ -333,12 +337,13 @@ fn right_code_tree_displays_clean_basenames_supports_collapse_and_filter() {
         "Filtered code tree UI anomaly errors: {:?}",
         report.get_findings()
     );
-    let light_vsc: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Light);
-    let dark_vsc: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Dark);
+    let light_vsc: VscodeExplorerPalette =
+        VscodeIconTheme::active_explorer_palette(ThemeMode::Light);
+    let dark_vsc: VscodeExplorerPalette = VscodeIconTheme::active_explorer_palette(ThemeMode::Dark);
     assert_ne!(light_vsc.get_sidebar_bg(), dark_vsc.get_sidebar_bg());
     assert_ne!(light_vsc.get_hover_bg(), light_vsc.get_sidebar_bg());
     assert_ne!(dark_vsc.get_hover_bg(), dark_vsc.get_sidebar_bg());
-    let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+    let icon_theme: Arc<VscodeIconTheme> = VscodeIconTheme::active();
     if !icon_theme.get_icon_definitions().is_empty() {
         assert!(
             icon_theme
@@ -375,7 +380,8 @@ fn right_code_editor_pane_scrolls_horizontally_and_shows_reachable_scrollbar_on_
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.open_file_preview("src/wide_tall.rs");
     let _: FrameStats = app.step_frame().unwrap();
     let h_scroll_info: Option<(NodeId, Rect, f32, f32)> = app.get_scene().with_read(
@@ -487,7 +493,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
         r#"{"mcpServers":{"local-demo":{"command":"npx","args":["-y","demo-mcp"]}}}"#,
     )
     .unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut desk_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -498,7 +504,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
     );
     desk_spec.set_initial_scale(2.0);
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform(desk_spec).unwrap();
+        AgentClientState::create_app_for_platform(desk_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_frame().unwrap();
     for cmd in [
@@ -616,7 +622,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
     ));
     let _: FrameStats = app.step_frame().unwrap();
     assert!(state.get_composer_draft().get_untracked().is_empty());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut mob_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Ios,
         RenderMode::Software,
@@ -628,7 +634,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
     mob_spec.set_initial_scale(3.0);
     mob_spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut mob_app, mob_state): (App, AgentClientState) =
-        create_agent_app_for_platform(mob_spec).unwrap();
+        AgentClientState::create_app_for_platform(mob_spec).unwrap();
     let mob_wid: WindowId = mob_app.get_window_state().get_id();
     let _: FrameStats = mob_app.step_frame().unwrap();
     let navigation_count: usize = mob_app.get_scene().with_read(
@@ -714,7 +720,7 @@ fn llm_tool_approval_surfaces_gate_resolves_cleanly_and_populates_composer_and_h
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("approval-telemetry");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -724,14 +730,15 @@ fn llm_tool_approval_surfaces_gate_resolves_cleanly_and_populates_composer_and_h
         PermissionMode::AskAlways,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let call: LlmToolCall = LlmToolCall::new(
         "call-1".to_string(),
         TOOL_RUN_COMMAND.to_string(),
         r#"{"command":"echo approved_ok"}"#.to_string(),
     );
     let (_, _, maybe_approval): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(state.get_engine(), &call);
+        ProviderStepResponse::execute_agent_tool_call(state.get_engine(), &call);
     let pending: LlmPendingApproval = maybe_approval
         .expect("AskAlways run_command tool call must surface LlmPendingApproval for UI gate");
     assert!(!pending.get_approval_id().is_empty());
@@ -836,7 +843,7 @@ fn code_block_fullscreen_persists_across_resize_and_safe_area_events() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("code-fullscreen");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -846,7 +853,8 @@ fn code_block_fullscreen_persists_across_resize_and_safe_area_events() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let code_msg: ChatMessageData = ChatMessageData::new(
         "fs-code-msg-1".to_string(),
@@ -886,7 +894,7 @@ fn inline_dynamic_ui_without_delete_and_streaming_markdown_deltas() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("inline-streaming");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -896,7 +904,8 @@ fn inline_dynamic_ui_without_delete_and_streaming_markdown_deltas() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let card: DynamicUiBlock = DynamicUiBlock::Callout {
         title: "Inline Card Title".to_string(),
         description: "Rendered inline inside message list without close button".to_string(),
@@ -955,7 +964,7 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("scheduled-tasks");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -965,7 +974,8 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
     let tools_pos: (f32, f32) = app
         .get_scene()
@@ -1076,7 +1086,7 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("overlay-backdrop-hover");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -1086,7 +1096,8 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(1.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_frame().unwrap();
     state.push_overlay(OverlayLayer::SettingsModal);
@@ -1127,7 +1138,7 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     }
     state.close_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = app.step_frame().unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut tab_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::IpadOs,
         RenderMode::Software,
@@ -1138,7 +1149,7 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     );
     tab_spec.set_initial_scale(1.0);
     let (mut tab_app, tab_state): (App, AgentClientState) =
-        create_agent_app_for_platform(tab_spec).unwrap();
+        AgentClientState::create_app_for_platform(tab_spec).unwrap();
     let tab_wid: WindowId = tab_app.get_window_state().get_id();
     let _: FrameStats = tab_app.step_frame().unwrap();
     tab_state.push_overlay(OverlayLayer::TabletHistoryDrawer);
@@ -1174,7 +1185,7 @@ fn unified_motion_system_settles_cleanly_and_honors_reduced_motion() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("unified-motion");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -1184,7 +1195,8 @@ fn unified_motion_system_settles_cleanly_and_honors_reduced_motion() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(1.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
     assert!(!app.has_active_animations());
     let mut reduced_prefs: UserPreferences = state.get_user_preferences().get_untracked();
@@ -1227,7 +1239,7 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("send-dispatch-regen");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let legacy_prefs: UserPreferences = serde_json::from_str("{}").unwrap();
     assert_eq!(
         legacy_prefs.get_send_dispatch_mode(),
@@ -1362,7 +1374,7 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("composer-toolbar-row");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -1372,7 +1384,8 @@ fn composer_toolbar_controls_render_in_one_row_with_unified_visual_spec() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: bool = state
         .get_queued_user_prompts()
         .set(vec!["queued test prompt".to_string()]);
@@ -1585,7 +1598,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
         "{\"mcpServers\":{\"github\":{\"url\":\"https://mcp.example.com/github\",\"type\":\"http\"}}}",
     )
     .unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -1595,7 +1608,8 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     assert_eq!(state.get_chat_inspector_tab().get_untracked(), None);
     let skills: Vec<LoadedSkillSummary> = state.loaded_skill_summaries();
     assert!(
@@ -1785,7 +1799,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
     state.toggle_chat_inspector_tab(ChatInspectorTab::Calls);
     assert_eq!(state.get_chat_inspector_tab().get_untracked(), None);
     let _: FrameStats = app.step_frame().unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut mobile_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Ios,
         RenderMode::Software,
@@ -1797,7 +1811,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
     mobile_spec.set_initial_scale(3.0);
     mobile_spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut mobile_app, mobile_state): (App, AgentClientState) =
-        create_agent_app_for_platform(mobile_spec).unwrap();
+        AgentClientState::create_app_for_platform(mobile_spec).unwrap();
     mobile_state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
     let _: FrameStats = mobile_app.step_frame().unwrap();
     for _ in 0..24 {
@@ -1819,7 +1833,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
 
 #[test]
 fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("charter_inspector_ui");
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
@@ -1830,7 +1844,8 @@ fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() 
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
     let mut initial_charter: TaskCharter = state.get_task_charter().get_untracked();
     assert!(initial_charter.init_goal_if_empty("Deliver societal-rule multi-agent coordination"));
@@ -2017,7 +2032,7 @@ fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
         (PlatformKind::MacOs, 1920, 1080, SafeAreaInsets::default()),
     ];
     for (platform, width, height, safe) in matrix.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -2028,7 +2043,7 @@ fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
         );
         spec.set_initial_scale(1.0);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe));
         let _: usize = settle_motion_frames(&mut app, 25);
@@ -2261,7 +2276,7 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
         "---\nname: alt-check\ndescription: Alternate workspace skill\n---\n# Alt Check\n",
     )
     .unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Android,
         RenderMode::Software,
@@ -2271,7 +2286,8 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(1.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     app.dispatch_system_event(SystemEvent::SafeAreaChanged(SafeAreaInsets::new(
         28.0, 0.0, 20.0, 0.0,
     )));
@@ -2587,7 +2603,7 @@ fn wave8_chat_collapsed_code_empty_bubble_hidden_order_pretty_json_and_thinking(
     ];
     for (vw, vh, platform) in viewports.into_iter() {
         for dark_mode in [false, true] {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let mut spec: AgentBootSpec = AgentBootSpec::new(
                 platform,
                 RenderMode::Software,
@@ -2598,7 +2614,7 @@ fn wave8_chat_collapsed_code_empty_bubble_hidden_order_pretty_json_and_thinking(
             );
             spec.set_initial_scale(1.0);
             let (mut app, state): (App, AgentClientState) =
-                create_agent_app_for_platform(spec).unwrap();
+                AgentClientState::create_app_for_platform(spec).unwrap();
             state.set_chat_output_level(ChatOutputLevel::FullProcess);
             if dark_mode {
                 state.toggle_theme_mode();
@@ -2922,8 +2938,8 @@ fn wave8_dark_to_light_live_theme_switch_full_tree_audit() {
     let mut dark_bundle: ClientConfigBundle = ClientConfigBundle::default();
     let _: &mut ClientConfigBundle = dark_bundle.set_preferences(dark_prefs);
     let cfg_path: PathBuf = cfg_dir.join(CLIENT_CONFIG_FILE_NAME);
-    save_client_config_bundle(&cfg_path, &dark_bundle).unwrap();
-    reset_reactive_runtime();
+    AgentConfigStore::save_bundle(&cfg_path, &dark_bundle).unwrap();
+    ReactiveRuntime::reset();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -2933,7 +2949,8 @@ fn wave8_dark_to_light_live_theme_switch_full_tree_audit() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(1.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     assert_eq!(
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Dark,
@@ -3160,7 +3177,7 @@ fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anoma
         )
     }
     for (label, width, height) in [("desktop", 1440u32, 900u32), ("mobile", 390u32, 844u32)] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let ws: PathBuf = make_app_temp_dir(&format!("chat_floating_portals_{label}"));
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             PlatformKind::MacOs,
@@ -3172,7 +3189,7 @@ fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anoma
         );
         spec.set_initial_scale(2.0);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let _: usize = settle_motion_frames(&mut app, 12);
 
         let scroll_before: Rect = read_bounds_by_a11y(&app, CHAT_STREAM_SCROLL_A11Y)

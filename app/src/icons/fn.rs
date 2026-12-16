@@ -1784,7 +1784,7 @@ fn draw_icon_warning(dl: &mut DisplayList, grid: (f32, f32, f32), color: Color, 
 /// - `Rect` - Target logical bounding rectangle.
 /// - `&mut DisplayList` - Destination vector display list.
 /// - `Color` - Foreground stroke and derived duotone tint color.
-pub fn draw_exquisite_app_icon(
+pub(crate) fn draw_exquisite_app_icon(
     glyph: AppIconGlyph,
     bounds: Rect,
     dl: &mut DisplayList,
@@ -1831,7 +1831,12 @@ pub fn draw_exquisite_app_icon(
 /// - `Rect` - Target logical bounding rectangle.
 /// - `&mut DisplayList` - Destination vector display list.
 /// - `Color` - Foreground stroke and derived duotone tint color.
-pub fn draw_exquisite_icon_by_key(key: &str, bounds: Rect, dl: &mut DisplayList, color: Color) {
+pub(crate) fn draw_exquisite_icon_by_key(
+    key: &str,
+    bounds: Rect,
+    dl: &mut DisplayList,
+    color: Color,
+) {
     let metrics: ((f32, f32, f32), f32) = icon_grid_metrics(bounds);
     let grid: (f32, f32, f32) = metrics.0;
     let sw: f32 = metrics.1;

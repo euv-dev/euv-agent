@@ -181,3 +181,46 @@ impl PluginActionError {
         }
     }
 }
+
+/// Static associated API wrappers on `PluginManifest`.
+impl PluginManifest {
+    /// Normalizes a slash command trigger into lowercase with a single leading `/`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw trigger string with or without leading slash.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized lowercase slash trigger (empty if input was whitespace).
+    #[must_use]
+    pub fn normalize_slash_trigger(trigger: &str) -> String {
+        normalize_slash_trigger(trigger)
+    }
+
+    /// Validates and normalizes a plugin-relative POSIX path, rejecting absolute paths and `..` traversal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate relative path inside a plugin directory.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, PluginActionError>` - Sanitized POSIX relative path or [`PluginActionError::InvalidManifest`].
+    pub fn sanitize_rel_path(rel_path: &str) -> Result<String, PluginActionError> {
+        sanitize_plugin_rel_path(rel_path)
+    }
+
+    /// Validates structural invariants, identifiers, commands, views, tools, and relative paths of `manifest`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PluginManifest` - Plugin manifest to validate.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), PluginActionError>` - `Ok(())` when valid or [`PluginActionError::InvalidManifest`].
+    pub fn validate(manifest: &PluginManifest) -> Result<(), PluginActionError> {
+        validate_plugin_manifest(manifest)
+    }
+}

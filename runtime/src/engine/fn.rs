@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `String` - Formatted timestamp string.
 #[must_use]
-pub fn current_runtime_timestamp() -> String {
+pub(crate) fn current_runtime_timestamp() -> String {
     Local::now().format(RUNTIME_TS_FORMAT).to_string()
 }
 
@@ -16,7 +16,7 @@ pub fn current_runtime_timestamp() -> String {
 ///
 /// - `u64` - Epoch milliseconds (`0` if clock precedes Unix epoch).
 #[must_use]
-pub fn current_runtime_epoch_ms() -> u64 {
+pub(crate) fn current_runtime_epoch_ms() -> u64 {
     Local::now().timestamp_millis().max(0) as u64
 }
 
@@ -26,7 +26,7 @@ pub fn current_runtime_epoch_ms() -> u64 {
 ///
 /// - `DevicePlatform` - Active OS platform classification.
 #[must_use]
-pub fn detect_host_platform() -> DevicePlatform {
+pub(crate) fn detect_host_platform() -> DevicePlatform {
     if cfg!(target_arch = "wasm32") {
         DevicePlatform::Web
     } else if cfg!(target_os = "macos") {

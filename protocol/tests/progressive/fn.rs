@@ -14,7 +14,7 @@ fn progressive_state_starts_with_strictly_zero_builtins() {
 #[test]
 fn progressive_three_tier_lifecycle_and_path_traversal_guard() {
     let raw: &str = "---\nname: rust-audit\ndescription: Checks Rust modules\nglobs:\n  - \"**/*.rs\"\n---\n# Rust Audit\nRun checks before commit.\n";
-    let parsed: ParsedFrontmatter = parse_frontmatter(raw);
+    let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(raw);
     assert_eq!(parsed.get_name(), "rust-audit");
     assert_eq!(parsed.get_description(), "Checks Rust modules");
     assert_eq!(parsed.get_activation(), RuleActivationKind::GlobMatched);
@@ -29,7 +29,7 @@ fn progressive_three_tier_lifecycle_and_path_traversal_guard() {
         "/repo/.agents/skills/rust-audit/SKILL.md".to_string(),
     );
     meta.set_root_dir("/repo/.agents/skills/rust-audit".to_string());
-    meta.set_estimated_meta_tokens(estimate_tokens(parsed.get_description()));
+    meta.set_estimated_meta_tokens(ParsedFrontmatter::estimate_tokens(parsed.get_description()));
     meta.set_resource_paths(vec!["references/guide.md".to_string()]);
     meta.set_globs(parsed.get_globs().clone());
     meta.set_activation(parsed.get_activation());

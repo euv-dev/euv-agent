@@ -198,7 +198,7 @@ fn interleaved_multistep_timeline_preserves_monotonic_y_live_persisted_and_reloa
     let ws: PathBuf = make_app_temp_dir("timeline-order");
     let home: PathBuf = make_app_temp_dir("timeline-home");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -321,8 +321,8 @@ fn interleaved_multistep_timeline_preserves_monotonic_y_live_persisted_and_reloa
             .unwrap_or_default(),
         live_tl
     );
-    reset_reactive_runtime();
-    let (mut app2, state2): (App, AgentClientState) = create_agent_app_with_viewport(
+    ReactiveRuntime::reset();
+    let (mut app2, state2): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -361,7 +361,7 @@ fn approved_command_updates_tool_call_card_in_place_without_code_preview_wall() 
     let mock_step_2: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"AFTER_APPROVAL_NARRATION\"}}],\"usage\":{\"prompt_tokens\":90,\"completion_tokens\":18}}";
     let (mock_url, srv_handle): (String, JoinHandle<()>) =
         spawn_timeline_mock_llm_server(vec![mock_step_1, mock_step_2]);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -466,7 +466,7 @@ fn manual_run_command_mounts_collapsible_tool_call_card_without_code_wall() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("timeline-manual-run");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -635,7 +635,7 @@ fn push_to_talk_mic_preserves_node_id_and_stops_on_release_or_drag_off() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("ptt-voice-input");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -763,7 +763,7 @@ fn stop_button_cancels_blocked_llm_turn_immediately_and_preserves_partial_output
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("stop-button-immediate");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,

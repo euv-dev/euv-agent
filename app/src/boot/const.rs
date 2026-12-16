@@ -83,111 +83,147 @@ pub const NATIVE_ACTION_SET_AUDIO_ROUTE: &str = "set_audio_route";
 pub(crate) const HEADLESS_SMOKE_TIMESTAMP: &str = "00:00:00";
 
 /// Minimum browser device pixel ratio enforced on WebAssembly canvases.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_AGENT_DPR_MIN: f32 = 1.0;
 
 /// Maximum browser device pixel ratio enforced on WebAssembly canvases.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_AGENT_DPR_MAX: f32 = 4.0;
 
 /// Minimum valid browser CSS viewport extent in logical pixels before falling back to defaults.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_AGENT_MIN_CSS_DIM: f64 = 64.0;
 
 /// Browser `KeyboardEvent.key` sentinel indicating an active IME composition keystroke.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_PROCESS: &str = "Process";
 
 /// Browser `KeyboardEvent.keyCode` sentinel (`229`) indicating an active IME composition keystroke.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_CODE_IME_PROCESS: u32 = 229;
 
 /// DOM KeyboardEvent key name for Enter.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_ENTER: &str = "Enter";
 
 /// DOM KeyboardEvent key name for Backspace.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_BACKSPACE: &str = "Backspace";
 
 /// DOM KeyboardEvent key name for Delete.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_DELETE: &str = "Delete";
 
 /// DOM KeyboardEvent key name for Escape.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_ESCAPE: &str = "Escape";
 
 /// DOM KeyboardEvent key name for Tab.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_TAB: &str = "Tab";
 
 /// DOM KeyboardEvent key name for Spacebar.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_SPACE: &str = " ";
 
 /// DOM KeyboardEvent key name for ArrowLeft.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_ARROW_LEFT: &str = "ArrowLeft";
 
 /// DOM KeyboardEvent key name for ArrowRight.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_ARROW_RIGHT: &str = "ArrowRight";
 
 /// DOM KeyboardEvent key name for ArrowUp.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_ARROW_UP: &str = "ArrowUp";
 
 /// DOM KeyboardEvent key name for ArrowDown.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_ARROW_DOWN: &str = "ArrowDown";
 
 /// DOM KeyboardEvent key name for Home.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_HOME: &str = "Home";
 
 /// DOM KeyboardEvent key name for End.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_END: &str = "End";
 
 /// DOM KeyboardEvent key name for PageUp.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_PAGE_UP: &str = "PageUp";
 
 /// DOM KeyboardEvent key name for PageDown.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_KEY_PAGE_DOWN: &str = "PageDown";
 
 /// DOM physical KeyboardEvent code for `A`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_KEY_A: &str = "KeyA";
 
 /// DOM physical KeyboardEvent code for `C`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_KEY_C: &str = "KeyC";
 
 /// DOM physical KeyboardEvent code for `K`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_KEY_K: &str = "KeyK";
 
 /// DOM physical KeyboardEvent code for `V`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_KEY_V: &str = "KeyV";
 
 /// DOM physical KeyboardEvent code for `X`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_KEY_X: &str = "KeyX";
 
 /// DOM physical KeyboardEvent code for `Y`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_KEY_Y: &str = "KeyY";
 
 /// DOM physical KeyboardEvent code for `Z`.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_KEY_Z: &str = "KeyZ";
 
 /// DOM physical KeyboardEvent code for Space.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_SPACE: &str = "Space";
 
 /// DOM physical KeyboardEvent code for left Shift modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_SHIFT_LEFT: &str = "ShiftLeft";
 
 /// DOM physical KeyboardEvent code for right Shift modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_SHIFT_RIGHT: &str = "ShiftRight";
 
 /// DOM physical KeyboardEvent code for left Alt modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_ALT_LEFT: &str = "AltLeft";
 
 /// DOM physical KeyboardEvent code for right Alt modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_ALT_RIGHT: &str = "AltRight";
 
 /// DOM physical KeyboardEvent code for left Control modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_CONTROL_LEFT: &str = "ControlLeft";
 
 /// DOM physical KeyboardEvent code for right Control modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_CONTROL_RIGHT: &str = "ControlRight";
 
 /// DOM physical KeyboardEvent code for left Meta modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_META_LEFT: &str = "MetaLeft";
 
 /// DOM physical KeyboardEvent code for right Meta modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_META_RIGHT: &str = "MetaRight";
 
 /// DOM physical KeyboardEvent code for CapsLock modifier.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_CODE_CAPS_LOCK: &str = "CapsLock";
 
 /// DOM element ID for the initial HTML WebAssembly loading overlay removed after Frame 1 paints.

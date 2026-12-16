@@ -122,9 +122,12 @@ fn embedded_vscode_icons_rasterize_common_and_specialized_folders_and_files_with
                 assert!(svg_path.starts_with(&cache_root));
                 assert!(materialize_vscode_icon_from_bundle(&bundle, svg_path));
                 assert!(svg_path.is_file());
-                let raster: VscodeRasterIcon =
-                    rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, false)
-                        .expect("resvg rasterize folder svg");
+                let raster: VscodeRasterIcon = VscodeIconTheme::rasterize_svg_icon(
+                    svg_path,
+                    VSCODE_EXPLORER_ICON_RASTER_PX,
+                    false,
+                )
+                .expect("resvg rasterize folder svg");
                 assert_eq!(raster.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
                 assert_eq!(raster.get_height(), VSCODE_EXPLORER_ICON_RASTER_PX);
                 assert_eq!(
@@ -187,9 +190,12 @@ fn embedded_vscode_icons_rasterize_common_and_specialized_folders_and_files_with
             );
             assert!(materialize_vscode_icon_from_bundle(&bundle, svg_path));
             assert!(svg_path.is_file());
-            let raster: VscodeRasterIcon =
-                rasterize_vscode_svg_icon(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, false)
-                    .expect("resvg rasterize file svg");
+            let raster: VscodeRasterIcon = VscodeIconTheme::rasterize_svg_icon(
+                svg_path,
+                VSCODE_EXPLORER_ICON_RASTER_PX,
+                false,
+            )
+            .expect("resvg rasterize file svg");
             assert_eq!(raster.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
             assert_eq!(raster.get_height(), VSCODE_EXPLORER_ICON_RASTER_PX);
             assert!(count_opaque_alpha_pixels(&raster) > 20);

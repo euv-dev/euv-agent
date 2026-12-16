@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Result<QrCodeMatrix, String>` - Standards-compliant QR module matrix or capacity error.
-pub fn encode_qr_matrix(data: &str) -> Result<QrCodeMatrix, String> {
+pub(crate) fn encode_qr_matrix(data: &str) -> Result<QrCodeMatrix, String> {
     let raw: &[u8] = data.as_bytes();
     if raw.is_empty() {
         return Err(ERR_QR_DATA_EMPTY.to_string());
@@ -30,7 +30,7 @@ pub fn encode_qr_matrix(data: &str) -> Result<QrCodeMatrix, String> {
 /// # Returns
 ///
 /// - `Result<QrCodeMatrix, String>` - Encoded QR Code matrix or capacity error.
-pub fn encode_qr_matrix_with_level(
+pub(crate) fn encode_qr_matrix_with_level(
     data: &[u8],
     level_medium: bool,
 ) -> Result<QrCodeMatrix, String> {
@@ -688,7 +688,7 @@ fn is_usable_lan_ipv4(ipv4: Ipv4Addr) -> bool {
 /// - `Option<String>` - Reachable LAN IPv4 string (for example `"192.168.1.42"`), or `None` when offline or on WebAssembly.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn detect_local_lan_ipv4() -> Option<String> {
+pub(crate) fn detect_local_lan_ipv4() -> Option<String> {
     let mut fallback_ip: Option<String> = None;
     for target in UDP_LAN_PROBE_TARGETS {
         let Ok(socket) = UdpSocket::bind(UDP_PROBE_BIND_ADDR) else {
@@ -719,7 +719,7 @@ pub fn detect_local_lan_ipv4() -> Option<String> {
 /// - `Option<String>` - Always `None` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn detect_local_lan_ipv4() -> Option<String> {
+pub(crate) fn detect_local_lan_ipv4() -> Option<String> {
     None
 }
 
@@ -730,7 +730,7 @@ pub fn detect_local_lan_ipv4() -> Option<String> {
 /// - `String` - Non-empty local host display name.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn detect_local_device_name() -> String {
+pub(crate) fn detect_local_device_name() -> String {
     for key in [ENV_VAR_HOSTNAME, ENV_VAR_COMPUTERNAME, ENV_VAR_HOST] {
         if let Ok(raw) = env::var(key) {
             let trimmed: &str = raw.trim();
@@ -749,7 +749,7 @@ pub fn detect_local_device_name() -> String {
 /// - `String` - Default PC display name.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn detect_local_device_name() -> String {
+pub(crate) fn detect_local_device_name() -> String {
     DEFAULT_LOCAL_PC_NAME.to_string()
 }
 
@@ -767,7 +767,7 @@ pub fn detect_local_device_name() -> String {
 ///
 /// - `PeerPairingPayload` - Populated QR-ready pairing payload using detected LAN IPv4 or loopback fallback.
 #[must_use]
-pub fn build_local_pairing_payload(
+pub(crate) fn build_local_pairing_payload(
     device_id: &str,
     device_name: &str,
     bound_port: u16,
@@ -799,7 +799,7 @@ pub fn build_local_pairing_payload(
 /// - `u64` - Whole seconds elapsed since `UNIX_EPOCH`.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn current_pairing_epoch_secs() -> u64 {
+pub(crate) fn current_pairing_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|dur: Duration| dur.as_secs())
@@ -813,30 +813,8 @@ pub fn current_pairing_epoch_secs() -> u64 {
 /// - `u64` - Always `0` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn current_pairing_epoch_secs() -> u64 {
+pub(crate) fn current_pairing_epoch_secs() -> u64 {
     0
-}
-
-/// Returns the default persistent paired PCs store path (`~/.euv-agent/paired_pcs.json`).
-///
-/// # Returns
-///
-/// - `PathBuf` - Resolved local JSON store path.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn default_paired_pcs_path() -> PathBuf {
-    default_persistent_data_dir().join(PAIRED_PCS_FILE_NAME)
-}
-
-/// Returns the relative fallback paired PCs store path on WebAssembly targets.
-///
-/// # Returns
-///
-/// - `PathBuf` - Relative `paired_pcs.json` path.
-#[cfg(target_arch = "wasm32")]
-#[must_use]
-pub fn default_paired_pcs_path() -> PathBuf {
-    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(PAIRED_PCS_FILE_NAME)
 }
 
 /// Loads persisted paired PC profiles from `path`, returning an empty store when absent or unreadable.
@@ -850,7 +828,7 @@ pub fn default_paired_pcs_path() -> PathBuf {
 /// - `PairedPcStore` - Loaded paired PC store.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_paired_pcs(path: &Path) -> PairedPcStore {
+pub(crate) fn load_paired_pcs(path: &Path) -> PairedPcStore {
     let Ok(raw) = fs::read_to_string(path) else {
         return PairedPcStore::default();
     };
@@ -872,7 +850,7 @@ pub fn load_paired_pcs(path: &Path) -> PairedPcStore {
 /// - `PairedPcStore` - Empty paired PC store.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_paired_pcs(path: &Path) -> PairedPcStore {
+pub(crate) fn load_paired_pcs(path: &Path) -> PairedPcStore {
     let _: &Path = path;
     PairedPcStore::default()
 }
@@ -888,7 +866,7 @@ pub fn load_paired_pcs(path: &Path) -> PairedPcStore {
 ///
 /// - `Result<(), String>` - `Ok(())` on durable atomic rename or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_paired_pcs(path: &Path, store: &PairedPcStore) -> Result<(), String> {
+pub(crate) fn save_paired_pcs(path: &Path, store: &PairedPcStore) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -926,7 +904,7 @@ pub fn save_paired_pcs(path: &Path, store: &PairedPcStore) -> Result<(), String>
 ///
 /// - `Result<(), String>` - Always `Ok(())` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn save_paired_pcs(path: &Path, store: &PairedPcStore) -> Result<(), String> {
+pub(crate) fn save_paired_pcs(path: &Path, store: &PairedPcStore) -> Result<(), String> {
     let _: (&Path, &PairedPcStore) = (path, store);
     Ok(())
 }

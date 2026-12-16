@@ -68,7 +68,7 @@ impl AgentPlugin for CorePluginsPlugin {
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
         let _: &mut PluginHostContext = host;
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         match trigger.as_str() {
             CMD_PLUGINS | CMD_PLUGIN_ALIAS => Some(make_callout_result(
                 true,

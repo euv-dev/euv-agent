@@ -114,10 +114,18 @@ fn subagent_config_store_defaults_empty_clamps_limits_and_roundtrips_json() {
     let encoded: String = serde_json::to_string(&clean).unwrap();
     let decoded: SubAgentConfigStore = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, clean);
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_RESEARCHER));
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_CODER));
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_REVIEWER));
-    store.upsert_profile(starter_subagent_template(SUBAGENT_TEMPLATE_VERIFIER));
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_RESEARCHER,
+    ));
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_CODER,
+    ));
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_REVIEWER,
+    ));
+    store.upsert_profile(SwarmSession::starter_subagent_template(
+        SUBAGENT_TEMPLATE_VERIFIER,
+    ));
     assert!(store.find_profile("researcher").unwrap().get_read_only());
     assert_eq!(
         store.find_profile("coder").unwrap().get_workspace_mode(),
@@ -140,7 +148,7 @@ fn extract_board_mentions_deduplicates_handles_all_and_ignores_code_and_emails()
             "reviewer_2".to_string(),
         ]
     );
-    let flat: Vec<String> = extract_mention_targets(body);
+    let flat: Vec<String> = SwarmSession::extract_mention_targets(body);
     assert_eq!(
         flat,
         vec![

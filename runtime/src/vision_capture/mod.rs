@@ -6,7 +6,9 @@ mod r#impl;
 mod r#static;
 mod r#struct;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
+pub use {r#const::*, r#enum::*, r#struct::*};
+
+pub(crate) use r#fn::*;
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use r#static::*;

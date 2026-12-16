@@ -100,7 +100,7 @@ fn verify_iso_qr_invariants(matrix: &QrCodeMatrix, expected_min_version: usize) 
 
 #[test]
 fn qr_matrix_dimensions_finders_timing_alignment_and_dark_module_across_versions() {
-    let short_qr: QrCodeMatrix = encode_qr_matrix("euv-pair://v1").unwrap();
+    let short_qr: QrCodeMatrix = QrCodeMatrix::encode("euv-pair://v1").unwrap();
     assert_eq!(short_qr.version(), 1);
     assert_eq!(short_qr.size(), 21);
     verify_iso_qr_invariants(&short_qr, 1);
@@ -114,25 +114,25 @@ fn qr_matrix_dimensions_finders_timing_alignment_and_dark_module_across_versions
     );
     let pair_uri: String = payload.to_pairing_uri();
     assert!(pair_uri.len() >= 150);
-    let pair_qr: QrCodeMatrix = encode_qr_matrix(&pair_uri).unwrap();
+    let pair_qr: QrCodeMatrix = QrCodeMatrix::encode(&pair_uri).unwrap();
     verify_iso_qr_invariants(&pair_qr, 7);
     let long_payload: String = "a".repeat(320);
-    let long_qr: QrCodeMatrix = encode_qr_matrix(&long_payload).unwrap();
+    let long_qr: QrCodeMatrix = QrCodeMatrix::encode(&long_payload).unwrap();
     verify_iso_qr_invariants(&long_qr, 11);
 }
 
 #[test]
 fn qr_matrix_rejects_empty_and_oversized_payloads() {
-    assert!(encode_qr_matrix("").is_err());
+    assert!(QrCodeMatrix::encode("").is_err());
     let oversized: String = "x".repeat(420);
-    assert!(encode_qr_matrix(&oversized).is_err());
+    assert!(QrCodeMatrix::encode(&oversized).is_err());
 }
 
 #[test]
 fn paired_pcs_store_atomic_persistence_and_local_helpers_work() {
     let dir: PathBuf = make_temp_dir("paired-pcs-store");
     let store_path: PathBuf = dir.join(PAIRED_PCS_FILE_NAME);
-    let empty_store: PairedPcStore = load_paired_pcs(&store_path);
+    let empty_store: PairedPcStore = QrCodeMatrix::load_paired_pcs(&store_path);
     assert!(empty_store.get_peers().is_empty());
     let mut store: PairedPcStore = PairedPcStore::default();
     let mut peer: PairedPcProfile = PairedPcProfile::new(
@@ -143,27 +143,32 @@ fn paired_pcs_store_atomic_persistence_and_local_helpers_work() {
         "euv-agent".to_string(),
         "gpt-5.4".to_string(),
     );
-    let now: u64 = current_pairing_epoch_secs();
+    let now: u64 = QrCodeMatrix::current_epoch_secs();
     let _: &mut PairedPcProfile = peer.set_paired_at_epoch_secs(now);
     let _: &mut PairedPcProfile = peer.set_last_seen_epoch_secs(now);
     let _: &mut PairedPcProfile = peer.set_online(true);
     store.upsert_peer(peer);
-    save_paired_pcs(&store_path, &store).unwrap();
-    let loaded: PairedPcStore = load_paired_pcs(&store_path);
+    QrCodeMatrix::save_paired_pcs(&store_path, &store).unwrap();
+    let loaded: PairedPcStore = QrCodeMatrix::load_paired_pcs(&store_path);
     assert_eq!(loaded, store);
-    assert!(!detect_local_device_name().trim().is_empty());
+    assert!(!QrCodeMatrix::detect_local_device_name().trim().is_empty());
     if let Some(lan_ip) = detect_local_lan_ipv4() {
         assert!(!lan_ip.starts_with("198.18."));
         assert!(!lan_ip.starts_with("198.19."));
         assert!(!lan_ip.starts_with("127."));
     }
-    let local_payload: PeerPairingPayload =
-        build_local_pairing_payload("pc-local", "Dev PC", 47890, "tok-local-123", "euv-agent");
+    let local_payload: PeerPairingPayload = QrCodeMatrix::build_local_pairing_payload(
+        "pc-local",
+        "Dev PC",
+        47890,
+        "tok-local-123",
+        "euv-agent",
+    );
     let uri: String = local_payload.to_pairing_uri();
     let parsed: PeerPairingPayload = PeerPairingPayload::from_pairing_uri(&uri).unwrap();
     assert_eq!(parsed.get_device_id(), "pc-local");
     assert!(parsed.get_endpoint_url().ends_with(":47890"));
-    let qr: QrCodeMatrix = encode_qr_matrix(&uri).unwrap();
+    let qr: QrCodeMatrix = QrCodeMatrix::encode(&uri).unwrap();
     verify_iso_qr_invariants(&qr, 2);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }

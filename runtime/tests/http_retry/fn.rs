@@ -5,51 +5,57 @@ fn http_retry_classifies_retryable_vs_non_retryable_statuses_and_transport_error
     for code in [408u16, 429, 500, 502, 503, 504] {
         assert!(is_retryable_http_status(code));
         assert_eq!(
-            classify_http_failure(Some(code), ""),
+            HttpRetryPolicy::classify_failure(Some(code), ""),
             HttpRetryDisposition::Retryable
         );
     }
     for code in [400u16, 401, 403, 404, 422] {
         assert!(!is_retryable_http_status(code));
         assert_eq!(
-            classify_http_failure(Some(code), ""),
+            HttpRetryPolicy::classify_failure(Some(code), ""),
             HttpRetryDisposition::NonRetryable
         );
     }
     assert_eq!(
-        classify_http_failure(None, "connection reset by peer"),
+        HttpRetryPolicy::classify_failure(None, "connection reset by peer"),
         HttpRetryDisposition::Retryable
     );
     assert_eq!(
-        classify_http_failure(None, "broken pipe during write"),
+        HttpRetryPolicy::classify_failure(None, "broken pipe during write"),
         HttpRetryDisposition::Retryable
     );
     assert_eq!(
-        classify_http_failure(None, "unexpected EOF while reading response"),
+        HttpRetryPolicy::classify_failure(None, "unexpected EOF while reading response"),
         HttpRetryDisposition::Retryable
     );
     assert_eq!(
-        classify_http_failure(None, "DNS temporarily unavailable"),
+        HttpRetryPolicy::classify_failure(None, "DNS temporarily unavailable"),
         HttpRetryDisposition::Retryable
     );
     assert_eq!(
-        classify_http_failure(None, "Upstream HTTP 401: invalid API key"),
+        HttpRetryPolicy::classify_failure(None, "Upstream HTTP 401: invalid API key"),
         HttpRetryDisposition::NonRetryable
     );
     assert_eq!(
-        classify_http_failure(None, "invalid JSON payload schema"),
+        HttpRetryPolicy::classify_failure(None, "invalid JSON payload schema"),
         HttpRetryDisposition::NonRetryable
     );
 }
 
 #[test]
 fn http_retry_parses_retry_after_header_and_computes_deterministic_capped_backoff() {
-    assert_eq!(parse_retry_after_secs("5", 30), Some(5));
-    assert_eq!(parse_retry_after_secs("  120 ", 30), Some(30));
-    assert_eq!(parse_retry_after_secs("0", 30), Some(1));
-    assert_eq!(parse_retry_after_secs("1.2", 30), Some(2));
-    assert_eq!(parse_retry_after_secs("not-a-number", 30), None);
-    assert_eq!(parse_retry_after_secs("", 30), None);
+    assert_eq!(HttpRetryPolicy::parse_retry_after_secs("5", 30), Some(5));
+    assert_eq!(
+        HttpRetryPolicy::parse_retry_after_secs("  120 ", 30),
+        Some(30)
+    );
+    assert_eq!(HttpRetryPolicy::parse_retry_after_secs("0", 30), Some(1));
+    assert_eq!(HttpRetryPolicy::parse_retry_after_secs("1.2", 30), Some(2));
+    assert_eq!(
+        HttpRetryPolicy::parse_retry_after_secs("not-a-number", 30),
+        None
+    );
+    assert_eq!(HttpRetryPolicy::parse_retry_after_secs("", 30), None);
 
     let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
     assert_eq!(policy.compute_backoff_ms(0, Some(7)), 7_000);

@@ -117,7 +117,7 @@ fn web_platform_boot_renders_full_interactive_ui_frame() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("web-boot-smoke");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Web,
         RenderMode::Software,
@@ -126,7 +126,8 @@ fn web_platform_boot_renders_full_interactive_ui_frame() {
         ws,
         PermissionMode::AutoSafe,
     );
-    let (mut app, _state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, _state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let stats: FrameStats = app.step_frame().unwrap();
     assert!(stats.get_draw_commands() > 100);
     assert!(stats.get_layout_nodes() > 100);

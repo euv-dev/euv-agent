@@ -227,3 +227,28 @@ impl AnalyticsStore {
         safe_rwlock_write(events)
     }
 }
+
+/// Static associated API wrappers on `AnalyticsStore`.
+impl AnalyticsStore {
+    /// Returns the default local persistence path (`~/.euv-agent/analytics.json`) for session usage analytics.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Resolved local analytics JSON file path.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn default_path() -> PathBuf {
+        default_analytics_path()
+    }
+
+    /// Returns the relative fallback analytics persistence path on WebAssembly targets.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Relative `analytics.json` path.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn default_path() -> PathBuf {
+        default_analytics_path()
+    }
+}

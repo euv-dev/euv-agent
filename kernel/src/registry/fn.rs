@@ -5,7 +5,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Option<PathBuf>` - Resolved persistent user home directory when available.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[must_use]
 fn resolve_kernel_home_dir() -> Option<PathBuf> {
     if let Ok(agent_home) = env::var(ENV_VAR_EUV_AGENT_HOME)
@@ -31,9 +31,9 @@ fn resolve_kernel_home_dir() -> Option<PathBuf> {
 /// # Returns
 ///
 /// - `PathBuf` - Resolved local JSON configuration file path.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[must_use]
-pub fn default_plugins_config_path() -> PathBuf {
+pub(crate) fn default_plugins_config_path() -> PathBuf {
     if let Some(home) = resolve_kernel_home_dir() {
         return home
             .join(KERNEL_CONFIG_DIR_NAME)
@@ -47,9 +47,9 @@ pub fn default_plugins_config_path() -> PathBuf {
 /// # Returns
 ///
 /// - `PathBuf` - Relative plugins config path.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn default_plugins_config_path() -> PathBuf {
+pub(crate) fn default_plugins_config_path() -> PathBuf {
     PathBuf::from(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_CONFIG_FILE_NAME)
 }
 
@@ -58,9 +58,9 @@ pub fn default_plugins_config_path() -> PathBuf {
 /// # Returns
 ///
 /// - `PathBuf` - Resolved local plugins directory path.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[must_use]
-pub fn default_plugins_dir_path() -> PathBuf {
+pub(crate) fn default_plugins_dir_path() -> PathBuf {
     if let Some(home) = resolve_kernel_home_dir() {
         return home.join(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME);
     }
@@ -72,9 +72,9 @@ pub fn default_plugins_dir_path() -> PathBuf {
 /// # Returns
 ///
 /// - `PathBuf` - Relative plugins directory path.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn default_plugins_dir_path() -> PathBuf {
+pub(crate) fn default_plugins_dir_path() -> PathBuf {
     PathBuf::from(KERNEL_CONFIG_DIR_NAME).join(PLUGINS_DIR_NAME)
 }
 
@@ -89,7 +89,7 @@ pub fn default_plugins_dir_path() -> PathBuf {
 /// - `PluginRegistryConfig` - Loaded plugin configuration or clean default.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_plugin_registry_config(config_path: &Path) -> PluginRegistryConfig {
+pub(crate) fn load_plugin_registry_config(config_path: &Path) -> PluginRegistryConfig {
     let Ok(raw) = fs::read_to_string(config_path) else {
         return PluginRegistryConfig::default();
     };
@@ -107,7 +107,7 @@ pub fn load_plugin_registry_config(config_path: &Path) -> PluginRegistryConfig {
 /// - `PluginRegistryConfig` - Clean default plugin configuration.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_plugin_registry_config(config_path: &Path) -> PluginRegistryConfig {
+pub(crate) fn load_plugin_registry_config(config_path: &Path) -> PluginRegistryConfig {
     let _: &Path = config_path;
     PluginRegistryConfig::default()
 }
@@ -123,7 +123,7 @@ pub fn load_plugin_registry_config(config_path: &Path) -> PluginRegistryConfig {
 ///
 /// - `Result<(), PluginActionError>` - `Ok(())` on durable commit or [`PluginActionError::IoFailure`].
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_plugin_registry_config(
+pub(crate) fn save_plugin_registry_config(
     config_path: &Path,
     config: &PluginRegistryConfig,
 ) -> Result<(), PluginActionError> {
@@ -160,7 +160,7 @@ pub fn save_plugin_registry_config(
 ///
 /// - `Result<(), PluginActionError>` - Always `Ok(())` on `wasm32`.
 #[cfg(target_arch = "wasm32")]
-pub fn save_plugin_registry_config(
+pub(crate) fn save_plugin_registry_config(
     config_path: &Path,
     config: &PluginRegistryConfig,
 ) -> Result<(), PluginActionError> {

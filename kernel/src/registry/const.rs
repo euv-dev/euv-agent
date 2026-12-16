@@ -4,12 +4,15 @@ pub const KERNEL_CONFIG_DIR_NAME: &str = ".euv-agent";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CONFIG_TMP_EXT: &str = "tmp";
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_VAR_EUV_AGENT_HOME: &str = "EUV_AGENT_HOME";
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_VAR_HOME: &str = "HOME";
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_VAR_USERPROFILE: &str = "USERPROFILE";
 pub(crate) const RUNTIME_IMPORT_STAMP: &str = "runtime";

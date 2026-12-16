@@ -135,9 +135,9 @@ fn privacy_export_redacts_all_secret_and_pii_categories_in_markdown_and_json() {
         .set_coordination_metrics(Some(metrics))
         .set_known_secrets(vec![known_vault_secret.clone(), known_a2a_secret.clone()]);
     let md_payload: SanitizedExportPayload =
-        export_sanitized_transcript(&input, ExportFormat::Markdown).unwrap();
+        SanitizedExportPayload::export_transcript(&input, ExportFormat::Markdown).unwrap();
     let json_payload: SanitizedExportPayload =
-        export_sanitized_transcript(&input, ExportFormat::Json).unwrap();
+        SanitizedExportPayload::export_transcript(&input, ExportFormat::Json).unwrap();
     let forbidden_literals: [&str; 33] = [
         known_vault_secret.as_str(),
         known_a2a_secret.as_str(),
@@ -303,9 +303,9 @@ fn privacy_export_writes_atomically_to_exports_dir_and_is_idempotent() {
         vec![msg],
     );
     let payload: SanitizedExportPayload =
-        export_sanitized_transcript(&input, ExportFormat::Markdown).unwrap();
+        SanitizedExportPayload::export_transcript(&input, ExportFormat::Markdown).unwrap();
     let written: PathBuf =
-        write_sanitized_export_to_dir(&exports_dir, "thread/1:2026", &payload).unwrap();
+        SanitizedExportPayload::write_to_dir(&exports_dir, "thread/1:2026", &payload).unwrap();
     assert!(written.exists());
     assert_eq!(written.parent(), Some(exports_dir.as_path()));
     let disk_text: String = fs::read_to_string(&written).unwrap();

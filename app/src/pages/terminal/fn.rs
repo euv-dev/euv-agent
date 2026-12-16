@@ -244,7 +244,7 @@ fn term_single_line_preview(message: &str) -> String {
 /// - `Color` - Accent color for the expanded entry left rail.
 #[must_use]
 fn term_level_accent_color(level: LogLevel, pal: ThemePalette) -> Color {
-    let (_, tone): (&'static str, EuvTone) = log_level_meta(level);
+    let (_, tone): (&'static str, EuvTone) = EuvLogViewer::log_level_meta(level);
     let (tone_bg, _): (Color, Color) = tone.colors(pal);
     match level {
         LogLevel::Trace | LogLevel::Debug => pal.get_border(),
@@ -264,7 +264,7 @@ fn term_level_accent_color(level: LogLevel, pal: ThemePalette) -> Color {
 /// - `String` - Multi-line plain-text clipboard payload.
 #[must_use]
 fn term_format_copy_payload(entry: &LogEntry) -> String {
-    let (lvl_lbl, _): (&'static str, EuvTone) = log_level_meta(entry.get_level());
+    let (lvl_lbl, _): (&'static str, EuvTone) = EuvLogViewer::log_level_meta(entry.get_level());
     let src: &str = if entry.get_source().is_empty() {
         TERM_FALLBACK_SOURCE
     } else {
@@ -312,7 +312,7 @@ where
         pal.get_card()
     };
     let hover_bg: Color = if active {
-        blend_over(pal.get_primary().with_alpha(32), pal.get_accent())
+        ThemeTokens::blend_over(pal.get_primary().with_alpha(32), pal.get_accent())
     } else {
         pal.get_muted()
     };
@@ -361,7 +361,7 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
@@ -392,12 +392,12 @@ where
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let idle_bg: Color = if is_active {
-        blend_over(pal.get_primary().with_alpha(28), pal.get_card())
+        ThemeTokens::blend_over(pal.get_primary().with_alpha(28), pal.get_card())
     } else {
         pal.get_card()
     };
     let hover_bg: Color = if is_active {
-        blend_over(pal.get_primary().with_alpha(44), pal.get_card())
+        ThemeTokens::blend_over(pal.get_primary().with_alpha(44), pal.get_card())
     } else {
         pal.get_muted()
     };
@@ -423,8 +423,8 @@ where
         Flex::Shrink(FlexFactor::None)
     };
     let paint_dot = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fill: Color = remap_theme_color(dot_base_color, tokens, live_tok);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let fill: Color = UiThemeState::remap_color(dot_base_color, tokens, live_tok);
         let radius: f32 = bounds.get_width().min(bounds.get_height()) * 0.5;
         let center: Point = Point::new(
             bounds.get_x() + bounds.get_width() * 0.5,
@@ -477,7 +477,7 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
@@ -516,23 +516,25 @@ fn mount_expandable_log_row(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let entry_id: u64 = entry.get_id();
-    let (lvl_lbl, lvl_tone): (&'static str, EuvTone) = log_level_meta(entry.get_level());
+    let (lvl_lbl, lvl_tone): (&'static str, EuvTone) =
+        EuvLogViewer::log_level_meta(entry.get_level());
     let (badge_raw_bg, badge_raw_fg): (Color, Color) = lvl_tone.colors(pal);
     let card_bg: Color = pal.get_card();
     let idle_bg: Color = if is_expanded {
-        blend_over(pal.get_accent().with_alpha(90), card_bg)
+        ThemeTokens::blend_over(pal.get_accent().with_alpha(90), card_bg)
     } else if vis_idx.is_multiple_of(2) {
         card_bg
     } else {
-        blend_over(pal.get_muted().with_alpha(64), card_bg)
+        ThemeTokens::blend_over(pal.get_muted().with_alpha(64), card_bg)
     };
-    let hover_bg: Color = blend_over(pal.get_accent().with_alpha(130), card_bg);
-    let badge_bg: Color = blend_over(badge_raw_bg, idle_bg);
-    let badge_fg: Color = if contrast_ratio(badge_raw_fg, badge_bg) >= CONTRAST_MIN_TEXT {
-        badge_raw_fg
-    } else {
-        pal.readable_foreground_with(badge_raw_fg, badge_bg)
-    };
+    let hover_bg: Color = ThemeTokens::blend_over(pal.get_accent().with_alpha(130), card_bg);
+    let badge_bg: Color = ThemeTokens::blend_over(badge_raw_bg, idle_bg);
+    let badge_fg: Color =
+        if ThemeTokens::contrast_ratio(badge_raw_fg, badge_bg) >= CONTRAST_MIN_TEXT {
+            badge_raw_fg
+        } else {
+            pal.readable_foreground_with(badge_raw_fg, badge_bg)
+        };
     let row_fg: Color = pal.readable_foreground_with(pal.get_foreground(), idle_bg);
     let muted_fg: Color = pal.readable_foreground_with(pal.get_muted_foreground(), idle_bg);
     let chev_base_fg: Color = muted_fg;
@@ -543,9 +545,9 @@ fn mount_expandable_log_row(
         Flex::Shrink(FlexFactor::None)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(chev_base_fg, tokens, live_tok);
-        draw_disclosure_chevron(is_expanded, bounds, dl, fg);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let fg: Color = UiThemeState::remap_color(chev_base_fg, tokens, live_tok);
+        EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let ts_style: Style = style! {
         Width::Size(Length::Number(66.0))
@@ -670,7 +672,7 @@ fn mount_expandable_log_row(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_node) {
@@ -706,7 +708,7 @@ fn mount_expandable_log_row(
             }
         };
     }
-    let detail_bg: Color = blend_over(pal.get_muted().with_alpha(150), card_bg);
+    let detail_bg: Color = ThemeTokens::blend_over(pal.get_muted().with_alpha(150), card_bg);
     let detail_fg: Color = pal.readable_foreground_with(pal.get_foreground(), detail_bg);
     let detail_muted_fg: Color =
         pal.readable_foreground_with(pal.get_muted_foreground(), detail_bg);
@@ -743,7 +745,7 @@ fn mount_expandable_log_row(
         TERM_BTN_COPY
     };
     let on_copy = move |_: &Event| {
-        let copy_ctx: Context = current_context();
+        let copy_ctx: Context = Context::current();
         let _: bool = copy_ctx.copy_to_clipboard(copy_payload.as_str());
         let _: bool = copied_id.set(Some(entry_id));
     };
@@ -828,8 +830,9 @@ fn mount_expandable_log_row(
 /// # Returns
 ///
 /// - `NodeId` - Mounted terminal workbench panel handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_terminal_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         TerminalPanel {
             state: state.clone()
@@ -916,7 +919,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let st_plan: AgentClientState = state.clone();
     let build_plan_pill = move || -> Vec<NodeId> {
         let is_plan: bool = plan_active.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let st_toggle: AgentClientState = st_plan.clone();
         let pill: NodeId = mount_plan_readonly_pill(is_plan, live_tok, move |_: &Event| {
             let currently_plan: bool = st_toggle.get_permission_policy().get_untracked().get_mode()
@@ -1039,7 +1042,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let logs_sig: Signal<Vec<LogEntry>> = state.get_log_entries();
     let build_filter_pills = move || -> Vec<NodeId> {
         let active_filter: usize = level_filter.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let labels: [&str; 4] = [
             TERM_FILTER_ALL,
             TERM_FILTER_INFO,
@@ -1047,7 +1050,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             TERM_FILTER_ERROR,
         ];
         let mut pills: Vec<NodeId> = Vec::with_capacity(4);
-        let ctx_pills: Context = current_context();
+        let ctx_pills: Context = Context::current();
         for (idx, lbl) in labels.iter().enumerate() {
             let btn: NodeId = mount_term_pill_button(
                 lbl,
@@ -1113,7 +1116,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         let active_filter: usize = level_filter.get();
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
         let (shown_count, total_count): (usize, usize) =
@@ -1187,7 +1190,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(8.0))
         Space::Padding(Edges::symmetric(8.0, 10.0))
-        Paint::Background(blend_over(pal.get_muted().with_alpha(96), pal.get_card()))
+        Paint::Background(ThemeTokens::blend_over(pal.get_muted().with_alpha(96), pal.get_card()))
     };
     let stream_toolbar: NodeId = view! {
         row {
@@ -1208,14 +1211,14 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             style: stream_divider_style
         }
     };
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
     let initial_safe: SafeAreaInsets = safe_sig.get_untracked();
     let build_log_rows = move || -> Vec<NodeId> {
         let active_filter: usize = level_filter.get();
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
         let copied: Option<u64> = copied_log_id.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
         let (total_count, entries): (usize, Vec<LogEntry>) =
@@ -1323,7 +1326,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         let Some(first) = sessions.first().cloned() else {
             return Vec::new();
         };
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let cur_loc: AppLocale = locale_sig.get();
@@ -1430,7 +1433,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::symmetric(8.0, 12.0))
-            Paint::Background(blend_over(lp.get_warning().with_alpha(26), lp.get_card()))
+            Paint::Background(ThemeTokens::blend_over(lp.get_warning().with_alpha(26), lp.get_card()))
             Paint::Border(Border::new(lg.get_border_width(), lp.get_warning().with_alpha(130)))
             Paint::Radius(Length::Number(lg.get_radius_md()))
             Flex::Shrink(FlexFactor::None)
@@ -1503,7 +1506,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let st_perm: AgentClientState = state.clone();
     let prev_idx_ext: Rc<Cell<usize>> = Rc::clone(&prev_approval_idx);
     let prev_idx_ui: Rc<Cell<usize>> = Rc::clone(&prev_approval_idx);
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_rec_vis: SceneHandle = ctx.get_scene().clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {

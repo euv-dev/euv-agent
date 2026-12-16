@@ -464,9 +464,9 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.73.16"
+version = "0.73.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "536e0ced930fe812fcc947eb8166f52f6d7249659e735abb126bcacdc6788245"
+checksum = "b337be69a2299b6aaf9b4cb2fe9f69a4dd70af6ba97d8c1b24888bdc3b9d7377"
 dependencies = [
  "console_error_panic_hook",
  "euv-core",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.6.14"
+version = "0.6.15"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -492,7 +492,7 @@ dependencies = [
  "euv-ui",
  "flate2",
  "js-sys",
- "lombok-macros",
+ "lombok-macros 11.8.0",
  "serde_json",
  "tokio",
  "wasm-bindgen",
@@ -502,22 +502,22 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-kernel"
-version = "0.6.14"
+version = "0.6.15"
 dependencies = [
  "euv-agent-protocol",
- "lombok-macros",
+ "lombok-macros 11.8.0",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.6.14"
+version = "0.6.15"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
  "euv-agent-runtime",
- "lombok-macros",
+ "lombok-macros 11.8.0",
  "serde",
  "serde_json",
  "xa11y",
@@ -525,10 +525,10 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.6.14"
+version = "0.6.15"
 dependencies = [
  "flate2",
- "lombok-macros",
+ "lombok-macros 11.8.0",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -536,13 +536,13 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.6.14"
+version = "0.6.15"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
  "euv-agent-protocol",
  "http-request",
- "lombok-macros",
+ "lombok-macros 11.8.0",
  "serde",
  "serde_json",
  "tokio",
@@ -550,13 +550,13 @@ dependencies = [
 
 [[package]]
 name = "euv-automation"
-version = "0.73.16"
+version = "0.73.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef0e3617c1553a767532da83ea23f56b7e1937aafd3b53e517d862c61327a189"
+checksum = "066b5ca5b479ef8476c94244aa749f662f95c51d31a9312813f862f24ef6f0eb"
 dependencies = [
  "euv",
  "euv-ui",
- "lombok-macros",
+ "lombok-macros 12.0.0",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -565,13 +565,13 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.73.16"
+version = "0.73.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8589c20eb8d645f1c351b0d166622db412015ea4e9922736e81fca30b997e1ef"
+checksum = "c4a35a2712ea02e10b63b3ee5c6701d0c23a88cb7efe2d3d38a926688fa35105"
 dependencies = [
  "js-sys",
- "lombok-macros",
- "raw-ptr-cast",
+ "lombok-macros 12.0.0",
+ "raw-ptr-cast 12.0.0",
  "serde",
  "serde_json",
  "tokio",
@@ -581,9 +581,9 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.73.16"
+version = "0.73.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f58124b8e4e647992f14b5bcdd0be59028f0e49250bbd4771305da56e9a7067"
+checksum = "3adb379efe5a6fca72c58eea46a113385e2249f84ff374f0d413b0cc937ca33c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -592,13 +592,13 @@ dependencies = [
 
 [[package]]
 name = "euv-ui"
-version = "0.73.16"
+version = "0.73.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "559fe40159214f972d6b62686e5e82bdeb3669107747d0d2e80a2b5d1b978f95"
+checksum = "ac2aaf62c8ce8e9ed2037b69ea8558afca0a27280dcaeaa7a3010cac89d530e4"
 dependencies = [
  "euv",
  "flate2",
- "lombok-macros",
+ "lombok-macros 12.0.0",
  "resvg",
  "serde",
  "serde_json",
@@ -879,7 +879,7 @@ version = "23.7.0"
 dependencies = [
  "brotli",
  "flate2",
- "raw-ptr-cast",
+ "raw-ptr-cast 11.8.0",
  "twox-hash",
 ]
 
@@ -895,7 +895,7 @@ dependencies = [
  "h2",
  "http",
  "http-type",
- "lombok-macros",
+ "lombok-macros 11.8.0",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -911,8 +911,8 @@ dependencies = [
  "hex",
  "http-compress",
  "http-constant",
- "lombok-macros",
- "raw-ptr-cast",
+ "lombok-macros 11.8.0",
+ "raw-ptr-cast 11.8.0",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -1132,6 +1132,17 @@ name = "lombok-macros"
 version = "11.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e451564fb3ea33d9270afa4f81b44ea05072354b0d3fadae1b122e07cdaa9e5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "lombok-macros"
+version = "12.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4edc6eeba467811f1f66838b8562516ce12fa4da4942600cafa29f0f776d61d3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1422,6 +1433,12 @@ name = "raw-ptr-cast"
 version = "11.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf102d90704c35a4acfe1314c2b196b8b85815e600eb0ce7f65371897222befb"
+
+[[package]]
+name = "raw-ptr-cast"
+version = "12.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55803b855fe1f7b4ca246e147006033a5a89946e971d295c223676e227010192"
 
 [[package]]
 name = "rayon"

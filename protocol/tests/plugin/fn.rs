@@ -7,16 +7,19 @@ fn plugin_manifest_validation_enforces_ids_paths_and_lock_policy() {
     assert!(validate_plugin_id("ab").is_err());
     assert!(validate_plugin_id("UpperCase.Plugin").is_err());
     assert!(validate_plugin_id("-bad-start").is_err());
-    assert_eq!(normalize_slash_trigger("Wave"), "/wave");
-    assert_eq!(normalize_slash_trigger(" /SWARM "), "/swarm");
-    assert_eq!(normalize_slash_trigger("   "), "");
+    assert_eq!(PluginManifest::normalize_slash_trigger("Wave"), "/wave");
     assert_eq!(
-        sanitize_plugin_rel_path("skills/SKILL.md").unwrap(),
+        PluginManifest::normalize_slash_trigger(" /SWARM "),
+        "/swarm"
+    );
+    assert_eq!(PluginManifest::normalize_slash_trigger("   "), "");
+    assert_eq!(
+        PluginManifest::sanitize_rel_path("skills/SKILL.md").unwrap(),
         "skills/SKILL.md"
     );
-    assert!(sanitize_plugin_rel_path("../secret.txt").is_err());
-    assert!(sanitize_plugin_rel_path("/etc/passwd").is_err());
-    assert!(sanitize_plugin_rel_path("C:\\windows\\system32").is_err());
+    assert!(PluginManifest::sanitize_rel_path("../secret.txt").is_err());
+    assert!(PluginManifest::sanitize_rel_path("/etc/passwd").is_err());
+    assert!(PluginManifest::sanitize_rel_path("C:\\windows\\system32").is_err());
     let mut manifest: PluginManifest = PluginManifest::default();
     manifest
         .set_id(PLUGIN_ID_CORE_PLUGINS.to_string())
@@ -31,14 +34,14 @@ fn plugin_manifest_validation_enforces_ids_paths_and_lock_policy() {
     assert!(!manifest.is_external());
     assert!(manifest.has_capability(PluginCapability::SidebarView));
     assert!(!manifest.has_capability(PluginCapability::BackgroundTick));
-    assert!(validate_plugin_manifest(&manifest).is_ok());
+    assert!(PluginManifest::validate(&manifest).is_ok());
     manifest.set_skill_packs(vec![PluginSkillPackSpec::new(
         "bad".to_string(),
         "Bad".to_string(),
         "Traversal".to_string(),
         "../../escape.md".to_string(),
     )]);
-    assert!(validate_plugin_manifest(&manifest).is_err());
+    assert!(PluginManifest::validate(&manifest).is_err());
 }
 
 #[test]
@@ -79,7 +82,7 @@ fn plugin_manifest_json_roundtrip_preserves_dynamic_transports_and_errors() {
         }]
     }"#;
     let parsed: PluginManifest = from_str::<PluginManifest>(raw).unwrap();
-    assert!(validate_plugin_manifest(&parsed).is_ok());
+    assert!(PluginManifest::validate(&parsed).is_ok());
     assert_eq!(parsed.sidebar_view_count(), 1);
     assert_eq!(parsed.get_lock_policy(), PluginLockPolicy::Optional);
     let err: PluginActionError = PluginActionError::CorePluginLocked {

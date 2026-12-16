@@ -6,6 +6,8 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
+    <meta name="color-scheme" content="dark light" />
+    <link rel="modulepreload" href="./euv_agent_app.js" />
     <link
       rel="preload"
       href="./euv_agent_app_bg.wasm"
@@ -283,7 +285,37 @@
         if (__euvStatus && msg) __euvStatus.textContent = msg;
       };
 
-      async function __euvFetchWasm(url) {
+      async function __euvDrainProgress(stream, expectedTotal) {
+        const reader = stream.getReader();
+        let loaded = 0;
+        for (;;) {
+          const r = await reader.read();
+          if (r.done) break;
+          loaded += r.value.byteLength;
+          const displayTotal =
+            expectedTotal > 0 ? Math.max(expectedTotal, loaded) : 0;
+          if (displayTotal > 0) {
+            __euvSetProg(
+              Math.min(92, (loaded / displayTotal) * 92),
+              __euvFmtMb(loaded) + ' / ' + __euvFmtMb(displayTotal),
+            );
+          } else {
+            __euvSetProg(
+              Math.min(88, 88 * (1 - Math.exp(-loaded / 3145728))),
+              __euvFmtMb(loaded),
+            );
+          }
+        }
+        const finalTotal = Math.max(expectedTotal, loaded);
+        if (finalTotal > 0) {
+          __euvSetProg(
+            94,
+            __euvFmtMb(loaded) + ' / ' + __euvFmtMb(finalTotal),
+          );
+        }
+      }
+
+      async function __euvCompileWasmStreaming(url) {
         const resp = await fetch(url);
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const enc = (resp.headers.get('content-encoding') || '')
@@ -299,6 +331,23 @@
             : !compressed && headerLen > 0
               ? headerLen
               : 0;
+        const canStreamCompile =
+          typeof WebAssembly.compileStreaming === 'function' &&
+          resp.body &&
+          typeof resp.body.tee === 'function';
+        if (canStreamCompile) {
+          const [progStream, compileStream] = resp.body.tee();
+          const compileResp = new Response(compileStream, {
+            status: resp.status,
+            statusText: resp.statusText,
+            headers: { 'Content-Type': 'application/wasm' },
+          });
+          const [compiledModule] = await Promise.all([
+            WebAssembly.compileStreaming(compileResp),
+            __euvDrainProgress(progStream, expectedTotal),
+          ]);
+          return compiledModule;
+        }
         if (!resp.body || typeof resp.body.getReader !== 'function') {
           __euvSetProg(50, 'Downloading WebAssembly…');
           const buf = new Uint8Array(await resp.arrayBuffer());
@@ -357,9 +406,9 @@
             typeof fetch === 'function' &&
             typeof ReadableStream !== 'undefined'
           ) {
-            const bytes = await __euvFetchWasm(__euvWasmUrl);
-            __euvSetProg(92, 'Compiling WebAssembly…');
-            await init({ module_or_path: bytes });
+            const moduleOrBytes = await __euvCompileWasmStreaming(__euvWasmUrl);
+            __euvSetProg(96, 'Starting workspace…');
+            await init({ module_or_path: moduleOrBytes });
           } else {
             __euvSetProg(50, 'Loading WebAssembly…');
             await init({ module_or_path: __euvWasmUrl });

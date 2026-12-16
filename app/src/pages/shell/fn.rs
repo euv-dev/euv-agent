@@ -27,7 +27,7 @@ pub(crate) fn draw_app_icon_glyph(
 ///
 /// - `AppIconGlyph` - Resolved native vector icon glyph.
 #[must_use]
-pub fn app_icon_glyph_for_key(key: &str) -> AppIconGlyph {
+pub(crate) fn app_icon_glyph_for_key(key: &str) -> AppIconGlyph {
     match key.trim().to_ascii_lowercase().as_str() {
         ICON_KEY_CHAT => AppIconGlyph::Chat,
         ICON_KEY_CLOCK => AppIconGlyph::Clock,
@@ -58,7 +58,7 @@ pub fn app_icon_glyph_for_key(key: &str) -> AppIconGlyph {
 ///
 /// - `f32` - Clamped drawer width (`min(82% vw, 320px)` Mobile / `min(46% vw, 340px)` Tablet for `Left`; `min(88% vw, 420px)` for `Right`).
 #[must_use]
-pub fn compute_drawer_width(viewport_width: f32, side: DrawerSide) -> f32 {
+pub(crate) fn compute_drawer_width(viewport_width: f32, side: DrawerSide) -> f32 {
     let vp_w: f32 = if viewport_width.is_finite() {
         viewport_width.max(120.0)
     } else {
@@ -88,7 +88,7 @@ pub fn compute_drawer_width(viewport_width: f32, side: DrawerSide) -> f32 {
 ///
 /// - `f32` - Signed horizontal off-screen translation offset.
 #[must_use]
-pub fn drawer_offscreen_offset(panel_width: f32, side: DrawerSide) -> f32 {
+pub(crate) fn drawer_offscreen_offset(panel_width: f32, side: DrawerSide) -> f32 {
     let clamped: f32 = if panel_width.is_finite() {
         panel_width.max(SHELL_DRAWER_MIN_WIDTH_PX)
     } else {
@@ -111,7 +111,7 @@ pub fn drawer_offscreen_offset(panel_width: f32, side: DrawerSide) -> f32 {
 ///
 /// - `Option<DrawerSide>` - Armed edge side when within `SHELL_SWIPE_EDGE_ZONE_PX` of either screen edge, or `None`.
 #[must_use]
-pub fn classify_edge_swipe_start(start_x: f32, viewport_width: f32) -> Option<DrawerSide> {
+pub(crate) fn classify_edge_swipe_start(start_x: f32, viewport_width: f32) -> Option<DrawerSide> {
     if !start_x.is_finite() || !viewport_width.is_finite() || viewport_width <= 0.0 {
         return None;
     }
@@ -136,7 +136,7 @@ pub fn classify_edge_swipe_start(start_x: f32, viewport_width: f32) -> Option<Dr
 ///
 /// - `bool` - `true` when the gesture qualifies as a clean horizontal drawer swipe.
 #[must_use]
-pub fn is_horizontal_swipe_trigger(dx: f32, dy: f32, expected_sign: f32) -> bool {
+pub(crate) fn is_horizontal_swipe_trigger(dx: f32, dy: f32, expected_sign: f32) -> bool {
     if !dx.is_finite() || !dy.is_finite() || !expected_sign.is_finite() {
         return false;
     }
@@ -156,7 +156,7 @@ pub fn is_horizontal_swipe_trigger(dx: f32, dy: f32, expected_sign: f32) -> bool
 ///
 /// - `ResolvedChromeLayout` - Complete deterministic chrome and route-stage geometry plan.
 #[must_use]
-pub fn resolve_workspace_chrome_layout(
+pub(crate) fn resolve_workspace_chrome_layout(
     vp: Size,
     safe: SafeAreaInsets,
     chrome_hidden: bool,
@@ -182,7 +182,7 @@ pub fn resolve_workspace_chrome_layout(
 ///
 /// - `(f32, Edges, f32, f32)` - Tuple of `(header_height, header_padding, divider_left_inset, divider_right_inset)`.
 #[must_use]
-pub fn compute_workspace_header_geometry(
+pub(crate) fn compute_workspace_header_geometry(
     vp: Size,
     safe: SafeAreaInsets,
     vp_mode: WorkspaceViewportMode,
@@ -213,7 +213,7 @@ pub fn compute_workspace_header_geometry(
 ///
 /// - `(f32, Edges, f32, f32)` - Tuple of `(header_height, header_padding, divider_left_inset, divider_right_inset)`.
 #[must_use]
-pub fn compute_workspace_header_geometry_for_platform(
+pub(crate) fn compute_workspace_header_geometry_for_platform(
     vp: Size,
     safe: SafeAreaInsets,
     vp_mode: WorkspaceViewportMode,
@@ -299,7 +299,7 @@ pub fn compute_workspace_header_geometry_for_platform(
 ///
 /// - `Edges` - Stage exclusion insets applied around the center workspace body.
 #[must_use]
-pub fn compute_workspace_stage_insets(
+pub(crate) fn compute_workspace_stage_insets(
     vp: Size,
     safe: SafeAreaInsets,
     chrome_hidden: bool,
@@ -326,7 +326,7 @@ fn attach_stage_safe_insets(
     vp_sig: Signal<Size>,
     safe_sig: Signal<SafeAreaInsets>,
 ) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_stage: SceneHandle = ctx.get_scene().clone();
     let (stage_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -367,7 +367,7 @@ fn attach_stage_safe_insets(
 ///
 /// - `f32` - Excess keyboard clearance `(kb_h - safe_bottom).max(0.0)` guaranteeing monotonic `max(kb_h, safe_bottom)` total bottom clearance with zero upward flash on dismiss.
 #[must_use]
-pub fn compute_workspace_keyboard_bottom_padding(
+pub(crate) fn compute_workspace_keyboard_bottom_padding(
     kb_vis: bool,
     kb_height: f32,
     safe_bottom: f32,
@@ -385,7 +385,7 @@ pub fn compute_workspace_keyboard_bottom_padding(
     (kb_b - safe_b).max(0.0)
 }
 
-/// Mounts the canonical `euv-ui` rounded brand logo badge using `euv_brand_logo_image_for_scale()` with optical inset aligned 1:1 with `EuvAppShell`.
+/// Mounts the canonical `euv-ui` rounded brand logo badge using `EuvBrandLogo::image_for_scale()` with optical inset aligned 1:1 with `EuvAppShell`.
 ///
 /// # Arguments
 ///
@@ -397,12 +397,12 @@ pub fn compute_workspace_keyboard_bottom_padding(
 /// - `NodeId` - Mounted non-interactive brand logo badge handle.
 #[must_use]
 pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let optical_inset: f32 = (size_px * 0.10).round().max(1.0);
     let inner_px: f32 = (size_px - optical_inset * 2.0).max(8.0);
-    let logo_buf: ImageBuffer = euv_brand_logo_image_for_scale(inner_px, 3.0);
+    let logo_buf: ImageBuffer = EuvBrandLogo::image_for_scale(inner_px, 3.0);
     let badge_radius: f32 = if size_px >= 48.0 {
         (size_px * 0.25).round()
     } else {
@@ -435,12 +435,12 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (badge_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_key.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -463,7 +463,7 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[badge_node]);
+            UiThemeState::mark_owned(tree, &[badge_node]);
             tree.attach_scope(badge_node, badge_scope);
         },
         (),
@@ -584,7 +584,7 @@ where
     P: Fn(Rect, &mut DisplayList, ThemeTokens) + 'static,
     F: Fn(&Event) + 'static,
 {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let (init_bg, init_border, init_radius): (Color, Border, f32) =
         resolve_icon_action_btn_paint(init_tok, false, false);
     let (init_hov_bg, _, _): (Color, Border, f32) =
@@ -617,17 +617,17 @@ where
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_glyph = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
         paint_fn(bounds, dl, live_tok);
     };
     let label_str: String = a11y_label.to_string();
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let micro_scene: SceneHandle = ctx.get_scene().clone();
     let btn_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let btn_slot_click: Rc<Cell<Option<NodeId>>> = Rc::clone(&btn_slot);
     let wrapped_click = move |ev: &Event| {
         if let Some(target_id) = btn_slot_click.get() {
-            let reduced: bool = is_reduced_motion();
+            let reduced: bool = ThemeTokens::is_reduced_motion();
             micro_scene.with_write(
                 |tree: &mut SceneTree| {
                     attach_micro_transition(tree, target_id, reduced);
@@ -674,7 +674,7 @@ where
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let (btn_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             let is_hov: bool = hov_sig.get();
             let is_press: bool = press_sig.get();
             let (bg, border, radius): (Color, Border, f32) =
@@ -711,7 +711,7 @@ where
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
-            mark_theme_owned(tree, &[btn_node]);
+            UiThemeState::mark_owned(tree, &[btn_node]);
             tree.attach_scope(btn_node, btn_theme_scope);
         },
         (),
@@ -907,8 +907,8 @@ pub(crate) fn mount_compact_config_modal(
     body: NodeId,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mut ctx: Context = Context::current();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let open: Signal<bool> = state.overlay_signal(layer);
@@ -1127,7 +1127,7 @@ pub(crate) fn mount_compact_config_modal(
     let (modal_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_MODAL);
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_modal_theme.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -1221,7 +1221,8 @@ pub(crate) fn mount_compact_config_modal(
                 Edges::new(SPACE_SM, next_hdr_h_pad, SPACE_SM, next_hdr_h_pad);
             let next_body_pad: Edges = Edges::all(next_hdr_h_pad);
             let next_close_sz: Length = Length::Number(shell_modal_close_btn_size_px(live_vp_w));
-            let live_geo: ThemeGeometry = live_tokens_untracked(init_tok).get_geometry();
+            let live_geo: ThemeGeometry =
+                UiThemeState::live_tokens_untracked(init_tok).get_geometry();
             let next_radius: f32 = if is_mobile_sheet {
                 live_geo.get_radius_lg()
             } else {
@@ -1315,7 +1316,7 @@ pub(crate) fn mount_compact_config_modal(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[backdrop, dialog, header_row, title_node, body_wrap]);
+            UiThemeState::mark_owned(tree, &[backdrop, dialog, header_row, title_node, body_wrap]);
             tree.attach_scope(backdrop, modal_scope);
         },
         (),
@@ -1348,8 +1349,8 @@ pub(crate) fn mount_fullscreen_overlay(
     apply_safe_padding: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mut ctx: Context = Context::current();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let open: Signal<bool> = state.overlay_signal(layer);
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -1421,7 +1422,7 @@ pub(crate) fn mount_fullscreen_overlay(
     let (fs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_MODAL);
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_fs_theme.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -1514,7 +1515,7 @@ pub(crate) fn mount_fullscreen_overlay(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[backdrop, surface_node]);
+            UiThemeState::mark_owned(tree, &[backdrop, surface_node]);
             tree.attach_scope(backdrop, fs_scope);
         },
         (),
@@ -1586,8 +1587,8 @@ pub(crate) fn mount_slide_over_drawer(
     tokens: ThemeTokens,
 ) -> NodeId {
     let (title, a11y_label, overlay_name): (&str, &str, &str) = labels;
-    let mut ctx: Context = current_context();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mut ctx: Context = Context::current();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let open: Signal<bool> = state.overlay_signal(layer);
@@ -1824,7 +1825,7 @@ pub(crate) fn mount_slide_over_drawer(
                 }
                 let vp_w: f32 = vp_sig.get_untracked().get_width();
                 let def_w: f32 = compute_drawer_width(vp_w, side);
-                let max_w: f32 = safe_clamp_f32(
+                let max_w: f32 = AgentSafeSync::clamp_f32(
                     vp_w * SHELL_DRAWER_MAX_EXPAND_RATIO,
                     def_w,
                     (vp_w - 24.0).max(def_w),
@@ -1832,14 +1833,17 @@ pub(crate) fn mount_slide_over_drawer(
                 let outward_dx: f32 = -dx * close_dir_sign;
                 let base_w: f32 = if exp_move.get() { max_w } else { def_w };
                 let (next_w, tx): (f32, f32) = if outward_dx > 0.0 {
-                    (safe_clamp_f32(base_w + outward_dx, def_w, max_w), 0.0)
+                    (
+                        AgentSafeSync::clamp_f32(base_w + outward_dx, def_w, max_w),
+                        0.0,
+                    )
                 } else if exp_move.get() {
-                    let shrunk: f32 = safe_clamp_f32(max_w + outward_dx, def_w, max_w);
+                    let shrunk: f32 = AgentSafeSync::clamp_f32(max_w + outward_dx, def_w, max_w);
                     (shrunk, 0.0)
                 } else {
                     let slide_tx: f32 = match side {
-                        DrawerSide::Left => safe_clamp_f32(dx, -def_w, 0.0),
-                        DrawerSide::Right => safe_clamp_f32(dx, 0.0, def_w),
+                        DrawerSide::Left => AgentSafeSync::clamp_f32(dx, -def_w, 0.0),
+                        DrawerSide::Right => AgentSafeSync::clamp_f32(dx, 0.0, def_w),
                     };
                     (def_w, slide_tx)
                 };
@@ -1885,7 +1889,7 @@ pub(crate) fn mount_slide_over_drawer(
             let inward_dx: f32 = dx * close_dir_sign;
             let vp_w: f32 = vp_sig.get_untracked().get_width();
             let def_w: f32 = compute_drawer_width(vp_w, side);
-            let max_w: f32 = safe_clamp_f32(
+            let max_w: f32 = AgentSafeSync::clamp_f32(
                 vp_w * SHELL_DRAWER_MAX_EXPAND_RATIO,
                 def_w,
                 (vp_w - 24.0).max(def_w),
@@ -1970,7 +1974,7 @@ pub(crate) fn mount_slide_over_drawer(
             if drag_cancel.replace(false) {
                 let vp_w: f32 = vp_sig.get_untracked().get_width();
                 let def_w: f32 = compute_drawer_width(vp_w, side);
-                let max_w: f32 = safe_clamp_f32(
+                let max_w: f32 = AgentSafeSync::clamp_f32(
                     vp_w * SHELL_DRAWER_MAX_EXPAND_RATIO,
                     def_w,
                     (vp_w - 24.0).max(def_w),
@@ -2020,7 +2024,7 @@ pub(crate) fn mount_slide_over_drawer(
     let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_DRAWER);
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_drawer_theme.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -2156,7 +2160,7 @@ pub(crate) fn mount_slide_over_drawer(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(
+            UiThemeState::mark_owned(
                 tree,
                 &[
                     backdrop,
@@ -2185,7 +2189,7 @@ pub(crate) fn mount_slide_over_drawer(
 ///
 /// - `bool` - `true` on mobile viewports (`WorkspaceViewportMode::Mobile`), `false` on tablet/desktop viewports.
 #[must_use]
-pub fn is_mobile_files_bottom_sheet(viewport_width: f32) -> bool {
+pub(crate) fn is_mobile_files_bottom_sheet(viewport_width: f32) -> bool {
     AgentClientState::classify_viewport(viewport_width) == WorkspaceViewportMode::Mobile
 }
 
@@ -2199,7 +2203,7 @@ pub fn is_mobile_files_bottom_sheet(viewport_width: f32) -> bool {
 ///
 /// - `f32` - Clamped sheet height leaving safe top backdrop room even on very short viewports.
 #[must_use]
-pub fn compute_bottom_sheet_height(viewport_height: f32) -> f32 {
+pub(crate) fn compute_bottom_sheet_height(viewport_height: f32) -> f32 {
     let vp_h: f32 = if viewport_height.is_finite() {
         viewport_height.max(0.0)
     } else {
@@ -2210,7 +2214,7 @@ pub fn compute_bottom_sheet_height(viewport_height: f32) -> f32 {
     }
     let max_h: f32 = (vp_h - SHELL_BOTTOM_SHEET_TOP_MARGIN_PX).max(vp_h * 0.5);
     let min_h: f32 = SHELL_BOTTOM_SHEET_MIN_H_PX.min(max_h);
-    safe_clamp_f32(vp_h * SHELL_BOTTOM_SHEET_HEIGHT_RATIO, min_h, max_h)
+    AgentSafeSync::clamp_f32(vp_h * SHELL_BOTTOM_SHEET_HEIGHT_RATIO, min_h, max_h)
 }
 
 /// Computes internal safe-area padding for the mobile Files bottom sheet.
@@ -2266,8 +2270,8 @@ pub(crate) fn mount_responsive_files_drawer(
     tokens: ThemeTokens,
 ) -> NodeId {
     let (title, a11y_label, overlay_name): (&str, &str, &str) = labels;
-    let mut ctx: Context = current_context();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mut ctx: Context = Context::current();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let open: Signal<bool> = state.overlay_signal(layer);
@@ -2543,7 +2547,7 @@ pub(crate) fn mount_responsive_files_drawer(
                         }
                     }
                     let sheet_h: f32 = compute_bottom_sheet_height(vp.get_height());
-                    let ty: f32 = safe_clamp_f32(dy, 0.0, sheet_h);
+                    let ty: f32 = AgentSafeSync::clamp_f32(dy, 0.0, sheet_h);
                     h_move.with_write(
                         |tree: &mut SceneTree| {
                             tree.cancel_subtree_transitions(backdrop);
@@ -2573,7 +2577,7 @@ pub(crate) fn mount_responsive_files_drawer(
                         }
                     }
                     let def_w: f32 = compute_drawer_width(vp.get_width(), DrawerSide::Right);
-                    let tx: f32 = safe_clamp_f32(dx, 0.0, def_w);
+                    let tx: f32 = AgentSafeSync::clamp_f32(dx, 0.0, def_w);
                     h_move.with_write(
                         |tree: &mut SceneTree| {
                             tree.cancel_subtree_transitions(backdrop);
@@ -2676,7 +2680,7 @@ pub(crate) fn mount_responsive_files_drawer(
     let (sheet_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = EuvOverlayStack::bind_signal(open, &overlay_label, Z_INDEX_DRAWER);
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_theme.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -2883,7 +2887,7 @@ pub(crate) fn mount_responsive_files_drawer(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(
+            UiThemeState::mark_owned(
                 tree,
                 &[
                     backdrop,
@@ -2916,7 +2920,7 @@ pub(crate) fn mount_responsive_files_drawer(
 /// - `NodeId` - Mounted stack-managed left slide-over drawer portal handle.
 #[must_use]
 pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let loc: AppLocale = state.active_locale_untracked();
     let history_body: NodeId = view! {
         HistoryPane {
@@ -2950,7 +2954,7 @@ pub(crate) fn attach_live_theme_remap(
     target_node: NodeId,
     initial_tokens: ThemeTokens,
 ) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let theme_sig: Memo<ThemeTokens> = state.get_theme().get_tokens();
     let prev_tok: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(initial_tokens));
     let remap_ctx: Context = ctx.clone();
@@ -2963,7 +2967,7 @@ pub(crate) fn attach_live_theme_remap(
             }
             remap_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    remap_subtree_theme_in_place(tree, target_node, old_tok, next_tok);
+                    UiThemeState::remap_subtree_in_place(tree, target_node, old_tok, next_tok);
                 },
                 (),
             );
@@ -3085,8 +3089,8 @@ fn draw_qr_scan_glyph(bounds: Rect, dl: &mut DisplayList, color: Color) {
 /// - `NodeId` - Mounted reactive portal overlay handle.
 #[must_use]
 fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let mut ctx: Context = current_context();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mut ctx: Context = Context::current();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let open_sig: Signal<bool> = state.get_new_chat_target_picker_open();
     let paired_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
@@ -3104,12 +3108,12 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
         if !picker_ever_opened.get() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let pcs: Vec<PairedPcProfile> = paired_sig.get();
         let picker_close_sz: f32 = shell_modal_close_btn_size_px(
-            current_context()
+            Context::current()
                 .get_viewport_size()
                 .get_untracked()
                 .get_width(),
@@ -3264,7 +3268,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                 }
             }
         };
-        let cur_ctx: Context = current_context();
+        let cur_ctx: Context = Context::current();
         cur_ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(local_row) {
@@ -3289,7 +3293,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             } else {
                 lp.get_muted_foreground()
             };
-            let pc_box_bg: Color = blend_over(pri_fg.with_alpha(28), lp.get_card());
+            let pc_box_bg: Color = ThemeTokens::blend_over(pri_fg.with_alpha(28), lp.get_card());
             let pc_icon_fg: Color = lp.readable_foreground_with(pri_fg, pc_box_bg);
             let pc_box_style: Style = style! {
                 Width::Size(Length::Number(SHELL_PICKER_ICON_BOX_PX))
@@ -3600,7 +3604,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             );
         });
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             let lp: ThemePalette = live_tok.get_palette();
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
@@ -3637,7 +3641,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[backdrop, dismiss_wrap]);
+            UiThemeState::mark_owned(tree, &[backdrop, dismiss_wrap]);
             tree.attach_scope(backdrop, picker_scope);
         },
         (),
@@ -3731,7 +3735,7 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(item_node) {
@@ -3803,7 +3807,8 @@ where
         pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
     let hov: SurfaceColors =
         pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
-    let active_bg: Color = blend_over(pal.get_primary().with_alpha(26), pal.get_card());
+    let active_bg: Color =
+        ThemeTokens::blend_over(pal.get_primary().with_alpha(26), pal.get_card());
     let row_bg: Color = if is_active { active_bg } else { idle.get_bg() };
     let icon_fg: Color = if is_active {
         pal.get_primary()
@@ -3870,7 +3875,7 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(item_node) {
@@ -3906,9 +3911,9 @@ fn mount_header_overflow_popover(
     vp_sig: Signal<Size>,
     safe_sig: Signal<SafeAreaInsets>,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let host_platform: PlatformKind = ctx.get_platform();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let init_vp: Size = vp_sig.get_untracked();
@@ -3939,7 +3944,7 @@ fn mount_header_overflow_popover(
         if !open_sig.get() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(init_tok);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let active_tab: Option<ChatInspectorTab> = inspector_tab_sig.get();
         let _prog: ProgressiveContextState = prog_sig.get();
@@ -4272,7 +4277,7 @@ fn mount_header_overflow_popover(
             );
         });
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             h_theme.with_write(
@@ -4294,7 +4299,7 @@ fn mount_header_overflow_popover(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[card_node]);
+            UiThemeState::mark_owned(tree, &[card_node]);
             tree.attach_scope(backdrop, pop_scope);
         },
         (),
@@ -4323,7 +4328,7 @@ pub(crate) fn mount_workspace_header(
     init_vp: Size,
     init_safe: SafeAreaInsets,
 ) -> (NodeId, NodeId) {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let action_btn_sz: f32 = shell_action_btn_size_px(vp_mode);
@@ -4331,7 +4336,7 @@ pub(crate) fn mount_workspace_header(
     let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let active_thread_title_sig: Signal<String> = state.get_active_thread_title();
     let build_context_title = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let active_vid: String = active_vid_sig.get();
         let context_label: String = if active_vid == VIEW_ID_CORE_CHAT {
@@ -4433,7 +4438,7 @@ pub(crate) fn mount_workspace_header(
     };
     let home_hov_sig: Signal<bool> = Signal::new(false);
     let home_press_sig: Signal<bool> = Signal::new(false);
-    let mut ctx_home: Context = current_context();
+    let mut ctx_home: Context = Context::current();
     ctx_home.on_pointer_enter(brand_node, move |_: &Event| {
         let _: bool = home_hov_sig.set_if_changed(true);
     });
@@ -4453,7 +4458,7 @@ pub(crate) fn mount_workspace_header(
     let home_scene: SceneHandle = ctx_home.get_scene().clone();
     let (home_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let is_hov: bool = home_hov_sig.get();
@@ -4518,7 +4523,7 @@ pub(crate) fn mount_workspace_header(
     );
     let perm_sig: Signal<PermissionPolicy> = state.get_permission_policy();
     let build_yolo_indicator = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         if !perm_sig.get().get_mode().is_yolo() {
             return Vec::new();
         }
@@ -4565,7 +4570,7 @@ pub(crate) fn mount_workspace_header(
         if vp_mode == WorkspaceViewportMode::Mobile {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let snaps: Vec<PluginStatusSnapshot> = snaps_hdr_sig.get();
         let explorer_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
             s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
@@ -4630,9 +4635,9 @@ pub(crate) fn mount_workspace_header(
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
     };
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
-    let vp_hdr_sig: Signal<Size> = use_viewport_size();
-    let host_platform: PlatformKind = current_context().get_platform();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
+    let vp_hdr_sig: Signal<Size> = EuvHooks::use_viewport_size();
+    let host_platform: PlatformKind = Context::current().get_platform();
     let (init_hdr_h, init_hdr_pad, init_div_l, init_div_r): (f32, Edges, f32, f32) =
         compute_workspace_header_geometry_for_platform(
             init_vp,
@@ -4677,7 +4682,7 @@ pub(crate) fn mount_workspace_header(
         vp_hdr_sig,
         safe_sig,
     );
-    let ctx_hdr: Context = current_context();
+    let ctx_hdr: Context = Context::current();
     let handle_hdr_safe: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_theme: SceneHandle = ctx_hdr.get_scene().clone();
     let handle_hdr_vis: SceneHandle = ctx_hdr.get_scene().clone();
@@ -4735,7 +4740,7 @@ pub(crate) fn mount_workspace_header(
     let st_hdr_motion: AgentClientState = state.clone();
     let (hdr_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_hdr_theme.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -4799,8 +4804,13 @@ pub(crate) fn mount_workspace_header(
             );
         });
         Effect::new(move || {
-            let has_overlay: bool =
-                !hdr_overlay_sig.get().is_empty() || hdr_webview_sig.get() || hdr_picker_sig.get();
+            let is_mobile_vp: bool = vp_mode == WorkspaceViewportMode::Mobile;
+            let has_overlay: bool = hdr_overlay_sig
+                .get()
+                .iter()
+                .any(|layer: &OverlayLayer| is_mobile_vp || *layer != OverlayLayer::CodeViewer)
+                || hdr_webview_sig.get()
+                || hdr_picker_sig.get();
             let scroll_hidden: bool = is_mobile_platform
                 && chrome_hidden_sig.get()
                 && hdr_prefs_sig.get().get_auto_hide_chrome_on_scroll()
@@ -4833,7 +4843,7 @@ pub(crate) fn mount_workspace_header(
     });
     ctx_hdr.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[header_row, brand_node]);
+            UiThemeState::mark_owned(tree, &[header_row, brand_node]);
             tree.attach_scope(header_wrap, hdr_scope);
         },
         (),
@@ -4860,21 +4870,21 @@ pub(crate) fn mount_center_stage(
     vp_mode: WorkspaceViewportMode,
     vp_height: f32,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let is_compact: bool = vp_mode == WorkspaceViewportMode::Mobile;
     let st_body: AgentClientState = state.clone();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let ctx_center: Context = ctx.clone();
     let stage_scene: SceneHandle = ctx.get_scene().clone();
     let prev_vid: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let build_center_body = move || -> Vec<NodeId> {
         let active_vid: String = active_vid_sig.get();
         let live_tok: ThemeTokens = if active_vid == VIEW_ID_CORE_CHAT {
-            live_tokens_untracked(init_tok)
+            UiThemeState::live_tokens_untracked(init_tok)
         } else {
-            use_live_tokens(init_tok)
+            UiThemeState::use_live_tokens(init_tok)
         };
         let child: NodeId = view! {
             PluginView {
@@ -4923,7 +4933,7 @@ pub(crate) fn mount_center_stage(
         if notice_text.is_empty() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(init_tok);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let icon_color: Color = lp.get_primary();
@@ -5110,7 +5120,7 @@ pub(crate) fn mount_center_stage(
 /// - `NodeId` - Mounted Export modal body column handle.
 #[must_use]
 fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let loc: AppLocale = state.active_locale_untracked();
     let fmt_idx: Signal<usize> = Signal::new(0);
     let copied_sig: Signal<bool> = Signal::new(false);
@@ -5136,7 +5146,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let active_tid_sig: Signal<String> = state.get_active_thread_id();
     let st_preview: AgentClientState = state.clone();
     let build_export_content = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let _msgs_len: usize = msgs_sig.get().len();
@@ -5214,7 +5224,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         let st_copy: AgentClientState = st_preview.clone();
         let copy_payload: String = full_content.clone();
         let on_copy = move |_: &Event| {
-            let _: bool = current_context().copy_to_clipboard(&copy_payload);
+            let _: bool = Context::current().copy_to_clipboard(&copy_payload);
             #[cfg(target_arch = "wasm32")]
             web_copy_text_to_clipboard(&copy_payload);
             let _: bool = copied_sig.set_if_changed(true);
@@ -5332,7 +5342,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
 /// - `NodeId` - Mounted Attach File modal body column handle.
 #[must_use]
 fn mount_attach_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let loc: AppLocale = state.active_locale_untracked();
     let st_sys: AgentClientState = state.clone();
     let on_system_pick = move |_: &Event| {
@@ -5354,7 +5364,7 @@ fn mount_attach_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
     let ws_tree_sig: Signal<FileTreeNode> = state.get_workspace_tree();
     let st_files: AgentClientState = state.clone();
     let build_file_rows = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let _tree: FileTreeNode = ws_tree_sig.get();
@@ -5441,7 +5451,7 @@ fn mount_attach_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                 Paint::Radius(Length::Number(row_r))
             }
             .get_paint();
-            let ctx_r: Context = current_context();
+            let ctx_r: Context = Context::current();
             ctx_r.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(row_node) {
@@ -5518,7 +5528,7 @@ fn ensure_double_back_exit_toast(
     if let Some(existing) = slot.get() {
         return existing;
     }
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let lp: ThemePalette = live_tok.get_palette();
     let safe_b: f32 = safe_area_sig.get_untracked().get_bottom().max(0.0);
     let portal_style: Style = style! {
@@ -5637,7 +5647,8 @@ fn dispatch_unified_system_back(
     armed_exit_at_ms.set(Some(now_ms));
     let loc: AppLocale = state.active_locale_untracked();
     let prompt_text: String = t(loc, I18N_KEY_SHELL_DOUBLE_BACK_EXIT).to_string();
-    let handled_by_os: bool = dispatch_native_action(NATIVE_ACTION_TOAST, &prompt_text, "");
+    let handled_by_os: bool =
+        SystemCapabilities::dispatch_native_action(NATIVE_ACTION_TOAST, &prompt_text, "");
     if !handled_by_os {
         let (tid, txt_id): (NodeId, NodeId) = ensure_double_back_exit_toast(
             ctx,
@@ -5673,7 +5684,7 @@ fn dispatch_unified_system_back(
                             tid,
                             1.0,
                             0.0,
-                            motion_duration(MOTION_STANDARD_SECS),
+                            ThemeTokens::motion_duration(MOTION_STANDARD_SECS),
                             true,
                         )
                         .with_delay(APP_DOUBLE_BACK_TOAST_HOLD_SECS)
@@ -5713,7 +5724,8 @@ where
         let Some(_) = mounted_locale.get() else {
             return Vec::new();
         };
-        let live_tok: ThemeTokens = untracked(|| st_clone.get_theme().get_tokens().get());
+        let live_tok: ThemeTokens =
+            ReactiveRuntime::untracked(|| st_clone.get_theme().get_tokens().get());
         vec![build_overlay(&st_clone, live_tok)]
     };
     let slot_style: Style = style! {
@@ -5727,7 +5739,7 @@ where
             bind_children: build_slot
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let (lazy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let is_open: bool = open_sig.get();
@@ -5805,7 +5817,15 @@ fn attach_edge_swipe_open_gestures(
     let sy_down: Rc<Cell<f32>> = Rc::clone(&start_y);
     let st_down: AgentClientState = state.clone();
     ctx.on_pointer_down(workspace_shell, move |ev: &Event| {
-        if !st_down.get_overlay_stack().get_untracked().is_empty() {
+        let vp_w_guard: f32 = vp_sig.get_untracked().get_width();
+        let is_mobile_guard: bool =
+            AgentClientState::classify_viewport(vp_w_guard) == WorkspaceViewportMode::Mobile;
+        let has_blocking_ov: bool = st_down
+            .get_overlay_stack()
+            .get_untracked()
+            .iter()
+            .any(|layer: &OverlayLayer| is_mobile_guard || *layer != OverlayLayer::CodeViewer);
+        if has_blocking_ov {
             edge_down.set(None);
             mob_down.set(false);
             return;
@@ -5980,7 +6000,7 @@ fn mount_pane_body_row(state: &AgentClientState, initial_padding: Edges) -> Node
             on_key: on_key_palette
         }
     };
-    let ctx_row: Context = current_context();
+    let ctx_row: Context = Context::current();
     ctx_row.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(row_node) {
@@ -6061,7 +6081,7 @@ fn attach_reactive_mobile_top_padding(
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let is_mobile_platform: bool = state.active_device_platform().is_mobile();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let host_platform_mob: PlatformKind = ctx.get_platform();
     let handle: SceneHandle = ctx.get_scene().clone();
     let (pad_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -6161,30 +6181,13 @@ fn mount_docked_code_split(
 /// # Returns
 ///
 /// - `NodeId` - Root scene node handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_agent_root(state: &AgentClientState) -> NodeId {
+pub(crate) fn mount_agent_root(state: &AgentClientState) -> NodeId {
     view! {
         AgentWorkspaceRoot {
             state: state.clone()
         }
-    }
-}
-
-/// Resolves the Mobile bottom-navigation destination for a canonical plugin view identifier.
-///
-/// # Arguments
-///
-/// - `&str` - Active canonical plugin view identifier.
-///
-/// # Returns
-///
-/// - `&'static str` - Matching Mobile navigation route key.
-#[must_use]
-pub fn mobile_nav_route_for_view(view_id: &str) -> &'static str {
-    match view_id {
-        VIEW_ID_CORE_CHAT => MOBILE_TAB_CHAT,
-        VIEW_ID_BUILTIN_SCHEDULES | VIEW_ID_BUILTIN_SWARM => SHELL_MOBILE_ROUTE_TASKS,
-        _ => MOBILE_TAB_TOOLS,
     }
 }
 
@@ -6199,16 +6202,16 @@ pub fn mobile_nav_route_for_view(view_id: &str) -> &'static str {
 /// - `NodeId` - Root scene node handle.
 #[must_use]
 pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let init_sys_dark: bool = ctx.get_system_prefers_dark().get_untracked();
     let init_pref: ThemeModePreference = state.get_theme().get_mode_preference().get_untracked();
     state
         .get_theme()
         .set_mode_preference(init_pref, init_sys_dark);
-    provide_theme(state.get_theme().clone());
+    UiThemeState::provide(state.get_theme().clone());
     let runtime_store_sig: Signal<WorkspaceRuntimeStore> =
         state!(global WorkspaceRuntimeStore = WorkspaceRuntimeStore::default());
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let pal: ThemePalette = tokens.get_palette();
     let root_style: Style = style! {
         Width::Size(Length::Percent(SHELL_WORKSPACE_FULL_PERCENT))
@@ -6222,7 +6225,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         }
     };
     attach_live_theme_remap(state, root_node, tokens);
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let safe_area_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let kb_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
     let kb_h_sig: Signal<f32> = ctx.get_keyboard_height();
@@ -6258,7 +6261,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let mobile_pane_sig: Signal<MobileWorkspacePane> = state.get_mobile_pane();
     let build_responsive_workspace = move || -> Vec<NodeId> {
         let _active_locale: AppLocale = locale_sig.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let vp_mode: WorkspaceViewportMode = vp_mode_sig.get();
         let vp: Size = vp_sig.get_untracked();
         let safe: SafeAreaInsets = safe_area_sig.get_untracked();
@@ -6283,7 +6286,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         .get_untracked()
                         .clamp(SHELL_DESKTOP_SIDEBAR_MIN_PX, SHELL_DESKTOP_SIDEBAR_MAX_PX)
                 };
-                let desk_host_platform: PlatformKind = current_context().get_platform();
+                let desk_host_platform: PlatformKind = Context::current().get_platform();
                 let (init_desk_hdr_h, _, _, _): (f32, Edges, f32, f32) =
                     compute_workspace_header_geometry_for_platform(
                         vp,
@@ -6348,7 +6351,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 };
                 let (code_div, code_wrap): (NodeId, NodeId) =
                     mount_docked_code_split(&st_shell, live_tok, 1.15, init_desk_hdr_h);
-                let mut cur_ctx: Context = current_context();
+                let mut cur_ctx: Context = Context::current();
                 let desk_scene: SceneHandle = cur_ctx.get_scene().clone();
                 cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
@@ -6454,7 +6457,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 attach_stage_safe_insets(body_row, vp_sig, safe_area_sig);
                 let center_node: NodeId =
                     mount_center_stage(&st_shell, live_tok, vp_mode, vp.get_height());
-                let tab_host_platform: PlatformKind = current_context().get_platform();
+                let tab_host_platform: PlatformKind = Context::current().get_platform();
                 let (init_tab_hdr_h, _, _, _): (f32, Edges, f32, f32) =
                     compute_workspace_header_geometry_for_platform(
                         vp,
@@ -6465,7 +6468,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     );
                 let (code_div, code_wrap): (NodeId, NodeId) =
                     mount_docked_code_split(&st_shell, live_tok, 1.0, init_tab_hdr_h);
-                let mut cur_ctx: Context = current_context();
+                let mut cur_ctx: Context = Context::current();
                 let tab_scene: SceneHandle = cur_ctx.get_scene().clone();
                 cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
@@ -6522,8 +6525,8 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let vp_h: f32 = vp.get_height();
                 let st_m: AgentClientState = st_shell.clone();
                 let active_vid_m: Signal<String> = st_shell.get_active_plugin_view_id();
-                let mob_host_platform: PlatformKind = current_context().get_platform();
-                let mob_scene: SceneHandle = current_context().get_scene().clone();
+                let mob_host_platform: PlatformKind = Context::current().get_platform();
+                let mob_scene: SceneHandle = Context::current().get_scene().clone();
                 let prev_mob_key: Rc<RefCell<Option<(MobileWorkspacePane, String)>>> =
                     Rc::new(RefCell::new(None));
                 let build_mobile_body = move || -> Vec<NodeId> {
@@ -6540,7 +6543,8 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         );
                     let (cur_vid, child): (String, NodeId) = match pane {
                         MobileWorkspacePane::History => {
-                            let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+                            let cur_tok: ThemeTokens =
+                                UiThemeState::live_tokens_untracked(live_tok);
                             let hist_wrap_style: Style = style! {
                                 Width::Size(Length::Percent(100.0))
                                 Height::Size(Length::Percent(100.0))
@@ -6575,9 +6579,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
                             let vid: String = active_vid_m.get();
                             let cur_tok: ThemeTokens = if vid == VIEW_ID_BUILTIN_TERMINAL {
-                                use_live_tokens(live_tok)
+                                UiThemeState::use_live_tokens(live_tok)
                             } else {
-                                live_tokens_untracked(live_tok)
+                                UiThemeState::live_tokens_untracked(live_tok)
                             };
                             let inner: NodeId = view! {
                                 PluginView {
@@ -6680,7 +6684,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     }
                 };
                 attach_stage_safe_insets(mobile_body, vp_sig, safe_area_sig);
-                let mut cur_ctx: Context = current_context();
+                let mut cur_ctx: Context = Context::current();
                 attach_edge_swipe_open_gestures(&mut cur_ctx, mobile_body, &st_shell, vp_sig);
                 vec![mobile_body, header, header_overflow]
             }
@@ -6796,7 +6800,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             let _: bool = sidebar_w_sig.set_if_changed(prefs.get_sidebar_width_px());
         });
         let _: Effect = watch!((reduced_motion_sig) => move |reduced: bool| {
-            set_reduced_motion(reduced);
+            ThemeTokens::set_reduced_motion(reduced);
         });
         watch!((mobile_nav_sig) => move |tab_key: String| {
             st_nav_watch.select_mobile_tab(&tab_key);
@@ -6959,7 +6963,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         state,
         state.get_dynamic_webview_open(),
         |st: &AgentClientState, tok: ThemeTokens| {
-            let live_tok: ThemeTokens = live_tokens_untracked(tok);
+            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tok);
             let raw_title: String = st.get_dynamic_webview_title().get_untracked();
             let title: String = if raw_title.trim().is_empty() {
                 DEFAULT_SHELL_WEBVIEW_TITLE.to_string()
@@ -6974,7 +6978,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     tokens: live_tok
                 }
             };
-            let ctx_wv: Context = current_context();
+            let ctx_wv: Context = Context::current();
             let safe_wv_sig: Signal<SafeAreaInsets> = ctx_wv.get_safe_area();
             let vp_wv_sig: Signal<Size> = ctx_wv.get_viewport_size();
             let scene_wv: SceneHandle = ctx_wv.get_scene().clone();

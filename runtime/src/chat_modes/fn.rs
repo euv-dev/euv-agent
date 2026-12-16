@@ -110,7 +110,7 @@ fn split_head_and_rest(text: &str) -> (&str, &str) {
 ///
 /// - `Option<ParsedChatModeCommand>` - Parsed chat mode command, or `None` for non-mode messages.
 #[must_use]
-pub fn parse_chat_mode_command(input: &str) -> Option<ParsedChatModeCommand> {
+pub(crate) fn parse_chat_mode_command(input: &str) -> Option<ParsedChatModeCommand> {
     let trimmed: &str = input.trim();
     if !trimmed.starts_with('/') {
         return None;

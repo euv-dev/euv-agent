@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `OperationCategory` - Classified permission category (`GitClone`, `GitRead`, `GitWrite`, `ShellReadOnly`, or `ShellMutating`).
 #[must_use]
-pub fn classify_shell_operation(command: &str) -> OperationCategory {
+pub(crate) fn classify_shell_operation(command: &str) -> OperationCategory {
     let trimmed: &str = command.trim();
     if trimmed.is_empty() {
         return OperationCategory::ShellReadOnly;
@@ -56,8 +56,9 @@ pub fn classify_shell_operation(command: &str) -> OperationCategory {
 /// # Returns
 ///
 /// - `(String, Vec<String>)` - Executable binary name and ordered argument list.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_harness_invocation(
+pub(crate) fn build_harness_invocation(
     harness: AgentHarnessKind,
     mode: PermissionMode,
     command: &str,
@@ -93,8 +94,9 @@ pub fn build_harness_invocation(
 /// # Returns
 ///
 /// - `String` - Clean directory name inside the workspace root.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn derive_clone_folder_name(url: &str) -> String {
+pub(crate) fn derive_clone_folder_name(url: &str) -> String {
     let trimmed: &str = url.trim().trim_end_matches(['/', '\\']);
     let last_seg: &str = trimmed.rsplit(['/', '\\', ':']).next().unwrap_or("");
     let stripped: &str = last_seg.strip_suffix(GIT_URL_SUFFIX).unwrap_or(last_seg);
@@ -177,7 +179,7 @@ fn terminate_child_tree(child: &mut Child) {
 ///
 /// - `Result<CommandExecutionOutcome, String>` - Execution telemetry or spawn error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_shell_command_with_timeout(
+pub(crate) fn execute_shell_command_with_timeout(
     cwd: &Path,
     command: &str,
     harness: AgentHarnessKind,
@@ -281,7 +283,7 @@ pub fn execute_shell_command_with_timeout(
 ///
 /// - `Result<CommandExecutionOutcome, String>` - Execution telemetry or spawn error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_shell_command(
+pub(crate) fn execute_shell_command(
     cwd: &Path,
     command: &str,
     harness: AgentHarnessKind,
@@ -309,7 +311,7 @@ pub fn execute_shell_command(
 ///
 /// - `Result<CommandExecutionOutcome, String>` - Always returns an informative error directing execution to a connected peer.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_shell_command(
+pub(crate) fn execute_shell_command(
     _cwd: &Path,
     _command: &str,
     _harness: AgentHarnessKind,
@@ -330,7 +332,7 @@ pub fn execute_shell_command(
 ///
 /// - `Result<CommandExecutionOutcome, String>` - Git clone stdout/stderr/exit status or safety error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_git_clone(
+pub(crate) fn execute_git_clone(
     workspace_root: &Path,
     url: &str,
     target_dir: Option<&str>,
@@ -379,7 +381,7 @@ pub fn execute_git_clone(
 ///
 /// - `Result<CommandExecutionOutcome, String>` - Informative peer-forwarding error.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_git_clone(
+pub(crate) fn execute_git_clone(
     _workspace_root: &Path,
     _url: &str,
     _target_dir: Option<&str>,

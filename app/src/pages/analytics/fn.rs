@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Compact formatted token string.
 #[must_use]
-pub fn format_analytics_tokens(tokens: u64) -> String {
+pub(crate) fn format_analytics_tokens(tokens: u64) -> String {
     if tokens >= 1_000_000 {
         let millions: f64 = (tokens as f64) / 1_000_000.0;
         format!("{millions:.1}M")
@@ -32,7 +32,7 @@ pub fn format_analytics_tokens(tokens: u64) -> String {
 ///
 /// - `String` - Compact latency label.
 #[must_use]
-pub fn format_analytics_latency(ms: u64) -> String {
+pub(crate) fn format_analytics_latency(ms: u64) -> String {
     if ms >= 1_000 {
         let secs: f64 = (ms as f64) / 1_000.0;
         format!("{secs:.1}s")
@@ -52,11 +52,11 @@ pub fn format_analytics_latency(ms: u64) -> String {
 ///
 /// - `EuvChartOption` - Declarative ECharts option ready for [`EuvEChart`].
 #[must_use]
-pub fn build_token_line_chart_option(
+pub(crate) fn build_token_line_chart_option(
     snap: &AnalyticsDashboardSnapshot,
     tokens: ThemeTokens,
 ) -> EuvChartOption {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let series_buckets: &[AnalyticsTimeBucket] = snap.get_series().as_slice();
     let labels: Vec<String> = series_buckets
@@ -141,7 +141,7 @@ fn mount_analytics_kpi_card(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let pad: f32 = if is_compact { 10.0 } else { 14.0 };
@@ -337,7 +337,7 @@ fn mount_analytics_kpi_grid(
 ///
 /// - `f32` - Positive square tile dimension shared by both width and height.
 #[must_use]
-pub fn compute_heatmap_square_cell_size(
+pub(crate) fn compute_heatmap_square_cell_size(
     bounds_w: f32,
     bounds_h: f32,
     label_left: f32,
@@ -435,7 +435,7 @@ fn mount_token_trend_card(
     on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = current_ui_locale();
@@ -549,7 +549,7 @@ fn mount_activity_heatmap_card(
     on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = current_ui_locale();
@@ -561,7 +561,7 @@ fn mount_activity_heatmap_card(
         .collect();
     let paint_heatmap = move |bounds: Rect, dl: &mut DisplayList| {
         dl.push(DrawCommand::PushClip(bounds));
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let cur_pal: ThemePalette = cur_tok.get_palette();
         let narrow: bool = bounds.get_width() < 360.0;
         let label_left: f32 = if narrow { 28.0 } else { 34.0 };
@@ -585,7 +585,7 @@ fn mount_activity_heatmap_card(
         let grid_origin_y: f32 =
             bounds.get_y() + top_axis + (avail_h - total_grid_h).max(0.0) * 0.5;
         let tile_radius: CornerRadius =
-            CornerRadius::all(safe_clamp_f32(cell_size * 0.22, 1.5, 4.0));
+            CornerRadius::all(AgentSafeSync::clamp_f32(cell_size * 0.22, 1.5, 4.0));
         let mut tick_style: TextStyle = TextStyle::default();
         let _: &mut TextStyle = tick_style
             .set_font_size(if narrow { 9.0 } else { 10.0 })
@@ -626,7 +626,8 @@ fn mount_activity_heatmap_card(
                 let fill: Color = if intensity <= 0.001 {
                     muted_bg
                 } else {
-                    let quantized: f32 = 0.22 + safe_clamp_f32(intensity, 0.0, 1.0) * 0.78;
+                    let quantized: f32 =
+                        0.22 + AgentSafeSync::clamp_f32(intensity, 0.0, 1.0) * 0.78;
                     muted_bg.lerp(primary_fg, quantized)
                 };
                 let x_pos: f32 = grid_origin_x + (col_idx as f32) * (cell_size + gap);
@@ -696,7 +697,7 @@ fn mount_activity_heatmap_card(
             { t(loc, I18N_KEY_ANALYTICS_HEATMAP_MORE) }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for swatch in swatch_nodes.into_iter() {
@@ -795,7 +796,7 @@ fn mount_model_distribution_card(
     on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = current_ui_locale();
@@ -882,7 +883,7 @@ fn mount_model_distribution_card(
     };
     let mut rows: Vec<NodeId> = Vec::with_capacity(models.len());
     for model in models.iter() {
-        let share_pct: f32 = safe_clamp_f32(model.get_share_pct(), 0.0, 100.0);
+        let share_pct: f32 = AgentSafeSync::clamp_f32(model.get_share_pct(), 0.0, 100.0);
         let bar_pct: f32 = share_pct.max(2.0);
         let name_style: Style = style! {
             Text::Size(Length::Number(12.5))
@@ -1019,7 +1020,7 @@ fn mount_model_distribution_card(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for row_node in rows.into_iter() {
@@ -1051,7 +1052,7 @@ fn mount_sessions_breakdown_card(
     on_open_fullscreen: Option<AnalyticsOpenFullscreenHandler>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = current_ui_locale();
@@ -1124,7 +1125,7 @@ fn mount_sessions_breakdown_card(
     }
     let row_radius: f32 = geo.get_radius_sm();
     let mut row_nodes: Vec<NodeId> = Vec::with_capacity(threads.len());
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     for thread in threads.iter().take(20) {
         let th_id: String = thread.get_thread_id().clone();
         let cb: Rc<dyn Fn(&str)> = Rc::clone(&on_select_thread);
@@ -1317,7 +1318,7 @@ fn mount_analytics_filter_pill<ClickFn>(
 where
     ClickFn: Fn(&Event) + 'static,
 {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let pill_role: InteractionRole = if is_active {
@@ -1374,7 +1375,7 @@ where
         Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(pill_node) {
@@ -1401,8 +1402,9 @@ where
 /// # Returns
 ///
 /// - `NodeId` - Mounted scrollable analytics dashboard root handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_analytics_dashboard_view<SelectThreadFn, RefreshFn>(
+pub(crate) fn mount_analytics_dashboard_view<SelectThreadFn, RefreshFn>(
     snapshot_sig: Signal<AnalyticsDashboardSnapshot>,
     gran_sig: Signal<AnalyticsGranularity>,
     model_filter_sig: Signal<Option<String>>,
@@ -1456,10 +1458,10 @@ pub(crate) fn render_analytics_dashboard_view(
         AnalyticsRefreshHandler,
         Option<AnalyticsOpenFullscreenHandler>,
     ) = handlers;
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_vp: Size = vp_sig.get_untracked();
     let gran_idx: Signal<usize> = Signal::new(gran_sig.get_untracked().to_index());
@@ -1491,7 +1493,7 @@ pub(crate) fn render_analytics_dashboard_view(
             refresh_cb();
         },
     );
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let title_style: Style = style! {
         Text::Size(Length::Number(16.0))
         Text::Weight(FontWeight::SemiBold)
@@ -1519,7 +1521,7 @@ pub(crate) fn render_analytics_dashboard_view(
         Flex::Shrink(FlexFactor::None)
     };
     let build_model_filters = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let active_filter: Option<String> = model_filter_sig.get();
         let models: Vec<String> = available_models_sig.get();
         let mut pills: Vec<NodeId> = Vec::with_capacity(models.len() + 1);
@@ -1559,7 +1561,7 @@ pub(crate) fn render_analytics_dashboard_view(
     };
     let select_thread_cb: Rc<dyn Fn(&str)> = Rc::clone(&select_thread_cb);
     let build_body = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let snap: AnalyticsDashboardSnapshot = snapshot_sig.get();
         let vp_w: f32 = vp_sig.get().get_width();
         let is_compact: bool = vp_w < ANALYTICS_COMPACT_BP_PX;
@@ -1676,7 +1678,11 @@ pub(crate) fn render_analytics_dashboard_view(
             }
             handle_anim.with_write(
                 |tree: &mut SceneTree| {
-                    animate_tab_content_enter(tree, body_host_node, is_reduced_motion());
+                    animate_tab_content_enter(
+                        tree,
+                        body_host_node,
+                        ThemeTokens::is_reduced_motion(),
+                    );
                 },
                 (),
             );
@@ -1740,7 +1746,7 @@ pub(crate) fn render_chart_fullscreen_modal(
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let st_fs: AgentClientState = state.clone();
     let build_fs_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let loc: AppLocale = locale_sig.get();
@@ -1840,7 +1846,7 @@ pub(crate) fn render_chart_fullscreen_modal(
                     .collect();
                 let paint_fs_heatmap = move |bounds: Rect, dl: &mut DisplayList| {
                     dl.push(DrawCommand::PushClip(bounds));
-                    let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
+                    let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
                     let cur_pal: ThemePalette = cur_tok.get_palette();
                     let label_left: f32 = 38.0;
                     let top_axis: f32 = 20.0;
@@ -1863,7 +1869,7 @@ pub(crate) fn render_chart_fullscreen_modal(
                     let grid_origin_y: f32 =
                         bounds.get_y() + top_axis + (avail_h - total_grid_h).max(0.0) * 0.5;
                     let tile_radius: CornerRadius =
-                        CornerRadius::all(safe_clamp_f32(cell_size * 0.22, 2.0, 5.0));
+                        CornerRadius::all(AgentSafeSync::clamp_f32(cell_size * 0.22, 2.0, 5.0));
                     let mut tick_style: TextStyle = TextStyle::default();
                     let _: &mut TextStyle = tick_style
                         .set_font_size(11.0)
@@ -1902,7 +1908,8 @@ pub(crate) fn render_chart_fullscreen_modal(
                             let fill: Color = if intensity <= 0.001 {
                                 muted_bg
                             } else {
-                                let q: f32 = 0.22 + safe_clamp_f32(intensity, 0.0, 1.0) * 0.78;
+                                let q: f32 =
+                                    0.22 + AgentSafeSync::clamp_f32(intensity, 0.0, 1.0) * 0.78;
                                 muted_bg.lerp(primary_fg, q)
                             };
                             let x_pos: f32 = grid_origin_x + (col_idx as f32) * (cell_size + gap);

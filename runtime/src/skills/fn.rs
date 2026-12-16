@@ -7,7 +7,7 @@ use super::*;
 /// - `Option<PathBuf>` - Resolved home directory path, or `None` when unavailable.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_skill_user_home() -> Option<PathBuf> {
+pub(crate) fn default_skill_user_home() -> Option<PathBuf> {
     resolve_persistent_home_dir()
 }
 
@@ -18,7 +18,7 @@ pub fn default_skill_user_home() -> Option<PathBuf> {
 /// - `Option<PathBuf>` - Always `None` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_skill_user_home() -> Option<PathBuf> {
+pub(crate) fn default_skill_user_home() -> Option<PathBuf> {
     None
 }
 
@@ -28,7 +28,7 @@ pub fn default_skill_user_home() -> Option<PathBuf> {
 ///
 /// - `PathBuf` - Resolved local JSON registry path.
 #[must_use]
-pub fn default_skill_sources_path() -> PathBuf {
+pub(crate) fn default_skill_sources_path() -> PathBuf {
     if let Some(home) = default_skill_user_home() {
         return home
             .join(AGENT_CONFIG_DIR_NAME)
@@ -48,7 +48,7 @@ pub fn default_skill_sources_path() -> PathBuf {
 /// - `SkillSourceRegistry` - Loaded registry or clean empty default.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_skill_source_registry(path: &Path) -> SkillSourceRegistry {
+pub(crate) fn load_skill_source_registry(path: &Path) -> SkillSourceRegistry {
     let Ok(raw) = fs::read_to_string(path) else {
         return SkillSourceRegistry::default();
     };
@@ -66,7 +66,7 @@ pub fn load_skill_source_registry(path: &Path) -> SkillSourceRegistry {
 /// - `SkillSourceRegistry` - Empty default registry.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_skill_source_registry(path: &Path) -> SkillSourceRegistry {
+pub(crate) fn load_skill_source_registry(path: &Path) -> SkillSourceRegistry {
     let _: &Path = path;
     SkillSourceRegistry::default()
 }
@@ -82,7 +82,7 @@ pub fn load_skill_source_registry(path: &Path) -> SkillSourceRegistry {
 ///
 /// - `Result<(), String>` - `Ok(())` on durable commit or serialization/filesystem error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_skill_source_registry(
+pub(crate) fn save_skill_source_registry(
     path: &Path,
     registry: &SkillSourceRegistry,
 ) -> Result<(), String> {
@@ -102,7 +102,7 @@ pub fn save_skill_source_registry(
 ///
 /// - `Result<(), String>` - Always `Ok(())` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn save_skill_source_registry(
+pub(crate) fn save_skill_source_registry(
     path: &Path,
     registry: &SkillSourceRegistry,
 ) -> Result<(), String> {
@@ -120,86 +120,8 @@ pub fn save_skill_source_registry(
 ///
 /// - `Vec<ManagedSkillItem>` - Sorted unified `.agents` skill inventory.
 #[must_use]
-pub fn list_managed_skills(workspace_root: &Path) -> Vec<ManagedSkillItem> {
+pub(crate) fn list_managed_skills(workspace_root: &Path) -> Vec<ManagedSkillItem> {
     DotAgentsSkillStore::for_workspace(workspace_root).list_skills()
-}
-
-/// Fetches a skill from `url` into the requested `.agents` scope, returning `Conflict` when a skill with the same name exists and `resolution` is `None`.
-///
-/// # Arguments
-///
-/// - `&Path` - Active workspace root directory.
-/// - `&str` - Remote raw `SKILL.md` or GitHub `blob/` / `tree/` / repository URL.
-/// - `SkillInstallScope` - Target `.agents/skills/` installation scope.
-/// - `Option<SkillCollisionResolution>` - Optional upfront collision resolution strategy.
-///
-/// # Returns
-///
-/// - `Result<SkillFetchOutcome, String>` - Installed, overwritten, or conflict outcome.
-pub fn fetch_skill_from_url(
-    workspace_root: &Path,
-    url: &str,
-    scope: SkillInstallScope,
-    resolution: Option<SkillCollisionResolution>,
-) -> Result<SkillFetchOutcome, String> {
-    DotAgentsSkillStore::for_workspace(workspace_root).fetch_from_url(url, scope, resolution)
-}
-
-/// Applies the user's collision decision immediately using the already-fetched Markdown stored in `conflict` (zero redundant network refetch).
-///
-/// # Arguments
-///
-/// - `&Path` - Active workspace root directory.
-/// - `&SkillNameConflict` - Previously detected skill name collision.
-/// - `SkillCollisionResolution` - User's decision (`KeepExisting`, `OverwriteIncoming`, or `AutoRename`).
-///
-/// # Returns
-///
-/// - `Result<Option<ManagedSkillItem>, String>` - `Ok(None)` when preserving existing, or `Ok(Some(item))` when overwritten or auto-renamed.
-pub fn resolve_skill_conflict(
-    workspace_root: &Path,
-    conflict: &SkillNameConflict,
-    resolution: SkillCollisionResolution,
-) -> Result<Option<ManagedSkillItem>, String> {
-    DotAgentsSkillStore::for_workspace(workspace_root).resolve_conflict(conflict, resolution)
-}
-
-/// Re-fetches a URL-managed skill from its recorded `source_url` and atomically overwrites its local `.agents/skills/<name>/SKILL.md`.
-///
-/// # Arguments
-///
-/// - `&Path` - Active workspace root directory.
-/// - `&str` - Installed `.agents` skill name.
-/// - `SkillInstallScope` - Scope owning the installed skill.
-///
-/// # Returns
-///
-/// - `Result<ManagedSkillItem, String>` - Updated managed skill descriptor after overwrite.
-pub fn refetch_and_overwrite_skill(
-    workspace_root: &Path,
-    skill_name: &str,
-    scope: SkillInstallScope,
-) -> Result<ManagedSkillItem, String> {
-    DotAgentsSkillStore::for_workspace(workspace_root).refetch_and_overwrite(skill_name, scope)
-}
-
-/// Safely deletes `.agents/skills/<skill_name>` in `scope` with strict path-traversal guards and cleans up its saved URL metadata.
-///
-/// # Arguments
-///
-/// - `&Path` - Active workspace root directory.
-/// - `&str` - Installed skill directory name to remove.
-/// - `SkillInstallScope` - Scope owning the installed skill.
-///
-/// # Returns
-///
-/// - `Result<(), String>` - `Ok(())` on removal or safety/filesystem error.
-pub fn delete_managed_skill(
-    workspace_root: &Path,
-    skill_name: &str,
-    scope: SkillInstallScope,
-) -> Result<(), String> {
-    DotAgentsSkillStore::for_workspace(workspace_root).delete_skill(skill_name, scope)
 }
 
 /// Resolves a cross-scope duplicate skill existing in both `<workspace>/.agents/skills/` and `~/.agents/skills/`.
@@ -214,7 +136,7 @@ pub fn delete_managed_skill(
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` once the cross-scope duplicate is resolved.
-pub fn resolve_cross_scope_duplicate(
+pub(crate) fn resolve_cross_scope_duplicate(
     workspace_root: &Path,
     skill_name: &str,
     keep_scope: SkillInstallScope,
@@ -236,7 +158,7 @@ pub fn resolve_cross_scope_duplicate(
 /// # Returns
 ///
 /// - `Result<NormalizedSkillUrl, String>` - Ordered fetch candidates and inferred fallback skill name.
-pub fn normalize_skill_url(raw_url: &str) -> Result<NormalizedSkillUrl, String> {
+pub(crate) fn normalize_skill_url(raw_url: &str) -> Result<NormalizedSkillUrl, String> {
     let trimmed: &str = raw_url.trim();
     let has_whitespace: bool = trimmed.chars().any(|ch: char| ch.is_whitespace());
     if trimmed.is_empty()
@@ -359,7 +281,7 @@ pub fn normalize_skill_url(raw_url: &str) -> Result<NormalizedSkillUrl, String> 
 /// # Returns
 ///
 /// - `Result<String, String>` - Line-normalized valid Markdown content or rejection reason.
-pub fn validate_fetched_skill_markdown(raw: &str) -> Result<String, String> {
+pub(crate) fn validate_fetched_skill_markdown(raw: &str) -> Result<String, String> {
     if raw.len() > SKILL_MAX_FETCH_BYTES {
         return Err(ERR_SKILL_TOO_LARGE.to_string());
     }
@@ -395,7 +317,7 @@ pub fn validate_fetched_skill_markdown(raw: &str) -> Result<String, String> {
 /// # Returns
 ///
 /// - `Result<String, String>` - Safe lowercase slug or validation error.
-pub fn sanitize_skill_name(raw: &str) -> Result<String, String> {
+pub(crate) fn sanitize_skill_name(raw: &str) -> Result<String, String> {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty()
         || trimmed == "."
@@ -442,7 +364,7 @@ pub fn sanitize_skill_name(raw: &str) -> Result<String, String> {
 /// # Returns
 ///
 /// - `Result<&str, String>` - Validated single path-component name slice or traversal error.
-pub fn validate_existing_skill_name(skill_name: &str) -> Result<&str, String> {
+pub(crate) fn validate_existing_skill_name(skill_name: &str) -> Result<&str, String> {
     let trimmed: &str = skill_name.trim();
     if trimmed.is_empty()
         || trimmed == "."
@@ -481,7 +403,7 @@ pub fn validate_existing_skill_name(skill_name: &str) -> Result<&str, String> {
 ///
 /// - `String` - Normalized `SKILL.md` document with `name: <new_name>` cleanly set in YAML frontmatter.
 #[must_use]
-pub fn rewrite_skill_frontmatter_name(
+pub(crate) fn rewrite_skill_frontmatter_name(
     raw_markdown: &str,
     new_name: &str,
     fallback_description: &str,
@@ -537,7 +459,7 @@ pub fn rewrite_skill_frontmatter_name(
 /// # Returns
 ///
 /// - `Result<String, String>` - Next collision-free skill name slug.
-pub fn next_unique_skill_name(scope_dir: &Path, base_name: &str) -> Result<String, String> {
+pub(crate) fn next_unique_skill_name(scope_dir: &Path, base_name: &str) -> Result<String, String> {
     next_unique_skill_name_across(&[scope_dir], base_name)
 }
 
@@ -551,7 +473,7 @@ pub fn next_unique_skill_name(scope_dir: &Path, base_name: &str) -> Result<Strin
 /// # Returns
 ///
 /// - `Result<String, String>` - Next collision-free skill name slug.
-pub fn next_unique_skill_name_across(
+pub(crate) fn next_unique_skill_name_across(
     scope_dirs: &[&Path],
     base_name: &str,
 ) -> Result<String, String> {
@@ -583,7 +505,7 @@ pub(crate) fn extract_skill_metadata_from_markdown(
     raw_markdown: &str,
     fallback_name: &str,
 ) -> (String, String, String) {
-    let parsed: ParsedFrontmatter = parse_frontmatter(raw_markdown);
+    let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(raw_markdown);
     let skill_name: String = sanitize_skill_name(parsed.get_name())
         .or_else(|_| sanitize_skill_name(fallback_name))
         .unwrap_or_else(|_| DEFAULT_REMOTE_SKILL_NAME.to_string());

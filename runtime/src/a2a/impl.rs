@@ -486,3 +486,227 @@ impl A2aServerHandle {
         bind_label.clear();
     }
 }
+
+/// Static associated API wrappers on `A2aServerHandle`.
+impl A2aServerHandle {
+    /// Resolves the scoped [`A2aPeerRegistry`] for `engine` (user home `~/.euv-agent/a2a_peers.json` when available, otherwise isolated workspace session storage).
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active workspace runtime engine.
+    ///
+    /// # Returns
+    ///
+    /// - `A2aPeerRegistry` - Loaded peer registry scoped to the engine's persistence posture.
+    #[must_use]
+    pub fn registry_for_engine(engine: &AgentRuntimeEngine) -> A2aPeerRegistry {
+        a2a_registry_for_engine(engine)
+    }
+
+    /// Builds a default local [`A2aTaskExecutor`] bound to `engine` returning workspace-aware status and echo responses.
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentRuntimeEngine` - Active runtime engine owning the workspace context.
+    ///
+    /// # Returns
+    ///
+    /// - `A2aTaskExecutor` - Shared thread-safe task execution handler.
+    #[must_use]
+    pub fn build_default_executor(engine: AgentRuntimeEngine) -> A2aTaskExecutor {
+        build_default_a2a_executor(engine)
+    }
+
+    /// Dynamically builds an [`A2aAgentCard`] for the local `euv-agent` workspace including all live discovered `.agents` skills.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active workspace runtime engine.
+    /// - `&str` - Advertised JSON-RPC endpoint URL (for example `"http://127.0.0.1:9420/a2a"`).
+    /// - `Option<&str>` - Optional custom agent display name override.
+    /// - `Option<&str>` - Optional custom agent description override.
+    ///
+    /// # Returns
+    ///
+    /// - `A2aAgentCard` - Populated standards-compliant A2A v0.3 Agent Card.
+    #[must_use]
+    pub fn build_local_agent_card(
+        engine: &AgentRuntimeEngine,
+        endpoint_url: &str,
+        custom_name: Option<&str>,
+        custom_desc: Option<&str>,
+    ) -> A2aAgentCard {
+        build_local_a2a_agent_card(engine, endpoint_url, custom_name, custom_desc)
+    }
+
+    /// Returns the current formatted ISO-8601 UTC/local timestamp string for A2A status payloads.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted timestamp string.
+    #[must_use]
+    pub fn current_timestamp() -> String {
+        current_a2a_timestamp()
+    }
+
+    /// Discovers a remote A2A agent's [`A2aAgentCard`] from `/.well-known/agent.json` with automatic fallback to `/.well-known/agent-card.json`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Remote A2A agent base URL or RPC URL.
+    /// - `Option<&str>` - Optional Bearer token attached via `Authorization: Bearer <token>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<A2aAgentCard, String>` - Decoded [`A2aAgentCard`] or descriptive network/decode error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn discover_agent_card(
+        base_url: &str,
+        bearer_token: Option<&str>,
+    ) -> Result<A2aAgentCard, String> {
+        discover_a2a_agent_card(base_url, bearer_token)
+    }
+
+    /// WebAssembly stub for `discover_a2a_agent_card`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored base URL on WebAssembly.
+    /// - `Option<&str>` - Ignored Bearer token on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<A2aAgentCard, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn discover_agent_card(
+        base_url: &str,
+        bearer_token: Option<&str>,
+    ) -> Result<A2aAgentCard, String> {
+        discover_a2a_agent_card(base_url, bearer_token)
+    }
+
+    /// Validates and normalizes an A2A base or endpoint URL (`http://` or `https://`, trimming trailing `/`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw URL string supplied by user or tool arguments.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Normalized URL string or validation error.
+    pub fn normalize_url(raw: &str) -> Result<String, String> {
+        normalize_a2a_url(raw)
+    }
+
+    /// Produces a clean lowercase slug identifier from a peer display name or URL.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw peer name or URL.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Deterministic lowercase slug.
+    #[must_use]
+    pub fn slugify_peer_id(raw: &str) -> String {
+        slugify_a2a_peer_id(raw)
+    }
+
+    /// Starts a live native HTTP + JSON-RPC 2.0 + SSE A2A server bound to `bind_addr`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Socket bind address (for example `"127.0.0.1:0"` or `"127.0.0.1:9420"`).
+    /// - `A2aAgentCard` - Local Agent Card served on well-known discovery routes.
+    /// - `Option<String>` - Optional shared Bearer authentication token protecting JSON-RPC calls.
+    /// - `A2aTaskExecutor` - Pluggable task execution callback invoked for incoming tasks.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<A2aServerHandle, String>` - Active server handle or bind error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_server(
+        bind_addr: &str,
+        card: A2aAgentCard,
+        auth_token: Option<String>,
+        executor: A2aTaskExecutor,
+    ) -> Result<A2aServerHandle, String> {
+        start_a2a_server(bind_addr, card, auth_token, executor)
+    }
+
+    /// WebAssembly stub for `start_a2a_server`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored bind address on WebAssembly.
+    /// - `A2aAgentCard` - Ignored Agent Card on WebAssembly.
+    /// - `Option<String>` - Ignored auth token on WebAssembly.
+    /// - `A2aTaskExecutor` - Ignored executor on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<A2aServerHandle, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn start_server(
+        bind_addr: &str,
+        card: A2aAgentCard,
+        auth_token: Option<String>,
+        executor: A2aTaskExecutor,
+    ) -> Result<A2aServerHandle, String> {
+        start_a2a_server(bind_addr, card, auth_token, executor)
+    }
+
+    /// Sends a streaming A2A `message/stream` JSON-RPC request over `text/event-stream` SSE, invoking `on_event` for every live status and artifact event.
+    ///
+    /// # Arguments
+    ///
+    /// - `&A2aPeerProfile` - Target remote A2A peer.
+    /// - `&str` - User message text to delegate.
+    /// - `Option<&str>` - Optional existing task identifier.
+    /// - `Option<&str>` - Optional conversation context identifier.
+    /// - `EventFn` - Callback invoked for each streamed [`A2aStreamEvent`].
+    ///
+    /// # Returns
+    ///
+    /// - `Result<A2aTask, String>` - Final accumulated [`A2aTask`] snapshot.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stream_message<EventFn>(
+        peer: &A2aPeerProfile,
+        text: &str,
+        task_id: Option<&str>,
+        context_id: Option<&str>,
+        on_event: EventFn,
+    ) -> Result<A2aTask, String>
+    where
+        EventFn: FnMut(&A2aStreamEvent),
+    {
+        stream_a2a_message(peer, text, task_id, context_id, on_event)
+    }
+
+    /// WebAssembly stub for `stream_a2a_message`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&A2aPeerProfile` - Ignored peer profile on WebAssembly.
+    /// - `&str` - Ignored message text on WebAssembly.
+    /// - `Option<&str>` - Ignored task ID on WebAssembly.
+    /// - `Option<&str>` - Ignored context ID on WebAssembly.
+    /// - `EventFn` - Ignored stream callback on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<A2aTask, String>` - Always returns `ERR_A2A_WASM_UNSUPPORTED`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn stream_message<EventFn>(
+        peer: &A2aPeerProfile,
+        text: &str,
+        task_id: Option<&str>,
+        context_id: Option<&str>,
+        on_event: EventFn,
+    ) -> Result<A2aTask, String>
+    where
+        EventFn: FnMut(&A2aStreamEvent),
+    {
+        stream_a2a_message(peer, text, task_id, context_id, on_event)
+    }
+}

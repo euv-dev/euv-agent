@@ -5,7 +5,7 @@ fn app_state_persists_single_redacted_config_and_separate_secrets_vault() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("unified-config-app");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -14,7 +14,8 @@ fn app_state_persists_single_redacted_config_and_separate_secrets_vault() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: bool = state
         .get_model_form_id()
         .set("custom-vault-model".to_string());
@@ -67,7 +68,7 @@ fn app_state_persists_single_redacted_config_and_separate_secrets_vault() {
     let copy_session_dir: PathBuf = ws_copy.join(".euv-agent-session");
     fs::create_dir_all(&copy_session_dir).unwrap();
     let _: u64 = fs::copy(&config_path, copy_session_dir.join(CLIENT_CONFIG_FILE_NAME)).unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec_copy: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -77,7 +78,7 @@ fn app_state_persists_single_redacted_config_and_separate_secrets_vault() {
         PermissionMode::AutoSafe,
     );
     let (_app2, state2): (App, AgentClientState) =
-        create_agent_app_for_platform(spec_copy).unwrap();
+        AgentClientState::create_app_for_platform(spec_copy).unwrap();
     assert!(
         state2
             .get_user_preferences()
@@ -108,7 +109,7 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("auto-compact-app");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -117,7 +118,8 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: bool = state
         .get_model_form_id()
         .set("compact-test-model".to_string());
@@ -259,7 +261,7 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
     );
     let cfg_path_compact: PathBuf = state.active_client_config_path();
     let (persisted, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&cfg_path_compact);
+        AgentConfigStore::load_bundle(&cfg_path_compact);
     assert_eq!(
         persisted.get_preferences().get_auto_compact_threshold_pct(),
         65
@@ -279,7 +281,7 @@ fn ai_subagent_directives_define_spawn_drain_and_persist_inside_unified_config()
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("subagent-directive-app");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -288,7 +290,8 @@ fn ai_subagent_directives_define_spawn_drain_and_persist_inside_unified_config()
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let ai_markdown: &str = "Delegating audit work.\n```subagent\n{\"action\":\"spawn\",\"name\":\"auditor\",\"role\":\"Security Auditor\",\"brief\":\"Audit config redaction\"}\n```\n";
     let handled: usize = state.dispatch_ai_subagent_directives(ai_markdown);
     assert_eq!(handled, 1);
@@ -315,14 +318,14 @@ fn ai_subagent_directives_define_spawn_drain_and_persist_inside_unified_config()
     );
     let cfg_path_subagent: PathBuf = state.active_client_config_path();
     let (bundle, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&cfg_path_subagent);
+        AgentConfigStore::load_bundle(&cfg_path_subagent);
     assert!(bundle.get_subagents().find_profile("auditor").is_some());
     let ws_copy: PathBuf = make_app_temp_dir("subagent-directive-copy");
     seed_sample_workspace(&ws_copy);
     let copy_dir: PathBuf = ws_copy.join(".euv-agent-session");
     fs::create_dir_all(&copy_dir).unwrap();
     let _: u64 = fs::copy(&cfg_path_subagent, copy_dir.join(CLIENT_CONFIG_FILE_NAME)).unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec_copy: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -332,7 +335,7 @@ fn ai_subagent_directives_define_spawn_drain_and_persist_inside_unified_config()
         PermissionMode::AutoSafe,
     );
     let (_app2, state2): (App, AgentClientState) =
-        create_agent_app_for_platform(spec_copy).unwrap();
+        AgentClientState::create_app_for_platform(spec_copy).unwrap();
     assert!(
         state2
             .subagent_scheduler()
@@ -348,7 +351,7 @@ fn latest_speakable_assistant_text_tracks_live_streaming_and_skips_client_noise(
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("voice-speakable-reply");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -357,7 +360,8 @@ fn latest_speakable_assistant_text_tracks_live_streaming_and_skips_client_noise(
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     assert_eq!(state.latest_speakable_assistant_text(), None);
     state.push_chat_turn(
         ChatRole::Assistant,
@@ -401,7 +405,7 @@ fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override(
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("per-model-ctx-win");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -410,7 +414,8 @@ fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override(
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     assert_eq!(
         state.active_context_window_tokens(),
         u64::from(DEFAULT_MODEL_CONTEXT_WINDOW)
@@ -481,7 +486,7 @@ fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override(
     let injected_raw: String = to_string(&cfg_json).unwrap();
     fs::write(&config_path, injected_raw).unwrap();
     let (reloaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&config_path);
+        AgentConfigStore::load_bundle(&config_path);
     assert_eq!(
         reloaded_bundle
             .get_models()
@@ -490,7 +495,7 @@ fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override(
             .get_context_window(),
         32_000
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec2: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -499,7 +504,8 @@ fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override(
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (_app2, state2): (App, AgentClientState) = create_agent_app_for_platform(spec2).unwrap();
+    let (_app2, state2): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec2).unwrap();
     assert_eq!(state2.active_context_window_tokens(), 32_000);
     assert_eq!(
         state2.get_model_form_context_window().get_untracked(),
@@ -808,7 +814,7 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("settings-five-cats-voice");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -817,7 +823,8 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.set_ui_locale(AppLocale::En);
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
@@ -957,7 +964,7 @@ fn settings_modal_extensions_sync_toggles_plugins_mcp_and_json_export_import() {
     })
     .to_string();
     fs::write(ws.join(".mcp.json"), mcp_json).unwrap();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -966,7 +973,8 @@ fn settings_modal_extensions_sync_toggles_plugins_mcp_and_json_export_import() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.set_ui_locale(AppLocale::En);
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);

@@ -5,8 +5,9 @@ use super::*;
 /// # Returns
 ///
 /// - `PathBuf` - Resolved local JSON file path.
+#[cfg(test)]
 #[must_use]
-pub fn default_omni_memory_path() -> PathBuf {
+pub(crate) fn default_omni_memory_path() -> PathBuf {
     if let Some(home) = default_skill_user_home() {
         return home.join(AGENT_CONFIG_DIR_NAME).join(OMNI_MEMORY_FILE_NAME);
     }
@@ -23,7 +24,7 @@ pub fn default_omni_memory_path() -> PathBuf {
 ///
 /// - `OmniMemoryStore` - Loaded persistent long-term memory store.
 #[must_use]
-pub fn omni_memory_store_for_engine(engine: &AgentRuntimeEngine) -> OmniMemoryStore {
+pub(crate) fn omni_memory_store_for_engine(engine: &AgentRuntimeEngine) -> OmniMemoryStore {
     let path: PathBuf = match engine.user_home() {
         Some(home) => home.join(AGENT_CONFIG_DIR_NAME).join(OMNI_MEMORY_FILE_NAME),
         None => engine
@@ -45,8 +46,9 @@ pub fn omni_memory_store_for_engine(engine: &AgentRuntimeEngine) -> OmniMemorySt
 /// # Returns
 ///
 /// - `Vec<OmniMemorySearchHit>` - Ranked relevant memory hits.
+#[cfg(test)]
 #[must_use]
-pub fn recall_relevant_memories(
+pub(crate) fn recall_relevant_memories(
     store: &OmniMemoryStore,
     query: &str,
     limit: usize,
@@ -344,7 +346,7 @@ pub(crate) fn score_memories_bm25(
 /// # Returns
 ///
 /// - `Result<String, String>` - Trimmed validated URL or validation error.
-pub fn validate_http_url(raw_url: &str) -> Result<String, String> {
+pub(crate) fn validate_http_url(raw_url: &str) -> Result<String, String> {
     let trimmed: &str = raw_url.trim();
     let lower: String = trimmed.to_ascii_lowercase();
     let valid_scheme: bool =
@@ -373,8 +375,9 @@ pub fn validate_http_url(raw_url: &str) -> Result<String, String> {
 /// # Returns
 ///
 /// - `String` - RFC 3986 percent-encoded query value.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn url_encode_query_component(raw: &str) -> String {
+pub(crate) fn url_encode_query_component(raw: &str) -> String {
     let mut out: String = String::with_capacity(raw.len());
     for byte in raw.as_bytes().iter().copied() {
         let is_unreserved: bool =
@@ -399,8 +402,9 @@ pub fn url_encode_query_component(raw: &str) -> String {
 /// # Returns
 ///
 /// - `String` - Decoded UTF-8 string.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn url_decode_percent(raw: &str) -> String {
+pub(crate) fn url_decode_percent(raw: &str) -> String {
     let bytes: &[u8] = raw.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut idx: usize = 0;
@@ -436,6 +440,7 @@ pub fn url_decode_percent(raw: &str) -> String {
 /// # Returns
 ///
 /// - `Option<u8>` - Decoded 4-bit value when valid ASCII hex.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
@@ -592,8 +597,9 @@ fn fetch_http_text_following_redirects(
 /// # Returns
 ///
 /// - `String` - Decoded UTF-8 text.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn decode_html_entities(input: &str) -> String {
+pub(crate) fn decode_html_entities(input: &str) -> String {
     let basic: String = input
         .replace(HTML_ENT_AMP, "&")
         .replace(HTML_ENT_LT, "<")
@@ -646,6 +652,7 @@ pub fn decode_html_entities(input: &str) -> String {
 /// # Returns
 ///
 /// - `String` - HTML with all matching tag subtrees removed.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn strip_html_block_tag(html: &str, tag: &str) -> String {
     let open_pat: String = format!("<{tag}");
@@ -689,6 +696,7 @@ fn strip_html_block_tag(html: &str, tag: &str) -> String {
 /// # Returns
 ///
 /// - `String` - HTML with comments removed.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn strip_html_comments(html: &str) -> String {
     let mut current: String = html.to_string();
@@ -716,6 +724,7 @@ fn strip_html_comments(html: &str) -> String {
 /// # Returns
 ///
 /// - `String` - Trimmed decoded title text or empty string.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn extract_html_title(html: &str) -> String {
     let lower: String = html.to_ascii_lowercase();
@@ -745,6 +754,7 @@ fn extract_html_title(html: &str) -> String {
 /// # Returns
 ///
 /// - `Option<String>` - Decoded href string when present and non-empty.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn extract_href_attr(tag_body: &str) -> Option<String> {
     let lower: String = tag_body.to_ascii_lowercase();
@@ -774,6 +784,7 @@ fn extract_href_attr(tag_body: &str) -> Option<String> {
 /// # Returns
 ///
 /// - `String` - Normalized single-space plain text.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn strip_all_tags_plain(fragment: &str) -> String {
     let mut out: String = String::with_capacity(fragment.len());
@@ -803,8 +814,9 @@ fn strip_all_tags_plain(fragment: &str) -> String {
 /// # Returns
 ///
 /// - `(String, String)` - Extracted page title and readable Markdown text.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn html_to_clean_markdown(html: &str) -> (String, String) {
+pub(crate) fn html_to_clean_markdown(html: &str) -> (String, String) {
     let title: String = extract_html_title(html);
     let mut cleaned: String = strip_html_comments(html);
     for tag in HTML_STRIP_BLOCKS.iter() {
@@ -909,7 +921,7 @@ pub fn html_to_clean_markdown(html: &str) -> (String, String) {
 ///
 /// - `Result<WebFetchResult, String>` - Structured fetch result with title, Markdown body, status, and redirect count.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, String> {
+pub(crate) fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, String> {
     let effective_max: usize = if max_chars == 0 {
         DEFAULT_WEB_FETCH_MAX_CHARS
     } else {
@@ -966,7 +978,7 @@ pub fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, 
 ///
 /// - `Result<WebFetchResult, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, String> {
+pub(crate) fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, String> {
     let _: (&str, usize) = (url, max_chars);
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
@@ -980,6 +992,7 @@ pub fn execute_web_fetch(url: &str, max_chars: usize) -> Result<WebFetchResult, 
 /// # Returns
 ///
 /// - `String` - Unwrapped destination URL string.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn unwrap_search_result_url(raw_href: &str) -> String {
     let trimmed: &str = raw_href.trim();
@@ -1007,8 +1020,9 @@ fn unwrap_search_result_url(raw_href: &str) -> String {
 /// # Returns
 ///
 /// - `Vec<WebSearchHit>` - Extracted search result titles, URLs, and snippets.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn parse_web_search_html(html: &str, max_results: usize) -> Vec<WebSearchHit> {
+pub(crate) fn parse_web_search_html(html: &str, max_results: usize) -> Vec<WebSearchHit> {
     if max_results == 0 {
         return Vec::new();
     }
@@ -1092,6 +1106,7 @@ pub fn parse_web_search_html(html: &str, max_results: usize) -> Vec<WebSearchHit
 /// # Returns
 ///
 /// - `String` - Decoded plain-text snippet or empty string.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn extract_ddg_snippet(slice: &str) -> String {
     let lower: String = slice.to_ascii_lowercase();
@@ -1172,7 +1187,7 @@ fn parse_web_search_json(body: &str, max_results: usize) -> Vec<WebSearchHit> {
 ///
 /// - `Result<Vec<WebSearchHit>, String>` - Structured list of search hits or network/validation error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_web_search(
+pub(crate) fn execute_web_search(
     query: &str,
     max_results: usize,
     endpoint_override: Option<&str>,
@@ -1231,7 +1246,7 @@ pub fn execute_web_search(
 ///
 /// - `Result<Vec<WebSearchHit>, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_web_search(
+pub(crate) fn execute_web_search(
     query: &str,
     max_results: usize,
     endpoint_override: Option<&str>,
@@ -1250,7 +1265,7 @@ pub fn execute_web_search(
 ///
 /// - `Result<GitStatusSnapshot, String>` - Structured branch and changed-file status snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
+pub(crate) fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
     let output: Output = Command::new(OMNI_GIT_CMD)
         .arg(OMNI_GIT_ARG_C)
         .arg(workspace_root)
@@ -1293,7 +1308,7 @@ pub fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, St
 ///
 /// - `Result<GitStatusSnapshot, String>` - Unsupported error on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
+pub(crate) fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
     let _: &Path = workspace_root;
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
@@ -1310,7 +1325,7 @@ pub fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, St
 ///
 /// - `Result<String, String>` - Bounded unified diff text or error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_git_diff(
+pub(crate) fn execute_git_diff(
     workspace_root: &Path,
     rel_path: Option<&str>,
     staged: bool,
@@ -1362,7 +1377,7 @@ pub fn execute_git_diff(
 ///
 /// - `Result<String, String>` - Unsupported error on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_git_diff(
+pub(crate) fn execute_git_diff(
     workspace_root: &Path,
     rel_path: Option<&str>,
     staged: bool,
@@ -1382,7 +1397,10 @@ pub fn execute_git_diff(
 ///
 /// - `Result<Vec<GitLogEntry>, String>` - Ordered list of recent commits.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_git_log(workspace_root: &Path, limit: usize) -> Result<Vec<GitLogEntry>, String> {
+pub(crate) fn execute_git_log(
+    workspace_root: &Path,
+    limit: usize,
+) -> Result<Vec<GitLogEntry>, String> {
     let effective_limit: usize = if limit == 0 {
         DEFAULT_GIT_LOG_LIMIT
     } else {
@@ -1430,7 +1448,10 @@ pub fn execute_git_log(workspace_root: &Path, limit: usize) -> Result<Vec<GitLog
 ///
 /// - `Result<Vec<GitLogEntry>, String>` - Unsupported error on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_git_log(workspace_root: &Path, limit: usize) -> Result<Vec<GitLogEntry>, String> {
+pub(crate) fn execute_git_log(
+    workspace_root: &Path,
+    limit: usize,
+) -> Result<Vec<GitLogEntry>, String> {
     let _: (&Path, usize) = (workspace_root, limit);
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
@@ -1483,7 +1504,7 @@ fn resolve_strict_mutable_workspace_file(
 /// # Returns
 ///
 /// - `Result<String, String>` - Normalized deleted relative path on success or error diagnostic.
-pub fn execute_delete_file(workspace_root: &Path, rel_path: &str) -> Result<String, String> {
+pub(crate) fn execute_delete_file(workspace_root: &Path, rel_path: &str) -> Result<String, String> {
     let target: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
     let meta: Metadata = fs::symlink_metadata(&target)
         .map_err(|err: io::Error| format!("cannot inspect `{rel_path}`: {err}"))?;
@@ -1506,7 +1527,7 @@ pub fn execute_delete_file(workspace_root: &Path, rel_path: &str) -> Result<Stri
 /// # Returns
 ///
 /// - `Result<String, String>` - Normalized destination relative path on success or error diagnostic.
-pub fn execute_move_file(
+pub(crate) fn execute_move_file(
     workspace_root: &Path,
     from_rel: &str,
     to_rel: &str,
@@ -1537,7 +1558,7 @@ pub fn execute_move_file(
 ///
 /// - `String` - Base64-encoded ASCII string.
 #[must_use]
-pub fn encode_base64_standard(input: &[u8]) -> String {
+pub(crate) fn encode_base64_standard(input: &[u8]) -> String {
     let mut out: String = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut idx: usize = 0;
     while idx < input.len() {
@@ -1699,7 +1720,7 @@ fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(ImageFormatKind, u32, u32)> {
 /// # Returns
 ///
 /// - `Result<ImageInspectionResult, String>` - Parsed image metadata or header error.
-pub fn inspect_image_bytes(
+pub(crate) fn inspect_image_bytes(
     path_label: &str,
     bytes: &[u8],
     include_base64: bool,
@@ -1735,7 +1756,7 @@ pub fn inspect_image_bytes(
 /// # Returns
 ///
 /// - `Result<ImageInspectionResult, String>` - Structured image inspection metadata or error.
-pub fn execute_inspect_image(
+pub(crate) fn execute_inspect_image(
     workspace_root: &Path,
     rel_path: &str,
     include_base64: bool,
@@ -1752,7 +1773,7 @@ pub fn execute_inspect_image(
 ///
 /// - `Result<String, String>` - Clipboard text payload or graceful platform error.
 #[cfg(target_os = "macos")]
-pub fn clipboard_read() -> Result<String, String> {
+pub(crate) fn clipboard_read() -> Result<String, String> {
     let output: Output = Command::new(CMD_PBPASTE)
         .stdin(Stdio::null())
         .output()
@@ -1770,7 +1791,7 @@ pub fn clipboard_read() -> Result<String, String> {
 ///
 /// - `Result<String, String>` - Clipboard text payload or diagnostic error.
 #[cfg(target_os = "linux")]
-pub fn clipboard_read() -> Result<String, String> {
+pub(crate) fn clipboard_read() -> Result<String, String> {
     if let Ok(output) = Command::new(CMD_WL_PASTE).stdin(Stdio::null()).output()
         && output.status.success()
     {
@@ -1796,7 +1817,7 @@ pub fn clipboard_read() -> Result<String, String> {
 ///
 /// - `Result<String, String>` - Clipboard text payload or diagnostic error.
 #[cfg(target_os = "windows")]
-pub fn clipboard_read() -> Result<String, String> {
+pub(crate) fn clipboard_read() -> Result<String, String> {
     let output: Output = Command::new(CMD_POWERSHELL)
         .arg(ARG_PS_NO_PROFILE)
         .arg(ARG_PS_COMMAND)
@@ -1817,7 +1838,7 @@ pub fn clipboard_read() -> Result<String, String> {
 ///
 /// - `Result<String, String>` - Graceful unsupported diagnostic.
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn clipboard_read() -> Result<String, String> {
+pub(crate) fn clipboard_read() -> Result<String, String> {
     Err(ERR_CLIPBOARD_UNSUPPORTED.to_string())
 }
 
@@ -1831,7 +1852,7 @@ pub fn clipboard_read() -> Result<String, String> {
 ///
 /// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
 #[cfg(target_os = "macos")]
-pub fn clipboard_write(text: &str) -> Result<(), String> {
+pub(crate) fn clipboard_write(text: &str) -> Result<(), String> {
     let mut child: Child = Command::new(CMD_PBCOPY)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -1863,7 +1884,7 @@ pub fn clipboard_write(text: &str) -> Result<(), String> {
 ///
 /// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
 #[cfg(target_os = "linux")]
-pub fn clipboard_write(text: &str) -> Result<(), String> {
+pub(crate) fn clipboard_write(text: &str) -> Result<(), String> {
     if let Ok(mut child) = Command::new(CMD_WL_COPY)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -1913,7 +1934,7 @@ pub fn clipboard_write(text: &str) -> Result<(), String> {
 ///
 /// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
 #[cfg(target_os = "windows")]
-pub fn clipboard_write(text: &str) -> Result<(), String> {
+pub(crate) fn clipboard_write(text: &str) -> Result<(), String> {
     let mut child: Child = Command::new(CMD_POWERSHELL)
         .arg(ARG_PS_NO_PROFILE)
         .arg(ARG_PS_COMMAND)
@@ -1948,7 +1969,7 @@ pub fn clipboard_write(text: &str) -> Result<(), String> {
 ///
 /// - `Result<(), String>` - Graceful unsupported diagnostic.
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn clipboard_write(text: &str) -> Result<(), String> {
+pub(crate) fn clipboard_write(text: &str) -> Result<(), String> {
     let _: &str = text;
     Err(ERR_CLIPBOARD_UNSUPPORTED.to_string())
 }
@@ -1980,7 +2001,7 @@ fn escape_applescript_literal(raw: &str) -> String {
 ///
 /// - `Result<bool, String>` - `Ok(true)` when delivered, `Ok(false)` when gracefully skipped in headless mode.
 #[cfg(target_os = "macos")]
-pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+pub(crate) fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
     let esc_title: String = escape_applescript_literal(title);
     let esc_body: String = escape_applescript_literal(body);
     let script: String = format!("display notification \"{esc_body}\" with title \"{esc_title}\"");
@@ -2006,7 +2027,7 @@ pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String
 ///
 /// - `Result<bool, String>` - `Ok(true)` when delivered, `Ok(false)` when gracefully skipped.
 #[cfg(target_os = "linux")]
-pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+pub(crate) fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
     let Ok(output) = Command::new(CMD_NOTIFY_SEND)
         .arg(title)
         .arg(body)
@@ -2029,7 +2050,7 @@ pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String
 ///
 /// - `Result<bool, String>` - `Ok(true)` when delivered, `Ok(false)` when gracefully skipped.
 #[cfg(target_os = "windows")]
-pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+pub(crate) fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
     let safe_title: String = title.replace('\'', "''");
     let safe_body: String = body.replace('\'', "''");
     let ps_cmd: String = format!(
@@ -2062,7 +2083,7 @@ pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String
 ///
 /// - `Result<bool, String>` - Always `Ok(false)` on headless/mobile/WebAssembly targets.
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
+pub(crate) fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String> {
     let _: (&str, &str) = (title, body);
     Ok(false)
 }
@@ -2077,8 +2098,12 @@ pub fn send_desktop_notification(title: &str, body: &str) -> Result<bool, String
 /// # Returns
 ///
 /// - `String` - Complete formatted Markdown transcript.
+#[cfg(test)]
 #[must_use]
-pub fn export_conversation_to_markdown(title: &str, messages: &[AgentMessageRecord]) -> String {
+pub(crate) fn export_conversation_to_markdown(
+    title: &str,
+    messages: &[AgentMessageRecord],
+) -> String {
     let heading: &str = if title.trim().is_empty() {
         DEFAULT_EXPORT_TITLE
     } else {
@@ -2123,7 +2148,8 @@ pub fn export_conversation_to_markdown(title: &str, messages: &[AgentMessageReco
 /// # Returns
 ///
 /// - `Result<String, String>` - Pretty-printed JSON string or serialization error.
-pub fn export_conversation_to_json(
+#[cfg(test)]
+pub(crate) fn export_conversation_to_json(
     title: &str,
     messages: &[AgentMessageRecord],
 ) -> Result<String, String> {
@@ -2177,6 +2203,7 @@ fn omni_json_obj(entries: Vec<(&str, Value)>) -> Value {
 /// # Returns
 ///
 /// - `Value` - OpenAI function tool schema object.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn build_omni_single_schema(
     name: &str,
@@ -2241,7 +2268,7 @@ fn build_omni_single_schema(
 ///
 /// - `bool` - `true` when handled by [`try_execute_omni_tool`].
 #[must_use]
-pub fn is_omni_tool_name(tool_name: &str) -> bool {
+pub(crate) fn is_omni_tool_name(tool_name: &str) -> bool {
     matches!(
         tool_name,
         TOOL_WEB_SEARCH
@@ -2275,7 +2302,7 @@ pub fn is_omni_tool_name(tool_name: &str) -> bool {
 ///
 /// - `bool` - `true` when `path` matches `pattern`.
 #[must_use]
-pub fn glob_pattern_matches(pattern: &str, path: &str) -> bool {
+pub(crate) fn glob_pattern_matches(pattern: &str, path: &str) -> bool {
     let pat_chars: Vec<char> = pattern.replace('\\', "/").chars().collect();
     let txt_chars: Vec<char> = path.replace('\\', "/").chars().collect();
     let plen: usize = pat_chars.len();
@@ -2390,7 +2417,7 @@ fn collect_glob_matches(
 /// # Returns
 ///
 /// - `Result<Vec<String>, String>` - Sorted workspace-relative matched paths or validation error.
-pub fn execute_glob_files(
+pub(crate) fn execute_glob_files(
     workspace_root: &Path,
     pattern: &str,
     rel_subdir: Option<&str>,
@@ -2444,7 +2471,7 @@ pub fn execute_glob_files(
 /// # Returns
 ///
 /// - `Result<String, String>` - Sanitized URL string or SSRF/scheme validation error.
-pub fn validate_http_request_call_url(raw_url: &str) -> Result<String, String> {
+pub(crate) fn validate_http_request_call_url(raw_url: &str) -> Result<String, String> {
     let valid: String = validate_http_url(raw_url)?;
     let lower: String = valid.to_ascii_lowercase();
     let after_scheme: &str = lower
@@ -2567,7 +2594,7 @@ fn validate_http_request_call_params(
 ///
 /// - `Result<Value, String>` - Structured JSON payload `{ ok, status, method, url, truncated, body }` or error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_http_request_call(
+pub(crate) fn execute_http_request_call(
     method: &str,
     raw_url: &str,
     headers: &BTreeMap<String, String>,
@@ -2677,7 +2704,7 @@ pub fn execute_http_request_call(
 ///
 /// - `Result<Value, String>` - Validation error or `Err(ERR_OMNI_WASM_UNSUPPORTED)`.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_http_request_call(
+pub(crate) fn execute_http_request_call(
     method: &str,
     raw_url: &str,
     headers: &BTreeMap<String, String>,
@@ -2700,7 +2727,7 @@ pub fn execute_http_request_call(
 /// # Returns
 ///
 /// - `Result<Value, String>` - Structured JSON synthesis receipt or validation error.
-pub fn execute_speak_text(
+pub(crate) fn execute_speak_text(
     engine: &AgentRuntimeEngine,
     text: &str,
     rate: Option<f32>,
@@ -2740,8 +2767,9 @@ pub fn execute_speak_text(
 /// # Returns
 ///
 /// - `Vec<Value>` - Ordered JSON tool definitions ready to append to LLM request payloads.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_omni_tool_schemas() -> Vec<Value> {
+pub(crate) fn build_omni_tool_schemas() -> Vec<Value> {
     vec![
         build_omni_single_schema(
             TOOL_WEB_SEARCH,
@@ -2924,7 +2952,7 @@ fn omni_error_json(message: &str) -> String {
 ///
 /// - `Option<(String, bool)>` - `Some((serialized_json_output, workspace_mutated))` when `tool_name` is an omni tool, or `None`.
 #[must_use]
-pub fn try_execute_omni_tool(
+pub(crate) fn try_execute_omni_tool(
     engine: &AgentRuntimeEngine,
     memory_store: &OmniMemoryStore,
     tool_name: &str,

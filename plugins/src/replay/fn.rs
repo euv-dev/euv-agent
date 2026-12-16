@@ -49,7 +49,7 @@ pub(crate) fn summarize_span_detail(raw: &str) -> String {
 ///
 /// - `f32` - Finite clamped score; non-finite bounds fall back to the remaining finite bound or zero.
 #[must_use]
-pub fn clamp_eval_score(value: f32, bound_a: f32, bound_b: f32) -> f32 {
+pub(crate) fn clamp_eval_score(value: f32, bound_a: f32, bound_b: f32) -> f32 {
     let finite_a: Option<f32> = bound_a.is_finite().then_some(bound_a);
     let finite_b: Option<f32> = bound_b.is_finite().then_some(bound_b);
     let (lo, hi): (f32, f32) = match (finite_a, finite_b) {
@@ -77,7 +77,7 @@ pub fn clamp_eval_score(value: f32, bound_a: f32, bound_b: f32) -> f32 {
 ///
 /// - `Vec<DynamicTraceSpan>` - Normalized waterfall trace spans with offsets and widths in `0.0..=1.0`.
 #[must_use]
-pub fn build_execution_trace_spans(spans: &[ReplaySpanRecord]) -> Vec<DynamicTraceSpan> {
+pub(crate) fn build_execution_trace_spans(spans: &[ReplaySpanRecord]) -> Vec<DynamicTraceSpan> {
     if spans.is_empty() {
         return Vec::new();
     }
@@ -131,7 +131,7 @@ pub fn build_execution_trace_spans(spans: &[ReplaySpanRecord]) -> Vec<DynamicTra
 ///
 /// - `(f32, f32)` - Mean score (`0.0..=100.0`) and pass rate percentage (`0.0..=100.0`).
 #[must_use]
-pub fn compute_eval_summary(evals: &[EvalScoreRecord]) -> (f32, f32) {
+pub(crate) fn compute_eval_summary(evals: &[EvalScoreRecord]) -> (f32, f32) {
     if evals.is_empty() {
         return (0.0, 0.0);
     }

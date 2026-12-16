@@ -6,7 +6,7 @@ fn cold_start_recovery_roundtrip_marks_running_interrupted_and_handles_resume_di
     let dir: PathBuf = make_temp_dir("cold-start-recovery");
     let path: PathBuf = dir.join(COLD_START_RECOVERY_FILE_NAME);
     assert!(
-        load_cold_start_recovery_and_mark_interrupted(&path)
+        ColdStartRecoveryBundle::load_and_mark_interrupted(&path)
             .get_tasks()
             .is_empty()
     );
@@ -50,11 +50,11 @@ fn cold_start_recovery_roundtrip_marks_running_interrupted_and_handles_resume_di
         .set_last_exit_code(None)
         .set_updated_at_ms(1_700_000_015_500);
     bundle.upsert_terminal_session(term_1);
-    save_cold_start_recovery(&path, &bundle).expect("save recovery bundle");
+    ColdStartRecoveryBundle::save(&path, &bundle).expect("save recovery bundle");
     assert!(path.is_file());
 
     let mut restarted: ColdStartRecoveryBundle =
-        load_cold_start_recovery_and_mark_interrupted(&path);
+        ColdStartRecoveryBundle::load_and_mark_interrupted(&path);
     assert_eq!(restarted.get_tasks().len(), 2);
     assert_eq!(restarted.interrupted_tasks().len(), 2);
     assert_eq!(
@@ -83,9 +83,10 @@ fn cold_start_recovery_roundtrip_marks_running_interrupted_and_handles_resume_di
     );
     assert!(restarted.complete_task("task-1"));
     assert_eq!(restarted.get_tasks().len(), 1);
-    save_cold_start_recovery(&path, &restarted).expect("save updated bundle");
+    ColdStartRecoveryBundle::save(&path, &restarted).expect("save updated bundle");
 
-    let reloaded: ColdStartRecoveryBundle = load_cold_start_recovery_and_mark_interrupted(&path);
+    let reloaded: ColdStartRecoveryBundle =
+        ColdStartRecoveryBundle::load_and_mark_interrupted(&path);
     assert_eq!(reloaded.get_tasks().len(), 1);
     assert_eq!(
         reloaded.get_tasks()[0].get_status(),

@@ -187,8 +187,8 @@ fn mount_plugin_icon_tile(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(base_fg, tokens, live_tok);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let fg: Color = UiThemeState::remap_color(base_fg, tokens, live_tok);
         draw_app_icon_glyph(glyph, bounds, dl, fg);
     };
     view! {
@@ -225,8 +225,8 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
         Flex::Shrink(FlexFactor::None)
     };
     let paint_badge_lock = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(badge_fg, tokens, live_tok);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let fg: Color = UiThemeState::remap_color(badge_fg, tokens, live_tok);
         draw_app_icon_glyph(AppIconGlyph::Lock, bounds, dl, fg);
     };
     let badge_text_style: Style = style! {
@@ -264,8 +264,8 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_thumb_lock = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(thumb_lock_fg, tokens, live_tok);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let fg: Color = UiThemeState::remap_color(thumb_lock_fg, tokens, live_tok);
         draw_app_icon_glyph(AppIconGlyph::Lock, bounds, dl, fg);
     };
     let thumb_style: Style = style! {
@@ -439,7 +439,7 @@ fn mount_optional_toggle_switch(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
@@ -790,7 +790,7 @@ fn mount_dynamic_import_studio(
     };
     let notice_sig: Signal<String> = state.get_plugin_status_notice();
     let build_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let msg: String = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -831,7 +831,7 @@ fn mount_dynamic_import_studio(
     let icon_tile: NodeId = mount_plugin_icon_tile(
         AppIconGlyph::Sparkles,
         PLG_ICON_TILE_PX,
-        concentric_radius(card_radius, 4.0),
+        ThemeTokens::concentric_radius(card_radius, 4.0),
         true,
         tokens,
     );
@@ -855,7 +855,7 @@ fn mount_dynamic_import_studio(
         Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
         Paint::Background(pal.get_muted())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(concentric_radius(card_radius, 4.0)))
+        Paint::Radius(Length::Number(ThemeTokens::concentric_radius(card_radius, 4.0)))
     };
     let studio_card_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -942,7 +942,7 @@ fn mount_plugin_card(
     let icon_tile: NodeId = mount_plugin_icon_tile(
         glyph,
         PLG_ICON_TILE_PX,
-        concentric_radius(card_radius, 4.0),
+        ThemeTokens::concentric_radius(card_radius, 4.0),
         is_locked || manifest.is_external(),
         tokens,
     );
@@ -1086,7 +1086,7 @@ fn mount_plugin_card(
             style: chips_row_style
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for chip in chip_nodes.into_iter() {
@@ -1275,8 +1275,9 @@ fn mount_plugin_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted Plugins Manager panel handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         PluginsPanel {
             state: state.clone()
@@ -1297,7 +1298,7 @@ pub fn mount_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> Nod
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
@@ -1334,7 +1335,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
     let page_icon: NodeId = mount_plugin_icon_tile(
         AppIconGlyph::Plugins,
         40.0,
-        concentric_radius(init_card_radius, 2.0),
+        ThemeTokens::concentric_radius(init_card_radius, 2.0),
         true,
         live_tok,
     );
@@ -1386,7 +1387,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
     };
     let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let build_kpi = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let list: Vec<PluginStatusSnapshot> = snaps_sig.get();
         vec![mount_plugin_kpi_strip(&list, cur_tok)]
     };
@@ -1449,7 +1450,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let st_cards: AgentClientState = state.clone();
     let build_cards = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cur_geo: ThemeGeometry = cur_tok.get_geometry();
         let prefs: UserPreferences = prefs_sig.get();
         let (_, card_pad, _): (f32, f32, f32) = resolve_plugin_density_metrics(prefs.get_density());
@@ -1484,7 +1485,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         }
         nodes
     };
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_inner_pad: Edges = Edges::new(
         init_page_pad,
@@ -1559,7 +1560,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_layout: SceneHandle = ctx.get_scene().clone();
     let (layout_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {

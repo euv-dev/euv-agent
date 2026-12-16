@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `PathBuf` - Default memory persistence file path.
 #[must_use]
-pub fn default_memory_store_path() -> PathBuf {
+pub(crate) fn default_memory_store_path() -> PathBuf {
     resolve_euv_agent_home_dir().join(MEMORY_STORE_FILE_NAME)
 }
 
@@ -21,7 +21,7 @@ pub fn default_memory_store_path() -> PathBuf {
 /// - `MemoryStoreFile` - Loaded or default memory store.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_memory_store(path: &Path) -> MemoryStoreFile {
+pub(crate) fn load_memory_store(path: &Path) -> MemoryStoreFile {
     let raw: String = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(_) => return MemoryStoreFile::default(),
@@ -44,7 +44,7 @@ pub fn load_memory_store(path: &Path) -> MemoryStoreFile {
 /// - `MemoryStoreFile` - Clean default memory store.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_memory_store(path: &Path) -> MemoryStoreFile {
+pub(crate) fn load_memory_store(path: &Path) -> MemoryStoreFile {
     let _: &Path = path;
     MemoryStoreFile::default()
 }
@@ -60,7 +60,10 @@ pub fn load_memory_store(path: &Path) -> MemoryStoreFile {
 ///
 /// - `Result<(), PluginActionError>` - `Ok(())` on durable save or [`PluginActionError::IoFailure`].
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_memory_store(path: &Path, store: &MemoryStoreFile) -> Result<(), PluginActionError> {
+pub(crate) fn save_memory_store(
+    path: &Path,
+    store: &MemoryStoreFile,
+) -> Result<(), PluginActionError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -93,7 +96,10 @@ pub fn save_memory_store(path: &Path, store: &MemoryStoreFile) -> Result<(), Plu
 ///
 /// - `Result<(), PluginActionError>` - Always `Ok(())`.
 #[cfg(target_arch = "wasm32")]
-pub fn save_memory_store(path: &Path, store: &MemoryStoreFile) -> Result<(), PluginActionError> {
+pub(crate) fn save_memory_store(
+    path: &Path,
+    store: &MemoryStoreFile,
+) -> Result<(), PluginActionError> {
     let _: (&Path, &MemoryStoreFile) = (path, store);
     Ok(())
 }

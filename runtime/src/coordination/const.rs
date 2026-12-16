@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 use super::*;
 
 /// Built-in coordination tool name updating the thread's compaction-proof [`TaskCharter`].
@@ -115,106 +116,134 @@ pub const COMPACT_MAX_OVERFLOW_RETRIES: usize = 2;
 pub const COMPACT_SINGLE_MSG_MAX_CHARS: usize = 16_000;
 
 /// Tool prefix identifying client schedule tools.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREFIX_CLIENT_SCHEDULE: &str = "client_schedule_";
 
 /// Tool prefix identifying client voice tools.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREFIX_CLIENT_VOICE: &str = "client_voice_";
 
 /// Tool prefix identifying client analytics tools.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREFIX_CLIENT_ANALYTICS: &str = "client_analytics_";
 
 /// Tool prefix identifying sub-agent or swarm delegation tools.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREFIX_SUBAGENT: &str = "subagent_";
 
 /// Alternate tool prefix identifying swarm delegation tools.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREFIX_SWARM: &str = "swarm_";
 
 /// Tool name opening a file in the explorer pane (read-only).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TOOL_CLIENT_OPEN_FILE_NAME: &str = "client_open_file";
 
 /// Parameter description for `update_task_charter.goal`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_GOAL: &str = "Updated overarching user goal statement.";
 
 /// Parameter description for `update_task_charter.add_constraint`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_CONSTRAINT: &str =
     "Hard red-line constraint to pin permanently across compactions.";
 
 /// Parameter description for `update_task_charter.milestone_id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_MILESTONE_ID: &str =
     "Optional existing milestone ID (for example m-1) to update.";
 
 /// Parameter description for `update_task_charter.milestone_title`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_MILESTONE_TITLE: &str =
     "Concise milestone title to create or update.";
 
 /// Parameter description for `update_task_charter.milestone_status`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_MILESTONE_STATUS: &str =
     "Milestone status: pending, in_progress, done, or blocked.";
 
 /// Parameter description for `update_task_charter.milestone_owner`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_MILESTONE_OWNER: &str =
     "Optional owner roster handle for this milestone.";
 
 /// Parameter description for `update_task_charter.milestone_evidence`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_MILESTONE_EVIDENCE: &str =
     "Concise verification evidence when marking a milestone done.";
 
 /// Parameter description for `update_task_charter.add_decision`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_DECISION: &str =
     "Settled architectural or workflow decision to preserve verbatim.";
 
 /// Parameter description for `update_task_charter.fact_key`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_FACT_KEY: &str = "Canonical key for a verified workspace fact.";
 
 /// Parameter description for `update_task_charter.fact_value`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_FACT_VALUE: &str = "Compact verified value for fact_key.";
 
 /// Parameter description for `update_task_charter.current_focus`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_CHARTER_FOCUS: &str =
     "Immediate next step pinned at the recency attention anchor.";
 
 /// Parameter description for `expand_toolset.domains`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_EXPAND_DOMAINS: &str = "Comma-separated domain names to unlock (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp, a2a).";
 
 /// Error returned when an agent attempts to claim a path with an empty owner name.
 pub(crate) const ERR_LEASE_EMPTY_OWNER: &str = "territory lease requires non-empty owner_agent";
 
 /// Error returned when a path argument contains parent directory traversal or null bytes.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_UNSAFE_PATH: &str =
     "path must be workspace-relative without `..` traversal or null bytes";
 
 /// Error returned when a required parameter is missing or empty during pre-flight validation.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_PATH: &str = "missing required non-empty `path` parameter";
 
 /// Error returned when `edit_file` omits `old_text`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_OLD_TEXT: &str =
     "missing required non-empty `old_text` parameter for edit_file";
 
 /// Error returned when `search_files` omits `query`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_QUERY: &str =
     "missing required non-empty `query` parameter for search_files";
 
 /// Error returned when `run_command` omits `command`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_COMMAND: &str =
     "missing required non-empty `command` parameter for run_command";
 
 /// Error returned when `git_clone` omits `url`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_URL: &str =
     "missing required non-empty `url` parameter for git_clone";
 
 /// Error returned when `load_skill` omits `skill_id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_SKILL_ID: &str =
     "missing required non-empty `skill_id` parameter for load_skill";
 
 /// Error returned when an A2A tool omits `peer`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_A2A_PEER: &str =
     "missing required non-empty `peer` parameter for A2A tool";
 
 /// Error returned when `a2a_send_task` omits `message`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_A2A_MESSAGE: &str =
     "missing required non-empty `message` parameter for a2a_send_task";
 
 /// Error returned when `a2a_get_task` or `a2a_cancel_task` omits `task_id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFLIGHT_MISSING_A2A_TASK_ID: &str =
     "missing required non-empty `task_id` parameter for A2A task operation";
 
@@ -237,18 +266,22 @@ pub(crate) const COACH_SEARCH_FILES: &str = "Recovery coach: pass a concise lite
 pub(crate) const COACH_GENERIC_TOOL: &str = "Recovery coach: verify exact parameter names and JSON value types against the tool schema before retrying.";
 
 /// Sub-agent read-only system boundary directive.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CONTRACT_READONLY_DIRECTIVE: &str = "Read-only role enforced: inspect files and report verified findings only; never mutate workspace files or run mutating commands.";
 
 /// Default actor label recorded when `update_task_charter` omits an owner.
 pub(crate) const DEFAULT_COORD_ACTOR: &str = "main";
 
 /// Compaction marker heading used inside compacted LLM history summaries.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const COMPACT_LLM_SUMMARY_PREFIX: &str = "[Context Compacted]";
 
 /// Suffix inserted when an individually oversized message body is trimmed during emergency context compaction.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const COMPACT_TRUNCATED_SUFFIX: &str = "\n… [truncated for context budget]\n";
 
 /// Substring patterns identifying upstream HTTP 400 / provider context-length overflow errors eligible for automatic compaction recovery.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OVERFLOW_ERR_PATTERNS: [&str; 9] = [
     "context_length_exceeded",
     "maximum context length",
@@ -262,18 +295,23 @@ pub(crate) const OVERFLOW_ERR_PATTERNS: [&str; 9] = [
 ];
 
 /// Model identifier substring selecting the 1M-token Gemini default context window fallback.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const COMPACT_MODEL_HINT_GEMINI: &str = "gemini";
 
 /// Model identifier substring selecting the 200k-token Claude default context window fallback.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const COMPACT_MODEL_HINT_CLAUDE: &str = "claude";
 
 /// Default context window budget for Gemini models when profile `context_window` is `0`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const COMPACT_WINDOW_FALLBACK_GEMINI: u64 = 1_000_000;
 
 /// Default context window budget for Claude models when profile `context_window` is `0`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const COMPACT_WINDOW_FALLBACK_CLAUDE: u64 = 200_000;
 
 /// Built-in read-only workspace inspection tools belonging to [`ToolDomain::WorkspaceRead`].
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WORKSPACE_READ_TOOLS: [&str; 4] = [
     TOOL_LIST_DIRECTORY,
     TOOL_READ_FILE,
@@ -282,6 +320,7 @@ pub(crate) const WORKSPACE_READ_TOOLS: [&str; 4] = [
 ];
 
 /// Built-in mutating workspace tools belonging to [`ToolDomain::WorkspaceWrite`].
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WORKSPACE_WRITE_TOOLS: [&str; 5] = [
     TOOL_EDIT_FILE,
     TOOL_WRITE_FILE,

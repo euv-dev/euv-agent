@@ -181,7 +181,7 @@ fn vision_frame_decode_downscale_base64_and_llm_attachment() {
     assert_eq!(decoded_ppm.2[2], 25);
 
     let jpeg_bytes: Vec<u8> = build_minimal_jpeg_sof0(640, 480);
-    let b64: String = encode_base64_standard(&jpeg_bytes);
+    let b64: String = OmniMemoryStore::encode_base64_standard(&jpeg_bytes);
     let data_uri_input: String = format!("data:image/jpeg;base64,{b64}");
     let frame: LiveVisionFrame = build_live_vision_frame_from_base64(
         VisionCaptureSource::Camera,
@@ -204,8 +204,8 @@ fn vision_frame_decode_downscale_base64_and_llm_attachment() {
     assert_eq!(att.get_mime_type(), VISION_MIME_JPEG);
     assert_eq!(att.get_filename(), "live-camera-back.jpg");
     assert!(att.data_uri().starts_with("data:image/jpeg;base64,"));
-    let roundtrip: Vec<u8> =
-        decode_base64_standard(att.get_base64_data()).expect("base64 should roundtrip");
+    let roundtrip: Vec<u8> = LiveVisionFrame::decode_base64_standard(att.get_base64_data())
+        .expect("base64 should roundtrip");
     assert_eq!(roundtrip, jpeg_bytes);
 }
 
@@ -277,7 +277,7 @@ fn vision_consent_guard_and_ai_tool_dispatch() {
     );
 
     let _: &mut VisionSessionPermissions = perms.set_camera_enabled(true);
-    let cached_cam: LiveVisionFrame = build_live_vision_frame_from_encoded(
+    let cached_cam: LiveVisionFrame = LiveVisionFrame::build_from_encoded(
         VisionCaptureSource::Camera,
         Some(CameraFacing::Front),
         VISION_MIME_JPEG,
@@ -311,7 +311,7 @@ fn vision_consent_guard_and_ai_tool_dispatch() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_native_screen_capture_smoke() {
-    match capture_live_screen_frame() {
+    match LiveVisionFrame::capture_screen_frame() {
         Ok(frame) => {
             assert_eq!(frame.get_source(), VisionCaptureSource::Screen);
             assert!(frame.get_width() > 0);
@@ -359,7 +359,7 @@ fn runtime_engine_and_llm_tool_schemas_wire_vision_tools_with_consent() {
         "{}".to_string(),
     );
     let (flip_json, mutated, approval): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&engine, &flip_call);
+        ProviderStepResponse::execute_agent_tool_call(&engine, &flip_call);
     assert!(!mutated);
     assert!(approval.is_none());
     assert!(flip_json.contains("\"active_facing\":\"back\""));
@@ -374,11 +374,11 @@ fn runtime_engine_and_llm_tool_schemas_wire_vision_tools_with_consent() {
         "{}".to_string(),
     );
     let (denied_json, _, _): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&engine, &denied_call);
+        ProviderStepResponse::execute_agent_tool_call(&engine, &denied_call);
     assert!(denied_json.contains("\"consent_required\":true"));
 
     engine.set_camera_enabled(true);
-    let cached: LiveVisionFrame = build_live_vision_frame_from_encoded(
+    let cached: LiveVisionFrame = LiveVisionFrame::build_from_encoded(
         VisionCaptureSource::Camera,
         Some(CameraFacing::Back),
         VISION_MIME_JPEG,
@@ -517,7 +517,7 @@ fn single_camera_and_multi_camera_capture_plan_selects_distinct_lenses_or_mirror
     assert!(flip_rgba_horizontal(&rgba, 0, 2).is_empty());
     assert!(flip_rgba_horizontal(&rgba[..8], 2, 2).is_empty());
 
-    let mut frame: LiveVisionFrame = build_live_vision_frame_from_encoded(
+    let mut frame: LiveVisionFrame = LiveVisionFrame::build_from_encoded(
         VisionCaptureSource::Camera,
         Some(CameraFacing::Front),
         VISION_MIME_JPEG,
@@ -565,7 +565,7 @@ fn macos_screen_capture_error_surfaces_screen_recording_permission_guidance() {
     {
         let dir: PathBuf = make_temp_dir("vision-sips-compact");
         let jpg_path: PathBuf = dir.join("sample.jpg");
-        let cap: Result<LiveVisionFrame, String> = capture_live_screen_frame();
+        let cap: Result<LiveVisionFrame, String> = LiveVisionFrame::capture_screen_frame();
         if let Ok(frame) = cap {
             fs::write(&jpg_path, frame.get_encoded_bytes()).expect("write temp screen jpg");
             compact_macos_jpeg_for_vision(&jpg_path, true, 1);
@@ -581,7 +581,7 @@ fn macos_screen_capture_error_surfaces_screen_recording_permission_guidance() {
 #[test]
 fn multimodal_screen_share_wire_payloads_preserve_images_across_all_four_providers() {
     let jpeg_bytes: Vec<u8> = build_minimal_jpeg_sof0(1280, 720);
-    let raw_b64: String = encode_base64_standard(&jpeg_bytes);
+    let raw_b64: String = OmniMemoryStore::encode_base64_standard(&jpeg_bytes);
     let prefixed_att: LlmMediaAttachment = LlmMediaAttachment::new(
         VISION_MIME_JPEG.to_string(),
         "live-screen.jpg".to_string(),
@@ -630,7 +630,7 @@ fn multimodal_screen_share_wire_payloads_preserve_images_across_all_four_provide
         "custom-local-vlm".to_string(),
     );
     let (_, chat_payload): (String, Value) =
-        build_provider_request_payload(&openai_chat, &convo, &[], false);
+        ProviderStepResponse::build_provider_request_payload(&openai_chat, &convo, &[], false);
     let chat_msgs: &Vec<Value> = chat_payload["messages"]
         .as_array()
         .expect("openai chat messages array");
@@ -652,7 +652,7 @@ fn multimodal_screen_share_wire_payloads_preserve_images_across_all_four_provide
         "gpt-5".to_string(),
     );
     let (_, resp_payload): (String, Value) =
-        build_provider_request_payload(&openai_resp, &convo, &[], false);
+        ProviderStepResponse::build_provider_request_payload(&openai_resp, &convo, &[], false);
     let resp_input: &Vec<Value> = resp_payload["input"]
         .as_array()
         .expect("openai responses input array");
@@ -678,7 +678,7 @@ fn multimodal_screen_share_wire_payloads_preserve_images_across_all_four_provide
         "claude-sonnet-4".to_string(),
     );
     let (_, anth_payload): (String, Value) =
-        build_provider_request_payload(&anthropic, &convo, &[], false);
+        ProviderStepResponse::build_provider_request_payload(&anthropic, &convo, &[], false);
     let anth_msgs: &Vec<Value> = anth_payload["messages"]
         .as_array()
         .expect("anthropic messages array");
@@ -700,7 +700,7 @@ fn multimodal_screen_share_wire_payloads_preserve_images_across_all_four_provide
         "gemini-2.5-pro".to_string(),
     );
     let (_, gem_payload): (String, Value) =
-        build_provider_request_payload(&gemini, &convo, &[], false);
+        ProviderStepResponse::build_provider_request_payload(&gemini, &convo, &[], false);
     let gem_contents: &Vec<Value> = gem_payload["contents"]
         .as_array()
         .expect("gemini contents array");
@@ -719,7 +719,8 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
     let dir: PathBuf = make_temp_dir("vision-screen-convo");
     let engine: AgentRuntimeEngine =
         AgentRuntimeEngine::create(dir, None, DevicePlatform::MacOs, PermissionMode::AutoSafe);
-    let off_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    let off_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, None);
     assert!(
         !off_sys[0]
             .get_content()
@@ -732,7 +733,8 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
     );
 
     engine.set_screen_share_enabled(true);
-    let on_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    let on_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, None);
     assert_eq!(on_sys[0].get_content(), off_sys[0].get_content());
     assert!(
         on_sys[1]
@@ -741,13 +743,13 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
     );
     assert!(on_sys[1].get_content().contains(TOOL_CAPTURE_SCREEN_FRAME));
 
-    let cached_screen: LiveVisionFrame = build_live_vision_frame_from_encoded(
+    let cached_screen: LiveVisionFrame = LiveVisionFrame::build_from_encoded(
         VisionCaptureSource::Screen,
         None,
         VISION_MIME_JPEG,
         build_minimal_jpeg_sof0(1280, 720),
         None,
-        current_vision_epoch_secs(),
+        LiveVisionFrame::current_epoch_secs(),
     )
     .expect("cached screen frame should build");
     engine.store_live_vision_frame(cached_screen);
@@ -759,7 +761,8 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
             "Read the error message shown on my screen.".to_string(),
         ),
     ];
-    let added: usize = attach_active_live_vision_frames_to_convo(&engine, &mut convo, false);
+    let added: usize =
+        ProviderStepResponse::attach_active_live_vision_frames_to_convo(&engine, &mut convo, false);
     assert_eq!(added, 1);
     assert_eq!(convo[1].get_attachments().len(), 1);
     assert!(convo[1].get_attachments()[0].is_image());
@@ -769,7 +772,8 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
     );
     assert!(convo[1].get_content().contains(LIVE_SCREEN_SHARE_USER_HINT));
 
-    let added_again: usize = attach_active_live_vision_frames_to_convo(&engine, &mut convo, false);
+    let added_again: usize =
+        ProviderStepResponse::attach_active_live_vision_frames_to_convo(&engine, &mut convo, false);
     assert_eq!(added_again, 0);
     assert_eq!(convo[1].get_attachments().len(), 1);
 
@@ -778,34 +782,43 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
         "sys".to_string(),
     )];
     assert_eq!(
-        attach_active_live_vision_frames_to_convo(&engine, &mut no_user_convo, false),
+        ProviderStepResponse::attach_active_live_vision_frames_to_convo(
+            &engine,
+            &mut no_user_convo,
+            false
+        ),
         0
     );
 
     engine.set_camera_enabled(true);
-    let cam_front_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    let cam_front_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, None);
     assert_eq!(cam_front_sys[0].get_content(), off_sys[0].get_content());
     assert!(cam_front_sys[1].get_content().contains("facing: front"));
     let _: CameraFacing = engine.flip_camera_facing();
-    let cam_back_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    let cam_back_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, None);
     assert_eq!(cam_back_sys[0].get_content(), off_sys[0].get_content());
     assert!(cam_back_sys[1].get_content().contains("facing: back"));
 
-    let cached_cam: LiveVisionFrame = build_live_vision_frame_from_encoded(
+    let cached_cam: LiveVisionFrame = LiveVisionFrame::build_from_encoded(
         VisionCaptureSource::Camera,
         Some(CameraFacing::Back),
         VISION_MIME_JPEG,
         build_minimal_jpeg_sof0(640, 480),
         None,
-        current_vision_epoch_secs(),
+        LiveVisionFrame::current_epoch_secs(),
     )
     .expect("cached back camera frame should build");
     engine.store_live_vision_frame(cached_cam);
 
     let mut empty_user_convo: Vec<LlmChatMessage> =
         vec![LlmChatMessage::new(LlmMessageRole::User, String::new())];
-    let added_both: usize =
-        attach_active_live_vision_frames_to_convo(&engine, &mut empty_user_convo, false);
+    let added_both: usize = ProviderStepResponse::attach_active_live_vision_frames_to_convo(
+        &engine,
+        &mut empty_user_convo,
+        false,
+    );
     assert_eq!(added_both, 2);
     assert!(
         empty_user_convo[0]
@@ -819,7 +832,7 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
     );
 
     engine.set_camera_enabled(false);
-    let stale_screen: LiveVisionFrame = build_live_vision_frame_from_encoded(
+    let stale_screen: LiveVisionFrame = LiveVisionFrame::build_from_encoded(
         VisionCaptureSource::Screen,
         None,
         VISION_MIME_JPEG,
@@ -833,8 +846,11 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
         LlmMessageRole::User,
         "Check fresh screen.".to_string(),
     )];
-    let added_fresh: usize =
-        attach_active_live_vision_frames_to_convo(&engine, &mut fresh_convo, true);
+    let added_fresh: usize = ProviderStepResponse::attach_active_live_vision_frames_to_convo(
+        &engine,
+        &mut fresh_convo,
+        true,
+    );
     assert_eq!(added_fresh, 1);
     assert_eq!(fresh_convo[0].get_attachments().len(), 1);
 
@@ -844,7 +860,11 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
         "Vision off.".to_string(),
     )];
     assert_eq!(
-        attach_active_live_vision_frames_to_convo(&engine, &mut off_convo, false),
+        ProviderStepResponse::attach_active_live_vision_frames_to_convo(
+            &engine,
+            &mut off_convo,
+            false
+        ),
         0
     );
 }

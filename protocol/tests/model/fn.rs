@@ -2,17 +2,20 @@ use super::*;
 
 #[test]
 fn custom_model_store_validates_upserts_selects_and_parses_env_refs() {
-    let presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    let presets: Vec<ProviderPresetSpec> = ModelConfigStore::default_provider_presets();
     assert_eq!(presets.len(), 8);
     assert_eq!(
-        parse_env_secret_reference("{env:OPENAI_API_KEY}"),
+        ModelConfigStore::parse_env_secret_reference("{env:OPENAI_API_KEY}"),
         Some("OPENAI_API_KEY".to_string())
     );
     assert_eq!(
-        parse_env_secret_reference("$DEEPSEEK_API_KEY"),
+        ModelConfigStore::parse_env_secret_reference("$DEEPSEEK_API_KEY"),
         Some("DEEPSEEK_API_KEY".to_string())
     );
-    assert_eq!(parse_env_secret_reference("sk-literal-secret"), None);
+    assert_eq!(
+        ModelConfigStore::parse_env_secret_reference("sk-literal-secret"),
+        None
+    );
     let mut store: ModelConfigStore = ModelConfigStore::default();
     assert!(store.active_profile().is_none());
     let invalid: ModelProviderProfile = ModelProviderProfile::with_defaults(
@@ -54,7 +57,7 @@ fn custom_model_store_validates_upserts_selects_and_parses_env_refs() {
     assert_eq!(store.active_profile().unwrap().get_id(), "local-ollama");
     assert!(store.remove_profile("local-ollama"));
     assert_eq!(store.active_profile().unwrap().get_id(), "deepseek");
-    assert_eq!(parse_agent_command("/models"), Ok(AgentCommand::Models));
+    assert_eq!(AgentCommand::parse("/models"), Ok(AgentCommand::Models));
 }
 
 #[test]

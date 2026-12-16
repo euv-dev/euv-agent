@@ -214,7 +214,7 @@ impl AgentPlugin for ComputerUsePlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         if trigger != CMD_COMPUTER_USE && trigger != CMD_A11Y_ALIAS && trigger != CMD_CU_ALIAS {
             return None;
         }

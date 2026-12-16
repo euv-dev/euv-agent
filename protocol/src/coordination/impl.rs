@@ -1012,3 +1012,35 @@ impl CoordinationMetrics {
         let _: &mut Self = self.set_budget_tier(delta.get_budget_tier());
     }
 }
+
+/// Static associated API wrappers on `TaskCharter`.
+impl TaskCharter {
+    /// Estimates approximate LLM token count for `text` using a deterministic 4-char heuristic.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source text slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Estimated token count (`0` for empty input).
+    #[must_use]
+    pub fn estimate_tokens(text: &str) -> u64 {
+        estimate_coordination_tokens(text)
+    }
+
+    /// Collapses arbitrary whitespace in `raw` into single spaces and truncates cleanly to `max_chars`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source text slice.
+    /// - `usize` - Maximum output character length.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized single-line string.
+    #[must_use]
+    pub fn normalize_single_line(raw: &str, max_chars: usize) -> String {
+        normalize_single_line(raw, max_chars)
+    }
+}

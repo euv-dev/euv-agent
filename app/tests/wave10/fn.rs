@@ -338,7 +338,7 @@ fn wave10_kv_cache_live_charter_display_and_six_step_anthropic_loop() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("wave10-kv-cache-e2e");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
     let base_url: String = format!("http://{addr}/v1");
@@ -404,7 +404,8 @@ fn wave10_kv_cache_live_charter_display_and_six_step_anthropic_loop() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     configure_test_profile(
         &state,
         "anthropic-kv",
@@ -482,7 +483,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("wave10-dynamic-euv-e2e");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let llm_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let llm_addr: SocketAddr = llm_listener.local_addr().unwrap();
     let llm_base_url: String = format!("http://{llm_addr}/v1");
@@ -529,7 +530,8 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
         PermissionMode::AutoSafe,
     );
     let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     configure_test_profile(
         &state,
         "openai-dyn",
@@ -566,7 +568,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
             "WebView sheet must stay bottom-anchored at {vw}x{vh}: {sheet_bounds:?}"
         );
         let (webview_bounds, _): (Rect, f32) =
-            last_webview_sheet_frame().expect("native WebView sheet frame");
+            SystemCapabilities::last_webview_sheet_frame().expect("native WebView sheet frame");
         assert!(
             (webview_bounds.get_y() + webview_bounds.get_height() - vh as f32).abs() <= 1.0,
             "Native WebView frame must stay bottom-anchored at {vw}x{vh}: {webview_bounds:?}"
@@ -646,7 +648,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
             ]
         }
     });
-    let live_block: DynamicUiBlock = parse_dynamic_ui_payload(&live_app_spec).unwrap();
+    let live_block: DynamicUiBlock = DynamicUiBlock::parse_payload(&live_app_spec).unwrap();
     state.push_chat_turn(
         ChatRole::Assistant,
         "Assistant",
@@ -695,7 +697,7 @@ fn wave10_chat_modes_swarm_goal_loop_plan_attach_export_and_no_sidebar_swarm() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("wave10-chat-modes-e2e");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -704,7 +706,8 @@ fn wave10_chat_modes_swarm_goal_loop_plan_attach_export_and_no_sidebar_swarm() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let sidebar_ids: Vec<String> = state
         .get_plugin_snapshots()
@@ -929,7 +932,7 @@ fn wave10_all_viewports_wave10_surfaces_light_dark_ui_consistency_audit() {
         (PlatformKind::MacOs, 1280, 800, SafeAreaInsets::default()),
         (PlatformKind::MacOs, 1920, 1080, SafeAreaInsets::default()),
     ];
-    let live_block: DynamicUiBlock = parse_dynamic_ui_payload(&json!({
+    let live_block: DynamicUiBlock = DynamicUiBlock::parse_payload(&json!({
         "type": "live_euv_app",
         "app_id": "audit-widget",
         "title": "Audit Counter",
@@ -955,7 +958,7 @@ fn wave10_all_viewports_wave10_surfaces_light_dark_ui_consistency_audit() {
         }
     }))
     .unwrap();
-    let webview_block: DynamicUiBlock = parse_dynamic_ui_payload(&json!({
+    let webview_block: DynamicUiBlock = DynamicUiBlock::parse_payload(&json!({
         "type": "webview",
         "title": "Docs Preview",
         "url": "https://example.com",
@@ -964,7 +967,7 @@ fn wave10_all_viewports_wave10_surfaces_light_dark_ui_consistency_audit() {
     .unwrap();
     let mut all_violations: Vec<String> = Vec::new();
     for (platform, vw, vh, safe_area) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -975,7 +978,7 @@ fn wave10_all_viewports_wave10_surfaces_light_dark_ui_consistency_audit() {
         );
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let _: LlmMediaAttachment = state
             .attach_file_from_path(sample_png.to_string_lossy().as_ref())
             .unwrap();

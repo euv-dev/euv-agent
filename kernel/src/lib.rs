@@ -15,6 +15,8 @@ mod tests;
 
 pub use {dynamic_loader::*, event_bus::*, registry::*, sdk::*};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::env;
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
@@ -23,7 +25,7 @@ use std::{
     sync::Arc,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use std::{env, fs, io};
+use std::{fs, io};
 
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::to_string_pretty;

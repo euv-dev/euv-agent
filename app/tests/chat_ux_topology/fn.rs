@@ -71,7 +71,7 @@ fn create_isolated_topology_app(ws: &Path, height: u32) -> (App, AgentClientStat
         ws.to_path_buf(),
         PermissionMode::AutoSafe,
     );
-    create_agent_app_for_platform_with_home(spec, Some(home)).unwrap()
+    AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap()
 }
 
 fn click_run_details(app: &mut App) {
@@ -509,7 +509,7 @@ fn mounted_chat_topology_inspector_renders_live_graph_and_node_details_with_zero
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("chat-ux-topo-ws");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -593,16 +593,17 @@ fn mounted_chat_topology_inspector_renders_live_graph_and_node_details_with_zero
     );
     assert!(has_detail_target);
     assert_zero_ui_anomaly_errors(&mut app, "topology-desktop-selected-live");
-    let (mut mob_app, mob_state): (App, AgentClientState) = create_agent_app_with_viewport(
-        true,
-        RenderMode::Software,
-        390,
-        844,
-        1.0,
-        ws.clone(),
-        PermissionMode::AutoSafe,
-    )
-    .unwrap();
+    let (mut mob_app, mob_state): (App, AgentClientState) =
+        AgentClientState::create_app_with_viewport(
+            true,
+            RenderMode::Software,
+            390,
+            844,
+            1.0,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
     let _: bool = mob_state.get_active_locale().set(AppLocale::En);
     let _: bool = mob_state.get_thread_call_records().set(vec![make_test_call(
         "tm1",
@@ -620,7 +621,7 @@ fn mounted_chat_topology_inspector_renders_live_graph_and_node_details_with_zero
 #[test]
 fn mounted_topology_wide_unicode_card_text_fits_single_line_and_preserves_hit_regions() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("chat-ux-wide-topology-ws");
     seed_sample_workspace(&ws);
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 920);
@@ -737,7 +738,7 @@ fn mounted_topology_wide_unicode_card_text_fits_single_line_and_preserves_hit_re
     for scale in [1.0_f32, 2.0] {
         let mut topology_dl: DisplayList = DisplayList::default();
         topology_dl.reset(viewport, scale);
-        let _: () = with_native_text_metrics(true, scale, || {
+        let _: () = SystemFontInfo::with_native_text_metrics(true, scale, || {
             painter.borrow_mut()(canvas_bounds, &mut topology_dl);
         });
         for use_native in [true, false] {
@@ -761,7 +762,7 @@ fn mounted_topology_wide_unicode_card_text_fits_single_line_and_preserves_hit_re
                 assert!(!text.contains('\n') && !text.contains('\r'), "{text:?}");
                 for use_native in [true, false] {
                     let layout: TextLayoutResult =
-                        with_native_text_metrics(use_native, scale, || {
+                        SystemFontInfo::with_native_text_metrics(use_native, scale, || {
                             DeterministicTextMeasurer.measure(text, *style, Some(rect.get_width()))
                         });
                     assert_eq!(
@@ -809,7 +810,7 @@ fn mounted_topology_wide_unicode_card_text_fits_single_line_and_preserves_hit_re
         assert_eq!(hit.as_deref(), Some(node.get_id().as_str()));
     }
     assert_zero_ui_anomaly_errors(&mut app, "wide-unicode-topology-cards");
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -818,7 +819,7 @@ fn mounted_chat_smart_scroll_holds_turn_start_and_shows_jump_to_latest_pill() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("chat-ux-scroll-ws");
     seed_sample_workspace(&ws);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         420,
@@ -878,6 +879,136 @@ fn mounted_chat_smart_scroll_holds_turn_start_and_shows_jump_to_latest_pill() {
 }
 
 #[test]
+fn jump_latest_pill_only_shows_when_latest_message_is_below_viewport() {
+    assert!(!is_latest_chat_message_below_viewport(None, 600.0, 24.0));
+    assert!(!is_latest_chat_message_below_viewport(
+        Some(f32::NAN),
+        600.0,
+        24.0
+    ));
+    assert!(!is_latest_chat_message_below_viewport(
+        Some(580.0),
+        600.0,
+        24.0
+    ));
+    assert!(!is_latest_chat_message_below_viewport(
+        Some(620.0),
+        600.0,
+        24.0
+    ));
+    assert!(is_latest_chat_message_below_viewport(
+        Some(625.0),
+        600.0,
+        24.0
+    ));
+
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("jump-latest-viewport-visibility");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        960,
+        720,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    let msgs: Vec<ChatMessageData> = vec![
+        ChatMessageData::new(
+            "m-1".to_string(),
+            ChatRole::Assistant,
+            "step-5".to_string(),
+            "Short opening reply.".to_string(),
+            "18:23:38".to_string(),
+        ),
+        ChatMessageData::new(
+            "m-2".to_string(),
+            ChatRole::User,
+            "You".to_string(),
+            "Tell a short joke".to_string(),
+            "18:23:54".to_string(),
+        ),
+        ChatMessageData::new(
+            "m-3".to_string(),
+            ChatRole::Assistant,
+            "step-5".to_string(),
+            "Line 1\nLine 2\nLine 3".to_string(),
+            "18:23:56".to_string(),
+        ),
+    ];
+    let _: bool = state.get_chat_messages().set(msgs);
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    let wid: WindowId = app.get_window_state().get_id();
+    let scroll_center: Point = Point::new(480.0, 300.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(scroll_center.get_x(), scroll_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -32.0)));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let pill_when_visible: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Jump to latest"),
+        Vec::new(),
+    );
+    assert!(
+        pill_when_visible.is_empty(),
+        "Jump to Latest must stay hidden while the latest message is already inside the viewport"
+    );
+
+    let mut tall_msgs: Vec<ChatMessageData> = Vec::new();
+    for idx in 0..24usize {
+        tall_msgs.push(ChatMessageData::new(
+            format!("tall-{idx}"),
+            if idx % 2 == 0 {
+                ChatRole::User
+            } else {
+                ChatRole::Assistant
+            },
+            if idx % 2 == 0 { "You" } else { "step-5" }.to_string(),
+            format!(
+                "Message {idx}: {}\nSecond line of content.",
+                "detail ".repeat(14)
+            ),
+            "18:24:00".to_string(),
+        ));
+    }
+    let _: bool = state.get_chat_messages().set(tall_msgs);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for _ in 0..6 {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -240.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    let pill_when_offscreen: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Jump to latest"),
+        Vec::new(),
+    );
+    assert_eq!(
+        pill_when_offscreen.len(),
+        1,
+        "Jump to Latest must appear after scrolling up so the latest message leaves the viewport"
+    );
+    for _ in 0..10 {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 260.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    let pill_after_scroll_back: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Jump to latest"),
+        Vec::new(),
+    );
+    assert!(
+        pill_after_scroll_back.is_empty(),
+        "Jump to Latest must hide immediately once scrolling brings the latest message back into view"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
 fn duplicate_call_ids_use_latest_record_for_persisted_and_live_topology() {
     let stale: AgentCallRecord = make_test_call(
         "duplicate-call",
@@ -912,7 +1043,7 @@ fn duplicate_call_ids_use_latest_record_for_persisted_and_live_topology() {
 #[test]
 fn state_topology_tracks_active_target_and_progressive_inputs() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("topology-reactive-inputs");
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),
@@ -946,7 +1077,7 @@ fn state_topology_tracks_active_target_and_progressive_inputs() {
             .iter()
             .any(|node: &AgentTopologyNode| node.get_label() == "Mac Studio")
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -1429,8 +1560,8 @@ fn analytics_square_heatmap_no_bottom_cache_badge_and_fullscreen_all_four_charts
     );
     let ws: PathBuf = make_app_temp_dir("analytics-v030-ws");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -1548,8 +1679,8 @@ fn topology_dag_zero_overlap_full_session_actors_and_fullscreen_modal() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("topology-v030-ws");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -1856,7 +1987,7 @@ fn wait_for_subagent_state(
 #[test]
 fn mounted_topology_tracks_real_subagent_streams_swarm_a2a_and_trailing_calls() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("chat-ux-real-subagent-ws");
     seed_sample_workspace(&ws);
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 920);
@@ -2246,14 +2377,14 @@ fn mounted_topology_tracks_real_subagent_streams_swarm_a2a_and_trailing_calls() 
         Duration::from_secs(5),
     );
     assert!(!waited.get_timed_out());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn background_stream_call_batches_stay_isolated_and_composer_focus_nonce_advances() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("chat-ux-background-batch-ws");
     seed_sample_workspace(&ws);
     let state: AgentClientState = AgentClientState::initialize(
@@ -2384,7 +2515,7 @@ fn background_stream_call_batches_stay_isolated_and_composer_focus_nonce_advance
             .iter()
             .any(|message: &ChatMessageData| { message.get_content() == "background final" })
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -2466,7 +2597,7 @@ fn click_visible_chat_btn(app: &mut App, needle: &str) -> bool {
 #[test]
 fn chat_read_aloud_voice_notice_dismiss_and_windowed_load_earlier() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("chat-read-aloud-window");
     seed_sample_workspace(&ws);
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
@@ -2570,7 +2701,7 @@ fn chat_read_aloud_voice_notice_dismiss_and_windowed_load_earlier() {
     ));
     assert!(state.get_voice_notice().get_untracked().is_empty());
     drop(app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mobile_home: PathBuf = ws.join("mobile-home");
     fs::create_dir_all(&mobile_home).unwrap();
     let mobile_spec: AgentBootSpec = AgentBootSpec::new(
@@ -2582,7 +2713,8 @@ fn chat_read_aloud_voice_notice_dismiss_and_windowed_load_earlier() {
         PermissionMode::AutoSafe,
     );
     let (mut mobile_app, mobile_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(mobile_spec, Some(mobile_home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(mobile_spec, Some(mobile_home))
+            .unwrap();
     let mut mobile_msgs: Vec<ChatMessageData> = Vec::new();
     for idx in 0..33usize {
         mobile_msgs.push(ChatMessageData::new(
@@ -2631,14 +2763,14 @@ fn chat_read_aloud_voice_notice_dismiss_and_windowed_load_earlier() {
         CHAT_VOICE_NOTICE_DISMISS_A11Y
     ));
     drop(mobile_app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn chat_plus_popover_actions_voice_call_plugin_toggle_and_inspector_chips() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("chat-plus-inspector-chips");
     seed_sample_workspace(&ws);
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
@@ -2729,14 +2861,14 @@ fn chat_plus_popover_actions_voice_call_plugin_toggle_and_inspector_chips() {
         ThreadExecutionTarget::Local
     );
     drop(app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn chat_live_streaming_slot_reasoning_scroll_copy_and_failed_call_card() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("chat-stream-reasoning-failed");
     seed_sample_workspace(&ws);
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
@@ -2901,7 +3033,7 @@ fn chat_live_streaming_slot_reasoning_scroll_copy_and_failed_call_card() {
     let _: bool = state.get_composer_streaming().set(false);
     let _: FrameStats = settle_app_animations(&mut app);
     drop(app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -3239,7 +3371,7 @@ fn send_while_streaming_retry_code_preview_topology_pan_and_list_cache_work_end_
     );
 
     drop(app);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 

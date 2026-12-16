@@ -36,6 +36,7 @@ pub(crate) const SKIPPED_DIR_NAMES: [&str; 9] = [
     ".vscode",
     "__pycache__",
 ];
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SYMBOL_BOOST_MARKERS: [&str; 9] = [
     "fn ", "struct ", "trait ", "enum ", "impl ", "pub ", "class ", "def ", "export ",
 ];

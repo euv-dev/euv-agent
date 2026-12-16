@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn open_source_voice_catalog_includes_system_native_and_migrates_legacy_config() {
-    let catalog: Vec<BuiltInVoiceModelSpec> = builtin_voice_model_catalog();
+    let catalog: Vec<BuiltInVoiceModelSpec> = VoiceEngineHandle::builtin_model_catalog();
     assert_eq!(catalog.len(), 12);
     assert_eq!(catalog[0].get_id().as_str(), VOICE_MODEL_ID_BREEZE2_TW);
     assert_eq!(
@@ -32,27 +32,27 @@ fn open_source_voice_catalog_includes_system_native_and_migrates_legacy_config()
     assert_eq!(os_builtin_count, 1);
     assert_eq!(tts_count, 7);
     assert_eq!(stt_count, 5);
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_SYSTEM_NATIVE).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_BREEZE2_TW).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_PIPER_ZH).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_PIPER_EN).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_MATCHA_ZH_EN).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_WHISPER_TINY).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_WHISPER_BASE).is_some());
-    assert!(find_voice_model_spec(VOICE_MODEL_ID_WHISPER_SMALL).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_SYSTEM_NATIVE).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_BREEZE2_TW).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_KOKORO_V1).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_ZH).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_EN).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_MATCHA_ZH_EN).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_WHISPER_TINY).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_WHISPER_BASE).is_some());
+    assert!(VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_WHISPER_SMALL).is_some());
     assert!(!open_source_runtime_download_url().is_empty());
     let dir: PathBuf = make_temp_dir("voice-models-oss");
     let before: Vec<String> = list_installed_voice_models(&dir);
     assert!(before.is_empty());
     let kokoro_spec: BuiltInVoiceModelSpec =
-        find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
     let kokoro_path: PathBuf = resolve_voice_model_path(&dir, &kokoro_spec);
     fs::create_dir_all(kokoro_path.parent().unwrap()).unwrap();
     fs::write(&kokoro_path, b"onnx-stub").unwrap();
     let sv_spec: BuiltInVoiceModelSpec =
-        find_voice_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL).unwrap();
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL).unwrap();
     let sv_path: PathBuf = resolve_voice_model_path(&dir, &sv_spec);
     fs::create_dir_all(sv_path.parent().unwrap()).unwrap();
     fs::write(&sv_path, b"sensevoice-onnx-stub").unwrap();
@@ -76,7 +76,7 @@ fn voice_config_persists_atomically_and_migrates_legacy_os_models() {
         .set_auto_speak_replies(true)
         .set_auto_submit_dictation(true);
     save_voice_config(&cfg_path, &cfg).unwrap();
-    let loaded: VoiceConfig = load_voice_config(&cfg_path);
+    let loaded: VoiceConfig = VoiceEngineHandle::load_voice_config(&cfg_path);
     assert_eq!(
         loaded.get_active_tts_model_id().as_str(),
         VOICE_MODEL_ID_BREEZE2_TW
@@ -115,7 +115,7 @@ fn openai_tts_payload_and_stt_multipart_builders_produce_valid_wire_bodies() {
         .set_tts_voice_name("nova".to_string())
         .set_tts_rate(1.25)
         .set_api_tts_model("tts-1-hd".to_string());
-    let payload: Value = build_openai_tts_payload(&cfg, "hello voice", true);
+    let payload: Value = VoiceEngineHandle::build_openai_tts_payload(&cfg, "hello voice", true);
     assert_eq!(payload["model"], Value::String("tts-1-hd".to_string()));
     assert_eq!(payload["input"], Value::String("hello voice".to_string()));
     assert_eq!(payload["voice"], Value::String("nova".to_string()));
@@ -144,15 +144,15 @@ fn openai_tts_payload_and_stt_multipart_builders_produce_valid_wire_bodies() {
     );
     let body_auto_str: String = String::from_utf8_lossy(&body_auto).into_owned();
     assert!(!body_auto_str.contains("name=\"language\""));
-    assert!(text_contains_cjk("你好世界"));
-    assert!(!text_contains_cjk("Hello world 123"));
+    assert!(VoiceEngineHandle::text_contains_cjk("你好世界"));
+    assert!(!VoiceEngineHandle::text_contains_cjk("Hello world 123"));
     assert_eq!(tts_rate_to_macos_wpm(1.0), 180);
 }
 
 #[test]
 fn prepare_spoken_response_text_preserves_displayed_prose_and_strips_markdown_and_hidden_blocks() {
     let raw_md: &str = "<think>internal reasoning that should stay hidden</think>\n### 语音修复概要\n- **今天**的天气很好，详情见 [天气文档](https://example.com/weather)。\n1. 已移除 `euv-ui` 隐藏块和多余符号。\n> 引用说明 *English* 与中文混排。\n---\n```euv-ui\n{\"kind\":\"action_panel\",\"title\":\"Hidden JSON\"}\n```\n```subagent\n{\"action\":\"spawn\",\"name\":\"worker\"}\n```\n```rust\nfn hidden_code() { println!(\"skip\"); }\n```\n最终结论：播报内容与展示文本一致。";
-    let spoken: String = prepare_spoken_response_text(raw_md);
+    let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(raw_md);
     assert!(spoken.contains("语音修复概要"));
     assert!(spoken.contains("今天的天气很好，详情见 天气文档。"));
     assert!(spoken.contains("已移除 euv-ui 隐藏块和多余符号。"));
@@ -746,7 +746,7 @@ fn voice_archive_extraction_resolves_nested_model_weights_and_executable_runners
     let kokoro_dir: PathBuf = models_root.join(VOICE_MODEL_ID_KOKORO_V1);
     extract_archive_into_dir(&archive_path, &kokoro_dir).unwrap();
     let kokoro_spec: BuiltInVoiceModelSpec =
-        find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
     let resolved_weight: PathBuf = resolve_voice_model_path(&models_root, &kokoro_spec);
     assert!(resolved_weight.is_file());
     assert!(resolved_weight.ends_with("model.onnx"));
@@ -1033,7 +1033,8 @@ fn sherpa_tts_cli_args_normalize_non_finite_rates() {
 #[test]
 fn local_synthesis_reaches_safe_rate_fallback_for_non_finite_config() {
     let dir: PathBuf = make_temp_dir("voice-local-rate-fallback");
-    let spec: BuiltInVoiceModelSpec = find_voice_model_spec(VOICE_MODEL_ID_PIPER_ZH).unwrap();
+    let spec: BuiltInVoiceModelSpec =
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_ZH).unwrap();
     let weight_file: PathBuf = resolve_voice_model_path(&dir, &spec);
     fs::create_dir_all(weight_file.parent().unwrap()).unwrap();
     fs::write(&weight_file, b"fake-piper-weights").unwrap();
@@ -1059,9 +1060,9 @@ fn local_synthesis_reaches_safe_rate_fallback_for_non_finite_config() {
 
 #[test]
 fn live_kokoro_tts_synthesis_produces_playable_wav_when_local_model_is_installed() {
-    let models_dir: PathBuf = default_voice_models_dir();
+    let models_dir: PathBuf = VoiceEngineHandle::default_models_dir();
     let kokoro_spec: BuiltInVoiceModelSpec =
-        find_voice_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
     let weight_path: PathBuf = resolve_voice_model_path(&models_dir, &kokoro_spec);
     let runner_opt: Option<PathBuf> = resolve_voice_runner_binary(&["sherpa-onnx-offline-tts"]);
     if !weight_path.is_file() || runner_opt.is_none() {
@@ -1145,7 +1146,7 @@ fn copy_dir_non_destructive_preserves_existing_files_and_skips_tmp_artifacts() {
     fs::write(src.join("atomic.tmp"), b"skip-me-too").unwrap();
     fs::write(src.join("nested").join("weights.onnx"), b"model-bytes").unwrap();
     fs::write(dst.join("config.json"), b"{\"from\":\"existing-shared\"}").unwrap();
-    let copied: usize = copy_dir_non_destructive(&src, &dst).unwrap();
+    let copied: usize = AgentConfigStore::copy_dir_non_destructive(&src, &dst).unwrap();
     assert_eq!(copied, 2);
     assert_eq!(
         fs::read_to_string(dst.join("config.json")).unwrap(),
@@ -1300,9 +1301,9 @@ fn resolve_sherpa_capi_library_in_dir_discovers_sibling_lib_shared_library() {
 
 #[test]
 fn live_breeze2_tw_warm_capi_synthesis_is_fast_and_produces_non_silent_audio_for_tw_and_cn() {
-    let models_dir: PathBuf = default_voice_models_dir();
+    let models_dir: PathBuf = VoiceEngineHandle::default_models_dir();
     let breeze_spec: BuiltInVoiceModelSpec =
-        find_voice_model_spec(VOICE_MODEL_ID_BREEZE2_TW).unwrap();
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_BREEZE2_TW).unwrap();
     let weight_path: PathBuf = resolve_voice_model_path(&models_dir, &breeze_spec);
     if !weight_path.is_file() || resolve_sherpa_capi_library().is_none() {
         return;
@@ -1428,7 +1429,7 @@ fn audio_output_route_wire_roundtrip_classification_hooks_and_controller_cycle()
     let mock_route: Arc<AtomicU8> = Arc::new(AtomicU8::new(3));
     let q_ref: Arc<AtomicU8> = Arc::clone(&mock_route);
     let s_ref: Arc<AtomicU8> = Arc::clone(&mock_route);
-    register_platform_audio_output_route_hooks(
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(
         Some(Arc::new(move || {
             let code: u8 = q_ref.load(Ordering::Acquire);
             Some(match code {
@@ -1450,23 +1451,23 @@ fn audio_output_route_wire_roundtrip_classification_hooks_and_controller_cycle()
         })),
     );
     assert_eq!(
-        detect_active_audio_output_route(),
+        VoiceEngineHandle::detect_active_audio_output_route(),
         AudioOutputRoute::Bluetooth
     );
     assert_eq!(
-        set_audio_output_route(AudioOutputRoute::Speaker),
+        VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker),
         AudioOutputRoute::Speaker
     );
     assert_eq!(
-        detect_active_audio_output_route(),
+        VoiceEngineHandle::detect_active_audio_output_route(),
         AudioOutputRoute::Speaker
     );
     assert_eq!(
-        cycle_audio_output_route(AudioOutputRoute::Speaker),
+        VoiceEngineHandle::cycle_audio_output_route(AudioOutputRoute::Speaker),
         AudioOutputRoute::Earpiece
     );
     assert_eq!(
-        cycle_audio_output_route(AudioOutputRoute::Earpiece),
+        VoiceEngineHandle::cycle_audio_output_route(AudioOutputRoute::Earpiece),
         AudioOutputRoute::Speaker
     );
 
@@ -1486,7 +1487,7 @@ fn audio_output_route_wire_roundtrip_classification_hooks_and_controller_cycle()
     assert!(!ctrl.set_speaker_enabled(false));
     assert!(!ctrl.is_speaker_enabled());
 
-    register_platform_audio_output_route_hooks(None, None);
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
 
     let missing_wav: PathBuf = dir.join("does_not_exist.wav");
     assert!(play_wav_file(&missing_wav).is_err());
@@ -1500,11 +1501,11 @@ fn audio_output_route_wire_roundtrip_classification_hooks_and_controller_cycle()
 fn voice_api_credentials_inherit_active_llm_provider_when_blank() {
     let cfg_blank: VoiceConfig = VoiceConfig::default().sanitized();
     assert_eq!(
-        resolve_voice_api_key_with_fallback(&cfg_blank, Some("sk-llm-fallback")),
+        VoiceEngineHandle::resolve_api_key_with_fallback(&cfg_blank, Some("sk-llm-fallback")),
         "sk-llm-fallback"
     );
     assert_eq!(
-        resolve_voice_api_base_url(&cfg_blank, Some("https://llm.example.com/v1/")),
+        VoiceEngineHandle::resolve_api_base_url(&cfg_blank, Some("https://llm.example.com/v1/")),
         "https://llm.example.com/v1"
     );
     let mut cfg_explicit: VoiceConfig = VoiceConfig::default();
@@ -1512,17 +1513,17 @@ fn voice_api_credentials_inherit_active_llm_provider_when_blank() {
         .set_api_key("sk-voice-direct".to_string())
         .set_api_base_url("https://voice.example.com/v1/".to_string());
     assert_eq!(
-        resolve_voice_api_key_with_fallback(&cfg_explicit, Some("sk-llm-fallback")),
+        VoiceEngineHandle::resolve_api_key_with_fallback(&cfg_explicit, Some("sk-llm-fallback")),
         "sk-voice-direct"
     );
     assert_eq!(
-        resolve_voice_api_base_url(&cfg_explicit, Some("https://llm.example.com/v1")),
+        VoiceEngineHandle::resolve_api_base_url(&cfg_explicit, Some("https://llm.example.com/v1")),
         "https://voice.example.com/v1"
     );
     let mut cfg_default_url_with_key: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = cfg_default_url_with_key.set_api_key("sk-openai-direct".to_string());
     assert_eq!(
-        resolve_voice_api_base_url(
+        VoiceEngineHandle::resolve_api_base_url(
             &cfg_default_url_with_key,
             Some("https://llm.example.com/v1")
         ),
@@ -1593,13 +1594,13 @@ fn voice_audio_meter_computes_bands_and_protects_tts_from_mic_silence_during_spe
 #[test]
 fn native_voice_bridge_hooks_and_async_speak_dispatch_without_blocking() {
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
-        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-bridge-async");
     let spoken_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let stopped_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let speak_ref: Arc<AtomicU8> = Arc::clone(&spoken_count);
     let stop_ref: Arc<AtomicU8> = Arc::clone(&stopped_count);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         None,
         Some(Arc::new(move |text: &str, _voice: &str, rate: f32| {
             assert!(!text.is_empty());
@@ -1632,7 +1633,7 @@ fn native_voice_bridge_hooks_and_async_speak_dispatch_without_blocking() {
     assert!(spoken_count.load(Ordering::Acquire) >= 2);
     engine.stop_speaking();
     assert!(stopped_count.load(Ordering::Acquire) >= 1);
-    register_native_voice_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 
@@ -1730,12 +1731,12 @@ fn spawn_mock_voice_http_server(
 #[test]
 fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
-        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-openai-loopback");
     let mut cfg_empty_url: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = cfg_empty_url.set_api_base_url(String::new());
     assert_eq!(
-        resolve_voice_api_base_url(&cfg_empty_url, None),
+        VoiceEngineHandle::resolve_api_base_url(&cfg_empty_url, None),
         VOICE_DEFAULT_API_BASE_URL
     );
 
@@ -1833,7 +1834,7 @@ fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
 
     let hook_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let hook_hits_ok: Arc<AtomicU8> = Arc::clone(&hook_hits);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(move |path: &Path| {
             assert!(path.is_file());
             let _: u8 = hook_hits_ok.fetch_add(1, Ordering::AcqRel);
@@ -1845,7 +1846,7 @@ fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
     let speak_hook_ok: Result<VoiceSynthesisResult, String> =
         engine.speak_text_with_fallback("Speak via hook ok", None, None);
 
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(|_path: &Path| {
             Err("mock playback hook err".to_string())
         })),
@@ -1858,7 +1859,7 @@ fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
         Some("sk-explicit-override"),
     );
 
-    register_native_voice_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
     let speak_direct: Result<VoiceSynthesisResult, String> =
         engine.speak_text("Speak direct afplay paced meter");
     if speak_direct.is_ok() {
@@ -1915,7 +1916,10 @@ fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
     assert_eq!(preserved_mic_source, VoiceAudioMeterSource::Mic);
 
     let missing_audio: PathBuf = dir.join("missing_stt.wav");
-    assert!(transcribe_audio_file(&missing_audio, &api_cfg, &dir).is_err());
+    assert!(
+        VoiceEngineHandle::transcribe_audio_file_with_config(&missing_audio, &api_cfg, &dir)
+            .is_err()
+    );
     assert!(engine.transcribe_audio_file(&missing_audio).is_err());
 
     let stt_no_key_engine: VoiceEngineHandle = VoiceEngineHandle::new(api_cfg.clone(), dir.clone());
@@ -1997,7 +2001,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     let os_engine: VoiceEngineHandle = VoiceEngineHandle::new(os_cfg_cjk, dir.clone());
     let speak_hook_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let speak_hook_os_ref: Arc<AtomicU8> = Arc::clone(&speak_hook_hits);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         None,
         Some(Arc::new(move |_text: &str, _voice: &str, _rate: f32| {
             let _: u8 = speak_hook_os_ref.fetch_add(1, Ordering::AcqRel);
@@ -2007,7 +2011,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     );
     let os_speak_hook_ok: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
 
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         None,
         Some(Arc::new(|_text: &str, _voice: &str, _rate: f32| {
             Err("mock native speak failure".to_string())
@@ -2018,7 +2022,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
 
     let playback_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let playback_hits_os: Arc<AtomicU8> = Arc::clone(&playback_hits);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(move |path: &Path| {
             assert!(path.is_file());
             let _: u8 = playback_hits_os.fetch_add(1, Ordering::AcqRel);
@@ -2029,7 +2033,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     );
     let os_playback_ok: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
 
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(|_path: &Path| {
             Err("mock os playback failure".to_string())
         })),
@@ -2038,7 +2042,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     );
     let os_playback_err: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
 
-    register_native_voice_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
     let os_direct: Result<VoiceSynthesisResult, String> = os_engine.speak_text("hi");
     let mic_tone: Vec<i16> = vec![4_000; 320];
     os_engine.publish_audio_meter_pcm(&mic_tone, VoiceAudioMeterSource::Mic);
@@ -2071,7 +2075,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     let neural_engine: VoiceEngineHandle = VoiceEngineHandle::new(neural_cfg.clone(), dir.clone());
     let playback_hits_neural: Arc<AtomicU8> = Arc::clone(&playback_hits);
     let speak_hook_neural_ref: Arc<AtomicU8> = Arc::clone(&speak_hook_hits);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(move |path: &Path| {
             assert!(path.is_file());
             let _: u8 = playback_hits_neural.fetch_add(1, Ordering::AcqRel);
@@ -2085,7 +2089,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     );
     let neural_hook_ok: Result<VoiceSynthesisResult, String> = neural_engine.speak_text("ok");
 
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(|_path: &Path| {
             Err("mock neural playback failure".to_string())
         })),
@@ -2096,7 +2100,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     );
     let neural_hook_err: Result<VoiceSynthesisResult, String> = neural_engine.speak_text("ok");
 
-    register_native_voice_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
     let neural_direct: Result<VoiceSynthesisResult, String> = neural_engine.speak_text("ok");
     sleep(Duration::from_millis(40));
     neural_engine.stop_speaking();
@@ -2138,7 +2142,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
 #[test]
 fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanly() {
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
-        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-call-playback-worker");
     let short_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 120, 900);
     let long_wav: Vec<u8> = build_test_voice_wav_bytes(16_000, 450, 400);
@@ -2168,7 +2172,7 @@ fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanl
     let hook_stop_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let play_ref: Arc<AtomicU8> = Arc::clone(&hook_play_count);
     let stop_ref: Arc<AtomicU8> = Arc::clone(&hook_stop_count);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(move |path: &Path| {
             assert!(path.is_file());
             let _: u8 = play_ref.fetch_add(1, Ordering::AcqRel);
@@ -2229,7 +2233,7 @@ fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanl
     let _: VoiceCallSnapshot = ctrl.interrupt_ai_speech();
     sleep(Duration::from_millis(80));
 
-    register_native_voice_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
 
     ctrl.set_thinking("checking afplay completion");
     let _: Vec<String> = ctrl.push_llm_delta("Third direct sentence.");
@@ -2305,16 +2309,19 @@ fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
     let mut reader: BufReader<ChildStdout> = BufReader::new(stdout_pipe);
     let stop_true: AtomicBool = AtomicBool::new(true);
     let cancelled_samples: Vec<i16> =
-        read_pcm_frame_from_stdout_cancellable(&mut reader, 4, &stop_true).expect("cancelled read");
+        VoiceEngineHandle::read_pcm_frame_from_stdout_cancellable(&mut reader, 4, &stop_true)
+            .expect("cancelled read");
     assert!(cancelled_samples.is_empty());
 
     let stop_false: AtomicBool = AtomicBool::new(false);
     let zero_samples: Vec<i16> =
-        read_pcm_frame_from_stdout_cancellable(&mut reader, 0, &stop_false).expect("zero read");
+        VoiceEngineHandle::read_pcm_frame_from_stdout_cancellable(&mut reader, 0, &stop_false)
+            .expect("zero read");
     assert!(zero_samples.is_empty());
 
     let decoded_samples: Vec<i16> =
-        read_pcm_frame_from_stdout_cancellable(&mut reader, 4, &stop_false).expect("decoded read");
+        VoiceEngineHandle::read_pcm_frame_from_stdout_cancellable(&mut reader, 4, &stop_false)
+            .expect("decoded read");
     assert_eq!(decoded_samples, vec![1i16, 2i16, -1i16]);
     let _: Result<ExitStatus, io::Error> = producer.wait();
 
@@ -2335,7 +2342,7 @@ fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
         mid_stop_ref.store(true, Ordering::Release);
     });
     let mid_cancelled: Vec<i16> =
-        read_pcm_frame_from_stdout_cancellable(&mut slow_reader, 4, &mid_stop)
+        VoiceEngineHandle::read_pcm_frame_from_stdout_cancellable(&mut slow_reader, 4, &mid_stop)
             .expect("mid-read cancel");
     assert!(mid_cancelled.is_empty());
     let _: Result<(), Box<dyn Any + Send>> = flipper.join();
@@ -2357,7 +2364,7 @@ fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
 #[test]
 fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
-        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = env::temp_dir().join("euv_agent_tts_strict_isolation");
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create tts isolation test dir");
@@ -2369,7 +2376,7 @@ fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
     let api_engine: VoiceEngineHandle = VoiceEngineHandle::new(api_cfg, dir.clone());
     let hook_called: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
     let hook_ref: Arc<AtomicU8> = Arc::clone(&hook_called);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         None,
         Some(Arc::new(move |_text: &str, _voice: &str, _rate: f32| {
             let _: u8 = hook_ref.fetch_add(1, Ordering::AcqRel);
@@ -2379,7 +2386,7 @@ fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
     );
     let api_res: Result<VoiceSynthesisResult, String> =
         api_engine.speak_text_with_fallback("Hello remote", None, None);
-    register_native_voice_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
     assert!(
         api_res.is_err(),
         "remote api-tts without credentials must return error instead of falling back to local TTS"
@@ -2417,7 +2424,7 @@ fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
 #[test]
 fn voice_engine_native_stt_bridge_and_generation_isolation_work_cleanly() {
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
-        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-native-stt-gen");
     let wav_path: PathBuf = dir.join("sample.wav");
     fs::write(&wav_path, b"RIFF\x24\x00\x00\x00WAVEfmt ").unwrap();
@@ -2432,7 +2439,7 @@ fn voice_engine_native_stt_bridge_and_generation_isolation_work_cleanly() {
     let sf_stop: Arc<AtomicBool> = Arc::clone(&speaking_flag);
     let sf_query: Arc<AtomicBool> = Arc::clone(&speaking_flag);
 
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         None,
         Some(Arc::new(
             move |_: &str, _: &str, _: f32| -> Result<(), String> {
@@ -2446,7 +2453,7 @@ fn voice_engine_native_stt_bridge_and_generation_isolation_work_cleanly() {
             sf_stop.store(false, Ordering::Release);
         })),
     );
-    register_native_voice_extended_hooks(
+    VoiceEngineHandle::register_native_extended_hooks(
         Some(Arc::new(move || -> bool {
             sf_query.load(Ordering::Acquire)
         })),
@@ -2480,15 +2487,15 @@ fn voice_engine_native_stt_bridge_and_generation_isolation_work_cleanly() {
     assert_eq!(stt_res.get_text(), "native-stt-ok:zh");
     assert_eq!(stt_res.get_backend_label(), VOICE_BACKEND_MOBILE_BRIDGE_STT);
 
-    register_native_voice_bridge_hooks(None, None, None);
-    register_native_voice_extended_hooks(None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
-        safe_rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-e2e-full-pipeline");
     let samples: [i16; 6] = [0i16, 1200, -1200, 800, -800, 0];
     let data_len: u32 = (samples.len() * 2) as u32;
@@ -2556,7 +2563,7 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
     let sf_sp: Arc<AtomicBool> = Arc::clone(&speaking_flag);
     let sf_st: Arc<AtomicBool> = Arc::clone(&speaking_flag);
     let sf_q: Arc<AtomicBool> = Arc::clone(&speaking_flag);
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(Arc::new(move |p: &Path| -> Result<(), String> {
             assert!(p.is_file());
             let _: u64 = pb_c.fetch_add(1, Ordering::AcqRel);
@@ -2573,7 +2580,7 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
             sf_st.store(false, Ordering::Release);
         })),
     );
-    register_native_voice_extended_hooks(
+    VoiceEngineHandle::register_native_extended_hooks(
         Some(Arc::new(move || -> bool { sf_q.load(Ordering::Acquire) })),
         Some(Arc::new(
             move |_: &Path, lang: &str| -> Result<String, String> {
@@ -2605,7 +2612,7 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
         .set_active_stt_model_id(VOICE_MODEL_ID_WHISPER_TINY.to_string())
         .set_stt_language("en".to_string());
     let whisper_ok: VoiceTranscriptionResult =
-        transcribe_audio_file(&stt_wav, &whisper_cfg, &dir).unwrap();
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &whisper_cfg, &dir).unwrap();
     assert_eq!(whisper_ok.get_text(), "apple-stt-en");
     assert_eq!(
         whisper_ok.get_backend_label(),
@@ -2616,11 +2623,11 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
         .set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string())
         .set_stt_language("en".to_string());
     let onnx_ok: VoiceTranscriptionResult =
-        transcribe_audio_file(&stt_wav, &onnx_cfg, &dir).unwrap();
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &onnx_cfg, &dir).unwrap();
     assert_eq!(onnx_ok.get_text(), "apple-stt-en");
 
     let sf_q_err: Arc<AtomicBool> = Arc::clone(&speaking_flag);
-    register_native_voice_extended_hooks(
+    VoiceEngineHandle::register_native_extended_hooks(
         Some(Arc::new(move || -> bool {
             sf_q_err.load(Ordering::Acquire)
         })),
@@ -2630,41 +2637,57 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
             },
         )),
     );
-    assert!(transcribe_audio_file(&stt_wav, &whisper_cfg, &dir).is_err());
-    assert!(transcribe_audio_file(&stt_wav, &onnx_cfg, &dir).is_err());
+    assert!(
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &whisper_cfg, &dir).is_err()
+    );
+    assert!(
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &onnx_cfg, &dir).is_err()
+    );
     let mut apple_cfg: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = apple_cfg
         .set_active_stt_model_id(VOICE_MODEL_ID_APPLE_STT.to_string())
         .set_stt_language("en".to_string());
-    assert!(transcribe_audio_file(&stt_wav, &apple_cfg, &dir).is_err());
+    assert!(
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &apple_cfg, &dir).is_err()
+    );
     let mut fallback_onnx_cfg: VoiceConfig = onnx_cfg.clone();
     let _: &mut VoiceConfig = fallback_onnx_cfg
         .set_api_base_url(format!("http://{addr}/v1"))
         .set_api_key("sk-sim-test".to_string());
     let fallback_onnx_ok: VoiceTranscriptionResult =
-        transcribe_audio_file(&stt_wav, &fallback_onnx_cfg, &dir).unwrap();
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &fallback_onnx_cfg, &dir)
+            .unwrap();
     assert_eq!(fallback_onnx_ok.get_text(), "hello from openai stt");
     let mut fallback_apple_cfg: VoiceConfig = apple_cfg.clone();
     let _: &mut VoiceConfig = fallback_apple_cfg
         .set_api_base_url(format!("http://{addr}/v1"))
         .set_api_key("sk-sim-test".to_string());
     let fallback_apple_ok: VoiceTranscriptionResult =
-        transcribe_audio_file(&stt_wav, &fallback_apple_cfg, &dir).unwrap();
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &fallback_apple_cfg, &dir)
+            .unwrap();
     assert_eq!(fallback_apple_ok.get_text(), "hello from openai stt");
     let mut bad_remote_cfg: VoiceConfig = onnx_cfg.clone();
     let _: &mut VoiceConfig = bad_remote_cfg
         .set_api_base_url("http://127.0.0.1:1".to_string())
         .set_api_key("sk-sim-test".to_string());
-    assert!(transcribe_audio_file(&stt_wav, &bad_remote_cfg, &dir).is_err());
+    assert!(
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &bad_remote_cfg, &dir)
+            .is_err()
+    );
     let mut bad_apple_remote: VoiceConfig = apple_cfg.clone();
     let _: &mut VoiceConfig = bad_apple_remote
         .set_api_base_url("http://127.0.0.1:1".to_string())
         .set_api_key("sk-sim-test".to_string());
-    assert!(transcribe_audio_file(&stt_wav, &bad_apple_remote, &dir).is_err());
-    register_native_voice_extended_hooks(None, None);
-    assert!(transcribe_audio_file(&stt_wav, &apple_cfg, &dir).is_err());
+    assert!(
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &bad_apple_remote, &dir)
+            .is_err()
+    );
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
+    assert!(
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &apple_cfg, &dir).is_err()
+    );
     let sf_q_restore: Arc<AtomicBool> = Arc::clone(&speaking_flag);
-    register_native_voice_extended_hooks(
+    VoiceEngineHandle::register_native_extended_hooks(
         Some(Arc::new(move || -> bool {
             sf_q_restore.load(Ordering::Acquire)
         })),
@@ -2675,7 +2698,7 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
         )),
     );
     let apple_native_ok: VoiceTranscriptionResult =
-        transcribe_audio_file(&stt_wav, &apple_cfg, &dir).unwrap();
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &apple_cfg, &dir).unwrap();
     assert_eq!(apple_native_ok.get_text(), "apple-stt-en");
 
     let mut handles: Vec<JoinHandle<()>> = Vec::new();
@@ -2703,8 +2726,8 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
 
     srv_stop.store(true, Ordering::Release);
     srv_handle.join().unwrap();
-    register_native_voice_bridge_hooks(None, None, None);
-    register_native_voice_extended_hooks(None, None);
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 
@@ -2783,7 +2806,8 @@ fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
         .set_active_stt_model_id(VOICE_MODEL_ID_API_STT.to_string())
         .set_api_base_url(format!("http://{addr}/step_plan/v1"))
         .set_api_key("sk-test".to_string());
-    let res: VoiceTranscriptionResult = transcribe_audio_file(&stt_wav, &api_cfg, &dir).unwrap();
+    let res: VoiceTranscriptionResult =
+        VoiceEngineHandle::transcribe_audio_file_with_config(&stt_wav, &api_cfg, &dir).unwrap();
     assert_eq!(res.get_text(), "fallback root v1 ok");
     stop.store(true, Ordering::Release);
     srv.join().unwrap();
@@ -2955,5 +2979,32 @@ fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
         run_sherpa_capi_stt_with_table(&table, &stt_wav, &model_file, &dir, &cfg, Instant::now())
             .is_err()
     );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn native_stt_hook_detection_and_turn_dispatch_work_cleanly() {
+    let dir: PathBuf = make_temp_dir("native-stt-turn");
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
+    assert!(!engine.has_native_stt_hook());
+    assert!(engine.listen_native_stt_turn().is_err());
+
+    let ok_hook: NativeSttTranscribeHook =
+        Arc::new(|_path: &Path, _lang: &str| Ok("  live native speech  ".to_string()));
+    VoiceEngineHandle::register_native_extended_hooks(None, Some(ok_hook));
+    assert!(engine.has_native_stt_hook());
+    assert_eq!(
+        engine.listen_native_stt_turn().unwrap(),
+        "live native speech"
+    );
+
+    let err_hook: NativeSttTranscribeHook =
+        Arc::new(|_path: &Path, _lang: &str| Err("mic busy".to_string()));
+    VoiceEngineHandle::register_native_extended_hooks(None, Some(err_hook));
+    assert!(engine.listen_native_stt_turn().is_err());
+
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
+    assert!(!engine.has_native_stt_hook());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }

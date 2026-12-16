@@ -92,7 +92,7 @@ impl PluginRegistry {
             let _: Option<usize> = id_index.insert(manifest.get_id().clone(), idx);
             let is_enabled: bool = slot.get_enabled();
             for cmd in manifest.get_commands().iter() {
-                let primary: String = normalize_slash_trigger(cmd.get_trigger());
+                let primary: String = PluginManifest::normalize_slash_trigger(cmd.get_trigger());
                 if !primary.is_empty() {
                     let _: Option<usize> = all_command_index.insert(primary.clone(), idx);
                     if is_enabled {
@@ -100,7 +100,7 @@ impl PluginRegistry {
                     }
                 }
                 for alias in cmd.get_aliases().iter() {
-                    let norm_alias: String = normalize_slash_trigger(alias);
+                    let norm_alias: String = PluginManifest::normalize_slash_trigger(alias);
                     if !norm_alias.is_empty() {
                         let _: Option<usize> = all_command_index.insert(norm_alias.clone(), idx);
                         if is_enabled {
@@ -145,7 +145,7 @@ impl PluginRegistry {
             return Ok(());
         }
         for cmd in manifest.get_commands().iter() {
-            let primary: String = normalize_slash_trigger(cmd.get_trigger());
+            let primary: String = PluginManifest::normalize_slash_trigger(cmd.get_trigger());
             if let Some(&owner_idx) = self.get_all_command_index().get(&primary)
                 && let Some(owner_slot) = self.get_slots().get(owner_idx)
             {
@@ -158,7 +158,7 @@ impl PluginRegistry {
                 }
             }
             for alias in cmd.get_aliases().iter() {
-                let norm_alias: String = normalize_slash_trigger(alias);
+                let norm_alias: String = PluginManifest::normalize_slash_trigger(alias);
                 if let Some(&owner_idx) = self.get_all_command_index().get(&norm_alias)
                     && let Some(owner_slot) = self.get_slots().get(owner_idx)
                 {
@@ -205,7 +205,7 @@ impl PluginRegistry {
         raw_manifest_json: Option<String>,
     ) -> Result<(), PluginActionError> {
         let manifest: PluginManifest = plugin.manifest().clone();
-        validate_plugin_manifest(&manifest)?;
+        PluginManifest::validate(&manifest)?;
         let plugin_id: String = manifest.get_id().clone();
         if self.get_id_index().contains_key(&plugin_id) {
             return Err(PluginActionError::DuplicateId { plugin_id });
@@ -1080,7 +1080,7 @@ impl PluginRegistry {
     /// - `CommandLookupOutcome` - O(1) resolution outcome.
     #[must_use]
     pub fn lookup_command(&self, trigger: &str) -> CommandLookupOutcome {
-        let norm: String = normalize_slash_trigger(trigger);
+        let norm: String = PluginManifest::normalize_slash_trigger(trigger);
         if norm.is_empty() {
             return CommandLookupOutcome::NotFound;
         }
@@ -1116,7 +1116,7 @@ impl PluginRegistry {
         &mut self,
         request: &PluginCommandRequest,
     ) -> Option<PluginCommandResult> {
-        let norm: String = normalize_slash_trigger(request.get_trigger());
+        let norm: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         let &idx: &usize = self.get_command_index().get(&norm)?;
         let pre_event: PluginHookEvent = PluginHookEvent::new(
             PluginHookKind::PreCommandDispatch,
@@ -1251,5 +1251,38 @@ impl PluginRegistry {
             }
         }
         min_delay
+    }
+}
+
+/// Static associated API wrappers on `PluginRegistry`.
+impl PluginRegistry {
+    /// Loads persisted plugin enablement and imported plugin records from `config_path`, returning defaults when absent.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Path to the `plugins.json` configuration file.
+    ///
+    /// # Returns
+    ///
+    /// - `PluginRegistryConfig` - Loaded plugin configuration or clean default.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn load_config(config_path: &Path) -> PluginRegistryConfig {
+        load_plugin_registry_config(config_path)
+    }
+
+    /// Returns default in-memory plugin configuration on WebAssembly targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored path parameter on `wasm32`.
+    ///
+    /// # Returns
+    ///
+    /// - `PluginRegistryConfig` - Clean default plugin configuration.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn load_config(config_path: &Path) -> PluginRegistryConfig {
+        load_plugin_registry_config(config_path)
     }
 }

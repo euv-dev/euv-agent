@@ -122,8 +122,10 @@ fn external_plugin_cannot_escalate_lock_policy_or_hijack_core_commands() {
     assert!(!reg.is_locked("untrusted.escalate"));
     reg.disable_plugin("untrusted.escalate").unwrap();
     reg.uninstall_plugin("untrusted.escalate").unwrap();
-    let cli_manifest: String = generate_sample_plugin_manifest(SamplePluginKind::CliTool);
-    let skill_manifest: String = generate_sample_plugin_manifest(SamplePluginKind::SkillPack);
+    let cli_manifest: String =
+        ExternalDynamicPlugin::generate_sample_manifest(SamplePluginKind::CliTool);
+    let skill_manifest: String =
+        ExternalDynamicPlugin::generate_sample_manifest(SamplePluginKind::SkillPack);
     assert!(reg.import_from_json(&cli_manifest, false).is_ok());
     assert!(reg.import_from_json(&skill_manifest, false).is_ok());
     assert_eq!(reg.active_skill_packs().len(), 1);

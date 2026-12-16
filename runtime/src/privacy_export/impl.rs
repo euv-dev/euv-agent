@@ -324,3 +324,63 @@ impl PrivacyRedactor {
         Ok(())
     }
 }
+
+/// Static associated API wrappers on `SanitizedExportPayload`.
+impl SanitizedExportPayload {
+    /// Exports a complete conversation transcript in Markdown or JSON format with a code-level two-pass privacy redaction guarantee and post-condition verification.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ConversationExportInput` - Complete unfiltered conversation messages, timelines, tool calls, dynamic blocks, charter, metrics, and known runtime secrets.
+    /// - `ExportFormat` - Target serialized output format (`Markdown` or `Json`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SanitizedExportPayload, String>` - Verified non-bypassable [`SanitizedExportPayload`] or diagnostic error if serialization or post-condition verification failed.
+    pub fn export_transcript(
+        input: &ConversationExportInput,
+        format: ExportFormat,
+    ) -> Result<SanitizedExportPayload, String> {
+        export_sanitized_transcript(input, format)
+    }
+
+    /// Atomically writes a verified [`SanitizedExportPayload`] into `dir`, creating `dir` when needed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination directory path (for example `<workspace>/exports`).
+    /// - `&str` - Base filename stem without extension.
+    /// - `&SanitizedExportPayload` - Non-bypassable verified transcript payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Final written file path on success or filesystem error message.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_to_dir(
+        dir: &Path,
+        filename_stem: &str,
+        payload: &SanitizedExportPayload,
+    ) -> Result<PathBuf, String> {
+        write_sanitized_export_to_dir(dir, filename_stem, payload)
+    }
+
+    /// Computes the virtual export path on WebAssembly targets without touching a host filesystem.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination directory label.
+    /// - `&str` - Base filename stem without extension.
+    /// - `&SanitizedExportPayload` - Non-bypassable verified transcript payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Virtual destination path matching native naming.
+    #[cfg(target_arch = "wasm32")]
+    pub fn write_to_dir(
+        dir: &Path,
+        filename_stem: &str,
+        payload: &SanitizedExportPayload,
+    ) -> Result<PathBuf, String> {
+        write_sanitized_export_to_dir(dir, filename_stem, payload)
+    }
+}

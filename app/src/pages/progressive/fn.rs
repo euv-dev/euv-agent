@@ -51,8 +51,10 @@ where
         Flex::Shrink(FlexFactor::None)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-        let fg: Color = live_tokens_untracked(tokens).get_palette().get_foreground();
-        draw_disclosure_chevron(is_expanded, bounds, dl, fg);
+        let fg: Color = UiThemeState::live_tokens_untracked(tokens)
+            .get_palette()
+            .get_foreground();
+        EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let lbl_style: Style = style! {
         Text::Size(Length::Number(12.0))
@@ -95,7 +97,7 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
@@ -130,8 +132,8 @@ fn mount_expanded_skill_files_drawer(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
-    let well_radius: f32 = concentric_radius(geo.get_radius_md(), 2.0);
-    let row_radius: f32 = concentric_radius(well_radius, 2.0);
+    let well_radius: f32 = ThemeTokens::concentric_radius(geo.get_radius_md(), 2.0);
+    let row_radius: f32 = ThemeTokens::concentric_radius(well_radius, 2.0);
     let hdr_style: Style = style! {
         Text::Size(Length::Number(10.0))
         Text::Weight(FontWeight::SemiBold)
@@ -150,7 +152,7 @@ fn mount_expanded_skill_files_drawer(
             style: rows_col_style
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let mut row_nodes: Vec<NodeId> = Vec::with_capacity(sub_files.len());
     for rel in sub_files.iter() {
         let full_sub: String = Path::new(root_dir).join(rel).to_string_lossy().to_string();
@@ -182,7 +184,7 @@ fn mount_expanded_skill_files_drawer(
                     radius: CornerRadius::all(0.0),
                 });
             } else {
-                let fg: Color = live_tokens_untracked(tokens)
+                let fg: Color = UiThemeState::live_tokens_untracked(tokens)
                     .get_palette()
                     .get_muted_foreground();
                 draw_app_icon_glyph(AppIconGlyph::Rules, bounds, dl, fg);
@@ -298,8 +300,9 @@ fn mount_expanded_skill_files_drawer(
 /// # Returns
 ///
 /// - `NodeId` - Mounted read-only Skills & MCP inspector container handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         ProgressivePanel {
             state: state.clone()
@@ -320,7 +323,7 @@ pub fn mount_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) ->
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let active_tab: Signal<usize> = Signal::new(0);
@@ -417,7 +420,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     let expanded_skills: Signal<BTreeSet<String>> = Signal::new(BTreeSet::new());
     let st_view: AgentClientState = state.clone();
     let build_tab_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let prog: ProgressiveContextState = prog_sig.get();
@@ -582,7 +585,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                     Paint::Radius(Length::Number(lg.get_radius_lg()))
                 }
                 .get_paint();
-                let ctx_mcp: Context = current_context();
+                let ctx_mcp: Context = Context::current();
                 ctx_mcp.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some(node) = tree.get_node_mut(item) {
@@ -615,7 +618,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         }
         let mut nodes: Vec<NodeId> = Vec::with_capacity(prog.get_discovered().len() + 1);
         nodes.push(skills_mgr);
-        let row_ctx: Context = current_context();
+        let row_ctx: Context = Context::current();
         for meta in prog.get_discovered().iter() {
             let scope_text: &str = match meta.get_scope() {
                 RuleScope::GlobalUser => PROG_SCOPE_USER,
@@ -845,7 +848,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         }
         nodes
     };
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_list_pad: Edges = Edges::new(
         SPACE_MD,
@@ -892,7 +895,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {

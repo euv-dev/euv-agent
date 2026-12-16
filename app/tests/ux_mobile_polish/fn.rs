@@ -191,7 +191,7 @@ fn mobile_buttons_remain_compact_and_well_proportioned() {
     );
     let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let (_, hist_rect): (NodeId, Rect) =
         find_visible_node_by_a11y(&app, SHELL_BTN_HISTORY).expect("history topbar button");
@@ -263,7 +263,7 @@ fn chrome_scroll_auto_hide_and_reveal_animate_smoothly() {
     );
     let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     for idx in 0..14 {
         state.push_chat_turn(
             ChatRole::User,
@@ -336,7 +336,7 @@ fn chat_composer_bottom_spacing_does_not_double_count_safe_area() {
         let _: &mut AgentBootSpec =
             spec.set_safe_area(SafeAreaInsets::new(top_safe, 0.0, safe_bottom, 0.0));
         let (mut app, _state): (App, AgentClientState) =
-            create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
         let _: FrameStats = settle_app_animations(&mut app);
         let (_, comp_rect): (NodeId, Rect) =
             find_visible_node_by_a11y(&app, "AI chat message composer")
@@ -377,7 +377,7 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
     );
     let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(24.0, 0.0, 20.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let mut extra_threads: Vec<AgentConversationThread> = Vec::new();
     for idx in 0..16 {
         extra_threads.push(AgentConversationThread::new(
@@ -594,7 +594,7 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
 fn existing_voice_models_are_reused_without_redownload_on_reinstall() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let models_dir: PathBuf = make_app_temp_dir("voice-reuse-models");
-    let spec: BuiltInVoiceModelSpec = find_voice_model_spec(VOICE_MODEL_ID_PIPER_EN)
+    let spec: BuiltInVoiceModelSpec = VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_EN)
         .expect("piper-en spec must exist")
         .clone();
     let mut offline_spec: BuiltInVoiceModelSpec = spec.clone();
@@ -605,7 +605,7 @@ fn existing_voice_models_are_reused_without_redownload_on_reinstall() {
     let weight_file: PathBuf = model_subdir.join(offline_spec.get_filename().as_str());
     fs::write(&weight_file, b"pre-existing-onnx-model-bytes").unwrap();
     let mut progress_stages: Vec<String> = Vec::new();
-    let reused: PathBuf = download_voice_model_with_progress(
+    let reused: PathBuf = VoiceEngineHandle::download_spec_with_progress(
         &offline_spec,
         &models_dir,
         &mut |_: u64, _: Option<u64>, stage: &str| {
@@ -622,12 +622,14 @@ fn existing_voice_models_are_reused_without_redownload_on_reinstall() {
     let reuse_home: PathBuf = make_app_temp_dir("voice-call-reuse-home");
     let reuse_ws: PathBuf = make_app_temp_dir("voice-call-reuse-ws");
     seed_sample_workspace(&reuse_ws);
-    let stt_spec: BuiltInVoiceModelSpec = find_voice_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL)
-        .expect("sensevoice spec must exist")
-        .clone();
-    let tts_spec: BuiltInVoiceModelSpec = find_voice_model_spec(VOICE_MODEL_ID_PIPER_ZH)
-        .expect("piper-zh spec must exist")
-        .clone();
+    let stt_spec: BuiltInVoiceModelSpec =
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_SENSEVOICE_SMALL)
+            .expect("sensevoice spec must exist")
+            .clone();
+    let tts_spec: BuiltInVoiceModelSpec =
+        VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_ZH)
+            .expect("piper-zh spec must exist")
+            .clone();
     let voice_root: PathBuf = reuse_home
         .join(AGENT_CONFIG_DIR_NAME)
         .join(VOICE_MODELS_PARENT_DIR)
@@ -637,7 +639,7 @@ fn existing_voice_models_are_reused_without_redownload_on_reinstall() {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(mspec.get_filename().as_str()), b"cached-weight").unwrap();
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let reuse_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Android,
         RenderMode::Software,
@@ -647,7 +649,8 @@ fn existing_voice_models_are_reused_without_redownload_on_reinstall() {
         PermissionMode::AutoSafe,
     );
     let (_reuse_app, reuse_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(reuse_spec, Some(reuse_home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(reuse_spec, Some(reuse_home.clone()))
+            .unwrap();
     let mut vcfg: VoiceConfig = reuse_state.get_voice_config().get_untracked();
     let _: &mut VoiceConfig = vcfg
         .set_active_stt_model_id(VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string())
@@ -684,7 +687,8 @@ fn mobile_web_top_header_sits_flush_without_top_obstruction_and_preserves_real_c
         PermissionMode::AutoSafe,
     );
     let _: &mut AgentBootSpec = spec.set_initial_scale(3.0).set_safe_area(land_safe);
-    let (mut app, _): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, _): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     settle_app_animations(&mut app);
     let inspect_header: fn(&App) -> Option<(Rect, Edges)> =
         |app_ref: &App| -> Option<(Rect, Edges)> {
@@ -737,7 +741,7 @@ fn mobile_web_top_header_sits_flush_without_top_obstruction_and_preserves_real_c
         "agent real top safe area must still push header controls below notch, got {notch_pad:?}"
     );
     assert_eq!(
-        sanitize_web_safe_area_insets(
+        PlatformCapabilities::sanitize_web_safe_area_insets(
             SafeAreaInsets::new(36.0, 0.0, 24.0, 0.0),
             false,
             755.0,
@@ -747,7 +751,7 @@ fn mobile_web_top_header_sits_flush_without_top_obstruction_and_preserves_real_c
         SafeAreaInsets::new(0.0, 0.0, 24.0, 0.0)
     );
     assert_eq!(
-        sanitize_web_safe_area_insets(
+        PlatformCapabilities::sanitize_web_safe_area_insets(
             SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
             true,
             852.0,
@@ -757,7 +761,7 @@ fn mobile_web_top_header_sits_flush_without_top_obstruction_and_preserves_real_c
         SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0)
     );
     assert_eq!(
-        sanitize_web_safe_area_insets(
+        PlatformCapabilities::sanitize_web_safe_area_insets(
             SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0),
             false,
             340.0,
@@ -788,7 +792,7 @@ fn run_details_removed_from_chat_height_reclaimed_and_options_moved_to_overflow_
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     settle_app_animations(&mut app);
     assert!(
         find_visible_node_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none(),
@@ -859,7 +863,7 @@ fn assistant_message_actions_sit_tightly_below_bubble_and_settings_uses_scrollab
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     state.push_chat_turn(
         ChatRole::Assistant,
         "TestModel",
@@ -985,7 +989,7 @@ fn overflow_menu_and_sticky_inspector_keep_standard_gap_below_header_and_transpa
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform(spec).expect("create android app");
+        AgentClientState::create_app_for_platform(spec).expect("create android app");
     settle_app_animations(&mut app);
     let (hdr_h, _, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry_for_platform(
         Size::new(390.0, 844.0),
@@ -1065,4 +1069,38 @@ fn overflow_menu_and_sticky_inspector_keep_standard_gap_below_header_and_transpa
         "composer + button inside bottom chrome portal must remain clickable after chrome hide/reveal"
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mobile_host_android_boot_registers_native_bridges_and_viewport_edge_guards() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_mobile_host(PlatformKind::Android, RenderMode::Software)
+            .expect("android mobile host app");
+    settle_app_animations(&mut app);
+    state.pick_workspace_directory_native();
+    state.scan_qr_to_pair_pc();
+    let _: bool = state.toggle_camera();
+    let _: bool = state.toggle_screen_share();
+    assert!(!is_latest_chat_message_below_viewport(None, 600.0, 20.0));
+    assert!(!is_latest_chat_message_below_viewport(
+        Some(f32::NAN),
+        600.0,
+        20.0
+    ));
+    assert!(!is_latest_chat_message_below_viewport(
+        Some(700.0),
+        0.5,
+        20.0
+    ));
+    assert!(is_latest_chat_message_below_viewport(
+        Some(650.0),
+        600.0,
+        f32::NAN
+    ));
+    assert!(!is_latest_chat_message_below_viewport(
+        Some(580.0),
+        600.0,
+        16.0
+    ));
 }

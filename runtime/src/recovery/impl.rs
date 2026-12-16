@@ -257,3 +257,88 @@ impl ColdStartRecoveryBundle {
         false
     }
 }
+
+/// Static associated API wrappers on `ColdStartRecoveryBundle`.
+impl ColdStartRecoveryBundle {
+    /// Returns the default persistent path (`~/.euv-agent/cold_start_recovery.json`) for storing cold-start recovery checkpoints.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Resolved local JSON checkpoint file path.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn default_path() -> PathBuf {
+        default_cold_start_recovery_path()
+    }
+
+    /// Returns the relative fallback cold-start recovery checkpoint path on WebAssembly targets.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Relative `cold_start_recovery.json` path.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn default_path() -> PathBuf {
+        default_cold_start_recovery_path()
+    }
+
+    /// Loads persisted cold-start recovery checkpoints from `path`, transitions any `Running` tasks to `InterruptedOnColdStart`, preserves terminal `was_running_at_exit` flags, and persists the marked state atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Source `cold_start_recovery.json` file path.
+    ///
+    /// # Returns
+    ///
+    /// - `ColdStartRecoveryBundle` - Loaded recovery bundle with previously running tasks marked interrupted.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn load_and_mark_interrupted(path: &Path) -> ColdStartRecoveryBundle {
+        load_cold_start_recovery_and_mark_interrupted(path)
+    }
+
+    /// Returns an empty cold-start recovery bundle on WebAssembly (browser persistence uses `web_load_cold_start_recovery`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored path on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `ColdStartRecoveryBundle` - Empty default bundle.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn load_and_mark_interrupted(path: &Path) -> ColdStartRecoveryBundle {
+        load_cold_start_recovery_and_mark_interrupted(path)
+    }
+
+    /// Atomically persists `bundle` to `path` via temp-file write and rename so sudden process exits never leave partial JSON.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination `cold_start_recovery.json` file path.
+    /// - `&ColdStartRecoveryBundle` - Cold-start recovery bundle to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on durable atomic commit or filesystem error diagnostic.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save(path: &Path, bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
+        save_cold_start_recovery(path, bundle)
+    }
+
+    /// No-op filesystem recovery persistence stub on WebAssembly (browser persistence uses `web_save_cold_start_recovery`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored path on WebAssembly.
+    /// - `&ColdStartRecoveryBundle` - Ignored bundle on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Always returns `Ok(())`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn save(path: &Path, bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
+        save_cold_start_recovery(path, bundle)
+    }
+}

@@ -216,3 +216,76 @@ impl FullConfigTransferEnvelope {
         }
     }
 }
+
+/// Static associated API wrappers on `SecretVaultStore`.
+impl SecretVaultStore {
+    /// Returns `true` when `raw` is an environment variable secret reference (`{env:VAR}` or `$VAR`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate config value to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `raw` references an environment variable rather than a plaintext secret.
+    #[must_use]
+    pub fn is_env_ref(raw: &str) -> bool {
+        is_env_ref(raw)
+    }
+
+    /// Returns `true` when `raw` is a valid second-level secret vault reference (`{secret:<key_id>}`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate config value to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `raw` references a non-empty secret vault key.
+    #[must_use]
+    pub fn is_secret_ref(raw: &str) -> bool {
+        is_secret_ref(raw)
+    }
+
+    /// Formats a canonical second-level secret vault reference string (`{secret:<key_id>}`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Secret key identifier inside `secrets.json`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted `{secret:<key_id>}` reference token.
+    #[must_use]
+    pub fn make_secret_ref(key_id: &str) -> String {
+        make_secret_ref(key_id)
+    }
+
+    /// Derives the canonical `secrets.json` key identifier for a custom model profile's API key (`model.<profile_id>.api_key`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Model provider profile identifier (e.g. `"openai"`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Canonical vault key identifier.
+    #[must_use]
+    pub fn model_api_key_secret_id(profile_id: &str) -> String {
+        model_api_key_secret_id(profile_id)
+    }
+
+    /// Extracts the inner vault key identifier when `raw` matches `{secret:<key_id>}`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate config value to parse.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Trimmed key identifier inside `{secret:...}`, or `None`.
+    #[must_use]
+    pub fn parse_secret_ref(raw: &str) -> Option<&str> {
+        parse_secret_ref(raw)
+    }
+}

@@ -195,13 +195,15 @@ fn unified_qr_protocol_parses_pair_config_sync_inline_and_rejects_invalid() {
     );
     let unified_pair_uri: String = pair_payload.to_unified_pair_uri();
     assert!(unified_pair_uri.starts_with(UNIFIED_QR_PAIR_PREFIX));
-    let parsed_pair: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&unified_pair_uri).unwrap();
+    let parsed_pair: EuvAgentQrProtocol =
+        PeerPairingPayload::parse_qr_protocol(&unified_pair_uri).unwrap();
     assert_eq!(
         parsed_pair,
         EuvAgentQrProtocol::RemoteControlPair(pair_payload.clone())
     );
     let legacy_uri: String = pair_payload.to_pairing_uri();
-    let parsed_legacy: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&legacy_uri).unwrap();
+    let parsed_legacy: EuvAgentQrProtocol =
+        PeerPairingPayload::parse_qr_protocol(&legacy_uri).unwrap();
     assert_eq!(
         parsed_legacy,
         EuvAgentQrProtocol::RemoteControlPair(pair_payload)
@@ -215,7 +217,7 @@ fn unified_qr_protocol_parses_pair_config_sync_inline_and_rejects_invalid() {
     );
     let sync_uri: String = sync_payload.to_config_sync_uri();
     assert!(sync_uri.starts_with(UNIFIED_QR_CONFIG_SYNC_PREFIX));
-    let parsed_sync: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&sync_uri).unwrap();
+    let parsed_sync: EuvAgentQrProtocol = PeerPairingPayload::parse_qr_protocol(&sync_uri).unwrap();
     assert_eq!(
         parsed_sync,
         EuvAgentQrProtocol::FullConfigSyncLan(sync_payload)
@@ -231,9 +233,10 @@ fn unified_qr_protocol_parses_pair_config_sync_inline_and_rejects_invalid() {
         "sk-test-123".to_string(),
     );
     let _: &mut FullConfigTransferEnvelope = envelope.set_secrets(vault);
-    let inline_uri: String = encode_config_inline_qr_uri(&envelope).unwrap();
+    let inline_uri: String = PeerPairingPayload::encode_config_inline_qr_uri(&envelope).unwrap();
     assert!(inline_uri.starts_with(UNIFIED_QR_CONFIG_INLINE_PREFIX));
-    let parsed_inline: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(&inline_uri).unwrap();
+    let parsed_inline: EuvAgentQrProtocol =
+        PeerPairingPayload::parse_qr_protocol(&inline_uri).unwrap();
     match parsed_inline {
         EuvAgentQrProtocol::FullConfigSyncInline(decoded) => {
             assert_eq!(decoded.get_source_device(), "MacBook Studio");
@@ -245,18 +248,21 @@ fn unified_qr_protocol_parses_pair_config_sync_inline_and_rejects_invalid() {
         }
         other => panic!("expected FullConfigSyncInline, got {other:?}"),
     }
-    assert!(parse_euv_agent_qr_protocol("").is_err());
-    assert!(parse_euv_agent_qr_protocol("https://evil.example/pair?id=1").is_err());
-    assert!(parse_euv_agent_qr_protocol("euv-agent://unknown?foo=bar").is_err());
-    assert!(parse_euv_agent_qr_protocol("euv-agent://config-sync?id=pc1").is_err());
+    assert!(PeerPairingPayload::parse_qr_protocol("").is_err());
+    assert!(PeerPairingPayload::parse_qr_protocol("https://evil.example/pair?id=1").is_err());
+    assert!(PeerPairingPayload::parse_qr_protocol("euv-agent://unknown?foo=bar").is_err());
+    assert!(PeerPairingPayload::parse_qr_protocol("euv-agent://config-sync?id=pc1").is_err());
     assert!(
-        parse_euv_agent_qr_protocol(
+        PeerPairingPayload::parse_qr_protocol(
             "euv-agent://config-sync?v=99&id=pc1&url=http://1.2.3.4:1&token=t"
         )
         .is_err()
     );
-    assert!(parse_euv_agent_qr_protocol("euv-agent://config-inline?z=!!!not-base64!!!").is_err());
-    assert!(parse_euv_agent_qr_protocol("euv-agent://config-inline?z=AAAA").is_err());
+    assert!(
+        PeerPairingPayload::parse_qr_protocol("euv-agent://config-inline?z=!!!not-base64!!!")
+            .is_err()
+    );
+    assert!(PeerPairingPayload::parse_qr_protocol("euv-agent://config-inline?z=AAAA").is_err());
 }
 
 #[test]

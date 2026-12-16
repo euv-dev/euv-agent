@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `Vec<EuvKanbanColumn>` - Ordered Kanban lanes populated with worker cards.
 #[must_use]
-pub fn build_swarm_kanban_columns(session: &SwarmSession) -> Vec<EuvKanbanColumn> {
+pub(crate) fn build_swarm_kanban_columns(session: &SwarmSession) -> Vec<EuvKanbanColumn> {
     let lane_defs: [(SwarmMemberState, &str, EuvKanbanPriority); 4] = [
         (
             SwarmMemberState::Working,
@@ -59,26 +59,6 @@ pub fn build_swarm_kanban_columns(session: &SwarmSession) -> Vec<EuvKanbanColumn
     columns
 }
 
-/// Converts a protocol [`FileTreeNode`] recursively into an `euv_ui::EuvTreeNode` hierarchy displaying clean basenames.
-///
-/// # Arguments
-///
-/// - `&FileTreeNode` - Workspace filesystem tree node.
-///
-/// # Returns
-///
-/// - `EuvTreeNode` - Native `EuvTree` display node with clean filename labels.
-#[must_use]
-pub fn convert_file_tree_to_euv_node(node: &FileTreeNode) -> EuvTreeNode {
-    let label: String = node.get_name().clone();
-    let children: Vec<EuvTreeNode> = node
-        .get_children()
-        .iter()
-        .map(convert_file_tree_to_euv_node)
-        .collect();
-    EuvTreeNode::new(label, children)
-}
-
 /// Computes the initial expanded directory set opening top-level workspace folders cleanly without overwhelming deep nesting.
 ///
 /// # Arguments
@@ -89,7 +69,7 @@ pub fn convert_file_tree_to_euv_node(node: &FileTreeNode) -> EuvTreeNode {
 ///
 /// - `BTreeSet<String>` - Initial set of expanded relative directory paths.
 #[must_use]
-pub fn collect_default_expanded_dirs(_root: &FileTreeNode) -> BTreeSet<String> {
+pub(crate) fn collect_default_expanded_dirs(_root: &FileTreeNode) -> BTreeSet<String> {
     let mut expanded: BTreeSet<String> = BTreeSet::new();
     let _: bool = expanded.insert(String::new());
     expanded
@@ -179,7 +159,7 @@ fn collect_filtered_file_rows(
 ///
 /// - `Vec<CodeTreeVisibleRow>` - Ordered rows ready for rendering in the right Files pane.
 #[must_use]
-pub fn flatten_visible_tree_rows(
+pub(crate) fn flatten_visible_tree_rows(
     root: &FileTreeNode,
     expanded: &BTreeSet<String>,
     filter_query: &str,
@@ -201,7 +181,7 @@ pub fn flatten_visible_tree_rows(
 ///
 /// - `u64` - Current Unix epoch seconds clamped to non-negative values.
 #[must_use]
-pub fn current_epoch_secs() -> u64 {
+pub(crate) fn current_epoch_secs() -> u64 {
     Local::now().timestamp().max(0) as u64
 }
 
@@ -215,7 +195,7 @@ pub fn current_epoch_secs() -> u64 {
 ///
 /// - `String` - Concise interval label.
 #[must_use]
-pub fn format_schedule_interval(interval_secs: u64) -> String {
+pub(crate) fn format_schedule_interval(interval_secs: u64) -> String {
     if interval_secs >= 3600 && interval_secs.is_multiple_of(3600) {
         format!("Every {}h", interval_secs / 3600)
     } else if interval_secs >= 60 && interval_secs.is_multiple_of(60) {
@@ -231,7 +211,7 @@ pub fn format_schedule_interval(interval_secs: u64) -> String {
 ///
 /// - `u64` - Current Unix epoch milliseconds clamped to non-negative values.
 #[must_use]
-pub fn current_epoch_ms() -> u64 {
+pub(crate) fn current_epoch_ms() -> u64 {
     Local::now().timestamp_millis().max(0) as u64
 }
 
@@ -245,7 +225,7 @@ pub fn current_epoch_ms() -> u64 {
 ///
 /// - `DesignScheme` - Matching built-in `euv-ui` scheme or [`DesignScheme::Shadcn`] fallback.
 #[must_use]
-pub fn resolve_design_scheme_by_name(name: &str) -> DesignScheme {
+pub(crate) fn resolve_design_scheme_by_name(name: &str) -> DesignScheme {
     let trimmed: &str = name.trim();
     for scheme in DesignScheme::all().into_iter() {
         if scheme.as_str().eq_ignore_ascii_case(trimmed) {
@@ -265,7 +245,7 @@ pub fn resolve_design_scheme_by_name(name: &str) -> DesignScheme {
 ///
 /// - `&'static str` - Canonical plugin view identifier.
 #[must_use]
-pub fn view_id_for_center_view(view: WorkspaceCenterView) -> &'static str {
+pub(crate) fn view_id_for_center_view(view: WorkspaceCenterView) -> &'static str {
     match view {
         WorkspaceCenterView::Chat => VIEW_ID_CORE_CHAT,
         WorkspaceCenterView::Schedules => VIEW_ID_BUILTIN_SCHEDULES,
@@ -285,7 +265,7 @@ pub fn view_id_for_center_view(view: WorkspaceCenterView) -> &'static str {
 ///
 /// - `Option<WorkspaceCenterView>` - Matching legacy center view or `None` for extended/dynamic plugin views.
 #[must_use]
-pub fn center_view_for_view_id(view_id: &str) -> Option<WorkspaceCenterView> {
+pub(crate) fn center_view_for_view_id(view_id: &str) -> Option<WorkspaceCenterView> {
     match view_id {
         VIEW_ID_CORE_CHAT => Some(WorkspaceCenterView::Chat),
         VIEW_ID_BUILTIN_SCHEDULES => Some(WorkspaceCenterView::Schedules),
@@ -302,7 +282,7 @@ pub fn center_view_for_view_id(view_id: &str) -> Option<WorkspaceCenterView> {
 ///
 /// - `&mut Vec<LlmChatMessage>` - Mutable conversation messages ending with resolved tool results.
 pub(crate) fn align_trailing_tool_results_to_assistant(convo: &mut Vec<LlmChatMessage>) {
-    ensure_complete_trailing_tool_results(convo);
+    ProviderStepResponse::ensure_complete_trailing_tool_results(convo);
 }
 
 /// Formats a caught thread panic payload into a concise human-readable diagnostic message.
@@ -314,8 +294,9 @@ pub(crate) fn align_trailing_tool_results_to_assistant(convo: &mut Vec<LlmChatMe
 /// # Returns
 ///
 /// - `String` - Extracted panic message or fallback label when payload is non-string.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
+pub(crate) fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
     if let Some(msg) = payload.downcast_ref::<&str>() {
         (*msg).to_string()
     } else if let Some(msg) = payload.downcast_ref::<String>() {
@@ -334,7 +315,8 @@ pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
 /// # Returns
 ///
 /// - `LlmTurnOutcome` - Original worker outcome or a structured panic error message.
-pub fn run_guarded_llm_worker<WorkFn>(work: WorkFn) -> LlmTurnOutcome
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn run_guarded_llm_worker<WorkFn>(work: WorkFn) -> LlmTurnOutcome
 where
     WorkFn: FnOnce() -> LlmTurnOutcome,
 {
@@ -398,8 +380,13 @@ pub(crate) fn write_pcm16_mono_16k_wav(path: &Path, samples: &[i16]) -> io::Resu
 /// # Returns
 ///
 /// - `String` - Formatted live progress string.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn format_download_progress_label(downloaded: u64, total: Option<u64>, stage: &str) -> String {
+pub(crate) fn format_download_progress_label(
+    downloaded: u64,
+    total: Option<u64>,
+    stage: &str,
+) -> String {
     if !stage.trim().is_empty() {
         return stage.trim().to_string();
     }
@@ -426,7 +413,7 @@ pub fn format_download_progress_label(downloaded: u64, total: Option<u64>, stage
 ///
 /// - `bool` - `true` when user configs and downloads survive app uninstall and reinstall.
 #[must_use]
-pub fn is_persistent_home_uninstall_proof(
+pub(crate) fn is_persistent_home_uninstall_proof(
     user_home: Option<&Path>,
     platform: DevicePlatform,
 ) -> bool {
@@ -467,12 +454,13 @@ pub fn is_persistent_home_uninstall_proof(
 /// # Returns
 ///
 /// - `PathBuf` - Expanded candidate filesystem path ready for validation.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_candidate_workspace_path(current_root: &Path, raw_input: &str) -> PathBuf {
+pub(crate) fn resolve_candidate_workspace_path(current_root: &Path, raw_input: &str) -> PathBuf {
     let trimmed: &str = raw_input.trim();
     #[cfg(not(target_arch = "wasm32"))]
     if (trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\"))
-        && let Some(home) = resolve_persistent_home_dir()
+        && let Some(home) = AgentConfigStore::resolve_persistent_home_dir()
     {
         if trimmed == "~" {
             return home;
@@ -577,7 +565,7 @@ pub(crate) fn save_recent_workspaces(client_config_path: &Path, recent: &[String
 ///
 /// - `String` - Compact formatted duration string.
 #[must_use]
-pub fn format_elapsed_compact(secs: u64) -> String {
+pub(crate) fn format_elapsed_compact(secs: u64) -> String {
     if secs < 60 {
         format!("{secs}s")
     } else if secs < 3600 {
@@ -602,7 +590,7 @@ pub fn format_elapsed_compact(secs: u64) -> String {
 ///
 /// - `Vec<LlmChatMessage>` - Clean, strictly alternating protocol message list ready for upstream LLM dispatch.
 #[must_use]
-pub fn build_llm_history_from_messages(
+pub(crate) fn build_llm_history_from_messages(
     messages: &[ChatMessageData],
     fallback_prompt: &str,
 ) -> Vec<LlmChatMessage> {
@@ -694,7 +682,7 @@ pub(crate) fn upsert_call_record_in_vec(
 ///
 /// - `PathBuf` - Sibling `threads.json` path.
 #[must_use]
-pub fn resolve_threads_store_path(client_config_path: &Path) -> PathBuf {
+pub(crate) fn resolve_threads_store_path(client_config_path: &Path) -> PathBuf {
     client_config_path
         .parent()
         .filter(|p: &&Path| !p.as_os_str().is_empty())
@@ -712,7 +700,7 @@ pub fn resolve_threads_store_path(client_config_path: &Path) -> PathBuf {
 ///
 /// - `PathBuf` - Sibling `paired_pcs.json` store path.
 #[must_use]
-pub fn resolve_paired_pcs_store_path(client_config_path: &Path) -> PathBuf {
+pub(crate) fn resolve_paired_pcs_store_path(client_config_path: &Path) -> PathBuf {
     client_config_path
         .parent()
         .filter(|p: &&Path| !p.as_os_str().is_empty())
@@ -730,12 +718,12 @@ pub fn resolve_paired_pcs_store_path(client_config_path: &Path) -> PathBuf {
 ///
 /// - `PathBuf` - Sibling `cold_start_recovery.json` checkpoint path.
 #[must_use]
-pub fn resolve_cold_start_recovery_path(client_config_path: &Path) -> PathBuf {
+pub(crate) fn resolve_cold_start_recovery_path(client_config_path: &Path) -> PathBuf {
     client_config_path
         .parent()
         .filter(|p: &&Path| !p.as_os_str().is_empty())
         .map(|parent: &Path| parent.join(COLD_START_RECOVERY_FILE_NAME))
-        .unwrap_or_else(default_cold_start_recovery_path)
+        .unwrap_or_else(ColdStartRecoveryBundle::default_path)
 }
 
 /// Normalizes a configured bridge bind address so PC QR pairing listens on a LAN-reachable wildcard interface when `127.0.0.1` or empty is supplied.
@@ -778,7 +766,7 @@ pub(crate) fn build_paired_pc_profile_from_claim(
     payload: &PeerPairingPayload,
     claim: &RemotePairClaimResponse,
 ) -> PairedPcProfile {
-    let now_secs: u64 = current_pairing_epoch_secs();
+    let now_secs: u64 = QrCodeMatrix::current_epoch_secs();
     let resolved_id: String = if !claim.get_device_id().trim().is_empty() {
         claim.get_device_id().trim().to_string()
     } else if !payload.get_device_id().trim().is_empty() {
@@ -1258,7 +1246,7 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
 ///
 /// - `bool` - `true` if `msg` originated from a delegated sub-agent (`@name` author or sub-agent report header).
 #[must_use]
-pub fn is_subagent_dispatched_message(msg: &ChatMessageData) -> bool {
+pub(crate) fn is_subagent_dispatched_message(msg: &ChatMessageData) -> bool {
     if msg.get_role() != ChatRole::Assistant {
         return false;
     }
@@ -1276,12 +1264,12 @@ pub fn is_subagent_dispatched_message(msg: &ChatMessageData) -> bool {
 /// # Arguments
 ///
 /// - `&mut AgentConversationThread` - Restored thread entry to sanitize in place.
-pub fn normalize_restored_thread(thread: &mut AgentConversationThread) {
+pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
     if thread.get_title().trim().is_empty() {
         let _: &mut AgentConversationThread = thread.set_title(DEFAULT_THREAD_TITLE.to_string());
     }
     let fallback_ts: String = if thread.get_updated_at().trim().is_empty() {
-        current_runtime_timestamp()
+        AgentRuntimeEngine::current_timestamp()
     } else {
         thread.get_updated_at().clone()
     };
@@ -1321,7 +1309,9 @@ pub fn normalize_restored_thread(thread: &mut AgentConversationThread) {
 /// # Returns
 ///
 /// - `Result<String, String>` - Formatted JSON string or serialization error.
-pub fn serialize_threads_bundle_json(bundle: &PersistedThreadsBundle) -> Result<String, String> {
+pub(crate) fn serialize_threads_bundle_json(
+    bundle: &PersistedThreadsBundle,
+) -> Result<String, String> {
     let encoded_threads: Vec<Value> = bundle
         .get_threads()
         .iter()
@@ -1344,7 +1334,7 @@ pub fn serialize_threads_bundle_json(bundle: &PersistedThreadsBundle) -> Result<
 /// # Returns
 ///
 /// - `Result<PersistedThreadsBundle, String>` - Parsed thread bundle or diagnostic error.
-pub fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
+pub(crate) fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
     let root: Value = from_str::<Value>(raw).map_err(|err: Error| err.to_string())?;
     let Some(obj) = root.as_object() else {
         return Ok(PersistedThreadsBundle::new(
@@ -1390,7 +1380,10 @@ pub fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBund
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on atomic save or diagnostic I/O/serialization error.
-pub fn save_threads_bundle(path: &Path, bundle: &PersistedThreadsBundle) -> Result<(), String> {
+pub(crate) fn save_threads_bundle(
+    path: &Path,
+    bundle: &PersistedThreadsBundle,
+) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if let Some(parent) = path.parent()
@@ -1420,7 +1413,7 @@ pub fn save_threads_bundle(path: &Path, bundle: &PersistedThreadsBundle) -> Resu
 ///
 /// - `Option<PersistedThreadsBundle>` - Restored bundle containing at least one valid thread, or `None`.
 #[must_use]
-pub fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
+pub(crate) fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let raw: String = fs::read_to_string(path).ok()?;
@@ -1448,7 +1441,7 @@ pub fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
 ///
 /// - `String` - Base64-encoded ASCII string.
 #[must_use]
-pub fn encode_base64_bytes(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64_bytes(bytes: &[u8]) -> String {
     let mut out: String = String::with_capacity(bytes.len().div_ceil(3) * 4);
     let mut idx: usize = 0;
     while idx < bytes.len() {
@@ -1606,7 +1599,7 @@ fn read_directory_attachment(path: &Path) -> Result<LlmMediaAttachment, String> 
 /// # Returns
 ///
 /// - `Result<LlmMediaAttachment, String>` - Encoded attachment or diagnostic error.
-pub fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachment, String> {
+pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachment, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if path.is_dir() {
@@ -1770,7 +1763,7 @@ pub(crate) fn pick_native_attachment_file_dialog(
 ///
 /// - `Vec<ExportMessageRecord>` - Complete chronological message records ready for [`ConversationExportInput`].
 #[must_use]
-pub fn build_export_messages(
+pub(crate) fn build_export_messages(
     messages: &[ChatMessageData],
     timelines: &BTreeMap<String, Vec<ChatTimelineSegment>>,
     reasonings: &BTreeMap<String, String>,
@@ -1831,7 +1824,7 @@ pub fn build_export_messages(
 ///
 /// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
 /// - `&str` - Newly arrived reasoning delta chunk.
-pub fn push_timeline_reasoning_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: &str) {
+pub(crate) fn push_timeline_reasoning_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: &str) {
     if chunk.is_empty() {
         return;
     }
@@ -1860,7 +1853,7 @@ pub fn push_timeline_reasoning_delta(timeline: &mut Vec<ChatTimelineSegment>, ch
 ///
 /// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
 /// - `&str` - Newly arrived assistant text delta chunk.
-pub fn push_timeline_text_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: &str) {
+pub(crate) fn push_timeline_text_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: &str) {
     if chunk.is_empty() {
         return;
     }
@@ -1889,7 +1882,7 @@ pub fn push_timeline_text_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: 
 ///
 /// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
 /// - `&str` - Stable [`AgentCallRecord`] correlation identifier.
-pub fn push_timeline_call(timeline: &mut Vec<ChatTimelineSegment>, call_id: &str) {
+pub(crate) fn push_timeline_call(timeline: &mut Vec<ChatTimelineSegment>, call_id: &str) {
     if call_id.trim().is_empty() {
         return;
     }
@@ -1910,7 +1903,10 @@ pub fn push_timeline_call(timeline: &mut Vec<ChatTimelineSegment>, call_id: &str
 ///
 /// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
 /// - `usize` - Zero-based dynamic block index in the turn's block list.
-pub fn push_timeline_dynamic_block(timeline: &mut Vec<ChatTimelineSegment>, block_index: usize) {
+pub(crate) fn push_timeline_dynamic_block(
+    timeline: &mut Vec<ChatTimelineSegment>,
+    block_index: usize,
+) {
     let already_present: bool = timeline.iter().any(|seg: &ChatTimelineSegment| match seg {
         ChatTimelineSegment::DynamicBlock { block_index: idx } => *idx == block_index,
         _ => false,
@@ -1934,7 +1930,7 @@ pub fn push_timeline_dynamic_block(timeline: &mut Vec<ChatTimelineSegment>, bloc
 ///
 /// - `Vec<ChatTimelineSegment>` - Final chronological timeline ready for persistence and rendering.
 #[must_use]
-pub fn reconcile_final_timeline(
+pub(crate) fn reconcile_final_timeline(
     live_timeline: Vec<ChatTimelineSegment>,
     body_and_reasoning: (&str, &str),
     final_call_records: &[AgentCallRecord],
@@ -2132,7 +2128,7 @@ pub(crate) fn format_command_call_output_text(outcome: &CommandExecutionOutcome)
         sections.push(CMD_CALL_NO_OUTPUT.to_string());
     }
     let combined: String = sections.join("\n\n");
-    budget_tool_output(&combined, COMMAND_CALL_RECORD_OUTPUT_MAX_CHARS)
+    ProviderStepResponse::budget_tool_output(&combined, COMMAND_CALL_RECORD_OUTPUT_MAX_CHARS)
 }
 
 /// Derives the source tag (`"git"` vs `"shell"`) and compact header target label (`git clone ...` vs `$ <cmd>`) for a direct command [`AgentCallRecord`].

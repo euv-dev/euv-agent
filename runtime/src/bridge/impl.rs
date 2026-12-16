@@ -943,3 +943,26 @@ impl PeerBridgeClient {
         Err(ERR_WASM_TCP_UNSUPPORTED.to_string())
     }
 }
+
+/// Static associated API wrappers on `PeerBridgeClient`.
+impl PeerBridgeClient {
+    /// Parses a single SSE line from `/api/v1/chat/stream`, forwarding incremental events to `on_event` and returning any terminal `Completed` outcome.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single SSE line read from the remote bridge response.
+    /// - `&mut EventFn` - Live event callback for incremental streaming events.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<Result<LlmAgentTurnResult, String>>, String>` - `Some(outcome)` on terminal `Completed`, `None` for incremental or non-data lines, or decode error.
+    pub fn consume_remote_sse_line<EventFn>(
+        line: &str,
+        on_event: &mut EventFn,
+    ) -> Result<Option<Result<LlmAgentTurnResult, String>>, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+    {
+        consume_remote_sse_line(line, on_event)
+    }
+}

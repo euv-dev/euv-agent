@@ -283,3 +283,49 @@ impl ScheduledAgentTask {
         copy
     }
 }
+
+/// Static associated API wrappers on `ScheduledAgentTask`.
+impl ScheduledAgentTask {
+    /// Clamps a scheduled task retry ceiling into the supported `[0, 5]` range.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Requested maximum retries.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Clamped retry ceiling.
+    #[must_use]
+    pub fn clamp_max_retries(retries: u32) -> u32 {
+        clamp_schedule_max_retries(retries)
+    }
+
+    /// Clamps a scheduled task timeout duration into the supported `[10, 86400]` second range.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Requested timeout in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Clamped timeout in seconds.
+    #[must_use]
+    pub fn clamp_timeout_secs(secs: u64) -> u64 {
+        clamp_schedule_timeout_secs(secs)
+    }
+
+    /// Computes the exponential-backoff retry delay (`base * 2^failed_attempt`) clamped to prevent overflow.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Base retry backoff delay in seconds.
+    /// - `u32` - Zero-based index of the attempt that just failed (`0` for the initial run).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Backoff delay in seconds before the next retry attempt.
+    #[must_use]
+    pub fn compute_retry_backoff_secs(base_backoff_secs: u64, failed_attempt: u32) -> u64 {
+        compute_schedule_retry_backoff_secs(base_backoff_secs, failed_attempt)
+    }
+}

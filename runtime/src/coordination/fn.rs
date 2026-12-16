@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Normalized lease path prefix.
 #[must_use]
-pub fn normalize_lease_path(raw: &str) -> String {
+pub(crate) fn normalize_lease_path(raw: &str) -> String {
     let replaced: String = raw.trim().replace('\\', "/");
     let mut parts: Vec<&str> = Vec::new();
     for seg in replaced.split('/') {
@@ -34,7 +34,7 @@ pub fn normalize_lease_path(raw: &str) -> String {
 ///
 /// - `bool` - `true` when the two paths conflict or nest within one another.
 #[must_use]
-pub fn lease_paths_overlap(left: &str, right: &str) -> bool {
+pub(crate) fn lease_paths_overlap(left: &str, right: &str) -> bool {
     if left.is_empty() || right.is_empty() {
         return false;
     }
@@ -55,6 +55,7 @@ pub fn lease_paths_overlap(left: &str, right: &str) -> bool {
 /// # Returns
 ///
 /// - `Value` - Constructed JSON object value.
+#[cfg(not(target_arch = "wasm32"))]
 fn coord_json_obj(entries: Vec<(&str, Value)>) -> Value {
     let mut map: Map<String, Value> = Map::with_capacity(entries.len());
     for (k, v) in entries.into_iter() {
@@ -75,6 +76,7 @@ fn coord_json_obj(entries: Vec<(&str, Value)>) -> Value {
 /// # Returns
 ///
 /// - `Value` - OpenAI-compatible function tool schema.
+#[cfg(not(target_arch = "wasm32"))]
 fn build_coord_schema(
     name: &str,
     description: &str,
@@ -120,8 +122,9 @@ fn build_coord_schema(
 /// # Returns
 ///
 /// - `Vec<Value>` - OpenAI-compatible JSON schemas for coordination tools.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_coordination_tool_schemas() -> Vec<Value> {
+pub(crate) fn build_coordination_tool_schemas() -> Vec<Value> {
     vec![
         build_coord_schema(
             TOOL_UPDATE_TASK_CHARTER,
@@ -176,8 +179,9 @@ pub fn build_coordination_tool_schemas() -> Vec<Value> {
 /// # Returns
 ///
 /// - `ToolDomain` - Resolved functional domain.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) -> ToolDomain {
+pub(crate) fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) -> ToolDomain {
     if matches!(
         tool_name,
         TOOL_UPDATE_TASK_CHARTER
@@ -248,8 +252,12 @@ pub fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSpec]) ->
 /// # Returns
 ///
 /// - `bool` - `true` when the role may invoke tools in `domain`.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn is_domain_authorized_for_role(role: AgentCoordinationRole, domain: ToolDomain) -> bool {
+pub(crate) fn is_domain_authorized_for_role(
+    role: AgentCoordinationRole,
+    domain: ToolDomain,
+) -> bool {
     if role.is_read_only() {
         return domain.is_read_only_safe();
     }
@@ -265,6 +273,7 @@ pub fn is_domain_authorized_for_role(role: AgentCoordinationRole, domain: ToolDo
 /// # Returns
 ///
 /// - `&str` - Tool function name or empty string.
+#[cfg(not(target_arch = "wasm32"))]
 fn schema_tool_name(schema: &Value) -> &str {
     schema
         .pointer(JPTR_FUNCTION_NAME)
@@ -281,8 +290,9 @@ fn schema_tool_name(schema: &Value) -> &str {
 /// # Returns
 ///
 /// - `u64` - Estimated token footprint of the serialized schemas.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn estimate_tool_schemas_tokens(schemas: &[Value]) -> u64 {
+pub(crate) fn estimate_tool_schemas_tokens(schemas: &[Value]) -> u64 {
     let mut total_chars: usize = 0;
     for schema in schemas.iter() {
         if let Ok(raw) = to_string(schema) {
@@ -309,8 +319,9 @@ pub fn estimate_tool_schemas_tokens(schemas: &[Value]) -> u64 {
 /// # Returns
 ///
 /// - `ToolFilterOutcome` - Bit-stable base prefix plus monotonically appended expanded schemas, deferred domains, and saved schema token count.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn filter_tools_for_turn(
+pub(crate) fn filter_tools_for_turn(
     all_tools: &[Value],
     role: AgentCoordinationRole,
     _prompt_and_context: &str,
@@ -410,8 +421,9 @@ pub fn filter_tools_for_turn(
 /// # Returns
 ///
 /// - `String` - Compact JSON receipt summarizing the updated charter state.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn execute_update_task_charter_tool(
+pub(crate) fn execute_update_task_charter_tool(
     charter: &mut TaskCharter,
     blackboard: Option<&CoordinationBlackboard>,
     args: &Value,
@@ -493,8 +505,9 @@ pub fn execute_update_task_charter_tool(
 /// # Returns
 ///
 /// - `String` - Compact JSON receipt listing unlocked and denied domains.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn execute_expand_toolset_tool(
+pub(crate) fn execute_expand_toolset_tool(
     role: AgentCoordinationRole,
     args: &Value,
     expanded_domains: &mut Vec<ToolDomain>,
@@ -544,8 +557,9 @@ pub fn execute_expand_toolset_tool(
 /// # Returns
 ///
 /// - `bool` - `true` when `round >= 3`, a compaction occurred, or explicit milestones/constraints are active.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn should_inject_mission_anchor(charter: &TaskCharter, round_idx: usize) -> bool {
+pub(crate) fn should_inject_mission_anchor(charter: &TaskCharter, round_idx: usize) -> bool {
     if !charter.has_active_content() {
         return false;
     }
@@ -566,8 +580,9 @@ pub fn should_inject_mission_anchor(charter: &TaskCharter, round_idx: usize) -> 
 /// # Returns
 ///
 /// - `Vec<LlmChatMessage>` - Outgoing message list with recency anchor injected when active.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn inject_recency_mission_anchor(
+pub(crate) fn inject_recency_mission_anchor(
     messages: &[LlmChatMessage],
     charter: &TaskCharter,
     round_idx: usize,
@@ -626,8 +641,9 @@ pub fn inject_recency_mission_anchor(
 /// # Returns
 ///
 /// - `u64` - Estimated total token footprint across `messages`.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn estimate_messages_tokens(messages: &[LlmChatMessage]) -> u64 {
+pub(crate) fn estimate_messages_tokens(messages: &[LlmChatMessage]) -> u64 {
     messages
         .iter()
         .map(|m: &LlmChatMessage| {
@@ -643,8 +659,8 @@ pub fn estimate_messages_tokens(messages: &[LlmChatMessage]) -> u64 {
             } else {
                 tc_chars.div_ceil(COORD_CHARS_PER_TOKEN) as u64
             };
-            let reasoning_tokens: u64 = estimate_coordination_tokens(m.get_reasoning_content());
-            estimate_coordination_tokens(m.get_content())
+            let reasoning_tokens: u64 = TaskCharter::estimate_tokens(m.get_reasoning_content());
+            TaskCharter::estimate_tokens(m.get_content())
                 .saturating_add(reasoning_tokens)
                 .saturating_add(tc_tokens)
                 .saturating_add(12)
@@ -662,8 +678,9 @@ pub fn estimate_messages_tokens(messages: &[LlmChatMessage]) -> u64 {
 /// # Returns
 ///
 /// - `u64` - Effective context window size in tokens (`>= 1`).
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn effective_context_window(
+pub(crate) fn effective_context_window(
     profile: &ModelProviderProfile,
     window_override_tokens: u64,
 ) -> u64 {
@@ -692,8 +709,9 @@ pub fn effective_context_window(
 /// # Returns
 ///
 /// - `bool` - `true` if `err_msg` matches a known context-length overflow signature.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn is_context_overflow_error(err_msg: &str) -> bool {
+pub(crate) fn is_context_overflow_error(err_msg: &str) -> bool {
     let lower: String = err_msg.to_ascii_lowercase();
     OVERFLOW_ERR_PATTERNS
         .iter()
@@ -710,8 +728,9 @@ pub fn is_context_overflow_error(err_msg: &str) -> bool {
 /// # Returns
 ///
 /// - `BudgetTier` - Active budget tier (`Normal`, `AggressiveFold`, or `CompactRequired`).
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn evaluate_budget_tier(occupancy_pct: u8, compact_threshold_pct: u8) -> BudgetTier {
+pub(crate) fn evaluate_budget_tier(occupancy_pct: u8, compact_threshold_pct: u8) -> BudgetTier {
     let threshold: u8 =
         compact_threshold_pct.clamp(COMPACT_MIN_THRESHOLD_PCT, COMPACT_HARD_OVERFLOW_PCT);
     if occupancy_pct >= threshold || occupancy_pct >= COMPACT_HARD_OVERFLOW_PCT {
@@ -733,6 +752,7 @@ pub fn evaluate_budget_tier(occupancy_pct: u8, compact_threshold_pct: u8) -> Bud
 /// # Returns
 ///
 /// - `String` - Compact `[folded: <tool> -> OK/ERR (<chars> chars); summary: ...]` receipt.
+#[cfg(not(target_arch = "wasm32"))]
 fn format_folded_tool_receipt(tool_name: &str, raw_content: &str) -> String {
     let orig_chars: usize = raw_content.chars().count();
     let is_err: bool = is_tool_result_error(raw_content);
@@ -758,7 +778,8 @@ fn format_folded_tool_receipt(tool_name: &str, raw_content: &str) -> String {
     } else {
         raw_content.lines().next().unwrap_or("").to_string()
     };
-    let compact_summary: String = normalize_single_line(&summary_src, FOLDED_SUMMARY_MAX_CHARS);
+    let compact_summary: String =
+        TaskCharter::normalize_single_line(&summary_src, FOLDED_SUMMARY_MAX_CHARS);
     format!(
         "{FOLDED_RECEIPT_PREFIX} {tool_name} -> {status} ({orig_chars} chars); summary: {compact_summary}]"
     )
@@ -774,8 +795,9 @@ fn format_folded_tool_receipt(tool_name: &str, raw_content: &str) -> String {
 /// # Returns
 ///
 /// - `ObservationFoldOutcome` - Folded message sequence, count of folded messages, and exact saved tokens.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn fold_stale_tool_observations(
+pub(crate) fn fold_stale_tool_observations(
     messages: &[LlmChatMessage],
     keep_recent_rounds: usize,
 ) -> ObservationFoldOutcome {
@@ -816,8 +838,8 @@ pub fn fold_stale_tool_observations(
             continue;
         }
         let receipt: String = format_folded_tool_receipt(msg.get_tool_name(), raw);
-        let before_tok: u64 = estimate_coordination_tokens(raw);
-        let after_tok: u64 = estimate_coordination_tokens(&receipt);
+        let before_tok: u64 = TaskCharter::estimate_tokens(raw);
+        let after_tok: u64 = TaskCharter::estimate_tokens(&receipt);
         if after_tok < before_tok {
             saved_tokens = saved_tokens.saturating_add(before_tok.saturating_sub(after_tok));
             let _: &mut LlmChatMessage = msg.set_content(receipt);
@@ -837,6 +859,7 @@ pub fn fold_stale_tool_observations(
 /// # Returns
 ///
 /// - `Option<String>` - Compacted text when `raw` exceeded `max_chars`, or `None` when already within budget.
+#[cfg(not(target_arch = "wasm32"))]
 fn trim_oversized_llm_body(raw: &str, max_chars: usize) -> Option<String> {
     let char_count: usize = raw.chars().count();
     if char_count <= max_chars || max_chars < 256 {
@@ -863,8 +886,9 @@ fn trim_oversized_llm_body(raw: &str, max_chars: usize) -> Option<String> {
 /// # Returns
 ///
 /// - `(Vec<LlmChatMessage>, u64)` - Compacted conversation sequence and estimated tokens saved.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn compact_llm_messages_with_charter(
+pub(crate) fn compact_llm_messages_with_charter(
     messages: &[LlmChatMessage],
     charter: &mut TaskCharter,
     keep_recent: usize,
@@ -882,8 +906,8 @@ pub fn compact_llm_messages_with_charter(
             if let Some(shorter) =
                 trim_oversized_llm_body(msg.get_content(), COMPACT_SINGLE_MSG_MAX_CHARS)
             {
-                let before_tok: u64 = estimate_coordination_tokens(msg.get_content());
-                let after_tok: u64 = estimate_coordination_tokens(&shorter);
+                let before_tok: u64 = TaskCharter::estimate_tokens(msg.get_content());
+                let after_tok: u64 = TaskCharter::estimate_tokens(&shorter);
                 saved = saved.saturating_add(before_tok.saturating_sub(after_tok));
                 let _: &mut LlmChatMessage = msg.set_content(shorter);
             }
@@ -910,8 +934,8 @@ pub fn compact_llm_messages_with_charter(
             if let Some(shorter) =
                 trim_oversized_llm_body(msg.get_content(), COMPACT_SINGLE_MSG_MAX_CHARS)
             {
-                let before_tok: u64 = estimate_coordination_tokens(msg.get_content());
-                let after_tok: u64 = estimate_coordination_tokens(&shorter);
+                let before_tok: u64 = TaskCharter::estimate_tokens(msg.get_content());
+                let after_tok: u64 = TaskCharter::estimate_tokens(&shorter);
                 saved = saved.saturating_add(before_tok.saturating_sub(after_tok));
                 let _: &mut LlmChatMessage = msg.set_content(shorter);
             }
@@ -937,7 +961,7 @@ pub fn compact_llm_messages_with_charter(
     let mut highlights: Vec<String> = Vec::new();
     for msg in older.iter() {
         if msg.get_role() == LlmMessageRole::User || msg.get_role() == LlmMessageRole::Assistant {
-            let line: String = normalize_single_line(msg.get_content(), 120);
+            let line: String = TaskCharter::normalize_single_line(msg.get_content(), 120);
             if !line.is_empty() && highlights.len() < 4 {
                 highlights.push(format!("- {line}"));
             }
@@ -950,7 +974,7 @@ pub fn compact_llm_messages_with_charter(
         ));
     }
     let summary_text: String = summary_parts.join("\n\n");
-    let after_tokens: u64 = estimate_coordination_tokens(&summary_text);
+    let after_tokens: u64 = TaskCharter::estimate_tokens(&summary_text);
     let summary_role: LlmMessageRole = if recent
         .first()
         .is_some_and(|m: &LlmChatMessage| m.get_role() == LlmMessageRole::Assistant)
@@ -975,6 +999,7 @@ pub fn compact_llm_messages_with_charter(
 /// # Returns
 ///
 /// - `bool` - `true` when safe to pass to workspace tools.
+#[cfg(not(target_arch = "wasm32"))]
 fn is_safe_workspace_rel_path(path: &str) -> bool {
     if path.contains('\0') {
         return false;
@@ -998,8 +1023,9 @@ fn is_safe_workspace_rel_path(path: &str) -> bool {
 /// # Returns
 ///
 /// - `PreFlightValidationResult` - Repaired JSON, repair indicator, canonical target key, and optional pre-flight error.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn preflight_validate_tool_call(
+pub(crate) fn preflight_validate_tool_call(
     engine: &AgentRuntimeEngine,
     tool_name: &str,
     raw_args_json: &str,
@@ -1170,7 +1196,7 @@ pub fn preflight_validate_tool_call(
 ///
 /// - `WorkContract` - Compact structured work order ready for isolated sub-agent execution.
 #[must_use]
-pub fn build_subagent_work_contract(
+pub(crate) fn build_subagent_work_contract(
     profile: &SubAgentProfile,
     charter: &TaskCharter,
     blackboard: &CoordinationBlackboard,
@@ -1229,8 +1255,9 @@ pub fn build_subagent_work_contract(
 /// # Returns
 ///
 /// - `Vec<LlmChatMessage>` - Isolated `[System, User]` message pair.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_subagent_messages_from_contract(
+pub(crate) fn build_subagent_messages_from_contract(
     profile: &SubAgentProfile,
     contract: &WorkContract,
 ) -> Vec<LlmChatMessage> {

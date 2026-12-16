@@ -33,7 +33,7 @@ fn all_sixteen_first_party_plugins_register_with_unique_ids_and_valid_manifests(
     let mut optional_count: usize = 0;
     for snap in snaps.iter() {
         let manifest: &PluginManifest = snap.get_manifest();
-        assert!(validate_plugin_manifest(manifest).is_ok());
+        assert!(PluginManifest::validate(manifest).is_ok());
         assert!(seen_ids.insert(manifest.get_id().clone()));
         assert!(snap.get_enabled());
         assert_eq!(manifest.get_origin(), PluginOrigin::FirstPartyBuiltin);

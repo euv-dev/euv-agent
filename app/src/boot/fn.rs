@@ -11,7 +11,10 @@ use super::*;
 ///
 /// - `RenderConfig` - Configured high-performance rendering pipeline settings.
 #[must_use]
-pub fn default_agent_render_config(mode: RenderMode, prefer_direct_gpu: bool) -> RenderConfig {
+pub(crate) fn default_agent_render_config(
+    mode: RenderMode,
+    prefer_direct_gpu: bool,
+) -> RenderConfig {
     let mut cfg: RenderConfig = match mode {
         RenderMode::Software => RenderConfig::software(),
         RenderMode::Hardware => {
@@ -47,7 +50,7 @@ pub fn default_agent_render_config(mode: RenderMode, prefer_direct_gpu: bool) ->
 ///
 /// - `DevicePlatform` - Corresponding PC or Mobile protocol platform identity.
 #[must_use]
-pub fn map_euv_platform_kind(kind: PlatformKind) -> DevicePlatform {
+pub(crate) fn map_euv_platform_kind(kind: PlatformKind) -> DevicePlatform {
     match kind {
         PlatformKind::MacOs => DevicePlatform::MacOs,
         PlatformKind::Windows => DevicePlatform::Windows,
@@ -61,7 +64,7 @@ pub fn map_euv_platform_kind(kind: PlatformKind) -> DevicePlatform {
         PlatformKind::Web
         | PlatformKind::MiniApp
         | PlatformKind::QuickApp
-        | PlatformKind::Headless => detect_host_platform(),
+        | PlatformKind::Headless => AgentRuntimeEngine::detect_host_platform(),
     }
 }
 
@@ -80,7 +83,7 @@ pub fn map_euv_platform_kind(kind: PlatformKind) -> DevicePlatform {
 /// # Returns
 ///
 /// - `Result<(App, AgentClientState), PlatformError>` - Mounted native app and reactive state.
-pub fn create_agent_app_with_viewport(
+pub(crate) fn create_agent_app_with_viewport(
     headless: bool,
     mode: RenderMode,
     logical_width: u32,
@@ -90,8 +93,8 @@ pub fn create_agent_app_with_viewport(
     permission_mode: PermissionMode,
 ) -> Result<(App, AgentClientState), PlatformError> {
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let init_w: u32 = logical_width.max(APP_MIN_VIEWPORT_DIM);
     let init_h: u32 = logical_height.max(APP_MIN_VIEWPORT_DIM);
     let init_scale: f32 = if initial_scale.is_finite() && initial_scale > 0.0 {
@@ -110,8 +113,9 @@ pub fn create_agent_app_with_viewport(
         .set_title(APP_WINDOW_TITLE.to_string())
         .set_size(init_w, init_h)
         .set_render(render_cfg)
-        .set_icon(Some(euv_brand_logo_image()));
-    let mut app_cfg: AppConfig = AppConfig::default();
+        .set_icon(Some(EuvBrandLogo::image()));
+    let mut app_cfg: AppConfig =
+        AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
     app_cfg.set_window(window_cfg);
     let mut app: App = if headless {
         App::headless(app_cfg)?
@@ -133,7 +137,7 @@ pub fn create_agent_app_with_viewport(
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            resolve_persistent_home_dir()
+            AgentConfigStore::resolve_persistent_home_dir()
         }
     };
     let state: AgentClientState = if headless {
@@ -166,7 +170,7 @@ pub fn create_agent_app_with_viewport(
 /// # Returns
 ///
 /// - `Result<(App, AgentClientState), PlatformError>` - Mounted platform-emulated app and state.
-pub fn create_agent_app_for_platform(
+pub(crate) fn create_agent_app_for_platform(
     spec: AgentBootSpec,
 ) -> Result<(App, AgentClientState), PlatformError> {
     create_agent_app_for_platform_with_home(spec, None)
@@ -182,13 +186,13 @@ pub fn create_agent_app_for_platform(
 /// # Returns
 ///
 /// - `Result<(App, AgentClientState), PlatformError>` - Mounted platform-emulated app and state.
-pub fn create_agent_app_for_platform_with_home(
+pub(crate) fn create_agent_app_for_platform_with_home(
     spec: AgentBootSpec,
     user_home: Option<PathBuf>,
 ) -> Result<(App, AgentClientState), PlatformError> {
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let init_w: u32 = spec.get_logical_width().max(APP_MIN_VIEWPORT_DIM);
     let init_h: u32 = spec.get_logical_height().max(APP_MIN_VIEWPORT_DIM);
     let raw_scale: f32 = spec.get_initial_scale();
@@ -205,8 +209,9 @@ pub fn create_agent_app_for_platform_with_home(
         .set_title(APP_WINDOW_TITLE.to_string())
         .set_size(init_w, init_h)
         .set_render(render_cfg)
-        .set_icon(Some(euv_brand_logo_image()));
-    let mut app_cfg: AppConfig = AppConfig::default();
+        .set_icon(Some(EuvBrandLogo::image()));
+    let mut app_cfg: AppConfig =
+        AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> =
         Box::new(HeadlessPlatform::emulating(platform, init_scale, safe_area));
@@ -249,7 +254,7 @@ fn resolve_mobile_workspace_root() -> PathBuf {
         {
             return PathBuf::from(raw_ws);
         }
-        if let Some(home) = resolve_persistent_home_dir() {
+        if let Some(home) = AgentConfigStore::resolve_persistent_home_dir() {
             return home;
         }
         PathBuf::from(FALLBACK_WORKSPACE_DIR)
@@ -270,16 +275,16 @@ fn resolve_mobile_workspace_root() -> PathBuf {
 /// # Returns
 ///
 /// - `Result<(App, AgentClientState), PlatformError>` - Mounted mobile host app and reactive state.
-pub fn create_agent_app_for_mobile_host(
+pub(crate) fn create_agent_app_for_mobile_host(
     platform: PlatformKind,
     mode: RenderMode,
 ) -> Result<(App, AgentClientState), PlatformError> {
-    install_panic_forensics_hook();
+    PanicForensicsRecord::install_hook();
     let workspace_root: PathBuf = resolve_mobile_workspace_root();
     let mobile_home: Option<PathBuf> = if cfg!(any(target_os = "android", target_os = "ios")) {
-        resolve_persistent_home_dir().or_else(|| Some(workspace_root.clone()))
+        AgentConfigStore::resolve_persistent_home_dir().or_else(|| Some(workspace_root.clone()))
     } else {
-        resolve_persistent_home_dir()
+        AgentConfigStore::resolve_persistent_home_dir()
     };
     let spec: AgentBootSpec = AgentBootSpec::new(
         platform,
@@ -293,30 +298,45 @@ pub fn create_agent_app_for_mobile_host(
         create_agent_app_for_platform_with_home(spec, mobile_home)?;
     if platform == PlatformKind::Android {
         state.register_android_folder_picker_callback(|| {
-            let _: bool = dispatch_native_action(NATIVE_ACTION_PICK_DIRECTORY, "", "");
+            let _: bool =
+                SystemCapabilities::dispatch_native_action(NATIVE_ACTION_PICK_DIRECTORY, "", "");
         });
         state.register_android_qr_scanner_callback(|| {
-            let _: bool = dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "");
+            let _: bool = SystemCapabilities::dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "");
         });
         state.register_android_grant_persistent_storage_callback(|| {
-            let _: bool = dispatch_native_action(NATIVE_ACTION_GRANT_PERSISTENT_STORAGE, "", "");
+            let _: bool = SystemCapabilities::dispatch_native_action(
+                NATIVE_ACTION_GRANT_PERSISTENT_STORAGE,
+                "",
+                "",
+            );
         });
         state.register_android_vision_capture_callback(
             |source: VisionCaptureSource, facing: CameraFacing| match source {
                 VisionCaptureSource::Camera => {
-                    let _: bool =
-                        dispatch_native_action(NATIVE_ACTION_CAPTURE_CAMERA, facing.as_str(), "");
+                    let _: bool = SystemCapabilities::dispatch_native_action(
+                        NATIVE_ACTION_CAPTURE_CAMERA,
+                        facing.as_str(),
+                        "",
+                    );
                 }
                 VisionCaptureSource::Screen => {
-                    let _: bool = dispatch_native_action(NATIVE_ACTION_CAPTURE_SCREEN, "", "");
+                    let _: bool = SystemCapabilities::dispatch_native_action(
+                        NATIVE_ACTION_CAPTURE_SCREEN,
+                        "",
+                        "",
+                    );
                 }
             },
         );
-        register_platform_audio_output_route_hooks(
+        VoiceEngineHandle::register_platform_audio_output_route_hooks(
             None,
             Some(Arc::new(|route: AudioOutputRoute| {
-                let _: bool =
-                    dispatch_native_action(NATIVE_ACTION_SET_AUDIO_ROUTE, route.as_wire_str(), "");
+                let _: bool = SystemCapabilities::dispatch_native_action(
+                    NATIVE_ACTION_SET_AUDIO_ROUTE,
+                    route.as_wire_str(),
+                    "",
+                );
                 Some(route)
             })),
         );
@@ -334,7 +354,7 @@ pub fn create_agent_app_for_mobile_host(
 ///
 /// - `bool` - `true` when foreground resume produced reactive UI updates requiring an immediate redraw.
 #[must_use]
-pub fn on_mobile_foreground_resume(state: &AgentClientState) -> bool {
+pub(crate) fn on_mobile_foreground_resume(state: &AgentClientState) -> bool {
     state.on_foreground_resume()
 }
 
@@ -348,7 +368,7 @@ pub fn on_mobile_foreground_resume(state: &AgentClientState) -> bool {
 ///
 /// - `bool` - `true` while background tasks must remain alive across background transitions.
 #[must_use]
-pub fn has_mobile_background_work(state: &AgentClientState) -> bool {
+pub(crate) fn has_mobile_background_work(state: &AgentClientState) -> bool {
     state.has_active_background_work()
 }
 
@@ -363,7 +383,7 @@ pub fn has_mobile_background_work(state: &AgentClientState) -> bool {
 ///
 /// - `bool` - `true` when the workspace root switched cleanly.
 #[must_use]
-pub fn on_mobile_workspace_directory_picked(state: &AgentClientState, path: &str) -> bool {
+pub(crate) fn on_mobile_workspace_directory_picked(state: &AgentClientState, path: &str) -> bool {
     let trimmed: &str = path.trim();
     let picked_opt: Option<&str> = if trimmed.is_empty() {
         None
@@ -388,7 +408,7 @@ pub fn on_mobile_workspace_directory_picked(state: &AgentClientState, path: &str
 ///
 /// - `bool` - `true` when a non-empty payload was accepted for pairing.
 #[must_use]
-pub fn on_mobile_qr_code_scanned(state: &AgentClientState, raw: &str) -> bool {
+pub(crate) fn on_mobile_qr_code_scanned(state: &AgentClientState, raw: &str) -> bool {
     state.on_qr_code_scanned(raw)
 }
 
@@ -403,49 +423,12 @@ pub fn on_mobile_qr_code_scanned(state: &AgentClientState, raw: &str) -> bool {
 ///
 /// - `bool` - `true` when persistent storage was relocated and hot-reloaded cleanly.
 #[must_use]
-pub fn on_mobile_persistent_storage_ready(state: &AgentClientState, path: &str) -> bool {
+pub(crate) fn on_mobile_persistent_storage_ready(state: &AgentClientState, path: &str) -> bool {
     let trimmed: &str = path.trim();
     if trimmed.is_empty() {
         return false;
     }
     state.relocate_persistent_home(Path::new(trimmed)).is_ok()
-}
-
-/// Delivers a captured live camera or screen JPEG/PNG frame from a native mobile host (Android `Camera2` / `MediaProjection`) into `state`.
-///
-/// # Arguments
-///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `&str` - Capture source identifier (`"camera"` or `"screen"`).
-/// - `&str` - Optional camera facing identifier (`"front"` or `"back"`).
-/// - `&str` - Base64-encoded JPEG/PNG payload or inline `data:image/...;base64,...` URI.
-///
-/// # Returns
-///
-/// - `bool` - `true` when the captured frame decoded cleanly and updated live preview & runtime cache.
-#[must_use]
-pub fn on_mobile_vision_frame_captured(
-    state: &AgentClientState,
-    source: &str,
-    facing: &str,
-    base64_jpeg: &str,
-) -> bool {
-    state.on_mobile_vision_frame_captured(source, facing, base64_jpeg)
-}
-
-/// Applies a picked attachment file path returned by a native mobile host (Android `ACTION_OPEN_DOCUMENT` / iOS `UIDocumentPicker`) onto `state`.
-///
-/// # Arguments
-///
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `&str` - Copied local filesystem path to stage as an attachment.
-///
-/// # Returns
-///
-/// - `bool` - `true` when the attachment was staged cleanly onto `pending_attachments`.
-#[must_use]
-pub fn on_mobile_attachment_picked(state: &AgentClientState, path: &str) -> bool {
-    state.on_mobile_attachment_picked(path)
 }
 
 /// Runs a deterministic single-frame headless render smoke check of the agent client.
@@ -459,7 +442,7 @@ pub fn on_mobile_attachment_picked(state: &AgentClientState, path: &str) -> bool
 /// # Returns
 ///
 /// - `Result<FrameStats, PlatformError>` - Measured frame statistics and deterministic hash.
-pub fn run_headless_agent_smoke(
+pub(crate) fn run_headless_agent_smoke(
     mode: RenderMode,
     workspace_root: PathBuf,
 ) -> Result<FrameStats, PlatformError> {
@@ -492,8 +475,9 @@ pub fn run_headless_agent_smoke(
 /// # Returns
 ///
 /// - `KeyCode` - Normalized `euv` key code.
+#[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
+pub(crate) fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
     match code_str {
         WEB_CODE_SHIFT_LEFT
         | WEB_CODE_SHIFT_RIGHT
@@ -557,8 +541,9 @@ pub fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
 /// # Returns
 ///
 /// - `bool` - `true` when the keystroke is being consumed by an active browser IME.
+#[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) -> bool {
+pub(crate) fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) -> bool {
     is_composing || key == WEB_KEY_PROCESS || key_code == WEB_KEY_CODE_IME_PROCESS
 }
 
@@ -573,8 +558,9 @@ pub fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) 
 /// # Returns
 ///
 /// - `bool` - `true` only for unmodified printable single-character keys while the IME proxy is inactive.
+#[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
+pub(crate) fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
     !ime_active && !mods.get_ctrl() && !mods.get_meta() && key.chars().count() == 1
 }
 
@@ -588,8 +574,9 @@ pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &s
 /// # Returns
 ///
 /// - `f32` - Bounded logical scroll delta in pixels.
+#[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn normalize_web_wheel_delta(raw: f32, delta_mode: u32) -> f32 {
+pub(crate) fn normalize_web_wheel_delta(raw: f32, delta_mode: u32) -> f32 {
     if !raw.is_finite() || raw == 0.0 {
         return 0.0;
     }
@@ -619,8 +606,9 @@ pub fn normalize_web_wheel_delta(raw: f32, delta_mode: u32) -> f32 {
 /// # Returns
 ///
 /// - `(u32, u32, u32, u32, f32)` - Sanitized `(logical_w, logical_h, phys_w, phys_h, dpr)` tuple.
+#[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_web_viewport_dims(
+pub(crate) fn resolve_web_viewport_dims(
     css_width: f64,
     css_height: f64,
     raw_dpr: f64,
@@ -636,7 +624,7 @@ pub fn resolve_web_viewport_dims(
         f64::from(APP_DEFAULT_HEIGHT)
     };
     let dpr: f32 = if raw_dpr.is_finite() && raw_dpr > 0.0 {
-        clamp_viewport_scale(raw_dpr as f32).clamp(WEB_AGENT_DPR_MIN, WEB_AGENT_DPR_MAX)
+        ViewportMetrics::clamp_scale(raw_dpr as f32).clamp(WEB_AGENT_DPR_MIN, WEB_AGENT_DPR_MAX)
     } else {
         WEB_AGENT_DPR_MIN
     };
@@ -663,8 +651,9 @@ pub fn resolve_web_viewport_dims(
 /// # Returns
 ///
 /// - `f32` - Effective keyboard height padding (`0.0` when the canvas already tracks `visualViewport.height`).
+#[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_web_keyboard_event_height(
+pub(crate) fn resolve_web_keyboard_event_height(
     canvas_tracks_visual_viewport: bool,
     visible: bool,
     kb_delta: f32,
@@ -923,9 +912,10 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) =
         WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
     let css_changed: bool = web_agent_sync_canvas_css_rect(canvas, left, top, css_w, css_h);
-    let safe_dpr: f32 = clamp_viewport_scale(dpr).clamp(WEB_AGENT_DPR_MIN, WEB_AGENT_DPR_MAX);
-    let est_w: u32 = compute_lossless_physical_dim(css_w, safe_dpr);
-    let est_h: u32 = compute_lossless_physical_dim(css_h, safe_dpr);
+    let safe_dpr: f32 =
+        ViewportMetrics::clamp_scale(dpr).clamp(WEB_AGENT_DPR_MIN, WEB_AGENT_DPR_MAX);
+    let est_w: u32 = ViewportMetrics::compute_lossless_physical_dim(css_w, safe_dpr);
+    let est_h: u32 = ViewportMetrics::compute_lossless_physical_dim(css_h, safe_dpr);
     let (obs_w, obs_h): (u32, u32) = WEB_AGENT_OBSERVED_PHYS_SIZE.with(Cell::get);
     let has_obs: bool =
         obs_w >= 64 && obs_h >= 64 && obs_w.abs_diff(est_w) <= 2 && obs_h.abs_diff(est_h) <= 2;
@@ -1091,7 +1081,7 @@ fn web_agent_query_lvh_px(win: &Window, doc: &Document) -> f32 {
 #[cfg(target_arch = "wasm32")]
 #[must_use]
 fn web_agent_query_effective_safe_area() -> SafeAreaInsets {
-    let raw: SafeAreaInsets = web_query_safe_area_insets();
+    let raw: SafeAreaInsets = WebPlatform::query_safe_area_insets();
     let Some(win) = window() else {
         return raw;
     };
@@ -1136,7 +1126,13 @@ fn web_agent_query_effective_safe_area() -> SafeAreaInsets {
             }
         });
     let standalone_or_fs: bool = web_agent_is_standalone_or_fullscreen(&win, &doc);
-    sanitize_web_safe_area_insets(raw, standalone_or_fs, eff_vp_h, screen_axis_h, canvas_top)
+    PlatformCapabilities::sanitize_web_safe_area_insets(
+        raw,
+        standalone_or_fs,
+        eff_vp_h,
+        screen_axis_h,
+        canvas_top,
+    )
 }
 
 /// Re-queries browser CSS `env(safe-area-inset-*)` values and dispatches `WindowEvent::SafeAreaChanged` when changed.
@@ -1319,7 +1315,7 @@ fn web_agent_dispatch_system_event(event: SystemEvent) {
         web_agent_stop_raf_pump();
     } else if was_paused
         || has_work
-        || is_frame_needed()
+        || Context::is_frame_needed()
         || WEB_AGENT_NEEDS_FRAME.with(Cell::get)
         || WEB_AGENT_VIEWPORT_DIRTY.with(Cell::get)
     {
@@ -1437,7 +1433,7 @@ fn web_agent_flush_pending_inputs(app: &mut App) -> bool {
             || cursor_after != cursor_before
             || active_drag
             || has_anim
-            || is_frame_needed();
+            || Context::is_frame_needed();
     }
     let pending_scroll: Option<(f32, f32, f32, f32)> =
         WEB_AGENT_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.take());
@@ -1870,17 +1866,17 @@ fn web_agent_attach_ime_proxy(doc: &Document) {
 fn web_agent_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
     if kind == NATIVE_ACTION_FULLSCREEN {
         if arg1 == WEB_FS_ACTION_ON {
-            web_set_fullscreen(true);
+            WebPlatform::set_fullscreen(true);
             return true;
         }
         if arg1 == WEB_FS_ACTION_OFF {
-            web_set_fullscreen(false);
+            WebPlatform::set_fullscreen(false);
             return true;
         }
         return false;
     }
     if kind == NATIVE_ACTION_OPEN_URL {
-        if !is_valid_external_url(arg1) {
+        if !SystemCapabilities::is_valid_external_url(arg1) {
             return false;
         }
         let Some(win) = window() else {
@@ -2118,7 +2114,7 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
             || app.has_dirty_scene()
             || app.get_idle_badge_paint_pending();
         let dirty: bool = WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
-            || is_frame_needed();
+            || Context::is_frame_needed();
         let needs_step: bool =
             (force_present || runtime_changed) || (has_render_work || dirty) || orb_ticked;
         if needs_step {
@@ -2138,7 +2134,7 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
                 .with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some())
             || WEB_AGENT_PENDING_SCROLL
                 .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
-            || is_frame_needed())
+            || Context::is_frame_needed())
     })
 }
 
@@ -2148,8 +2144,8 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn mount_euv_agent_web() {
-    install_panic_forensics_hook();
-    install_wasm_ai_protocol_bridge();
+    PanicForensicsRecord::install_hook();
+    VerifyProtocolReportV1::install_wasm_ai_protocol_bridge();
     if WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.replace(true)) {
         return;
     }
@@ -2161,8 +2157,8 @@ pub fn mount_euv_agent_web() {
         WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.set(false));
         return;
     };
-    reset_reactive_runtime();
-    register_frame_wakeup(web_agent_mark_needs_frame);
+    ReactiveRuntime::reset();
+    Context::register_frame_wakeup(web_agent_mark_needs_frame);
     let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) =
         web_agent_query_initial_viewport(&win);
     WEB_AGENT_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
@@ -2205,7 +2201,8 @@ pub fn mount_euv_agent_web() {
         return;
     };
     web_agent_attach_ime_proxy(&doc);
-    register_native_action_bridge(web_agent_native_action_bridge);
+    web_audio_install_gesture_unlock();
+    SystemCapabilities::register_native_action_bridge(web_agent_native_action_bridge);
     let refreshed_boot: bool = web_agent_refresh_cached_viewport(&win, &canvas);
     let safe_boot: bool = web_agent_sync_safe_area();
     let applied_boot: bool = web_agent_apply_cached_viewport(&canvas);
@@ -2616,7 +2613,7 @@ pub fn mount_euv_agent_web() {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn euv_agent_web_boot() {
-    install_panic_forensics_hook();
-    install_wasm_ai_protocol_bridge();
+    PanicForensicsRecord::install_hook();
+    VerifyProtocolReportV1::install_wasm_ai_protocol_bridge();
     mount_euv_agent_web();
 }

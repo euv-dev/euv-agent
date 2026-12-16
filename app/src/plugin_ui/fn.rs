@@ -239,7 +239,7 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
@@ -278,7 +278,7 @@ fn mount_plugin_output_stream(
         state.get_plugin_view_outputs();
     let st_blocks: AgentClientState = state.clone();
     let build_live_blocks = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cur_pal: ThemePalette = cur_tok.get_palette();
         let map: BTreeMap<String, Vec<DynamicUiBlock>> = outputs_sig.get();
         let active_blocks: Vec<DynamicUiBlock> = map
@@ -344,13 +344,13 @@ fn mount_minimal_plugin_scroll_stage(
     children: Vec<NodeId>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let init_prefs: UserPreferences = prefs_sig.get_untracked();
     let (page_pad, _, gap_px): (f32, f32, f32) =
         resolve_pui_density_metrics(init_prefs.get_density());
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_pad: Edges = Edges::new(
         page_pad,
@@ -401,7 +401,7 @@ fn mount_minimal_plugin_scroll_stage(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for child in children.into_iter() {
@@ -464,7 +464,7 @@ fn mount_minimal_plugin_scroll_stage(
 #[must_use]
 fn mount_live_download_progress_badge(dl_prog_sig: Signal<String>, tokens: ThemeTokens) -> NodeId {
     let build_badge = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let prog: String = dl_prog_sig.get();
         let badge_txt: String = if prog.trim().is_empty() {
             PUI_VOICE_BADGE_DOWNLOADING.to_string()
@@ -594,7 +594,7 @@ fn mount_voice_model_card(
             style: right_style
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for node in right_nodes.into_iter() {
@@ -684,7 +684,7 @@ fn mount_voice_model_card(
 /// - `NodeId` - Mounted minimalist Voice Studio view handle.
 #[must_use]
 fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
@@ -707,7 +707,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     };
     let st_hdr: AgentClientState = state.clone();
     let build_header_actions = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let btn_h: f32 = cur_tok.get_geometry().get_control_sm();
         let is_rec: bool = recording_sig.get();
         let is_spk: bool = speaking_sig.get();
@@ -864,7 +864,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     };
     let st_auto_spk: AgentClientState = state.clone();
     let build_auto_speak_slot = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(live_tok);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
         let is_on: bool = cfg_sig.get().get_auto_speak_replies();
         let st_t: AgentClientState = st_auto_spk.clone();
         let on_t = move |_: &Event| {
@@ -919,7 +919,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     };
     let st_auto_sub: AgentClientState = state.clone();
     let build_auto_submit_slot = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(live_tok);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
         let is_on: bool = cfg_sig.get().get_auto_submit_dictation();
         let st_t: AgentClientState = st_auto_sub.clone();
         let on_t = move |_: &Event| {
@@ -1008,7 +1008,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         }
     };
     let build_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let studio_msg: String = notice_sig.get();
         let runtime_msg: String = voice_notice_sig.get();
         let studio_trim: &str = studio_msg.trim();
@@ -1085,7 +1085,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let st_catalog: AgentClientState = state.clone();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let build_catalog = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let prefs: UserPreferences = prefs_sig.get();
@@ -1100,7 +1100,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
                 || r.as_str() == PUI_VOICE_RUNNER_PIPER
                 || r.as_str() == PUI_VOICE_RUNNER_KOKORO
         });
-        let all_models: Vec<BuiltInVoiceModelSpec> = builtin_voice_model_catalog();
+        let all_models: Vec<BuiltInVoiceModelSpec> = VoiceEngineHandle::builtin_model_catalog();
         let sec_style: Style = style! {
             Text::Size(Length::Number(11.0))
             Text::Weight(FontWeight::SemiBold)
@@ -1277,7 +1277,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             }
         })
     });
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(root, voice_scope);
@@ -1306,7 +1306,7 @@ fn mount_minimal_deepsearch_view(
     default_blocks: Vec<DynamicUiBlock>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
@@ -1356,7 +1356,7 @@ fn mount_minimal_deepsearch_view(
     let pid_for_chips: String = plugin_id.clone();
     let st_chips: AgentClientState = state.clone();
     let build_example_chips = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let has_output: bool = outputs_sig
             .get()
             .get(&pid_for_chips)
@@ -1436,7 +1436,7 @@ fn mount_minimal_memory_view(
     default_blocks: Vec<DynamicUiBlock>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
@@ -1594,7 +1594,7 @@ fn mount_minimal_replay_view(
     default_blocks: Vec<DynamicUiBlock>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
@@ -1635,7 +1635,7 @@ fn mount_minimal_replay_view(
         }
     };
     let build_record_toggle = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let is_open: bool = record_open.get();
         let on_toggle = move |_: &Event| {
             let _: bool = record_open.set_if_changed(!is_open);
@@ -1699,7 +1699,7 @@ fn mount_minimal_replay_view(
         if !record_open.get() {
             return Vec::new();
         }
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let suite_input: NodeId = view! {
@@ -1831,7 +1831,7 @@ fn mount_external_dynamic_plugin_view(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
@@ -1899,7 +1899,7 @@ fn mount_external_dynamic_plugin_view(
             style: header_right_style
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for child in header_right_children.into_iter() {
@@ -2021,8 +2021,9 @@ fn mount_external_dynamic_plugin_view(
 /// # Returns
 ///
 /// - `NodeId` - Mounted native `euv-ui` view node handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_plugin_view(
+pub(crate) fn mount_plugin_view(
     view_id: &str,
     state: &AgentClientState,
     tokens: ThemeTokens,
@@ -2128,7 +2129,7 @@ pub(crate) fn render_plugin_view(
                     tokens: tokens
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             let (ana_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 watch!(move || {
                     let _: AnalyticsGranularity = gran_sig.get();
@@ -2165,8 +2166,9 @@ pub(crate) fn render_plugin_view(
 /// # Returns
 ///
 /// - `NodeId` - Mounted scrollable dynamic plugin view handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_dynamic_plugin_view(
+pub(crate) fn mount_dynamic_plugin_view(
     state: &AgentClientState,
     view_id: &str,
     tokens: ThemeTokens,
@@ -2197,7 +2199,7 @@ pub(crate) fn render_dynamic_plugin_view(
     view_id: &str,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     if view_id == VIEW_ID_VOICE {
         return mount_minimal_voice_view(state, live_tok);
     }
@@ -2277,7 +2279,7 @@ fn mount_minimal_computer_use_view(
     default_blocks: Vec<DynamicUiBlock>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();

@@ -91,7 +91,7 @@ fn plugins_center_core_lock_mobile_no_bottom_nav_and_ui_anomalies() {
         PLUGIN_ID_CORE_PLUGINS,
     ];
     for (platform, w, h, scale, safe_area, is_mobile) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -103,7 +103,7 @@ fn plugins_center_core_lock_mobile_no_bottom_nav_and_ui_anomalies() {
         spec.set_initial_scale(scale);
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         assert_eq!(state.get_plugin_snapshots().get_untracked().len(), 18);
         for core_id in core_ids.into_iter() {
             assert!(state.is_plugin_enabled(core_id));
@@ -166,7 +166,8 @@ fn optional_plugin_toggle_hides_explorer_and_surfaces_enable_action_panel() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     assert!(state.is_plugin_enabled(PLUGIN_ID_BUILTIN_EXPLORER));
     assert!(state.is_plugin_enabled(PLUGIN_ID_BUILTIN_MEMORY));
     assert_zero_anomalies(&mut app, "Initial desktop with explorer enabled");
@@ -221,7 +222,8 @@ fn dynamic_external_plugin_hot_import_execute_view_reload_and_uninstall_e2e() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let manifest_json: &str = r#"{
         "schema_version": 1,
         "id": "e2e.custom-ext",
@@ -296,7 +298,7 @@ fn rich_first_party_plugins_memory_deepsearch_and_replay_render_cleanly() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("rich-plugins-e2e");
     seed_sample_workspace(&ws);
-    let mem_path: PathBuf = default_memory_store_path();
+    let mem_path: PathBuf = MemoryPlugin::default_store_path();
     let prev_mem_bytes: Option<Vec<u8>> = fs::read(&mem_path).ok();
     let mut spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
@@ -307,7 +309,8 @@ fn rich_first_party_plugins_memory_deepsearch_and_replay_render_cleanly() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.select_plugin_view(VIEW_ID_MEMORY);
     assert!(state.dispatch_plugin_command("/remember e2e-temp-memory-fact"));
     assert!(state.dispatch_plugin_command("/recall e2e-temp-memory-fact"));
@@ -363,7 +366,8 @@ fn command_palette_and_deep_customization_studio_pass_e2e_and_anomalies() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.push_overlay(OverlayLayer::CommandPalette);
     assert_zero_anomalies(&mut app, "Command Palette empty query");
     let _: bool = state.get_command_palette_query().set("mem".to_string());
@@ -397,7 +401,7 @@ fn command_palette_and_deep_customization_studio_pass_e2e_and_anomalies() {
     );
     let cfg_path: PathBuf = state.active_client_config_path();
     let (loaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
-        load_client_config_bundle(&cfg_path);
+        AgentConfigStore::load_bundle(&cfg_path);
     let loaded_back: UserPreferences = loaded_bundle.get_preferences().clone();
     assert_eq!(loaded_back.get_design_scheme(), "linear");
     assert!(loaded_back.is_dark_mode());
