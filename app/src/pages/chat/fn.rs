@@ -6658,10 +6658,9 @@ pub(crate) fn render_agent_call_topology_panel(
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
-        Height::Max(Length::Number(viewport_h + 4.0))
-        Flex::Direction(FlexDirection::Column)
+        Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Start)
-        Flex::Shrink(FlexFactor::One)
+        Flex::Shrink(FlexFactor::None)
         Layout::Overflow(Overflow::Scroll)
     };
     let (canvas_viewport, _): (NodeId, NodeId) = mount_live_topology_viewport(
