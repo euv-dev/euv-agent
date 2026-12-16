@@ -132,7 +132,8 @@ impl SwarmBoardEngine {
     ///
     /// - `u64` - Assigned monotonic board sequence number for the brief post.
     pub fn add_worker(&self, name: &str, role: &str, brief: &str) -> u64 {
-        let norm_raw: String = normalize_subagent_name(name.trim().trim_start_matches('@'));
+        let norm_raw: String =
+            SwarmSession::normalize_subagent_name(name.trim().trim_start_matches('@'));
         let worker_name: String = if norm_raw.is_empty() {
             SWARM_FALLBACK_WORKER_NAME.to_string()
         } else {
@@ -265,7 +266,8 @@ impl SwarmBoardEngine {
     ///
     /// - `bool` - `true` when a matching worker was updated.
     pub fn mark_worker_state(&self, name: &str, state: SwarmWorkerState) -> bool {
-        let target: String = normalize_subagent_name(name.trim().trim_start_matches('@'));
+        let target: String =
+            SwarmSession::normalize_subagent_name(name.trim().trim_start_matches('@'));
         let mut guard: RwLockWriteGuard<'_, SwarmBoardEngineInner> = self.write_inner();
         if let Some(worker) = guard
             .workers
@@ -288,7 +290,8 @@ impl SwarmBoardEngine {
     ///
     /// - `bool` - `true` when the worker existed and was marked `Killed`.
     pub fn kill_worker(&self, name: &str) -> bool {
-        let target: String = normalize_subagent_name(name.trim().trim_start_matches('@'));
+        let target: String =
+            SwarmSession::normalize_subagent_name(name.trim().trim_start_matches('@'));
         let ts: String = format_chat_mode_timestamp();
         let mut guard: RwLockWriteGuard<'_, SwarmBoardEngineInner> = self.write_inner();
         let found: bool = if let Some(worker) = guard
@@ -492,5 +495,22 @@ impl GoalLoopEvaluator {
                 .replace(PLACEHOLDER_RUN, &run_num.to_string())
                 .replace(PLACEHOLDER_PROMPT, clean_prompt)
         }
+    }
+}
+
+/// Static associated API wrappers on `SwarmBoardEngine`.
+impl SwarmBoardEngine {
+    /// Parses `/swarm`, `/goal`, `/loop`, and `/plan` slash commands typed inside Chat.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw user input line from the Chat composer.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ParsedChatModeCommand>` - Parsed chat mode command, or `None` for non-mode messages.
+    #[must_use]
+    pub fn parse_chat_mode_command(input: &str) -> Option<ParsedChatModeCommand> {
+        parse_chat_mode_command(input)
     }
 }

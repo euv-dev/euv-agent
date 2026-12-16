@@ -46,7 +46,7 @@ fn try_write_bounded<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
 /// # Returns
 ///
 /// - `RwLockReadGuard<'_, T>` - Acquired shared read guard.
-pub fn safe_rwlock_read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+pub(crate) fn safe_rwlock_read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     if let Ok(guard) = lock.try_read() {
         return guard;
     }
@@ -88,7 +88,7 @@ pub fn safe_rwlock_read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 /// # Returns
 ///
 /// - `RwLockWriteGuard<'_, T>` - Acquired exclusive write guard.
-pub fn safe_rwlock_write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+pub(crate) fn safe_rwlock_write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     if let Ok(guard) = lock.try_write() {
         return guard;
     }
@@ -130,7 +130,7 @@ pub fn safe_rwlock_write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 ///
 /// - `Option<RwLockReadGuard<'_, T>>` - Shared read guard when available within bounded retries, or `None` on persistent contention.
 #[must_use]
-pub fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
+pub(crate) fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
     try_read_bounded(lock)
 }
 
@@ -144,7 +144,7 @@ pub fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T
 ///
 /// - `Option<RwLockWriteGuard<'_, T>>` - Exclusive write guard when available within bounded retries, or `None` on persistent contention.
 #[must_use]
-pub fn try_safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
+pub(crate) fn try_safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
     try_write_bounded(lock)
 }
 
@@ -160,7 +160,7 @@ pub fn try_safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_,
 ///
 /// - `f32` - Finite clamped score; non-finite bounds fall back to the remaining finite bound or zero.
 #[must_use]
-pub fn safe_clamp_f32(value: f32, bound_a: f32, bound_b: f32) -> f32 {
+pub(crate) fn safe_clamp_f32(value: f32, bound_a: f32, bound_b: f32) -> f32 {
     let finite_a: Option<f32> = bound_a.is_finite().then_some(bound_a);
     let finite_b: Option<f32> = bound_b.is_finite().then_some(bound_b);
     let (lo, hi): (f32, f32) = match (finite_a, finite_b) {

@@ -75,7 +75,7 @@ pub const VOICE_RECORDER_KIND_SIGINT_WAV: u8 = 1;
 /// Recorder backend tag for `sherpa-onnx-microphone-offline` direct microphone transcription.
 pub const VOICE_RECORDER_KIND_SHERPA_MIC: u8 = 2;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) const VOICE_TMP_EXT: &str = "tmp";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -196,6 +196,7 @@ pub(crate) const VOICE_JSON_FIELD_INPUT: &str = "input";
 pub(crate) const VOICE_JSON_FIELD_VOICE: &str = "voice";
 pub(crate) const VOICE_JSON_FIELD_SPEED: &str = "speed";
 pub(crate) const VOICE_JSON_FIELD_RESPONSE_FORMAT: &str = "response_format";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_JSON_FIELD_TEXT: &str = "text";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -248,8 +249,11 @@ pub(crate) const VOICE_DOWNLOAD_WAIT_MAX_ITERS: u32 = 2_400;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_BACKEND_ASYNC_DISPATCH: &str = "Async Voice Synthesis";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_MACOS_BASE_WPM: f32 = 180.0;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_MACOS_MIN_WPM: u32 = 90;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_MACOS_MAX_WPM: u32 = 360;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -542,7 +546,6 @@ pub(crate) const ERR_VOICE_NOT_RECORDING: &str = "no active microphone recording
 pub(crate) const ERR_VOICE_API_KEY_MISSING: &str =
     "OpenAI-compatible voice backend requires a non-empty api_key";
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) const ERR_VOICE_FFMPEG_MISSING: &str = "microphone capture requires `ffmpeg`, `sox`/`rec`, or `sherpa-onnx-microphone-offline` in ~/.euv-agent/bin/voice/, ~/.hermes/tools/, /opt/homebrew/bin, or PATH";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -582,12 +585,17 @@ pub(crate) const VOICE_VAD_BARGE_IN_FLOOR_MULT: f32 = 1.45;
 pub(crate) const VOICE_VAD_BARGE_IN_MIN_RMS: f32 = 0.065;
 pub(crate) const VOICE_VAD_CLICK_CREST_MIN: f32 = 7.5;
 pub(crate) const VOICE_VAD_CLICK_ZCR_MIN: f32 = 0.55;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_EARCON_AMPLITUDE: f32 = 0.18;
 pub(crate) const VOICE_URL_PREFIX_HTTPS: &str = "https://";
 pub(crate) const VOICE_URL_PREFIX_HTTP: &str = "http://";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_WAV_RIFF_MAGIC: &[u8; 4] = b"RIFF";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_WAV_WAVE_MAGIC: &[u8; 4] = b"WAVE";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_WAV_FMT_MAGIC: &[u8; 4] = b"fmt ";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_WAV_DATA_MAGIC: &[u8; 4] = b"data";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -842,13 +850,21 @@ pub(crate) const VOICE_STAGE_REUSED_LOCAL: &str = "Reusing local voice model";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SHERPA_ARG_SID: &str = "--sid";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_VOICE_XIAOBEI: &str = "zf_xiaobei";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_VOICE_XIAONI: &str = "zf_xiaoni";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_VOICE_XIAOXIAO: &str = "zf_xiaoxiao";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_VOICE_XIAOYI: &str = "zf_xiaoyi";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_SID_XIAOBEI: i32 = 45;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_SID_XIAONI: i32 = 46;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_SID_XIAOXIAO: i32 = 47;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_KOKORO_SID_XIAOYI: i32 = 48;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -920,12 +936,18 @@ pub(crate) const VOICE_MIN_REAL_ONNX_BYTES: u64 = 4_096;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_WARM_SHERPA_MAX_CACHED_MODELS: usize = 2;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_PCM_NORM_MIN_PEAK: f32 = 0.002;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_PCM_NORM_TRIGGER_PEAK: f32 = 0.45;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_PCM_NORM_TARGET_PEAK: f32 = 0.78;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_PCM_NORM_MAX_GAIN: f32 = 12.0;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_TW_DIGITS: [char; 10] =
     ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_TW_DECIMAL_CHAR: char = '點';
 
 #[cfg(not(target_arch = "wasm32"))]

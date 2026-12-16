@@ -9,7 +9,7 @@ fn a2a_server_and_client_end_to_end_discovery_send_stream_get_cancel_and_auth() 
         DevicePlatform::Linux,
         PermissionMode::Yolo,
     );
-    let card: A2aAgentCard = build_local_a2a_agent_card(
+    let card: A2aAgentCard = A2aServerHandle::build_local_agent_card(
         &engine,
         "",
         Some("Loopback Test Agent"),
@@ -18,7 +18,7 @@ fn a2a_server_and_client_end_to_end_discovery_send_stream_get_cancel_and_auth() 
     let executor: A2aTaskExecutor = Arc::new(|task_id: &str, _ctx_id: &str, text: &str| {
         Ok(format!("handled[{task_id}]: {text}"))
     });
-    let mut server: A2aServerHandle = start_a2a_server(
+    let mut server: A2aServerHandle = A2aServerHandle::start_server(
         "127.0.0.1:0",
         card,
         Some("secret-a2a-token".to_string()),
@@ -27,7 +27,7 @@ fn a2a_server_and_client_end_to_end_discovery_send_stream_get_cancel_and_auth() 
     .expect("start local A2A server");
     let base_url: String = server.base_url();
     let discovered: A2aAgentCard =
-        discover_a2a_agent_card(&base_url, None).expect("discover public agent card");
+        A2aServerHandle::discover_agent_card(&base_url, None).expect("discover public agent card");
     assert_eq!(discovered.get_name(), "Loopback Test Agent");
     assert!(discovered.get_capabilities().get_streaming());
     assert!(discovered.get_url().ends_with("/a2a"));
@@ -60,7 +60,7 @@ fn a2a_server_and_client_end_to_end_discovery_send_stream_get_cancel_and_auth() 
     assert_eq!(fetched.get_id(), "task-sync-1");
     assert_eq!(fetched.get_status().get_state(), A2aTaskState::Completed);
     let mut seen_events: Vec<A2aStreamEvent> = Vec::new();
-    let streamed_task: A2aTask = stream_a2a_message(
+    let streamed_task: A2aTask = A2aServerHandle::stream_message(
         &authed_peer,
         "stream build report",
         Some("task-sse-1"),
@@ -105,7 +105,11 @@ fn a2a_server_and_client_end_to_end_discovery_send_stream_get_cancel_and_auth() 
     let working_task: A2aTask = A2aTask::create(
         "task-live-cancel".to_string(),
         "ctx-cancel".to_string(),
-        A2aTaskStatus::create(A2aTaskState::Working, None, current_a2a_timestamp()),
+        A2aTaskStatus::create(
+            A2aTaskState::Working,
+            None,
+            A2aServerHandle::current_timestamp(),
+        ),
         Vec::new(),
         Vec::new(),
     );
@@ -137,7 +141,8 @@ fn a2a_peer_registry_persistence_and_llm_tools_execution() {
         )],
     );
     let mut server: A2aServerHandle =
-        start_a2a_server("127.0.0.1:0", card, None, executor).expect("start open A2A server");
+        A2aServerHandle::start_server("127.0.0.1:0", card, None, executor)
+            .expect("start open A2A server");
     let disc_args: Value = serde_json::json!({
         "url": server.base_url(),
         "save_name": "helper-peer"
@@ -218,7 +223,7 @@ fn a2a_server_rejects_invalid_jsonrpc_requests_cleanly() {
     let executor: A2aTaskExecutor =
         Arc::new(|_tid: &str, _cid: &str, text: &str| Ok(text.to_string()));
     let mut server: A2aServerHandle =
-        start_a2a_server("127.0.0.1:0", card, None, executor).expect("start server");
+        A2aServerHandle::start_server("127.0.0.1:0", card, None, executor).expect("start server");
     let client: HttpClient = HttpClient::builder().build();
     let mut bad_json_req: RequestBuilder = client.post(server.endpoint_url());
     let _: &mut RequestBuilder = bad_json_req.header("Content-Type", "application/json");
@@ -296,10 +301,11 @@ fn a2a_tools_integrate_with_coordination_filter_call_trace_and_runtime_dispatche
         s.pointer("/function/name").and_then(|v: &Value| v.as_str()) == Some(TOOL_A2A_SEND_TASK)
     });
     assert!(has_send_tool);
-    let card: A2aAgentCard = build_local_a2a_agent_card(&engine, "", Some("E2E Peer"), None);
-    let executor: A2aTaskExecutor = build_default_a2a_executor(engine.clone());
+    let card: A2aAgentCard =
+        A2aServerHandle::build_local_agent_card(&engine, "", Some("E2E Peer"), None);
+    let executor: A2aTaskExecutor = A2aServerHandle::build_default_executor(engine.clone());
     let mut server: A2aServerHandle =
-        start_a2a_server("127.0.0.1:0", card, None, executor).expect("start server");
+        A2aServerHandle::start_server("127.0.0.1:0", card, None, executor).expect("start server");
     let send_call: LlmToolCall = LlmToolCall::new(
         "call-a2a-1".to_string(),
         TOOL_A2A_SEND_TASK.to_string(),
@@ -310,7 +316,7 @@ fn a2a_tools_integrate_with_coordination_filter_call_trace_and_runtime_dispatche
         .to_string(),
     );
     let (tool_out, mutated, approval): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&engine, &send_call);
+        ProviderStepResponse::execute_agent_tool_call(&engine, &send_call);
     assert!(!mutated);
     assert!(approval.is_none());
     let parsed: Value = from_str::<Value>(&tool_out).expect("parse tool output");

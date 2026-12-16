@@ -7,7 +7,7 @@ fn boot_overlay_app(
     home: &Path,
     ws: &Path,
 ) -> (App, AgentClientState) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         platform,
         RenderMode::Software,
@@ -16,7 +16,7 @@ fn boot_overlay_app(
         ws.to_path_buf(),
         PermissionMode::AutoSafe,
     );
-    create_agent_app_for_platform_with_home(spec, Some(home.to_path_buf())).unwrap()
+    AgentClientState::create_app_for_platform_with_home(spec, Some(home.to_path_buf())).unwrap()
 }
 
 fn assert_drawer_beneath_code_viewer(state: &AgentClientState, drawer: OverlayLayer, ctx: &str) {
@@ -235,12 +235,15 @@ fn unified_sidebar_scroll_and_mobile_files_bottom_sheet_geometry_and_audit() {
 #[test]
 fn crash_proofing_extreme_viewports_safe_clamp_reentrant_toggles_and_utf8_safety() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    assert_eq!(safe_clamp_f32(f32::NAN, 10.0, 20.0), 10.0);
-    assert_eq!(safe_clamp_f32(f32::INFINITY, 10.0, 20.0), 20.0);
-    assert_eq!(safe_clamp_f32(f32::NEG_INFINITY, 10.0, 20.0), 10.0);
-    assert_eq!(safe_clamp_f32(15.0, 30.0, 10.0), 15.0);
-    assert_eq!(safe_clamp_f32(5.0, 30.0, 10.0), 10.0);
-    assert_eq!(safe_clamp_f32(50.0, 30.0, 10.0), 30.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::NAN, 10.0, 20.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(f32::INFINITY, 10.0, 20.0), 20.0);
+    assert_eq!(
+        AgentSafeSync::clamp_f32(f32::NEG_INFINITY, 10.0, 20.0),
+        10.0
+    );
+    assert_eq!(AgentSafeSync::clamp_f32(15.0, 30.0, 10.0), 15.0);
+    assert_eq!(AgentSafeSync::clamp_f32(5.0, 30.0, 10.0), 10.0);
+    assert_eq!(AgentSafeSync::clamp_f32(50.0, 30.0, 10.0), 30.0);
     assert!(compute_bottom_sheet_height(0.0).is_finite());
     assert!(compute_bottom_sheet_height(-100.0).is_finite());
     assert!(compute_bottom_sheet_height(f32::NAN).is_finite());

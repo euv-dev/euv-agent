@@ -292,3 +292,83 @@ impl LiveVisionFrame {
         vision_json_obj(entries)
     }
 }
+
+/// Static associated API wrappers on `LiveVisionFrame`.
+impl LiveVisionFrame {
+    /// Builds a validated [`LiveVisionFrame`] from raw encoded image bytes (`JPEG`/`PNG`/`WebP`/`BMP`) and optional RGBA8 preview data.
+    ///
+    /// # Arguments
+    ///
+    /// - `VisionCaptureSource` - Capture source (`Camera` or `Screen`).
+    /// - `Option<CameraFacing>` - Active camera facing when `source == Camera`, or `None` for screen frames.
+    /// - `&str` - Caller-provided MIME type hint (refined by header inspection when recognized).
+    /// - `Vec<u8>` - Raw encoded image bytes.
+    /// - `Option<(u32, u32, Vec<u8>)>` - Optional `(width, height, rgba_pixels)` preview buffer (automatically downscaled to `VISION_PREVIEW_MAX_EDGE_PX`).
+    /// - `u64` - Capture Unix epoch timestamp in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LiveVisionFrame, String>` - Validated live vision frame or diagnostic error.
+    pub fn build_from_encoded(
+        source: VisionCaptureSource,
+        facing: Option<CameraFacing>,
+        mime_type: &str,
+        encoded_bytes: Vec<u8>,
+        rgba_preview: Option<(u32, u32, Vec<u8>)>,
+        captured_at_epoch_secs: u64,
+    ) -> Result<LiveVisionFrame, String> {
+        build_live_vision_frame_from_encoded(
+            source,
+            facing,
+            mime_type,
+            encoded_bytes,
+            rgba_preview,
+            captured_at_epoch_secs,
+        )
+    }
+
+    /// Captures a live camera frame for `facing` using the native OS backend (`AVFoundation`, `V4L2`, or `DirectShow`).
+    ///
+    /// # Arguments
+    ///
+    /// - `CameraFacing` - Desired front or back lens orientation.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LiveVisionFrame, String>` - Captured live camera frame or diagnostic error.
+    pub fn capture_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame, String> {
+        capture_live_camera_frame(facing)
+    }
+
+    /// Captures a live desktop screen frame using the native OS backend, resized for multimodal LLM vision with an RGBA8 preview thumbnail.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LiveVisionFrame, String>` - Captured live screen frame or diagnostic error.
+    pub fn capture_screen_frame() -> Result<LiveVisionFrame, String> {
+        capture_live_screen_frame()
+    }
+
+    /// Returns the current Unix epoch timestamp in seconds (or `0` on WebAssembly).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Whole seconds elapsed since the Unix epoch.
+    #[must_use]
+    pub fn current_epoch_secs() -> u64 {
+        current_vision_epoch_secs()
+    }
+
+    /// Decodes an RFC 4648 base64 string (ignoring ASCII whitespace and optional `data:...;base64,` prefix) into raw bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Base64 text or inline data URI string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Decoded binary bytes or validation error.
+    pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
+        decode_base64_standard(input)
+    }
+}

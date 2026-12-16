@@ -26,17 +26,18 @@ impl AgentPlugin for ExternalDynamicPlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let req_trigger: String = normalize_slash_trigger(request.get_trigger());
+        let req_trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         let matched: &PluginSlashCommandSpec =
             self.get_manifest()
                 .get_commands()
                 .iter()
                 .find(|spec: &&PluginSlashCommandSpec| {
-                    normalize_slash_trigger(spec.get_trigger()) == req_trigger
-                        || spec
-                            .get_aliases()
-                            .iter()
-                            .any(|alias: &String| normalize_slash_trigger(alias) == req_trigger)
+                    let matches_trigger: bool =
+                        PluginManifest::normalize_slash_trigger(spec.get_trigger()) == req_trigger;
+                    let matches_alias: bool = spec.get_aliases().iter().any(|alias: &String| {
+                        PluginManifest::normalize_slash_trigger(alias) == req_trigger
+                    });
+                    matches_trigger || matches_alias
                 })?;
         let ws_path: String = host.get_workspace_root().to_string_lossy().to_string();
         let ws_name: String = host.workspace_name();
@@ -116,5 +117,55 @@ impl AgentPlugin for ExternalDynamicPlugin {
             format!("Executed tool {}", tool_spec.get_name()),
         );
         Some(outcome)
+    }
+}
+
+/// Static associated API wrappers on `ExternalDynamicPlugin`.
+impl ExternalDynamicPlugin {
+    /// Generates a ready-to-import `plugin.json` template for 1-click dynamic plugin testing.
+    ///
+    /// # Arguments
+    ///
+    /// - `SamplePluginKind` - Sample plugin archetype to generate.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Valid formatted `plugin.json` manifest string.
+    #[must_use]
+    pub fn generate_sample_manifest(kind: SamplePluginKind) -> String {
+        generate_sample_plugin_manifest(kind)
+    }
+
+    /// Recursively interpolates template placeholders inside declarative [`DynamicUiBlock`] text fields.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DynamicUiBlock` - Source declarative UI block template.
+    /// - `&[(&str, &str)]` - Ordered `(placeholder, replacement)` pairs.
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicUiBlock` - Interpolated native UI block ready for GPU rendering.
+    #[must_use]
+    pub fn render_block_template_vars(
+        block: &DynamicUiBlock,
+        vars: &[(&str, &str)],
+    ) -> DynamicUiBlock {
+        render_block_template_vars(block, vars)
+    }
+
+    /// Replaces template placeholders from `vars` inside `template`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source template text.
+    /// - `&[(&str, &str)]` - Ordered `(placeholder, replacement)` pairs.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Interpolated output string.
+    #[must_use]
+    pub fn render_template_vars(template: &str, vars: &[(&str, &str)]) -> String {
+        render_template_vars(template, vars)
     }
 }

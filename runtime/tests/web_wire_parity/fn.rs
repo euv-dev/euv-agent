@@ -23,7 +23,7 @@ fn build_provider_request_headers_covers_all_four_wire_protocols_and_custom_head
         "gpt-4o",
     );
     let chat_headers: Vec<(String, String)> =
-        build_provider_request_headers(&openai_chat, "sk-chat", true);
+        ProviderStepResponse::build_provider_request_headers(&openai_chat, "sk-chat", true);
     assert!(chat_headers.contains(&("Content-Type".to_string(), "application/json".to_string())));
     assert!(chat_headers.contains(&("Authorization".to_string(), "Bearer sk-chat".to_string(),)));
     assert!(chat_headers.contains(&("X-Custom-Org".to_string(), "euv".to_string())));
@@ -34,7 +34,7 @@ fn build_provider_request_headers_covers_all_four_wire_protocols_and_custom_head
         "gpt-5",
     );
     let resp_headers: Vec<(String, String)> =
-        build_provider_request_headers(&openai_resp, "sk-resp", false);
+        ProviderStepResponse::build_provider_request_headers(&openai_resp, "sk-resp", false);
     assert!(
         !resp_headers
             .iter()
@@ -48,7 +48,7 @@ fn build_provider_request_headers_covers_all_four_wire_protocols_and_custom_head
         "claude-sonnet-4-5",
     );
     let anth_headers: Vec<(String, String)> =
-        build_provider_request_headers(&anth, "sk-ant-key", true);
+        ProviderStepResponse::build_provider_request_headers(&anth, "sk-ant-key", true);
     assert!(anth_headers.contains(&("x-api-key".to_string(), "sk-ant-key".to_string())));
     assert!(anth_headers.contains(&("anthropic-version".to_string(), "2023-06-01".to_string())));
 
@@ -58,11 +58,11 @@ fn build_provider_request_headers_covers_all_four_wire_protocols_and_custom_head
         "gemini-2.5-pro",
     );
     let gem_headers: Vec<(String, String)> =
-        build_provider_request_headers(&gemini, "gm-key", true);
+        ProviderStepResponse::build_provider_request_headers(&gemini, "gm-key", true);
     assert!(gem_headers.contains(&("x-goog-api-key".to_string(), "gm-key".to_string())));
 
     let keyless_headers: Vec<(String, String)> =
-        build_provider_request_headers(&openai_chat, "", false);
+        ProviderStepResponse::build_provider_request_headers(&openai_chat, "", false);
     assert!(
         !keyless_headers
             .iter()
@@ -77,7 +77,8 @@ fn build_provider_models_url_and_parse_models_response_cover_all_formats() {
         "https://api.openai.com/v1/",
         "gpt-4o",
     );
-    let openai_url: String = build_provider_models_url(&openai).expect("valid openai url");
+    let openai_url: String =
+        ProviderStepResponse::build_provider_models_url(&openai).expect("valid openai url");
     assert_eq!(openai_url, "https://api.openai.com/v1/models");
 
     let anth_root: ModelProviderProfile = sample_profile(
@@ -85,7 +86,8 @@ fn build_provider_models_url_and_parse_models_response_cover_all_formats() {
         "https://api.anthropic.com",
         "claude-sonnet-4-5",
     );
-    let anth_url: String = build_provider_models_url(&anth_root).expect("valid anthropic url");
+    let anth_url: String =
+        ProviderStepResponse::build_provider_models_url(&anth_root).expect("valid anthropic url");
     assert_eq!(anth_url, "https://api.anthropic.com/v1/models");
 
     let anth_v1: ModelProviderProfile = sample_profile(
@@ -93,12 +95,14 @@ fn build_provider_models_url_and_parse_models_response_cover_all_formats() {
         "https://api.anthropic.com/v1",
         "claude-sonnet-4-5",
     );
-    let anth_v1_url: String = build_provider_models_url(&anth_v1).expect("valid anthropic v1 url");
+    let anth_v1_url: String =
+        ProviderStepResponse::build_provider_models_url(&anth_v1).expect("valid anthropic v1 url");
     assert_eq!(anth_v1_url, "https://api.anthropic.com/v1/models");
 
     let openai_body: &str = r#"{"data":[{"id":"gpt-4o"},{"id":"o3-mini"},{"id":"gpt-4o"}]}"#;
     let openai_ids: Vec<String> =
-        parse_provider_models_response(&openai_url, openai_body).expect("parse openai models");
+        ProviderStepResponse::parse_provider_models_response(&openai_url, openai_body)
+            .expect("parse openai models");
     assert_eq!(
         openai_ids,
         vec!["gpt-4o".to_string(), "o3-mini".to_string()]
@@ -106,16 +110,21 @@ fn build_provider_models_url_and_parse_models_response_cover_all_formats() {
 
     let gemini_body: &str =
         r#"{"models":[{"name":"models/gemini-2.5-pro"},{"id":"gemini-2.5-flash"}]}"#;
-    let gemini_ids: Vec<String> =
-        parse_provider_models_response("https://example.test/models", gemini_body)
-            .expect("parse gemini models");
+    let gemini_ids: Vec<String> = ProviderStepResponse::parse_provider_models_response(
+        "https://example.test/models",
+        gemini_body,
+    )
+    .expect("parse gemini models");
     assert_eq!(
         gemini_ids,
         vec!["gemini-2.5-flash".to_string(), "gemini-2.5-pro".to_string(),]
     );
 
-    let bad_err: String = parse_provider_models_response("https://example.test/models", "not-json")
-        .expect_err("invalid json should fail");
+    let bad_err: String = ProviderStepResponse::parse_provider_models_response(
+        "https://example.test/models",
+        "not-json",
+    )
+    .expect_err("invalid json should fail");
     assert!(bad_err.contains("invalid JSON"));
 }
 
@@ -163,7 +172,7 @@ fn sse_stream_parser_handles_chunked_multibyte_and_all_four_wire_protocols() {
         "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi Web\"}\n",
         "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n"
     );
-    let resp_out: ProviderStepResponse = parse_sse_chunk_for_protocol(
+    let resp_out: ProviderStepResponse = ProviderStepResponse::parse_sse_chunk_for_protocol(
         ProviderWireApi::OpenAiResponses,
         responses_sse,
         &mut |is_r: bool, s: &str| {
@@ -188,7 +197,7 @@ fn sse_stream_parser_handles_chunked_multibyte_and_all_four_wire_protocols() {
         "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Claude reply\"}}\n",
         "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":12}}\n"
     );
-    let anth_out: ProviderStepResponse = parse_sse_chunk_for_protocol(
+    let anth_out: ProviderStepResponse = ProviderStepResponse::parse_sse_chunk_for_protocol(
         ProviderWireApi::AnthropicMessages,
         anth_sse,
         &mut |is_r: bool, s: &str| {
@@ -210,7 +219,7 @@ fn sse_stream_parser_handles_chunked_multibyte_and_all_four_wire_protocols() {
         "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hmm\",\"thought\":true}]}}]}\n",
         "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Gemini reply\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":22,\"candidatesTokenCount\":8}}\n"
     );
-    let gem_out: ProviderStepResponse = parse_sse_chunk_for_protocol(
+    let gem_out: ProviderStepResponse = ProviderStepResponse::parse_sse_chunk_for_protocol(
         ProviderWireApi::GeminiGenerateContent,
         gem_sse,
         &mut |is_r: bool, s: &str| {
@@ -241,8 +250,10 @@ fn parse_provider_response_detailed_handles_non_streaming_json_and_multimodal_pa
             "completion_tokens": 7
         }
     });
-    let parsed_chat: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &chat_json);
+    let parsed_chat: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiChat,
+        &chat_json,
+    );
     assert_eq!(parsed_chat.get_text(), "Direct JSON reply");
     assert_eq!(parsed_chat.get_prompt_tokens(), 11);
     assert_eq!(parsed_chat.get_completion_tokens(), 7);
@@ -254,8 +265,10 @@ fn parse_provider_response_detailed_handles_non_streaming_json_and_multimodal_pa
         }],
         "usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 3 }
     });
-    let parsed_gem: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::GeminiGenerateContent, &gem_json);
+    let parsed_gem: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::GeminiGenerateContent,
+        &gem_json,
+    );
     assert_eq!(parsed_gem.get_text(), "Truncated");
     assert!(parsed_gem.get_was_truncated());
 
@@ -273,10 +286,14 @@ fn parse_provider_response_detailed_handles_non_streaming_json_and_multimodal_pa
         String::new(),
     );
     let _: &mut LlmChatMessage = user_msg.set_attachments(vec![att]);
-    let web_tools: Vec<Value> = build_web_client_safe_tool_schemas();
+    let web_tools: Vec<Value> = ProviderStepResponse::build_web_client_safe_tool_schemas();
     assert!(!web_tools.is_empty());
-    let (url, payload): (String, Value) =
-        build_provider_request_payload(&profile, &[user_msg], &web_tools, true);
+    let (url, payload): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &profile,
+        &[user_msg],
+        &web_tools,
+        true,
+    );
     assert_eq!(url, "https://api.openai.com/v1/chat/completions");
     assert_eq!(payload["stream"], Value::Bool(true));
     let payload_text: String = payload.to_string();
@@ -286,7 +303,7 @@ fn parse_provider_response_detailed_handles_non_streaming_json_and_multimodal_pa
 
 #[test]
 fn format_web_fetch_error_emits_actionable_cors_hint_and_preserves_http_errors() {
-    let cors_msg: String = format_web_fetch_error(
+    let cors_msg: String = ProviderStepResponse::format_web_fetch_error(
         "https://api.openai.com/v1/chat/completions",
         "TypeError: Failed to fetch",
     );
@@ -295,19 +312,23 @@ fn format_web_fetch_error_emits_actionable_cors_hint_and_preserves_http_errors()
     assert!(cors_msg.contains("euv-agent"));
     assert!(!cors_msg.contains("direct native HTTP LLM client requires native host runtime"));
 
-    let load_failed: String =
-        format_web_fetch_error("https://api.anthropic.com/v1/messages", "Load failed");
+    let load_failed: String = ProviderStepResponse::format_web_fetch_error(
+        "https://api.anthropic.com/v1/messages",
+        "Load failed",
+    );
     assert!(load_failed.contains("CORS"));
 
-    let http_err: String = format_web_fetch_error(
+    let http_err: String = ProviderStepResponse::format_web_fetch_error(
         "https://api.openai.com/v1/chat/completions",
         "Upstream HTTP 401: invalid api key",
     );
     assert!(http_err.contains("401"));
     assert!(!http_err.contains("CORS"));
 
-    let empty_err: String =
-        format_web_fetch_error("https://api.openai.com/v1/chat/completions", "   ");
+    let empty_err: String = ProviderStepResponse::format_web_fetch_error(
+        "https://api.openai.com/v1/chat/completions",
+        "   ",
+    );
     assert!(empty_err.contains("CORS"));
 }
 
@@ -323,8 +344,10 @@ fn parse_provider_response_detailed_covers_responses_and_anthropic_and_sse_edge_
         ],
         "usage": { "input_tokens": 9, "output_tokens": 4 }
     });
-    let parsed_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiResponses, &resp_json);
+    let parsed_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiResponses,
+        &resp_json,
+    );
     assert_eq!(parsed_resp.get_text(), "partial");
     assert!(parsed_resp.get_was_truncated());
     assert_eq!(parsed_resp.get_tool_calls().len(), 1);
@@ -339,8 +362,10 @@ fn parse_provider_response_detailed_covers_responses_and_anthropic_and_sse_edge_
         ],
         "usage": { "input_tokens": 10, "cache_creation_input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": 6 }
     });
-    let parsed_anth: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::AnthropicMessages, &anth_json);
+    let parsed_anth: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::AnthropicMessages,
+        &anth_json,
+    );
     assert_eq!(parsed_anth.get_text(), "answer");
     assert_eq!(parsed_anth.get_prompt_tokens(), 15);
     assert_eq!(parsed_anth.get_thinking_blocks().len(), 2);
@@ -383,7 +408,7 @@ fn parse_provider_response_detailed_covers_responses_and_anthropic_and_sse_edge_
     assert_eq!(final_anth.get_thinking_blocks().len(), 2);
 
     let mut resp_inc_r: String = String::new();
-    let resp_inc: ProviderStepResponse = parse_sse_chunk_for_protocol(
+    let resp_inc: ProviderStepResponse = ProviderStepResponse::parse_sse_chunk_for_protocol(
         ProviderWireApi::OpenAiResponses,
         "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"output\":[{\"type\":\"reasoning\",\"summary\":[{\"text\":\"why\"}]}]}}\n",
         &mut |is_r: bool, s: &str| {
@@ -396,7 +421,7 @@ fn parse_provider_response_detailed_covers_responses_and_anthropic_and_sse_edge_
     assert_eq!(resp_inc_r, "why");
 
     let mut gem_calls_text: String = String::new();
-    let gem_fc: ProviderStepResponse = parse_sse_chunk_for_protocol(
+    let gem_fc: ProviderStepResponse = ProviderStepResponse::parse_sse_chunk_for_protocol(
         ProviderWireApi::GeminiGenerateContent,
         "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"render_euv_ui\",\"args\":{\"type\":\"callout\"}},\"thoughtSignature\":\"ts1\"}]},\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":7,\"candidatesTokenCount\":2,\"cachedContentTokenCount\":3}}\n",
         &mut |_: bool, s: &str| {
@@ -416,7 +441,7 @@ fn consume_remote_sse_line_is_public_and_decodes_remote_pc_stream_frames() {
     let delta_line: String = format!("data: {}", to_string(&delta_wire).expect("encode wire"));
     let mut received: Vec<String> = Vec::new();
     let res: Option<Result<LlmAgentTurnResult, String>> =
-        consume_remote_sse_line(&delta_line, &mut |ev: LlmStreamEvent| {
+        PeerBridgeClient::consume_remote_sse_line(&delta_line, &mut |ev: LlmStreamEvent| {
             if let LlmStreamEvent::Delta(chunk) = ev {
                 received.push(chunk);
             }

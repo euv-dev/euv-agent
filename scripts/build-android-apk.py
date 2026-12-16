@@ -642,8 +642,8 @@ def generate_host_project(
     host_lib_rs = host_lib_tmpl
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "use euv_example::{ShowcaseState, create_showcase_app_for_platform};",
-        "use euv_agent_app::{AgentClientState, create_agent_app_for_mobile_host, has_mobile_background_work, on_mobile_attachment_picked, on_mobile_foreground_resume, on_mobile_persistent_storage_ready, on_mobile_qr_code_scanned, on_mobile_vision_frame_captured, on_mobile_workspace_directory_picked, register_native_voice_bridge_hooks, register_native_voice_extended_hooks};",
+        "use euv_example::ShowcaseState;",
+        "use euv_agent_app::{AgentClientState, VoiceEngineHandle};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -660,8 +660,8 @@ def generate_host_project(
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "    let Ok((mut app, state)) = create_showcase_app_for_platform(",
-        "    register_android_voice_hooks(env, cls);\n    let Ok((mut app, state)) = create_agent_app_for_mobile_host(",
+        "    let Ok((mut app, state)) = ShowcaseState::create_app_for_platform(",
+        "    register_android_voice_hooks(env, cls);\n    let Ok((mut app, state)) = AgentClientState::create_app_for_mobile_host(",
         "host_lib create call",
     )
     host_lib_rs = replace_exact(
@@ -672,8 +672,8 @@ def generate_host_project(
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "        || h.app.has_pending_work()\n        || is_frame_needed()",
-        "        || h.app.has_pending_work()\n        || has_mobile_background_work(&h.state)\n        || h.state.has_pending_mobile_runtime_work()\n        || is_frame_needed()",
+        "        || h.app.has_pending_work()\n        || Context::is_frame_needed()",
+        "        || h.app.has_pending_work()\n        || AgentClientState::has_mobile_background_work(&h.state)\n        || h.state.has_pending_mobile_runtime_work()\n        || Context::is_frame_needed()",
         "host_lib needs_frame poll",
     )
     host_lib_rs = replace_exact(
@@ -693,10 +693,10 @@ def generate_host_project(
         "    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };\n    h.app.dispatch_system_event(ev);",
         (
             "    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };\n"
+            "    h.app.dispatch_system_event(ev);\n"
             "    if tag == 3 {\n"
-            "        let _: bool = on_mobile_foreground_resume(&h.state);\n"
-            "    }\n"
-            "    h.app.dispatch_system_event(ev);"
+            "        let _: bool = AgentClientState::on_mobile_foreground_resume(&h.state);\n"
+            "    }"
         ),
         "host_lib foreground lifecycle flush",
     )
@@ -961,12 +961,12 @@ fn register_android_voice_hooks(env: JniEnv, cls: JClass) {
             VOICE_STT_FILE_METHOD.store(stt_mid, Ordering::Release);
         }
     }
-    register_native_voice_bridge_hooks(
+    VoiceEngineHandle::register_native_bridge_hooks(
         Some(std::sync::Arc::new(android_voice_play_wav_hook)),
         Some(std::sync::Arc::new(android_voice_tts_speak_hook)),
         Some(std::sync::Arc::new(android_voice_stop_hook)),
     );
-    register_native_voice_extended_hooks(
+    VoiceEngineHandle::register_native_extended_hooks(
         Some(std::sync::Arc::new(android_voice_is_speaking_hook)),
         Some(std::sync::Arc::new(android_voice_stt_transcribe_hook)),
     );
@@ -983,7 +983,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeHasActiveBa
             return 0;
         }
         let h: &EuvAndroidHandle = unsafe { &*(ptr as *const EuvAndroidHandle) };
-        if has_mobile_background_work(&h.state) {
+        if AgentClientState::has_mobile_background_work(&h.state) {
             1
         } else {
             0
@@ -1004,7 +1004,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnForegroun
         }
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-        if on_mobile_foreground_resume(&h.state) {
+        if AgentClientState::on_mobile_foreground_resume(&h.state) {
             1
         } else {
             0
@@ -1026,7 +1026,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativePollBackgro
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let _: bool = h.state.poll_mobile_runtime();
-        if has_mobile_background_work(&h.state) {
+        if AgentClientState::has_mobile_background_work(&h.state) {
             1
         } else {
             0
@@ -1049,7 +1049,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let picked: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
-        if on_mobile_workspace_directory_picked(&h.state, &picked) {
+        if AgentClientState::on_mobile_workspace_directory_picked(&h.state, &picked) {
             1
         } else {
             0
@@ -1072,7 +1072,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let payload: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
-        if on_mobile_qr_code_scanned(&h.state, &payload) {
+        if AgentClientState::on_mobile_qr_code_scanned(&h.state, &payload) {
             1
         } else {
             0
@@ -1095,7 +1095,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnPersisten
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let persistent_home: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
-        if on_mobile_persistent_storage_ready(&h.state, &persistent_home) {
+        if AgentClientState::on_mobile_persistent_storage_ready(&h.state, &persistent_home) {
             1
         } else {
             0
@@ -1122,7 +1122,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
         let source: String = read_jni_utf8(env, source_bytes).unwrap_or_default();
         let facing: String = read_jni_utf8(env, facing_bytes).unwrap_or_default();
         let base64_jpeg: String = read_jni_utf8(env, base64_jpeg_bytes).unwrap_or_default();
-        if on_mobile_vision_frame_captured(&h.state, &source, &facing, &base64_jpeg) {
+        if AgentClientState::on_mobile_vision_frame_captured(&h.state, &source, &facing, &base64_jpeg) {
             1
         } else {
             0
@@ -1145,7 +1145,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let path: String = read_jni_utf8(env, path_bytes).unwrap_or_default();
-        if on_mobile_attachment_picked(&h.state, &path) {
+        if AgentClientState::on_mobile_attachment_picked(&h.state, &path) {
             1
         } else {
             0

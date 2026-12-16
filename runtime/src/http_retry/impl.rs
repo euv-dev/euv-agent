@@ -73,3 +73,52 @@ impl HttpRetryPolicy {
         exp_ms.saturating_add(jitter_ms).min(cap_ms)
     }
 }
+
+/// Static associated API wrappers on `HttpRetryPolicy`.
+impl HttpRetryPolicy {
+    /// Classifies an HTTP status and/or transport diagnostic into [`HttpRetryDisposition`].
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<u16>` - Upstream HTTP status code when a response was received.
+    /// - `&str` - Transport or formatted error diagnostic text.
+    ///
+    /// # Returns
+    ///
+    /// - `HttpRetryDisposition` - `Retryable` for transient faults or `NonRetryable` for immediate fast-fail.
+    #[must_use]
+    pub fn classify_failure(status: Option<u16>, error_text: &str) -> HttpRetryDisposition {
+        classify_http_failure(status, error_text)
+    }
+
+    /// Formats a consistent upstream HTTP status failure diagnostic with extracted structured error detail.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target request URL.
+    /// - `u16` - Upstream HTTP status code.
+    /// - `&str` - Raw upstream error body.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted diagnostic string containing status code, URL, and structured detail.
+    #[must_use]
+    pub fn format_status_error(url: &str, status: u16, body: &str) -> String {
+        format_http_status_error(url, status, body)
+    }
+
+    /// Parses an HTTP `Retry-After` header seconds value clamped safely to `1..=cap_secs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `Retry-After` header value.
+    /// - `u64` - Maximum safe delay cap in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Parsed delay in seconds clamped to `1..=cap_secs`, or `None` if absent/unparseable.
+    #[must_use]
+    pub fn parse_retry_after_secs(header_value: &str, cap_secs: u64) -> Option<u64> {
+        parse_retry_after_secs(header_value, cap_secs)
+    }
+}

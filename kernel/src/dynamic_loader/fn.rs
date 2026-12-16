@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `String` - Interpolated output string.
 #[must_use]
-pub fn render_template_vars(template: &str, vars: &[(&str, &str)]) -> String {
+pub(crate) fn render_template_vars(template: &str, vars: &[(&str, &str)]) -> String {
     let mut out: String = template.to_string();
     for (key, val) in vars.iter() {
         out = out.replace(key, val);
@@ -30,7 +30,10 @@ pub fn render_template_vars(template: &str, vars: &[(&str, &str)]) -> String {
 ///
 /// - `DynamicUiBlock` - Interpolated native UI block ready for GPU rendering.
 #[must_use]
-pub fn render_block_template_vars(block: &DynamicUiBlock, vars: &[(&str, &str)]) -> DynamicUiBlock {
+pub(crate) fn render_block_template_vars(
+    block: &DynamicUiBlock,
+    vars: &[(&str, &str)],
+) -> DynamicUiBlock {
     match block {
         DynamicUiBlock::Callout {
             title,
@@ -109,7 +112,7 @@ pub fn render_block_template_vars(block: &DynamicUiBlock, vars: &[(&str, &str)])
 /// # Returns
 ///
 /// - `Result<PluginManifest, PluginActionError>` - Sanitized validated external plugin manifest.
-pub fn parse_external_manifest_json(
+pub(crate) fn parse_external_manifest_json(
     raw_json: &str,
     source_dir: Option<&Path>,
     manifest_path: Option<&Path>,
@@ -140,7 +143,7 @@ pub fn parse_external_manifest_json(
         hot_reloadable,
     );
     let _: &mut PluginManifest = manifest.set_entrypoint(Some(entrypoint));
-    validate_plugin_manifest(&manifest)?;
+    PluginManifest::validate(&manifest)?;
     Ok(manifest)
 }
 
@@ -155,7 +158,7 @@ pub fn parse_external_manifest_json(
 /// # Returns
 ///
 /// - `Result<ExternalDynamicPlugin, PluginActionError>` - Ready-to-register external dynamic plugin instance.
-pub fn load_external_plugin_from_json(
+pub(crate) fn load_external_plugin_from_json(
     raw_json: &str,
     source_dir: Option<&Path>,
     manifest_path: Option<&Path>,
@@ -175,7 +178,7 @@ pub fn load_external_plugin_from_json(
 ///
 /// - `Result<ExternalDynamicPlugin, PluginActionError>` - Loaded dynamic plugin or I/O / WASM error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load_external_plugin_from_dir(
+pub(crate) fn load_external_plugin_from_dir(
     path: &Path,
 ) -> Result<ExternalDynamicPlugin, PluginActionError> {
     let (source_dir, manifest_path): (PathBuf, PathBuf) = if path.is_file() {
@@ -202,7 +205,7 @@ pub fn load_external_plugin_from_dir(
 ///
 /// - `Result<ExternalDynamicPlugin, PluginActionError>` - Always [`PluginActionError::UnsupportedOnWasm`] on `wasm32`.
 #[cfg(target_arch = "wasm32")]
-pub fn load_external_plugin_from_dir(
+pub(crate) fn load_external_plugin_from_dir(
     path: &Path,
 ) -> Result<ExternalDynamicPlugin, PluginActionError> {
     let _: &Path = path;
@@ -221,7 +224,7 @@ pub fn load_external_plugin_from_dir(
 ///
 /// - `String` - Valid formatted `plugin.json` manifest string.
 #[must_use]
-pub fn generate_sample_plugin_manifest(kind: SamplePluginKind) -> String {
+pub(crate) fn generate_sample_plugin_manifest(kind: SamplePluginKind) -> String {
     match kind {
         SamplePluginKind::Command => SAMPLE_COMMAND_MANIFEST_JSON.to_string(),
         SamplePluginKind::CliTool => SAMPLE_CLI_TOOL_MANIFEST_JSON.to_string(),

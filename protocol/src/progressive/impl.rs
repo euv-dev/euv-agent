@@ -386,3 +386,62 @@ impl ProgressiveContextState {
         out
     }
 }
+
+/// Static associated API wrappers on `ParsedFrontmatter`.
+impl ParsedFrontmatter {
+    /// Estimates the token count of UTF-8 text deterministically using a four-character heuristic.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Text content to measure.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Estimated non-negative token count.
+    #[must_use]
+    pub fn estimate_tokens(text: &str) -> usize {
+        estimate_tokens(text)
+    }
+
+    /// Validates that a Tier 2 relative resource path stays strictly inside the owning skill root.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate relative resource path.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the path is non-empty, relative, and contains no parent-directory traversal.
+    #[must_use]
+    pub fn is_safe_resource_rel_path(rel_path: &str) -> bool {
+        is_safe_resource_rel_path(rel_path)
+    }
+
+    /// Parses optional YAML frontmatter from a Markdown skill or rule document.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw UTF-8 document text.
+    ///
+    /// # Returns
+    ///
+    /// - `ParsedFrontmatter` - Extracted metadata fields, globs, activation policy, and stripped body.
+    #[must_use]
+    pub fn parse(raw: &str) -> ParsedFrontmatter {
+        parse_frontmatter(raw)
+    }
+
+    /// Resolves a mainstream agent vendor identifier string into its typed `AgentRuleVendor` variant.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Lowercase vendor identifier tag.
+    ///
+    /// # Returns
+    ///
+    /// - `AgentRuleVendor` - Matched vendor variant defaulting to `AgentRuleVendor::AgentSkills`.
+    #[must_use]
+    pub fn vendor_from_tag(tag: &str) -> AgentRuleVendor {
+        vendor_from_tag(tag)
+    }
+}

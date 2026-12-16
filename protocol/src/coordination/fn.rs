@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `u64` - Estimated token count (`0` for empty input).
 #[must_use]
-pub fn estimate_coordination_tokens(text: &str) -> u64 {
+pub(crate) fn estimate_coordination_tokens(text: &str) -> u64 {
     let chars: usize = text.chars().count();
     if chars == 0 {
         return 0;
@@ -29,7 +29,7 @@ pub fn estimate_coordination_tokens(text: &str) -> u64 {
 ///
 /// - `String` - UTF-8-safe truncated string.
 #[must_use]
-pub fn truncate_chars_utf8(raw: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars_utf8(raw: &str, max_chars: usize) -> String {
     let count: usize = raw.chars().count();
     if max_chars == 0 || count <= max_chars {
         return raw.to_string();
@@ -54,7 +54,7 @@ pub fn truncate_chars_utf8(raw: &str, max_chars: usize) -> String {
 ///
 /// - `String` - Normalized single-line string.
 #[must_use]
-pub fn normalize_single_line(raw: &str, max_chars: usize) -> String {
+pub(crate) fn normalize_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed: String = raw.split_whitespace().collect::<Vec<&str>>().join(" ");
     truncate_chars_utf8(&collapsed, max_chars)
 }

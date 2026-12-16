@@ -46,6 +46,7 @@ pub(crate) const MCP_HTTP_MIME_JSON: &str = "application/json";
 pub(crate) const MCP_HTTP_ACCEPT_BOTH: &str = "application/json, text/event-stream";
 
 /// SSE frame data prefix.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_SSE_DATA_PREFIX: &str = "data:";
 
 /// JSON-RPC key `"jsonrpc"`.
@@ -97,9 +98,11 @@ pub(crate) const MCP_CLI_KEY_VERSION: &str = "version";
 pub(crate) const MCP_CLI_KEY_TOOLS: &str = "tools";
 
 /// MCP tool key `"name"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_CLI_KEY_NAME: &str = "name";
 
 /// MCP tool key `"description"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_CLI_KEY_DESCRIPTION: &str = "description";
 
 /// MCP tool schema key `"inputSchema"`.
@@ -123,21 +126,27 @@ pub(crate) const MCP_CLI_KEY_TEXT: &str = "text";
 pub(crate) const MCP_CLI_KEY_IS_ERROR: &str = "isError";
 
 /// OpenAI tool schema key `"type"`.
+#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_TYPE: &str = "type";
 
 /// OpenAI tool schema key `"function"`.
+#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_FUNCTION: &str = "function";
 
 /// OpenAI tool schema key `"parameters"`.
+#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_PARAMETERS: &str = "parameters";
 
 /// OpenAI tool schema key `"properties"`.
+#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_PROPERTIES: &str = "properties";
 
 /// OpenAI tool schema value `"function"`.
+#[cfg(test)]
 pub(crate) const MCP_SCHEMA_VAL_FUNCTION: &str = "function";
 
 /// OpenAI tool schema value `"object"`.
+#[cfg(test)]
 pub(crate) const MCP_SCHEMA_VAL_OBJECT: &str = "object";
 
 /// Default empty JSON Schema object string when an MCP tool omits `inputSchema`.
@@ -154,6 +163,7 @@ pub(crate) const ERR_MCP_EMPTY_TARGET: &str =
 pub(crate) const ERR_MCP_EMPTY_TOOL_NAME: &str = "MCP tool name must not be empty";
 
 /// Diagnostic error returned when an HTTP or SSE MCP body contains no valid JSON-RPC object.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_MCP_INVALID_RESPONSE: &str =
     "MCP response contained no valid JSON-RPC payload";
 

@@ -7,7 +7,7 @@ use super::*;
 /// - `NodeId` - Target mounted scene node handle.
 /// - `PaintStyle` - Hover paint matching idle radius and border.
 fn attach_chat_mode_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(node_id) {
@@ -40,7 +40,7 @@ fn mark_chat_mode_subtree_theme_owned(tree: &mut SceneTree, root: NodeId) {
 ///
 /// - `&[NodeId]` - Mounted subtree root node handles.
 fn mark_chat_mode_nodes_theme_owned(nodes: &[NodeId]) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for &nid in nodes {
@@ -123,17 +123,17 @@ fn build_mode_action_button(
 ) -> NodeId {
     let accent: Color = palette.get_primary();
     let idle_bg: Color = if highlighted {
-        blend_over(accent.with_alpha(CHAT_MODE_BADGE_TINT_ALPHA), surface_bg)
+        ThemeTokens::blend_over(accent.with_alpha(CHAT_MODE_BADGE_TINT_ALPHA), surface_bg)
     } else {
         palette.get_card()
     };
     let hover_bg: Color = if highlighted {
-        blend_over(
+        ThemeTokens::blend_over(
             accent.with_alpha(CHAT_MODE_BADGE_TINT_ALPHA.saturating_add(CHAT_MODE_BTN_HOVER_ALPHA)),
             surface_bg,
         )
     } else {
-        blend_over(
+        ThemeTokens::blend_over(
             palette
                 .get_foreground()
                 .with_alpha(CHAT_MODE_BTN_HOVER_ALPHA),
@@ -294,7 +294,8 @@ fn build_inline_swarm_board_card(
     } else {
         for worker in snapshot.get_workers() {
             let state_col: Color = resolve_worker_state_color(worker.get_state(), palette);
-            let pill_bg: Color = blend_over(state_col.with_alpha(CHAT_MODE_POST_BG_ALPHA), card_bg);
+            let pill_bg: Color =
+                ThemeTokens::blend_over(state_col.with_alpha(CHAT_MODE_POST_BG_ALPHA), card_bg);
             let pill_fg: Color =
                 palette.readable_foreground_with(palette.get_foreground(), pill_bg);
             let dot_style: Style = style! {
@@ -374,7 +375,7 @@ fn build_inline_swarm_board_card(
         };
         msg_children.push(empty_msg_node);
     } else {
-        let post_bg: Color = blend_over(
+        let post_bg: Color = ThemeTokens::blend_over(
             palette.get_foreground().with_alpha(CHAT_MODE_POST_BG_ALPHA),
             card_bg,
         );
@@ -498,7 +499,7 @@ fn build_inline_swarm_board_card(
             { log_col }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for child in roster_children {
@@ -527,8 +528,9 @@ fn build_inline_swarm_board_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted root container handle ready to embed inside the Chat column.
+#[cfg(test)]
 #[must_use]
-pub fn mount_active_chat_mode_banner<FToggle, FStop, FExit>(
+pub(crate) fn mount_active_chat_mode_banner<FToggle, FStop, FExit>(
     mode_sig: Signal<ChatExecutionMode>,
     board_sig: Signal<SwarmBoardSnapshot>,
     tokens: ThemeTokens,
@@ -592,13 +594,14 @@ pub(crate) fn render_active_chat_mode_banner(
         if !mode.is_active() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let accent: Color = resolve_mode_accent(&mode, lp);
         let strip_bg: Color =
-            blend_over(accent.with_alpha(CHAT_MODE_STRIP_TINT_ALPHA), lp.get_card());
-        let badge_bg: Color = blend_over(accent.with_alpha(CHAT_MODE_BADGE_TINT_ALPHA), strip_bg);
+            ThemeTokens::blend_over(accent.with_alpha(CHAT_MODE_STRIP_TINT_ALPHA), lp.get_card());
+        let badge_bg: Color =
+            ThemeTokens::blend_over(accent.with_alpha(CHAT_MODE_BADGE_TINT_ALPHA), strip_bg);
         let badge_fg: Color = lp.readable_foreground_with(accent, badge_bg);
         let summary_fg: Color = lp.readable_foreground_with(lp.get_foreground(), strip_bg);
         let badge_text: String = match &mode {
@@ -732,7 +735,7 @@ pub(crate) fn render_active_chat_mode_banner(
                 }
             }
         };
-        let ctx_a: Context = current_context();
+        let ctx_a: Context = Context::current();
         ctx_a.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for btn in action_buttons {
@@ -755,7 +758,7 @@ pub(crate) fn render_active_chat_mode_banner(
             bind_children: build_children
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let scene_for_vis: SceneHandle = ctx.get_scene().clone();
     let prev_active: Cell<bool> = Cell::new(mode_sig.get_untracked().is_active());
     let (banner_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -789,7 +792,7 @@ pub(crate) fn render_active_chat_mode_banner(
                             tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     } else {
-                        animate_reveal_exit(tree, root, is_reduced_motion());
+                        animate_reveal_exit(tree, root, ThemeTokens::is_reduced_motion());
                     }
                 },
                 (),

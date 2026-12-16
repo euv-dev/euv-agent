@@ -51,3 +51,20 @@ impl ExternalToolExecutor for RuntimeExternalToolExecutor {
         }
     }
 }
+
+/// Static associated API wrappers on `RuntimeExternalToolExecutor`.
+impl RuntimeExternalToolExecutor {
+    /// Creates a shared [`SharedToolExecutor`] backed by `engine` for injection into [`PluginHostContext`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentRuntimeEngine` - Active runtime engine enforcing workspace bounds and Permission/YOLO policy.
+    ///
+    /// # Returns
+    ///
+    /// - `SharedToolExecutor` - Shared reference-counted external tool executor handle.
+    #[must_use]
+    pub fn create_shared(engine: AgentRuntimeEngine) -> SharedToolExecutor {
+        create_shared_tool_executor(engine)
+    }
+}

@@ -785,3 +785,48 @@ impl SwarmSession {
         Ok(())
     }
 }
+
+/// Static associated API wrappers on `SwarmSession`.
+impl SwarmSession {
+    /// Returns a flat deduplicated list of mentioned roster names (including `"all"` when `@all` is present).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Board message or assistant output text.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Ordered deduplicated list of `@mention` targets.
+    #[must_use]
+    pub fn extract_mention_targets(text: &str) -> Vec<String> {
+        extract_mention_targets(text)
+    }
+
+    /// Sanitizes an arbitrary label into a valid lowercase Swarm roster name (`<= 24` chars, non-reserved).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw user or AI-generated sub-agent name.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Valid lowercase roster identifier.
+    #[must_use]
+    pub fn normalize_subagent_name(raw: &str) -> String {
+        normalize_subagent_name(raw)
+    }
+
+    /// Builds a user-triggered starter [`SubAgentProfile`] template (`"researcher"`, `"coder"`, `"reviewer"`, or `"verifier"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Starter template kind identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentProfile` - Ready-to-save sanitized starter profile.
+    #[must_use]
+    pub fn starter_subagent_template(kind: &str) -> SubAgentProfile {
+        starter_subagent_template(kind)
+    }
+}

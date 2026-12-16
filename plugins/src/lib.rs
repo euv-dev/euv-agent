@@ -65,9 +65,6 @@ use {
     euv_agent_protocol::*,
     euv_agent_runtime::{
         AnalyticsStore, AsyncSubAgentScheduler, SUBAGENTS_CONFIG_FILE_NAME, VoiceEngineHandle,
-        builtin_voice_model_catalog, default_analytics_path, default_subagents_config_path,
-        default_voice_models_dir, load_subagent_config_store, load_voice_config,
-        save_subagent_config_store, transcribe_audio_file,
     },
     lombok_macros::{Data, Getter, New},
     serde::{Deserialize, Serialize},

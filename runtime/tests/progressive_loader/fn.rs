@@ -28,7 +28,7 @@ fn progressive_filesystem_loader_enforces_zero_builtins_and_three_tiers() {
     .unwrap();
     fs::create_dir_all(skill_dir.join("docs/nested")).unwrap();
     fs::write(skill_dir.join("docs/nested/guide.md"), "# Nested Subfile\n").unwrap();
-    let mut state: ProgressiveContextState = scan_tier0_metadata(&root, None);
+    let mut state: ProgressiveContextState = ProgressiveLoader::scan_tier0_metadata(&root, None);
     let skill_meta: &SkillMetadata = state
         .get_discovered()
         .iter()
@@ -89,7 +89,7 @@ fn local_mcp_discovery_reads_json_and_toml_without_exposing_secret_values() {
         "[mcp_servers.remote_api]\nurl = \"https://mcp.example.com/sse\"\n[mcp_servers.remote_api.env]\nAPI_KEY = \"never-leak\"\n",
     )
     .unwrap();
-    let state: ProgressiveContextState = scan_tier0_metadata(&ws, Some(&home));
+    let state: ProgressiveContextState = ProgressiveLoader::scan_tier0_metadata(&ws, Some(&home));
     assert!(state.has_zero_builtins());
     assert_eq!(state.get_mcp_servers().len(), 2);
     let ws_srv: &DiscoveredMcpServer = state
@@ -123,7 +123,7 @@ fn local_mcp_toml_flushes_server_env_and_unrelated_sections() {
         "[mcp_servers.first]\ncommand = \"node\"\nargs = [\"first.js\"]\n[mcp_servers.second.env]\nTOKEN = \"secret\"\n[mcp_servers.third]\ncommand = \"python\"\ndisabled = true\n[unrelated]\nvalue = \"ignored\"\n",
     )
     .unwrap();
-    let state: ProgressiveContextState = scan_tier0_metadata(&ws, Some(&home));
+    let state: ProgressiveContextState = ProgressiveLoader::scan_tier0_metadata(&ws, Some(&home));
     assert_eq!(state.get_mcp_servers().len(), 3);
     let second: &DiscoveredMcpServer = state
         .get_mcp_servers()
@@ -236,7 +236,8 @@ fn scan_tier0_metadata_deduplicates_when_workspace_equals_user_home() {
         r#"{"mcpServers":{"demo":{"command":"node","args":["srv.js"]}}}"#,
     )
     .unwrap();
-    let state: ProgressiveContextState = scan_tier0_metadata(&shared_root, Some(&shared_root));
+    let state: ProgressiveContextState =
+        ProgressiveLoader::scan_tier0_metadata(&shared_root, Some(&shared_root));
     let matching_skills: usize = state
         .get_discovered()
         .iter()
@@ -266,7 +267,7 @@ fn scan_tier0_metadata_deduplicates_symlinked_vendor_skill_dirs() {
     .unwrap();
     fs::create_dir_all(ws.join(".agents")).unwrap();
     symlink(home.join(".agents/skills"), ws.join(".agents/skills")).unwrap();
-    let state: ProgressiveContextState = scan_tier0_metadata(&ws, Some(&home));
+    let state: ProgressiveContextState = ProgressiveLoader::scan_tier0_metadata(&ws, Some(&home));
     let matching: usize = state
         .get_discovered()
         .iter()

@@ -7,7 +7,7 @@ use super::*;
 /// - `PathBuf` - Resolved local analytics JSON file path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_analytics_path() -> PathBuf {
+pub(crate) fn default_analytics_path() -> PathBuf {
     default_persistent_data_dir().join(ANALYTICS_FILE_NAME)
 }
 
@@ -18,7 +18,7 @@ pub fn default_analytics_path() -> PathBuf {
 /// - `PathBuf` - Relative `analytics.json` path.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_analytics_path() -> PathBuf {
+pub(crate) fn default_analytics_path() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME).join(ANALYTICS_FILE_NAME)
 }
 
@@ -33,7 +33,7 @@ pub fn default_analytics_path() -> PathBuf {
 /// - `Vec<SessionUsageEvent>` - Loaded and sanitized usage events (empty when absent or unreadable).
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_analytics_events(path: &Path) -> Vec<SessionUsageEvent> {
+pub(crate) fn load_analytics_events(path: &Path) -> Vec<SessionUsageEvent> {
     let Ok(raw) = fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -60,7 +60,7 @@ pub fn load_analytics_events(path: &Path) -> Vec<SessionUsageEvent> {
 /// - `Vec<SessionUsageEvent>` - Empty vector.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_analytics_events(path: &Path) -> Vec<SessionUsageEvent> {
+pub(crate) fn load_analytics_events(path: &Path) -> Vec<SessionUsageEvent> {
     let _: &Path = path;
     Vec::new()
 }
@@ -76,7 +76,10 @@ pub fn load_analytics_events(path: &Path) -> Vec<SessionUsageEvent> {
 ///
 /// - `Result<(), String>` - `Ok(())` on durable atomic commit or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_analytics_events(path: &Path, events: &[SessionUsageEvent]) -> Result<(), String> {
+pub(crate) fn save_analytics_events(
+    path: &Path,
+    events: &[SessionUsageEvent],
+) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -103,7 +106,10 @@ pub fn save_analytics_events(path: &Path, events: &[SessionUsageEvent]) -> Resul
 ///
 /// - `Result<(), String>` - Always returns `Ok(())`.
 #[cfg(target_arch = "wasm32")]
-pub fn save_analytics_events(path: &Path, events: &[SessionUsageEvent]) -> Result<(), String> {
+pub(crate) fn save_analytics_events(
+    path: &Path,
+    events: &[SessionUsageEvent],
+) -> Result<(), String> {
     let _: (&Path, &[SessionUsageEvent]) = (path, events);
     Ok(())
 }
@@ -114,7 +120,7 @@ pub fn save_analytics_events(path: &Path, events: &[SessionUsageEvent]) -> Resul
 ///
 /// - `i32` - Local offset from UTC in seconds (e.g. `+28_800` for UTC+8).
 #[must_use]
-pub fn local_tz_offset_secs() -> i32 {
+pub(crate) fn local_tz_offset_secs() -> i32 {
     Local::now().offset().local_minus_utc()
 }
 
@@ -128,7 +134,7 @@ pub fn local_tz_offset_secs() -> i32 {
 ///
 /// - `(i32, u32, u32)` - Calendar `(year, month 1..=12, day 1..=31)`.
 #[must_use]
-pub fn civil_from_days(days_since_epoch: i64) -> (i32, u32, u32) {
+pub(crate) fn civil_from_days(days_since_epoch: i64) -> (i32, u32, u32) {
     let z: i64 = days_since_epoch + 719_468;
     let era: i64 = z.div_euclid(146_097);
     let doe: u64 = (z - era * 146_097) as u64;
@@ -158,7 +164,7 @@ pub fn civil_from_days(days_since_epoch: i64) -> (i32, u32, u32) {
 ///
 /// - `i64` - Signed day offset from `1970-01-01`.
 #[must_use]
-pub fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let adj_year: i64 = i64::from(year) - if month <= 2 { 1 } else { 0 };
     let era: i64 = adj_year.div_euclid(400);
     let yoe: u64 = (adj_year - era * 400) as u64;
@@ -384,7 +390,7 @@ fn event_bucket_key(
 ///
 /// - `AnalyticsDashboardSnapshot` - Complete chart-ready analytics snapshot.
 #[must_use]
-pub fn aggregate_session_usage(
+pub(crate) fn aggregate_session_usage(
     events: &[SessionUsageEvent],
     granularity: AnalyticsGranularity,
     now_epoch_secs: u64,

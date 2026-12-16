@@ -129,7 +129,7 @@ impl VoicePlugin {
             ],
         };
         let mut rows: Vec<Vec<String>> = Vec::new();
-        for spec in builtin_voice_model_catalog() {
+        for spec in VoiceEngineHandle::builtin_model_catalog() {
             let state_label: &str = if spec.get_is_os_builtin() {
                 VOICE_STATE_BUILTIN
             } else if installed.contains(spec.get_id().as_str()) {
@@ -455,7 +455,11 @@ impl AgentPlugin for VoicePlugin {
                 if let Some(lang) = extract_json_string(args_json, VOICE_JSON_KEY_LANGUAGE) {
                     let _: &mut VoiceConfig = cfg.set_stt_language(lang);
                 }
-                match transcribe_audio_file(Path::new(&audio_path), &cfg, &engine.models_dir()) {
+                match VoiceEngineHandle::transcribe_audio_file_with_config(
+                    Path::new(&audio_path),
+                    &cfg,
+                    &engine.models_dir(),
+                ) {
                     Ok(outcome) => {
                         let payload: String =
                             to_string(&outcome).unwrap_or_else(|_| outcome.get_text().clone());

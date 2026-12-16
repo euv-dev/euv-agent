@@ -264,81 +264,107 @@ pub(crate) const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// HTML tags whose entire inner subtree is stripped during Markdown extraction.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_STRIP_BLOCKS: [&str; 4] = ["script", "style", "noscript", "svg"];
 
 /// HTML comment opening delimiter.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_COMMENT_OPEN: &str = "<!--";
 
 /// HTML comment closing delimiter.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_COMMENT_CLOSE: &str = "-->";
 
 /// HTML `<title` opening marker.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_TITLE_OPEN: &str = "<title";
 
 /// HTML `</title>` closing marker.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_TITLE_CLOSE: &str = "</title>";
 
 /// HTML `<a` anchor tag prefix.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ANCHOR_OPEN: &str = "<a";
 
 /// HTML `</a>` closing tag marker.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ANCHOR_CLOSE: &str = "</a>";
 
 /// HTML `href=` attribute prefix.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ATTR_HREF: &str = "href=";
 
 /// DuckDuckGo search result anchor class marker.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DDG_RESULT_ANCHOR_CLASS: &str = "result__a";
 
 /// DuckDuckGo search result snippet class marker.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DDG_RESULT_SNIPPET_CLASS: &str = "result__snippet";
 
 /// DuckDuckGo outbound redirect query parameter key.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DDG_UDDG_PARAM: &str = "uddg=";
 
 /// Default export heading fallback when conversation title is blank.
+#[cfg(test)]
 pub(crate) const DEFAULT_EXPORT_TITLE: &str = "Conversation Export";
 
 /// JSON schema field key `"type"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_TYPE: &str = "type";
 
 /// JSON schema field key `"function"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_FUNCTION: &str = "function";
 
 /// JSON schema field key `"name"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_NAME: &str = "name";
 
 /// JSON schema field key `"description"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_DESCRIPTION: &str = "description";
 
 /// JSON schema field key `"parameters"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_PARAMETERS: &str = "parameters";
 
 /// JSON schema field key `"properties"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_PROPERTIES: &str = "properties";
 
 /// JSON schema field key `"required"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_REQUIRED: &str = "required";
 
 /// JSON schema field key `"items"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JKEY_ITEMS: &str = "items";
 
 /// JSON schema type `"object"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JVAL_OBJECT: &str = "object";
 
 /// JSON schema type `"function"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JVAL_FUNCTION: &str = "function";
 
 /// JSON schema type `"string"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JVAL_STRING: &str = "string";
 
 /// JSON schema type `"integer"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JVAL_INTEGER: &str = "integer";
 
 /// JSON schema type `"boolean"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JVAL_BOOLEAN: &str = "boolean";
 
 /// JSON schema type `"array"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JVAL_ARRAY: &str = "array";
 
 /// Common JSON result key `"ok"`.
@@ -430,147 +456,189 @@ pub(crate) const OMNI_KEY_ENTRY: &str = "entry";
 pub(crate) const OMNI_KEY_SENT: &str = "sent";
 
 /// Common JSON export key `"exported_at"`.
+#[cfg(test)]
 pub(crate) const OMNI_KEY_EXPORTED_AT: &str = "exported_at";
 
 /// Common JSON export key `"message_count"`.
+#[cfg(test)]
 pub(crate) const OMNI_KEY_MESSAGE_COUNT: &str = "message_count";
 
 /// Common JSON export key `"messages"`.
+#[cfg(test)]
 pub(crate) const OMNI_KEY_MESSAGES: &str = "messages";
 
 /// Fallback JSON object literal returned when serialization fails.
 pub(crate) const OMNI_EMPTY_JSON_OBJ: &str = "{}";
 
 /// Tool description for `web_search`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_WEB_SEARCH: &str =
     "Search the web and return structured titles, URLs, and snippets.";
 
 /// Tool description for `web_fetch`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_WEB_FETCH: &str =
     "Fetch an http(s) webpage following redirects and convert HTML to clean readable Markdown.";
 
 /// Tool description for `git_status`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_GIT_STATUS: &str =
     "Inspect structured read-only Git branch and working tree status for the active workspace.";
 
 /// Tool description for `git_diff`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_GIT_DIFF: &str =
     "Inspect structured read-only Git unified diff for the active workspace or a specific path.";
 
 /// Tool description for `git_log`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_GIT_LOG: &str =
     "Inspect recent read-only Git commits (hash, author, date, subject) in the active workspace.";
 
 /// Tool description for `delete_file`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_DELETE_FILE: &str =
     "Delete a regular file strictly inside the active workspace (rejects path traversal and .git).";
 
 /// Tool description for `move_file`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_MOVE_FILE: &str =
     "Move or rename a file strictly inside the active workspace (rejects path traversal and .git).";
 
 /// Tool description for `inspect_image`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_INSPECT_IMAGE: &str = "Read PNG/JPEG/GIF/WebP binary headers (dimensions, MIME, byte size) and optional bounded base64 data URI.";
 
 /// Tool description for `memory_save`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_MEMORY_SAVE: &str =
     "Persist a cross-session long-term memory entry keyed by semantic key with optional tags.";
 
 /// Tool description for `memory_search`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_MEMORY_SEARCH: &str =
     "Search cross-session long-term memories ranked by BM25 keyword relevance.";
 
 /// Tool description for `memory_delete`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_MEMORY_DELETE: &str =
     "Delete a persisted cross-session long-term memory entry by ID or key.";
 
 /// Tool description for `clipboard_read`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_CLIPBOARD_READ: &str =
     "Read UTF-8 text currently stored in the host operating system clipboard.";
 
 /// Tool description for `clipboard_write`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_CLIPBOARD_WRITE: &str =
     "Write UTF-8 text into the host operating system clipboard.";
 
 /// Tool description for `send_notification`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_SEND_NOTIFICATION: &str =
     "Send a native desktop notification with a title and body message.";
 
 /// Parameter description for `query`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_QUERY: &str = "Search query string.";
 
 /// Parameter description for `max_results`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_MAX_RESULTS: &str = "Maximum number of search results (default 8).";
 
 /// Parameter description for `endpoint`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_ENDPOINT: &str =
     "Optional custom search HTTP(S) endpoint URL override.";
 
 /// Parameter description for `url`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_URL: &str = "Target http:// or https:// URL to fetch.";
 
 /// Parameter description for `max_chars`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_MAX_CHARS: &str = "Maximum output characters (default 16000).";
 
 /// Parameter description for `path`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_PATH: &str = "Workspace-relative file path.";
 
 /// Parameter description for `staged`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_STAGED: &str = "When true, inspect staged (--cached) changes.";
 
 /// Parameter description for `limit`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_LIMIT: &str = "Maximum number of items to return.";
 
 /// Parameter description for `from`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_FROM: &str = "Workspace-relative source path.";
 
 /// Parameter description for `to`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_TO: &str = "Workspace-relative destination path.";
 
 /// Parameter description for `include_base64`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_INCLUDE_BASE64: &str =
     "When true, include bounded data:<mime>;base64,... URI for multimodal vision.";
 
 /// Parameter description for `key`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_KEY: &str = "Unique semantic key for the memory entry.";
 
 /// Parameter description for `content`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_CONTENT: &str = "Long-term memory text body to store.";
 
 /// Parameter description for `tags`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_TAGS: &str = "Optional list of string tags for retrieval.";
 
 /// Parameter description for `id_or_key`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_ID_OR_KEY: &str = "Memory entry ID or key to delete.";
 
 /// Parameter description for `text`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_TEXT: &str = "UTF-8 text to write to the clipboard.";
 
 /// Parameter description for `title`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_TITLE: &str = "Notification title text.";
 
 /// Parameter description for `body`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_BODY: &str = "Notification body message text.";
 
 /// HTML entity `&amp;`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ENT_AMP: &str = "&amp;";
 
 /// HTML entity `&lt;`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ENT_LT: &str = "&lt;";
 
 /// HTML entity `&gt;`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ENT_GT: &str = "&gt;";
 
 /// HTML entity `&quot;`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ENT_QUOT: &str = "&quot;";
 
 /// HTML entity `&apos;`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ENT_APOS: &str = "&apos;";
 
 /// HTML entity `&nbsp;`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ENT_NBSP: &str = "&nbsp;";
 
 /// HTML entity `&#39;`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_ENT_SQ: &str = "&#39;";
 
 /// HTML doctype prefix used when sniffing HTML responses.
@@ -582,6 +650,7 @@ pub(crate) const HTML_DOCTYPE_MARKER: &str = "<!doctype";
 pub(crate) const HTML_ROOT_MARKER: &str = "<html";
 
 /// Block-level HTML tag names normalized into newline boundaries during Markdown conversion.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_BLOCK_TAGS: [&str; 12] = [
     "p",
     "div",
@@ -616,15 +685,19 @@ pub(crate) const SEARCH_KEY_DESCRIPTION: &str = "description";
 pub(crate) const GIT_DIFF_TRUNCATED_NOTE: &str = "\n... [diff truncated]";
 
 /// Markdown collapsible thinking block opening wrapper used in conversation exports.
+#[cfg(test)]
 pub(crate) const EXPORT_THINKING_OPEN: &str = "<details>\n<summary>Thinking</summary>\n\n";
 
 /// Markdown collapsible thinking block closing wrapper used in conversation exports.
+#[cfg(test)]
 pub(crate) const EXPORT_THINKING_CLOSE: &str = "\n\n</details>\n\n";
 
 /// Markdown horizontal rule separator between exported messages.
+#[cfg(test)]
 pub(crate) const EXPORT_SEPARATOR: &str = "\n---\n\n";
 
 /// Fallback author label when an exported message has an empty author string.
+#[cfg(test)]
 pub(crate) const EXPORT_FALLBACK_AUTHOR: &str = "Unknown";
 
 /// Tool key `"permission_denied"` for read-only mode denials.
@@ -634,9 +707,11 @@ pub(crate) const OMNI_ERR_CODE_DENIED: &str = "permission_denied";
 pub(crate) const OMNI_KEY_CODE: &str = "code";
 
 /// Unreserved punctuation bytes exempt from query percent-encoding.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const URL_UNRESERVED_PUNCT: &[u8] = b"-_.~";
 
 /// Valid tag-name boundary bytes following an opening HTML tag prefix.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_TAG_BOUNDARY_BYTES: &[u8] = b">/ \t\r\n";
 
 /// Directory names skipped during workspace glob discovery unless explicitly named in the pattern.
@@ -697,38 +772,48 @@ pub(crate) const OMNI_KEY_SPOKEN: &str = "spoken";
 pub(crate) const OMNI_KEY_TEXT_CHARS: &str = "text_chars";
 
 /// JSON schema type literal `number`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_JVAL_NUMBER: &str = "number";
 
 /// Tool description for `glob_files`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_GLOB_FILES: &str =
     "Find workspace files matching a bounded glob pattern supporting *, **, and ?.";
 
 /// Tool description for `http_request_call`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_HTTP_REQUEST_CALL: &str = "Execute a structured HTTP GET, POST, PUT, or DELETE request with optional headers and JSON/text body under SSRF and permission guards.";
 
 /// Tool description for `speak_text`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DESC_TOOL_SPEAK_TEXT: &str =
     "Synthesize and speak text aloud via the active warm Taiwanese Breeze2 TTS engine.";
 
 /// Parameter description for `glob_files.pattern`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_GLOB_PATTERN: &str =
     "Glob pattern supporting *, **, and ? (for example '**/*.rs' or 'src/???.rs').";
 
 /// Parameter description for `http_request_call.method`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_HTTP_METHOD: &str = "HTTP method: GET, POST, PUT, or DELETE.";
 
 /// Parameter description for `http_request_call.headers`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_HTTP_HEADERS: &str =
     "Optional map of HTTP request header key-value strings.";
 
 /// Parameter description for `http_request_call.body`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_HTTP_BODY: &str =
     "Optional JSON object/array or plain text request body for POST/PUT/DELETE.";
 
 /// Parameter description for `speak_text.text`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_SPEAK_TEXT: &str = "Plain text to synthesize and speak aloud.";
 
 /// Parameter description for `speak_text.rate`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_OMNI_SPEAK_RATE: &str =
     "Optional speech rate multiplier (0.5 to 2.0, default 1.0).";
 

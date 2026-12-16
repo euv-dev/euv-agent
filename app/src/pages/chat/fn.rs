@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `NodeId` - Root node returned by `EuvChatMessage::mount`.
 fn adapt_ultra_narrow_chat_bubble(msg_root: NodeId) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             let root_w: f32 = tree
@@ -134,8 +134,12 @@ fn filter_composer_telemetry(raw: &str, tele: TelemetryVisibility) -> String {
 /// # Returns
 ///
 /// - `String` - Compact toggle label with optional call and active-tab summary badges.
+#[cfg(test)]
 #[must_use]
-pub fn chat_run_details_label(call_count: usize, active_tab: Option<ChatInspectorTab>) -> String {
+pub(crate) fn chat_run_details_label(
+    call_count: usize,
+    active_tab: Option<ChatInspectorTab>,
+) -> String {
     let mut label: String = CHAT_RUN_DETAILS_LABEL.to_string();
     if call_count > 0 {
         label.push_str(CHAT_RUN_DETAILS_SEPARATOR);
@@ -199,7 +203,7 @@ fn mount_chat_metric_chip(text_val: String, bg: Color, fg: Color) -> NodeId {
 /// - `NodeId` - Target mounted scene node handle.
 /// - `PaintStyle` - Hover paint with radius and border matching idle state.
 fn attach_chat_hover_paint(node_id: NodeId, hover_paint: PaintStyle) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(node_id) {
@@ -239,7 +243,7 @@ fn mark_chat_subtree_theme_owned(tree: &mut SceneTree, root: NodeId) {
 ///
 /// - `bool` - `true` when incoming messages should continue snapping to bottom; `false` when the user is reading history.
 #[must_use]
-pub fn update_chat_auto_scroll_stickiness(
+pub(crate) fn update_chat_auto_scroll_stickiness(
     was_sticky: bool,
     scroll_y: f32,
     max_scroll_y: f32,
@@ -272,7 +276,7 @@ pub fn update_chat_auto_scroll_stickiness(
 ///
 /// - `SmartScrollAction` - Resolved reading-safe auto-scroll action.
 #[must_use]
-pub fn resolve_smart_chat_auto_scroll(
+pub(crate) fn resolve_smart_chat_auto_scroll(
     stick_to_bottom: bool,
     _scroll_y: f32,
     viewport_h: f32,
@@ -295,6 +299,144 @@ pub fn resolve_smart_chat_auto_scroll(
     SmartScrollAction::FollowBottom
 }
 
+/// Evaluates whether the latest rendered chat message's bottom edge sits below the visible chat viewport (above the composer dock) by more than `threshold_px`.
+///
+/// # Arguments
+///
+/// - `Option<f32>` - Screen-space bottom Y coordinate of the latest visible chat message or streaming turn.
+/// - `f32` - Screen-space bottom Y coordinate of the unobstructed chat viewport (top edge of `composer_dock` when visible, else scroll container bottom).
+/// - `f32` - Minimum vertical overhang in logical pixels before the floating Jump to Latest pill appears.
+///
+/// # Returns
+///
+/// - `bool` - `true` strictly when the latest message is positioned below the visible viewport.
+#[must_use]
+pub(crate) fn is_latest_chat_message_below_viewport(
+    latest_item_bottom_y: Option<f32>,
+    visible_viewport_bottom_y: f32,
+    threshold_px: f32,
+) -> bool {
+    let Some(latest_bottom) = latest_item_bottom_y else {
+        return false;
+    };
+    if !latest_bottom.is_finite() || !visible_viewport_bottom_y.is_finite() {
+        return false;
+    }
+    if visible_viewport_bottom_y <= 1.0 {
+        return false;
+    }
+    let margin: f32 = if threshold_px.is_finite() {
+        threshold_px.max(0.0)
+    } else {
+        0.0
+    };
+    latest_bottom > visible_viewport_bottom_y + margin
+}
+
+/// Measures screen-space `(latest_item_bottom_y, visible_viewport_bottom_y)` for the active chat stream, excluding `bottom_safe_spacer` and accounting for the floating `composer_dock`.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Active laid-out scene tree.
+/// - `NodeId` - Main chat `ScrollView` node.
+/// - `NodeId` - Persisted chat messages host column node.
+/// - `NodeId` - Live streaming assistant turn host column node.
+/// - `NodeId` - Floating bottom composer dock node.
+/// - `bool` - `true` while an assistant turn is actively streaming.
+/// - `f32` - Optional estimated streaming turn height when live streaming has not yet completed a layout pass.
+///
+/// # Returns
+///
+/// - `Option<(Option<f32>, f32)>` - Measured `(latest_bottom_y, visible_viewport_bottom_y)` when the scroll viewport has valid laid-out height.
+#[must_use]
+fn measure_chat_latest_vs_viewport_bottom(
+    tree: &SceneTree,
+    stream_scroll_node: NodeId,
+    messages_host: NodeId,
+    streaming_host: NodeId,
+    composer_dock: NodeId,
+    is_streaming_now: bool,
+    est_stream_h: f32,
+) -> Option<(Option<f32>, f32)> {
+    let scroll_rect: Rect = tree.node_screen_bounds(stream_scroll_node)?;
+    if scroll_rect.get_height() <= 1.0 {
+        return None;
+    }
+    let scroll_top: f32 = scroll_rect.get_y();
+    let scroll_bottom: f32 = scroll_top + scroll_rect.get_height();
+    let visible_bottom: f32 = tree
+        .get_node(composer_dock)
+        .filter(|n: &&SceneNode| n.style_ref().get_layout().get_display() != Display::None)
+        .and_then(|_| tree.node_screen_bounds(composer_dock))
+        .map(|dock_rect: Rect| {
+            let dock_top: f32 = dock_rect.get_y();
+            if dock_rect.get_height() > 1.0
+                && dock_top > scroll_top + 24.0
+                && dock_top < scroll_bottom
+            {
+                dock_top
+            } else {
+                scroll_bottom
+            }
+        })
+        .unwrap_or(scroll_bottom);
+    let mut latest_bottom: Option<f32> = None;
+    if is_streaming_now {
+        let stream_last: Option<f32> = tree
+            .children_iter(streaming_host)
+            .rev()
+            .filter_map(|cid: NodeId| {
+                let node: &SceneNode = tree.get_node(cid)?;
+                if node.style_ref().get_layout().get_display() == Display::None {
+                    return None;
+                }
+                let r: Rect = tree.node_screen_bounds(cid)?;
+                if r.get_height() > 0.5 {
+                    Some(r.get_y() + r.get_height())
+                } else {
+                    None
+                }
+            })
+            .next();
+        let stream_host_rect: Option<Rect> = tree.node_screen_bounds(streaming_host);
+        let measured_stream: Option<f32> = stream_last.or_else(|| {
+            stream_host_rect
+                .filter(|r: &Rect| r.get_height() > 0.5)
+                .map(|r: Rect| r.get_y() + r.get_height())
+        });
+        let estimated_stream: Option<f32> = if est_stream_h > 0.5 {
+            stream_host_rect.map(|r: Rect| r.get_y() + est_stream_h)
+        } else {
+            None
+        };
+        latest_bottom = match (measured_stream, estimated_stream) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+    }
+    if latest_bottom.is_none() {
+        latest_bottom = tree
+            .children_iter(messages_host)
+            .rev()
+            .filter_map(|cid: NodeId| {
+                let node: &SceneNode = tree.get_node(cid)?;
+                if node.style_ref().get_layout().get_display() == Display::None {
+                    return None;
+                }
+                let r: Rect = tree.node_screen_bounds(cid)?;
+                if r.get_height() > 0.5 {
+                    Some(r.get_y() + r.get_height())
+                } else {
+                    None
+                }
+            })
+            .next();
+    }
+    Some((latest_bottom, visible_bottom))
+}
+
 /// Computes whether the floating Jump to Latest capsule pill should be shown for unread content below the viewport.
 ///
 /// # Arguments
@@ -309,7 +451,7 @@ pub fn resolve_smart_chat_auto_scroll(
 ///
 /// - `bool` - `true` when the floating Jump to Latest capsule should be visible.
 #[must_use]
-pub fn compute_chat_has_unread_below(
+pub(crate) fn compute_chat_has_unread_below(
     action: SmartScrollAction,
     scroll_y: f32,
     viewport_h: f32,
@@ -365,7 +507,7 @@ fn flush_pending_call_burst(
 ///
 /// - `Vec<ChatTimelineRenderUnit>` - Ordered sequence of non-call segments, isolated single calls, and collapsed call bursts.
 #[must_use]
-pub fn group_timeline_call_bursts(
+pub(crate) fn group_timeline_call_bursts(
     group_prefix: &str,
     timeline: &[ChatTimelineSegment],
     available_call_ids: &BTreeSet<String>,
@@ -442,7 +584,7 @@ pub fn group_timeline_call_bursts(
 ///
 /// - `Option<ChatTimelineRenderUnit>` - `None` when empty, `SingleCall` for one call, or `CallBurst` for two or more calls.
 #[must_use]
-pub fn group_trailing_call_burst(
+pub(crate) fn group_trailing_call_burst(
     group_prefix: &str,
     mut trailing_call_ids: Vec<String>,
 ) -> Option<ChatTimelineRenderUnit> {
@@ -641,7 +783,7 @@ fn mount_call_burst_drawer(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-        let mapped: Color = live_tokens_untracked(tokens)
+        let mapped: Color = UiThemeState::live_tokens_untracked(tokens)
             .get_palette()
             .get_muted_foreground();
         let chev_key: &'static str = if group_expanded_sig.get_untracked() {
@@ -703,7 +845,7 @@ fn mount_call_burst_drawer(
         if !group_expanded_sig.get() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let mut cards: Vec<NodeId> = Vec::with_capacity(owned_records.len());
         for rec in owned_records.iter() {
             cards.push(mount_call_record_card(rec, &st_body, live_tok));
@@ -741,7 +883,7 @@ fn mount_call_burst_drawer(
             { body_col }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let h_scene: SceneHandle = ctx.get_scene().clone();
     let (drawer_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
@@ -795,7 +937,7 @@ fn mount_call_burst_drawer(
 ///
 /// - `f32` - Finite top safe-scroll clearance in logical pixels.
 #[must_use]
-pub fn compute_chat_top_chrome_pad(
+pub(crate) fn compute_chat_top_chrome_pad(
     vp: Size,
     safe: SafeAreaInsets,
     host_platform: PlatformKind,
@@ -811,7 +953,7 @@ pub fn compute_chat_top_chrome_pad(
     } else {
         80.0
     };
-    safe_clamp_f32(raw, 36.0, max_reasonable)
+    AgentSafeSync::clamp_f32(raw, 36.0, max_reasonable)
 }
 
 /// Computes the bottom safe-scroll clearance for the floating chat composer dock without reserving Run Details strip height.
@@ -826,7 +968,11 @@ pub fn compute_chat_top_chrome_pad(
 ///
 /// - `f32` - Finite bottom safe-scroll clearance in logical pixels.
 #[must_use]
-pub fn compute_chat_symmetric_chrome_pad(vp: Size, safe: SafeAreaInsets, is_compact: bool) -> f32 {
+pub(crate) fn compute_chat_symmetric_chrome_pad(
+    vp: Size,
+    safe: SafeAreaInsets,
+    is_compact: bool,
+) -> f32 {
     let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp.get_width());
     let (hdr_h, _, _, _): (f32, Edges, f32, f32) =
         compute_workspace_header_geometry(vp, safe, vp_mode, false);
@@ -844,7 +990,55 @@ pub fn compute_chat_symmetric_chrome_pad(vp: Size, safe: SafeAreaInsets, is_comp
     } else {
         CHAT_SYMMETRIC_CHROME_MIN_PAD_PX
     };
-    safe_clamp_f32(raw, CHAT_SYMMETRIC_CHROME_MIN_PAD_PX, max_reasonable)
+    AgentSafeSync::clamp_f32(raw, CHAT_SYMMETRIC_CHROME_MIN_PAD_PX, max_reasonable)
+}
+
+/// Computes the dynamic bottom scroll-clearance spacer height inside the chat
+/// stream so expanded dock accessories (live camera/screen-share preview,
+/// pending attachments, and approval gates) never occlude the latest message.
+///
+/// # Arguments
+///
+/// - `f32` - Baseline symmetric bottom clearance when only the composer is visible.
+/// - `bool` - Whether the live camera or screen-share preview strip is visible.
+/// - `bool` - Whether the pending attachment preview strip is visible.
+/// - `bool` - Whether a pending tool-approval gate dock is visible.
+/// - `f32` - Last measured logical height of `composer_dock` (`0.0` before first layout).
+/// - `f32` - Active logical viewport height.
+///
+/// # Returns
+///
+/// - `f32` - Clamped bottom safe-spacer height in logical pixels.
+#[must_use]
+pub(crate) fn compute_chat_bottom_spacer_height(
+    base_pad: f32,
+    has_vision: bool,
+    has_attachments: bool,
+    has_approval: bool,
+    measured_dock_h: f32,
+    vp_h: f32,
+) -> f32 {
+    let base: f32 = if base_pad.is_finite() {
+        base_pad.max(CHAT_SYMMETRIC_CHROME_MIN_PAD_PX)
+    } else {
+        CHAT_SYMMETRIC_CHROME_MIN_PAD_PX
+    };
+    let extra_vision: f32 = if has_vision { 58.0 } else { 0.0 };
+    let extra_attachments: f32 = if has_attachments { 54.0 } else { 0.0 };
+    let extra_approval: f32 = if has_approval { 128.0 } else { 0.0 };
+    let estimated_total: f32 = base + extra_vision + extra_attachments + extra_approval;
+    let measured_total: f32 = if measured_dock_h.is_finite() && measured_dock_h > 0.0 {
+        measured_dock_h + 14.0
+    } else {
+        0.0
+    };
+    let raw: f32 = estimated_total.max(measured_total);
+    let max_cap: f32 = if vp_h.is_finite() && vp_h > 240.0 {
+        (vp_h * 0.68).max(base)
+    } else {
+        raw.max(base)
+    };
+    AgentSafeSync::clamp_f32(raw, base, max_cap)
 }
 
 /// Locates the mounted `EuvChatComposer` model selector pill button node matching `expected_label`.
@@ -915,7 +1109,7 @@ fn find_composer_text_input(tree: &SceneTree, root: NodeId) -> Option<NodeId> {
 ///
 /// - `&[NodeId]` - Mounted subtree root node handles.
 fn mark_chat_nodes_theme_owned(nodes: &[NodeId]) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for &nid in nodes.iter() {
@@ -1008,7 +1202,9 @@ where
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let fg: Color = live_tokens_untracked(tokens).get_palette().get_primary();
+        let fg: Color = UiThemeState::live_tokens_untracked(tokens)
+            .get_palette()
+            .get_primary();
         draw_app_icon_glyph(glyph, bounds, dl, fg);
     };
     let text_col_style: Style = style! {
@@ -1091,7 +1287,7 @@ fn mount_quick_connect_card(
     let (_, _, card_pad): (f32, f32, f32) = chat_density_metrics(prefs.get_density(), is_compact);
     let card_radius: f32 = chat_card_radius(prefs.get_corner_radius(), geo);
     let scale: f32 = 1.0;
-    let all_presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    let all_presets: Vec<ProviderPresetSpec> = ModelConfigStore::default_provider_presets();
     let wanted_presets: [(&str, &str); 6] = [
         (PRESET_ID_OPENAI, CHAT_PRESET_LBL_OPENAI),
         (PRESET_ID_CODEX, CHAT_PRESET_LBL_CODEX),
@@ -1148,7 +1344,9 @@ fn mount_quick_connect_card(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_cpu = move |bounds: Rect, dl: &mut DisplayList| {
-        let fg: Color = live_tokens_untracked(tokens).get_palette().get_primary();
+        let fg: Color = UiThemeState::live_tokens_untracked(tokens)
+            .get_palette()
+            .get_primary();
         draw_app_icon_glyph(AppIconGlyph::Cpu, bounds, dl, fg);
     };
     let title_style: Style = style! {
@@ -1269,7 +1467,9 @@ fn mount_editorial_welcome_stage(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_hero = move |bounds: Rect, dl: &mut DisplayList| {
-        let fg: Color = live_tokens_untracked(tokens).get_palette().get_primary();
+        let fg: Color = UiThemeState::live_tokens_untracked(tokens)
+            .get_palette()
+            .get_primary();
         draw_app_icon_glyph(AppIconGlyph::Sparkles, bounds, dl, fg);
     };
     let hero_tile_style: Style = style! {
@@ -1425,7 +1625,7 @@ fn mount_editorial_welcome_stage(
     } else {
         None
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(qc_node) = quick_connect_opt {
@@ -1464,19 +1664,24 @@ fn resolve_composer_chip_colors(
             let active_bg: Color = pal.get_primary();
             let active_fg: Color =
                 pal.readable_foreground_with(pal.get_primary_foreground(), active_bg);
-            let active_hover: Color = blend_over(pal.get_foreground().with_alpha(24), active_bg);
+            let active_hover: Color =
+                ThemeTokens::blend_over(pal.get_foreground().with_alpha(24), active_bg);
             (active_bg, active_fg, active_bg, active_hover)
         }
         ComposerChipTone::WarningActive => {
-            let bg: Color = blend_over(pal.get_warning().with_alpha(32), pal.get_card());
+            let bg: Color =
+                ThemeTokens::blend_over(pal.get_warning().with_alpha(32), pal.get_card());
             let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
-            let hover: Color = blend_over(pal.get_warning().with_alpha(52), pal.get_card());
+            let hover: Color =
+                ThemeTokens::blend_over(pal.get_warning().with_alpha(52), pal.get_card());
             (bg, fg, pal.get_warning().with_alpha(140), hover)
         }
         ComposerChipTone::AccentQueue => {
-            let bg: Color = blend_over(pal.get_primary().with_alpha(28), pal.get_card());
+            let bg: Color =
+                ThemeTokens::blend_over(pal.get_primary().with_alpha(28), pal.get_card());
             let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
-            let hover: Color = blend_over(pal.get_primary().with_alpha(48), pal.get_card());
+            let hover: Color =
+                ThemeTokens::blend_over(pal.get_primary().with_alpha(48), pal.get_card());
             (bg, fg, pal.get_primary().with_alpha(120), hover)
         }
     }
@@ -1509,7 +1714,7 @@ where
     ToneFn: Fn() -> ComposerChipTone + 'static,
     ClickFn: Fn(&Event) + 'static,
 {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_pal: ThemePalette = init_tok.get_palette();
     let init_geo: ThemeGeometry = init_tok.get_geometry();
     let init_tone: ComposerChipTone = ComposerChipTone::Neutral;
@@ -1533,7 +1738,7 @@ where
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(tone_sig.get_untracked(), cur_pal);
         draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
@@ -1567,7 +1772,7 @@ where
     };
     let hov_sig: Signal<bool> = Signal::new(false);
     let press_sig: Signal<bool> = Signal::new(false);
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     ctx.on_pointer_enter(btn_node, move |_: &Event| {
         let _: bool = hov_sig.set_if_changed(true);
     });
@@ -1587,7 +1792,7 @@ where
     let h_scene: SceneHandle = ctx.get_scene().clone();
     let (btn_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let next_tone: ComposerChipTone = tone_fn();
             let _: bool = tone_sig.set_if_changed(next_tone);
             let is_hov: bool = hov_sig.get();
@@ -1683,13 +1888,13 @@ where
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_lead = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(tone, cur_pal);
         draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
     };
     let paint_close = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(tone, cur_pal);
         draw_exquisite_icon_by_key(ICON_KEY_CLOSE, bounds, dl, fg);
@@ -1755,6 +1960,7 @@ where
 /// - `&str` - Localized visible button label.
 /// - `&str` - Accessibility description.
 /// - `ComposerChipTone` - Theme-driven surface tone.
+/// - `bool` - When `true`, expands equally with sibling buttons inside a horizontal strip.
 /// - `ThemeTokens` - Active live design tokens.
 /// - `ClickFn` - Click event callback.
 ///
@@ -1767,6 +1973,7 @@ fn mount_vision_card_action_btn<ClickFn>(
     label: &str,
     a11y_label: &str,
     tone: ComposerChipTone,
+    expand_equal: bool,
     tokens: ThemeTokens,
     on_click_fn: ClickFn,
 ) -> NodeId
@@ -1784,29 +1991,32 @@ where
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(tone, cur_pal);
         draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
     };
     let text_style: Style = style! {
-        Text::Size(Length::Number(11.0))
+        Text::Size(Length::Number(11.5))
         Text::Weight(FontWeight::Medium)
         Text::Color(fg_color)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
     let btn_rad: f32 = geo.get_radius_md();
     let btn_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(0.0))
+        if expand_equal { Flex::Grow(FlexFactor::One) } else { Flex::Grow(FlexFactor::None) }
+        if expand_equal { Flex::Shrink(FlexFactor::One) } else { Flex::Shrink(FlexFactor::None) }
+        if expand_equal { Flex::Basis(Length::Number(0.0)) } else { Flex::Basis(Length::Auto) }
+        if expand_equal { Width::Size(Length::Auto) } else { Width::Size(Length::FitContent) }
         Width::Min(Length::Number(48.0))
         Height::Size(Length::Number(CHAT_VISION_ACTION_H_PX))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::Center)
         Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
+        Space::Padding(Edges::new(0.0, 10.0, 0.0, 9.0))
         Paint::Background(bg_color)
         Paint::Border(Border::new(geo.get_border_width(), border_color))
         Paint::Radius(Length::Number(btn_rad))
@@ -1972,20 +2182,25 @@ fn mount_live_vision_preview_card(
     let meta_style: Style = style! {
         Text::Size(Length::Number(11.0))
         Text::Color(pal.get_muted_foreground())
+        Text::Overflow(TextOverflow::Clip)
         Flex::Shrink(FlexFactor::None)
     };
     let header_row_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
     };
     let actions_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
+        if is_compact { Width::Size(Length::Percent(100.0)) } else { Width::Size(Length::FitContent) }
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::Wrap(FlexWrap::NoWrap)
-        Space::Gap(Length::Number(4.0))
+        Space::Gap(Length::Number(SPACE_XS))
+        if is_compact { Flex::Shrink(FlexFactor::One) } else { Flex::Shrink(FlexFactor::None) }
         Width::Min(Length::Number(0.0))
     };
     let actions_row: NodeId = view! {
@@ -2001,6 +2216,7 @@ fn mount_live_vision_preview_card(
             t(loc, I18N_KEY_VISION_FLIP),
             CHAT_VISION_A11Y_FLIP,
             ComposerChipTone::Neutral,
+            is_compact,
             tokens,
             move |_: &Event| {
                 let _: CameraFacing = st_flip.flip_camera();
@@ -2013,6 +2229,7 @@ fn mount_live_vision_preview_card(
         t(loc, I18N_KEY_VISION_SNAP),
         CHAT_VISION_A11Y_SNAP,
         ComposerChipTone::PrimaryActive,
+        is_compact,
         tokens,
         move |_: &Event| {
             let _: bool = st_snap.snap_live_vision_frame_to_attachments(source);
@@ -2024,6 +2241,7 @@ fn mount_live_vision_preview_card(
         t(loc, I18N_KEY_VISION_STOP),
         CHAT_VISION_A11Y_STOP,
         ComposerChipTone::WarningActive,
+        is_compact,
         tokens,
         move |_: &Event| match source {
             VisionCaptureSource::Camera => {
@@ -2034,7 +2252,7 @@ fn mount_live_vision_preview_card(
             }
         },
     ));
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for btn in action_btns {
@@ -2044,11 +2262,13 @@ fn mount_live_vision_preview_card(
         (),
     );
     let info_col_style: Style = style! {
-        Flex::Direction(FlexDirection::Column)
-        Flex::JustifyContent(JustifyContent::Center)
-        Space::Gap(Length::Number(5.0))
-        Width::Min(Length::Number(0.0))
+        if is_compact { Flex::Direction(FlexDirection::Column) } else { Flex::Direction(FlexDirection::Row) }
+        if is_compact { Flex::AlignItems(AlignItems::Stretch) } else { Flex::AlignItems(AlignItems::Center) }
+        if is_compact { Flex::JustifyContent(JustifyContent::Center) } else { Flex::JustifyContent(JustifyContent::SpaceBetween) }
+        Space::Gap(Length::Number(if is_compact { 5.0 } else { SPACE_SM }))
+        Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let card_style: Style = style! {
         Flex::Grow(FlexFactor::One)
@@ -2059,8 +2279,8 @@ fn mount_live_vision_preview_card(
         Flex::AlignSelf(AlignSelf::Stretch)
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(8.0))
-        Space::Padding(Edges::new(6.0, 8.0, 6.0, 6.0))
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(5.0, 8.0, 5.0, 6.0))
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_md()))
@@ -2071,7 +2291,7 @@ fn mount_live_vision_preview_card(
             style: thumb_style
             painter: move |bounds: Rect, dl: &mut DisplayList| {
                 dl.push(DrawCommand::PushClip(bounds));
-                let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
                 let radius: CornerRadius = CornerRadius::all(CHAT_VISION_THUMB_RADIUS_PX);
                 dl.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
@@ -2133,14 +2353,14 @@ fn mount_live_vision_preview_card(
         row {
             style: card_style
             { thumb_node }
-            column {
+            view {
                 style: info_col_style
                 row {
                     style: header_row_style
                     canvas {
                         style: dot_style
                         painter: move |bounds: Rect, dl: &mut DisplayList| {
-                            let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                            let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
                             let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
                             let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
                             dl.push(DrawCommand::Circle {
@@ -2230,7 +2450,7 @@ fn mount_push_to_talk_mic_btn(
     voice_recording_sig: Signal<bool>,
     voice_busy_sig: Signal<bool>,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_pal: ThemePalette = init_tok.get_palette();
     let init_geo: ThemeGeometry = init_tok.get_geometry();
     let init_tone: ComposerChipTone = if voice_recording_sig.get_untracked() {
@@ -2261,7 +2481,7 @@ fn mount_push_to_talk_mic_btn(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let cur_tone: ComposerChipTone = if voice_recording_sig.get_untracked() {
             ComposerChipTone::PrimaryActive
         } else if voice_busy_sig.get_untracked() || press_sig.get_untracked() {
@@ -2307,7 +2527,7 @@ fn mount_push_to_talk_mic_btn(
     }
     .get_paint();
     attach_chat_hover_paint(btn_node, init_hover);
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let hold_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let hold_timer_id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let hold_started_recording: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -2403,7 +2623,7 @@ fn mount_push_to_talk_mic_btn(
     let h_scene: SceneHandle = ctx.get_scene().clone();
     let (mic_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let is_rec: bool = voice_recording_sig.get();
             let is_busy: bool = voice_busy_sig.get();
             let is_press: bool = press_sig.get();
@@ -2519,7 +2739,7 @@ fn mount_composer_voice_notice(
     voice_busy_sig: Signal<bool>,
     voice_notice_sig: Signal<String>,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_lp: ThemePalette = init_tok.get_palette();
     let init_lg: ThemeGeometry = init_tok.get_geometry();
     let notice_max_w: f32 = if is_compact {
@@ -2535,7 +2755,7 @@ fn mount_composer_voice_notice(
     let init_err: bool = is_voice_notice_error(&init_text);
     let err_flag_sig: Signal<bool> = Signal::new(init_err);
     let init_bg: Color = if init_err {
-        blend_over(init_lp.get_destructive().with_alpha(26), init_lp.get_card())
+        ThemeTokens::blend_over(init_lp.get_destructive().with_alpha(26), init_lp.get_card())
     } else {
         init_lp.get_muted()
     };
@@ -2566,7 +2786,7 @@ fn mount_composer_voice_notice(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_dismiss = move |bounds: Rect, dl: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let fg: Color = if err_flag_sig.get_untracked() {
             lp.get_destructive()
         } else {
@@ -2623,11 +2843,11 @@ fn mount_composer_voice_notice(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let h_scene: SceneHandle = ctx.get_scene().clone();
     let (notice_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let is_rec: bool = voice_recording_sig.get();
             let is_busy: bool = voice_busy_sig.get();
             let raw: String = voice_notice_sig.get();
@@ -2643,7 +2863,7 @@ fn mount_composer_voice_notice(
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let next_bg: Color = if next_err {
-                blend_over(lp.get_destructive().with_alpha(26), lp.get_card())
+                ThemeTokens::blend_over(lp.get_destructive().with_alpha(26), lp.get_card())
             } else {
                 lp.get_muted()
             };
@@ -2710,7 +2930,7 @@ fn mount_composer_voice_notice(
 /// - `&mut DisplayList` - Destination GPU display list.
 /// - `ThemeTokens` - Base design tokens remapped live on every paint.
 fn draw_context_ring_gauge(pct: u8, bounds: Rect, dl: &mut DisplayList, base_tok: ThemeTokens) {
-    let live_tok: ThemeTokens = live_tokens_untracked(base_tok);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(base_tok);
     let pal: ThemePalette = live_tok.get_palette();
     let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
     let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
@@ -3088,7 +3308,7 @@ fn call_category_colors(category: AgentCallCategory, pal: ThemePalette) -> (Colo
     let card_bg: Color = pal.get_card();
     match category {
         AgentCallCategory::McpCall => {
-            let bg: Color = blend_over(pal.get_primary().with_alpha(32), card_bg);
+            let bg: Color = ThemeTokens::blend_over(pal.get_primary().with_alpha(32), card_bg);
             let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
             (bg, fg)
         }
@@ -3098,12 +3318,12 @@ fn call_category_colors(category: AgentCallCategory, pal: ThemePalette) -> (Colo
             (bg, fg)
         }
         AgentCallCategory::ClientControl => {
-            let bg: Color = blend_over(pal.get_warning().with_alpha(34), card_bg);
+            let bg: Color = ThemeTokens::blend_over(pal.get_warning().with_alpha(34), card_bg);
             let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
             (bg, fg)
         }
         AgentCallCategory::SkillLoad => {
-            let bg: Color = blend_over(pal.get_success().with_alpha(32), card_bg);
+            let bg: Color = ThemeTokens::blend_over(pal.get_success().with_alpha(32), card_bg);
             let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
             (bg, fg)
         }
@@ -3126,31 +3346,31 @@ fn call_status_colors(status: AgentCallStatus, pal: ThemePalette) -> (Color, Col
     match status {
         AgentCallStatus::Running => {
             let dot: Color = pal.get_primary();
-            let bg: Color = blend_over(dot.with_alpha(26), card_bg);
+            let bg: Color = ThemeTokens::blend_over(dot.with_alpha(26), card_bg);
             let fg: Color = pal.readable_foreground_with(dot, bg);
             (dot, bg, fg)
         }
         AgentCallStatus::Succeeded => {
             let dot: Color = pal.get_success();
-            let bg: Color = blend_over(dot.with_alpha(26), card_bg);
+            let bg: Color = ThemeTokens::blend_over(dot.with_alpha(26), card_bg);
             let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
             (dot, bg, fg)
         }
         AgentCallStatus::Failed => {
             let dot: Color = pal.get_destructive();
-            let bg: Color = blend_over(dot.with_alpha(28), card_bg);
+            let bg: Color = ThemeTokens::blend_over(dot.with_alpha(28), card_bg);
             let fg: Color = pal.readable_foreground_with(dot, bg);
             (dot, bg, fg)
         }
         AgentCallStatus::AwaitingApproval => {
             let dot: Color = pal.get_warning();
-            let bg: Color = blend_over(dot.with_alpha(32), card_bg);
+            let bg: Color = ThemeTokens::blend_over(dot.with_alpha(32), card_bg);
             let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
             (dot, bg, fg)
         }
         AgentCallStatus::Cancelled => {
             let dot: Color = pal.get_muted_foreground();
-            let bg: Color = blend_over(dot.with_alpha(26), card_bg);
+            let bg: Color = ThemeTokens::blend_over(dot.with_alpha(26), card_bg);
             let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
             (dot, bg, fg)
         }
@@ -3188,7 +3408,8 @@ where
         let active_bg: Color = pal.get_primary();
         let active_fg: Color =
             pal.readable_foreground_with(pal.get_primary_foreground(), active_bg);
-        let active_hover: Color = blend_over(pal.get_foreground().with_alpha(24), active_bg);
+        let active_hover: Color =
+            ThemeTokens::blend_over(pal.get_foreground().with_alpha(24), active_bg);
         (active_bg, active_fg, active_bg, active_hover)
     } else {
         (
@@ -3240,7 +3461,7 @@ where
             Interact::PointerEvents(PointerEvents::None)
         };
         let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-            let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
             let mapped_fg: Color = if selected {
                 cur_pal.readable_foreground_with(
                     cur_pal.get_primary_foreground(),
@@ -3270,7 +3491,7 @@ where
         Paint::Radius(Length::Number(chip_rad))
     }
     .get_paint();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(ic) = icon_opt {
@@ -3375,7 +3596,7 @@ fn mount_call_record_card(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-        let mapped: Color = live_tokens_untracked(tokens)
+        let mapped: Color = UiThemeState::live_tokens_untracked(tokens)
             .get_palette()
             .get_muted_foreground();
         let chev_key: &'static str = if card_expanded_sig.get_untracked() {
@@ -3450,7 +3671,7 @@ fn mount_call_record_card(
         if !card_expanded_sig.get() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let (pretty_args, args_is_json): (String, bool) =
             pretty_format_trace_payload_typed(owned_record.get_arguments_json(), "{}", true);
@@ -3607,7 +3828,7 @@ fn mount_call_record_card(
             { detail_host }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let h_scene: SceneHandle = ctx.get_scene().clone();
     let (card_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
@@ -3687,7 +3908,7 @@ fn mount_reasoning_card(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_spark = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let fg: Color = if is_live {
             cur_pal.get_primary()
         } else {
@@ -3702,7 +3923,7 @@ fn mount_reasoning_card(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-        let mapped: Color = live_tokens_untracked(tokens)
+        let mapped: Color = UiThemeState::live_tokens_untracked(tokens)
             .get_palette()
             .get_muted_foreground();
         let chev_key: &'static str = if local_expanded_sig.get_untracked() {
@@ -3713,7 +3934,8 @@ fn mount_reasoning_card(
         draw_exquisite_icon_by_key(chev_key, bounds, dl, mapped);
     };
     let title_node: NodeId = if is_live {
-        let badge_bg: Color = blend_over(pal.get_primary().with_alpha(28), pal.get_card());
+        let badge_bg: Color =
+            ThemeTokens::blend_over(pal.get_primary().with_alpha(28), pal.get_card());
         let badge_fg: Color = pal.readable_foreground_with(pal.get_primary(), badge_bg);
         let badge_style: Style = style! {
             Width::Size(Length::FitContent)
@@ -3833,7 +4055,7 @@ fn mount_reasoning_card(
         tokens,
         move |_: &Event| {
             let payload: String = reasoning_sig.get_untracked().trim().to_string();
-            let _: bool = current_context().copy_to_clipboard(&payload);
+            let _: bool = Context::current().copy_to_clipboard(&payload);
             st_copy.push_log(
                 LogLevel::Info,
                 CHAT_LOG_SRC_COPY,
@@ -3877,10 +4099,10 @@ fn mount_reasoning_card(
             body_text_for_build.set(None);
             return Vec::new();
         }
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
-        let well_bg: Color = blend_over(lp.get_muted().with_alpha(150), lp.get_card());
+        let well_bg: Color = ThemeTokens::blend_over(lp.get_muted().with_alpha(150), lp.get_card());
         let well_fg: Color = lp.readable_foreground_with(lp.get_foreground(), well_bg);
         let body_copy: String = reasoning_sig.get_untracked().trim().to_string();
         let reasoning_text_style: Style = style! {
@@ -3941,7 +4163,7 @@ fn mount_reasoning_card(
                     .get(scroll_key)
                     .map(|(_, pt): &(NodeId, Point)| *pt)
             };
-            let mut ctx_s: Context = current_context();
+            let mut ctx_s: Context = Context::current();
             if let Some(saved_pt) = saved_pt_opt
                 && (saved_pt.get_x() > 0.0 || saved_pt.get_y() > 0.0)
             {
@@ -4007,7 +4229,7 @@ fn mount_reasoning_card(
             { body_host }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let h_vis: SceneHandle = ctx.get_scene().clone();
     let h_txt: SceneHandle = ctx.get_scene().clone();
     let body_text_for_eff: Rc<Cell<Option<NodeId>>> = Rc::clone(&body_text_cell);
@@ -4156,7 +4378,7 @@ fn mount_assistant_read_aloud_bar(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_pal: ThemePalette = init_tok.get_palette();
     let init_geo: ThemeGeometry = init_tok.get_geometry();
     let speaking_sig: Signal<bool> = state.get_voice_is_speaking();
@@ -4173,7 +4395,7 @@ fn mount_assistant_read_aloud_bar(
     let init_surf_hov: SurfaceColors =
         init_pal.interaction_colors(InteractionRole::GhostSurface, init_active, true, false);
     let init_bg: Color = if init_active {
-        blend_over(init_pal.get_primary().with_alpha(26), init_pal.get_card())
+        ThemeTokens::blend_over(init_pal.get_primary().with_alpha(26), init_pal.get_card())
     } else {
         init_surf_idle.get_bg()
     };
@@ -4202,7 +4424,7 @@ fn mount_assistant_read_aloud_bar(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let is_act: bool = active_sig.get_untracked();
         let fg: Color = if is_act {
             cur_pal.get_primary()
@@ -4290,7 +4512,7 @@ fn mount_assistant_read_aloud_bar(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_copy_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_exquisite_icon_by_key(ICON_KEY_COPY, bounds, dl, cur_pal.get_muted_foreground());
     };
     let copy_lbl_style: Style = style! {
@@ -4334,7 +4556,7 @@ fn mount_assistant_read_aloud_bar(
     };
     let regen_btn_opt: Option<NodeId> = if allow_regenerate {
         let paint_regen_icon = move |bounds: Rect, dl: &mut DisplayList| {
-            let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
             draw_exquisite_icon_by_key(
                 ICON_KEY_REFRESH,
                 bounds,
@@ -4401,12 +4623,12 @@ fn mount_assistant_read_aloud_bar(
         Paint::Radius(Length::Number(btn_radius))
     }
     .get_paint();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let h_scene: SceneHandle = ctx.get_scene().clone();
     let mid_watch: String = message_id;
     let (bar_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let is_speaking_now: bool = speaking_sig.get();
             let cur_speaking_id: Option<String> = speaking_id_sig.get();
             let is_this_speaking: bool =
@@ -4423,7 +4645,7 @@ fn mount_assistant_read_aloud_bar(
             let g_hov: SurfaceColors =
                 lp.interaction_colors(InteractionRole::GhostSurface, is_this_speaking, true, false);
             let bg: Color = if is_this_speaking {
-                blend_over(lp.get_primary().with_alpha(26), lp.get_card())
+                ThemeTokens::blend_over(lp.get_primary().with_alpha(26), lp.get_card())
             } else {
                 g_idle.get_bg()
             };
@@ -4597,7 +4819,7 @@ fn mount_primary_chat_message_bubble(
             state,
             tokens,
         );
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
@@ -4619,7 +4841,7 @@ fn mount_primary_chat_message_bubble(
             (),
         );
     } else if is_compact && msg.get_role() == ChatRole::User {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
@@ -5116,8 +5338,9 @@ fn upsert_topology_edge(
 /// # Returns
 ///
 /// - `AgentCallTopologyGraph` - Layered graph with non-overlapping normalized `(x, y)` coordinates and directed call edges.
+#[cfg(test)]
 #[must_use]
-pub fn build_session_call_topology(
+pub(crate) fn build_session_call_topology(
     active_model: &str,
     persisted_calls: &[AgentCallRecord],
     streaming_calls: &[AgentCallRecord],
@@ -5481,7 +5704,9 @@ fn position_topology_graph(
 ///
 /// - `AgentCallTopologyGraph` - Complete layered directed session topology graph.
 #[must_use]
-pub fn build_session_call_topology_for_state(state: &AgentClientState) -> AgentCallTopologyGraph {
+pub(crate) fn build_session_call_topology_for_state(
+    state: &AgentClientState,
+) -> AgentCallTopologyGraph {
     let records_sig: Signal<Vec<AgentCallRecord>> = state.get_thread_call_records();
     let live_calls_sig: Signal<Vec<AgentCallRecord>> = state.get_streaming_call_records();
     let swarm_sig: Signal<SwarmBoardSnapshot> = state.get_swarm_board_snapshot();
@@ -5787,7 +6012,7 @@ pub fn build_session_call_topology_for_state(state: &AgentClientState) -> AgentC
 ///
 /// - `Size` - Exact non-overlapping canvas dimensions suitable for 2D scrolling.
 #[must_use]
-pub fn compute_topology_dag_canvas_size(
+pub(crate) fn compute_topology_dag_canvas_size(
     graph: &AgentCallTopologyGraph,
     min_w: f32,
     min_h: f32,
@@ -5825,7 +6050,7 @@ pub fn compute_topology_dag_canvas_size(
 ///
 /// - `BTreeMap<String, Rect>` - Exact pixel rectangle for each node ID with `H_GAP >= 28px` and `V_GAP >= 44px`.
 #[must_use]
-pub fn compute_topology_dag_layout(
+pub(crate) fn compute_topology_dag_layout(
     graph: &AgentCallTopologyGraph,
     bounds: Rect,
 ) -> BTreeMap<String, Rect> {
@@ -5878,10 +6103,10 @@ pub fn compute_topology_dag_layout(
 ///
 /// - `Rect` - Non-clipping card rectangle inside `bounds`.
 #[must_use]
-pub fn compute_topology_node_rect(node: &AgentTopologyNode, bounds: Rect) -> Rect {
+pub(crate) fn compute_topology_node_rect(node: &AgentTopologyNode, bounds: Rect) -> Rect {
     let inner_w: f32 = (bounds.get_width() - CHAT_TOPOLOGY_CANVAS_PAD_X_PX * 2.0).max(80.0);
     let inner_h: f32 = (bounds.get_height() - CHAT_TOPOLOGY_CANVAS_PAD_Y_PX * 2.0).max(60.0);
-    let card_w: f32 = safe_clamp_f32(
+    let card_w: f32 = AgentSafeSync::clamp_f32(
         inner_w * 0.28,
         CHAT_TOPOLOGY_NODE_MIN_W_PX,
         CHAT_TOPOLOGY_NODE_MAX_W_PX,
@@ -5893,8 +6118,8 @@ pub fn compute_topology_node_rect(node: &AgentTopologyNode, bounds: Rect) -> Rec
     let max_x: f32 = (bounds.get_x() + bounds.get_width() - card_w - 4.0).max(min_x);
     let min_y: f32 = bounds.get_y() + 4.0;
     let max_y: f32 = (bounds.get_y() + bounds.get_height() - card_h - 4.0).max(min_y);
-    let x: f32 = safe_clamp_f32(cx - card_w * 0.5, min_x, max_x);
-    let y: f32 = safe_clamp_f32(cy - card_h * 0.5, min_y, max_y);
+    let x: f32 = AgentSafeSync::clamp_f32(cx - card_w * 0.5, min_x, max_x);
+    let y: f32 = AgentSafeSync::clamp_f32(cy - card_h * 0.5, min_y, max_y);
     Rect::new(x, y, card_w, card_h)
 }
 
@@ -5994,7 +6219,7 @@ where
 ///
 /// - `Option<String>` - Matching node identifier when a node card was clicked.
 #[must_use]
-pub fn hit_test_topology_node(
+pub(crate) fn hit_test_topology_node(
     graph: &AgentCallTopologyGraph,
     bounds: Rect,
     point: Point,
@@ -6241,7 +6466,7 @@ fn mount_live_topology_viewport(
     scroll_style_opt: Option<Style>,
     tokens: ThemeTokens,
 ) -> (NodeId, NodeId) {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let loc: AppLocale = state.active_locale_untracked();
     let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
     let init_sel: Option<String> = selected_topo_sig.get_untracked();
@@ -6263,7 +6488,7 @@ fn mount_live_topology_viewport(
     let graph_paint: Rc<RefCell<AgentCallTopologyGraph>> = Rc::clone(&shared_graph);
     let sel_paint: Rc<RefCell<Option<String>>> = Rc::clone(&shared_sel);
     let paint_graph = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let g_ref: Ref<'_, AgentCallTopologyGraph> = graph_paint.borrow();
         let s_ref: Ref<'_, Option<String>> = sel_paint.borrow();
         paint_agent_call_topology_canvas(&g_ref, s_ref.as_deref(), bounds, dl, cur_pal);
@@ -6295,7 +6520,7 @@ fn mount_live_topology_viewport(
         canvas_node = direct;
         direct
     };
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     if is_scrollable {
         let scroll_node: NodeId = root_node;
         let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -6424,12 +6649,12 @@ fn mount_live_topology_viewport(
     let scene_sync: SceneHandle = ctx.get_scene().clone();
     let first_sync: Cell<bool> = Cell::new(true);
     let prev_memo_graph: RefCell<AgentCallTopologyGraph> =
-        RefCell::new(untracked(|| graph_memo.get()));
+        RefCell::new(ReactiveRuntime::untracked(|| graph_memo.get()));
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let next_memo: AgentCallTopologyGraph = graph_memo.get();
             let next_sel: Option<String> = selected_topo_sig.get();
-            let next_tok: ThemeTokens = use_live_tokens(tokens);
+            let next_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let next_key: ThemeKey = next_tok.key();
             if first_sync.replace(false) {
                 return;
@@ -6508,7 +6733,7 @@ pub(crate) fn render_agent_call_topology_panel(
     is_compact: bool,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let loc: AppLocale = state.active_locale_untracked();
@@ -6615,10 +6840,10 @@ pub(crate) fn render_agent_call_topology_panel(
             { live_lbl }
         }
     };
-    let ctx_lb: Context = current_context();
+    let ctx_lb: Context = Context::current();
     let sc_lb: SceneHandle = ctx_lb.get_scene().clone();
     let first_lb_sync: Cell<bool> = Cell::new(true);
-    let init_memo_lb: AgentCallTopologyGraph = untracked(|| graph_memo.get());
+    let init_memo_lb: AgentCallTopologyGraph = ReactiveRuntime::untracked(|| graph_memo.get());
     let (lb_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let memo_g: AgentCallTopologyGraph = graph_memo.get();
@@ -6677,9 +6902,9 @@ pub(crate) fn render_agent_call_topology_panel(
     let st_footer: AgentClientState = state.clone();
     let init_footer_graph: AgentCallTopologyGraph = initial_graph;
     let first_footer_run: Cell<bool> = Cell::new(true);
-    let init_memo_footer: AgentCallTopologyGraph = untracked(|| graph_memo.get());
+    let init_memo_footer: AgentCallTopologyGraph = ReactiveRuntime::untracked(|| graph_memo.get());
     let build_inline_footer = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let cur_loc: AppLocale = locale_sig.get();
@@ -6732,7 +6957,7 @@ pub(crate) fn render_agent_call_topology_panel(
             );
             node_chips.push(chip);
         }
-        let ctx_f: Context = current_context();
+        let ctx_f: Context = Context::current();
         ctx_f.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for chip in node_chips {
@@ -6963,7 +7188,7 @@ fn mount_chat_inspector_drawer_inner(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_close = move |bounds: Rect, dl: &mut DisplayList| {
-        let mapped: Color = live_tokens_untracked(tokens)
+        let mapped: Color = UiThemeState::live_tokens_untracked(tokens)
             .get_palette()
             .get_muted_foreground();
         draw_exquisite_icon_by_key(ICON_KEY_CLOSE, bounds, dl, mapped);
@@ -7032,8 +7257,10 @@ fn mount_chat_inspector_drawer_inner(
                         CHAT_SKILL_BADGE_TIER0
                     };
                     let (badge_bg, badge_fg): (Color, Color) = if skill.get_active() {
-                        let bg: Color =
-                            blend_over(pal.get_success().with_alpha(30), pal.get_card());
+                        let bg: Color = ThemeTokens::blend_over(
+                            pal.get_success().with_alpha(30),
+                            pal.get_card(),
+                        );
                         let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
                         (bg, fg)
                     } else {
@@ -7293,8 +7520,10 @@ fn mount_chat_inspector_drawer_inner(
                         let mut tool_chips: Vec<NodeId> =
                             Vec::with_capacity(srv.get_exposed_tools().len());
                         for tname in srv.get_exposed_tools().iter() {
-                            let chip_bg: Color =
-                                blend_over(pal.get_primary().with_alpha(20), pal.get_background());
+                            let chip_bg: Color = ThemeTokens::blend_over(
+                                pal.get_primary().with_alpha(20),
+                                pal.get_background(),
+                            );
                             let chip_fg: Color =
                                 pal.readable_foreground_with(pal.get_primary(), chip_bg);
                             let tchip_style: Style = style! {
@@ -7314,7 +7543,7 @@ fn mount_chat_inspector_drawer_inner(
                                 }
                             });
                         }
-                        let ctx_t: Context = current_context();
+                        let ctx_t: Context = Context::current();
                         ctx_t.get_scene().with_write(
                             |tree: &mut SceneTree| {
                                 for chip in tool_chips {
@@ -7362,9 +7591,10 @@ fn mount_chat_inspector_drawer_inner(
             let pill_bg: Color = pal.get_muted();
             let pill_fg: Color = pal.get_foreground();
             let accent_bg: Color =
-                blend_over(pal.get_primary().with_alpha(24), pal.get_background());
+                ThemeTokens::blend_over(pal.get_primary().with_alpha(24), pal.get_background());
             let accent_fg: Color = pal.readable_foreground_with(pal.get_primary(), accent_bg);
-            let ok_bg: Color = blend_over(pal.get_success().with_alpha(26), pal.get_background());
+            let ok_bg: Color =
+                ThemeTokens::blend_over(pal.get_success().with_alpha(26), pal.get_background());
             let ok_fg: Color = pal.readable_foreground_with(pal.get_foreground(), ok_bg);
             let metrics_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -7609,7 +7839,7 @@ fn mount_chat_inspector_drawer_inner(
             );
             f_chips.push(f_chip);
         }
-        let ctx_f: Context = current_context();
+        let ctx_f: Context = Context::current();
         ctx_f.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for chip in f_chips {
@@ -7704,7 +7934,7 @@ fn mount_chat_inspector_drawer_inner(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(close_btn) {
@@ -7745,11 +7975,11 @@ fn mount_remote_pc_strip_badge(
     let lp: ThemePalette = tokens.get_palette();
     let lg: ThemeGeometry = tokens.get_geometry();
     let pri_col: Color = lp.get_primary();
-    let pill_bg: Color = blend_over(
+    let pill_bg: Color = ThemeTokens::blend_over(
         pri_col.with_alpha(CHAT_REMOTE_PC_PILL_BG_ALPHA),
         lp.get_background(),
     );
-    let hover_bg: Color = blend_over(
+    let hover_bg: Color = ThemeTokens::blend_over(
         pri_col.with_alpha(CHAT_REMOTE_PC_PILL_HOVER_ALPHA),
         lp.get_background(),
     );
@@ -7817,7 +8047,7 @@ fn mount_remote_pc_strip_badge(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(pill_node) {
@@ -7841,8 +8071,9 @@ fn mount_remote_pc_strip_badge(
 /// # Returns
 ///
 /// - `NodeId` - Mounted chat stage column handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_chat_panel(
+pub(crate) fn mount_chat_panel(
     state: &AgentClientState,
     tokens: ThemeTokens,
     is_compact: bool,
@@ -7866,7 +8097,7 @@ pub fn mount_chat_panel(
 /// - `&str` - Raw snippet text to copy.
 /// - `&str` - Log message recording the copy action.
 fn handle_chat_copy_snippet(state: &AgentClientState, raw: &str, log_msg: &str) {
-    let _: bool = current_context().copy_to_clipboard(raw);
+    let _: bool = Context::current().copy_to_clipboard(raw);
     state.push_log(LogLevel::Info, CHAT_LOG_SRC_COPY, log_msg.to_string());
 }
 
@@ -8001,7 +8232,7 @@ fn mount_composer_plus_menu_row(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_ic = move |bounds: Rect, dl: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) = resolve_composer_chip_colors(tone, lp);
         draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
     };
@@ -8477,11 +8708,11 @@ pub(crate) fn render_chat_panel(
     is_compact: bool,
     _vp_height: f32,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
-    let vp_sig: Signal<Size> = use_viewport_size();
-    let kb_vis_sig: Signal<bool> = current_context().get_keyboard_visible();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
+    let kb_vis_sig: Signal<bool> = Context::current().get_keyboard_visible();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let init_prefs: UserPreferences = prefs_sig.get_untracked();
@@ -8537,7 +8768,7 @@ pub(crate) fn render_chat_panel(
     let msg_subtree_cache: MessageSubtreeCache = Rc::new(RefCell::new(HashMap::new()));
     let st_stream: AgentClientState = state.clone();
     let build_message_stream = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let messages: Vec<ChatMessageData> = messages_sig.get();
         let blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> = msg_blocks_sig.get();
         let reasonings_map: BTreeMap<String, String> = msg_reasonings_sig.get();
@@ -8557,14 +8788,14 @@ pub(crate) fn render_chat_panel(
             let prefs: UserPreferences = prefs_sig.get();
             let store: ModelConfigStore = store_sig.get();
             let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
-            let (welcome_scope, welcome_node): (Scope, NodeId) = untracked(|| {
+            let (welcome_scope, welcome_node): (Scope, NodeId) = ReactiveRuntime::untracked(|| {
                 Scope::run(|_: Scope| {
                     mount_editorial_welcome_stage(
                         &st_stream, &store, &snaps, &prefs, is_compact, live_tok,
                     )
                 })
             });
-            current_context().get_scene().with_write(
+            Context::current().get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(welcome_node, welcome_scope);
                 },
@@ -8582,7 +8813,7 @@ pub(crate) fn render_chat_panel(
         let visible_slice: &[ChatMessageData] = &messages[start_idx..];
         let mut nodes: Vec<NodeId> = Vec::with_capacity(visible_slice.len().saturating_mul(2) + 2);
         if start_idx > 0 {
-            let (earlier_scope, earlier_node): (Scope, NodeId) = untracked(|| {
+            let (earlier_scope, earlier_node): (Scope, NodeId) = ReactiveRuntime::untracked(|| {
                 Scope::run(|_: Scope| {
                     mount_load_earlier_messages_btn(
                         start_idx,
@@ -8592,7 +8823,7 @@ pub(crate) fn render_chat_panel(
                     )
                 })
             });
-            current_context().get_scene().with_write(
+            Context::current().get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(earlier_node, earlier_scope);
                 },
@@ -8611,7 +8842,7 @@ pub(crate) fn render_chat_panel(
                     .push(rec);
             }
         }
-        let scene_cache_chk: SceneHandle = current_context().get_scene().clone();
+        let scene_cache_chk: SceneHandle = Context::current().get_scene().clone();
         let mut prev_cache: HashMap<String, (u64, Vec<NodeId>)> =
             take(&mut *msg_subtree_cache.borrow_mut());
         let mut next_cache: HashMap<String, (u64, Vec<NodeId>)> =
@@ -8647,7 +8878,7 @@ pub(crate) fn render_chat_panel(
                     next_cache.insert(msg.get_id().clone(), (cached_fp, cached_nodes));
                 continue;
             }
-            let (msg_scope, msg_nodes): (Scope, Vec<NodeId>) = untracked(|| {
+            let (msg_scope, msg_nodes): (Scope, Vec<NodeId>) = ReactiveRuntime::untracked(|| {
                 Scope::run(|_: Scope| {
                     let mut built: Vec<NodeId> = Vec::new();
                     if let Some(timeline) = timelines_map.get(msg.get_id())
@@ -8916,7 +9147,7 @@ pub(crate) fn render_chat_panel(
         else {
             return Vec::new();
         };
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let paired_pcs_snap: Vec<PairedPcProfile> = paired_pcs_sig.get();
         let cur_loc: AppLocale = locale_sig.get();
         let lp: ThemePalette = live_tok.get_palette();
@@ -8931,7 +9162,7 @@ pub(crate) fn render_chat_panel(
         let isolated_lbl: &str = t(cur_loc, I18N_KEY_CHAT_REMOTE_BAR_ISOLATED);
         let return_lbl: String = t(cur_loc, I18N_KEY_CHAT_REMOTE_RETURN_LOCAL).to_string();
         let banner_text: String = format!("{prefix_lbl}: {pc_name} · {isolated_lbl}");
-        let bar_bg: Color = blend_over(lp.get_primary().with_alpha(20), lp.get_card());
+        let bar_bg: Color = ThemeTokens::blend_over(lp.get_primary().with_alpha(20), lp.get_card());
         let bar_fg: Color = lp.readable_foreground_with(lp.get_foreground(), bar_bg);
         let bar_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -9035,14 +9266,14 @@ pub(crate) fn render_chat_panel(
             bind_children: build_remote_target_chrome
         }
     };
-    let vp_sig_chat: Signal<Size> = use_viewport_size();
+    let vp_sig_chat: Signal<Size> = EuvHooks::use_viewport_size();
     let init_vp_chat: Size = vp_sig_chat.get_untracked();
     let init_vp_mode_chat: WorkspaceViewportMode =
         AgentClientState::classify_viewport(init_vp_chat.get_width());
     let init_hdr_hidden: bool = chrome_hidden_sig.get_untracked()
         && state.active_device_platform().is_mobile()
         && init_prefs.get_auto_hide_chrome_on_scroll();
-    let chat_host_platform: PlatformKind = current_context().get_platform();
+    let chat_host_platform: PlatformKind = Context::current().get_platform();
     let (init_hdr_h, _, _, _): (f32, Edges, f32, f32) =
         compute_workspace_header_geometry_for_platform(
             init_vp_chat,
@@ -9058,7 +9289,7 @@ pub(crate) fn render_chat_panel(
         let Some(tab) = rendered_inspector_tab_sig.get() else {
             return Vec::new();
         };
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lg: ThemeGeometry = live_tok.get_geometry();
         let _cur_loc: AppLocale = locale_sig.get();
         let (skills, mcps, topology_graph): (
@@ -9101,8 +9332,9 @@ pub(crate) fn render_chat_panel(
                 (Vec::new(), Vec::new(), AgentCallTopologyGraph::default())
             }
             ChatInspectorTab::Topology => {
-                let init_graph: AgentCallTopologyGraph =
-                    untracked(|| build_session_call_topology_for_state(&st_popover));
+                let init_graph: AgentCallTopologyGraph = ReactiveRuntime::untracked(|| {
+                    build_session_call_topology_for_state(&st_popover)
+                });
                 (Vec::new(), Vec::new(), init_graph)
             }
         };
@@ -9120,7 +9352,6 @@ pub(crate) fn render_chat_panel(
             Flex::Direction(FlexDirection::Column)
             Paint::Background(COLOR_TRANSPARENT)
             Paint::Radius(Length::Number(lg.get_radius_lg()))
-            Paint::Shadow(lg.get_shadow_lg())
             Flex::Shrink(FlexFactor::None)
         };
         let pop_card: NodeId = view! {
@@ -9133,7 +9364,8 @@ pub(crate) fn render_chat_panel(
         vec![pop_card]
     };
     let init_popover_open: bool = inspector_tab_sig.get_untracked().is_some();
-    let init_popover_max_h: f32 = safe_clamp_f32(init_vp_chat.get_height() * 0.52, 180.0, 460.0);
+    let init_popover_max_h: f32 =
+        AgentSafeSync::clamp_f32(init_vp_chat.get_height() * 0.52, 180.0, 460.0);
     let inspector_popover_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Max(Length::Number(init_popover_max_h))
@@ -9210,16 +9442,16 @@ pub(crate) fn render_chat_panel(
             style: msg_list_style
         }
     };
-    let ctx_msgs_host: Context = current_context();
+    let ctx_msgs_host: Context = Context::current();
     let sc_msgs_host: SceneHandle = ctx_msgs_host.get_scene().clone();
     let (msgs_host_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let next_children: Vec<NodeId> =
-                with_context(ctx_msgs_host.clone(), &build_message_stream);
+                Context::with(ctx_msgs_host.clone(), &build_message_stream);
             sc_msgs_host.replace_children_safe(messages_host, next_children);
         })
     });
-    current_context().get_scene().with_write(
+    Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(messages_host, msgs_host_scope);
         },
@@ -9378,7 +9610,7 @@ pub(crate) fn render_chat_panel(
             return Vec::new();
         }
         {
-            let cur_scene: SceneHandle = current_context().get_scene().clone();
+            let cur_scene: SceneHandle = Context::current().get_scene().clone();
             let mut map: RefMut<'_, BTreeMap<String, (NodeId, Point)>> =
                 live_reasoning_scrolls_slot.borrow_mut();
             cur_scene.with_read(
@@ -9392,7 +9624,7 @@ pub(crate) fn render_chat_panel(
                 (),
             );
         }
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let output_level: ChatOutputLevel = prefs_sig.get_untracked().get_output_level();
         let show_reasoning: bool = output_level.shows_reasoning();
         let show_calls: bool = output_level.shows_tool_calls();
@@ -9724,7 +9956,7 @@ pub(crate) fn render_chat_panel(
             bind_children: build_streaming_slot
         }
     };
-    current_context().get_scene().with_write(
+    Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(streaming_host, streaming_sync_scope);
         },
@@ -9752,7 +9984,7 @@ pub(crate) fn render_chat_panel(
         let Some(head_query): Option<String> = head_opt else {
             return Vec::new();
         };
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
@@ -9868,7 +10100,7 @@ pub(crate) fn render_chat_panel(
                 Paint::Radius(Length::Number(lg.get_radius_sm()))
             }
             .get_paint();
-            let row_ctx: Context = current_context();
+            let row_ctx: Context = Context::current();
             row_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(row_node) {
@@ -9897,7 +10129,7 @@ pub(crate) fn render_chat_panel(
                 a11y_label: CHAT_SLASH_SUGGESTIONS_A11Y.to_string()
             }
         };
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for item in items {
@@ -9933,7 +10165,7 @@ pub(crate) fn render_chat_panel(
     let screen_share_active_sig: Signal<bool> = state.get_screen_share_active();
     let st_vision: AgentClientState = state.clone();
     let build_vision_preview_strip = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cam_on: bool = camera_active_sig.get();
         let scr_on: bool = screen_share_active_sig.get();
         if !cam_on && !scr_on {
@@ -9972,7 +10204,7 @@ pub(crate) fn render_chat_panel(
                 a11y_label: CHAT_VISION_STRIP_A11Y.to_string()
             }
         };
-        let ctx_v: Context = current_context();
+        let ctx_v: Context = Context::current();
         ctx_v.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for card in cards {
@@ -10006,7 +10238,7 @@ pub(crate) fn render_chat_panel(
         if !plus_menu_open_sig.get() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let _cam: bool = camera_active_sig.get();
         let _scr: bool = screen_share_active_sig.get();
         let _loc: AppLocale = locale_sig.get();
@@ -10083,7 +10315,7 @@ pub(crate) fn render_chat_panel(
         voice_busy_sig,
         voice_notice_sig,
     );
-    let ctx_perm_tb: Context = current_context();
+    let ctx_perm_tb: Context = Context::current();
     let h_voice_vis: SceneHandle = ctx_perm_tb.get_scene().clone();
     let (voice_vis_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -10113,7 +10345,7 @@ pub(crate) fn render_chat_panel(
         })
     });
     let st_mode_btn: AgentClientState = state.clone();
-    let mode_init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mode_init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let mode_init_is_int: bool =
         prefs_sig.get_untracked().get_send_dispatch_mode() == SendDispatchMode::Interrupt;
     let mode_init_show: bool =
@@ -10133,7 +10365,7 @@ pub(crate) fn render_chat_panel(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_mode_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(mode_tone_sig.get_untracked(), cur_pal);
         draw_exquisite_icon_by_key(ICON_KEY_SEND, bounds, dl, fg);
@@ -10197,7 +10429,7 @@ pub(crate) fn render_chat_panel(
     };
     let mode_hov_sig: Signal<bool> = Signal::new(false);
     let mode_press_sig: Signal<bool> = Signal::new(false);
-    let mut ctx_mode: Context = current_context();
+    let mut ctx_mode: Context = Context::current();
     ctx_mode.on_pointer_enter(mode_chip, move |_: &Event| {
         let _: bool = mode_hov_sig.set_if_changed(true);
     });
@@ -10218,7 +10450,7 @@ pub(crate) fn render_chat_panel(
     let h_mode_scene: SceneHandle = ctx_mode.get_scene().clone();
     let (mode_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let is_int: bool =
                 prefs_sig.get().get_send_dispatch_mode() == SendDispatchMode::Interrupt;
             let show_mode_chip: bool = streaming_sig.get() || !queued_prompts_sig.get().is_empty();
@@ -10304,7 +10536,7 @@ pub(crate) fn render_chat_panel(
         (),
     );
     let st_clear_perm: AgentClientState = state.clone();
-    let queue_init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let queue_init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let queue_init_pal: ThemePalette = queue_init_tok.get_palette();
     let queue_init_geo: ThemeGeometry = queue_init_tok.get_geometry();
     let (queue_init_bg, queue_init_fg, queue_init_border, queue_init_hov): (
@@ -10352,13 +10584,13 @@ pub(crate) fn render_chat_panel(
         Text::Overflow(TextOverflow::Clip)
     };
     let queue_paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(ComposerChipTone::AccentQueue, lp);
         draw_exquisite_icon_by_key(ICON_KEY_CLOCK, bounds, dl, fg);
     };
     let queue_paint_close = move |bounds: Rect, dl: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let (_, fg, _, _): (Color, Color, Color, Color) =
             resolve_composer_chip_colors(ComposerChipTone::AccentQueue, lp);
         draw_exquisite_icon_by_key(ICON_KEY_CLOSE, bounds, dl, fg);
@@ -10394,11 +10626,11 @@ pub(crate) fn render_chat_panel(
             { queue_close_node }
         }
     };
-    let ctx_queue: Context = current_context();
+    let ctx_queue: Context = Context::current();
     let scene_queue: SceneHandle = ctx_queue.get_scene().clone();
     let (queue_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let qlen: usize = queued_prompts_sig.get().len();
@@ -10476,7 +10708,7 @@ pub(crate) fn render_chat_panel(
         if ctx_pct <= CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let ctx_win: u64 = st_context.active_context_window_tokens();
         let st_ctx_ring: AgentClientState = st_context.clone();
         let ring_pill: NodeId =
@@ -10493,7 +10725,7 @@ pub(crate) fn render_chat_panel(
     };
     let st_toolbar: AgentClientState = state.clone();
     let build_composer_dynamic_chips = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let staged_attachments: Vec<LlmMediaAttachment> = pending_attachments_sig.get();
         let mut chips: Vec<NodeId> = Vec::with_capacity(staged_attachments.len());
         for (att_idx, att) in staged_attachments.iter().enumerate() {
@@ -10586,7 +10818,7 @@ pub(crate) fn render_chat_panel(
     let hold_rel_on_send: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
     let st_composer: AgentClientState = state.clone();
     let build_composer_slot = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let _store: ModelConfigStore = store_sig.get();
         let labels: Vec<String> = st_composer.composer_model_labels();
         let init_idx: usize =
@@ -10618,7 +10850,7 @@ pub(crate) fn render_chat_panel(
                 }
             }
         };
-        let mut ctx_comp: Context = current_context();
+        let mut ctx_comp: Context = Context::current();
         let pill_opt: Option<NodeId> = ctx_comp.get_scene().with_read(
             |tree: &SceneTree| find_composer_model_pill(tree, composer, &expected_pill_label),
             None,
@@ -10666,7 +10898,7 @@ pub(crate) fn render_chat_panel(
         let scene_send_btn: SceneHandle = ctx_comp.get_scene().clone();
         let (send_btn_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
-                let cur_tok: ThemeTokens = use_live_tokens(tokens);
+                let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let _is_streaming_now: bool = stream_sig_btn.get();
                 let has_text: bool = !draft_sig_btn.get().trim().is_empty();
                 let cur_pal: ThemePalette = cur_tok.get_palette();
@@ -10772,7 +11004,7 @@ pub(crate) fn render_chat_panel(
     let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let anchor_for_pill: Rc<Cell<NodeId>> = Rc::clone(&anchor_cell);
     let scroll_for_pill: Rc<Cell<NodeId>> = Rc::clone(&scroll_node_cell);
-    let jump_scene_for_pill: SceneHandle = current_context().get_scene().clone();
+    let jump_scene_for_pill: SceneHandle = Context::current().get_scene().clone();
     let stick_for_pill: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let hold_rel_for_pill: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
     let st_jump_pill: AgentClientState = state.clone();
@@ -10780,7 +11012,7 @@ pub(crate) fn render_chat_panel(
         if !has_unread_below_sig.get() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let cur_loc: AppLocale = locale_sig.get();
         let pill_text: String = t(cur_loc, I18N_KEY_CHAT_JUMP_TO_LATEST).to_string();
@@ -10843,7 +11075,7 @@ pub(crate) fn render_chat_panel(
                         },
                         (),
                     );
-                    notify_frame_needed();
+                    Context::notify_frame_needed();
                 }
                 text {
                     style: label_style
@@ -10863,6 +11095,20 @@ pub(crate) fn render_chat_panel(
     let init_top_pad: f32 =
         compute_chat_top_chrome_pad(init_vp_chat, init_safe, chat_host_platform);
     let init_sym_pad: f32 = compute_chat_symmetric_chrome_pad(init_vp_chat, init_safe, is_compact);
+    let init_has_att_spacer: bool = !pending_attachments_sig.get_untracked().is_empty();
+    let init_has_appr_spacer: bool = state
+        .get_dynamic_blocks()
+        .get_untracked()
+        .iter()
+        .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
+    let init_bottom_spacer_h: f32 = compute_chat_bottom_spacer_height(
+        init_sym_pad,
+        init_has_vision,
+        init_has_att_spacer,
+        init_has_appr_spacer,
+        0.0,
+        init_vp_chat.get_height(),
+    );
     let jump_latest_host_style: Style = style! {
         Flex::AlignSelf(AlignSelf::Center)
         Width::Size(Length::FitContent)
@@ -10886,7 +11132,7 @@ pub(crate) fn render_chat_panel(
     };
     let bottom_spacer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Height::Size(Length::Number(init_sym_pad))
+        Height::Size(Length::Number(init_bottom_spacer_h))
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
@@ -10937,7 +11183,7 @@ pub(crate) fn render_chat_panel(
         let Some(first) = tasks.first().cloned() else {
             return Vec::new();
         };
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let cur_loc: AppLocale = locale_sig.get();
@@ -11006,7 +11252,7 @@ pub(crate) fn render_chat_panel(
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::symmetric(8.0, 12.0))
-            Paint::Background(blend_over(lp.get_warning().with_alpha(26), lp.get_card()))
+            Paint::Background(ThemeTokens::blend_over(lp.get_warning().with_alpha(26), lp.get_card()))
             Paint::Border(Border::new(lg.get_border_width(), lp.get_warning().with_alpha(130)))
             Paint::Radius(Length::Number(lg.get_radius_md()))
             Flex::Shrink(FlexFactor::None)
@@ -11057,7 +11303,7 @@ pub(crate) fn render_chat_panel(
     };
     let st_approval: AgentClientState = state.clone();
     let build_approval_dock = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let dock_node: NodeId = view! {
             PendingApprovalDock {
                 state: st_approval.clone()
@@ -11183,7 +11429,7 @@ pub(crate) fn render_chat_panel(
     };
     anchor_cell.set(stream_anchor);
     scroll_node_cell.set(stream_scroll_node);
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let st_scroll_chat: AgentClientState = state.clone();
     let scroll_scene_handle: SceneHandle = ctx.get_scene().clone();
     let stick_on_scroll: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
@@ -11193,33 +11439,54 @@ pub(crate) fn render_chat_panel(
             EventKind::Scroll(delta) => delta.get_y(),
             _ => 0.0,
         };
-        let (scroll_y, max_scroll_y, focused_input): (f32, f32, bool) = scroll_scene_handle
-            .with_read(
-                |tree: &SceneTree| {
-                    let (sy, max_sy): (f32, f32) = tree
-                        .get_node(stream_scroll_node)
-                        .map(|n: &SceneNode| {
-                            let lb: LayoutBox = n.get_layout_box();
-                            let cur_y: f32 = lb.get_scroll_offset().get_y();
-                            let max_y: f32 = (lb.get_content_size().get_height()
-                                - lb.get_bounds().get_height())
-                            .max(0.0);
-                            (cur_y, max_y)
-                        })
-                        .unwrap_or((0.0, 0.0));
-                    let mut has_focus: bool = false;
-                    let mut cursor: Option<NodeId> = tree.get_focus().focused_node();
-                    while let Some(nid) = cursor {
-                        if nid == composer_dock {
-                            has_focus = true;
-                            break;
-                        }
-                        cursor = tree.get_node(nid).and_then(|n: &SceneNode| n.parent_id());
+        let is_streaming_scroll: bool = st_scroll_chat.get_composer_streaming().get_untracked();
+        let (scroll_y, max_scroll_y, focused_input, latest_below_vp): (
+            f32,
+            f32,
+            bool,
+            Option<bool>,
+        ) = scroll_scene_handle.with_read(
+            |tree: &SceneTree| {
+                let (sy, max_sy): (f32, f32) = tree
+                    .get_node(stream_scroll_node)
+                    .map(|n: &SceneNode| {
+                        let lb: LayoutBox = n.get_layout_box();
+                        let cur_y: f32 = lb.get_scroll_offset().get_y();
+                        let max_y: f32 = (lb.get_content_size().get_height()
+                            - lb.get_bounds().get_height())
+                        .max(0.0);
+                        (cur_y, max_y)
+                    })
+                    .unwrap_or((0.0, 0.0));
+                let mut has_focus: bool = false;
+                let mut cursor: Option<NodeId> = tree.get_focus().focused_node();
+                while let Some(nid) = cursor {
+                    if nid == composer_dock {
+                        has_focus = true;
+                        break;
                     }
-                    (sy, max_sy, has_focus)
-                },
-                (0.0, 0.0, false),
-            );
+                    cursor = tree.get_node(nid).and_then(|n: &SceneNode| n.parent_id());
+                }
+                let below_vp: Option<bool> = measure_chat_latest_vs_viewport_bottom(
+                    tree,
+                    stream_scroll_node,
+                    messages_host,
+                    streaming_host,
+                    composer_dock,
+                    is_streaming_scroll,
+                    0.0,
+                )
+                .map(|(latest_y, vis_bottom): (Option<f32>, f32)| {
+                    is_latest_chat_message_below_viewport(
+                        latest_y,
+                        vis_bottom,
+                        CHAT_UNREAD_PILL_THRESHOLD_PX,
+                    )
+                });
+                (sy, max_sy, has_focus, below_vp)
+            },
+            (0.0, 0.0, false, None),
+        );
         let next_sticky: bool = update_chat_auto_scroll_stickiness(
             stick_on_scroll.get(),
             scroll_y,
@@ -11227,11 +11494,18 @@ pub(crate) fn render_chat_panel(
             event_dy,
         );
         stick_on_scroll.set(next_sticky);
-        if (max_scroll_y - scroll_y).max(0.0) <= CHAT_UNREAD_PILL_THRESHOLD_PX {
+        let is_below_viewport: bool = match latest_below_vp {
+            Some(below) => below,
+            None => (max_scroll_y - scroll_y).max(0.0) > CHAT_UNREAD_PILL_THRESHOLD_PX,
+        };
+        if !is_below_viewport {
             let _: bool = has_unread_below_sig.set_if_changed(false);
             hold_rel_on_scroll.set(true);
-        } else if !next_sticky {
-            hold_rel_on_scroll.set(false);
+        } else {
+            let _: bool = has_unread_below_sig.set_if_changed(true);
+            if !next_sticky {
+                hold_rel_on_scroll.set(false);
+            }
         }
         let kb_open: bool = kb_vis_sig.get_untracked();
         st_scroll_chat.handle_chat_scroll(scroll_y, event_dy, kb_open, focused_input);
@@ -11276,7 +11550,11 @@ pub(crate) fn render_chat_panel(
             let _: bool = plus_menu_open_sig.set_if_changed(false);
         });
         let _: Effect = Effect::new(move || {
-            let has_overlay: bool = (!chat_overlay_sig.get().is_empty() || chat_webview_sig.get())
+            let has_overlay: bool = chat_overlay_sig
+                .get()
+                .iter()
+                .any(|layer: &OverlayLayer| is_compact || *layer != OverlayLayer::CodeViewer)
+                || chat_webview_sig.get()
                 || chat_picker_sig.get();
             let show_jump: bool = has_unread_below_sig.get() && !has_overlay;
             let _safe: SafeAreaInsets = safe_sig.get();
@@ -11569,7 +11847,10 @@ pub(crate) fn render_chat_panel(
             if keep_visible {
                 st_chrome_guard.reveal_chrome();
             }
-            let has_overlay: bool = !chat_overlay_sig.get().is_empty()
+            let has_overlay: bool = chat_overlay_sig
+                .get()
+                .iter()
+                .any(|layer: &OverlayLayer| is_compact || *layer != OverlayLayer::CodeViewer)
                 || chat_webview_sig.get()
                 || chat_picker_sig.get();
             if has_overlay {
@@ -11635,11 +11916,11 @@ pub(crate) fn render_chat_panel(
             );
         });
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let bg: Color = live_tok.get_palette().get_background();
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
-                    mark_theme_owned(tree, &[root, inspector_strip_host, composer_dock]);
+                    UiThemeState::mark_owned(tree, &[root, inspector_strip_host, composer_dock]);
                     if let Some(node) = tree.get_node_mut(root) {
                         let _: &mut PaintStyle = node
                             .get_mut_style()
@@ -11673,12 +11954,19 @@ pub(crate) fn render_chat_panel(
             );
         });
         let st_hdr_geom: AgentClientState = state.clone();
+        let stick_for_spacer: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
         let _: Effect = Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
             let vp_now: Size = vp_sig_chat.get();
             let kb_vis: bool = kb_vis_sig.get();
             let prefs: UserPreferences = prefs_sig.get();
             let mode_active_now: bool = chat_mode_sig.get().is_active();
+            let has_vision_now: bool = cam_active_sig.get() || scr_active_sig.get();
+            let has_attachments_now: bool = !pending_attachments_sig.get().is_empty();
+            let has_approval_now: bool = dyn_blocks_sig
+                .get()
+                .iter()
+                .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
             let chrome_hidden_now: bool = chrome_hidden_sig.get()
                 && st_hdr_geom.active_device_platform().is_mobile()
                 && prefs.get_auto_hide_chrome_on_scroll();
@@ -11700,7 +11988,8 @@ pub(crate) fn render_chat_panel(
             let base_top_pad: f32 = compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform);
             let next_top_pad: f32 = if mode_active_now { 4.0 } else { base_top_pad };
             let next_sym_pad: f32 = compute_chat_symmetric_chrome_pad(vp_now, safe, is_compact);
-            let next_pop_max_h: f32 = safe_clamp_f32(vp_now.get_height() * 0.52, 180.0, 460.0);
+            let next_pop_max_h: f32 =
+                AgentSafeSync::clamp_f32(vp_now.get_height() * 0.52, 180.0, 460.0);
             let next_inspector_pad: Edges = Edges::new(
                 CHAT_INSPECTOR_STRIP_PAD_TOP_PX,
                 lane_pad,
@@ -11768,13 +12057,35 @@ pub(crate) fn render_chat_panel(
                             .set_max_height(Length::Number(next_pop_max_h));
                         tree.mark_dirty(inspector_popover_host, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
+                    let measured_dock_h: f32 = tree
+                        .get_node(composer_dock)
+                        .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
+                        .unwrap_or(0.0);
+                    let next_bottom_spacer_h: f32 = compute_chat_bottom_spacer_height(
+                        next_sym_pad,
+                        has_vision_now,
+                        has_attachments_now,
+                        has_approval_now,
+                        measured_dock_h,
+                        vp_now.get_height(),
+                    );
+                    let mut bottom_spacer_grew: bool = false;
                     for (spacer_id, target_h) in [
                         (top_safe_spacer, next_top_pad),
-                        (bottom_safe_spacer, next_sym_pad),
+                        (bottom_safe_spacer, next_bottom_spacer_h),
                     ] {
                         if let Some(node) = tree.get_node_mut(spacer_id) {
                             let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                             if layout.get_height() != Length::Number(target_h) {
+                                if spacer_id == bottom_safe_spacer {
+                                    let prev_h: f32 = match layout.get_height() {
+                                        Length::Number(v) => v,
+                                        _ => 0.0,
+                                    };
+                                    if target_h > prev_h + 1.0 {
+                                        bottom_spacer_grew = true;
+                                    }
+                                }
                                 let _: &mut LayoutStyle =
                                     layout.set_height(Length::Number(target_h));
                                 tree.mark_dirty(spacer_id, DIRTY_LAYOUT | DIRTY_PAINT);
@@ -11800,7 +12111,7 @@ pub(crate) fn render_chat_panel(
                             tree.mark_dirty(bottom_chrome_portal, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     }
-                    if kb_vis && stick_to_bottom.get() {
+                    if (kb_vis || bottom_spacer_grew) && stick_for_spacer.get() {
                         tree.request_scroll_into_view(stream_anchor);
                     }
                 },
@@ -11882,6 +12193,16 @@ pub(crate) fn render_chat_panel(
                         next_unread = false;
                         return;
                     }
+                    let measured_latest_vp: Option<(Option<f32>, f32)> =
+                        measure_chat_latest_vs_viewport_bottom(
+                            tree,
+                            stream_scroll_node,
+                            messages_host,
+                            streaming_host,
+                            composer_dock,
+                            is_streaming_now,
+                            est_stream_h,
+                        );
                     let measured_content_h: f32 = if is_streaming_now {
                         effective_content_h
                     } else {
@@ -11912,31 +12233,56 @@ pub(crate) fn render_chat_panel(
                                 (turn_top - 16.0).max(0.0)
                             };
                             let clamped_desired_y: f32 = desired_y.min(measured_max_scroll_y);
-                            if (scroll_y - clamped_desired_y).abs() > 2.0 {
+                            let applied_delta_y: f32 = if (scroll_y - clamped_desired_y).abs() > 2.0
+                            {
                                 tree.set_scroll_offset(
                                     stream_scroll_node,
                                     Point::new(0.0, clamped_desired_y),
                                 );
-                            }
-                            next_unread = compute_chat_has_unread_below(
-                                action,
-                                clamped_desired_y,
-                                viewport_h,
-                                measured_content_h,
-                                has_content,
-                            );
-                        }
-                        SmartScrollAction::UserScrolledAway => {
-                            next_unread = if at_physical_bottom {
-                                false
+                                clamped_desired_y - scroll_y
                             } else {
-                                compute_chat_has_unread_below(
+                                0.0
+                            };
+                            next_unread = match measured_latest_vp {
+                                Some((Some(latest_y), vis_bottom)) => {
+                                    is_latest_chat_message_below_viewport(
+                                        Some(latest_y - applied_delta_y),
+                                        vis_bottom,
+                                        CHAT_UNREAD_PILL_THRESHOLD_PX,
+                                    )
+                                }
+                                _ => compute_chat_has_unread_below(
                                     action,
-                                    scroll_y,
+                                    clamped_desired_y,
                                     viewport_h,
                                     measured_content_h,
                                     has_content,
-                                )
+                                ),
+                            };
+                        }
+                        SmartScrollAction::UserScrolledAway => {
+                            next_unread = match measured_latest_vp {
+                                Some((Some(latest_y), vis_bottom)) => {
+                                    is_latest_chat_message_below_viewport(
+                                        Some(latest_y),
+                                        vis_bottom,
+                                        CHAT_UNREAD_PILL_THRESHOLD_PX,
+                                    )
+                                }
+                                Some((None, _)) => false,
+                                None => {
+                                    if at_physical_bottom {
+                                        false
+                                    } else {
+                                        compute_chat_has_unread_below(
+                                            action,
+                                            scroll_y,
+                                            viewport_h,
+                                            measured_content_h,
+                                            has_content,
+                                        )
+                                    }
+                                }
                             };
                         }
                     }
@@ -11979,7 +12325,7 @@ pub(crate) fn render_topology_fullscreen_modal(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let lp: ThemePalette = init_tok.get_palette();
     let lg: ThemeGeometry = init_tok.get_geometry();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
@@ -11987,7 +12333,7 @@ pub(crate) fn render_topology_fullscreen_modal(
     let st_memo: AgentClientState = state.clone();
     let graph_memo: Memo<AgentCallTopologyGraph> =
         Memo::new(move || build_session_call_topology_for_state(&st_memo));
-    let initial_graph: AgentCallTopologyGraph = untracked(|| graph_memo.get());
+    let initial_graph: AgentCallTopologyGraph = ReactiveRuntime::untracked(|| graph_memo.get());
     let init_loc: AppLocale = locale_sig.get_untracked();
     let title_str: String = t(init_loc, I18N_KEY_CHAT_TOPOLOGY_CANVAS_A11Y).to_string();
     let title_style: Style = style! {
@@ -12001,7 +12347,7 @@ pub(crate) fn render_topology_fullscreen_modal(
         Text::Overflow(TextOverflow::Ellipsis)
     };
     let build_summary_badge = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let loc: AppLocale = locale_sig.get();
         let graph: AgentCallTopologyGraph = graph_memo.get();
         let summary_text: String = t(loc, I18N_KEY_TOPOLOGY_FULLSCREEN_SUMMARY)
@@ -12088,7 +12434,7 @@ pub(crate) fn render_topology_fullscreen_modal(
     );
     let st_footer: AgentClientState = state.clone();
     let build_fs_footer = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cur_pal: ThemePalette = live_tok.get_palette();
         let loc: AppLocale = locale_sig.get();
         let selected_id_opt: Option<String> = selected_topo_sig.get();
@@ -12128,7 +12474,7 @@ pub(crate) fn render_topology_fullscreen_modal(
                 });
             chip_nodes.push(chip);
         }
-        let ctx_f: Context = current_context();
+        let ctx_f: Context = Context::current();
         ctx_f.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for chip in chip_nodes.into_iter() {

@@ -75,7 +75,7 @@ fn validate_fetched_skill_markdown_rejects_html_and_empty_bodies() {
 fn rewrite_skill_frontmatter_name_updates_or_prepends_cleanly() {
     let with_fm: &str = "---\nname: rust-audit\ndescription: Rust checks\nglobs:\n  - \"**/*.rs\"\n---\n# Rust Audit\nBody.\n";
     let renamed: String = rewrite_skill_frontmatter_name(with_fm, "rust-audit-2", "Fallback");
-    let parsed: ParsedFrontmatter = parse_frontmatter(&renamed);
+    let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(&renamed);
     assert_eq!(parsed.get_name(), "rust-audit-2");
     assert_eq!(parsed.get_description(), "Rust checks");
     assert_eq!(parsed.get_globs(), &vec!["**/*.rs".to_string()]);
@@ -83,7 +83,7 @@ fn rewrite_skill_frontmatter_name_updates_or_prepends_cleanly() {
     let without_fm: &str = "# Plain Skill\nAlways verify outputs.\n";
     let prepended: String =
         rewrite_skill_frontmatter_name(without_fm, "plain-skill", "Plain Skill");
-    let parsed_plain: ParsedFrontmatter = parse_frontmatter(&prepended);
+    let parsed_plain: ParsedFrontmatter = ParsedFrontmatter::parse(&prepended);
     assert_eq!(parsed_plain.get_name(), "plain-skill");
     assert_eq!(parsed_plain.get_description(), "Plain Skill");
     assert!(parsed_plain.get_body().contains("Always verify outputs."));
@@ -146,7 +146,10 @@ fn dot_agents_store_handles_conflicts_keep_overwrite_autorename_and_delete_guard
     assert!(renamed_item.is_url_managed());
     let renamed_md: String =
         fs::read_to_string(ws.join(".agents/skills/deploy-check-2/SKILL.md")).unwrap();
-    assert_eq!(parse_frontmatter(&renamed_md).get_name(), "deploy-check-2");
+    assert_eq!(
+        ParsedFrontmatter::parse(&renamed_md).get_name(),
+        "deploy-check-2"
+    );
     let renamed_third: ManagedSkillItem = store
         .resolve_conflict(&conflict, SkillCollisionResolution::AutoRename)
         .unwrap()
@@ -238,7 +241,10 @@ fn cross_scope_duplicate_detection_and_resolution_work_cleanly() {
     );
     let renamed_raw: String =
         fs::read_to_string(home.join(".agents/skills/shared-skill-2/SKILL.md")).unwrap();
-    assert_eq!(parse_frontmatter(&renamed_raw).get_name(), "shared-skill-2");
+    assert_eq!(
+        ParsedFrontmatter::parse(&renamed_raw).get_name(),
+        "shared-skill-2"
+    );
     let list_after_rename: Vec<ManagedSkillItem> = store.list_skills();
     assert_eq!(list_after_rename.len(), 2);
     assert!(
@@ -344,7 +350,7 @@ fn http_fetch_follows_redirects_and_refetch_overwrites_renamed_skill() {
     let renamed_disk_after: String =
         fs::read_to_string(ws.join(".agents/skills/live-skill-2/SKILL.md")).unwrap();
     assert_eq!(
-        parse_frontmatter(&renamed_disk_after).get_name(),
+        ParsedFrontmatter::parse(&renamed_disk_after).get_name(),
         "live-skill-2"
     );
     assert!(renamed_disk_after.contains("# Live V2"));

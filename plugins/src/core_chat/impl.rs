@@ -67,7 +67,7 @@ impl AgentPlugin for CoreChatPlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         let args: &str = request.get_args().trim();
         match trigger.as_str() {
             CMD_HELP => Some(make_callout_result(

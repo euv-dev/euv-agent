@@ -34,8 +34,9 @@ euv-agent-plugins = { path = "../plugins" }
 ```rust
 use std::{path::PathBuf, sync::Arc};
 use euv_agent_kernel::{NoopExternalToolExecutor, PluginRegistry, SharedToolExecutor};
-use euv_agent_plugins::register_all_first_party_plugins;
-use euv_agent_protocol::PermissionMode;
+use euv_agent_plugins::FirstPartyPlugins;
+use euv_agent_protocol::{PermissionMode, SubAgentStore, VoiceConfig};
+use euv_agent_runtime::{AnalyticsStore, AsyncSubAgentScheduler, VoiceEngineHandle};
 
 fn main() {
     let exec: SharedToolExecutor = Arc::new(NoopExternalToolExecutor);
@@ -46,7 +47,10 @@ fn main() {
         PathBuf::from("plugins"),
         exec,
     );
-    register_all_first_party_plugins(&mut registry);
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(SubAgentStore::default());
+    let analytics: AnalyticsStore = AnalyticsStore::open(PathBuf::from("analytics.json"));
+    let voice: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), PathBuf::from("voice"));
+    FirstPartyPlugins::register_all_with_voice(&mut registry, scheduler, analytics, voice);
     println!("Loaded {} first-party plugins", registry.snapshots().len());
 }
 ```

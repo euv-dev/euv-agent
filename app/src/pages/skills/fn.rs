@@ -14,7 +14,7 @@ fn skill_store_for_state(state: &AgentClientState) -> DotAgentsSkillStore {
     let ws_root: PathBuf = state.get_engine().workspace_root();
     let user_home: Option<PathBuf> = state
         .active_persistent_home_dir()
-        .or_else(default_skill_user_home);
+        .or_else(DotAgentsSkillStore::default_user_home);
     let sources_path: PathBuf = state
         .active_persistent_data_dir()
         .join(SKILL_SOURCES_FILE_NAME);
@@ -37,14 +37,14 @@ fn skills_pill_colors(pal: ThemePalette, tone: EuvTone) -> (Color, Color, Color,
         EuvTone::Primary => {
             let bg: Color = pal.get_primary();
             let text_col: Color = pal.readable_foreground_with(pal.get_primary_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
             (bg, hov, text_col, bg)
         }
         EuvTone::Destructive => {
             let bg: Color = pal.get_destructive();
             let text_col: Color =
                 pal.readable_foreground_with(pal.get_destructive_foreground(), bg);
-            let hov: Color = blend_over(pal.get_background().with_alpha(32), bg);
+            let hov: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
             (bg, hov, text_col, bg)
         }
         EuvTone::Warning => (
@@ -88,7 +88,7 @@ fn mount_skills_pill_btn<F>(
 where
     F: Fn(&Event) + 'static,
 {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) =
@@ -154,12 +154,12 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_key.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -199,7 +199,7 @@ where
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
             }
-            mark_theme_owned(tree, &[btn, lbl_node]);
+            UiThemeState::mark_owned(tree, &[btn, lbl_node]);
             tree.attach_scope(btn, pill_scope);
         },
         (),
@@ -240,7 +240,7 @@ fn schedule_fetch_poll(
     notice_sig: Signal<(bool, String)>,
     url_sig: Signal<String>,
 ) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
         Ok(Ok(SkillFetchOutcome::Installed(item))) => {
             let _: bool = busy_sig.set(String::new());
@@ -320,7 +320,7 @@ fn schedule_refetch_poll(
     busy_sig: Signal<String>,
     notice_sig: Signal<(bool, String)>,
 ) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
         Ok(Ok(item)) => {
             let _: bool = busy_sig.set(String::new());
@@ -920,7 +920,7 @@ fn mount_managed_skill_card(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(title_btn) {
@@ -1157,8 +1157,12 @@ fn mount_managed_skill_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted responsive Skills Manager container ready to embed in the Skills panel.
+#[cfg(test)]
 #[must_use]
-pub fn mount_skills_manager_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_skills_manager_section(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> NodeId {
     view! {
         SkillsManagerSection {
             state: state.clone()
@@ -1182,7 +1186,7 @@ pub(crate) fn render_skills_manager_section(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let url_input_sig: Signal<String> = Signal::new(String::new());
@@ -1201,7 +1205,7 @@ pub(crate) fn render_skills_manager_section(
     };
     let st_hdr: AgentClientState = state.clone();
     let build_header_controls = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let scope_idx: usize = scope_idx_sig.get();
         let scope_label: &str = if scope_idx == 1 {
             SKILLS_SCOPE_BTN_GLOBAL
@@ -1253,7 +1257,7 @@ pub(crate) fn render_skills_manager_section(
     };
     let st_fetch_slot: AgentClientState = state.clone();
     let build_fetch_btn = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let busy_text: String = busy_sig.get();
         let is_busy: bool = !busy_text.is_empty();
         let st_fetch: AgentClientState = st_fetch_slot.clone();
@@ -1342,7 +1346,7 @@ pub(crate) fn render_skills_manager_section(
         }
     };
     let build_notice = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (is_err, msg): (bool, String) = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -1374,7 +1378,7 @@ pub(crate) fn render_skills_manager_section(
     };
     let st_conflict: AgentClientState = state.clone();
     let build_conflict_host = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let _: u64 = refresh_rev.get();
         let _: usize = prog_sig.get().get_discovered().len();
         let mut nodes: Vec<NodeId> = Vec::new();
@@ -1420,7 +1424,7 @@ pub(crate) fn render_skills_manager_section(
     };
     let st_list: AgentClientState = state.clone();
     let build_skill_list = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let _: u64 = refresh_rev.get();
         let prog: ProgressiveContextState = prog_sig.get();
         let store: DotAgentsSkillStore = skill_store_for_state(&st_list);

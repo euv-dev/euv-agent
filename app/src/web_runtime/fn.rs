@@ -12,7 +12,11 @@ use super::*;
 ///
 /// - `String` - Safe browser download filename (`euv-agent-<slug>-<ts>.md` or `.json`).
 #[must_use]
-pub fn build_web_export_filename(thread_id: &str, epoch_secs: u64, format: ExportFormat) -> String {
+pub(crate) fn build_web_export_filename(
+    thread_id: &str,
+    epoch_secs: u64,
+    format: ExportFormat,
+) -> String {
     let sanitized: String = thread_id
         .trim()
         .chars()
@@ -48,7 +52,7 @@ pub fn build_web_export_filename(thread_id: &str, epoch_secs: u64, format: Expor
 ///
 /// - `&'static str` - UTF-8 MIME content type string for browser `Blob` downloads.
 #[must_use]
-pub fn web_export_mime_type(format: ExportFormat) -> &'static str {
+pub(crate) fn web_export_mime_type(format: ExportFormat) -> &'static str {
     match format {
         ExportFormat::Markdown => WEB_EXPORT_MIME_MD,
         ExportFormat::Json => WEB_EXPORT_MIME_JSON,
@@ -96,7 +100,7 @@ fn infer_web_attachment_mime(filename: &str, raw_mime: &str) -> String {
 /// # Returns
 ///
 /// - `Result<LlmMediaAttachment, String>` - Staged multimodal image or text attachment or validation error.
-pub fn build_web_attachment_from_bytes(
+pub(crate) fn build_web_attachment_from_bytes(
     filename: &str,
     mime_type: &str,
     bytes: &[u8],
@@ -160,7 +164,7 @@ pub fn build_web_attachment_from_bytes(
 ///
 /// - `String` - Normalized full HTTP(S) target URL.
 #[must_use]
-pub fn build_web_remote_endpoint_url(base_url: &str, path: &str) -> String {
+pub(crate) fn build_web_remote_endpoint_url(base_url: &str, path: &str) -> String {
     let trimmed_base: &str = base_url.trim().trim_end_matches('/');
     let trimmed_path: &str = path.trim().trim_start_matches('/');
     format!("{trimmed_base}/{trimmed_path}")
@@ -178,7 +182,7 @@ pub fn build_web_remote_endpoint_url(base_url: &str, path: &str) -> String {
 ///
 /// - `String` - Concise human-readable probe status notice.
 #[must_use]
-pub fn format_web_connection_test_summary(
+pub(crate) fn format_web_connection_test_summary(
     profile_name: &str,
     latency_ms: u64,
     model_count: usize,
@@ -198,7 +202,7 @@ pub fn format_web_connection_test_summary(
 ///
 /// - `(u32, u32)` - Bounded `(width, height)` guaranteed to be at least `(1, 1)`.
 #[must_use]
-pub fn compute_web_capture_scaled_dims(src_w: u32, src_h: u32, max_edge: u32) -> (u32, u32) {
+pub(crate) fn compute_web_capture_scaled_dims(src_w: u32, src_h: u32, max_edge: u32) -> (u32, u32) {
     if src_w == 0 || src_h == 0 {
         return (1, 1);
     }
@@ -298,7 +302,7 @@ pub(crate) fn web_storage_set(key: &str, value: &str) -> Result<(), String> {
 /// - `ColdStartRecoveryBundle` - Hydrated recovery bundle with interrupted tasks marked.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
+pub(crate) fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
     let mut bundle: ColdStartRecoveryBundle = web_storage_get(WEB_STORAGE_KEY_COLD_START_RECOVERY)
         .and_then(|raw: String| from_str::<ColdStartRecoveryBundle>(&raw).ok())
         .map(|b: ColdStartRecoveryBundle| b.sanitized())
@@ -307,17 +311,6 @@ pub fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
         let _: Result<(), String> = web_save_cold_start_recovery(&bundle);
     }
     bundle
-}
-
-/// Native fallback stub for browser `localStorage` cold-start recovery loading (native uses `load_cold_start_recovery_and_mark_interrupted`).
-///
-/// # Returns
-///
-/// - `ColdStartRecoveryBundle` - Empty default bundle on non-WebAssembly targets.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
-    ColdStartRecoveryBundle::default()
 }
 
 /// Persists `bundle` into browser `localStorage` under the `euv_agent_cold_start_recovery_v1` key.
@@ -330,26 +323,11 @@ pub fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
 ///
 /// - `Result<(), String>` - `Ok(())` on write success or storage error diagnostic.
 #[cfg(target_arch = "wasm32")]
-pub fn web_save_cold_start_recovery(bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
+pub(crate) fn web_save_cold_start_recovery(bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
     let clean: ColdStartRecoveryBundle = bundle.clone().sanitized();
     let json_text: String = to_string_pretty(&clean)
         .map_err(|err: Error| format!("serialize web cold-start recovery failed: {err}"))?;
     web_storage_set(WEB_STORAGE_KEY_COLD_START_RECOVERY, &json_text)
-}
-
-/// Native fallback stub for browser `localStorage` cold-start recovery saving (native uses `save_cold_start_recovery`).
-///
-/// # Arguments
-///
-/// - `&ColdStartRecoveryBundle` - Ignored recovery bundle on non-WebAssembly targets.
-///
-/// # Returns
-///
-/// - `Result<(), String>` - Always returns `Ok(())`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn web_save_cold_start_recovery(bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
-    let _: &ColdStartRecoveryBundle = bundle;
-    Ok(())
 }
 
 /// Hydrates the unified [`ClientConfigBundle`] and [`SecretVaultStore`] from browser `localStorage`.
@@ -397,7 +375,7 @@ pub(crate) fn web_save_client_config_bundle(
     let existing_vault: SecretVaultStore = web_load_secret_vault();
     let mut clean: ClientConfigBundle = bundle.sanitized();
     let mut next_vault: SecretVaultStore = existing_vault;
-    let _: bool = redact_bundle_secrets(&mut clean, &mut next_vault);
+    let _: bool = AgentConfigStore::redact_bundle_secrets(&mut clean, &mut next_vault);
     let vault_json: String = to_string_pretty(&next_vault)
         .map_err(|err: Error| format!("serialize web secrets failed: {err}"))?;
     web_storage_set(WEB_STORAGE_KEY_SECRETS, &vault_json)?;
@@ -674,14 +652,18 @@ async fn web_fetch_response(
             .map_err(|err: JsValue| js_error_to_string(&err))?;
     }
     init.set_headers(&js_headers);
-    let req: Request = Request::new_with_str_and_init(url, &init)
-        .map_err(|err: JsValue| format_web_fetch_error(url, &js_error_to_string(&err)))?;
-    let resp_val: JsValue = JsFuture::from(win.fetch_with_request(&req))
-        .await
-        .map_err(|err: JsValue| format_web_fetch_error(url, &js_error_to_string(&err)))?;
-    resp_val
-        .dyn_into::<Response>()
-        .map_err(|err: JsValue| format_web_fetch_error(url, &js_error_to_string(&err)))
+    let req: Request = Request::new_with_str_and_init(url, &init).map_err(|err: JsValue| {
+        ProviderStepResponse::format_web_fetch_error(url, &js_error_to_string(&err))
+    })?;
+    let resp_val: JsValue =
+        JsFuture::from(win.fetch_with_request(&req))
+            .await
+            .map_err(|err: JsValue| {
+                ProviderStepResponse::format_web_fetch_error(url, &js_error_to_string(&err))
+            })?;
+    resp_val.dyn_into::<Response>().map_err(|err: JsValue| {
+        ProviderStepResponse::format_web_fetch_error(url, &js_error_to_string(&err))
+    })
 }
 
 /// Awaits `total_ms` milliseconds in browser timers while polling `cancel_flag` every `poll_ms` milliseconds for immediate cooperative cancellation.
@@ -763,12 +745,15 @@ async fn web_fetch_response_with_retry(
                     .ok()
                     .flatten()
                     .and_then(|val: String| {
-                        parse_retry_after_secs(&val, policy.get_retry_after_cap_secs())
+                        HttpRetryPolicy::parse_retry_after_secs(
+                            &val,
+                            policy.get_retry_after_cap_secs(),
+                        )
                     });
                 let err_body: String = web_response_text(&resp).await.unwrap_or_default();
-                let err_msg: String = format_http_status_error(url, status, &err_body);
+                let err_msg: String = HttpRetryPolicy::format_status_error(url, status, &err_body);
                 if attempt >= policy.get_max_retries()
-                    || classify_http_failure(Some(status), &err_msg)
+                    || HttpRetryPolicy::classify_failure(Some(status), &err_msg)
                         == HttpRetryDisposition::NonRetryable
                 {
                     return Err(err_msg);
@@ -781,7 +766,8 @@ async fn web_fetch_response_with_retry(
             }
             Err(err_msg) => {
                 if attempt >= policy.get_max_retries()
-                    || classify_http_failure(None, &err_msg) == HttpRetryDisposition::NonRetryable
+                    || HttpRetryPolicy::classify_failure(None, &err_msg)
+                        == HttpRetryDisposition::NonRetryable
                 {
                     return Err(err_msg);
                 }
@@ -827,15 +813,16 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
         .get_model_status_notice()
         .set_if_changed(MSG_MODEL_FETCHING.to_string());
     spawn_local(async move {
-        let url: String = match build_provider_models_url(&profile) {
+        let url: String = match ProviderStepResponse::build_provider_models_url(&profile) {
             Ok(u) => u,
             Err(err_msg) => {
                 let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
                 return;
             }
         };
-        let key: String = resolve_profile_api_key(&profile);
-        let headers: Vec<(String, String)> = build_provider_request_headers(&profile, &key, false);
+        let key: String = ProviderStepResponse::resolve_profile_api_key(&profile);
+        let headers: Vec<(String, String)> =
+            ProviderStepResponse::build_provider_request_headers(&profile, &key, false);
         let resp: Response =
             match web_fetch_response_with_retry(WEB_HTTP_GET, &url, &headers, None, None, None)
                 .await
@@ -847,7 +834,7 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
                 }
             };
         let body_text: String = web_response_text(&resp).await.unwrap_or_default();
-        match parse_provider_models_response(&url, &body_text) {
+        match ProviderStepResponse::parse_provider_models_response(&url, &body_text) {
             Ok(models) => {
                 let count: usize = models.len();
                 let _: bool = state.get_model_discovered_list().set(models);
@@ -877,15 +864,16 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
         .set_if_changed(MSG_MODEL_TESTING.to_string());
     spawn_local(async move {
         let started_ms: u64 = current_epoch_ms();
-        let url: String = match build_provider_models_url(&profile) {
+        let url: String = match ProviderStepResponse::build_provider_models_url(&profile) {
             Ok(u) => u,
             Err(err_msg) => {
                 let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
                 return;
             }
         };
-        let key: String = resolve_profile_api_key(&profile);
-        let headers: Vec<(String, String)> = build_provider_request_headers(&profile, &key, false);
+        let key: String = ProviderStepResponse::resolve_profile_api_key(&profile);
+        let headers: Vec<(String, String)> =
+            ProviderStepResponse::build_provider_request_headers(&profile, &key, false);
         let resp: Response =
             match web_fetch_response_with_retry(WEB_HTTP_GET, &url, &headers, None, None, None)
                 .await
@@ -898,7 +886,7 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
             };
         let body_text: String = web_response_text(&resp).await.unwrap_or_default();
         let latency_ms: u64 = current_epoch_ms().saturating_sub(started_ms);
-        match parse_provider_models_response(&url, &body_text) {
+        match ProviderStepResponse::parse_provider_models_response(&url, &body_text) {
             Ok(models) => {
                 let count: usize = models.len();
                 let _: bool = state.get_model_discovered_list().set(models);
@@ -945,11 +933,11 @@ where
         return Err(ERR_WEB_STREAM_ABORTED.to_string());
     }
     let (url, payload): (String, Value) =
-        build_provider_request_payload(profile, messages, tools, true);
+        ProviderStepResponse::build_provider_request_payload(profile, messages, tools, true);
     let body_str: String =
         to_string(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
     let headers: Vec<(String, String)> =
-        build_provider_request_headers(profile, resolved_key, true);
+        ProviderStepResponse::build_provider_request_headers(profile, resolved_key, true);
     let resp: Response = web_fetch_response_with_retry(
         WEB_HTTP_POST,
         &url,
@@ -980,9 +968,15 @@ where
                 let _: Promise = reader.cancel();
                 break;
             }
-            let next_val: JsValue = JsFuture::from(reader.read())
-                .await
-                .map_err(|err: JsValue| format_web_fetch_error(&url, &js_error_to_string(&err)))?;
+            let next_val: JsValue =
+                JsFuture::from(reader.read())
+                    .await
+                    .map_err(|err: JsValue| {
+                        ProviderStepResponse::format_web_fetch_error(
+                            &url,
+                            &js_error_to_string(&err),
+                        )
+                    })?;
             let done: bool = Reflect::get(&next_val, &JsValue::from_str(WEB_PROP_DONE))
                 .ok()
                 .and_then(|v: JsValue| v.as_bool())
@@ -1008,7 +1002,7 @@ where
         return Err(format!("{HTTP_ERR_EMPTY_BODY} from `{url}`"));
     }
     if trimmed_body.starts_with(SSE_DATA_PREFIX) || trimmed_body.starts_with(SSE_EVENT_PREFIX) {
-        return Ok(parse_sse_chunk_for_protocol(
+        return Ok(ProviderStepResponse::parse_sse_chunk_for_protocol(
             profile.get_wire_api(),
             &text_body,
             on_chunk,
@@ -1017,7 +1011,7 @@ where
     let parsed: Value = from_str::<Value>(&text_body)
         .map_err(|err: Error| format!("invalid JSON response from `{url}`: {err}"))?;
     let step_resp: ProviderStepResponse =
-        parse_provider_response_detailed(profile.get_wire_api(), &parsed);
+        ProviderStepResponse::parse_provider_response_detailed(profile.get_wire_api(), &parsed);
     if !step_resp.get_reasoning_text().is_empty() {
         on_chunk(true, step_resp.get_reasoning_text().as_str());
     }
@@ -1051,10 +1045,12 @@ pub(crate) fn web_spawn_direct_llm_turn(
     let (cancel_flag, abort_ctrl): (Rc<Cell<bool>>, AbortController) = cancel_ctrl;
     spawn_local(async move {
         let started_ms: u64 = current_epoch_ms();
-        let resolved_key: String = resolve_profile_api_key(&profile);
-        let tools: Vec<Value> = build_web_client_safe_tool_schemas();
-        let mut convo: Vec<LlmChatMessage> =
-            compose_system_context_messages(state.get_engine(), custom_persona.as_deref());
+        let resolved_key: String = ProviderStepResponse::resolve_profile_api_key(&profile);
+        let tools: Vec<Value> = ProviderStepResponse::build_web_client_safe_tool_schemas();
+        let mut convo: Vec<LlmChatMessage> = ProviderStepResponse::compose_system_context_messages(
+            state.get_engine(),
+            custom_persona.as_deref(),
+        );
         convo.extend(llm_history);
         let mut total_prompt_tokens: u32 = 0;
         let mut total_completion_tokens: u32 = 0;
@@ -1137,7 +1133,10 @@ pub(crate) fn web_spawn_direct_llm_turn(
                     call.get_call_id().clone()
                 };
                 let (parsed_args, norm_args): (Value, String) =
-                    repair_tool_call_arguments(call.get_name(), call.get_arguments_json());
+                    ProviderStepResponse::repair_tool_call_arguments(
+                        call.get_name(),
+                        call.get_arguments_json(),
+                    );
                 let started_rec: AgentCallRecord = AgentCallRecord::new(
                     call_id.clone(),
                     AgentCallCategory::ClientControl,
@@ -1154,7 +1153,7 @@ pub(crate) fn web_spawn_direct_llm_turn(
                 let (tool_json, succeeded): (String, bool) = if call.get_name()
                     == TOOL_RENDER_EUV_UI
                 {
-                    match execute_render_euv_ui_tool(&parsed_args) {
+                    match ProviderStepResponse::execute_render_euv_ui_tool(&parsed_args) {
                         Ok((blk, summary_json)) => {
                             if let DynamicUiBlock::LiveEuvApp {
                                 app_id,
@@ -1175,23 +1174,34 @@ pub(crate) fn web_spawn_direct_llm_turn(
                             (summary_json, true)
                         }
                         Err(err_msg) => (
-                            format_tool_error_json(WEB_ERR_CODE_TOOL_UNSUPPORTED, &err_msg),
+                            ProviderStepResponse::format_tool_error_json(
+                                WEB_ERR_CODE_TOOL_UNSUPPORTED,
+                                &err_msg,
+                            ),
                             false,
                         ),
                     }
                 } else if call.get_name() == TOOL_GET_DYNAMIC_UI_STATE {
                     (
-                        execute_get_dynamic_ui_state_tool(state.get_engine(), &parsed_args),
+                        ProviderStepResponse::execute_get_dynamic_ui_state_tool(
+                            state.get_engine(),
+                            &parsed_args,
+                        ),
                         true,
                     )
                 } else if call.get_name() == TOOL_GET_DYNAMIC_UI_EVENTS {
                     (
-                        execute_get_dynamic_ui_events_tool(state.get_engine(), &parsed_args),
+                        ProviderStepResponse::execute_get_dynamic_ui_events_tool(
+                            state.get_engine(),
+                            &parsed_args,
+                        ),
                         true,
                     )
                 } else if call.get_name() == TOOL_RUN_DYNAMIC_LOGIC {
-                    let out: String =
-                        execute_run_dynamic_logic_tool(state.get_engine(), &parsed_args);
+                    let out: String = ProviderStepResponse::execute_run_dynamic_logic_tool(
+                        state.get_engine(),
+                        &parsed_args,
+                    );
                     let ok: bool = !out.contains("\"ok\":false");
                     (out, ok)
                 } else if ClientControlAction::is_client_control_tool(call.get_name()) {
@@ -1201,19 +1211,25 @@ pub(crate) fn web_spawn_direct_llm_turn(
                             {
                                 Ok(val) => (val.to_string(), true),
                                 Err(err_msg) => (
-                                    format_tool_error_json(WEB_ERR_CODE_TOOL_UNSUPPORTED, &err_msg),
+                                    ProviderStepResponse::format_tool_error_json(
+                                        WEB_ERR_CODE_TOOL_UNSUPPORTED,
+                                        &err_msg,
+                                    ),
                                     false,
                                 ),
                             }
                         }
                         Err(err_msg) => (
-                            format_tool_error_json(WEB_ERR_CODE_TOOL_UNSUPPORTED, &err_msg),
+                            ProviderStepResponse::format_tool_error_json(
+                                WEB_ERR_CODE_TOOL_UNSUPPORTED,
+                                &err_msg,
+                            ),
                             false,
                         ),
                     }
                 } else {
                     (
-                        format_tool_error_json(
+                        ProviderStepResponse::format_tool_error_json(
                             WEB_ERR_CODE_TOOL_UNSUPPORTED,
                             WEB_ERR_MSG_TOOL_UNSUPPORTED,
                         ),
@@ -1491,7 +1507,10 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
                             state.complete_web_llm_turn(
                                 &thread_id,
                                 generation,
-                                Err(format_web_fetch_error(&url, &js_error_to_string(&err))),
+                                Err(ProviderStepResponse::format_web_fetch_error(
+                                    &url,
+                                    &js_error_to_string(&err),
+                                )),
                             );
                         }
                         return;
@@ -1526,7 +1545,7 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
                     }
                     for line_bytes in lines.into_iter() {
                         let line_str: Cow<'_, str> = String::from_utf8_lossy(&line_bytes);
-                        match consume_remote_sse_line(
+                        match PeerBridgeClient::consume_remote_sse_line(
                             line_str.as_ref(),
                             &mut |ev: LlmStreamEvent| {
                                 state.apply_web_stream_event(&thread_id, generation, ev);
@@ -1551,11 +1570,12 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
         }
         if terminal_outcome.is_none() && !pending_bytes.is_empty() {
             let tail_str: Cow<'_, str> = String::from_utf8_lossy(&pending_bytes);
-            if let Ok(Some(done_outcome)) =
-                consume_remote_sse_line(tail_str.as_ref(), &mut |ev: LlmStreamEvent| {
+            if let Ok(Some(done_outcome)) = PeerBridgeClient::consume_remote_sse_line(
+                tail_str.as_ref(),
+                &mut |ev: LlmStreamEvent| {
                     state.apply_web_stream_event(&thread_id, generation, ev);
-                })
-            {
+                },
+            ) {
                 terminal_outcome = Some(done_outcome);
             }
         }
@@ -1709,8 +1729,8 @@ fn snapshot_video_to_live_vision_frame(
         .split_once(WEB_DATA_URI_BASE64_MARKER)
         .map(|(_, payload): (&str, &str)| payload)
         .unwrap_or("");
-    let jpeg_bytes: Vec<u8> = decode_base64_standard(b64_slice)?;
-    build_live_vision_frame_from_encoded(
+    let jpeg_bytes: Vec<u8> = LiveVisionFrame::decode_base64_standard(b64_slice)?;
+    LiveVisionFrame::build_from_encoded(
         source,
         facing,
         WEB_MIME_IMAGE_JPEG,
@@ -2051,8 +2071,12 @@ pub(crate) fn web_poll_live_vision_refresh(state: &AgentClientState) -> bool {
 /// # Returns
 ///
 /// - `WebAudioMeterSample` - Clamped RMS and 8-band speech cadence envelope tagged as `VoiceAudioMeterSource::Tts`.
+#[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn compute_synthetic_tts_cadence_sample(elapsed_ms: f64, seed: u64) -> WebAudioMeterSample {
+pub(crate) fn compute_synthetic_tts_cadence_sample(
+    elapsed_ms: f64,
+    seed: u64,
+) -> WebAudioMeterSample {
     let safe_ms: f64 = if elapsed_ms.is_finite() && elapsed_ms >= 0.0 {
         elapsed_ms
     } else {
@@ -2063,8 +2087,8 @@ pub fn compute_synthetic_tts_cadence_sample(elapsed_ms: f64, seed: u64) -> WebAu
     let syllable: f32 = 0.5 + 0.5 * (t * TAU * 3.8 + seed_phase).sin();
     let cadence: f32 = 0.5 + 0.5 * (t * TAU * 1.45 + seed_phase * 0.7).sin();
     let phrase: f32 = 0.35 + 0.65 * (0.5 + 0.5 * (t * TAU * 0.42 + seed_phase * 0.3).sin());
-    let attack: f32 = safe_clamp_f32(t * 5.0, 0.0, 1.0);
-    let rms: f32 = safe_clamp_f32(
+    let attack: f32 = AgentSafeSync::clamp_f32(t * 5.0, 0.0, 1.0);
+    let rms: f32 = AgentSafeSync::clamp_f32(
         attack * phrase * (0.20 + 0.36 * syllable + 0.22 * cadence),
         0.0,
         1.0,
@@ -2075,7 +2099,7 @@ pub fn compute_synthetic_tts_cadence_sample(elapsed_ms: f64, seed: u64) -> WebAu
         let harmonic: f32 =
             0.55 + 0.45 * (t * TAU * (2.6 + idx_f * 0.85) + seed_phase + idx_f * 1.13).sin();
         let val: f32 = rms * weight * (0.62 + 0.68 * harmonic);
-        bands[idx] = safe_clamp_f32(val, 0.0, 1.0);
+        bands[idx] = AgentSafeSync::clamp_f32(val, 0.0, 1.0);
     }
     WebAudioMeterSample::new(rms, bands, VoiceAudioMeterSource::Tts)
 }
@@ -2233,7 +2257,7 @@ fn web_read_analyser_sample(
         sq_sum += centered * centered;
     }
     let rms_raw: f32 = (sq_sum / (time_buf.len() as f64)).sqrt() as f32;
-    let rms: f32 = safe_clamp_f32(rms_raw * 2.25, 0.0, 1.0);
+    let rms: f32 = AgentSafeSync::clamp_f32(rms_raw * 2.25, 0.0, 1.0);
     let mut freq_buf: [u8; 128] = [0; 128];
     analyser.get_byte_frequency_data(&mut freq_buf);
     let mut bands: [f32; VOICE_AUDIO_METER_BANDS] = [0.0; VOICE_AUDIO_METER_BANDS];
@@ -2246,7 +2270,7 @@ fn web_read_analyser_sample(
             sum = sum.saturating_add(u32::from(bin));
         }
         let avg: f32 = (sum as f32) / ((span as f32) * 255.0);
-        bands[idx] = safe_clamp_f32((avg * 1.35).sqrt(), 0.0, 1.0);
+        bands[idx] = AgentSafeSync::clamp_f32((avg * 1.35).sqrt(), 0.0, 1.0);
     }
     WebAudioMeterSample::new(rms, bands, source)
 }
@@ -2274,7 +2298,7 @@ fn web_select_speech_voice(
     if count == 0 {
         return None;
     }
-    let want_cjk: bool = text_contains_cjk(text);
+    let want_cjk: bool = VoiceEngineHandle::text_contains_cjk(text);
     let target_prefix: &str = if want_cjk {
         WEB_TTS_PREFIX_ZH
     } else {
@@ -2356,7 +2380,7 @@ fn web_unlock_audio_context_only() {
 
 /// Unlocks browser Web Audio (`AudioContext.resume()` + silent buffer prime, handling both `"suspended"` and iOS Safari `"interrupted"` states) and primes `window.speechSynthesis` synchronously inside a user gesture handler with an O(1) fast-path once running.
 #[cfg(target_arch = "wasm32")]
-pub fn web_tts_unlock_audio() {
+pub(crate) fn web_tts_unlock_audio() {
     web_unlock_audio_context_only();
     let already_speech_primed: bool =
         WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
@@ -2379,13 +2403,9 @@ pub fn web_tts_unlock_audio() {
     }
 }
 
-/// Native no-op counterpart of `web_tts_unlock_audio`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn web_tts_unlock_audio() {}
-
 /// Installs idempotent global browser `pointerdown`, `touchstart`, and `keydown` listeners that unlock Web Audio (`AudioContext`) and Web Speech (`speechSynthesis`) automatically on the user's first interaction.
 #[cfg(target_arch = "wasm32")]
-pub fn web_audio_install_gesture_unlock() {
+pub(crate) fn web_audio_install_gesture_unlock() {
     let already_installed: bool =
         WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
             slot.try_borrow()
@@ -2421,13 +2441,9 @@ pub fn web_audio_install_gesture_unlock() {
     }
 }
 
-/// Native no-op counterpart of `web_audio_install_gesture_unlock`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn web_audio_install_gesture_unlock() {}
-
 /// Immediately stops any active browser TTS playback (`speechSynthesis.cancel()`, in-flight OpenAI `fetch()` abort, and active Web Audio `AudioBufferSourceNode`).
 #[cfg(target_arch = "wasm32")]
-pub fn web_tts_stop() {
+pub(crate) fn web_tts_stop() {
     if let Some(win) = window()
         && let Ok(synth) = win.speech_synthesis()
         && (synth.speaking() || synth.pending() || synth.paused())
@@ -2460,10 +2476,6 @@ pub fn web_tts_stop() {
     });
 }
 
-/// Native no-op counterpart of `web_tts_stop`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn web_tts_stop() {}
-
 /// Returns `true` while browser TTS (`window.speechSynthesis` or Web Audio cloud speech) is actively speaking.
 ///
 /// # Returns
@@ -2471,23 +2483,12 @@ pub fn web_tts_stop() {}
 /// - `bool` - Live browser TTS speaking flag.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_tts_is_speaking() -> bool {
+pub(crate) fn web_tts_is_speaking() -> bool {
     WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
         slot.try_borrow()
             .map(|guard: Ref<'_, WebTtsRuntimeState>| guard.speaking)
             .unwrap_or(false)
     })
-}
-
-/// Native no-op counterpart of `web_tts_is_speaking`.
-///
-/// # Returns
-///
-/// - `bool` - Always `false` on non-WebAssembly targets.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn web_tts_is_speaking() -> bool {
-    false
 }
 
 /// Speaks `spoken` immediately through browser `window.speechSynthesis` with locale-aware voice selection, speech rate, leak-free callbacks, and synthetic orb cadence activation.
@@ -2527,13 +2528,13 @@ fn web_speak_via_speech_synthesis<F>(
         on_state(false, Some(ERR_WEB_TTS_SYNTH_UNAVAILABLE.to_string()));
         return;
     };
-    let lang: &str = if text_contains_cjk(spoken) {
+    let lang: &str = if VoiceEngineHandle::text_contains_cjk(spoken) {
         WEB_TTS_LANG_ZH_CN
     } else {
         WEB_TTS_LANG_EN_US
     };
     utterance.set_lang(lang);
-    let safe_rate: f32 = safe_clamp_f32(
+    let safe_rate: f32 = AgentSafeSync::clamp_f32(
         config.get_tts_rate(),
         VOICE_TTS_RATE_MIN,
         VOICE_TTS_RATE_MAX,
@@ -2657,7 +2658,7 @@ where
 /// - `&str` - Optional fallback OpenAI-compatible API key from the active LLM profile.
 /// - `F` - State callback invoked with `(is_speaking, optional_notice_or_error)`.
 #[cfg(target_arch = "wasm32")]
-pub fn web_tts_speak<F>(
+pub(crate) fn web_tts_speak<F>(
     text: &str,
     config: &VoiceConfig,
     fallback_api_base_url: &str,
@@ -2666,7 +2667,7 @@ pub fn web_tts_speak<F>(
 ) where
     F: Fn(bool, Option<String>) + 'static,
 {
-    let spoken: String = prepare_spoken_response_text(text);
+    let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(text);
     if spoken.is_empty() {
         on_state(false, Some(ERR_WEB_TTS_EMPTY.to_string()));
         return;
@@ -2690,7 +2691,7 @@ pub fn web_tts_speak<F>(
     } else {
         Some(fallback_api_key)
     };
-    let api_key: String = resolve_voice_api_key_with_fallback(&clean, fb_key_opt);
+    let api_key: String = VoiceEngineHandle::resolve_api_key_with_fallback(&clean, fb_key_opt);
     if !want_cloud {
         web_unlock_audio_context_only();
         WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
@@ -2706,9 +2707,9 @@ pub fn web_tts_speak<F>(
         return;
     }
     web_tts_unlock_audio();
-    let base_url: String = resolve_voice_api_base_url(&clean, fb_url_opt);
+    let base_url: String = VoiceEngineHandle::resolve_api_base_url(&clean, fb_url_opt);
     let endpoint: String = format!("{base_url}{WEB_TTS_SPEECH_PATH}");
-    let payload: Value = build_openai_tts_payload(&clean, &spoken, false);
+    let payload: Value = VoiceEngineHandle::build_openai_tts_payload(&clean, &spoken, false);
     let Ok(body_json) = to_string(&payload) else {
         cb(
             false,
@@ -2913,37 +2914,13 @@ pub fn web_tts_speak<F>(
     });
 }
 
-/// Native no-op counterpart of `web_tts_speak`.
-///
-/// # Arguments
-///
-/// - `&str` - Ignored text on non-WebAssembly targets.
-/// - `&VoiceConfig` - Ignored voice config on non-WebAssembly targets.
-/// - `&str` - Ignored fallback API base URL on non-WebAssembly targets.
-/// - `&str` - Ignored fallback API key on non-WebAssembly targets.
-/// - `F` - State callback invoked with `(false, Some(ERR_WEB_TTS_NATIVE_NOOP))`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn web_tts_speak<F>(
-    text: &str,
-    config: &VoiceConfig,
-    fallback_api_base_url: &str,
-    fallback_api_key: &str,
-    on_state: F,
-) where
-    F: Fn(bool, Option<String>) + 'static,
-{
-    let _: (&str, &VoiceConfig, &str, &str) =
-        (text, config, fallback_api_base_url, fallback_api_key);
-    on_state(false, Some(ERR_WEB_TTS_NATIVE_NOOP.to_string()));
-}
-
 /// Starts live browser microphone metering via `navigator.mediaDevices.getUserMedia({ audio: true })` connected to a dedicated `AnalyserNode` (without routing to speakers).
 ///
 /// # Arguments
 ///
 /// - `F` - Completion callback invoked with `Ok(())` when live mic metering is active or `Err(String)` on permission/device failure.
 #[cfg(target_arch = "wasm32")]
-pub fn web_audio_start_mic_meter<F>(on_ready: F)
+pub(crate) fn web_audio_start_mic_meter<F>(on_ready: F)
 where
     F: Fn(Result<(), String>) + 'static,
 {
@@ -3040,22 +3017,9 @@ where
     });
 }
 
-/// Native no-op counterpart of `web_audio_start_mic_meter`.
-///
-/// # Arguments
-///
-/// - `F` - Callback invoked immediately with `Ok(())`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn web_audio_start_mic_meter<F>(on_ready: F)
-where
-    F: Fn(Result<(), String>) + 'static,
-{
-    on_ready(Ok(()));
-}
-
 /// Stops the active browser microphone metering stream and disconnects its Web Audio nodes immediately.
 #[cfg(target_arch = "wasm32")]
-pub fn web_audio_stop_mic_meter() {
+pub(crate) fn web_audio_stop_mic_meter() {
     WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             guard.generation = guard.generation.saturating_add(1);
@@ -3072,10 +3036,6 @@ pub fn web_audio_stop_mic_meter() {
     });
 }
 
-/// Native no-op counterpart of `web_audio_stop_mic_meter`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn web_audio_stop_mic_meter() {}
-
 /// Polls the live 60fps browser audio meter (`rms`, 8 bands, and active source), prioritizing active TTS output (Web Audio `AnalyserNode` or `speechSynthesis` cadence) over microphone input so mic silence never overwrites TTS metering.
 ///
 /// # Returns
@@ -3083,7 +3043,7 @@ pub fn web_audio_stop_mic_meter() {}
 /// - `WebAudioMeterSample` - Live RMS energy, 8-band spectrum, and source tag (`Tts`, `Mic`, or `Silent`).
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_audio_poll_meter() -> WebAudioMeterSample {
+pub(crate) fn web_audio_poll_meter() -> WebAudioMeterSample {
     let tts_sample: Option<WebAudioMeterSample> =
         WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
             let Ok(mut guard) = slot.try_borrow_mut() else {
@@ -3132,13 +3092,190 @@ pub fn web_audio_poll_meter() -> WebAudioMeterSample {
     })
 }
 
-/// Native no-op counterpart of `web_audio_poll_meter`.
+/// Starts continuous browser Web Speech `SpeechRecognition` (`webkitSpeechRecognition` fallback) for WebAssembly Voice Call STT.
 ///
-/// # Returns
+/// # Arguments
 ///
-/// - `WebAudioMeterSample` - Silent default meter sample on non-WebAssembly targets.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn web_audio_poll_meter() -> WebAudioMeterSample {
-    WebAudioMeterSample::default()
+/// - `&str` - Preferred BCP-47 language tag (e.g. `"zh-CN"`, `"en-US"`, or empty/auto for browser default).
+/// - `FInterim` - Callback invoked with live interim transcript previews.
+/// - `FFinal` - Callback invoked with committed final utterance transcripts.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
+    language_hint: &str,
+    on_interim: FInterim,
+    on_final: FFinal,
+) where
+    FInterim: Fn(String) + 'static,
+    FFinal: Fn(String) + 'static,
+{
+    web_speech_stop_continuous_stt();
+    let Some(win) = window() else {
+        return;
+    };
+    let ctor_val: JsValue = Reflect::get(win.as_ref(), &JsValue::from_str("SpeechRecognition"))
+        .ok()
+        .filter(|v: &JsValue| v.is_function())
+        .or_else(|| {
+            Reflect::get(win.as_ref(), &JsValue::from_str("webkitSpeechRecognition"))
+                .ok()
+                .filter(|v: &JsValue| v.is_function())
+        })
+        .unwrap_or(JsValue::UNDEFINED);
+    let Ok(ctor_fn): Result<Function, JsValue> = ctor_val.dyn_into::<Function>() else {
+        return;
+    };
+    let Ok(rec): Result<JsValue, JsValue> = Reflect::construct(&ctor_fn, &Array::new()) else {
+        return;
+    };
+    let _: Result<bool, JsValue> =
+        Reflect::set(&rec, &JsValue::from_str("continuous"), &JsValue::TRUE);
+    let _: Result<bool, JsValue> =
+        Reflect::set(&rec, &JsValue::from_str("interimResults"), &JsValue::TRUE);
+    let clean_lang: &str = language_hint.trim();
+    if !clean_lang.is_empty() && !clean_lang.eq_ignore_ascii_case("auto") {
+        let bcp47: &str = if clean_lang.eq_ignore_ascii_case("zh") {
+            "zh-CN"
+        } else if clean_lang.eq_ignore_ascii_case("en") {
+            "en-US"
+        } else {
+            clean_lang
+        };
+        let _: Result<bool, JsValue> =
+            Reflect::set(&rec, &JsValue::from_str("lang"), &JsValue::from_str(bcp47));
+    }
+    let gen_id: u64 = WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.generation = guard.generation.saturating_add(1);
+            guard.active = true;
+            guard.generation
+        } else {
+            0
+        }
+    });
+    let on_result_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |ev: JsValue| {
+        let Ok(results): Result<JsValue, JsValue> =
+            Reflect::get(&ev, &JsValue::from_str("results"))
+        else {
+            return;
+        };
+        let start_idx: u32 = Reflect::get(&ev, &JsValue::from_str("resultIndex"))
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .map(|n: f64| n.max(0.0) as u32)
+            .unwrap_or(0);
+        let len: u32 = Reflect::get(&results, &JsValue::from_str("length"))
+            .ok()
+            .and_then(|v: JsValue| v.as_f64())
+            .map(|n: f64| n.max(0.0) as u32)
+            .unwrap_or(0);
+        let mut interim_buf: String = String::new();
+        let mut final_buf: String = String::new();
+        for idx in start_idx..len {
+            let Ok(item): Result<JsValue, JsValue> = Reflect::get(&results, &JsValue::from(idx))
+            else {
+                continue;
+            };
+            let is_final: bool = Reflect::get(&item, &JsValue::from_str("isFinal"))
+                .ok()
+                .and_then(|v: JsValue| v.as_bool())
+                .unwrap_or(false);
+            let Ok(alt0): Result<JsValue, JsValue> = Reflect::get(&item, &JsValue::from(0_u32))
+            else {
+                continue;
+            };
+            let chunk: String = Reflect::get(&alt0, &JsValue::from_str("transcript"))
+                .ok()
+                .and_then(|v: JsValue| v.as_string())
+                .unwrap_or_default();
+            let trimmed: &str = chunk.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if is_final {
+                if !final_buf.is_empty() {
+                    final_buf.push(' ');
+                }
+                final_buf.push_str(trimmed);
+            } else {
+                if !interim_buf.is_empty() {
+                    interim_buf.push(' ');
+                }
+                interim_buf.push_str(trimmed);
+            }
+        }
+        if !interim_buf.is_empty() {
+            on_interim(interim_buf);
+        }
+        if !final_buf.is_empty() {
+            on_final(final_buf);
+        }
+    });
+    let on_error_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |_ev: JsValue| {});
+    let rec_restart: JsValue = rec.clone();
+    let on_end_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |_ev: JsValue| {
+        let should_restart: bool = WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+            slot.try_borrow()
+                .map(|guard: Ref<'_, WebSttRuntimeState>| {
+                    guard.active && guard.generation == gen_id
+                })
+                .unwrap_or(false)
+        });
+        if should_restart
+            && let Ok(start_val) =
+                Reflect::get(&rec_restart, &JsValue::from_str(WEB_SR_METHOD_START))
+            && let Ok(start_fn) = start_val.dyn_into::<Function>()
+        {
+            let _: Result<JsValue, JsValue> = start_fn.call0(&rec_restart);
+        }
+    });
+    let _: Result<bool, JsValue> = Reflect::set(
+        &rec,
+        &JsValue::from_str("onresult"),
+        on_result_cb.as_ref().unchecked_ref(),
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
+        &rec,
+        &JsValue::from_str("onerror"),
+        on_error_cb.as_ref().unchecked_ref(),
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
+        &rec,
+        &JsValue::from_str("onend"),
+        on_end_cb.as_ref().unchecked_ref(),
+    );
+    if let Ok(start_val) = Reflect::get(&rec, &JsValue::from_str(WEB_SR_METHOD_START))
+        && let Ok(start_fn) = start_val.dyn_into::<Function>()
+    {
+        let _: Result<JsValue, JsValue> = start_fn.call0(&rec);
+    }
+    WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut()
+            && guard.generation == gen_id
+        {
+            guard.recognition = Some(rec);
+            guard.on_result_cb = Some(on_result_cb);
+            guard.on_error_cb = Some(on_error_cb);
+            guard.on_end_cb = Some(on_end_cb);
+        }
+    });
+}
+
+/// Stops any active browser Web Speech `SpeechRecognition` session immediately.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_speech_stop_continuous_stt() {
+    WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.generation = guard.generation.saturating_add(1);
+            guard.active = false;
+            if let Some(rec) = guard.recognition.take()
+                && let Ok(stop_val) = Reflect::get(&rec, &JsValue::from_str("stop"))
+                && let Ok(stop_fn) = stop_val.dyn_into::<Function>()
+            {
+                let _: Result<JsValue, JsValue> = stop_fn.call0(&rec);
+            }
+            guard.on_result_cb = None;
+            guard.on_error_cb = None;
+            guard.on_end_cb = None;
+        }
+    });
 }

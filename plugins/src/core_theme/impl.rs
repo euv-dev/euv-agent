@@ -77,7 +77,7 @@ impl AgentPlugin for CoreThemePlugin {
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
         let _: &mut PluginHostContext = host;
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         let args: &str = request.get_args().trim();
         match trigger.as_str() {
             CMD_SETTINGS | CMD_THEME => {

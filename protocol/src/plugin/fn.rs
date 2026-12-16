@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Normalized lowercase slash trigger (empty if input was whitespace).
 #[must_use]
-pub fn normalize_slash_trigger(trigger: &str) -> String {
+pub(crate) fn normalize_slash_trigger(trigger: &str) -> String {
     let trimmed: &str = trigger.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -32,7 +32,7 @@ pub fn normalize_slash_trigger(trigger: &str) -> String {
 /// # Returns
 ///
 /// - `Result<(), PluginActionError>` - `Ok(())` when valid or [`PluginActionError::InvalidManifest`].
-pub fn validate_plugin_id(id: &str) -> Result<(), PluginActionError> {
+pub(crate) fn validate_plugin_id(id: &str) -> Result<(), PluginActionError> {
     let trimmed: &str = id.trim();
     let len: usize = trimmed.len();
     if !(PLUGIN_ID_MIN_LEN..=PLUGIN_ID_MAX_LEN).contains(&len) {
@@ -64,7 +64,7 @@ pub fn validate_plugin_id(id: &str) -> Result<(), PluginActionError> {
 /// # Returns
 ///
 /// - `Result<String, PluginActionError>` - Sanitized POSIX relative path or [`PluginActionError::InvalidManifest`].
-pub fn sanitize_plugin_rel_path(rel_path: &str) -> Result<String, PluginActionError> {
+pub(crate) fn sanitize_plugin_rel_path(rel_path: &str) -> Result<String, PluginActionError> {
     let trimmed: &str = rel_path.trim();
     if trimmed.is_empty()
         || trimmed.starts_with(SLASH_PREFIX)
@@ -104,7 +104,7 @@ pub fn sanitize_plugin_rel_path(rel_path: &str) -> Result<String, PluginActionEr
 /// # Returns
 ///
 /// - `Result<(), PluginActionError>` - `Ok(())` when valid or [`PluginActionError::InvalidManifest`].
-pub fn validate_plugin_manifest(manifest: &PluginManifest) -> Result<(), PluginActionError> {
+pub(crate) fn validate_plugin_manifest(manifest: &PluginManifest) -> Result<(), PluginActionError> {
     validate_plugin_id(manifest.get_id())?;
     if manifest.get_name().trim().is_empty() {
         return Err(PluginActionError::InvalidManifest {

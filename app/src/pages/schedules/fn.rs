@@ -235,12 +235,12 @@ fn mount_run_history_item(
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
-        let fg: Color = live_tokens_untracked(init_tok)
+        let fg: Color = UiThemeState::live_tokens_untracked(init_tok)
             .get_palette()
             .get_muted_foreground();
-        draw_disclosure_chevron(is_expanded, bounds, dl, fg);
+        EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, fg);
     };
     let rid_toggle: String = record.get_run_id().clone();
     let on_toggle_run = move |_: &Event| {
@@ -253,7 +253,7 @@ fn mount_run_history_item(
         let _: bool = expanded_run_ids.set(next);
     };
     let idle_bg: Color = lp.get_card();
-    let hover_bg: Color = blend_over(lp.get_accent().with_alpha(52), idle_bg);
+    let hover_bg: Color = ThemeTokens::blend_over(lp.get_accent().with_alpha(52), idle_bg);
     let header_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
@@ -285,12 +285,12 @@ fn mount_run_history_item(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_hdr_theme: SceneHandle = ctx.get_scene().clone();
     let prev_hdr_key: Cell<ThemeKey> = Cell::new(init_tok.key());
     let (hdr_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_hdr_key.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -298,7 +298,8 @@ fn mount_run_history_item(
             let live_g: ThemeGeometry = live_tok.get_geometry();
             let next_radius: f32 = live_g.get_radius_sm();
             let next_idle_bg: Color = live_p.get_card();
-            let next_hover_bg: Color = blend_over(live_p.get_accent().with_alpha(52), next_idle_bg);
+            let next_hover_bg: Color =
+                ThemeTokens::blend_over(live_p.get_accent().with_alpha(52), next_idle_bg);
             let next_hover_paint: PaintStyle = style! {
                 Paint::Background(next_hover_bg)
                 Paint::Radius(Length::Number(next_radius))
@@ -324,7 +325,7 @@ fn mount_run_history_item(
             if let Some(node) = tree.get_node_mut(header_node) {
                 let _: &mut SceneNode = node.set_hover_style(Some(header_hover_paint));
             }
-            mark_theme_owned(tree, &[header_node]);
+            UiThemeState::mark_owned(tree, &[header_node]);
             tree.attach_scope(header_node, hdr_theme_scope);
         },
         (),
@@ -346,7 +347,7 @@ fn mount_run_history_item(
     let copy_payload: String = format_run_copy_payload(record);
     let rid_copy: String = record.get_run_id().clone();
     let on_copy = move |_: &Event| {
-        let _: bool = current_context().copy_to_clipboard(copy_payload.as_str());
+        let _: bool = Context::current().copy_to_clipboard(copy_payload.as_str());
         let _: bool = copied_run_id.set(Some(rid_copy.clone()));
     };
     let copy_btn_style: Style = style! {
@@ -676,7 +677,7 @@ fn mount_task_detail_inspector(
             style: inspector_style
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for child in children {
@@ -698,8 +699,9 @@ fn mount_task_detail_inspector(
 /// # Returns
 ///
 /// - `NodeId` - Mounted scrollable Scheduled Tasks panel handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         SchedulesPanel {
             state: state.clone()
@@ -720,7 +722,7 @@ pub fn mount_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> N
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let creator_open: Signal<bool> = Signal::new(false);
@@ -745,7 +747,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
     let sched_close_lbl: &str = t_or(sched_loc, I18N_KEY_EXPLORER_CLOSE, SCHED_BTN_CLOSE_CREATOR);
     let sched_new_lbl: &str = t_or(sched_loc, I18N_KEY_SCHEDULES_BTN_NEW, SCHED_BTN_NEW_TASK);
     let build_new_toggle = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let is_open: bool = creator_open.get();
         let on_toggle = move |_: &Event| {
             let _: bool = creator_open.set_if_changed(!is_open);
@@ -810,7 +812,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         if !creator_open.get() {
             return Vec::new();
         }
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let name_input: NodeId = view! {
@@ -913,9 +915,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                     .find(|item: &&mut ScheduledAgentTask| item.get_id().as_str() == created_id)
                 {
                     let _: &mut ScheduledAgentTask = entry
-                        .set_timeout_secs(clamp_schedule_timeout_secs(chosen_timeout))
+                        .set_timeout_secs(ScheduledAgentTask::clamp_timeout_secs(chosen_timeout))
                         .set_overlap_policy(chosen_overlap)
-                        .set_max_retries(clamp_schedule_max_retries(chosen_retries))
+                        .set_max_retries(ScheduledAgentTask::clamp_max_retries(chosen_retries))
                         .set_retry_backoff_secs(SCHEDULE_RETRY_BACKOFF_DEFAULT_SECS);
                 }
                 let _: bool = st_add.get_scheduled_tasks().set(tasks);
@@ -1036,7 +1038,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         Flex::Shrink(FlexFactor::None)
     };
     let build_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let msg: String = form_notice.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -1063,7 +1065,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
     let tasks_sig: Signal<Vec<ScheduledAgentTask>> = state.get_scheduled_tasks();
     let st_list: AgentClientState = state.clone();
     let build_task_cards = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let lg: ThemeGeometry = cur_tok.get_geometry();
         let tasks: Vec<ScheduledAgentTask> = tasks_sig.get();
@@ -1329,7 +1331,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                     style: extra_col_style
                 }
             };
-            let card_ctx: Context = current_context();
+            let card_ctx: Context = Context::current();
             card_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     for extra in extra_rows {
@@ -1384,8 +1386,8 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         Space::Gap(Length::Number(SPACE_SM))
         Flex::Shrink(FlexFactor::None)
     };
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_vp_w: f32 = vp_sig.get_untracked().get_width();
     let compute_pad: fn(SafeAreaInsets, f32) -> Edges =
@@ -1440,7 +1442,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {

@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `Option<AppLocale>` - Matched concrete [`AppLocale`], or `None` when unrecognized or POSIX `"C"`.
 #[must_use]
-pub fn parse_locale_tag(raw: &str) -> Option<AppLocale> {
+pub(crate) fn parse_locale_tag(raw: &str) -> Option<AppLocale> {
     let trimmed: &str = raw.trim().trim_matches(['"', '\'', ',', '(', ')']);
     if trimmed.is_empty() {
         return None;
@@ -75,8 +75,9 @@ pub fn parse_locale_tag(raw: &str) -> Option<AppLocale> {
 /// # Returns
 ///
 /// - `Option<AppLocale>` - First recognized concrete locale in preference order.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn parse_posix_language_list(raw: &str) -> Option<AppLocale> {
+pub(crate) fn parse_posix_language_list(raw: &str) -> Option<AppLocale> {
     for entry in raw.split(':') {
         if let Some(locale) = parse_locale_tag(entry) {
             return Some(locale);
@@ -94,8 +95,9 @@ pub fn parse_posix_language_list(raw: &str) -> Option<AppLocale> {
 /// # Returns
 ///
 /// - `Option<AppLocale>` - Highest-priority recognized concrete locale.
+#[cfg(any(test, target_os = "macos"))]
 #[must_use]
-pub fn parse_macos_apple_languages(raw_output: &str) -> Option<AppLocale> {
+pub(crate) fn parse_macos_apple_languages(raw_output: &str) -> Option<AppLocale> {
     for line in raw_output.lines() {
         if let Some(locale) = parse_locale_tag(line) {
             return Some(locale);
@@ -170,7 +172,7 @@ fn detect_wasm_browser_locale() -> Option<AppLocale> {
 ///
 /// - `AppLocale` - Concrete supported [`AppLocale`], defaulting to [`AppLocale::En`] when unknown.
 #[must_use]
-pub fn detect_system_locale() -> AppLocale {
+pub(crate) fn detect_system_locale() -> AppLocale {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let single_vars: [&str; 4] = [
@@ -217,7 +219,7 @@ pub fn detect_system_locale() -> AppLocale {
 ///
 /// - `AppLocale` - Concrete non-`Auto` [`AppLocale`] active for rendering.
 #[must_use]
-pub fn resolve_effective_locale(pref: AppLocale) -> AppLocale {
+pub(crate) fn resolve_effective_locale(pref: AppLocale) -> AppLocale {
     match pref {
         AppLocale::Auto => detect_system_locale(),
         concrete => concrete,
@@ -254,7 +256,7 @@ fn locale_to_atomic_code(locale: AppLocale) -> u8 {
 /// # Arguments
 ///
 /// - `AppLocale` - Newly active locale (`Auto` resolves to host OS language).
-pub fn set_current_ui_locale(locale: AppLocale) {
+pub(crate) fn set_current_ui_locale(locale: AppLocale) {
     CURRENT_UI_LOCALE_CODE.store(locale_to_atomic_code(locale), Ordering::Release);
 }
 
@@ -264,7 +266,7 @@ pub fn set_current_ui_locale(locale: AppLocale) {
 ///
 /// - `AppLocale` - Currently active concrete [`AppLocale`].
 #[must_use]
-pub fn current_ui_locale() -> AppLocale {
+pub(crate) fn current_ui_locale() -> AppLocale {
     match CURRENT_UI_LOCALE_CODE.load(Ordering::Acquire) {
         1 => AppLocale::En,
         2 => AppLocale::ZhCn,
@@ -291,7 +293,7 @@ pub fn current_ui_locale() -> AppLocale {
 ///
 /// - `&'static str` - Embedded UTF-8 JSON translation catalog text.
 #[must_use]
-pub fn locale_raw_json(locale: AppLocale) -> &'static str {
+pub(crate) fn locale_raw_json(locale: AppLocale) -> &'static str {
     match resolve_effective_locale(locale) {
         AppLocale::Auto | AppLocale::En => LOCALE_JSON_EN,
         AppLocale::ZhCn => LOCALE_JSON_ZH_CN,
@@ -330,7 +332,7 @@ fn parse_catalog_json(raw: &str) -> BTreeMap<String, String> {
 ///
 /// - `&'static BTreeMap<String, String>` - Immutable cached translation dictionary.
 #[must_use]
-pub fn locale_catalog(locale: AppLocale) -> &'static BTreeMap<String, String> {
+pub(crate) fn locale_catalog(locale: AppLocale) -> &'static BTreeMap<String, String> {
     let effective: AppLocale = resolve_effective_locale(locale);
     let cell: &'static OnceLock<BTreeMap<String, String>> = match effective {
         AppLocale::Auto | AppLocale::En => &CATALOG_EN,
@@ -359,7 +361,7 @@ pub fn locale_catalog(locale: AppLocale) -> &'static BTreeMap<String, String> {
 ///
 /// - `&'static str` - Localized UTF-8 string slice, English fallback, or empty string if unknown.
 #[must_use]
-pub fn t(locale: AppLocale, key: &str) -> &'static str {
+pub(crate) fn t(locale: AppLocale, key: &str) -> &'static str {
     let effective: AppLocale = resolve_effective_locale(locale);
     if let Some(value) = locale_catalog(effective).get(key)
         && !value.is_empty()
@@ -387,7 +389,7 @@ pub fn t(locale: AppLocale, key: &str) -> &'static str {
 ///
 /// - `&'static str` - Localized string slice or `default_text`.
 #[must_use]
-pub fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> &'static str {
+pub(crate) fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> &'static str {
     let resolved: &'static str = t(locale, key);
     if resolved.is_empty() {
         default_text
@@ -406,7 +408,7 @@ pub fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> &'stati
 ///
 /// - `&'static str` - Native display name (e.g. English, Simplified Chinese, Japanese, Arabic).
 #[must_use]
-pub fn locale_native_label(locale: AppLocale) -> &'static str {
+pub(crate) fn locale_native_label(locale: AppLocale) -> &'static str {
     let key: &str = match locale {
         AppLocale::Auto => return t(detect_system_locale(), I18N_KEY_LOCALE_AUTO),
         AppLocale::En => I18N_KEY_NATIVE_EN,
@@ -435,7 +437,7 @@ pub fn locale_native_label(locale: AppLocale) -> &'static str {
 ///
 /// - `String` - Concise label (for `Auto`, includes the auto-detected native language name).
 #[must_use]
-pub fn locale_picker_option_label(option: AppLocale, active_locale: AppLocale) -> String {
+pub(crate) fn locale_picker_option_label(option: AppLocale, active_locale: AppLocale) -> String {
     match option {
         AppLocale::Auto => {
             let detected: AppLocale = detect_system_locale();
@@ -459,7 +461,7 @@ pub fn locale_picker_option_label(option: AppLocale, active_locale: AppLocale) -
 ///
 /// - `String` - Localized view title for built-in views, or `fallback_title` otherwise.
 #[must_use]
-pub fn localized_plugin_view_title(
+pub(crate) fn localized_plugin_view_title(
     locale: AppLocale,
     view_id: &str,
     fallback_title: &str,

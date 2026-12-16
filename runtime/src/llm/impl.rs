@@ -816,3 +816,593 @@ impl ProviderSseStreamParser {
         }
     }
 }
+
+/// Static associated API wrappers on `ProviderStepResponse`.
+impl ProviderStepResponse {
+    /// Ensures the trailing user message in `convo` carries active live Screen Share and/or Camera image attachments and context hints.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine supplying live vision consent and cached frames.
+    /// - `&mut [LlmChatMessage]` - Mutable conversation message slice whose trailing `User` turn will be enriched.
+    /// - `bool` - When `true`, captures a fresh native frame on the current background thread if the cache is empty or stale.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of newly attached live vision image attachments appended to the trailing user message.
+    pub fn attach_active_live_vision_frames_to_convo(
+        engine: &AgentRuntimeEngine,
+        convo: &mut [LlmChatMessage],
+        allow_native_capture: bool,
+    ) -> usize {
+        attach_active_live_vision_frames_to_convo(engine, convo, allow_native_capture)
+    }
+
+    /// Caps oversized tool output using a 60% head + 40% tail budget so summaries, exit codes, and stack traces survive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw tool result text.
+    /// - `usize` - Maximum character budget to retain.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Original string if within budget, or UTF-8-safe head+tail truncated string.
+    #[must_use]
+    pub fn budget_tool_output(raw: &str, max_chars: usize) -> String {
+        budget_tool_output(raw, max_chars)
+    }
+
+    /// Validates `profile` and builds the provider-specific `/models` discovery endpoint URL shared across native and WebAssembly transports.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Normalized `/models` endpoint URL or validation error.
+    pub fn build_provider_models_url(profile: &ModelProviderProfile) -> Result<String, String> {
+        build_provider_models_url(profile)
+    }
+
+    /// Builds the ordered HTTP request headers (optional `Content-Type`, wire-protocol authentication, and custom profile headers) shared across native and WebAssembly LLM transports.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile defining wire protocol and custom headers.
+    /// - `&str` - Resolved runtime API key secret (empty skips authentication headers).
+    /// - `bool` - Whether to include `Content-Type: application/json`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(String, String)>` - Ordered `(header_name, header_value)` pairs ready for native HTTP or browser `fetch()`.
+    #[must_use]
+    pub fn build_provider_request_headers(
+        profile: &ModelProviderProfile,
+        resolved_key: &str,
+        include_json_content_type: bool,
+    ) -> Vec<(String, String)> {
+        build_provider_request_headers(profile, resolved_key, include_json_content_type)
+    }
+
+    /// Builds the wire-protocol endpoint URL and JSON request payload for a single LLM completion step across all supported provider APIs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile specifying wire protocol, endpoint base URL, and generation parameters.
+    /// - `&[LlmChatMessage]` - Ordered conversation history including system instructions, user turns, assistant tool calls, and tool outputs.
+    /// - `&[Value]` - OpenAI-style function tool schemas available to the model.
+    /// - `bool` - Whether SSE streaming fields or endpoint variants should be enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, Value)` - Target HTTP endpoint URL and serialized JSON request payload.
+    #[must_use]
+    pub fn build_provider_request_payload(
+        profile: &ModelProviderProfile,
+        messages: &[LlmChatMessage],
+        tools: &[Value],
+        request_stream: bool,
+    ) -> (String, Value) {
+        build_provider_request_payload(profile, messages, tools, request_stream)
+    }
+
+    /// Builds the browser-safe client tool schemas (`render_euv_ui` and dynamic UI telemetry/logic tools) available for direct WebAssembly LLM requests without native shell or filesystem access.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Value>` - Ordered JSON tool definitions executable directly inside the WebAssembly browser runtime.
+    #[must_use]
+    pub fn build_web_client_safe_tool_schemas() -> Vec<Value> {
+        build_web_client_safe_tool_schemas()
+    }
+
+    /// Composes the immutable static Block 0 execution system prompt (execution contract, deterministic runtime environment, workspace root, optional user persona) and a separate trailing volatile `System` block for runtime permission mode, live vision toggles, and progressive Tier 0/1 skills.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, device platform, permission mode, live vision permissions, and progressive skill metadata.
+    /// - `Option<&str>` - Optional user-authored custom system persona (`UserPreferences::custom_system_persona`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LlmChatMessage>` - Leading immutable Block 0 `System` message followed by a trailing volatile runtime `System` message so Block 0 KV cache is never invalidated by runtime state toggles.
+    #[must_use]
+    pub fn compose_system_context_messages(
+        engine: &AgentRuntimeEngine,
+        custom_system_persona: Option<&str>,
+    ) -> Vec<LlmChatMessage> {
+        compose_system_context_messages(engine, custom_system_persona)
+    }
+
+    /// Ensures every `tool_call_id` on a trailing `Assistant(tool_calls)` message has a matching, deduplicated, and identically ordered `Tool` result message.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<LlmChatMessage>` - Mutable conversation message sequence ending with an `Assistant` tool-call turn and its trailing `Tool` results.
+    pub fn ensure_complete_trailing_tool_results(convo: &mut Vec<LlmChatMessage>) {
+        ensure_complete_trailing_tool_results(convo)
+    }
+
+    /// Executes a single LLM-requested tool call against `engine` respecting active Permission/YOLO rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine.
+    /// - `&LlmToolCall` - Tool invocation emitted by the LLM.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending HITL approval request.
+    #[must_use]
+    pub fn execute_agent_tool_call(
+        engine: &AgentRuntimeEngine,
+        call: &LlmToolCall,
+    ) -> (String, bool, Option<LlmPendingApproval>) {
+        execute_agent_tool_call(engine, call)
+    }
+
+    /// Executes the `get_dynamic_ui_events` tool querying captured dynamic UI interaction and emitted runtime events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine.
+    /// - `&Value` - Parsed JSON tool arguments.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Serialized JSON response.
+    #[must_use]
+    pub fn execute_get_dynamic_ui_events_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+        execute_get_dynamic_ui_events_tool(engine, args)
+    }
+
+    /// Executes the `get_dynamic_ui_state` tool returning live state, scroll metrics, and last event for one or all dynamic apps.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine.
+    /// - `&Value` - Parsed JSON tool arguments.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Serialized JSON response.
+    #[must_use]
+    pub fn execute_get_dynamic_ui_state_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+        execute_get_dynamic_ui_state_tool(engine, args)
+    }
+
+    /// Parses and validates a `render_euv_ui` tool call JSON payload into a live [`DynamicUiBlock`] and compact JSON receipt.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Value` - Repaired JSON arguments object supplied to `render_euv_ui`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(DynamicUiBlock, String), String>` - Validated [`DynamicUiBlock`] and compact receipt JSON, or a validation diagnostic.
+    pub fn execute_render_euv_ui_tool(args: &Value) -> Result<(DynamicUiBlock, String), String> {
+        execute_render_euv_ui_tool(args)
+    }
+
+    /// Executes the `run_dynamic_logic` tool running sandboxed [`DynamicLogicOp`] pipelines and/or named handlers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine.
+    /// - `&Value` - Parsed JSON tool arguments.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Serialized JSON execution report.
+    #[must_use]
+    pub fn execute_run_dynamic_logic_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+        execute_run_dynamic_logic_tool(engine, args)
+    }
+
+    /// Fetches an HTTP(S) resource for dynamic `LiveEuvApp` `HttpFetch` logic handlers with a 10-second timeout and 256 KiB response body cap.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target `http://` or `https://` URL.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Bounded UTF-8 response body text on HTTP 2xx, or diagnostic error string.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetch_dynamic_ui_http_get(url: &str) -> Result<String, String> {
+        fetch_dynamic_ui_http_get(url)
+    }
+
+    /// WebAssembly stub returning an unsupported error for native dynamic UI HTTP fetches.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target HTTP(S) URL (unused on WebAssembly).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn fetch_dynamic_ui_http_get(_url: &str) -> Result<String, String> {
+        fetch_dynamic_ui_http_get(_url)
+    }
+
+    /// Fetches available model IDs from the user's configured custom provider endpoint (`GET /models`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<String>, String>` - Sorted discovered model identifiers or diagnostic error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
+        fetch_provider_models(profile)
+    }
+
+    /// WebAssembly stub returning an unsupported error for native HTTP model discovery.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile (unused on WebAssembly).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<String>, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn fetch_provider_models(_profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
+        fetch_provider_models(_profile)
+    }
+
+    /// Formats an explicit user permission denial as a structured JSON tool result payload for LLM consumption.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact JSON string informing the model that permission was denied by the user.
+    #[must_use]
+    pub fn format_approval_denied_tool_json() -> String {
+        format_approval_denied_tool_json()
+    }
+
+    /// Formats a [`CommandExecutionOutcome`] as a flat structured JSON tool result payload for LLM consumption.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CommandExecutionOutcome` - Executed command outcome containing exit code, cwd, stdout, and stderr.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact JSON string encoding the command verdict, exit code, duration, cwd, stdout, and stderr.
+    #[must_use]
+    pub fn format_command_outcome_tool_json(outcome: &CommandExecutionOutcome) -> String {
+        format_command_outcome_tool_json(outcome)
+    }
+
+    /// Formats a [`FileWriteOutcome`] as a flat structured JSON tool result payload for LLM consumption.
+    ///
+    /// # Arguments
+    ///
+    /// - `&FileWriteOutcome` - Executed file write outcome containing relative path, byte count, and diff stats.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact JSON string encoding the write verdict, relative path, bytes written, and diff summary.
+    #[must_use]
+    pub fn format_file_write_outcome_tool_json(outcome: &FileWriteOutcome) -> String {
+        format_file_write_outcome_tool_json(outcome)
+    }
+
+    /// Formats a runtime tool execution error as a structured JSON tool result payload for LLM consumption.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Machine-readable error code.
+    /// - `&str` - Human-readable error message.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact JSON string encoding the error verdict, code, and message.
+    #[must_use]
+    pub fn format_tool_error_json(code: &str, message: &str) -> String {
+        format_tool_error_json(code, message)
+    }
+
+    /// Formats a browser `fetch()` failure into an actionable diagnostic message, attaching CORS guidance when browser cross-origin restrictions or network errors occur.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target endpoint URL requested by the browser.
+    /// - `&str` - Raw error string returned by the browser `fetch()` promise or HTTP layer.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Human-readable diagnostic message with CORS mitigation guidance when applicable.
+    #[must_use]
+    pub fn format_web_fetch_error(url: &str, raw_err: &str) -> String {
+        format_web_fetch_error(url, raw_err)
+    }
+
+    /// Imports user-configured custom model providers from existing Codex (`~/.codex/config.toml`), OpenCode (`~/.config/opencode/opencode.json`), and Cline (`~/.cline/data/settings/providers.json`) files under `user_home`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - User home directory to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<ModelProviderProfile>` - Validated profiles discovered from local external agent configs.
+    #[must_use]
+    pub fn import_external_agent_model_configs(user_home: &Path) -> Vec<ModelProviderProfile> {
+        import_external_agent_model_configs(user_home)
+    }
+
+    /// Parses a provider `/models` JSON response body (OpenAI `data[].id` or Gemini/generic `models[].name|id`) into a sorted, deduplicated model ID list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Request URL included in JSON decode diagnostics.
+    /// - `&str` - Raw UTF-8 JSON response body text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<String>, String>` - Sorted, deduplicated model identifiers or parse error.
+    pub fn parse_provider_models_response(
+        url: &str,
+        body_text: &str,
+    ) -> Result<Vec<String>, String> {
+        parse_provider_models_response(url, body_text)
+    }
+
+    /// Parses one non-streaming provider JSON response across all four wire protocols into a [`ProviderStepResponse`].
+    ///
+    /// # Arguments
+    ///
+    /// - `ProviderWireApi` - Active provider wire protocol.
+    /// - `&Value` - Decoded upstream JSON response payload.
+    ///
+    /// # Returns
+    ///
+    /// - `ProviderStepResponse` - Assistant text, reasoning text, thinking blocks, tool calls, token counts, and truncation flags.
+    #[must_use]
+    pub fn parse_provider_response_detailed(
+        wire_api: ProviderWireApi,
+        parsed: &Value,
+    ) -> ProviderStepResponse {
+        parse_provider_response_detailed(wire_api, parsed)
+    }
+
+    /// Parses a complete Server-Sent Events payload slice for `wire_api`, forwarding live `(is_reasoning, text)` chunks through `on_chunk`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ProviderWireApi` - Active provider wire protocol.
+    /// - `&str` - Complete SSE text chunk or payload containing one or more `data:` lines.
+    /// - `&mut ChunkFn` - Unified live callback invoked with `(false, visible_chunk)` or `(true, reasoning_chunk)`.
+    ///
+    /// # Returns
+    ///
+    /// - `ProviderStepResponse` - Finalized accumulated response across text, reasoning, tool calls, token counts, and truncation flags.
+    #[must_use]
+    pub fn parse_sse_chunk_for_protocol<ChunkFn>(
+        wire_api: ProviderWireApi,
+        chunk: &str,
+        on_chunk: &mut ChunkFn,
+    ) -> ProviderStepResponse
+    where
+        ChunkFn: FnMut(bool, &str),
+    {
+        parse_sse_chunk_for_protocol(wire_api, chunk, on_chunk)
+    }
+
+    /// Repairs malformed LLM tool-call argument JSON and normalizes common parameter aliases cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Invoked tool name (used to keep alias normalization conflict-free).
+    /// - `&str` - Raw arguments JSON string produced by the model.
+    ///
+    /// # Returns
+    ///
+    /// - `(Value, String)` - Repaired JSON object value and compact canonical JSON string.
+    #[must_use]
+    pub fn repair_tool_call_arguments(tool_name: &str, raw_args: &str) -> (Value, String) {
+        repair_tool_call_arguments(tool_name, raw_args)
+    }
+
+    /// Resolves the runtime API key string for `profile`, expanding `{secret:<key_id>}` from `secrets.json` as well as `{env:VAR}` or `$VAR` references safely.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved bearer/API key value (empty if unset).
+    #[must_use]
+    pub fn resolve_profile_api_key(profile: &ModelProviderProfile) -> String {
+        resolve_profile_api_key(profile)
+    }
+
+    /// Runs a complete societal-rule coordinated multi-turn LLM execution with dual-anchor attention lock, dynamic role/intent tool filtering, progressive observation folding, pre-flight tool validation, and circuit-breaking failure coaching.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+    /// - `&ModelProviderProfile` - User-configured custom model profile.
+    /// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+    /// - `CoordinatedControlContext<'_>` - Active plugin tool specs, optional user persona, and optional client control handler.
+    /// - `CoordinatedRuntimeContext<'_>` - Coordination tuple `(charter, blackboard, role, occupancy_pct, compact_threshold_pct)`.
+    /// - `(&AtomicBool, EventFn, PluginFn)` - Execution tuple `(cancel_flag, stream_event_callback, plugin_dispatch_callback)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, coordination metrics, updated charter, and execution trace records.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
+        engine: &AgentRuntimeEngine,
+        profile: &ModelProviderProfile,
+        history: &[LlmChatMessage],
+        control_context: CoordinatedControlContext<'_>,
+        coord_context: CoordinatedRuntimeContext<'_>,
+        callbacks: (&AtomicBool, EventFn, PluginFn),
+    ) -> Result<LlmAgentTurnResult, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+        PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+    {
+        run_agent_turn_streaming_coordinated(
+            engine,
+            profile,
+            history,
+            control_context,
+            coord_context,
+            callbacks,
+        )
+    }
+
+    /// WebAssembly stub returning an unsupported error for native coordinated streaming LLM execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
+    /// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
+    /// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
+    /// - `CoordinatedControlContext<'_>` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
+    /// - `CoordinatedRuntimeContext<'_>` - Coordination context tuple (unused on WebAssembly).
+    /// - `(&AtomicBool, EventFn, PluginFn)` - Cancellation and callback tuple (unused on WebAssembly).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
+        _engine: &AgentRuntimeEngine,
+        _profile: &ModelProviderProfile,
+        _history: &[LlmChatMessage],
+        _control_context: CoordinatedControlContext<'_>,
+        _coord_context: CoordinatedRuntimeContext<'_>,
+        _callbacks: (&AtomicBool, EventFn, PluginFn),
+    ) -> Result<LlmAgentTurnResult, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+        PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+    {
+        run_agent_turn_streaming_coordinated(
+            _engine,
+            _profile,
+            _history,
+            _control_context,
+            _coord_context,
+            _callbacks,
+        )
+    }
+
+    /// Runs a complete multi-turn agentic LLM turn with active plugin tool schemas, optional user persona, live SSE streaming, and plugin tool dispatch.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+    /// - `&ModelProviderProfile` - User-configured custom model profile.
+    /// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+    /// - `(&[PluginToolSpec], Option<&str>)` - Tuple of `(active_plugin_tools, optional_custom_system_persona)`.
+    /// - `&AtomicBool` - Cancellation flag checked between SSE chunks and tool steps.
+    /// - `EventFn` - Live streaming event callback receiving incremental Markdown deltas and tool status.
+    /// - `PluginFn` - Callback routing non-core tool calls to active plugins.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
+    pub fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
+        engine: &AgentRuntimeEngine,
+        profile: &ModelProviderProfile,
+        history: &[LlmChatMessage],
+        plugin_context: (&[PluginToolSpec], Option<&str>),
+        cancel_flag: &AtomicBool,
+        on_event: EventFn,
+        plugin_dispatch: PluginFn,
+    ) -> Result<LlmAgentTurnResult, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+        PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+    {
+        run_agent_turn_streaming_with_plugins(
+            engine,
+            profile,
+            history,
+            plugin_context,
+            cancel_flag,
+            on_event,
+            plugin_dispatch,
+        )
+    }
+
+    /// Atomically saves `store` to `config_path` creating parent directories as needed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination `models.json` file path.
+    /// - `&ModelConfigStore` - Model configuration store to persist.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on durable write or filesystem error message.
+    pub fn save_model_config_store(
+        config_path: &Path,
+        store: &ModelConfigStore,
+    ) -> Result<(), String> {
+        save_model_config_store(config_path, store)
+    }
+
+    /// Tests connectivity and authentication against `profile`, returning HTTP status, round-trip latency, and discovered model count.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target custom model profile to probe.
+    ///
+    /// # Returns
+    ///
+    /// - `ModelConnectionTestResult` - Structured probe outcome.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn test_provider_connection(profile: &ModelProviderProfile) -> ModelConnectionTestResult {
+        test_provider_connection(profile)
+    }
+
+    /// WebAssembly stub returning an unsupported connection probe result.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile (unused on WebAssembly).
+    ///
+    /// # Returns
+    ///
+    /// - `ModelConnectionTestResult` - Failed probe result explaining native runtime requirement.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn test_provider_connection(_profile: &ModelProviderProfile) -> ModelConnectionTestResult {
+        test_provider_connection(_profile)
+    }
+}

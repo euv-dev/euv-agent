@@ -81,7 +81,7 @@ pub(crate) fn voice_model_download_status() -> (u64, bool) {
 ///
 /// - `(&'static str, &'static str)` - Tuple of `(icon_key, localized_label)`.
 #[must_use]
-pub fn resolve_audio_route_icon_and_label(
+pub(crate) fn resolve_audio_route_icon_and_label(
     route: AudioOutputRoute,
     loc: AppLocale,
 ) -> (&'static str, &'static str) {
@@ -108,7 +108,7 @@ pub fn resolve_audio_route_icon_and_label(
 ///
 /// - `(f32, f32)` - Clamped `(left_px, top_px)` strictly inside safe-area bounds.
 #[must_use]
-pub fn clamp_mini_pill_position(
+pub(crate) fn clamp_mini_pill_position(
     pos: (f32, f32),
     vp: Size,
     safe: SafeAreaInsets,
@@ -140,8 +140,8 @@ pub fn clamp_mini_pill_position(
     let max_y: f32 =
         (vp_h - safe.get_bottom().max(0.0) - ph - VCALL_MINI_EDGE_MARGIN_PX).max(min_y);
     (
-        safe_clamp_f32(pos.0, min_x, max_x),
-        safe_clamp_f32(pos.1, min_y, max_y),
+        AgentSafeSync::clamp_f32(pos.0, min_x, max_x),
+        AgentSafeSync::clamp_f32(pos.1, min_y, max_y),
     )
 }
 
@@ -155,7 +155,7 @@ pub fn clamp_mini_pill_position(
 ///
 /// - `String` - Formatted timer string (`"00:00"`).
 #[must_use]
-pub fn format_voice_call_elapsed(elapsed_secs: u64) -> String {
+pub(crate) fn format_voice_call_elapsed(elapsed_secs: u64) -> String {
     let mins: u64 = elapsed_secs / 60;
     let secs: u64 = elapsed_secs % 60;
     format!("{mins:02}:{secs:02}")
@@ -176,10 +176,10 @@ pub(crate) fn orb_exp_smoothing_alpha(coeff_60hz: f32, frames: f32) -> f32 {
     if !coeff_60hz.is_finite() || !frames.is_finite() || frames <= 0.0 {
         return 0.0;
     }
-    let clamped_k: f32 = safe_clamp_f32(coeff_60hz, 0.0, 0.999);
+    let clamped_k: f32 = AgentSafeSync::clamp_f32(coeff_60hz, 0.0, 0.999);
     let decay: f32 = (1.0 - clamped_k).powf(frames);
     if decay.is_finite() {
-        safe_clamp_f32(1.0 - decay, 0.0, 1.0)
+        AgentSafeSync::clamp_f32(1.0 - decay, 0.0, 1.0)
     } else {
         1.0
     }
@@ -209,21 +209,21 @@ pub(crate) fn sample_orb_spectrum_smooth(bars: &[f32], unit_angle: f32) -> f32 {
     let scaled: f32 = wrapped * (count as f32);
     let idx0: usize = (scaled.floor() as usize) % count;
     let idx1: usize = (idx0 + 1) % count;
-    let frac: f32 = safe_clamp_f32(scaled - scaled.floor(), 0.0, 1.0);
+    let frac: f32 = AgentSafeSync::clamp_f32(scaled - scaled.floor(), 0.0, 1.0);
     let smooth_t: f32 = 0.5 - 0.5 * (frac * PI).cos();
     let raw0: f32 = bars[idx0];
     let raw1: f32 = bars[idx1];
     let v0: f32 = if raw0.is_finite() {
-        safe_clamp_f32(raw0, 0.0, 1.0)
+        AgentSafeSync::clamp_f32(raw0, 0.0, 1.0)
     } else {
         0.0
     };
     let v1: f32 = if raw1.is_finite() {
-        safe_clamp_f32(raw1, 0.0, 1.0)
+        AgentSafeSync::clamp_f32(raw1, 0.0, 1.0)
     } else {
         0.0
     };
-    safe_clamp_f32(v0 + (v1 - v0) * smooth_t, 0.0, 1.0)
+    AgentSafeSync::clamp_f32(v0 + (v1 - v0) * smooth_t, 0.0, 1.0)
 }
 
 /// Downsamples an arbitrary-length waveform bar slice into 8 sanitized logarithmic-style orb spectrum bands.
@@ -236,7 +236,7 @@ pub(crate) fn sample_orb_spectrum_smooth(bars: &[f32], unit_angle: f32) -> f32 {
 ///
 /// - `[f32; VCALL_ORB_BAND_COUNT]` - Normalized finite 8-band spectrum array (`0.0..=1.0` each).
 #[must_use]
-pub fn downsample_waveform_to_orb_bands(bars: &[f32]) -> [f32; VCALL_ORB_BAND_COUNT] {
+pub(crate) fn downsample_waveform_to_orb_bands(bars: &[f32]) -> [f32; VCALL_ORB_BAND_COUNT] {
     let mut out: [f32; VCALL_ORB_BAND_COUNT] = [0.0; VCALL_ORB_BAND_COUNT];
     if bars.is_empty() {
         return out;
@@ -252,7 +252,7 @@ pub fn downsample_waveform_to_orb_bands(bars: &[f32]) -> [f32; VCALL_ORB_BAND_CO
         let mut count: usize = 0;
         for &sample in &bars[start..end] {
             let clean: f32 = if sample.is_finite() {
-                safe_clamp_f32(sample, 0.0, 1.0)
+                AgentSafeSync::clamp_f32(sample, 0.0, 1.0)
             } else {
                 0.0
             };
@@ -261,7 +261,7 @@ pub fn downsample_waveform_to_orb_bands(bars: &[f32]) -> [f32; VCALL_ORB_BAND_CO
             count += 1;
         }
         let avg: f32 = if count > 0 { sum / (count as f32) } else { 0.0 };
-        *slot = safe_clamp_f32(peak * 0.65 + avg * 0.35, 0.0, 1.0);
+        *slot = AgentSafeSync::clamp_f32(peak * 0.65 + avg * 0.35, 0.0, 1.0);
     }
     out
 }
@@ -277,7 +277,10 @@ pub fn downsample_waveform_to_orb_bands(bars: &[f32]) -> [f32; VCALL_ORB_BAND_CO
 ///
 /// - `VoiceOrbPalette` - Curated luminous orb palette with crisp contrast on the active surface.
 #[must_use]
-pub fn resolve_orb_state_palette(state: VoiceCallState, pal: ThemePalette) -> VoiceOrbPalette {
+pub(crate) fn resolve_orb_state_palette(
+    state: VoiceCallState,
+    pal: ThemePalette,
+) -> VoiceOrbPalette {
     let is_dark: bool = pal.get_background().relative_luminance() < 0.25;
     let destructive: Color = pal.get_destructive();
     let warning: Color = pal.get_warning();
@@ -369,13 +372,13 @@ pub fn resolve_orb_state_palette(state: VoiceCallState, pal: ThemePalette) -> Vo
 ///
 /// - `VoiceOrbPalette` - Smoothly interpolated orb palette for the current animation frame.
 #[must_use]
-pub fn resolve_blended_orb_palette(
+pub(crate) fn resolve_blended_orb_palette(
     physics: &VoiceOrbPhysicsState,
     pal: ThemePalette,
 ) -> VoiceOrbPalette {
     let from_pal: VoiceOrbPalette = resolve_orb_state_palette(physics.get_previous_state(), pal);
     let to_pal: VoiceOrbPalette = resolve_orb_state_palette(physics.get_target_state(), pal);
-    let raw_t: f32 = safe_clamp_f32(physics.get_state_blend(), 0.0, 1.0);
+    let raw_t: f32 = AgentSafeSync::clamp_f32(physics.get_state_blend(), 0.0, 1.0);
     let smooth_t: f32 = raw_t * raw_t * (3.0 - 2.0 * raw_t);
     from_pal.lerp(to_pal, smooth_t)
 }
@@ -460,94 +463,88 @@ fn resolve_voice_call_status_badge(
     (text, orb_pal.get_core_mid())
 }
 
-/// Emits one smooth analytical Gaussian SDF volumetric cloud or luminous petal via [`DrawCommand::BoxShadow`].
-///
-/// # Arguments
-///
-/// - `&mut DisplayList` - Target GPU/software display list.
-/// - `Point` - Cloud center point in logical pixels.
-/// - `(f32, f32)` - Cloud pill `(width_px, height_px)` in logical pixels.
-/// - `f32` - Analytical Gaussian blur radius in logical pixels.
-/// - `Color` - Premultiplied cloud tint and opacity.
-fn draw_orb_gaussian_cloud(
-    dl: &mut DisplayList,
-    center: Point,
-    size: (f32, f32),
-    blur: f32,
-    color: Color,
-) {
-    let (w, h): (f32, f32) = size;
-    if !center.get_x().is_finite()
-        || !center.get_y().is_finite()
-        || !w.is_finite()
-        || !h.is_finite()
-        || w <= 0.5
-        || h <= 0.5
-        || color.get_alpha() == 0
-    {
-        return;
-    }
-    let safe_blur: f32 = if blur.is_finite() {
-        safe_clamp_f32(blur, 1.0, 48.0)
-    } else {
-        8.0
-    };
-    let rect: Rect = Rect::new(center.get_x() - w * 0.5, center.get_y() - h * 0.5, w, h);
-    let corner_r: f32 = w.min(h) * 0.5;
-    dl.push(DrawCommand::BoxShadow {
-        rect,
-        radius: CornerRadius::all(corner_r),
-        shadow: Shadow::new(0.0, 0.0, safe_blur, 0.0, color),
-    });
-}
-
-/// Paints a smooth 128-point closed anti-aliased harmonic wave contour around the orb without center-seam triangle artifacts.
+/// Paints a silky multi-shell anti-aliased concentric radial bloom using smooth translucent `Circle` primitives (zero BoxShadow dither grain).
 ///
 /// # Arguments
 ///
 /// - `&mut DisplayList` - Target display list.
-/// - `&VoiceOrbPhysicsState` - Current 60fps orb physics state.
-/// - `Point` - Orb center in logical pixels.
-/// - `(f32, f32)` - Tuple of `(core_radius_px, max_stage_radius_px)`.
-/// - `usize` - Contour layer index (`0` = outer crown, `1` = inner ribbon).
-/// - `(Color, f32)` - Tuple of `(stroke_color, stroke_width_px)`.
-/// - `bool` - Whether reduced-motion accessibility mode is enabled.
-fn draw_orb_smooth_wave_contour(
+/// - `Point` - Bloom center in logical pixels.
+/// - `f32` - Outer bloom radius in logical pixels.
+/// - `Color` - Base bloom color whose alpha is feathered quadratically across shells.
+/// - `usize` - Number of concentric feather shells (`>= 2`).
+fn draw_orb_smooth_radial_bloom(
     dl: &mut DisplayList,
-    physics: &VoiceOrbPhysicsState,
     center: Point,
-    radii: (f32, f32),
-    layer_idx: usize,
-    paint: (Color, f32),
-    reduced_motion: bool,
+    outer_radius: f32,
+    color: Color,
+    shells: usize,
 ) {
-    let (core_r, max_r): (f32, f32) = radii;
-    let (stroke_col, stroke_w): (Color, f32) = paint;
-    let cx: f32 = center.get_x();
-    let cy: f32 = center.get_y();
-    let mut ring: [Point; VCALL_ORB_PERIMETER_POINTS] = [center; VCALL_ORB_PERIMETER_POINTS];
-    let inv_seg: f32 = 1.0 / (VCALL_ORB_PERIMETER_POINTS as f32);
-    for (idx, slot) in ring.iter_mut().enumerate() {
-        let frac: f32 = (idx as f32) * inv_seg;
-        let theta: f32 = frac * VCALL_TAU;
-        let r: f32 =
-            physics.sample_perimeter_radius(frac, core_r, max_r, layer_idx, reduced_motion);
-        *slot = Point::new(cx + r * theta.cos(), cy + r * theta.sin());
+    if !center.get_x().is_finite()
+        || !center.get_y().is_finite()
+        || !outer_radius.is_finite()
+        || outer_radius <= 1.0
+        || color.get_alpha() == 0
+    {
+        return;
+    }
+    let count: usize = shells.max(2);
+    let peak_alpha: f32 = f32::from(color.get_alpha());
+    let denom: f32 = count as f32;
+    for step in 0..count {
+        let t: f32 = 1.0 - (step as f32) / denom;
+        let shell_r: f32 = outer_radius * (0.38 + 0.62 * t);
+        let weight: f32 = (1.0 - t) * (1.0 - t) * 0.65 + 0.35 / denom;
+        let shell_alpha: u8 =
+            AgentSafeSync::clamp_f32(peak_alpha * weight / denom * 2.1, 1.0, 255.0) as u8;
+        dl.push(DrawCommand::Circle {
+            center,
+            radius: shell_r,
+            color: color.with_alpha(shell_alpha),
+        });
+    }
+}
+
+/// Paints a single crisp anti-aliased expanding circular acoustic wave ring using `FillRoundedRect`.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target display list.
+/// - `Point` - Ring center in logical pixels.
+/// - `f32` - Ring radius in logical pixels.
+/// - `f32` - Stroke width in logical pixels.
+/// - `Color` - Stroke color with pre-faded opacity.
+fn draw_orb_expanding_ripple_ring(
+    dl: &mut DisplayList,
+    center: Point,
+    radius: f32,
+    stroke_w: f32,
+    color: Color,
+) {
+    if !center.get_x().is_finite()
+        || !center.get_y().is_finite()
+        || !radius.is_finite()
+        || radius <= 2.0
+        || color.get_alpha() == 0
+    {
+        return;
     }
     let safe_w: f32 = if stroke_w.is_finite() {
-        safe_clamp_f32(stroke_w, 0.8, 4.0)
+        AgentSafeSync::clamp_f32(stroke_w, 0.9, 4.2)
     } else {
         1.5
     };
-    for idx in 0..VCALL_ORB_PERIMETER_POINTS {
-        let next_idx: usize = (idx + 1) % VCALL_ORB_PERIMETER_POINTS;
-        dl.push(DrawCommand::Line {
-            from: ring[idx],
-            to: ring[next_idx],
-            color: stroke_col,
-            width: safe_w,
-        });
-    }
+    let rect: Rect = Rect::new(
+        center.get_x() - radius,
+        center.get_y() - radius,
+        radius * 2.0,
+        radius * 2.0,
+    );
+    dl.push(DrawCommand::FillRoundedRect {
+        rect,
+        color: COLOR_TRANSPARENT,
+        radius: CornerRadius::all(radius),
+        border: Border::new(safe_w, color),
+    });
 }
 
 /// Paints a smoothly tapered curved specular highlight or orbital comet arc along a circle perimeter.
@@ -576,13 +573,13 @@ fn draw_orb_tapered_arc(
     let cy: f32 = center.get_y();
     let peak_alpha: f32 = f32::from(color.get_alpha());
     let denom: f32 = VCALL_ORB_SPEC_ARC_STEPS as f32;
-    let safe_w: f32 = safe_clamp_f32(width, 0.8, 3.6);
+    let safe_w: f32 = AgentSafeSync::clamp_f32(width, 0.8, 3.6);
     for step in 0..VCALL_ORB_SPEC_ARC_STEPS {
         let t0: f32 = (step as f32) / denom;
         let t1: f32 = ((step + 1) as f32) / denom;
         let mid: f32 = (t0 + t1) * 0.5;
         let taper: f32 = (mid * PI).sin();
-        let seg_alpha: u8 = safe_clamp_f32(peak_alpha * taper, 1.0, 255.0) as u8;
+        let seg_alpha: u8 = AgentSafeSync::clamp_f32(peak_alpha * taper, 1.0, 255.0) as u8;
         let a0: f32 = arc_start + (arc_end - arc_start) * t0;
         let a1: f32 = arc_start + (arc_end - arc_start) * t1;
         dl.push(DrawCommand::Line {
@@ -603,21 +600,21 @@ fn draw_orb_tapered_arc(
 /// - `&mut DisplayList` - Target GPU/software display list.
 /// - `ThemeTokens` - Base theme tokens remapped live on every paint.
 /// - `bool` - Whether reduced-motion accessibility mode is enabled.
-pub fn draw_voice_call_orb(
+pub(crate) fn draw_voice_call_orb(
     physics: &VoiceOrbPhysicsState,
     bounds: Rect,
     dl: &mut DisplayList,
     base_tok: ThemeTokens,
     reduced_motion: bool,
 ) {
-    let live_tok: ThemeTokens = live_tokens_untracked(base_tok);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(base_tok);
     let pal: ThemePalette = live_tok.get_palette();
     let orb_pal: VoiceOrbPalette = resolve_blended_orb_palette(physics, pal);
     let is_dark: bool = orb_pal.get_is_dark();
-    let energy: f32 = safe_clamp_f32(physics.get_smoothed_energy(), 0.0, 1.0);
-    let speak: f32 = safe_clamp_f32(physics.get_speaking_radiance(), 0.0, 1.0);
-    let think: f32 = safe_clamp_f32(physics.get_thinking_orbit(), 0.0, 1.0);
-    let calm: f32 = safe_clamp_f32(physics.get_muted_calm(), 0.0, 1.0);
+    let energy: f32 = AgentSafeSync::clamp_f32(physics.get_smoothed_energy(), 0.0, 1.0);
+    let speak: f32 = AgentSafeSync::clamp_f32(physics.get_speaking_radiance(), 0.0, 1.0);
+    let think: f32 = AgentSafeSync::clamp_f32(physics.get_thinking_orbit(), 0.0, 1.0);
+    let calm: f32 = AgentSafeSync::clamp_f32(physics.get_muted_calm(), 0.0, 1.0);
     let live_activity: f32 = 1.0 - calm * 0.85;
     let phase: f32 = physics.get_phase_rad();
     let orbit: f32 = physics.get_orbit_rad();
@@ -654,114 +651,70 @@ pub fn draw_voice_call_orb(
     let core_rect: Rect = Rect::new(cx - core_r, cy - core_r, core_r * 2.0, core_r * 2.0);
     let core_rad: CornerRadius = CornerRadius::all(core_r);
 
-    let outer_glow_alpha: u8 = safe_clamp_f32(
-        (if is_dark { 66.0 } else { 42.0 }) + (energy * 74.0 + speak * 24.0) * live_activity
-            - calm * 24.0,
-        14.0,
-        168.0,
-    ) as u8;
-    dl.push(DrawCommand::BoxShadow {
-        rect: core_rect,
-        radius: core_rad,
-        shadow: Shadow::new(
-            0.0,
-            0.0,
-            safe_clamp_f32(core_r * (0.58 + energy * 0.24), 12.0, 46.0),
-            core_r * (0.04 + energy * 0.08) * live_activity,
-            orb_pal.get_halo_glow().with_alpha(outer_glow_alpha),
-        ),
-    });
-
-    let tight_aura_alpha: u8 = safe_clamp_f32(
-        (if is_dark { 82.0 } else { 54.0 }) + (energy * 86.0 + speak * 32.0) * live_activity
-            - calm * 32.0,
-        16.0,
+    let outer_bloom_r: f32 = (core_r * (1.42 + energy * 0.42 + speak * 0.16)).min(max_r * 0.98);
+    let outer_bloom_alpha: u8 = AgentSafeSync::clamp_f32(
+        (if is_dark { 84.0 } else { 58.0 }) + (energy * 96.0 + speak * 32.0) * live_activity
+            - calm * 28.0,
+        18.0,
         196.0,
     ) as u8;
-    dl.push(DrawCommand::BoxShadow {
-        rect: core_rect,
-        radius: core_rad,
-        shadow: Shadow::new(
-            0.0,
-            0.0,
-            safe_clamp_f32(core_r * 0.24, 6.0, 22.0),
-            core_r * 0.02,
-            orb_pal.get_core_bright().with_alpha(tight_aura_alpha),
-        ),
-    });
+    draw_orb_smooth_radial_bloom(
+        dl,
+        center,
+        outer_bloom_r,
+        orb_pal.get_halo_glow().with_alpha(outer_bloom_alpha),
+        VCALL_ORB_BLOOM_SHELLS,
+    );
 
-    if live_activity > 0.15 {
-        for (band_idx, band_energy) in bands.iter().copied().enumerate() {
-            let b: f32 = safe_clamp_f32(band_energy, 0.0, 1.0);
-            if b < 0.06 {
-                continue;
-            }
-            let base_angle: f32 =
-                ((band_idx as f32) / (VCALL_ORB_BAND_COUNT as f32)) * VCALL_TAU + phase * 0.18;
-            let petal_dist: f32 = core_r * (0.86 + b * 0.22);
-            let petal_pt: Point = Point::new(
-                cx + petal_dist * base_angle.cos(),
-                cy + petal_dist * base_angle.sin(),
-            );
-            let petal_size: f32 = core_r * (0.28 + b * 0.24);
-            let petal_col: Color = if band_idx % 2 == 0 {
-                orb_pal.get_ribbon_primary()
-            } else {
-                orb_pal.get_ribbon_secondary()
-            };
-            let petal_alpha: u8 = safe_clamp_f32(
-                (b * (if is_dark { 116.0 } else { 88.0 }) + speak * 28.0) * live_activity,
-                12.0,
-                172.0,
-            ) as u8;
-            draw_orb_gaussian_cloud(
-                dl,
-                petal_pt,
-                (petal_size, petal_size),
-                safe_clamp_f32(core_r * 0.28, 6.0, 26.0),
-                petal_col.with_alpha(petal_alpha),
-            );
-        }
-    }
-
-    let outer_wave_alpha: u8 = safe_clamp_f32(
-        (if is_dark { 72.0 } else { 58.0 })
-            + (energy * 136.0 + speak * 32.0 + think * 40.0) * live_activity
+    let mid_halo_r: f32 = (core_r * (1.20 + energy * 0.24)).min(max_r * 0.94);
+    let mid_halo_alpha: u8 = AgentSafeSync::clamp_f32(
+        (if is_dark { 74.0 } else { 52.0 }) + (energy * 84.0 + speak * 30.0) * live_activity
             - calm * 24.0,
-        36.0,
-        232.0,
+        16.0,
+        182.0,
     ) as u8;
-    let inner_wave_alpha: u8 = safe_clamp_f32(
-        (if is_dark { 96.0 } else { 80.0 })
-            + (energy * 124.0 + speak * 36.0 + think * 34.0) * live_activity
-            - calm * 26.0,
-        46.0,
-        244.0,
-    ) as u8;
-    draw_orb_smooth_wave_contour(
+    draw_orb_smooth_radial_bloom(
         dl,
-        physics,
         center,
-        (core_r, max_r),
-        0,
-        (
-            orb_pal.get_ribbon_primary().with_alpha(outer_wave_alpha),
-            1.45 + energy * 1.10,
-        ),
-        reduced_motion,
+        mid_halo_r,
+        orb_pal.get_core_bright().with_alpha(mid_halo_alpha),
+        4,
     );
-    draw_orb_smooth_wave_contour(
-        dl,
-        physics,
-        center,
-        (core_r, max_r),
-        1,
-        (
-            orb_pal.get_ribbon_secondary().with_alpha(inner_wave_alpha),
-            1.25 + energy * 0.90,
-        ),
-        reduced_motion,
-    );
+
+    let ripple_span: f32 = (max_r * 0.98 - core_r * 1.02).max(10.0);
+    let ripple_base_phase: f32 = if reduced_motion {
+        0.22
+    } else {
+        (phase * (0.24 + energy * 0.14 + speak * 0.08 + think * 0.06)).rem_euclid(1.0)
+    };
+    for ripple_idx in 0..VCALL_ORB_RIPPLE_COUNT {
+        let offset: f32 = (ripple_idx as f32) / (VCALL_ORB_RIPPLE_COUNT as f32);
+        let prog: f32 = (ripple_base_phase + offset).rem_euclid(1.0);
+        let eased_prog: f32 = 1.0 - (1.0 - prog) * (1.0 - prog);
+        let band_boost: f32 = bands[ripple_idx * 2 % VCALL_ORB_BAND_COUNT];
+        let reach_factor: f32 = 0.52
+            + (0.48 * (energy * 0.72 + speak * 0.28 + band_boost * 0.35 + think * 0.24)).min(0.48);
+        let ring_r: f32 =
+            (core_r * 1.02 + ripple_span * eased_prog * reach_factor).min(max_r * 0.98);
+        let envelope: f32 = (1.0 - prog) * (1.0 - prog) * (prog * PI).sin().max(0.18);
+        let base_alpha: f32 = (if is_dark { 118.0 } else { 96.0 })
+            + (energy * 124.0 + speak * 44.0 + think * 42.0 + band_boost * 36.0) * live_activity
+            - calm * 42.0;
+        let ring_alpha: u8 = AgentSafeSync::clamp_f32(base_alpha * envelope, 8.0, 232.0) as u8;
+        let ring_col: Color = if ripple_idx % 2 == 0 {
+            orb_pal.get_ribbon_primary()
+        } else {
+            orb_pal.get_ribbon_secondary()
+        };
+        let stroke_w: f32 = 1.25 + (1.0 - prog) * (1.35 + energy * 1.45 + speak * 0.45);
+        draw_orb_expanding_ripple_ring(
+            dl,
+            center,
+            ring_r,
+            stroke_w,
+            ring_col.with_alpha(ring_alpha),
+        );
+    }
 
     dl.push(DrawCommand::PushRoundedClip {
         rect: core_rect,
@@ -771,15 +724,15 @@ pub fn draw_voice_call_orb(
     let grad_angle: f32 = if reduced_motion {
         136.0
     } else {
-        136.0 + (phase * 0.45).sin() * 24.0
+        136.0 + (phase * 0.65).sin() * 32.0
     };
     let top_fill: Color = orb_pal
         .get_core_bright()
-        .lerp(orb_pal.get_core_mid(), 0.34)
-        .with_alpha(if is_dark { 250 } else { 246 });
+        .lerp(orb_pal.get_core_mid(), 0.28)
+        .with_alpha(if is_dark { 252 } else { 248 });
     let bottom_fill: Color = orb_pal
         .get_core_deep()
-        .with_alpha(if is_dark { 252 } else { 248 });
+        .with_alpha(if is_dark { 255 } else { 250 });
     dl.push(DrawCommand::LinearGradientRect {
         rect: core_rect,
         gradient: LinearGradient::new(grad_angle, top_fill, bottom_fill),
@@ -790,97 +743,88 @@ pub fn draw_voice_call_orb(
     let mid_band: f32 = (bands[2] + bands[3] + bands[4]) / 3.0;
     let high_band: f32 = (bands[5] + bands[6] + bands[7]) / 3.0;
 
-    let cloud_a_pt: Point = Point::new(
-        cx - core_r * 0.18 + (phase * 0.85).cos() * core_r * 0.28,
-        cy - core_r * 0.14 + (phase * 1.05).sin() * core_r * 0.24,
+    let aurora_a_pt: Point = Point::new(
+        cx - core_r * 0.20 + (phase * 0.95).cos() * core_r * (0.28 + low_band * 0.12),
+        cy - core_r * 0.16 + (phase * 1.15).sin() * core_r * (0.24 + mid_band * 0.10),
     );
-    draw_orb_gaussian_cloud(
+    draw_orb_smooth_radial_bloom(
         dl,
-        cloud_a_pt,
-        (
-            core_r * (1.16 + low_band * 0.30),
-            core_r * (0.76 + mid_band * 0.24),
-        ),
-        safe_clamp_f32(core_r * 0.42, 10.0, 38.0),
-        orb_pal.get_ribbon_primary().with_alpha(safe_clamp_f32(
-            165.0 + energy * 68.0 - calm * 60.0,
-            72.0,
-            238.0,
-        ) as u8),
+        aurora_a_pt,
+        core_r * (0.78 + low_band * 0.26 + energy * 0.14),
+        orb_pal
+            .get_ribbon_primary()
+            .with_alpha(
+                AgentSafeSync::clamp_f32(155.0 + energy * 76.0 - calm * 52.0, 68.0, 236.0) as u8,
+            ),
+        5,
     );
 
-    let cloud_b_pt: Point = Point::new(
-        cx + core_r * 0.20 - (phase * 0.72 + 1.4).cos() * core_r * 0.26,
-        cy + core_r * 0.24 + (phase * 0.92).sin() * core_r * 0.22,
+    let aurora_b_pt: Point = Point::new(
+        cx + core_r * 0.22 - (phase * 0.80 + 1.4).cos() * core_r * (0.26 + high_band * 0.10),
+        cy + core_r * 0.22 + (phase * 1.02).sin() * core_r * (0.24 + low_band * 0.10),
     );
-    draw_orb_gaussian_cloud(
+    draw_orb_smooth_radial_bloom(
         dl,
-        cloud_b_pt,
-        (
-            core_r * (1.08 + high_band * 0.26),
-            core_r * (0.82 + low_band * 0.22),
-        ),
-        safe_clamp_f32(core_r * 0.44, 10.0, 40.0),
-        orb_pal.get_core_deep().with_alpha(safe_clamp_f32(
-            148.0 + (1.0 - energy) * 44.0,
-            96.0,
-            210.0,
+        aurora_b_pt,
+        core_r * (0.72 + high_band * 0.22),
+        orb_pal.get_core_deep().with_alpha(AgentSafeSync::clamp_f32(
+            128.0 + (1.0 - energy) * 44.0,
+            78.0,
+            196.0,
         ) as u8),
+        4,
     );
 
     let ribbon_pt: Point = Point::new(
-        cx + (phase * 0.62).sin() * core_r * 0.16,
-        cy - core_r * 0.06 + (phase * 1.18).cos() * core_r * (0.18 + mid_band * 0.10),
+        cx + (phase * 0.72).sin() * core_r * 0.22,
+        cy - core_r * 0.08 + (phase * 1.32).cos() * core_r * (0.20 + mid_band * 0.12),
     );
-    let ribbon_alpha: u8 = safe_clamp_f32(
-        118.0 + (energy * 108.0 + speak * 38.0) * live_activity - calm * 52.0,
-        48.0,
+    let ribbon_alpha: u8 = AgentSafeSync::clamp_f32(
+        118.0 + (energy * 112.0 + speak * 44.0) * live_activity - calm * 48.0,
+        46.0,
         244.0,
     ) as u8;
-    draw_orb_gaussian_cloud(
+    draw_orb_smooth_radial_bloom(
         dl,
         ribbon_pt,
-        (
-            core_r * (1.36 + mid_band * 0.24),
-            core_r * (0.42 + energy * 0.26),
-        ),
-        safe_clamp_f32(core_r * 0.32, 8.0, 30.0),
+        core_r * (0.64 + mid_band * 0.22 + energy * 0.16),
         orb_pal
             .get_ribbon_secondary()
-            .lerp(orb_pal.get_specular_core(), 0.45 + speak * 0.30)
+            .lerp(orb_pal.get_specular_core(), 0.52 + speak * 0.28)
             .with_alpha(ribbon_alpha),
+        5,
     );
 
-    let vortex_dist: f32 = core_r * (0.34 + think * 0.12 + speak * 0.06);
+    let vortex_dist: f32 = core_r * (0.36 + think * 0.14 + speak * 0.08);
     let vortex_pt: Point = Point::new(
         cx + vortex_dist * orbit.cos(),
         cy + vortex_dist * orbit.sin(),
     );
-    let vortex_alpha: u8 = safe_clamp_f32(
-        (78.0 + think * 116.0 + speak * 82.0 + high_band * 64.0) * live_activity,
+    let vortex_alpha: u8 = AgentSafeSync::clamp_f32(
+        (84.0 + think * 124.0 + speak * 88.0 + high_band * 68.0) * live_activity,
         24.0,
-        235.0,
+        236.0,
     ) as u8;
-    draw_orb_gaussian_cloud(
+    draw_orb_smooth_radial_bloom(
         dl,
         vortex_pt,
-        (core_r * (0.58 + high_band * 0.22), core_r * 0.50),
-        safe_clamp_f32(core_r * 0.30, 8.0, 28.0),
+        core_r * (0.36 + high_band * 0.16),
         orb_pal.get_specular_core().with_alpha(vortex_alpha),
+        4,
     );
 
-    let heart_w: f32 = core_r * (0.42 + energy * 0.34 + speak * 0.12);
-    let heart_alpha: u8 = safe_clamp_f32(
-        68.0 + (energy * 148.0 + speak * 42.0) * live_activity - calm * 38.0,
-        28.0,
-        246.0,
+    let heart_r: f32 = core_r * (0.34 + energy * 0.22 + speak * 0.10);
+    let heart_alpha: u8 = AgentSafeSync::clamp_f32(
+        76.0 + (energy * 144.0 + speak * 44.0) * live_activity - calm * 34.0,
+        32.0,
+        244.0,
     ) as u8;
-    draw_orb_gaussian_cloud(
+    draw_orb_smooth_radial_bloom(
         dl,
-        Point::new(cx - core_r * 0.06, cy - core_r * 0.10),
-        (heart_w, heart_w * 0.92),
-        safe_clamp_f32(core_r * 0.30, 8.0, 28.0),
+        Point::new(cx - core_r * 0.10, cy - core_r * 0.14),
+        heart_r,
         orb_pal.get_specular_core().with_alpha(heart_alpha),
+        4,
     );
 
     dl.push(DrawCommand::PopClip);
@@ -888,7 +832,7 @@ pub fn draw_voice_call_orb(
     let rim_col: Color = orb_pal
         .get_core_bright()
         .lerp(orb_pal.get_specular_core(), 0.56 + energy * 0.26);
-    let rim_alpha: u8 = safe_clamp_f32(
+    let rim_alpha: u8 = AgentSafeSync::clamp_f32(
         (if is_dark { 188.0 } else { 172.0 }) + energy * 56.0,
         130.0,
         248.0,
@@ -911,7 +855,7 @@ pub fn draw_voice_call_orb(
     );
 
     if think > 0.08 && !reduced_motion {
-        let comet_alpha: u8 = safe_clamp_f32(think * 230.0, 12.0, 240.0) as u8;
+        let comet_alpha: u8 = AgentSafeSync::clamp_f32(think * 230.0, 12.0, 240.0) as u8;
         draw_orb_tapered_arc(
             dl,
             center,
@@ -981,15 +925,17 @@ fn resolve_circle_btn_colors(pal: ThemePalette, emphasis: (bool, bool)) -> (Colo
     let (destructive, active): (bool, bool) = emphasis;
     if destructive {
         let idle: Color = pal.get_destructive();
-        let hover: Color = blend_over(pal.get_background().with_alpha(28), idle);
+        let hover: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(28), idle);
         (idle, hover, idle)
     } else if active {
         let bg: Color = pal.get_foreground();
-        let hover: Color = blend_over(pal.get_background().with_alpha(32), bg);
+        let hover: Color = ThemeTokens::blend_over(pal.get_background().with_alpha(32), bg);
         (bg, hover, bg)
     } else {
-        let frosted_bg: Color = blend_over(pal.get_foreground().with_alpha(22), pal.get_card());
-        let hover: Color = blend_over(pal.get_foreground().with_alpha(38), pal.get_card());
+        let frosted_bg: Color =
+            ThemeTokens::blend_over(pal.get_foreground().with_alpha(22), pal.get_card());
+        let hover: Color =
+            ThemeTokens::blend_over(pal.get_foreground().with_alpha(38), pal.get_card());
         (frosted_bg, hover, COLOR_TRANSPARENT)
     }
 }
@@ -1043,7 +989,7 @@ fn mount_voice_call_hd_logo(
     let inner_px: f32 = (card_px - optical_inset * 2.0).max(12.0);
     let source_inset: f32 = (source_card_px * 0.11).round().max(2.0);
     let source_inner_px: f32 = (source_card_px - source_inset * 2.0).max(12.0);
-    let hd_logo: ImageBuffer = euv_brand_logo_image_for_scale(source_inner_px, 3.0);
+    let hd_logo: ImageBuffer = EuvBrandLogo::image_for_scale(source_inner_px, 3.0);
     let card_style: Style = style! {
         Width::Size(Length::Number(card_px))
         Height::Size(Length::Number(card_px))
@@ -1189,7 +1135,7 @@ where
             { icon_canvas }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
@@ -1320,7 +1266,7 @@ where
             { label_node }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
@@ -1344,7 +1290,8 @@ where
 /// - `Edges` - Resolved outer padding keeping top-left minimize and bottom action bar clear of notches and rounded corners.
 #[must_use]
 fn compute_voice_call_pad(vp: Size, safe: SafeAreaInsets) -> Edges {
-    let fs_layout: FullscreenSafeLayout = resolve_fullscreen_safe_layout(vp, safe);
+    let fs_layout: FullscreenSafeLayout =
+        EuvChromeLayoutPolicy::resolve_fullscreen_safe_layout(vp, safe);
     let hdr_pad: Edges = fs_layout.get_header_padding();
     let ftr_pad: Edges = fs_layout.get_footer_padding();
     Edges::new(
@@ -1392,8 +1339,9 @@ fn compute_voice_call_mini_anchor(vp: Size, safe: SafeAreaInsets) -> (f32, f32) 
 /// # Returns
 ///
 /// - `NodeId` - Mounted full-screen Voice Call surface handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_voice_call_overlay<FMin, FSpk, FEnd, FMute, FDl>(
+pub(crate) fn mount_voice_call_overlay<FMin, FSpk, FEnd, FMute, FDl>(
     snapshot_sig: Signal<VoiceCallSnapshot>,
     speaker_sig: Signal<bool>,
     elapsed_sig: Signal<u64>,
@@ -1448,12 +1396,12 @@ fn resolve_orb_audio_telemetry(
 ) -> (f32, [f32; VCALL_ORB_BAND_COUNT], OrbAudioSource) {
     let snap_rms_raw: f32 = snap.get_energy_level();
     let snap_rms: f32 = if snap_rms_raw.is_finite() {
-        safe_clamp_f32(snap_rms_raw, 0.0, 1.0)
+        AgentSafeSync::clamp_f32(snap_rms_raw, 0.0, 1.0)
     } else {
         0.0
     };
     let clean_live_rms: f32 = if live_rms.is_finite() {
-        safe_clamp_f32(live_rms, 0.0, 1.0)
+        AgentSafeSync::clamp_f32(live_rms, 0.0, 1.0)
     } else {
         0.0
     };
@@ -1462,7 +1410,7 @@ fn resolve_orb_audio_telemetry(
     let mut merged_bands: [f32; VCALL_ORB_BAND_COUNT] = [0.0; VCALL_ORB_BAND_COUNT];
     for (idx, slot) in merged_bands.iter_mut().enumerate() {
         let lb: f32 = if live_bands[idx].is_finite() {
-            safe_clamp_f32(live_bands[idx], 0.0, 1.0)
+            AgentSafeSync::clamp_f32(live_bands[idx], 0.0, 1.0)
         } else {
             0.0
         };
@@ -1503,7 +1451,8 @@ fn apply_status_pill_theme(
     let geo: ThemeGeometry = tokens.get_geometry();
     let (_, dot_col): (&'static str, Color) =
         resolve_voice_call_status_badge(state, current_ui_locale(), pal);
-    let pill_bg: Color = blend_over(pal.get_foreground().with_alpha(16), pal.get_card());
+    let pill_bg: Color =
+        ThemeTokens::blend_over(pal.get_foreground().with_alpha(16), pal.get_card());
     let pill_border: Border = Border::new(geo.get_border_width(), pal.get_border().with_alpha(140));
     if let Some(node) = tree.get_node_mut(pill) {
         let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
@@ -1555,9 +1504,9 @@ pub(crate) fn render_voice_call_overlay(
     let (speaker_sig, audio_route_sig): (Signal<bool>, Option<Signal<AudioOutputRoute>>) =
         audio_signals;
     let (on_minimize, on_speaker, on_end, on_mute, on_download): VoiceCallActionHandlers = actions;
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
-    let vp_sig: Signal<Size> = use_viewport_size();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_vp: Size = vp_sig.get_untracked();
     let init_snap: VoiceCallSnapshot = snapshot_sig.get_untracked();
@@ -1610,7 +1559,7 @@ pub(crate) fn render_voice_call_overlay(
         (false, false),
         init_tok,
         move |bounds: Rect, dl: &mut DisplayList| {
-            let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+            let lp: ThemePalette = UiThemeState::live_tokens_untracked(init_tok).get_palette();
             let col: Color = resolve_circle_btn_icon_color(lp, (false, false));
             draw_exquisite_icon_by_key(ICON_KEY_MINIMIZE_CALL, bounds, dl, col);
         },
@@ -1618,7 +1567,7 @@ pub(crate) fn render_voice_call_overlay(
     );
     let (init_status_text, init_status_dot_col): (&'static str, Color) =
         resolve_voice_call_status_badge(init_state, init_loc, init_pal);
-    let init_status_bg: Color = blend_over(
+    let init_status_bg: Color = ThemeTokens::blend_over(
         init_pal.get_foreground().with_alpha(16),
         init_pal.get_card(),
     );
@@ -1812,7 +1761,7 @@ pub(crate) fn render_voice_call_overlay(
             { caption_node }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let dl_label_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let dl_label_click: Rc<Cell<Option<NodeId>>> = Rc::clone(&dl_label_slot);
     let dl_clicked_cb: Rc<Cell<u64>> = Rc::clone(&dl_clicked);
@@ -1880,7 +1829,7 @@ pub(crate) fn render_voice_call_overlay(
         (false, init_route_active),
         init_tok,
         move |bounds: Rect, dl: &mut DisplayList| {
-            let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+            let lp: ThemePalette = UiThemeState::live_tokens_untracked(init_tok).get_palette();
             let route_now: AudioOutputRoute = audio_route_sig
                 .map(|sig: Signal<AudioOutputRoute>| sig.get_untracked())
                 .unwrap_or_else(|| {
@@ -1905,7 +1854,7 @@ pub(crate) fn render_voice_call_overlay(
         (true, false),
         init_tok,
         move |bounds: Rect, dl: &mut DisplayList| {
-            let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+            let lp: ThemePalette = UiThemeState::live_tokens_untracked(init_tok).get_palette();
             draw_exquisite_icon_by_key(
                 ICON_KEY_PHONE_OFF,
                 bounds,
@@ -1922,7 +1871,7 @@ pub(crate) fn render_voice_call_overlay(
         (false, init_muted),
         init_tok,
         move |bounds: Rect, dl: &mut DisplayList| {
-            let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+            let lp: ThemePalette = UiThemeState::live_tokens_untracked(init_tok).get_palette();
             let is_muted_now: bool =
                 snapshot_sig.with_ref(|snap: &VoiceCallSnapshot| snap.get_muted());
             let icon_key: &'static str = if is_muted_now {
@@ -2100,7 +2049,7 @@ pub(crate) fn render_voice_call_overlay(
         let _: Effect = Effect::new(move || {
             let snap: VoiceCallSnapshot = snapshot_sig.get();
             let live_elapsed: u64 = elapsed_sig.get().max(snap.get_elapsed_secs());
-            let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
             let pal: ThemePalette = live_tok.get_palette();
             let call_state: VoiceCallState = snap.get_state();
             let state_changed: bool = prev_state.replace(call_state) != call_state;
@@ -2265,7 +2214,7 @@ pub(crate) fn render_voice_call_overlay(
             if prev_route.replace(route_now) == route_now {
                 return;
             }
-            let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
             let is_active: bool = route_now != AudioOutputRoute::Earpiece;
             let (_, next_lbl): (&'static str, &'static str) =
                 resolve_audio_route_icon_and_label(route_now, current_ui_locale());
@@ -2284,7 +2233,7 @@ pub(crate) fn render_voice_call_overlay(
             );
         });
         let _: Effect = Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(init_tok);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_theme_key.replace(live_tok.key()) == live_tok.key() {
                 return;
             }
@@ -2452,7 +2401,7 @@ pub(crate) fn render_voice_call_overlay(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(
+            UiThemeState::mark_owned(
                 tree,
                 &[
                     root,
@@ -2497,8 +2446,9 @@ pub(crate) fn render_voice_call_overlay(
 /// # Returns
 ///
 /// - `NodeId` - Mounted floating mini-pill portal handle (hidden until `voice_call_open && voice_call_minimized`).
+#[cfg(test)]
 #[must_use]
-pub fn mount_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         VoiceCallMiniPill {
             state: state.clone()
@@ -2519,8 +2469,8 @@ pub fn mount_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens)
 /// - `NodeId` - Mounted floating mini-pill portal handle.
 #[must_use]
 pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let mut ctx: Context = current_context();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let mut ctx: Context = Context::current();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let sessions_sig: Signal<Vec<VoiceCallSessionSummary>> = state.get_voice_call_sessions();
     let pos_sig: Signal<Option<(f32, f32)>> = state.get_voice_call_mini_pill_pos();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -2597,8 +2547,8 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
         move || minimized_ids_sig.get(),
         |tid: &String| tid.clone(),
         move |tid: String| -> NodeId {
-            let item_ctx: Context = current_context();
-            let cur_tok: ThemeTokens = live_tokens_untracked(init_tok);
+            let item_ctx: Context = Context::current();
+            let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
             let pal: ThemePalette = cur_tok.get_palette();
             let geo: ThemeGeometry = cur_tok.get_geometry();
             let thread_id: String = tid;
@@ -2633,18 +2583,22 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 VCALL_A11Y_APP_LOGO,
             );
             let dot_style: Style = style! {
-                Width::Size(Length::Number(8.0))
-                Height::Size(Length::Number(8.0))
+                Width::Size(Length::Number(7.0))
+                Height::Size(Length::Number(7.0))
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(pal.get_success())
                 Flex::Shrink(FlexFactor::None)
                 Interact::PointerEvents(PointerEvents::None)
             };
             let badge_text_style: Style = style! {
-                Text::Size(Length::Number(11.0))
+                Text::Size(Length::Number(12.5))
                 Text::Weight(FontWeight::SemiBold)
                 Text::Color(pal.get_foreground())
-                Flex::Shrink(FlexFactor::None)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
                 Interact::PointerEvents(PointerEvents::None)
             };
             let badge_text_node: NodeId = view! {
@@ -2653,26 +2607,12 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                     { init_title.clone() }
                 }
             };
-            let badge_pill_style: Style = style! {
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Center)
-                Space::Padding(Edges::new(2.0, 7.0, 2.0, 7.0))
-                Paint::Radius(Length::Number(RADIUS_PILL))
-                Paint::Background(pal.get_accent())
-                Flex::Shrink(FlexFactor::None)
-                Interact::PointerEvents(PointerEvents::None)
-            };
-            let badge_pill: NodeId = view! {
-                row {
-                    style: badge_pill_style
-                    { badge_text_node }
-                }
-            };
             let timer_style: Style = style! {
                 Text::Family(FontFamily::Monospace)
-                Text::Size(Length::Number(13.0))
-                Text::Weight(FontWeight::SemiBold)
-                Text::Color(pal.get_foreground())
+                Text::Size(Length::Number(11.5))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(pal.get_muted_foreground())
+                Text::Overflow(TextOverflow::Clip)
                 Flex::Shrink(FlexFactor::None)
                 Interact::PointerEvents(PointerEvents::None)
             };
@@ -2690,7 +2630,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 Width::Min(Length::Number(0.0))
                 Layout::Overflow(Overflow::Hidden)
                 Space::Gap(Length::Number(6.0))
-                Space::Padding(Edges::new(2.0, 6.0, 2.0, 2.0))
+                Space::Padding(Edges::new(2.0, 4.0, 2.0, 2.0))
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Interact::Cursor(CursorIcon::Pointer)
             };
@@ -2712,12 +2652,12 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                     view {
                         style: dot_style
                     }
-                    { badge_pill }
+                    { badge_text_node }
                     { timer_node }
                 }
             };
             {
-                let mut drag_ctx: Context = current_context();
+                let mut drag_ctx: Context = Context::current();
                 let armed_down: Rc<Cell<bool>> = Rc::clone(&drag_armed_items);
                 let active_down: Rc<Cell<bool>> = Rc::clone(&drag_active_items);
                 let suppress_down: Rc<Cell<bool>> = Rc::clone(&suppress_items);
@@ -2865,7 +2805,8 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 (false, init_muted),
                 cur_tok,
                 move |bounds: Rect, dl: &mut DisplayList| {
-                    let lp: ThemePalette = live_tokens_untracked(init_tok).get_palette();
+                    let lp: ThemePalette =
+                        UiThemeState::live_tokens_untracked(init_tok).get_palette();
                     let muted_now: bool = sessions_sig
                         .try_with_ref_untracked(|list: &Vec<VoiceCallSessionSummary>| {
                             list.iter().any(|s: &VoiceCallSessionSummary| {
@@ -2893,7 +2834,8 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 (true, false),
                 cur_tok,
                 move |bounds: Rect, dl: &mut DisplayList| {
-                    let lp: ThemePalette = live_tokens_untracked(cur_tok).get_palette();
+                    let lp: ThemePalette =
+                        UiThemeState::live_tokens_untracked(cur_tok).get_palette();
                     draw_exquisite_icon_by_key(
                         ICON_KEY_PHONE_OFF,
                         bounds,
@@ -2962,7 +2904,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                     if !timer_changed && !title_changed && !mute_changed {
                         return;
                     }
-                    let live_tok: ThemeTokens = live_tokens_untracked(init_tok);
+                    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
                     handle_item.with_write(
                         |tree: &mut SceneTree| {
                             if timer_changed {
@@ -2985,7 +2927,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                     );
                 });
                 Effect::new(move || {
-                    let live_tok: ThemeTokens = use_live_tokens(init_tok);
+                    let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
                     if prev_item_theme.replace(live_tok.key()) == live_tok.key() {
                         return;
                     }
@@ -3011,13 +2953,6 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                     ));
                                 tree.mark_dirty(item_row, DIRTY_PAINT);
                             }
-                            if let Some(node) = tree.get_node_mut(badge_pill) {
-                                let _: &mut PaintStyle = node
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_background(Some(lp.get_accent()));
-                                tree.mark_dirty(badge_pill, DIRTY_PAINT);
-                            }
                             if let Some(node) = tree.get_node_mut(badge_text_node) {
                                 let _: &mut TextStyle = node
                                     .get_mut_style()
@@ -3029,7 +2964,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                 let _: &mut TextStyle = node
                                     .get_mut_style()
                                     .get_mut_text()
-                                    .set_color(lp.get_foreground());
+                                    .set_color(lp.get_muted_foreground());
                                 tree.mark_dirty(timer_node, DIRTY_PAINT);
                             }
                             apply_circle_btn_theme(
@@ -3053,13 +2988,12 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             });
             item_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    mark_theme_owned(
+                    UiThemeState::mark_owned(
                         tree,
                         &[
                             item_row,
                             restore_btn,
                             mini_logo,
-                            badge_pill,
                             badge_text_node,
                             timer_node,
                             mini_mute_btn,
@@ -3220,7 +3154,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                 .get_mut_paint()
                                 .set_pointer_events(PointerEvents::Auto);
                         }
-                        animate_reveal_section(tree, pill, is_reduced_motion());
+                        animate_reveal_section(tree, pill, ThemeTokens::is_reduced_motion());
                     } else {
                         if let Some(node) = tree.get_node_mut(pill) {
                             let _: &mut PaintStyle = node
@@ -3228,7 +3162,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                 .get_mut_paint()
                                 .set_pointer_events(PointerEvents::None);
                         }
-                        animate_reveal_exit(tree, pill, is_reduced_motion());
+                        animate_reveal_exit(tree, pill, ThemeTokens::is_reduced_motion());
                     }
                 },
                 (),

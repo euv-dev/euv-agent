@@ -7,7 +7,7 @@ use super::*;
 /// - `Option<PathBuf>` - Resolved persistent user home directory when present in the environment.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_persistent_home_dir() -> Option<PathBuf> {
+pub(crate) fn resolve_persistent_home_dir() -> Option<PathBuf> {
     if let Ok(agent_home) = env::var(ENV_VAR_EUV_AGENT_HOME)
         && !agent_home.trim().is_empty()
     {
@@ -33,7 +33,7 @@ pub fn resolve_persistent_home_dir() -> Option<PathBuf> {
 /// - `Option<PathBuf>` - Always `None` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn resolve_persistent_home_dir() -> Option<PathBuf> {
+pub(crate) fn resolve_persistent_home_dir() -> Option<PathBuf> {
     None
 }
 
@@ -42,8 +42,9 @@ pub fn resolve_persistent_home_dir() -> Option<PathBuf> {
 /// # Returns
 ///
 /// - `PathBuf` - Resolved `.euv-agent` data directory path.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_persistent_data_dir() -> PathBuf {
+pub(crate) fn default_persistent_data_dir() -> PathBuf {
     if let Some(home) = resolve_persistent_home_dir() {
         return home.join(AGENT_CONFIG_DIR_NAME);
     }
@@ -61,7 +62,7 @@ pub fn default_persistent_data_dir() -> PathBuf {
 ///
 /// - `Result<usize, String>` - Number of newly copied files, or I/O diagnostic error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String> {
+pub(crate) fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String> {
     if !src.is_dir() {
         return Ok(0);
     }
@@ -120,7 +121,7 @@ pub fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String>
 ///
 /// - `Result<usize, String>` - Always `Ok(0)` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String> {
+pub(crate) fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String> {
     let _: (&Path, &Path) = (src, dst);
     Ok(0)
 }
@@ -132,7 +133,7 @@ pub fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, String>
 /// - `PathBuf` - Resolved local JSON bundle path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_client_config_path() -> PathBuf {
+pub(crate) fn default_client_config_path() -> PathBuf {
     default_persistent_data_dir().join(CLIENT_CONFIG_FILE_NAME)
 }
 
@@ -143,7 +144,7 @@ pub fn default_client_config_path() -> PathBuf {
 /// - `PathBuf` - Relative `config.json` path.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_client_config_path() -> PathBuf {
+pub(crate) fn default_client_config_path() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME).join(CLIENT_CONFIG_FILE_NAME)
 }
 
@@ -158,7 +159,10 @@ pub fn default_client_config_path() -> PathBuf {
 ///
 /// - `PathBuf` - Absolute or sibling filesystem path to `secrets.json`.
 #[must_use]
-pub fn resolve_secrets_vault_path(config_path: &Path, bundle: &ClientConfigBundle) -> PathBuf {
+pub(crate) fn resolve_secrets_vault_path(
+    config_path: &Path,
+    bundle: &ClientConfigBundle,
+) -> PathBuf {
     let raw_target: &str = bundle.get_secrets_file().trim();
     let effective: &str = if raw_target.is_empty() {
         SECRETS_VAULT_FILE_NAME
@@ -188,7 +192,7 @@ pub fn resolve_secrets_vault_path(config_path: &Path, bundle: &ClientConfigBundl
 /// - `SecretVaultStore` - Loaded secret vault store.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_secret_vault(path: &Path) -> SecretVaultStore {
+pub(crate) fn load_secret_vault(path: &Path) -> SecretVaultStore {
     let Ok(raw) = fs::read_to_string(path) else {
         return SecretVaultStore::default();
     };
@@ -206,7 +210,7 @@ pub fn load_secret_vault(path: &Path) -> SecretVaultStore {
 /// - `SecretVaultStore` - Empty secrets vault.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_secret_vault(path: &Path) -> SecretVaultStore {
+pub(crate) fn load_secret_vault(path: &Path) -> SecretVaultStore {
     let _: &Path = path;
     SecretVaultStore::default()
 }
@@ -222,7 +226,7 @@ pub fn load_secret_vault(path: &Path) -> SecretVaultStore {
 ///
 /// - `Result<(), String>` - `Ok(())` on durable write or descriptive error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_secret_vault(path: &Path, vault: &SecretVaultStore) -> Result<(), String> {
+pub(crate) fn save_secret_vault(path: &Path, vault: &SecretVaultStore) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -260,7 +264,7 @@ pub fn save_secret_vault(path: &Path, vault: &SecretVaultStore) -> Result<(), St
 ///
 /// - `Result<(), String>` - Always `Ok(())` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn save_secret_vault(path: &Path, vault: &SecretVaultStore) -> Result<(), String> {
+pub(crate) fn save_secret_vault(path: &Path, vault: &SecretVaultStore) -> Result<(), String> {
     let _: (&Path, &SecretVaultStore) = (path, vault);
     Ok(())
 }
@@ -275,34 +279,45 @@ pub fn save_secret_vault(path: &Path, vault: &SecretVaultStore) -> Result<(), St
 /// # Returns
 ///
 /// - `bool` - `true` when at least one plaintext secret was redacted and moved into `vault`.
-pub fn redact_bundle_secrets(
+pub(crate) fn redact_bundle_secrets(
     bundle: &mut ClientConfigBundle,
     vault: &mut SecretVaultStore,
 ) -> bool {
     let mut redacted: bool = false;
     for profile in bundle.get_mut_models().get_mut_profiles().iter_mut() {
         let raw_key: String = profile.get_api_key().trim().to_string();
-        if !raw_key.is_empty() && !is_secret_ref(&raw_key) && !is_env_ref(&raw_key) {
-            let key_id: String = model_api_key_secret_id(profile.get_id().as_str());
+        if !raw_key.is_empty()
+            && !SecretVaultStore::is_secret_ref(&raw_key)
+            && !SecretVaultStore::is_env_ref(&raw_key)
+        {
+            let key_id: String =
+                SecretVaultStore::model_api_key_secret_id(profile.get_id().as_str());
             vault.set_secret(key_id.clone(), raw_key);
-            let _: &mut ModelProviderProfile = profile.set_api_key(make_secret_ref(&key_id));
+            let _: &mut ModelProviderProfile =
+                profile.set_api_key(SecretVaultStore::make_secret_ref(&key_id));
             redacted = true;
         }
     }
     let raw_voice_key: String = bundle.get_voice().get_api_key().trim().to_string();
-    if !raw_voice_key.is_empty() && !is_secret_ref(&raw_voice_key) && !is_env_ref(&raw_voice_key) {
+    if !raw_voice_key.is_empty()
+        && !SecretVaultStore::is_secret_ref(&raw_voice_key)
+        && !SecretVaultStore::is_env_ref(&raw_voice_key)
+    {
         vault.set_secret(VOICE_API_KEY_SECRET_ID.to_string(), raw_voice_key);
         let _: &mut VoiceConfig = bundle
             .get_mut_voice()
-            .set_api_key(make_secret_ref(VOICE_API_KEY_SECRET_ID));
+            .set_api_key(SecretVaultStore::make_secret_ref(VOICE_API_KEY_SECRET_ID));
         redacted = true;
     }
     let raw_peer_tok: String = bundle.get_peer().get_pairing_token_ref().trim().to_string();
-    if !raw_peer_tok.is_empty() && !is_secret_ref(&raw_peer_tok) && !is_env_ref(&raw_peer_tok) {
+    if !raw_peer_tok.is_empty()
+        && !SecretVaultStore::is_secret_ref(&raw_peer_tok)
+        && !SecretVaultStore::is_env_ref(&raw_peer_tok)
+    {
         vault.set_secret(PEER_TOKEN_SECRET_ID.to_string(), raw_peer_tok);
         let _: &mut PeerClientConfig = bundle
             .get_mut_peer()
-            .set_pairing_token_ref(make_secret_ref(PEER_TOKEN_SECRET_ID));
+            .set_pairing_token_ref(SecretVaultStore::make_secret_ref(PEER_TOKEN_SECRET_ID));
         redacted = true;
     }
     redacted
@@ -319,7 +334,7 @@ pub fn redact_bundle_secrets(
 ///
 /// - `Result<(ClientConfigBundle, SecretVaultStore), String>` - Final redacted bundle and updated vault on success.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_client_config_bundle(
+pub(crate) fn save_client_config_bundle(
     config_path: &Path,
     bundle: &ClientConfigBundle,
 ) -> Result<(ClientConfigBundle, SecretVaultStore), String> {
@@ -340,7 +355,7 @@ pub fn save_client_config_bundle(
 ///
 /// - `Result<(ClientConfigBundle, SecretVaultStore), String>` - Redacted in-memory bundle and vault.
 #[cfg(target_arch = "wasm32")]
-pub fn save_client_config_bundle(
+pub(crate) fn save_client_config_bundle(
     config_path: &Path,
     bundle: &ClientConfigBundle,
 ) -> Result<(ClientConfigBundle, SecretVaultStore), String> {
@@ -363,7 +378,7 @@ pub fn save_client_config_bundle(
 ///
 /// - `Result<(ClientConfigBundle, SecretVaultStore), String>` - Final redacted bundle and persisted vault.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_client_config_bundle_with_vault(
+pub(crate) fn save_client_config_bundle_with_vault(
     config_path: &Path,
     bundle: &ClientConfigBundle,
     vault: &SecretVaultStore,
@@ -403,7 +418,7 @@ pub fn save_client_config_bundle_with_vault(
 ///
 /// - `Result<(ClientConfigBundle, SecretVaultStore), String>` - Redacted in-memory bundle and vault.
 #[cfg(target_arch = "wasm32")]
-pub fn save_client_config_bundle_with_vault(
+pub(crate) fn save_client_config_bundle_with_vault(
     config_path: &Path,
     bundle: &ClientConfigBundle,
     vault: &SecretVaultStore,
@@ -426,7 +441,9 @@ pub fn save_client_config_bundle_with_vault(
 /// - `(ClientConfigBundle, SecretVaultStore)` - Sanitized redacted bundle and matching local secrets vault.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_client_config_bundle(config_path: &Path) -> (ClientConfigBundle, SecretVaultStore) {
+pub(crate) fn load_client_config_bundle(
+    config_path: &Path,
+) -> (ClientConfigBundle, SecretVaultStore) {
     if let Ok(raw) = fs::read_to_string(config_path) {
         let mut bundle: ClientConfigBundle = from_str::<ClientConfigBundle>(&raw)
             .unwrap_or_default()
@@ -485,7 +502,7 @@ pub fn load_client_config_bundle(config_path: &Path) -> (ClientConfigBundle, Sec
     }
     if legacy_plugins.is_file() {
         let _: &mut ClientConfigBundle =
-            bundle.set_plugins(load_plugin_registry_config(&legacy_plugins));
+            bundle.set_plugins(PluginRegistry::load_config(&legacy_plugins));
     }
     if legacy_voice.is_file() {
         let _: &mut ClientConfigBundle = bundle.set_voice(load_voice_config(&legacy_voice));
@@ -523,7 +540,9 @@ pub fn load_client_config_bundle(config_path: &Path) -> (ClientConfigBundle, Sec
 /// - `(ClientConfigBundle, SecretVaultStore)` - Clean defaults on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_client_config_bundle(config_path: &Path) -> (ClientConfigBundle, SecretVaultStore) {
+pub(crate) fn load_client_config_bundle(
+    config_path: &Path,
+) -> (ClientConfigBundle, SecretVaultStore) {
     let _: &Path = config_path;
     (ClientConfigBundle::default(), SecretVaultStore::default())
 }
@@ -539,12 +558,12 @@ pub fn load_client_config_bundle(config_path: &Path) -> (ClientConfigBundle, Sec
 ///
 /// - `String` - Resolved secret string, or empty string when missing.
 #[must_use]
-pub fn resolve_secret_value(raw: &str, vault: &SecretVaultStore) -> String {
+pub(crate) fn resolve_secret_value(raw: &str, vault: &SecretVaultStore) -> String {
     let trimmed: &str = raw.trim();
-    if let Some(key_id) = parse_secret_ref(trimmed) {
+    if let Some(key_id) = SecretVaultStore::parse_secret_ref(trimmed) {
         return vault.get_secret(key_id).unwrap_or_default().to_string();
     }
-    if let Some(var_name) = parse_env_secret_reference(trimmed) {
+    if let Some(var_name) = ModelConfigStore::parse_env_secret_reference(trimmed) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             return env::var(&var_name).unwrap_or_default();
@@ -569,9 +588,9 @@ pub fn resolve_secret_value(raw: &str, vault: &SecretVaultStore) -> String {
 ///
 /// - `String` - Resolved secret string, or empty string when absent.
 #[must_use]
-pub fn resolve_secret_value_from_path(raw: &str, vault_path: &Path) -> String {
+pub(crate) fn resolve_secret_value_from_path(raw: &str, vault_path: &Path) -> String {
     let trimmed: &str = raw.trim();
-    if is_secret_ref(trimmed) {
+    if SecretVaultStore::is_secret_ref(trimmed) {
         let vault: SecretVaultStore = load_secret_vault(vault_path);
         return resolve_secret_value(trimmed, &vault);
     }
@@ -588,9 +607,9 @@ pub fn resolve_secret_value_from_path(raw: &str, vault_path: &Path) -> String {
 ///
 /// - `String` - Resolved secret string, or empty string when absent.
 #[must_use]
-pub fn resolve_secret_value_default(raw: &str) -> String {
+pub(crate) fn resolve_secret_value_default(raw: &str) -> String {
     let trimmed: &str = raw.trim();
-    if is_secret_ref(trimmed) {
+    if SecretVaultStore::is_secret_ref(trimmed) {
         let cfg_path: PathBuf = default_client_config_path();
         let bundle: ClientConfigBundle = {
             #[cfg(not(target_arch = "wasm32"))]

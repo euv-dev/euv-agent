@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `usize` - Estimated non-negative token count.
 #[must_use]
-pub fn estimate_tokens(text: &str) -> usize {
+pub(crate) fn estimate_tokens(text: &str) -> usize {
     let char_count: usize = text.chars().count();
     if char_count == 0 {
         return 0;
@@ -28,7 +28,7 @@ pub fn estimate_tokens(text: &str) -> usize {
 ///
 /// - `AgentRuleVendor` - Matched vendor variant defaulting to `AgentRuleVendor::AgentSkills`.
 #[must_use]
-pub fn vendor_from_tag(tag: &str) -> AgentRuleVendor {
+pub(crate) fn vendor_from_tag(tag: &str) -> AgentRuleVendor {
     match tag {
         VENDOR_TAG_CLAUDE => AgentRuleVendor::ClaudeCode,
         VENDOR_TAG_CODEX => AgentRuleVendor::Codex,
@@ -53,7 +53,7 @@ pub fn vendor_from_tag(tag: &str) -> AgentRuleVendor {
 ///
 /// - `ParsedFrontmatter` - Extracted metadata fields, globs, activation policy, and stripped body.
 #[must_use]
-pub fn parse_frontmatter(raw: &str) -> ParsedFrontmatter {
+pub(crate) fn parse_frontmatter(raw: &str) -> ParsedFrontmatter {
     let normalized: String = raw.replace("\r\n", "\n");
     let mut lines: Vec<&str> = normalized.lines().collect();
     if lines.first().map(|line: &&str| line.trim()) != Some(FRONTMATTER_DELIMITER) {
@@ -161,7 +161,7 @@ pub fn parse_frontmatter(raw: &str) -> ParsedFrontmatter {
 ///
 /// - `bool` - `true` when the path is non-empty, relative, and contains no parent-directory traversal.
 #[must_use]
-pub fn is_safe_resource_rel_path(rel_path: &str) -> bool {
+pub(crate) fn is_safe_resource_rel_path(rel_path: &str) -> bool {
     let trimmed: &str = rel_path.trim();
     if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.starts_with('\\') {
         return false;
@@ -188,7 +188,7 @@ pub fn is_safe_resource_rel_path(rel_path: &str) -> bool {
 ///
 /// - `bool` - `true` when `rel_path` matches `pattern`.
 #[must_use]
-pub fn matches_glob_pattern(pattern: &str, rel_path: &str) -> bool {
+pub(crate) fn matches_glob_pattern(pattern: &str, rel_path: &str) -> bool {
     let pat_clean: String = pattern.trim().replace('\\', "/");
     let path_clean: String = rel_path.trim().replace('\\', "/");
     let pat_chars: Vec<char> = pat_clean.chars().collect();

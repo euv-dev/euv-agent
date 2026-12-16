@@ -173,3 +173,116 @@ impl OmniMemoryStore {
         Ok(removed)
     }
 }
+
+/// Static associated API wrappers on `OmniMemoryStore`.
+impl OmniMemoryStore {
+    /// Reads UTF-8 text from the host operating system clipboard (`pbpaste` on macOS, `wl-paste`/`xclip` on Linux, PowerShell on Windows).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Clipboard text payload or graceful platform error.
+    #[cfg(target_os = "macos")]
+    pub fn clipboard_read() -> Result<String, String> {
+        clipboard_read()
+    }
+
+    /// Reads UTF-8 text from the Linux desktop clipboard using `wl-paste` with `xclip` fallback.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Clipboard text payload or diagnostic error.
+    #[cfg(target_os = "linux")]
+    pub fn clipboard_read() -> Result<String, String> {
+        clipboard_read()
+    }
+
+    /// Reads UTF-8 text from the Windows clipboard using PowerShell `Get-Clipboard`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Clipboard text payload or diagnostic error.
+    #[cfg(target_os = "windows")]
+    pub fn clipboard_read() -> Result<String, String> {
+        clipboard_read()
+    }
+
+    /// Returns a graceful unsupported error for clipboard reads on Android, iOS, and WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Graceful unsupported diagnostic.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    pub fn clipboard_read() -> Result<String, String> {
+        clipboard_read()
+    }
+
+    /// Writes UTF-8 `text` into the macOS system clipboard using `pbcopy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text to place on the clipboard.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
+    #[cfg(target_os = "macos")]
+    pub fn clipboard_write(text: &str) -> Result<(), String> {
+        clipboard_write(text)
+    }
+
+    /// Writes UTF-8 `text` into the Linux clipboard via `wl-copy` with `xclip` fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text to place on the clipboard.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
+    #[cfg(target_os = "linux")]
+    pub fn clipboard_write(text: &str) -> Result<(), String> {
+        clipboard_write(text)
+    }
+
+    /// Writes UTF-8 `text` into the Windows clipboard via PowerShell `Set-Clipboard`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text to place on the clipboard.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on success or diagnostic error.
+    #[cfg(target_os = "windows")]
+    pub fn clipboard_write(text: &str) -> Result<(), String> {
+        clipboard_write(text)
+    }
+
+    /// Returns a graceful unsupported error for clipboard writes on Android, iOS, and WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored clipboard text on unsupported platforms.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Graceful unsupported diagnostic.
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    pub fn clipboard_write(text: &str) -> Result<(), String> {
+        clipboard_write(text)
+    }
+
+    /// Encodes arbitrary bytes into standard RFC 4648 base64 without external dependencies.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw binary input bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Base64-encoded ASCII string.
+    #[must_use]
+    pub fn encode_base64_standard(input: &[u8]) -> String {
+        encode_base64_standard(input)
+    }
+}

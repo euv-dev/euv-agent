@@ -10,10 +10,7 @@ use std::{
 };
 
 use {
-    euv::{
-        App, FrameStats, PlatformError, RenderMode, install_panic_forensics_hook,
-        notify_frame_needed,
-    },
+    euv::{App, Context, FrameStats, PanicForensicsRecord, PlatformError, RenderMode},
     euv_agent_app::{
         AGENT_MIN_FRAME_DT_SECS, APP_DEFAULT_HEIGHT, APP_DEFAULT_WIDTH, AgentClientState,
         BACKGROUND_ACTIVE_POLL_INTERVAL_MS, CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS,
@@ -21,7 +18,6 @@ use {
         CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO, DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR,
         LLM_STREAM_POLL_INTERVAL_MS, PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS,
         VISION_POLL_INTERVAL_MS, VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
-        create_agent_app_with_viewport, run_headless_agent_smoke,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
@@ -54,14 +50,15 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     let mut rendered_initial: bool = false;
     let mut window_focused: bool = app.should_pump_frames() && app.get_window_state().get_focused();
     let mut force_resume_frame: bool = false;
+    let mut pending_foreground_sync: bool = false;
     while app.get_running() {
         let cur_pumping: bool = app.should_pump_frames();
         let cur_focused: bool = cur_pumping && app.get_window_state().get_focused();
         if cur_focused && !window_focused {
             window_focused = true;
-            let _: bool = state.on_foreground_resume();
-            notify_frame_needed();
+            Context::notify_frame_needed();
             force_resume_frame = true;
+            pending_foreground_sync = true;
         } else if !cur_focused {
             window_focused = false;
         }
@@ -87,7 +84,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 .clamp(AGENT_MIN_FRAME_DT_SECS, 0.05);
             let dirty: bool = state.tick_voice_call_audio_frame(orb_dt);
             if dirty {
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
             dirty
         } else {
@@ -126,9 +123,9 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             }
             if app.should_pump_frames() {
                 window_focused = app.get_window_state().get_focused();
-                let _: bool = state.on_foreground_resume();
-                notify_frame_needed();
+                Context::notify_frame_needed();
                 force_resume_frame = true;
+                pending_foreground_sync = true;
             }
             let resume_now: Instant = Instant::now();
             prev_tick = resume_now;
@@ -250,6 +247,12 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                 break;
             }
         }
+        if pending_foreground_sync {
+            pending_foreground_sync = false;
+            if state.on_foreground_resume() {
+                Context::notify_frame_needed();
+            }
+        }
         let _: usize = dev_bridge.poll(app);
         let effective_fps_cap: Option<u32> = app
             .fps_limit()
@@ -330,20 +333,45 @@ fn binary_version(args: &[String]) -> Option<&'static str> {
     }
 }
 
+/// Resolves the initial workspace root directory from explicit `--workspace` CLI flags or the user's home directory, preventing packaged desktop apps launched with `/` CWD from opening the filesystem root.
+///
+/// # Arguments
+///
+/// - `&[String]` - Process arguments, including the executable path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved initial workspace root directory.
+fn resolve_default_workspace_root(args: &[String]) -> PathBuf {
+    if let Some(explicit) = find_flag_value(args, CLI_FLAG_WORKSPACE) {
+        let trimmed: &str = explicit.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    for env_key in ["HOME", "USERPROFILE"] {
+        if let Ok(home) = env::var(env_key) {
+            let trimmed: &str = home.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed);
+            }
+        }
+    }
+    match env::current_dir() {
+        Ok(dir) => dir,
+        Err(_) => PathBuf::from("."),
+    }
+}
+
 /// Entry point for the cross-platform `euv-agent` native client binary.
 fn main() {
-    install_panic_forensics_hook();
+    PanicForensicsRecord::install_hook();
     let args: Vec<String> = env::args().collect();
     if let Some(version) = binary_version(&args) {
         println!("{version}");
         return;
     }
-    let workspace_root: PathBuf = find_flag_value(&args, CLI_FLAG_WORKSPACE)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| match env::current_dir() {
-            Ok(dir) => dir,
-            Err(_) => PathBuf::from("."),
-        });
+    let workspace_root: PathBuf = resolve_default_workspace_root(&args);
     let headless: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_HEADLESS);
     let _explicit_interactive: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_INTERACTIVE);
     let yolo: bool = args.iter().any(|arg: &String| arg == CLI_FLAG_YOLO);
@@ -357,7 +385,7 @@ fn main() {
         RenderMode::Auto
     };
     if headless {
-        match run_headless_agent_smoke(mode, workspace_root) {
+        match AgentClientState::run_headless_smoke(mode, workspace_root) {
             Ok(stats) => print_frame_stats(&stats),
             Err(err) => eprintln!("{err}"),
         }
@@ -372,7 +400,7 @@ fn main() {
     let pair_token: String =
         find_flag_value(&args, CLI_FLAG_TOKEN).unwrap_or_else(|| DEFAULT_PAIRING_TOKEN.to_string());
     let connect_url: Option<String> = find_flag_value(&args, CLI_FLAG_CONNECT);
-    match create_agent_app_with_viewport(
+    match AgentClientState::create_app_with_viewport(
         false,
         mode,
         APP_DEFAULT_WIDTH,

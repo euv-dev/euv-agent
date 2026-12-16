@@ -163,7 +163,7 @@ impl CoordinationBlackboard {
     /// - `BlackboardFact` - Stored deduplicated fact record with assigned revision.
     pub fn publish_fact(&self, key: &str, value: &str, source_agent: &str) -> BlackboardFact {
         let norm_key: String = key.trim().to_ascii_lowercase();
-        let clean_val: String = normalize_single_line(value, 220);
+        let clean_val: String = TaskCharter::normalize_single_line(value, 220);
         let clean_src: String = if source_agent.trim().is_empty() {
             DEFAULT_COORD_ACTOR.to_string()
         } else {
@@ -326,7 +326,7 @@ impl ToolFailureAdvisor {
             .entry(tool_name.to_string())
             .or_insert(0);
         *tool_entry = tool_entry.saturating_add(1);
-        let snippet: String = normalize_single_line(error_summary, 140);
+        let snippet: String = TaskCharter::normalize_single_line(error_summary, 140);
         if target_count >= CIRCUIT_BREAK_FAILURE_THRESHOLD {
             let pivot: String = format!(
                 "Circuit-breaker: `{tool_name}` failed {target_count} consecutive times on `{target_key}` ({snippet}). STOP repeating this call; switch strategy (inspect with `read_file`/`list_directory`, change approach, or report blocker to user)."
@@ -342,5 +342,41 @@ impl ToolFailureAdvisor {
             _ => COACH_GENERIC_TOOL,
         };
         (Some(coaching.to_string()), false)
+    }
+}
+
+/// Static associated API wrappers on `CoordinationBlackboard`.
+impl CoordinationBlackboard {
+    /// Constructs a scoped [`WorkContract`] for a sub-agent pulling only relevant constraints and verified facts instead of raw parent chat history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SubAgentProfile` - Sub-agent profile supplying roster name, role, read-only policy, and step limit.
+    /// - `&TaskCharter` - Parent thread mission charter supplying hard constraints.
+    /// - `&CoordinationBlackboard` - Shared blackboard supplying relevant verified workspace facts.
+    /// - `&str` - Assigned task identifier.
+    /// - `&str` - Concise single-purpose assignment objective.
+    /// - `Vec<String>` - Explicit workspace paths owned by this sub-agent.
+    ///
+    /// # Returns
+    ///
+    /// - `WorkContract` - Compact structured work order ready for isolated sub-agent execution.
+    #[must_use]
+    pub fn build_subagent_work_contract(
+        profile: &SubAgentProfile,
+        charter: &TaskCharter,
+        blackboard: &CoordinationBlackboard,
+        task_id: &str,
+        objective: &str,
+        owned_paths: Vec<String>,
+    ) -> WorkContract {
+        build_subagent_work_contract(
+            profile,
+            charter,
+            blackboard,
+            task_id,
+            objective,
+            owned_paths,
+        )
     }
 }

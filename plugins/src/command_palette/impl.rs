@@ -78,7 +78,7 @@ impl AgentPlugin for CommandPalettePlugin {
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
         let _: &mut PluginHostContext = host;
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         if trigger != CMD_PALETTE {
             return None;
         }

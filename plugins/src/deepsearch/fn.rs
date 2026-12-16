@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `Vec<String>` - Deduplicated lowercase terms.
 #[must_use]
-pub fn tokenize_deepsearch_query(query: &str) -> Vec<String> {
+pub(crate) fn tokenize_deepsearch_query(query: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
     for part in query.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-') {
         let lowered: String = part.trim().to_ascii_lowercase();
@@ -64,8 +64,9 @@ pub(crate) fn normalize_evidence_snippet(line: &str) -> String {
 /// # Returns
 ///
 /// - `u32` - Relevance score (`0` when line does not match).
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn score_deepsearch_line(
+pub(crate) fn score_deepsearch_line(
     relative_path: &str,
     line: &str,
     query_lower: &str,
@@ -124,8 +125,9 @@ pub fn score_deepsearch_line(
 /// # Returns
 ///
 /// - `Vec<DeepSearchHit>` - Deduplicated, descending score-sorted evidence citations.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn deduplicate_and_rank_hits(
+pub(crate) fn deduplicate_and_rank_hits(
     mut raw_hits: Vec<DeepSearchHit>,
     max_results: usize,
 ) -> Vec<DeepSearchHit> {
@@ -217,7 +219,7 @@ fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathB
 /// - `DeepSearchReport` - Complete DeepSearch telemetry and ranked evidence citations.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn run_workspace_deepsearch(
+pub(crate) fn run_workspace_deepsearch(
     workspace_root: &Path,
     query: &str,
     max_results: usize,
@@ -279,7 +281,7 @@ pub fn run_workspace_deepsearch(
 /// - `DeepSearchReport` - Clean empty-scan report on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn run_workspace_deepsearch(
+pub(crate) fn run_workspace_deepsearch(
     workspace_root: &Path,
     query: &str,
     max_results: usize,

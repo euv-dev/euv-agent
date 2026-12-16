@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Result<AgentCommand, String>` - Parsed command or actionable syntax error.
-pub fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
+pub(crate) fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() {
         return Ok(AgentCommand::Prompt(String::new()));
@@ -356,7 +356,7 @@ fn parse_swarm_add_args(tail: &str) -> Result<SwarmCommand, String> {
 ///
 /// - `Vec<CommandCatalogItem>` - Ordered mainstream slash command descriptors.
 #[must_use]
-pub fn default_command_catalog() -> Vec<CommandCatalogItem> {
+pub(crate) fn default_command_catalog() -> Vec<CommandCatalogItem> {
     vec![
         CommandCatalogItem::new(
             CMD_YOLO.to_string(),

@@ -143,7 +143,7 @@ fn wave9_voice_download_error_isolation_and_studio_click_stability() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("wave9-voice-isolation");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -152,7 +152,8 @@ fn wave9_voice_download_error_isolation_and_studio_click_stability() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.select_plugin_view(VIEW_ID_VOICE);
     let _: FrameStats = settle_app_animations(&mut app);
@@ -247,7 +248,7 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("wave9-voice-call-anim");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -256,7 +257,8 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = app.step_frame().unwrap();
@@ -391,7 +393,7 @@ fn wave9_pre_turn_and_three_message_overflow_compaction() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("wave9-preturn-compact");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -400,7 +402,8 @@ fn wave9_pre_turn_and_three_message_overflow_compaction() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: bool = state
         .get_model_form_id()
         .set("wave9-compact-model".to_string());
@@ -542,7 +545,7 @@ fn wave9_threads_persistence_cold_restart_round_trip_and_stale_running_downgrade
     );
     save_threads_bundle(&threads_path, &bundle).expect("save threads bundle");
     assert!(threads_path.is_file());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let restored: AgentClientState = AgentClientState::initialize(
         ws.clone(),
         Some(fake_home.clone()),
@@ -611,7 +614,7 @@ fn wave9_background_continuity_and_foreground_resume_ui_sync() {
             let _: io::Result<()> = stream.flush();
         }
     });
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -620,7 +623,8 @@ fn wave9_background_continuity_and_foreground_resume_ui_sync() {
         ws.clone(),
         PermissionMode::Yolo,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let _: bool = state.get_model_form_id().set("wave9-bg-mock".to_string());
     let _: bool = state.get_model_form_name().set("Wave9 BG Mock".to_string());
     let _: bool = state
@@ -677,7 +681,7 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
         (PlatformKind::MacOs, 1280, 820),
     ];
     for (platform, vw, vh) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -687,7 +691,7 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
             PermissionMode::AutoSafe,
         );
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let _: FrameStats = settle_app_animations(&mut app);
         for view in [
             WorkspaceCenterView::Schedules,
@@ -1016,7 +1020,7 @@ fn wave9_all_viewports_all_screens_light_dark_ui_consistency_audit() {
     ];
     let mut all_violations: Vec<String> = Vec::new();
     for (platform, vw, vh, safe_area) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -1027,7 +1031,7 @@ fn wave9_all_viewports_all_screens_light_dark_ui_consistency_audit() {
         );
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let _: ScheduledAgentTask = state
             .add_scheduled_task("Audit Check", "/status", 300)
             .expect("seed schedule");
@@ -1439,7 +1443,8 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     spec.set_initial_scale(1.0);
     let mobile_safe: SafeAreaInsets = SafeAreaInsets::new(24.0, 0.0, 16.0, 0.0);
     spec.set_safe_area(mobile_safe);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let light_pixel: [u8; 4] = wave9_frame_pixel(&app, 4, 320);

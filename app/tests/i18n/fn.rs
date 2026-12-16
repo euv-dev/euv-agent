@@ -183,7 +183,7 @@ fn live_ui_locale_switch_updates_shell_sidebar_and_settings_without_restart() {
     let home: PathBuf = make_app_temp_dir("i18n-live-home");
     let ws: PathBuf = make_app_temp_dir("i18n-live-ws");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -193,7 +193,7 @@ fn live_ui_locale_switch_updates_shell_sidebar_and_settings_without_restart() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     assert_eq!(
         state.get_user_preferences().get_untracked().get_ui_locale(),
         AppLocale::Auto

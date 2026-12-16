@@ -140,7 +140,7 @@ pub(crate) fn partition_wait_targets(
 /// - `PathBuf` - Resolved local JSON configuration file path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_subagents_config_path() -> PathBuf {
+pub(crate) fn default_subagents_config_path() -> PathBuf {
     default_persistent_data_dir().join(SUBAGENTS_CONFIG_FILE_NAME)
 }
 
@@ -151,7 +151,7 @@ pub fn default_subagents_config_path() -> PathBuf {
 /// - `PathBuf` - Relative `subagents.json` path.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_subagents_config_path() -> PathBuf {
+pub(crate) fn default_subagents_config_path() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME).join(SUBAGENTS_CONFIG_FILE_NAME)
 }
 
@@ -166,7 +166,7 @@ pub fn default_subagents_config_path() -> PathBuf {
 /// - `SubAgentConfigStore` - Sanitized loaded sub-agent store or clean default store.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_subagent_config_store(path: &Path) -> SubAgentConfigStore {
+pub(crate) fn load_subagent_config_store(path: &Path) -> SubAgentConfigStore {
     let Ok(raw) = fs::read_to_string(path) else {
         return SubAgentConfigStore::default();
     };
@@ -186,7 +186,7 @@ pub fn load_subagent_config_store(path: &Path) -> SubAgentConfigStore {
 /// - `SubAgentConfigStore` - Clean empty sub-agent store.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_subagent_config_store(path: &Path) -> SubAgentConfigStore {
+pub(crate) fn load_subagent_config_store(path: &Path) -> SubAgentConfigStore {
     let _: &Path = path;
     SubAgentConfigStore::default()
 }
@@ -202,7 +202,10 @@ pub fn load_subagent_config_store(path: &Path) -> SubAgentConfigStore {
 ///
 /// - `Result<(), String>` - `Ok(())` on durable write or filesystem error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_subagent_config_store(path: &Path, store: &SubAgentConfigStore) -> Result<(), String> {
+pub(crate) fn save_subagent_config_store(
+    path: &Path,
+    store: &SubAgentConfigStore,
+) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -230,7 +233,10 @@ pub fn save_subagent_config_store(path: &Path, store: &SubAgentConfigStore) -> R
 ///
 /// - `Result<(), String>` - Always `Ok(())` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub fn save_subagent_config_store(path: &Path, store: &SubAgentConfigStore) -> Result<(), String> {
+pub(crate) fn save_subagent_config_store(
+    path: &Path,
+    store: &SubAgentConfigStore,
+) -> Result<(), String> {
     let _: (&Path, &SubAgentConfigStore) = (path, store);
     Ok(())
 }
@@ -249,7 +255,8 @@ pub fn save_subagent_config_store(path: &Path, store: &SubAgentConfigStore) -> R
 /// # Returns
 ///
 /// - `Result<SwarmMember, String>` - Newly spawned roster member or validation error.
-pub fn spawn_member_from_profile(
+#[cfg(test)]
+pub(crate) fn spawn_member_from_profile(
     session: &mut SwarmSession,
     profile: &SubAgentProfile,
     brief: &str,
@@ -297,8 +304,9 @@ pub fn spawn_member_from_profile(
 /// # Returns
 ///
 /// - `Vec<LlmChatMessage>` - Isolated `[System, User]` chat messages ready for a sub-agent turn.
+#[cfg(test)]
 #[must_use]
-pub fn build_subagent_context_messages(
+pub(crate) fn build_subagent_context_messages(
     profile: &SubAgentProfile,
     board_messages: &[SwarmBoardMessage],
     since_seq: u64,
@@ -361,6 +369,7 @@ pub fn build_subagent_context_messages(
 /// # Returns
 ///
 /// - `Option<SubAgentProfile>` - Executable sub-agent profile when target is eligible.
+#[cfg(test)]
 fn resolve_collaborator_profile(
     session: &SwarmSession,
     store: &SubAgentConfigStore,
@@ -412,6 +421,7 @@ fn resolve_collaborator_profile(
 /// # Returns
 ///
 /// - `Vec<String>` - Ordered deduplicated target roster names.
+#[cfg(test)]
 fn resolve_message_targets(
     session: &SwarmSession,
     store: &SubAgentConfigStore,
@@ -457,7 +467,8 @@ fn resolve_message_targets(
 /// # Returns
 ///
 /// - `Vec<SubAgentHandoffEvent>` - Ordered peer-to-peer handoff trace recorded during this round.
-pub fn run_multiagent_collaboration_round<TurnFn>(
+#[cfg(test)]
+pub(crate) fn run_multiagent_collaboration_round<TurnFn>(
     session: &mut SwarmSession,
     profiles: &SubAgentConfigStore,
     initial_sender: &str,
@@ -583,103 +594,6 @@ where
     events
 }
 
-/// Runs a real LLM turn for a [`SubAgentProfile`] on native targets, enforcing `PermissionMode::PlanReadOnly` when `read_only` is enabled and selecting the profile's model or active fallback.
-///
-/// # Arguments
-///
-/// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
-/// - `&ModelConfigStore` - User-configured custom model provider catalog.
-/// - `&SubAgentProfile` - Target sub-agent profile.
-/// - `&[LlmChatMessage]` - Isolated conversation history built for this sub-agent.
-/// - `&AtomicBool` - Cooperative cancellation flag.
-///
-/// # Returns
-///
-/// - `Result<SubAgentTurnOutcome, String>` - Structured sub-agent turn outcome or execution error.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn execute_subagent_llm_turn(
-    parent_engine: &AgentRuntimeEngine,
-    model_store: &ModelConfigStore,
-    profile: &SubAgentProfile,
-    messages: &[LlmChatMessage],
-    cancel_flag: &AtomicBool,
-) -> Result<SubAgentTurnOutcome, String> {
-    let clean: SubAgentProfile = profile.sanitized();
-    let chosen_model: Option<&ModelProviderProfile> = if !clean.get_model_profile_id().is_empty() {
-        model_store
-            .get_profiles()
-            .iter()
-            .find(|p: &&ModelProviderProfile| p.get_id() == clean.get_model_profile_id())
-            .or_else(|| model_store.active_profile())
-    } else {
-        model_store.active_profile()
-    }
-    .or_else(|| model_store.get_profiles().first());
-    let Some(model_profile) = chosen_model else {
-        return Err(ERR_SUBAGENT_NO_MODEL.to_string());
-    };
-    let parent_device: PeerDeviceInfo = parent_engine.device_info();
-    let effective_mode: PermissionMode = if clean.get_read_only() {
-        PermissionMode::PlanReadOnly
-    } else {
-        parent_device.get_permission_mode()
-    };
-    let child_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
-        parent_engine.workspace_root(),
-        None,
-        parent_device.get_platform(),
-        effective_mode,
-    );
-    let custom_persona: Option<&str> = if clean.get_system_prompt().is_empty() {
-        None
-    } else {
-        Some(clean.get_system_prompt().as_str())
-    };
-    let turn_res: LlmAgentTurnResult = run_agent_turn_streaming_with_plugins(
-        &child_engine,
-        model_profile,
-        messages,
-        (&[], custom_persona),
-        cancel_flag,
-        |_: LlmStreamEvent| {},
-        |_: &PluginToolCallRequest| None,
-    )?;
-    let mentions: Vec<String> = extract_mention_targets(turn_res.get_assistant_markdown());
-    Ok(SubAgentTurnOutcome::new(
-        clean.get_name().clone(),
-        true,
-        turn_res.get_assistant_markdown().clone(),
-        String::new(),
-        mentions,
-        0,
-        turn_res.get_elapsed_ms(),
-    ))
-}
-
-/// WebAssembly stub returning an unsupported error for native LLM sub-agent execution.
-///
-/// # Arguments
-///
-/// - `&AgentRuntimeEngine` - Unused parent runtime engine on WebAssembly.
-/// - `&ModelConfigStore` - Unused model configuration store on WebAssembly.
-/// - `&SubAgentProfile` - Unused sub-agent profile on WebAssembly.
-/// - `&[LlmChatMessage]` - Unused conversation history on WebAssembly.
-/// - `&AtomicBool` - Unused cancellation flag on WebAssembly.
-///
-/// # Returns
-///
-/// - `Result<SubAgentTurnOutcome, String>` - Always returns `Err(ERR_SUBAGENT_WASM_UNSUPPORTED)`.
-#[cfg(target_arch = "wasm32")]
-pub fn execute_subagent_llm_turn(
-    _parent_engine: &AgentRuntimeEngine,
-    _model_store: &ModelConfigStore,
-    _profile: &SubAgentProfile,
-    _messages: &[LlmChatMessage],
-    _cancel_flag: &AtomicBool,
-) -> Result<SubAgentTurnOutcome, String> {
-    Err(ERR_SUBAGENT_WASM_UNSUPPORTED.to_string())
-}
-
 /// Executes a sub-agent strictly scoped to a [`WorkContract`], enforcing territory leases on `blackboard`, role-scoped tool filtering, and returning a bounded [`HandoverReport`].
 ///
 /// # Arguments
@@ -695,7 +609,7 @@ pub fn execute_subagent_llm_turn(
 ///
 /// - `Result<HandoverReport, String>` - Compact bounded handover report or execution error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn execute_subagent_work_contract(
+pub(crate) fn execute_subagent_work_contract(
     parent_engine: &AgentRuntimeEngine,
     model_store: &ModelConfigStore,
     profile: &SubAgentProfile,
@@ -795,7 +709,7 @@ pub fn execute_subagent_work_contract(
 ///
 /// - `Result<HandoverReport, String>` - Always returns `Err(ERR_SUBAGENT_WASM_UNSUPPORTED)`.
 #[cfg(target_arch = "wasm32")]
-pub fn execute_subagent_work_contract(
+pub(crate) fn execute_subagent_work_contract(
     _parent_engine: &AgentRuntimeEngine,
     _model_store: &ModelConfigStore,
     _profile: &SubAgentProfile,
@@ -817,7 +731,7 @@ pub fn execute_subagent_work_contract(
 /// - `AiSubAgentDirective` - Normalized directive safe for scheduler dispatch.
 fn normalize_ai_directive(mut directive: AiSubAgentDirective) -> AiSubAgentDirective {
     if !directive.get_name().trim().is_empty() {
-        let normalized: String = normalize_subagent_name(directive.get_name());
+        let normalized: String = SwarmSession::normalize_subagent_name(directive.get_name());
         let _: &mut AiSubAgentDirective = directive.set_name(normalized);
     }
     if directive.get_timeout_ms() == 0 {
@@ -846,7 +760,7 @@ fn normalize_ai_directive(mut directive: AiSubAgentDirective) -> AiSubAgentDirec
 ///
 /// - `Vec<AiSubAgentDirective>` - Validated sub-agent directives in order of appearance.
 #[must_use]
-pub fn parse_ai_subagent_directives(markdown: &str) -> Vec<AiSubAgentDirective> {
+pub(crate) fn parse_ai_subagent_directives(markdown: &str) -> Vec<AiSubAgentDirective> {
     let mut directives: Vec<AiSubAgentDirective> = Vec::new();
     let mut in_target_fence: bool = false;
     let mut in_other_fence: bool = false;
@@ -903,7 +817,10 @@ pub fn parse_ai_subagent_directives(markdown: &str) -> Vec<AiSubAgentDirective> 
 ///
 /// - `Result<String, String>` - Effective workspace directory path assigned to the worker.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn prepare_swarm_workspace(base_root: &Path, member: &SwarmMember) -> Result<String, String> {
+pub(crate) fn prepare_swarm_workspace(
+    base_root: &Path,
+    member: &SwarmMember,
+) -> Result<String, String> {
     if member.get_workspace_mode() == SwarmWorkspaceMode::Inherit {
         return Ok(base_root.to_string_lossy().to_string());
     }
@@ -944,7 +861,10 @@ pub fn prepare_swarm_workspace(base_root: &Path, member: &SwarmMember) -> Result
 ///
 /// - `Result<String, String>` - Assigned workspace path string.
 #[cfg(target_arch = "wasm32")]
-pub fn prepare_swarm_workspace(_base_root: &Path, member: &SwarmMember) -> Result<String, String> {
+pub(crate) fn prepare_swarm_workspace(
+    _base_root: &Path,
+    member: &SwarmMember,
+) -> Result<String, String> {
     Ok(member.get_workspace_path().clone())
 }
 
@@ -955,7 +875,7 @@ pub fn prepare_swarm_workspace(_base_root: &Path, member: &SwarmMember) -> Resul
 /// - `&Path` - Coordinator workspace root directory.
 /// - `&SwarmMember` - Killed swarm member snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn cleanup_swarm_workspace(base_root: &Path, member: &SwarmMember) {
+pub(crate) fn cleanup_swarm_workspace(base_root: &Path, member: &SwarmMember) {
     if member.get_workspace_mode() == SwarmWorkspaceMode::Inherit {
         return;
     }
@@ -981,4 +901,4 @@ pub fn cleanup_swarm_workspace(base_root: &Path, member: &SwarmMember) {
 /// - `&Path` - Unused coordinator root on WebAssembly.
 /// - `&SwarmMember` - Killed swarm member snapshot.
 #[cfg(target_arch = "wasm32")]
-pub fn cleanup_swarm_workspace(_base_root: &Path, _member: &SwarmMember) {}
+pub(crate) fn cleanup_swarm_workspace(_base_root: &Path, _member: &SwarmMember) {}

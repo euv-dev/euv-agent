@@ -2,21 +2,24 @@ use super::*;
 
 #[test]
 fn secret_ref_helpers_parse_and_format_canonical_tokens() {
-    let secret_id: String = model_api_key_secret_id("My OpenAI/Prod");
+    let secret_id: String = SecretVaultStore::model_api_key_secret_id("My OpenAI/Prod");
     assert_eq!(secret_id, "model.my_openai_prod.api_key");
-    let token: String = make_secret_ref(&secret_id);
+    let token: String = SecretVaultStore::make_secret_ref(&secret_id);
     assert_eq!(token, "{secret:model.my_openai_prod.api_key}");
-    assert!(is_secret_ref(&token));
-    assert!(!is_env_ref(&token));
+    assert!(SecretVaultStore::is_secret_ref(&token));
+    assert!(!SecretVaultStore::is_env_ref(&token));
     assert_eq!(
-        parse_secret_ref(&token),
+        SecretVaultStore::parse_secret_ref(&token),
         Some("model.my_openai_prod.api_key")
     );
-    assert!(is_env_ref("{env:OPENAI_API_KEY}"));
-    assert!(!is_secret_ref("{env:OPENAI_API_KEY}"));
-    assert_eq!(parse_secret_ref("{env:OPENAI_API_KEY}"), None);
-    assert_eq!(parse_secret_ref("{secret:}"), None);
-    assert_eq!(parse_secret_ref("sk-plaintext"), None);
+    assert!(SecretVaultStore::is_env_ref("{env:OPENAI_API_KEY}"));
+    assert!(!SecretVaultStore::is_secret_ref("{env:OPENAI_API_KEY}"));
+    assert_eq!(
+        SecretVaultStore::parse_secret_ref("{env:OPENAI_API_KEY}"),
+        None
+    );
+    assert_eq!(SecretVaultStore::parse_secret_ref("{secret:}"), None);
+    assert_eq!(SecretVaultStore::parse_secret_ref("sk-plaintext"), None);
 }
 
 #[test]

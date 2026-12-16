@@ -113,153 +113,153 @@ fn device_platform_rpc_helpers_and_file_tree_lookup_behave_accurately() {
 #[test]
 fn parse_agent_command_covers_all_slash_branches_and_validation_errors() {
     assert_eq!(
-        parse_agent_command("   ").unwrap(),
+        AgentCommand::parse("   ").unwrap(),
         AgentCommand::Prompt(String::new())
     );
-    assert!(parse_agent_command("!   ").is_err());
+    assert!(AgentCommand::parse("!   ").is_err());
     assert_eq!(
-        parse_agent_command("!echo hi").unwrap(),
+        AgentCommand::parse("!echo hi").unwrap(),
         AgentCommand::ExecShell("echo hi".to_string())
     );
     assert_eq!(
-        parse_agent_command("/yolo").unwrap(),
+        AgentCommand::parse("/yolo").unwrap(),
         AgentCommand::Yolo(None)
     );
     assert_eq!(
-        parse_agent_command("/yolo on").unwrap(),
+        AgentCommand::parse("/yolo on").unwrap(),
         AgentCommand::Yolo(Some(true))
     );
     assert_eq!(
-        parse_agent_command("/yolo false").unwrap(),
+        AgentCommand::parse("/yolo false").unwrap(),
         AgentCommand::Yolo(Some(false))
     );
-    assert!(parse_agent_command("/yolo maybe").is_err());
+    assert!(AgentCommand::parse("/yolo maybe").is_err());
     assert_eq!(
-        parse_agent_command("/permissions").unwrap(),
+        AgentCommand::parse("/permissions").unwrap(),
         AgentCommand::Permissions(None)
     );
     assert_eq!(
-        parse_agent_command("/mode auto").unwrap(),
+        AgentCommand::parse("/mode auto").unwrap(),
         AgentCommand::Permissions(Some(PermissionMode::AutoSafe))
     );
-    assert!(parse_agent_command("/mode bogus").is_err());
+    assert!(AgentCommand::parse("/mode bogus").is_err());
     assert_eq!(
-        parse_agent_command("/ask").unwrap(),
+        AgentCommand::parse("/ask").unwrap(),
         AgentCommand::Permissions(Some(PermissionMode::AskAlways))
     );
     assert_eq!(
-        parse_agent_command("/auto").unwrap(),
+        AgentCommand::parse("/auto").unwrap(),
         AgentCommand::Permissions(Some(PermissionMode::AutoSafe))
     );
-    assert_eq!(parse_agent_command("/plan").unwrap(), AgentCommand::Plan);
+    assert_eq!(AgentCommand::parse("/plan").unwrap(), AgentCommand::Plan);
     assert_eq!(
-        parse_agent_command("/model").unwrap(),
+        AgentCommand::parse("/model").unwrap(),
         AgentCommand::Model(None)
     );
     assert_eq!(
-        parse_agent_command("/model gpt-4.1").unwrap(),
+        AgentCommand::parse("/model gpt-4.1").unwrap(),
         AgentCommand::Model(Some("gpt-4.1".to_string()))
     );
-    assert!(parse_agent_command("/model set").is_err());
-    assert!(parse_agent_command("/model set https://api.example.com").is_err());
+    assert!(AgentCommand::parse("/model set").is_err());
+    assert!(AgentCommand::parse("/model set https://api.example.com").is_err());
     assert!(matches!(
-        parse_agent_command("/model set https://api.example.com/v1 gpt-4.1 - openai").unwrap(),
+        AgentCommand::parse("/model set https://api.example.com/v1 gpt-4.1 - openai").unwrap(),
         AgentCommand::ConfigureModel { api_key, .. } if api_key.is_empty()
     ));
     assert_eq!(
-        parse_agent_command("/models").unwrap(),
+        AgentCommand::parse("/models").unwrap(),
         AgentCommand::Models
     );
     assert_eq!(
-        parse_agent_command("/effort").unwrap(),
+        AgentCommand::parse("/effort").unwrap(),
         AgentCommand::Effort(None)
     );
     assert_eq!(
-        parse_agent_command("/effort high").unwrap(),
+        AgentCommand::parse("/effort high").unwrap(),
         AgentCommand::Effort(Some("high".to_string()))
     );
     assert_eq!(
-        parse_agent_command("/harness").unwrap(),
+        AgentCommand::parse("/harness").unwrap(),
         AgentCommand::Harness(None)
     );
     assert_eq!(
-        parse_agent_command("/harness codex").unwrap(),
+        AgentCommand::parse("/harness codex").unwrap(),
         AgentCommand::Harness(Some(AgentHarnessKind::Codex))
     );
-    assert!(parse_agent_command("/harness invalid").is_err());
+    assert!(AgentCommand::parse("/harness invalid").is_err());
     assert_eq!(
-        parse_agent_command("/compact").unwrap(),
+        AgentCommand::parse("/compact").unwrap(),
         AgentCommand::Compact(None)
     );
     assert_eq!(
-        parse_agent_command("/compact focus").unwrap(),
+        AgentCommand::parse("/compact focus").unwrap(),
         AgentCommand::Compact(Some("focus".to_string()))
     );
     assert_eq!(
-        parse_agent_command("/charter").unwrap(),
+        AgentCommand::parse("/charter").unwrap(),
         AgentCommand::Charter(None)
     );
-    assert_eq!(parse_agent_command("/clear").unwrap(), AgentCommand::Clear);
+    assert_eq!(AgentCommand::parse("/clear").unwrap(), AgentCommand::Clear);
     assert_eq!(
-        parse_agent_command("/status").unwrap(),
+        AgentCommand::parse("/status").unwrap(),
         AgentCommand::Status
     );
     assert_eq!(
-        parse_agent_command("/diff").unwrap(),
+        AgentCommand::parse("/diff").unwrap(),
         AgentCommand::Diff(None)
     );
-    assert!(parse_agent_command("/clone").is_err());
+    assert!(AgentCommand::parse("/clone").is_err());
     assert!(matches!(
-        parse_agent_command("/clone https://example.com/r.git out").unwrap(),
+        AgentCommand::parse("/clone https://example.com/r.git out").unwrap(),
         AgentCommand::CloneRepo {
             target_dir: Some(_),
             ..
         }
     ));
     assert_eq!(
-        parse_agent_command("/ls").unwrap(),
+        AgentCommand::parse("/ls").unwrap(),
         AgentCommand::ListDir(None)
     );
-    assert!(parse_agent_command("/read").is_err());
+    assert!(AgentCommand::parse("/read").is_err());
     assert_eq!(
-        parse_agent_command("/read src/lib.rs").unwrap(),
+        AgentCommand::parse("/read src/lib.rs").unwrap(),
         AgentCommand::ReadFile("src/lib.rs".to_string())
     );
-    assert!(parse_agent_command("/edit only_path").is_err());
+    assert!(AgentCommand::parse("/edit only_path").is_err());
     assert!(matches!(
-        parse_agent_command("/edit a.txt hello world").unwrap(),
+        AgentCommand::parse("/edit a.txt hello world").unwrap(),
         AgentCommand::EditFile { path, content } if path == "a.txt" && content == "hello world"
     ));
-    assert!(parse_agent_command("/exec").is_err());
-    assert!(parse_agent_command("/git").is_err());
+    assert!(AgentCommand::parse("/exec").is_err());
+    assert!(AgentCommand::parse("/git").is_err());
     assert_eq!(
-        parse_agent_command("/git status").unwrap(),
+        AgentCommand::parse("/git status").unwrap(),
         AgentCommand::Git("status".to_string())
     );
-    assert!(parse_agent_command("/search").is_err());
+    assert!(AgentCommand::parse("/search").is_err());
     assert_eq!(
-        parse_agent_command("/search needle").unwrap(),
+        AgentCommand::parse("/search needle").unwrap(),
         AgentCommand::Search("needle".to_string())
     );
-    assert_eq!(parse_agent_command("/rules").unwrap(), AgentCommand::Rules);
+    assert_eq!(AgentCommand::parse("/rules").unwrap(), AgentCommand::Rules);
     assert_eq!(
-        parse_agent_command("/skills").unwrap(),
+        AgentCommand::parse("/skills").unwrap(),
         AgentCommand::Skills
     );
-    assert_eq!(parse_agent_command("/mcp").unwrap(), AgentCommand::Mcp);
-    assert!(parse_agent_command("/skill").is_err());
-    assert!(parse_agent_command("/skill load").is_err());
+    assert_eq!(AgentCommand::parse("/mcp").unwrap(), AgentCommand::Mcp);
+    assert!(AgentCommand::parse("/skill").is_err());
+    assert!(AgentCommand::parse("/skill load").is_err());
     assert_eq!(
-        parse_agent_command("/skill load rust").unwrap(),
+        AgentCommand::parse("/skill load rust").unwrap(),
         AgentCommand::LoadSkill("rust".to_string())
     );
     assert_eq!(
-        parse_agent_command("/skill unload rust").unwrap(),
+        AgentCommand::parse("/skill unload rust").unwrap(),
         AgentCommand::UnloadSkill("rust".to_string())
     );
-    assert!(parse_agent_command("/skill nope rust").is_err());
+    assert!(AgentCommand::parse("/skill nope rust").is_err());
     assert_eq!(
-        parse_agent_command("/reload").unwrap(),
+        AgentCommand::parse("/reload").unwrap(),
         AgentCommand::ReloadRules
     );
 }
@@ -273,41 +273,53 @@ fn dynamic_expr_evaluator_handles_arithmetic_comparisons_boolean_logic_and_error
     let _: Option<Value> = state.insert("name".to_string(), json!("euv-agent"));
     let _: Option<Value> = state.insert("items".to_string(), json!(["x", "y", "z"]));
     assert_eq!(
-        evaluate_dynamic_expr("a + b * 2", &state).unwrap(),
+        DynamicUiBlock::evaluate_expr("a + b * 2", &state).unwrap(),
         json!(16)
     );
     assert_eq!(
-        evaluate_dynamic_expr("(a - b) * 2", &state).unwrap(),
+        DynamicUiBlock::evaluate_expr("(a - b) * 2", &state).unwrap(),
         json!(14)
     );
-    assert_eq!(evaluate_dynamic_expr("a % b", &state).unwrap(), json!(1));
-    assert_eq!(evaluate_dynamic_expr("-b", &state).unwrap(), json!(-3));
     assert_eq!(
-        evaluate_dynamic_expr("a > b && flag", &state).unwrap(),
+        DynamicUiBlock::evaluate_expr("a % b", &state).unwrap(),
+        json!(1)
+    );
+    assert_eq!(
+        DynamicUiBlock::evaluate_expr("-b", &state).unwrap(),
+        json!(-3)
+    );
+    assert_eq!(
+        DynamicUiBlock::evaluate_expr("a > b && flag", &state).unwrap(),
         json!(true)
     );
     assert_eq!(
-        evaluate_dynamic_expr("a < b || !flag", &state).unwrap(),
+        DynamicUiBlock::evaluate_expr("a < b || !flag", &state).unwrap(),
         json!(false)
     );
     assert_eq!(
-        evaluate_dynamic_expr("a >= 10 && b <= 3", &state).unwrap(),
+        DynamicUiBlock::evaluate_expr("a >= 10 && b <= 3", &state).unwrap(),
         json!(true)
     );
     assert_eq!(
-        evaluate_dynamic_expr("a != b && a == 10", &state).unwrap(),
+        DynamicUiBlock::evaluate_expr("a != b && a == 10", &state).unwrap(),
         json!(true)
     );
-    assert_eq!(evaluate_dynamic_expr("a / 2", &state).unwrap(), json!(5));
     assert_eq!(
-        evaluate_dynamic_expr("name + '!'", &state).unwrap(),
+        DynamicUiBlock::evaluate_expr("a / 2", &state).unwrap(),
+        json!(5)
+    );
+    assert_eq!(
+        DynamicUiBlock::evaluate_expr("name + '!'", &state).unwrap(),
         json!("euv-agent!")
     );
-    assert!(evaluate_dynamic_expr("a / 0", &state).is_err());
-    assert!(evaluate_dynamic_expr("(", &state).is_err());
-    assert_eq!(evaluate_dynamic_expr("", &state).unwrap(), json!(null));
+    assert!(DynamicUiBlock::evaluate_expr("a / 0", &state).is_err());
+    assert!(DynamicUiBlock::evaluate_expr("(", &state).is_err());
+    assert_eq!(
+        DynamicUiBlock::evaluate_expr("", &state).unwrap(),
+        json!(null)
+    );
     let tpl: String =
-        interpolate_dynamic_template("Hi {{name}} ({{a}} + {{b}} = {{a + b}})", &state);
+        DynamicUiBlock::interpolate_template("Hi {{name}} ({{a}} + {{b}} = {{a + b}})", &state);
     assert_eq!(tpl, "Hi euv-agent (10 + 3 = 13)");
     let blocks: Vec<DynamicUiBlock> = vec![
         DynamicUiBlock::Callout {

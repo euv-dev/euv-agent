@@ -3,71 +3,74 @@ use super::*;
 #[test]
 fn parse_swarm_commands_covers_start_board_status_title_and_stop() {
     assert_eq!(
-        parse_chat_mode_command("/swarm"),
+        SwarmBoardEngine::parse_chat_mode_command("/swarm"),
         Some(ParsedChatModeCommand::SwarmStatus)
     );
     assert_eq!(
-        parse_chat_mode_command("/swarm status"),
+        SwarmBoardEngine::parse_chat_mode_command("/swarm status"),
         Some(ParsedChatModeCommand::SwarmStatus)
     );
     assert_eq!(
-        parse_chat_mode_command("/swarm board"),
+        SwarmBoardEngine::parse_chat_mode_command("/swarm board"),
         Some(ParsedChatModeCommand::SwarmBoardToggle)
     );
     assert_eq!(
-        parse_chat_mode_command("/swarm title Release Wave 10"),
+        SwarmBoardEngine::parse_chat_mode_command("/swarm title Release Wave 10"),
         Some(ParsedChatModeCommand::SwarmTitle(
             "Release Wave 10".to_string()
         ))
     );
     assert_eq!(
-        parse_chat_mode_command("/swarm stop"),
+        SwarmBoardEngine::parse_chat_mode_command("/swarm stop"),
         Some(ParsedChatModeCommand::SwarmStop)
     );
     assert_eq!(
-        parse_chat_mode_command("/swarm refactor parser and verify tests"),
+        SwarmBoardEngine::parse_chat_mode_command("/swarm refactor parser and verify tests"),
         Some(ParsedChatModeCommand::SwarmStart(
             "refactor parser and verify tests".to_string()
         ))
     );
-    assert_eq!(parse_chat_mode_command("hello world"), None);
-    assert_eq!(parse_chat_mode_command("/help"), None);
+    assert_eq!(
+        SwarmBoardEngine::parse_chat_mode_command("hello world"),
+        None
+    );
+    assert_eq!(SwarmBoardEngine::parse_chat_mode_command("/help"), None);
 }
 
 #[test]
 fn parse_goal_commands_covers_default_budget_explicit_cap_status_and_cancel() {
     assert_eq!(
-        parse_chat_mode_command("/goal"),
+        SwarmBoardEngine::parse_chat_mode_command("/goal"),
         Some(ParsedChatModeCommand::GoalStatus)
     );
     assert_eq!(
-        parse_chat_mode_command("/goal status"),
+        SwarmBoardEngine::parse_chat_mode_command("/goal status"),
         Some(ParsedChatModeCommand::GoalStatus)
     );
     assert_eq!(
-        parse_chat_mode_command("/goal cancel"),
+        SwarmBoardEngine::parse_chat_mode_command("/goal cancel"),
         Some(ParsedChatModeCommand::GoalCancel)
     );
     assert_eq!(
-        parse_chat_mode_command("/goal stop"),
+        SwarmBoardEngine::parse_chat_mode_command("/goal stop"),
         Some(ParsedChatModeCommand::GoalCancel)
     );
     assert_eq!(
-        parse_chat_mode_command("/goal make all tests pass"),
+        SwarmBoardEngine::parse_chat_mode_command("/goal make all tests pass"),
         Some(ParsedChatModeCommand::GoalStart {
             objective: "make all tests pass".to_string(),
             max_iterations: DEFAULT_GOAL_MAX_ITERATIONS,
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/goal --max 6 fix build warnings"),
+        SwarmBoardEngine::parse_chat_mode_command("/goal --max 6 fix build warnings"),
         Some(ParsedChatModeCommand::GoalStart {
             objective: "fix build warnings".to_string(),
             max_iterations: 6,
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/goal 4x verify e2e suite"),
+        SwarmBoardEngine::parse_chat_mode_command("/goal 4x verify e2e suite"),
         Some(ParsedChatModeCommand::GoalStart {
             objective: "verify e2e suite".to_string(),
             max_iterations: 4,
@@ -78,19 +81,19 @@ fn parse_goal_commands_covers_default_budget_explicit_cap_status_and_cancel() {
 #[test]
 fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop() {
     assert_eq!(
-        parse_chat_mode_command("/loop"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop"),
         Some(ParsedChatModeCommand::LoopStatus)
     );
     assert_eq!(
-        parse_chat_mode_command("/loop status"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop status"),
         Some(ParsedChatModeCommand::LoopStatus)
     );
     assert_eq!(
-        parse_chat_mode_command("/loop stop"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop stop"),
         Some(ParsedChatModeCommand::LoopStop)
     );
     assert_eq!(
-        parse_chat_mode_command("/loop 30s check deployment health"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop 30s check deployment health"),
         Some(ParsedChatModeCommand::LoopStart {
             prompt: "check deployment health".to_string(),
             interval_secs: 30,
@@ -98,7 +101,7 @@ fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/loop 5m watch ci queue"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop 5m watch ci queue"),
         Some(ParsedChatModeCommand::LoopStart {
             prompt: "watch ci queue".to_string(),
             interval_secs: 300,
@@ -106,7 +109,7 @@ fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/loop 1h summarize repo drift"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop 1h summarize repo drift"),
         Some(ParsedChatModeCommand::LoopStart {
             prompt: "summarize repo drift".to_string(),
             interval_secs: 3_600,
@@ -114,7 +117,7 @@ fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/loop 5x poll benchmark latency"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop 5x poll benchmark latency"),
         Some(ParsedChatModeCommand::LoopStart {
             prompt: "poll benchmark latency".to_string(),
             interval_secs: DEFAULT_LOOP_INTERVAL_SECS,
@@ -122,7 +125,7 @@ fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/loop 2x 1s ping health"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop 2x 1s ping health"),
         Some(ParsedChatModeCommand::LoopStart {
             prompt: "ping health".to_string(),
             interval_secs: 1,
@@ -130,7 +133,7 @@ fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/loop check logs"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop check logs"),
         Some(ParsedChatModeCommand::LoopStart {
             prompt: "check logs".to_string(),
             interval_secs: DEFAULT_LOOP_INTERVAL_SECS,
@@ -138,7 +141,7 @@ fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop
         })
     );
     assert_eq!(
-        parse_chat_mode_command("/loop 5秒 check utf8"),
+        SwarmBoardEngine::parse_chat_mode_command("/loop 5秒 check utf8"),
         Some(ParsedChatModeCommand::LoopStart {
             prompt: "5秒 check utf8".to_string(),
             interval_secs: DEFAULT_LOOP_INTERVAL_SECS,
@@ -150,21 +153,21 @@ fn parse_loop_commands_covers_seconds_minutes_hours_counts_combinations_and_stop
 #[test]
 fn parse_plan_commands_covers_start_empty_and_exit() {
     assert_eq!(
-        parse_chat_mode_command("/plan"),
+        SwarmBoardEngine::parse_chat_mode_command("/plan"),
         Some(ParsedChatModeCommand::PlanStart(String::new()))
     );
     assert_eq!(
-        parse_chat_mode_command("/plan design modular kv cache"),
+        SwarmBoardEngine::parse_chat_mode_command("/plan design modular kv cache"),
         Some(ParsedChatModeCommand::PlanStart(
             "design modular kv cache".to_string()
         ))
     );
     assert_eq!(
-        parse_chat_mode_command("/plan off"),
+        SwarmBoardEngine::parse_chat_mode_command("/plan off"),
         Some(ParsedChatModeCommand::PlanExit)
     );
     assert_eq!(
-        parse_chat_mode_command("/plan exit"),
+        SwarmBoardEngine::parse_chat_mode_command("/plan exit"),
         Some(ParsedChatModeCommand::PlanExit)
     );
 }

@@ -1240,68 +1240,108 @@ pub(crate) const PARAM_DESC_UI_STATE: &str =
     "Initial reactive key-value JSON state map for live_euv_app.";
 pub(crate) const PARAM_DESC_UI_ROOT: &str = "Root declarative EuvDynamicNode JSON tree (column, row, card, conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, webview, chart, table, markdown, code_block, button, input, switch, slider, select, tabs).";
 pub(crate) const PARAM_DESC_UI_HANDLERS: &str = "Map of action_id -> array of sandboxed DynamicLogicOp steps (set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, reset_state, open_webview, close_webview, http_fetch, send_prompt, copy_text, if, toast).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_LOCALE: &str =
     "Target UI locale tag: auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, or ar.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_EXPORT_FORMAT: &str =
     "Transcript export format: 'md' (default) or 'json'.";
 pub(crate) const HINT_RENDER_EUV_UI: &str = "Pass a valid JSON object with `type: \"webview\"` and `url`, or `type: \"live_euv_app\"` with `root`, `initial_state`, and `handlers`.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_THREAD_ID: &str = "Target conversation thread identifier.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_LAST_N: &str = "Optional maximum number of trailing messages to read.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_HANDOFF_MESSAGE: &str =
     "Optional handoff note posted into the target thread on takeover.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_SWITCH_VIEW: &str =
     "Whether to switch the active view to chat (default true).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_THREAD_TITLE: &str =
     "Optional display title for the new conversation thread.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_INITIAL_MESSAGE: &str =
     "Optional initial message posted into the new thread.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_TASK_ID: &str = "Target agent-managed scheduled task identifier.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_TASK_NAME: &str = "Human-readable name for the scheduled task.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_TASK_PROMPT: &str =
     "Prompt or slash command executed whenever the scheduled task triggers.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_INTERVAL_SECS: &str =
     "Recurrence interval in seconds (minimum 60 recommended).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_ENABLED: &str = "Whether the item should be enabled.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_THEME_SCHEME: &str = "Design scheme name across all 17 built-in DesignSchemes (e.g. shadcn, linear, catppuccin, nord, tokyo_night).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_THEME_MODE: &str = "Appearance mode: light, dark, or toggle.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_DENSITY: &str = "UI density preset: compact, comfortable, or spacious.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_CORNER_RADIUS: &str =
     "Corner radius preset: sharp, balanced, or rounded.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_FONT_SCALE: &str =
     "Typography scale preset: scale90, scale100, or scale110.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_READING_LANE_WIDTH: &str =
     "Reading lane max width: narrow, standard, wide, or full.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_SIDEBAR_WIDTH_PX: &str =
     "Desktop left sidebar width in logical pixels (220..=340).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_AUTO_COMPACT_ENABLED: &str =
     "Enable or disable automatic context compaction.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_AUTO_COMPACT_THRESHOLD_PCT: &str =
     "Occupancy percentage (30..=95) triggering auto-compaction.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_AUTO_COMPACT_KEEP_RECENT: &str =
     "Recent turns preserved verbatim during compaction (2..=40).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_CUSTOM_PERSONA: &str = "User-authored custom system persona text.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_VIEW_ID: &str = "Target center view ID (core.chat, builtin.schedules, view.memory, view.deepsearch, view.replay, view.voice, builtin.skills, builtin.terminal, builtin.swarm, core.plugins).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_FILE_OPEN_MODE: &str =
     "Display mode in Code Explorer: preview or diff (default preview).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_PANE: &str = "Side pane target: left or right.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_PANE_OPEN: &str = "True to open the pane, false to collapse it.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_PLUGIN_ID: &str = "Target plugin identifier.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_MANIFEST_JSON: &str = "Raw plugin.json manifest JSON string.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_PROFILE_ID: &str = "Configured LLM model profile identifier.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_PERMISSION_MODE: &str =
     "Execution permission posture: ask, auto, yolo, plan, or accept-edits.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_KEEP_RECENT_TURNS: &str =
     "Optional number of latest turns to retain verbatim.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_VOICE_TEXT: &str = "Plain text to speak aloud.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_TTS_MODEL_ID: &str =
     "Active TTS model identifier from the voice catalog.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_STT_MODEL_ID: &str =
     "Active STT model identifier from the voice catalog.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_TTS_RATE: &str = "Speech playback rate multiplier (0.5..=2.0).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_STT_LANGUAGE: &str =
     "Speech recognition language tag (zh-CN, en-US, or auto).";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_AUTO_SPEAK: &str =
     "Automatically speak completed assistant replies aloud.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_AUTO_SUBMIT_DICTATION: &str =
     "Automatically submit dictated transcripts to chat.";
 pub(crate) const ALIAS_PATH_KEYS: [&str; 3] = ["file_path", "filepath", "file"];
@@ -1311,16 +1351,22 @@ pub(crate) const ALIAS_QUERY_KEYS: [&str; 2] = ["pattern", "q"];
 pub(crate) const ALIAS_OLD_TEXT_KEYS: [&str; 2] = ["old_str", "target"];
 pub(crate) const ALIAS_NEW_TEXT_KEYS: [&str; 2] = ["new_str", "replacement"];
 pub(crate) const FENCE_JSON_PREFIX: &str = "```";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PLUGIN_STATUS_REQUIRES_APPROVAL: &str = "requires_approval";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RPC_ERR_KEY_VARIANT: &str = "Error";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_CLIENT_CONTROL_UNAVAILABLE: &str =
     "client control bridge is not attached in this runtime session";
 pub(crate) const ERR_EDIT_FILE_EMPTY_PATH: &str = "edit_file requires a non-empty `path`";
 pub(crate) const ERR_EDIT_FILE_EMPTY_OLD_TEXT: &str =
     "edit_file requires a non-empty `old_text` target string";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HINT_CLIENT_CONTROL_UNAVAILABLE: &str = "This runtime turn has no active client UI bridge; inform the user or retry from the interactive client.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HINT_CLIENT_CONTROL_ARGS: &str =
     "Check required parameter names and types in the tool schema before retrying.";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HINT_CLIENT_CONTROL_EXEC: &str = "Inspect current client state (e.g. via client_list_threads, client_schedule_list, client_list_models, or client_list_plugins) before retrying.";
 pub(crate) const HINT_EDIT_READ_FIRST: &str =
     "Call `read_file` to verify the file path and exact current contents before editing.";
@@ -1340,8 +1386,11 @@ pub(crate) const RETRYABLE_HTTP_MARKERS: [&str; 6] = [
     "Upstream HTTP 504",
     "HTTP POST `",
 ];
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_TOOL_PREFIX_DOUBLE: &str = "mcp__";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_TOOL_PREFIX_SINGLE: &str = "mcp_";
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_SOURCE_FALLBACK_LABEL: &str = "mcp";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1349,7 +1398,9 @@ pub(crate) const CALL_TRACE_TIME_FORMAT: &str = "%H:%M:%S";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_CALL_RECORD_OUTPUT_CHARS: usize = 32_768;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREMATURE_NARRATION_MAX_CHARS: usize = 480;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREMATURE_PROSPECTIVE_MARKERS: [&str; 43] = [
     "我先来",
     "我先",
@@ -1395,6 +1446,7 @@ pub(crate) const PREMATURE_PROSPECTIVE_MARKERS: [&str; 43] = [
     "first, i will ",
     "now let me ",
 ];
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREMATURE_COMPLETION_MARKERS: [&str; 16] = [
     "已完成",
     "修改完成",
@@ -1413,6 +1465,7 @@ pub(crate) const PREMATURE_COMPLETION_MARKERS: [&str; 16] = [
     "has been fixed",
     "done.",
 ];
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREMATURE_BLOCKER_MARKERS: [&str; 15] = [
     "请告诉我",
     "请问",
@@ -1430,6 +1483,7 @@ pub(crate) const PREMATURE_BLOCKER_MARKERS: [&str; 15] = [
     "permission denied",
     "blocked by",
 ];
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREMATURE_POLITE_CLOSING_MARKERS: [&str; 5] = [
     "let me know",
     "feel free to",
@@ -1437,7 +1491,9 @@ pub(crate) const PREMATURE_POLITE_CLOSING_MARKERS: [&str; 5] = [
     "如有需要",
     "如需",
 ];
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREMATURE_MIDTASK_MAX_CHARS: usize = 240;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PREMATURE_MIDTASK_MARKERS: [&str; 17] = [
     "接下来我将",
     "接下来我来",
@@ -1497,18 +1553,23 @@ pub(crate) const WEB_CORS_ERROR_MARKERS: [&str; 7] = [
 pub(crate) const WEB_CORS_HINT_SUFFIX: &str = "Browser blocked cross-origin request (CORS) or endpoint is unreachable. Use a CORS-enabled API endpoint/reverse proxy, or pair with a local euv-agent PC.";
 
 /// JSON parameter key for `design_scheme` inside `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const JKEY_DESIGN_SCHEME: &str = "design_scheme";
 
 /// JSON parameter key for `theme_mode` inside `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const JKEY_THEME_MODE: &str = "theme_mode";
 
 /// JSON parameter key for `ui_locale` inside `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const JKEY_UI_LOCALE: &str = "ui_locale";
 
 /// JSON parameter key for `output_level` inside `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const JKEY_OUTPUT_LEVEL: &str = "output_level";
 
 /// Tool parameter description for `output_level` inside `client_update_preferences`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_OUTPUT_LEVEL: &str =
     "Chat timeline verbosity level: ai_only, tool_calls, or full_process.";
 

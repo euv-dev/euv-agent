@@ -27,7 +27,7 @@ fn workspace_tree_preview_atomic_edit_diff_and_traversal_guard() {
     assert!(written > 0);
     assert_eq!(diff.get_added_lines(), 1);
     assert_eq!(diff.get_removed_lines(), 1);
-    let hits: Vec<String> = search_workspace_text(&root, "updated", 10).unwrap();
+    let hits: Vec<String> = WorkspaceTools::search_text(&root, "updated", 10).unwrap();
     assert_eq!(hits.len(), 1);
     assert!(hits[0].contains("src/main.rs:2:"));
     fs::create_dir_all(root.join("target/debug")).unwrap();

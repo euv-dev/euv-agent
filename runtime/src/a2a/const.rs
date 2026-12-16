@@ -242,48 +242,61 @@ pub(crate) const A2A_KEY_SKILLS: &str = "skills";
 pub(crate) const A2A_KEY_OK: &str = "ok";
 
 /// Tool schema description for `a2a_list_peers`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TOOL_DESC_A2A_LIST_PEERS: &str = "List all registered remote A2A (Agent2Agent) peer agents, their URLs, enabled status, and cached Agent Card skills.";
 
 /// Tool schema description for `a2a_discover_agent`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TOOL_DESC_A2A_DISCOVER_AGENT: &str = "Discover a remote A2A agent by fetching its Agent Card from /.well-known/agent.json (or /.well-known/agent-card.json) and optionally saving it as a named peer.";
 
 /// Tool schema description for `a2a_send_task`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TOOL_DESC_A2A_SEND_TASK: &str = "Delegate a message/task to a remote A2A peer (by registered peer name/id or direct http(s) URL) using JSON-RPC message/send or SSE message/stream.";
 
 /// Tool schema description for `a2a_get_task`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TOOL_DESC_A2A_GET_TASK: &str = "Query the latest lifecycle status, messages, and artifacts of a remote A2A task via tasks/get.";
 
 /// Tool schema description for `a2a_cancel_task`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TOOL_DESC_A2A_CANCEL_TASK: &str =
     "Request cancellation of an in-progress remote A2A task via tasks/cancel.";
 
 /// Parameter description for `a2a_discover_agent.url`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_URL: &str =
     "Remote A2A agent base URL (for example http://127.0.0.1:9420).";
 
 /// Parameter description for `a2a_discover_agent.bearer_token`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_TOKEN: &str =
     "Optional Bearer authentication token for protected A2A endpoints.";
 
 /// Parameter description for `a2a_discover_agent.save_name`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_SAVE_NAME: &str =
     "Optional friendly name to register and persist the discovered peer in a2a_peers.json.";
 
 /// Parameter description for `a2a_send_task.peer` / `a2a_get_task.peer` / `a2a_cancel_task.peer`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_PEER: &str =
     "Registered A2A peer name/id or direct remote A2A http(s) endpoint URL.";
 
 /// Parameter description for `a2a_send_task.message`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_MESSAGE: &str =
     "Natural-language task instruction or question to delegate to the remote A2A agent.";
 
 /// Parameter description for optional `task_id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_TASK_ID: &str = "Remote A2A task identifier.";
 
 /// Parameter description for optional `context_id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_CONTEXT_ID: &str =
     "Optional conversation context identifier for multi-turn A2A tasks.";
 
 /// Parameter description for optional `stream` flag.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PDESC_A2A_STREAM: &str =
     "When true, uses JSON-RPC message/stream SSE streaming instead of unary message/send.";

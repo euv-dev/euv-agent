@@ -7,7 +7,7 @@ pub(crate) fn lock_ui_runtime() -> MutexGuard<'static, ()> {
     let guard: MutexGuard<'static, ()> = UI_TEST_MUTEX
         .lock()
         .unwrap_or_else(|err: PoisonError<MutexGuard<'static, ()>>| err.into_inner());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     guard
 }
 

@@ -11,6 +11,8 @@ thread_local! {
     pub(crate) static WEB_TTS_STATE: RefCell<WebTtsRuntimeState> = RefCell::new(WebTtsRuntimeState::default());
     /// Active browser microphone live audio metering stream and `AnalyserNode` state.
     pub(crate) static WEB_MIC_METER_STATE: RefCell<WebMicMeterState> = RefCell::new(WebMicMeterState::default());
+    /// Active browser Web Speech `SpeechRecognition` handle for live Voice Call STT.
+    pub(crate) static WEB_STT_STATE: RefCell<WebSttRuntimeState> = RefCell::new(WebSttRuntimeState::default());
     /// Retained browser user-gesture unlock listeners and prime flags for Web Audio and Web Speech.
     pub(crate) static WEB_AUDIO_UNLOCK_STATE: RefCell<WebAudioGestureUnlockState> = RefCell::new(WebAudioGestureUnlockState::default());
 }

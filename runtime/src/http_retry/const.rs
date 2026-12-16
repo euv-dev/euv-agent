@@ -97,34 +97,45 @@ pub(crate) const HTTP_ERR_JKEY_MSG: &str = "msg";
 pub(crate) const HTTP_ERR_JKEY_ERROR_DESC: &str = "error_description";
 
 /// Magic byte prefix identifying bzip2 archives (`BZh`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAGIC_BZIP2: &[u8] = b"BZh";
 
 /// Magic byte prefix identifying gzip archives (`0x1F 0x8B`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAGIC_GZIP: &[u8] = &[0x1f, 0x8b];
 
 /// Magic byte prefix identifying ZIP archives (`PK\x03\x04`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAGIC_ZIP: &[u8] = &[0x50, 0x4b, 0x03, 0x04];
 
 /// Magic byte prefix identifying RIFF/WAVE audio payloads (`RIFF`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAGIC_RIFF: &[u8] = b"RIFF";
 
 /// Secondary magic marker identifying WAVE payloads at byte offset 8 (`WAVE`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAGIC_WAVE: &[u8] = b"WAVE";
 
 /// Lowercase file suffix matching `.tar.bz2` / `.bz2` archives.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_BZ2: &str = ".bz2";
 
 /// Lowercase file suffix matching `.tar.gz` / `.tgz` / `.gz` archives.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_GZ: &str = ".gz";
 
 /// Lowercase file suffix matching `.tgz` archives.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_TGZ: &str = ".tgz";
 
 /// Lowercase file suffix matching `.zip` archives.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_ZIP: &str = ".zip";
 
 /// Lowercase file suffix matching `.onnx` neural model weights.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_ONNX: &str = ".onnx";
 
 /// Lowercase file suffix matching `.wav` PCM audio assets.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_WAV: &str = ".wav";

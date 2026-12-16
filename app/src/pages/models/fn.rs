@@ -77,7 +77,7 @@ fn mount_model_text_field(
 ///
 /// - `NodeId` - Mounted scrollable custom model configuration container handle.
 #[must_use]
-pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         ModelsModalBody {
             state: state.clone()
@@ -98,11 +98,11 @@ pub fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) ->
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let tokens: ThemeTokens = live_tokens_untracked(tokens);
+    let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_saved: AgentClientState = state.clone();
     let build_saved_rows = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let store: ModelConfigStore = store_sig.get();
         if store.get_profiles().is_empty() {
             let empty_style: Style = style! {
@@ -422,7 +422,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     );
     let notice_sig: Signal<String> = state.get_model_status_notice();
     let build_notice = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let text: String = notice_sig.get();
         if text.trim().is_empty() {
             return Vec::new();
@@ -459,7 +459,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let discovered_sig: Signal<Vec<String>> = state.get_model_discovered_list();
     let model_id_sig: Signal<String> = state.get_model_form_model_id();
     let build_discovered = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let list: Vec<String> = discovered_sig.get();
         if list.is_empty() {
             return Vec::new();
@@ -499,7 +499,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 style: chip_row_style
             }
         };
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for chip in chip_nodes.into_iter() {

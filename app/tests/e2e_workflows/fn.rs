@@ -8,7 +8,7 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
     let bare_repo: PathBuf = make_app_temp_dir("e2e-git");
     seed_sample_workspace(&pc_ws);
     seed_sample_workspace(&mobile_ws);
-    let metadata: ProgressiveContextState = scan_tier0_metadata(&pc_ws, None);
+    let metadata: ProgressiveContextState = ProgressiveLoader::scan_tier0_metadata(&pc_ws, None);
     assert_eq!(metadata.get_total_loaded_tokens(), 0);
     assert!(metadata.get_active_skills().is_empty());
     assert_eq!(
@@ -218,7 +218,8 @@ fn android_mobile_host_boots_renders_and_polls_runtime_cleanly() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let stats: FrameStats = app.step_frame().unwrap();
     assert!(stats.get_layout_nodes() > 0);
     assert!(stats.get_draw_commands() > 0);
@@ -261,7 +262,7 @@ fn live_workspace_switch_a2a_skills_and_multi_viewport_light_dark_zero_anomalies
         (1920, 1080, PlatformKind::MacOs),
     ];
     for (vw, vh, platform) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -274,7 +275,7 @@ fn live_workspace_switch_a2a_skills_and_multi_viewport_light_dark_zero_anomalies
             spec.set_safe_area(SafeAreaInsets::new(28.0, 0.0, 24.0, 0.0));
         }
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).expect("boot app");
+            AgentClientState::create_app_for_platform(spec).expect("boot app");
         let switched: String = state
             .switch_workspace_root(&ws_b.to_string_lossy())
             .expect("switch to workspace B");
@@ -419,7 +420,7 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("wave8-concurrent-sessions");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let srv_addr: SocketAddr = listener.local_addr().unwrap();
     let mock_url: String = format!("http://{srv_addr}");
@@ -494,7 +495,7 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
         PermissionMode::AskAlways,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform(spec).expect("boot wave8 app");
+        AgentClientState::create_app_for_platform(spec).expect("boot wave8 app");
     let mut store: ModelConfigStore = ModelConfigStore::default();
     let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
         "w8-concurrent".to_string(),

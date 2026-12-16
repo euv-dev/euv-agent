@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `Vec<ProviderPresetSpec>` - Ordered provider preset templates with zero hardcoded API keys.
 #[must_use]
-pub fn default_provider_presets() -> Vec<ProviderPresetSpec> {
+pub(crate) fn default_provider_presets() -> Vec<ProviderPresetSpec> {
     vec![
         ProviderPresetSpec::new(
             PRESET_ID_OPENAI.to_string(),
@@ -85,7 +85,7 @@ pub fn default_provider_presets() -> Vec<ProviderPresetSpec> {
 ///
 /// - `Option<String>` - Environment variable name if `raw_key` is an env reference, or `None` for literal keys.
 #[must_use]
-pub fn parse_env_secret_reference(raw_key: &str) -> Option<String> {
+pub(crate) fn parse_env_secret_reference(raw_key: &str) -> Option<String> {
     let trimmed: &str = raw_key.trim();
     if let Some(inner) = trimmed
         .strip_prefix(ENV_SECRET_PREFIX)

@@ -176,7 +176,8 @@ fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
         ws.clone(),
         PermissionMode::Yolo,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let mut entries: Vec<LogEntry> = Vec::with_capacity(260);
     for index in 0..260 {
         entries.push(LogEntry::new(
@@ -189,7 +190,7 @@ fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
     }
     let _: bool = state.get_log_entries().set(entries);
     let mount_state: AgentClientState = state.clone();
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let _: NodeId = app.mount(move || mount_terminal_panel(&mount_state, tokens));
     let _: FrameStats = settle_app_animations(&mut app);
     let labels: Vec<String> = collect_visible_a11y_prefix(&app, "Expand log entry #");
@@ -218,7 +219,7 @@ fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
         collect_visible_a11y_prefix(&app, "Expand log entry #").len(),
         250
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -235,7 +236,7 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
         "42",
         "#",
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let spec: AgentBootSpec = AgentBootSpec::new(
             PlatformKind::MacOs,
             RenderMode::Software,
@@ -245,7 +246,7 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
             PermissionMode::Yolo,
         );
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let entry: LogEntry = LogEntry::new(
             42,
             "12:34:56".to_string(),
@@ -254,7 +255,8 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
             "NETWORK Timeout".to_string(),
         );
         let _: bool = state.get_log_entries().set(vec![entry]);
-        let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+        let tokens: ThemeTokens =
+            ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
         let _: NodeId = app.mount(move || mount_terminal_panel(&state, tokens));
         let _: FrameStats = settle_app_animations(&mut app);
         enter_terminal_search(&mut app, query);
@@ -265,7 +267,7 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
         );
         assert!(find_visible_text_bounds(&app, "NETWORK Timeout").is_some());
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -282,7 +284,8 @@ fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
         ws.clone(),
         PermissionMode::Yolo,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let entries: Vec<LogEntry> = vec![
         LogEntry::new(
             0,
@@ -308,7 +311,7 @@ fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
     ];
     let _: bool = state.get_log_entries().set(entries);
     let mount_state: AgentClientState = state.clone();
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let _: NodeId = app.mount(move || mount_terminal_panel(&mount_state, tokens));
     let _: FrameStats = settle_app_animations(&mut app);
     let error: (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Error")
@@ -354,7 +357,7 @@ fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -374,7 +377,7 @@ fn settings_decluttered_three_tabs_and_output_level_persisted() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
@@ -450,7 +453,7 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.push_chat_turn(
         ChatRole::Assistant,
@@ -572,7 +575,7 @@ fn system_back_three_tier_hierarchy_and_double_back_exit_window() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
@@ -646,7 +649,7 @@ fn export_modal_format_switch_copy_save_fallback_and_share() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let secret_tok: &str = "sk-ant-api03-secretTokenNeverExported99999999";
     state.push_chat_turn(
@@ -719,7 +722,7 @@ fn composer_permanent_nodes_attach_sheet_and_ptt_hold_threshold() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let (more_id_0, _): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
@@ -802,10 +805,12 @@ fn composer_permanent_nodes_attach_sheet_and_ptt_hold_threshold() {
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(!state.get_attach_modal_open().get_untracked());
     assert!(!state.get_pending_attachments().get_untracked().is_empty());
-    assert!(!on_mobile_attachment_picked(&state, "   "));
+    assert!(!AgentClientState::on_mobile_attachment_picked(
+        &state, "   "
+    ));
     let second_file: PathBuf = ws.join("Cargo.toml");
     fs::write(&second_file, "[package]\nname = \"demo\"\n").unwrap();
-    assert!(on_mobile_attachment_picked(
+    assert!(AgentClientState::on_mobile_attachment_picked(
         &state,
         second_file.to_string_lossy().as_ref()
     ));
@@ -828,7 +833,7 @@ fn voice_call_auto_greeting_dispatches_once_and_is_idempotent() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let mut store: ModelConfigStore = ModelConfigStore::default();
     let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
         "voice-greet-mock".to_string(),
@@ -896,7 +901,7 @@ fn topbar_icon_buttons_and_theme_toggle_zero_remount_parity() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let (new_chat_id_0, _): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT)
@@ -958,7 +963,7 @@ fn approval_gate_card_and_dock_are_bounded_and_scrollable() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let long_cmd: String = (0..40)
         .map(|i: usize| format!("echo approval_payload_line_{i}_long_command_segment"))
@@ -1048,7 +1053,7 @@ fn drawer_drag_expand_collapse_and_cancel_gestures() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.push_overlay(OverlayLayer::TabletHistoryDrawer);
     let _: FrameStats = settle_app_animations(&mut app);
@@ -1170,7 +1175,7 @@ fn system_back_covers_all_overlay_sheet_inspector_and_mobile_pane_tiers() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let _: bool = state.get_new_chat_target_picker_open().set(true);
     assert!(state.handle_system_back_step());
@@ -1216,7 +1221,7 @@ fn composer_toolbar_hover_press_cancel_export_share_and_settings_reset() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let wid: WindowId = app.get_window_state().get_id();
     for a11y_lbl in [
@@ -1342,7 +1347,7 @@ fn chat_run_details_defaults_collapsed_and_toggles_all_six_inspector_controls() 
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let loc: AppLocale = state.active_locale_untracked();
     let inspector_labels: [&str; 6] = [
@@ -1405,7 +1410,7 @@ fn chat_run_details_toggle_shows_concise_active_call_summary() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let record: AgentCallRecord = AgentCallRecord::new(
         "run-details-summary-call".to_string(),
         AgentCallCategory::ToolCall,
@@ -1458,7 +1463,7 @@ fn composer_more_tray_defaults_collapsed_and_preserves_secondary_actions() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences =
         prefs.set_telemetry(TelemetryVisibility::new(true, false, false, false));
@@ -1536,7 +1541,8 @@ fn mobile_omits_bottom_navigation_and_stays_clean() {
     spec.set_initial_scale(3.0);
     spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut app, _state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
     assert!(find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y).is_none());
@@ -1560,7 +1566,8 @@ fn narrow_desktop_keeps_sidebars_drawer_driven() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
     assert!(!state.get_right_pane_open().get_untracked());
@@ -1597,7 +1604,8 @@ fn mobile_ultra_narrow_phone_omits_bottom_navigation_without_anomalies() {
         PermissionMode::AutoSafe,
     );
     let (mut app, _state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
     assert!(find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y).is_none());
@@ -1621,7 +1629,8 @@ fn streaming_reasoning_preserves_scroll_offset_across_continuous_updates() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
     let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences = prefs.set_output_level(ChatOutputLevel::FullProcess);
     state.update_preferences(prefs);
@@ -1711,7 +1720,8 @@ fn wide_desktop_hides_mobile_bottom_nav_and_keeps_explorer_collapsed() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
     assert!(!state.get_right_pane_open().get_untracked());
@@ -1735,7 +1745,8 @@ fn schedules_view_renders_run_history_records_cleanly_without_anomalies() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(ws.join("isolated-home"))).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
     let mut rec_ok: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
         "run-ok-1".to_string(),
         "sched-1".to_string(),

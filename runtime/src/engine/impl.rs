@@ -1024,7 +1024,7 @@ impl AgentRuntimeEngine {
     /// - `AgentRpcResponse` - Incremental `Events` acknowledgment.
     fn handle_push_chat(&self, sender: String, content: String) -> AgentRpcResponse {
         let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
-        let parsed: ParsedAiResponse = parse_ai_response_segments(&content);
+        let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(&content);
         let mut blocks: Vec<DynamicUiBlock> = Vec::new();
         for seg in parsed.get_segments().iter() {
             if let ParsedResponseSegment::UiBlock(block) = seg {
@@ -1608,7 +1608,7 @@ impl AgentRuntimeEngine {
             combined_ops.extend(handler_ops.iter().cloned());
         }
         combined_ops.extend(ops.iter().cloned());
-        let report: DynamicLogicExecutionReport = execute_dynamic_logic_pipeline(
+        let report: DynamicLogicExecutionReport = DynamicUiBlock::execute_logic_pipeline(
             &combined_ops,
             &start_state,
             &handlers,
@@ -1630,5 +1630,28 @@ impl AgentRuntimeEngine {
             }
         }
         report
+    }
+}
+
+/// Static associated API wrappers on `AgentRuntimeEngine`.
+impl AgentRuntimeEngine {
+    /// Formats the current wall-clock time as `HH:MM:SS` for deterministic audit and event logs.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted timestamp string.
+    #[must_use]
+    pub fn current_timestamp() -> String {
+        current_runtime_timestamp()
+    }
+
+    /// Detects the current host [`DevicePlatform`] at compile time.
+    ///
+    /// # Returns
+    ///
+    /// - `DevicePlatform` - Active OS platform classification.
+    #[must_use]
+    pub fn detect_host_platform() -> DevicePlatform {
+        detect_host_platform()
     }
 }

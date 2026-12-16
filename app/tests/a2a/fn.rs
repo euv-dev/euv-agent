@@ -119,7 +119,7 @@ fn a2a_slash_commands_server_lifecycle_and_async_discovery_send_work_end_to_end(
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("a2a_slash_e2e");
     seed_sample_workspace(&ws);
-    let (_app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (_app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -182,7 +182,7 @@ fn settings_peer_tab_a2a_section_renders_with_zero_ui_anomalies_on_mobile_and_de
     seed_sample_workspace(&ws);
     let viewports: [(u32, u32); 2] = [(360, 800), (1280, 800)];
     for (vw, vh) in viewports.into_iter() {
-        let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
             true,
             RenderMode::Software,
             vw,

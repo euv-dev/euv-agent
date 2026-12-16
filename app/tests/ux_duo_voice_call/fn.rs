@@ -100,7 +100,7 @@ fn voice_call_keyboard_tab_activates_end_and_mini_mute() {
         .set_initial_scale(2.0)
         .set_safe_area(SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);
@@ -168,13 +168,13 @@ fn voice_model_download_ignores_repeated_pointer_activation_while_busy() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let mut snapshot: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
     let _: &mut VoiceCallSnapshot = snapshot
         .set_models_ready(false)
         .set_status_hint(String::new());
     let _: bool = state.get_voice_call_snapshot().set(snapshot);
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let locale: AppLocale = state.active_locale_untracked();
     let downloads: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let downloads_cb: Rc<Cell<usize>> = Rc::clone(&downloads);
@@ -246,7 +246,7 @@ fn mount_voice_call_test_overlay(
     downloads: Rc<Cell<usize>>,
     generation: Rc<Cell<u64>>,
 ) {
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let _: NodeId = app.mount(move || {
         mount_voice_call_overlay(
             state.get_voice_call_snapshot(),
@@ -285,7 +285,7 @@ fn voice_model_download_failure_allows_retry_and_success_hides_control() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let mut snapshot: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
     let _: &mut VoiceCallSnapshot = snapshot
         .set_models_ready(false)
@@ -377,7 +377,7 @@ fn voice_call_logo_and_orb_follow_compact_normal_compact_resize() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: NodeId = app.mount(move || {
         mount_voice_call_overlay(
             state.get_voice_call_snapshot(),
@@ -391,7 +391,7 @@ fn voice_call_logo_and_orb_follow_compact_normal_compact_resize() {
                 move |_: &Event| {},
                 move |_: &Event| {},
             ),
-            untracked(|| state.get_theme().get_tokens().get()),
+            ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get()),
             true,
         )
     });
@@ -492,7 +492,7 @@ fn narrow_voice_call_long_cjk_caption_and_controls_remain_clean_at_2x_and_3x() {
             .set_initial_scale(scale)
             .set_safe_area(SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0));
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
         let _: FrameStats = settle_app_animations(&mut app);
         for expected_mode in [ThemeMode::Light, ThemeMode::Dark] {
             if state.get_theme().get_mode().get_untracked() != expected_mode {
@@ -572,7 +572,7 @@ fn staged_attachment_remove_controls_are_named_and_keyboard_operable() {
     );
     let _: &mut AgentBootSpec = spec.set_initial_scale(2.0);
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let first_name: String = "需求说明🚀.txt".to_string();
     let second_name: String = "notes.txt".to_string();
@@ -626,7 +626,7 @@ fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multi
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
         state
@@ -740,7 +740,7 @@ fn iphone_duo_portrait_landscape_and_unfolded_safe_area_have_zero_clipping() {
         );
         let _: &mut AgentBootSpec = spec.set_initial_scale(scale).set_safe_area(safe);
         let (mut app, _state): (App, AgentClientState) =
-            create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
         let _: FrameStats = settle_app_animations(&mut app);
         let mut audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
         if safe.get_top() >= 72.0 {
@@ -859,7 +859,7 @@ fn voice_call_redesign_controls_minimize_background_switch_restore_and_end_work_
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);
@@ -1096,7 +1096,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
     );
     let _: &mut AgentBootSpec = spec.set_initial_scale(3.0).set_safe_area(safe);
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     for idx in 0..12 {
         state.push_chat_turn(
             ChatRole::User,
@@ -1203,7 +1203,7 @@ fn approval_gate_command_renders_exactly_once_and_deduplicates_across_state() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let gate: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
         approval_id: "appr-dedup-001".to_string(),
         title: "Approval Required".to_string(),
@@ -1257,7 +1257,7 @@ fn chat_scroll_preserves_history_position_on_incoming_messages_and_streaming() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     for idx in 0..24 {
         state.push_chat_turn(
             ChatRole::Assistant,
@@ -1366,7 +1366,7 @@ fn keyboard_dismiss_bottom_clearance_is_monotonic_without_upward_flash() {
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(59.0, 0.0, safe_bottom, 0.0));
     let (mut app, _state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let (_, closed_comp): (NodeId, Rect) =
         find_node_bounds_by_a11y(&app, "AI chat message composer").unwrap();
@@ -1409,7 +1409,7 @@ fn voice_call_audio_route_hooks_reflect_bluetooth_and_headphones_without_false_s
     let active_hw: Arc<AtomicU8> = Arc::new(AtomicU8::new(3));
     let q_hw: Arc<AtomicU8> = Arc::clone(&active_hw);
     let s_hw: Arc<AtomicU8> = Arc::clone(&active_hw);
-    register_platform_audio_output_route_hooks(
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(
         Some(Arc::new(move || {
             let route: AudioOutputRoute = match q_hw.load(Ordering::Acquire) {
                 1 => AudioOutputRoute::Earpiece,
@@ -1443,7 +1443,7 @@ fn voice_call_audio_route_hooks_reflect_bluetooth_and_headphones_without_false_s
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);
@@ -1473,16 +1473,16 @@ fn voice_call_audio_route_hooks_reflect_bluetooth_and_headphones_without_false_s
         AudioOutputRoute::Speaker
     );
     assert!(state.get_voice_call_speaker_enabled().get_untracked());
-    register_platform_audio_output_route_hooks(None, None);
-    let _: AudioOutputRoute = set_audio_output_route(AudioOutputRoute::Speaker);
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
 #[test]
 fn voice_call_overlay_zero_layout_jitter_on_speaker_and_mute_toggle() {
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
-    register_platform_audio_output_route_hooks(None, None);
-    let _: AudioOutputRoute = set_audio_output_route(AudioOutputRoute::Speaker);
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker);
     let ws: PathBuf = make_app_temp_dir("voice-zero-jitter");
     seed_sample_workspace(&ws);
     let home: PathBuf = ws.join("isolated-home");
@@ -1496,7 +1496,7 @@ fn voice_call_overlay_zero_layout_jitter_on_speaker_and_mute_toggle() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);
@@ -1572,7 +1572,7 @@ fn voice_call_mini_pill_drag_clamps_to_safe_area_suppresses_restore_and_persists
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);
@@ -1789,7 +1789,7 @@ fn concurrent_mini_pills_hover_isolate_actions_drag_and_follow_live_theme_and_ti
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let first_id: String = state.get_active_thread_id().get_untracked();
     assert!(state.rename_thread(&first_id, "First concurrent call"));
@@ -1984,7 +1984,7 @@ fn mini_pill_remount_restores_saved_position_and_empty_badge_uses_fallback() {
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);
@@ -2050,7 +2050,7 @@ fn disposed_mini_pill_drag_callbacks_use_finite_safe_fallback_geometry() {
         .set_initial_scale(3.0)
         .set_safe_area(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);
@@ -2168,7 +2168,7 @@ fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_at_zero() {
     );
     let _: &mut AgentBootSpec = spec.set_initial_scale(3.0).set_safe_area(bottom_only_safe);
     let (mut app, _state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);

@@ -41,7 +41,7 @@ fn vision_state_camera_flip_screen_share_mobile_capture_and_auto_attach() {
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
     let dir: PathBuf = make_app_temp_dir("vision-state-live");
     seed_sample_workspace(&dir);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -84,9 +84,10 @@ fn vision_state_camera_flip_screen_share_mobile_capture_and_auto_attach() {
     assert!(state.get_engine().vision_permissions().get_camera_enabled());
 
     let rgba: Vec<u8> = sample_rgba_buffer(64, 48, 36, 148, 220);
-    let jpeg_bytes: Vec<u8> = encode_jpeg_rgba(64, 48, &rgba, 80).expect("jpeg encode should work");
-    let b64_jpeg: String = encode_base64_standard(&jpeg_bytes);
-    assert!(on_mobile_vision_frame_captured(
+    let jpeg_bytes: Vec<u8> =
+        DecodedRgbaImage::encode_jpeg_rgba(64, 48, &rgba, 80).expect("jpeg encode should work");
+    let b64_jpeg: String = OmniMemoryStore::encode_base64_standard(&jpeg_bytes);
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state, "camera", "front", &b64_jpeg
     ));
     let cam_frame: LiveVisionFrame = state
@@ -117,10 +118,11 @@ fn vision_state_camera_flip_screen_share_mobile_capture_and_auto_attach() {
             .vision_permissions()
             .get_screen_share_enabled()
     );
-    let png_bytes: Vec<u8> = encode_png_rgba(48, 32, &sample_rgba_buffer(48, 32, 22, 190, 96))
-        .expect("png encode should work");
-    let b64_png: String = encode_base64_standard(&png_bytes);
-    assert!(on_mobile_vision_frame_captured(
+    let png_bytes: Vec<u8> =
+        DecodedRgbaImage::encode_png_rgba(48, 32, &sample_rgba_buffer(48, 32, 22, 190, 96))
+            .expect("png encode should work");
+    let b64_png: String = OmniMemoryStore::encode_base64_standard(&png_bytes);
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state, "screen", "", &b64_png
     ));
 
@@ -172,7 +174,7 @@ fn chat_live_vision_preview_strip_renders_cleanly_light_dark_and_mobile() {
     ] {
         let dir: PathBuf = make_app_temp_dir("vision-ui-strip");
         seed_sample_workspace(&dir);
-        let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+        let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
             true,
             RenderMode::Software,
             viewport_w,
@@ -241,23 +243,28 @@ fn chat_live_vision_preview_strip_renders_cleanly_light_dark_and_mobile() {
         settle_app_animations(&mut app);
 
         assert!(state.toggle_camera());
-        let cam_jpeg: Vec<u8> =
-            encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 80, 120, 200), 80)
-                .expect("cam jpeg");
-        assert!(on_mobile_vision_frame_captured(
+        let cam_jpeg: Vec<u8> = DecodedRgbaImage::encode_jpeg_rgba(
+            64,
+            48,
+            &sample_rgba_buffer(64, 48, 80, 120, 200),
+            80,
+        )
+        .expect("cam jpeg");
+        assert!(AgentClientState::on_mobile_vision_frame_captured(
             &state,
             "camera",
             "front",
-            &encode_base64_standard(&cam_jpeg)
+            &OmniMemoryStore::encode_base64_standard(&cam_jpeg)
         ));
         assert!(state.toggle_screen_share());
         let scr_png: Vec<u8> =
-            encode_png_rgba(64, 48, &sample_rgba_buffer(64, 48, 40, 180, 120)).expect("scr png");
-        assert!(on_mobile_vision_frame_captured(
+            DecodedRgbaImage::encode_png_rgba(64, 48, &sample_rgba_buffer(64, 48, 40, 180, 120))
+                .expect("scr png");
+        assert!(AgentClientState::on_mobile_vision_frame_captured(
             &state,
             "screen",
             "",
-            &encode_base64_standard(&scr_png)
+            &OmniMemoryStore::encode_base64_standard(&scr_png)
         ));
         settle_app_animations(&mut app);
 
@@ -346,7 +353,7 @@ fn flip_camera_button_preserves_stable_node_id_across_capture_ticks_and_flips_on
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
     let dir: PathBuf = make_app_temp_dir("vision-flip-stable");
     seed_sample_workspace(&dir);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -367,25 +374,25 @@ fn flip_camera_button_preserves_stable_node_id_across_capture_ticks_and_flips_on
             .expect("flip button should mount when camera is active");
 
     let frame1_jpeg: Vec<u8> =
-        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 20, 120, 220), 80)
+        DecodedRgbaImage::encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 20, 120, 220), 80)
             .expect("frame1 jpeg");
-    assert!(on_mobile_vision_frame_captured(
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state,
         "camera",
         "front",
-        &encode_base64_standard(&frame1_jpeg)
+        &OmniMemoryStore::encode_base64_standard(&frame1_jpeg)
     ));
     let _: bool = state.get_vision_capture_busy().set(true);
     settle_app_animations(&mut app);
     let _: bool = state.get_vision_capture_busy().set(false);
     let frame2_jpeg: Vec<u8> =
-        encode_jpeg_rgba(80, 60, &sample_rgba_buffer(80, 60, 220, 80, 40), 80)
+        DecodedRgbaImage::encode_jpeg_rgba(80, 60, &sample_rgba_buffer(80, 60, 220, 80, 40), 80)
             .expect("frame2 jpeg");
-    assert!(on_mobile_vision_frame_captured(
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state,
         "camera",
         "front",
-        &encode_base64_standard(&frame2_jpeg)
+        &OmniMemoryStore::encode_base64_standard(&frame2_jpeg)
     ));
     settle_app_animations(&mut app);
 
@@ -467,7 +474,7 @@ fn stale_inflight_camera_frame_from_old_facing_cannot_clobber_flipped_facing() {
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
     let dir: PathBuf = make_app_temp_dir("vision-stale-facing");
     seed_sample_workspace(&dir);
-    let (_app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (_app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -481,10 +488,10 @@ fn stale_inflight_camera_frame_from_old_facing_cannot_clobber_flipped_facing() {
 
     assert!(state.toggle_camera());
     let front_jpeg: Vec<u8> =
-        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 30, 140, 210), 80)
+        DecodedRgbaImage::encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 30, 140, 210), 80)
             .expect("front jpeg");
-    let front_b64: String = encode_base64_standard(&front_jpeg);
-    assert!(on_mobile_vision_frame_captured(
+    let front_b64: String = OmniMemoryStore::encode_base64_standard(&front_jpeg);
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state, "camera", "front", &front_b64
     ));
 
@@ -492,7 +499,7 @@ fn stale_inflight_camera_frame_from_old_facing_cannot_clobber_flipped_facing() {
     assert_eq!(next_facing, CameraFacing::Back);
 
     let stale_accepted: bool =
-        on_mobile_vision_frame_captured(&state, "camera", "front", &front_b64);
+        AgentClientState::on_mobile_vision_frame_captured(&state, "camera", "front", &front_b64);
     assert!(
         !stale_accepted,
         "late frame from old front facing must be rejected after user flipped to back"
@@ -504,9 +511,10 @@ fn stale_inflight_camera_frame_from_old_facing_cannot_clobber_flipped_facing() {
     );
 
     let back_jpeg: Vec<u8> =
-        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 210, 90, 40), 80).expect("back jpeg");
-    let back_b64: String = encode_base64_standard(&back_jpeg);
-    assert!(on_mobile_vision_frame_captured(
+        DecodedRgbaImage::encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 210, 90, 40), 80)
+            .expect("back jpeg");
+    let back_b64: String = OmniMemoryStore::encode_base64_standard(&back_jpeg);
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state, "camera", "back", &back_b64
     ));
     let latest_cam: LiveVisionFrame = state
@@ -521,14 +529,14 @@ fn stale_inflight_camera_frame_from_old_facing_cannot_clobber_flipped_facing() {
         state.get_camera_facing().get_untracked(),
         CameraFacing::Front
     );
-    assert!(!on_mobile_vision_frame_captured(
+    assert!(!AgentClientState::on_mobile_vision_frame_captured(
         &state,
         "camera",
         "front",
         "!!!not-valid-base64!!!"
     ));
     let _: bool = state.toggle_camera();
-    assert!(!on_mobile_vision_frame_captured(
+    assert!(!AgentClientState::on_mobile_vision_frame_captured(
         &state, "camera", "front", &front_b64
     ));
 }
@@ -538,7 +546,7 @@ fn screen_share_forwards_live_image_and_hint_over_remote_pc_chat_stream() {
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
     let dir: PathBuf = make_app_temp_dir("vision-remote-pc-stream");
     seed_sample_workspace(&dir);
-    let (_app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (_app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -588,21 +596,23 @@ fn screen_share_forwards_live_image_and_hint_over_remote_pc_chat_stream() {
 
     assert!(state.toggle_screen_share());
     let scr_png: Vec<u8> =
-        encode_png_rgba(64, 48, &sample_rgba_buffer(64, 48, 30, 210, 90)).expect("scr png");
-    assert!(on_mobile_vision_frame_captured(
+        DecodedRgbaImage::encode_png_rgba(64, 48, &sample_rgba_buffer(64, 48, 30, 210, 90))
+            .expect("scr png");
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state,
         "screen",
         "",
-        &encode_base64_standard(&scr_png)
+        &OmniMemoryStore::encode_base64_standard(&scr_png)
     ));
     assert!(state.toggle_camera());
     let cam_jpg: Vec<u8> =
-        encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 90, 120, 210), 80).expect("cam jpg");
-    assert!(on_mobile_vision_frame_captured(
+        DecodedRgbaImage::encode_jpeg_rgba(64, 48, &sample_rgba_buffer(64, 48, 90, 120, 210), 80)
+            .expect("cam jpg");
+    assert!(AgentClientState::on_mobile_vision_frame_captured(
         &state,
         "camera",
         "front",
-        &encode_base64_standard(&cam_jpg)
+        &OmniMemoryStore::encode_base64_standard(&cam_jpg)
     ));
 
     state.submit_user_input("What is on my screen right now?");
@@ -653,7 +663,7 @@ fn desktop_screen_share_collect_captures_real_frame_when_cache_empty_or_stale() 
     let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
     let dir: PathBuf = make_app_temp_dir("vision-desktop-screen-fallback");
     seed_sample_workspace(&dir);
-    let (_app, state): (App, AgentClientState) = create_agent_app_with_viewport(
+    let (_app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
         true,
         RenderMode::Software,
         1280,
@@ -685,5 +695,66 @@ fn desktop_screen_share_collect_captures_real_frame_when_cache_empty_or_stale() 
     assert!(atts[0].is_image());
     assert_eq!(atts[0].get_filename(), "live-screen.jpg");
     assert!(state.get_live_screen_frame().get_untracked().is_some());
+    let _: bool = state.toggle_screen_share();
+}
+
+#[test]
+fn live_vision_bar_expands_bottom_spacer_without_occluding_latest_message() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let dir: PathBuf = make_app_temp_dir("vision-bottom-spacer-clear");
+    seed_sample_workspace(&dir);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        800,
+        1.0,
+        dir,
+        PermissionMode::AutoSafe,
+    )
+    .expect("headless app should mount");
+    state.register_android_vision_capture_callback(|_: VisionCaptureSource, _: CameraFacing| {});
+
+    settle_app_animations(&mut app);
+    let find_a11y_rect: fn(&App, &str) -> Option<Rect> =
+        |app_ref: &App, label: &str| -> Option<Rect> {
+            app_ref.get_scene().with_read(
+                |tree: &SceneTree| {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|p: &A11yProps| p.get_label() == label)
+                        {
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            return tree.node_screen_bounds(nid);
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+        };
+    let spacer_before: Rect = find_a11y_rect(&app, CHAT_BOTTOM_SPACER_A11Y)
+        .expect("bottom safe spacer should mount in chat panel");
+    assert!(state.toggle_screen_share());
+    settle_app_animations(&mut app);
+    let spacer_after: Rect = find_a11y_rect(&app, CHAT_BOTTOM_SPACER_A11Y)
+        .expect("bottom safe spacer should stay mounted with screen share active");
+    let strip_rect: Rect = find_a11y_rect(&app, CHAT_VISION_STRIP_A11Y)
+        .expect("live vision strip should mount when screen share is active");
+    assert!(
+        spacer_after.get_height() >= spacer_before.get_height() + 40.0,
+        "bottom safe spacer must expand when live screen share bar mounts: before={}, after={}",
+        spacer_before.get_height(),
+        spacer_after.get_height(),
+    );
+    assert!(
+        strip_rect.get_height() <= 64.0,
+        "desktop single-row live screen share strip should stay sleek and compact, got {}px",
+        strip_rect.get_height(),
+    );
     let _: bool = state.toggle_screen_share();
 }

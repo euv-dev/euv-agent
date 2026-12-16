@@ -37,7 +37,7 @@ fn model_config_persists_imports_codex_and_opencode_and_runs_real_agent_tool_loo
         "my-model".to_string(),
     );
     store.upsert_profile(custom, true).unwrap();
-    save_model_config_store(&cfg_path, &store).unwrap();
+    ProviderStepResponse::save_model_config_store(&cfg_path, &store).unwrap();
     let reloaded: ModelConfigStore = load_model_config_store(&cfg_path);
     assert_eq!(reloaded.get_profiles().len(), 1);
     assert_eq!(
@@ -57,7 +57,8 @@ fn model_config_persists_imports_codex_and_opencode_and_runs_real_agent_tool_loo
         "{\"provider\":{\"oc\":{\"name\":\"OC\",\"npm\":\"@ai-sdk/openai-compatible\",\"options\":{\"baseURL\":\"https://oc.example.com/v1\",\"apiKey\":\"{env:OC_KEY}\"},\"models\":{\"oc-coder\":{}}}}}",
     )
     .unwrap();
-    let imported: Vec<ModelProviderProfile> = import_external_agent_model_configs(&fake_home);
+    let imported: Vec<ModelProviderProfile> =
+        ProviderStepResponse::import_external_agent_model_configs(&fake_home);
     assert_eq!(imported.len(), 2);
     let mock_models: &str = "{\"data\":[{\"id\":\"deepseek-chat\"},{\"id\":\"custom-coder\"}]}";
     let mock_step_1: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"src/lib.rs\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}";
@@ -72,7 +73,7 @@ fn model_config_persists_imports_codex_and_opencode_and_runs_real_agent_tool_loo
         "sk-mock".to_string(),
         "custom-coder".to_string(),
     );
-    let probe: ModelConnectionTestResult = test_provider_connection(&profile);
+    let probe: ModelConnectionTestResult = ProviderStepResponse::test_provider_connection(&profile);
     assert!(probe.get_ok());
     assert_eq!(probe.get_discovered_models(), 2);
     let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
@@ -95,7 +96,8 @@ fn model_config_persists_imports_codex_and_opencode_and_runs_real_agent_tool_loo
     assert_eq!(turn.get_completion_tokens(), 60);
     assert!(turn.get_assistant_markdown().contains("answer() -> 42"));
     assert_eq!(turn.get_trace_spans().len(), 3);
-    let parsed_ui: ParsedAiResponse = parse_ai_response_segments(turn.get_assistant_markdown());
+    let parsed_ui: ParsedAiResponse =
+        DynamicUiBlock::parse_ai_response_segments(turn.get_assistant_markdown());
     assert_eq!(parsed_ui.get_ui_block_count(), 1);
     srv_handle.join().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
@@ -110,7 +112,8 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
         DevicePlatform::MacOs,
         PermissionMode::AutoSafe,
     );
-    let default_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    let default_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, None);
     assert_eq!(default_sys.len(), 2);
     assert_eq!(default_sys[0].get_role(), LlmMessageRole::System);
     assert_eq!(default_sys[1].get_role(), LlmMessageRole::System);
@@ -129,10 +132,13 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
             .get_content()
             .contains(PermissionMode::AutoSafe.display_label())
     );
-    let blank_sys: Vec<LlmChatMessage> = compose_system_context_messages(&engine, Some("   \n\t "));
+    let blank_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, Some("   \n\t "));
     assert_eq!(blank_sys, default_sys);
-    let custom_sys: Vec<LlmChatMessage> =
-        compose_system_context_messages(&engine, Some("  Reply as a Rust reviewer.  "));
+    let custom_sys: Vec<LlmChatMessage> = ProviderStepResponse::compose_system_context_messages(
+        &engine,
+        Some("  Reply as a Rust reviewer.  "),
+    );
     assert_eq!(custom_sys.len(), 2);
     assert_eq!(custom_sys[0].get_role(), LlmMessageRole::System);
     assert!(
@@ -151,7 +157,8 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
         DevicePlatform::MacOs,
         PermissionMode::PlanReadOnly,
     );
-    let plan_sys: Vec<LlmChatMessage> = compose_system_context_messages(&plan_engine, None);
+    let plan_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&plan_engine, None);
     assert_eq!(plan_sys.len(), 2);
     assert_eq!(plan_sys[0].get_content(), default_sys[0].get_content());
     assert!(
@@ -185,7 +192,7 @@ fn plugin_tool_schemas_custom_persona_and_registry_dispatch_integrate_cleanly() 
         PermissionMode::AutoSafe,
         root.join(".euv-agent/plugins.json"),
         root.join(".euv-agent/plugins"),
-        create_shared_tool_executor(engine.clone()),
+        RuntimeExternalToolExecutor::create_shared(engine.clone()),
     );
     let _: DynamicImportOutcome = registry
         .import_sample_plugin(SamplePluginKind::Command, true)
@@ -310,7 +317,7 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
         "step-5".to_string(),
     );
     let cancel_flag: AtomicBool = AtomicBool::new(false);
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_with_plugins(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_plugins(
         &engine,
         &profile,
         &[LlmChatMessage::new(
@@ -399,22 +406,23 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
     };
     assert_eq!(outcome.get_exit_code(), 0);
     assert_eq!(outcome.get_stdout().trim(), "hello_approval");
-    let tool_json: String = format_command_outcome_tool_json(&outcome);
+    let tool_json: String = ProviderStepResponse::format_command_outcome_tool_json(&outcome);
     let mut resumed_convo: Vec<LlmChatMessage> = suspended.to_vec();
     let mut tool_msg: LlmChatMessage = LlmChatMessage::new(LlmMessageRole::Tool, tool_json);
     tool_msg.set_tool_call_id(apr.get_tool_call_id().clone());
     tool_msg.set_tool_name(apr.get_tool_name().clone());
     resumed_convo.push(tool_msg);
-    let resumed_turn: LlmAgentTurnResult = run_agent_turn_streaming_with_plugins(
-        &engine,
-        &profile,
-        &resumed_convo,
-        (&[], Some("Be concise.")),
-        &cancel_flag,
-        |_: LlmStreamEvent| {},
-        |_: &PluginToolCallRequest| None,
-    )
-    .unwrap();
+    let resumed_turn: LlmAgentTurnResult =
+        ProviderStepResponse::run_agent_turn_streaming_with_plugins(
+            &engine,
+            &profile,
+            &resumed_convo,
+            (&[], Some("Be concise.")),
+            &cancel_flag,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        )
+        .unwrap();
     assert!(
         resumed_turn
             .get_assistant_markdown()
@@ -487,7 +495,7 @@ fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
         5,
         PermissionVerdict::Allow,
     );
-    let cmd_json: String = format_command_outcome_tool_json(&cmd_outcome);
+    let cmd_json: String = ProviderStepResponse::format_command_outcome_tool_json(&cmd_outcome);
     let mut assistant_msg: LlmChatMessage =
         LlmChatMessage::new(LlmMessageRole::Assistant, String::new());
     assistant_msg.set_tool_calls(vec![
@@ -531,7 +539,7 @@ fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
         "step-5".to_string(),
     );
     let (chat_url, chat_body): (String, Value) =
-        build_provider_request_payload(&openai_chat, &convo, &tools, false);
+        ProviderStepResponse::build_provider_request_payload(&openai_chat, &convo, &tools, false);
     assert!(chat_url.ends_with("/chat/completions"));
     let chat_msgs: &[Value] = chat_body.get("messages").unwrap().as_array().unwrap();
     assert_eq!(chat_msgs.len(), 5);
@@ -566,7 +574,7 @@ fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
         "gpt-5".to_string(),
     );
     let (resp_url, resp_body): (String, Value) =
-        build_provider_request_payload(&openai_resp, &convo, &tools, false);
+        ProviderStepResponse::build_provider_request_payload(&openai_resp, &convo, &tools, false);
     assert!(resp_url.ends_with("/responses"));
     assert_eq!(
         resp_body
@@ -606,7 +614,7 @@ fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
         "claude-sonnet-4".to_string(),
     );
     let (anth_url, anth_body): (String, Value) =
-        build_provider_request_payload(&anthropic, &convo, &tools, false);
+        ProviderStepResponse::build_provider_request_payload(&anthropic, &convo, &tools, false);
     assert!(anth_url.ends_with("/v1/messages"));
     let anth_sys_blocks: &[Value] = anth_body
         .get("system")
@@ -660,7 +668,7 @@ fn resumed_tool_conversation_serializes_cleanly_across_all_four_wire_apis() {
         "gemini-2.5-pro".to_string(),
     );
     let (gem_url, gem_body): (String, Value) =
-        build_provider_request_payload(&gemini, &convo, &tools, false);
+        ProviderStepResponse::build_provider_request_payload(&gemini, &convo, &tools, false);
     assert!(gem_url.contains(":generateContent"));
     let gem_contents: &[Value] = gem_body.get("contents").unwrap().as_array().unwrap();
     assert_eq!(gem_contents.len(), 3);
@@ -912,7 +920,7 @@ fn non_yolo_tool_calls_bubble_pending_approvals_for_command_write_edit_clone_and
         r#"{"command":"touch a.txt"}"#.to_string(),
     );
     let (_cmd_out, cmd_mut, cmd_apr): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&ask_engine, &cmd_call);
+        ProviderStepResponse::execute_agent_tool_call(&ask_engine, &cmd_call);
     assert!(!cmd_mut);
     let cmd_pending: LlmPendingApproval = cmd_apr.unwrap();
     assert!(!cmd_pending.get_approval_id().is_empty());
@@ -924,7 +932,7 @@ fn non_yolo_tool_calls_bubble_pending_approvals_for_command_write_edit_clone_and
         r#"{"path":"new.txt","content":"data"}"#.to_string(),
     );
     let (_w_out, w_mut, w_apr): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&ask_engine, &write_call);
+        ProviderStepResponse::execute_agent_tool_call(&ask_engine, &write_call);
     assert!(!w_mut);
     assert!(!w_apr.unwrap().get_approval_id().is_empty());
     let edit_call: LlmToolCall = LlmToolCall::new(
@@ -933,7 +941,7 @@ fn non_yolo_tool_calls_bubble_pending_approvals_for_command_write_edit_clone_and
         r#"{"path":"note.txt","old_text":"world","new_text":"rust"}"#.to_string(),
     );
     let (_e_out, e_mut, e_apr): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&ask_engine, &edit_call);
+        ProviderStepResponse::execute_agent_tool_call(&ask_engine, &edit_call);
     assert!(!e_mut);
     let edit_pending: LlmPendingApproval = e_apr.unwrap();
     assert!(!edit_pending.get_approval_id().is_empty());
@@ -947,7 +955,7 @@ fn non_yolo_tool_calls_bubble_pending_approvals_for_command_write_edit_clone_and
         ),
     );
     let (_cl_out, cl_mut, cl_apr): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&ask_engine, &clone_call);
+        ProviderStepResponse::execute_agent_tool_call(&ask_engine, &clone_call);
     assert!(!cl_mut);
     assert!(!cl_apr.unwrap().get_approval_id().is_empty());
     let cli_executor: RuntimeExternalToolExecutor =
@@ -1111,7 +1119,7 @@ fn client_control_tool_schemas_and_end_to_end_turn_dispatch_theme_schedule_and_t
 
 #[test]
 fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline_and_retry() {
-    let (repaired_fenced, _): (Value, String) = repair_tool_call_arguments(
+    let (repaired_fenced, _): (Value, String) = ProviderStepResponse::repair_tool_call_arguments(
         TOOL_READ_FILE,
         "```json\n{\"file_path\": \"src/lib.rs\",}\n```",
     );
@@ -1121,15 +1129,17 @@ fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline
             .and_then(|v: &Value| v.as_str()),
         Some("src/lib.rs")
     );
-    let (repaired_double, _): (Value, String) =
-        repair_tool_call_arguments(TOOL_RUN_COMMAND, r#""{\"cmd\":\"cargo test\"}""#);
+    let (repaired_double, _): (Value, String) = ProviderStepResponse::repair_tool_call_arguments(
+        TOOL_RUN_COMMAND,
+        r#""{\"cmd\":\"cargo test\"}""#,
+    );
     assert_eq!(
         repaired_double
             .get(JKEY_COMMAND)
             .and_then(|v: &Value| v.as_str()),
         Some("cargo test")
     );
-    let (repaired_unclosed, _): (Value, String) = repair_tool_call_arguments(
+    let (repaired_unclosed, _): (Value, String) = ProviderStepResponse::repair_tool_call_arguments(
         TOOL_EDIT_FILE,
         "{\"filepath\":\"a.rs\",\"old_str\":\"line1\nline2\",\"new_str\":\"line3\"",
     );
@@ -1151,8 +1161,10 @@ fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline
             .and_then(|v: &Value| v.as_str()),
         Some("line3")
     );
-    let (repaired_voice, _): (Value, String) =
-        repair_tool_call_arguments(TOOL_CLIENT_VOICE_SPEAK, r#"{"text":"你好"}"#);
+    let (repaired_voice, _): (Value, String) = ProviderStepResponse::repair_tool_call_arguments(
+        TOOL_CLIENT_VOICE_SPEAK,
+        r#"{"text":"你好"}"#,
+    );
     assert_eq!(
         repaired_voice
             .get(JKEY_TEXT)
@@ -1177,7 +1189,7 @@ fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline
         r#"{"path":"app.rs","old_text":"fn alpha() -> u32 { 999 }","new_text":"fn alpha() -> u32 { 2 }"}"#.to_string(),
     );
     let (miss_out, miss_mut, miss_apr): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&yolo_engine, &missing_call);
+        ProviderStepResponse::execute_agent_tool_call(&yolo_engine, &missing_call);
     assert!(!miss_mut);
     assert!(miss_apr.is_none());
     assert!(miss_out.contains("Nearby lines"));
@@ -1188,7 +1200,7 @@ fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline
         r#"{"path":"app.rs","old_text":"-> u32 { 1 }","new_text":"-> u32 { 2 }"}"#.to_string(),
     );
     let (ambig_out, ambig_mut, _): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&yolo_engine, &ambig_call);
+        ProviderStepResponse::execute_agent_tool_call(&yolo_engine, &ambig_call);
     assert!(!ambig_mut);
     assert!(ambig_out.contains("matched 2 locations"));
     assert!(ambig_out.contains("replace_all"));
@@ -1198,7 +1210,7 @@ fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline
         r#"{"path":"app.rs","old_text":"fn alpha() -> u32 { 1 }","new_text":"fn alpha() -> u32 { 42 }"}"#.to_string(),
     );
     let (ok_out, ok_mut, ok_apr): (String, bool, Option<LlmPendingApproval>) =
-        execute_agent_tool_call(&yolo_engine, &exact_call);
+        ProviderStepResponse::execute_agent_tool_call(&yolo_engine, &exact_call);
     assert!(ok_mut);
     assert!(ok_apr.is_none());
     assert!(ok_out.contains("\"replacements\":1"));
@@ -1208,7 +1220,7 @@ fn tool_call_reliability_upgrades_repair_json_edit_file_budget_loop_guard_inline
             .contains("42")
     );
     let big_output: String = format!("HEAD_MARKER_{}_TAIL_MARKER", "中".repeat(400));
-    let budgeted: String = budget_tool_output(&big_output, 100);
+    let budgeted: String = ProviderStepResponse::budget_tool_output(&big_output, 100);
     assert!(budgeted.starts_with("HEAD_MARKER_"));
     assert!(budgeted.ends_with("_TAIL_MARKER"));
     assert!(budgeted.contains("[truncated"));
@@ -1522,7 +1534,7 @@ fn step_limit_premature_narration_detector_and_auto_continuation_guard_recover_s
     let mut charter: TaskCharter = TaskCharter::default();
     let bb: CoordinationBlackboard = CoordinationBlackboard::default();
     let cancel: AtomicBool = AtomicBool::new(false);
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
         &[LlmChatMessage::new(
@@ -1556,7 +1568,7 @@ fn step_limit_premature_narration_detector_and_auto_continuation_guard_recover_s
         "mock-coder".to_string(),
     );
     let mut charter2: TaskCharter = TaskCharter::default();
-    let turn2: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn2: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &trunc_profile,
         &[LlmChatMessage::new(
@@ -1689,7 +1701,7 @@ fn multi_tool_partial_approval_suspended_convo_preserves_every_tool_call_id_clea
     let mut charter: TaskCharter = TaskCharter::default();
     let bb: CoordinationBlackboard = CoordinationBlackboard::default();
     let cancel: AtomicBool = AtomicBool::new(false);
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
         &[LlmChatMessage::new(
@@ -1724,7 +1736,7 @@ fn multi_tool_partial_approval_suspended_convo_preserves_every_tool_call_id_clea
     write_tool.set_tool_call_id("c_write".to_string());
     write_tool.set_tool_name(TOOL_WRITE_FILE.to_string());
     resumed.push(write_tool);
-    ensure_complete_trailing_tool_results(&mut resumed);
+    ProviderStepResponse::ensure_complete_trailing_tool_results(&mut resumed);
     let trailing_ids: Vec<String> = resumed
         .iter()
         .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::Tool)
@@ -1732,7 +1744,7 @@ fn multi_tool_partial_approval_suspended_convo_preserves_every_tool_call_id_clea
         .collect();
     assert_eq!(trailing_ids, vec!["c_read", "c_write", "c_cmd"]);
     let mut partial: Vec<LlmChatMessage> = turn.get_suspended_convo().clone();
-    ensure_complete_trailing_tool_results(&mut partial);
+    ProviderStepResponse::ensure_complete_trailing_tool_results(&mut partial);
     let repaired_ids: Vec<String> = partial
         .iter()
         .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::Tool)
@@ -1889,7 +1901,8 @@ fn anthropic_sse_thinking_signature_cache_tokens_echo_and_consecutive_role_merge
         "sk-step".to_string(),
         "step-5".to_string(),
     );
-    let (_, body): (String, Value) = build_provider_request_payload(&profile, &convo, &[], true);
+    let (_, body): (String, Value) =
+        ProviderStepResponse::build_provider_request_payload(&profile, &convo, &[], true);
     let msgs: &Vec<Value> = body.get(JKEY_MESSAGES).unwrap().as_array().unwrap();
     assert_eq!(msgs.len(), 3);
     assert_eq!(
@@ -2038,7 +2051,7 @@ fn gemini_thought_part_separation_and_thought_signature_roundtrip() {
         "gk".to_string(),
         "gemini-2.5-pro".to_string(),
     );
-    let (_, payload): (String, Value) = build_provider_request_payload(
+    let (_, payload): (String, Value) = ProviderStepResponse::build_provider_request_payload(
         &profile,
         &[
             LlmChatMessage::new(LlmMessageRole::User, "Read Cargo.toml".to_string()),
@@ -2125,7 +2138,7 @@ fn thinking_only_step_auto_continues_and_delivers_final_answer_with_live_reasoni
     let cancel: AtomicBool = AtomicBool::new(false);
     let mut streamed_reasoning: String = String::new();
     let mut streamed_deltas: String = String::new();
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
         &[LlmChatMessage::new(
@@ -2226,7 +2239,7 @@ fn wave9_mid_turn_compaction_at_five_messages_and_http_400_overflow_auto_recover
     let mut charter_mid: TaskCharter = TaskCharter::default();
     let bb_mid: CoordinationBlackboard = CoordinationBlackboard::default();
     let cancel_mid: AtomicBool = AtomicBool::new(false);
-    let mid_turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let mid_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &mid_profile,
         &history_five,
@@ -2299,7 +2312,7 @@ fn wave9_mid_turn_compaction_at_five_messages_and_http_400_overflow_auto_recover
     let mut charter_400: TaskCharter = TaskCharter::default();
     let bb_400: CoordinationBlackboard = CoordinationBlackboard::default();
     let cancel_400: AtomicBool = AtomicBool::new(false);
-    let turn_400: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn_400: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile_400,
         &history_five,
@@ -2388,7 +2401,7 @@ fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_
         tool_2,
     ];
     let (_, anth_body): (String, Value) =
-        build_provider_request_payload(&anth_profile, &convo, &tools, true);
+        ProviderStepResponse::build_provider_request_payload(&anth_profile, &convo, &tools, true);
     assert_eq!(count_cache_control_markers(&anth_body), 4);
     let sys_blocks: &[Value] = anth_body
         .get(JKEY_SYSTEM)
@@ -2460,12 +2473,16 @@ fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_
         "sk-test".to_string(),
         "gpt-5".to_string(),
     );
-    let (_, chat_step1): (String, Value) =
-        build_provider_request_payload(&openai_chat, &convo[..2], &tools, true);
+    let (_, chat_step1): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &openai_chat,
+        &convo[..2],
+        &tools,
+        true,
+    );
     let (_, chat_step3): (String, Value) =
-        build_provider_request_payload(&openai_chat, &convo, &tools, true);
+        ProviderStepResponse::build_provider_request_payload(&openai_chat, &convo, &tools, true);
     let (_, resp_step3): (String, Value) =
-        build_provider_request_payload(&openai_resp, &convo, &tools, true);
+        ProviderStepResponse::build_provider_request_payload(&openai_resp, &convo, &tools, true);
     let key1: &str = chat_step1
         .get(JKEY_PROMPT_CACHE_KEY)
         .and_then(|v: &Value| v.as_str())
@@ -2485,8 +2502,12 @@ fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_
         LlmChatMessage::new(LlmMessageRole::System, "Static KV contract.".to_string()),
         LlmChatMessage::new(LlmMessageRole::User, "Different thread prompt.".to_string()),
     ];
-    let (_, other_body): (String, Value) =
-        build_provider_request_payload(&openai_chat, &other_thread, &tools, true);
+    let (_, other_body): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &openai_chat,
+        &other_thread,
+        &tools,
+        true,
+    );
     assert_ne!(
         other_body
             .get(JKEY_PROMPT_CACHE_KEY)
@@ -2527,7 +2548,7 @@ fn six_step_tool_loop_under_normal_budget_keeps_preseeded_tools_and_prefix_byte_
     let mut charter: TaskCharter = TaskCharter::default();
     let bb: CoordinationBlackboard = CoordinationBlackboard::default();
     let cancel: AtomicBool = AtomicBool::new(false);
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
         &[LlmChatMessage::new(
@@ -2779,7 +2800,7 @@ fn render_euv_ui_tool_parses_webview_and_live_euv_app_and_emits_dynamic_ui_mount
     let bb: CoordinationBlackboard = CoordinationBlackboard::default();
     let cancel: AtomicBool = AtomicBool::new(false);
     let mut mounted_events: Vec<DynamicUiBlock> = Vec::new();
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
         &[LlmChatMessage::new(
@@ -2855,7 +2876,7 @@ fn multimodal_attachments_serialize_across_all_four_wire_apis_and_dynamic_http_g
         "gpt-5".to_string(),
     );
     let (_, chat_body): (String, Value) =
-        build_provider_request_payload(&oai_chat, &msgs, &[], false);
+        ProviderStepResponse::build_provider_request_payload(&oai_chat, &msgs, &[], false);
     let chat_parts: &[Value] = chat_body["messages"][1]["content"].as_array().unwrap();
     assert_eq!(chat_parts.len(), 2);
     assert!(
@@ -2879,7 +2900,7 @@ fn multimodal_attachments_serialize_across_all_four_wire_apis_and_dynamic_http_g
         "gpt-5".to_string(),
     );
     let (_, resp_body): (String, Value) =
-        build_provider_request_payload(&oai_resp, &msgs, &[], false);
+        ProviderStepResponse::build_provider_request_payload(&oai_resp, &msgs, &[], false);
     let resp_parts: &[Value] = resp_body["input"][0]["content"].as_array().unwrap();
     assert_eq!(resp_parts[0]["type"].as_str(), Some(JVAL_INPUT_TEXT));
     assert_eq!(resp_parts[1]["type"].as_str(), Some(JVAL_INPUT_IMAGE));
@@ -2895,7 +2916,8 @@ fn multimodal_attachments_serialize_across_all_four_wire_apis_and_dynamic_http_g
         "sk".to_string(),
         "claude-sonnet-4-5".to_string(),
     );
-    let (_, anth_body): (String, Value) = build_provider_request_payload(&anth, &msgs, &[], false);
+    let (_, anth_body): (String, Value) =
+        ProviderStepResponse::build_provider_request_payload(&anth, &msgs, &[], false);
     let anth_parts: &[Value] = anth_body["messages"][0]["content"].as_array().unwrap();
     assert_eq!(anth_parts[0]["type"].as_str(), Some(JVAL_IMAGE));
     assert_eq!(
@@ -2918,7 +2940,8 @@ fn multimodal_attachments_serialize_across_all_four_wire_apis_and_dynamic_http_g
         "gk".to_string(),
         "gemini-2.5-pro".to_string(),
     );
-    let (_, gem_body): (String, Value) = build_provider_request_payload(&gem, &msgs, &[], false);
+    let (_, gem_body): (String, Value) =
+        ProviderStepResponse::build_provider_request_payload(&gem, &msgs, &[], false);
     let gem_parts: &[Value] = gem_body["contents"][0]["parts"].as_array().unwrap();
     assert_eq!(
         gem_parts[1]
@@ -2932,10 +2955,12 @@ fn multimodal_attachments_serialize_across_all_four_wire_apis_and_dynamic_http_g
             .and_then(|v: &Value| v.as_str()),
         Some("iVBORw0KGgo=")
     );
-    assert!(fetch_dynamic_ui_http_get("file:///etc/passwd").is_err());
+    assert!(ProviderStepResponse::fetch_dynamic_ui_http_get("file:///etc/passwd").is_err());
     let (http_url, srv): (String, JoinHandle<()>) =
         spawn_mock_llm_server(vec![r#"{"status":"live","value":42}"#]);
-    let fetched: String = fetch_dynamic_ui_http_get(&format!("{http_url}/data")).expect("http get");
+    let fetched: String =
+        ProviderStepResponse::fetch_dynamic_ui_http_get(&format!("{http_url}/data"))
+            .expect("http get");
     srv.join().unwrap();
     assert_eq!(fetched, r#"{"status":"live","value":42}"#);
 }
@@ -2958,8 +2983,10 @@ fn prompt_cache_99_immutable_block0_and_stable_cache_key_across_vision_permissio
         "sk-test".to_string(),
         "gpt-5".to_string(),
     );
-    let base_sys: Vec<LlmChatMessage> =
-        compose_system_context_messages(&engine, Some("Be exact and deterministic."));
+    let base_sys: Vec<LlmChatMessage> = ProviderStepResponse::compose_system_context_messages(
+        &engine,
+        Some("Be exact and deterministic."),
+    );
     let base_block0: String = base_sys[0].get_content().clone();
     let mut base_convo: Vec<LlmChatMessage> = base_sys.clone();
     base_convo.push(LlmChatMessage::new(
@@ -2975,8 +3002,10 @@ fn prompt_cache_99_immutable_block0_and_stable_cache_key_across_vision_permissio
     let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
         mode: PermissionMode::PlanReadOnly,
     });
-    let toggled_sys: Vec<LlmChatMessage> =
-        compose_system_context_messages(&engine, Some("Be exact and deterministic."));
+    let toggled_sys: Vec<LlmChatMessage> = ProviderStepResponse::compose_system_context_messages(
+        &engine,
+        Some("Be exact and deterministic."),
+    );
     assert!(toggled_sys.len() >= 2);
     assert_eq!(toggled_sys[0].get_content(), &base_block0);
     assert!(!toggled_sys[0].get_content().contains("Live Screen Share"));
@@ -3046,8 +3075,12 @@ fn prompt_cache_99_anthropic_four_breakpoint_rolling_cache_and_separate_volatile
         asst_2,
         tool_2,
     ];
-    let (_, body_a): (String, Value) =
-        build_provider_request_payload(&anth_profile, &convo_step2, &tools, true);
+    let (_, body_a): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &anth_profile,
+        &convo_step2,
+        &tools,
+        true,
+    );
     assert_eq!(count_cache_control_markers(&body_a), 4);
     let sys_blocks_a: &[Value] = body_a
         .get(JKEY_SYSTEM)
@@ -3095,8 +3128,12 @@ fn prompt_cache_99_anthropic_four_breakpoint_rolling_cache_and_separate_volatile
     let mut convo_volatile_changed: Vec<LlmChatMessage> = convo_step2;
     let _: &mut LlmChatMessage = convo_volatile_changed[1]
         .set_content("Volatile runtime notice: screen ON, camera front".to_string());
-    let (_, body_b): (String, Value) =
-        build_provider_request_payload(&anth_profile, &convo_volatile_changed, &tools, true);
+    let (_, body_b): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &anth_profile,
+        &convo_volatile_changed,
+        &tools,
+        true,
+    );
     let sys_blocks_b: &[Value] = body_b
         .get(JKEY_SYSTEM)
         .and_then(|v: &Value| v.as_array())
@@ -3148,8 +3185,10 @@ fn prompt_cache_99_telemetry_hit_rate_across_anthropic_openai_deepseek_and_gemin
             "output_tokens": 40
         }
     });
-    let anth_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::AnthropicMessages, &anth_json);
+    let anth_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::AnthropicMessages,
+        &anth_json,
+    );
     assert_eq!(anth_resp.get_prompt_tokens(), 10_000);
     assert_eq!(anth_resp.get_cache_read_tokens(), 9_900);
     assert_eq!(anth_resp.get_cache_creation_tokens(), 0);
@@ -3162,8 +3201,10 @@ fn prompt_cache_99_telemetry_hit_rate_across_anthropic_openai_deepseek_and_gemin
             "prompt_tokens_details": {"cached_tokens": 9900}
         }
     });
-    let oai_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &oai_json);
+    let oai_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiChat,
+        &oai_json,
+    );
     assert_eq!(oai_resp.get_prompt_tokens(), 10_000);
     assert_eq!(oai_resp.get_cache_read_tokens(), 9_900);
 
@@ -3176,8 +3217,10 @@ fn prompt_cache_99_telemetry_hit_rate_across_anthropic_openai_deepseek_and_gemin
             "prompt_cache_miss_tokens": 100
         }
     });
-    let ds_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &deepseek_json);
+    let ds_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiChat,
+        &deepseek_json,
+    );
     assert_eq!(ds_resp.get_prompt_tokens(), 10_000);
     assert_eq!(ds_resp.get_cache_read_tokens(), 9_900);
 
@@ -3196,8 +3239,10 @@ fn prompt_cache_99_telemetry_hit_rate_across_anthropic_openai_deepseek_and_gemin
             "cachedContentTokenCount": 9900
         }
     });
-    let gem_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::GeminiGenerateContent, &gem_json);
+    let gem_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::GeminiGenerateContent,
+        &gem_json,
+    );
     assert_eq!(gem_resp.get_prompt_tokens(), 10_000);
     assert_eq!(gem_resp.get_cache_read_tokens(), 9_900);
 
@@ -3230,8 +3275,10 @@ fn server_authoritative_cache_usage_parses_deepseek_proxy_and_sse_accurately() {
             "prompt_cache_miss_tokens": 200
         }
     });
-    let ds_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &deepseek_json);
+    let ds_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiChat,
+        &deepseek_json,
+    );
     assert_eq!(ds_resp.get_prompt_tokens(), 1000);
     assert_eq!(ds_resp.get_cache_read_tokens(), 800);
 
@@ -3244,8 +3291,10 @@ fn server_authoritative_cache_usage_parses_deepseek_proxy_and_sse_accurately() {
             "cache_creation_input_tokens": 50
         }
     });
-    let proxy_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &proxy_json);
+    let proxy_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiChat,
+        &proxy_json,
+    );
     assert_eq!(proxy_resp.get_prompt_tokens(), 500);
     assert_eq!(proxy_resp.get_cache_read_tokens(), 350);
     assert_eq!(proxy_resp.get_cache_creation_tokens(), 50);
@@ -3262,8 +3311,10 @@ fn server_authoritative_cache_usage_parses_deepseek_proxy_and_sse_accurately() {
             }
         }
     });
-    let resp_api: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiResponses, &responses_json);
+    let resp_api: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiResponses,
+        &responses_json,
+    );
     assert_eq!(resp_api.get_prompt_tokens(), 2000);
     assert_eq!(resp_api.get_cache_read_tokens(), 1500);
     assert_eq!(resp_api.get_cache_creation_tokens(), 100);
@@ -3318,14 +3369,16 @@ fn static_system_env_block_populates_os_arch_shell_and_stays_cache_stable() {
     );
     let ios_env_block: String = build_static_system_environment_block(&ios_engine);
     assert!(ios_env_block.contains("sandboxed"));
-    let sys_before: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    let sys_before: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, None);
     assert!(sys_before[0].get_content().contains(&env_block));
 
     engine.set_screen_share_enabled(true);
     let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
         mode: PermissionMode::Yolo,
     });
-    let sys_after: Vec<LlmChatMessage> = compose_system_context_messages(&engine, None);
+    let sys_after: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_messages(&engine, None);
     assert_eq!(sys_before[0].get_content(), sys_after[0].get_content());
 
     let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
@@ -3361,8 +3414,10 @@ fn static_system_env_block_populates_os_arch_shell_and_stays_cache_stable() {
             }
         }
     });
-    let gw_resp: ProviderStepResponse =
-        parse_provider_response_detailed(ProviderWireApi::OpenAiChat, &gw_json);
+    let gw_resp: ProviderStepResponse = ProviderStepResponse::parse_provider_response_detailed(
+        ProviderWireApi::OpenAiChat,
+        &gw_json,
+    );
     assert_eq!(gw_resp.get_prompt_tokens(), 1200);
     assert_eq!(gw_resp.get_cache_read_tokens(), 960);
 
@@ -3400,7 +3455,7 @@ fn multi_step_turn_tracks_final_step_context_size_separately_from_cumulative_pro
     let mut charter: TaskCharter = TaskCharter::default();
     let bb: CoordinationBlackboard = CoordinationBlackboard::default();
     let cancel: AtomicBool = AtomicBool::new(false);
-    let turn: LlmAgentTurnResult = run_agent_turn_streaming_coordinated(
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
         &history,

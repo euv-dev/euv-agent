@@ -73,7 +73,7 @@ impl AgentPlugin for TerminalPlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         let args: &str = request.get_args().trim();
         let mode_label: &str = permission_mode_label(host.get_permission_mode());
         match trigger.as_str() {

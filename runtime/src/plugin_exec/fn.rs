@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `SharedToolExecutor` - Shared reference-counted external tool executor handle.
 #[must_use]
-pub fn create_shared_tool_executor(engine: AgentRuntimeEngine) -> SharedToolExecutor {
+pub(crate) fn create_shared_tool_executor(engine: AgentRuntimeEngine) -> SharedToolExecutor {
     Arc::new(RuntimeExternalToolExecutor::new(engine))
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn render_template_owned(template: &str, vars: &[(String, String)]) -
         .iter()
         .map(|(k, v): &(String, String)| (k.as_str(), v.as_str()))
         .collect();
-    render_template_vars(template, &refs)
+    ExternalDynamicPlugin::render_template_vars(template, &refs)
 }
 
 /// Renders template placeholders inside a declarative [`DynamicUiBlock`] using owned pairs.
@@ -120,7 +120,7 @@ pub(crate) fn render_block_owned(
         .iter()
         .map(|(k, v): &(String, String)| (k.as_str(), v.as_str()))
         .collect();
-    render_block_template_vars(block, &refs)
+    ExternalDynamicPlugin::render_block_template_vars(block, &refs)
 }
 
 /// Executes a pure declarative [`DynamicToolTransport::StaticTemplate`] transport cleanly on all platforms.
@@ -269,7 +269,7 @@ pub(crate) fn execute_cli_tool(
         None
     } else {
         let safe_rel: String =
-            sanitize_plugin_rel_path(cwd_relative).map_err(|err: PluginActionError| {
+            PluginManifest::sanitize_rel_path(cwd_relative).map_err(|err: PluginActionError| {
                 PluginActionError::ExecutionFailed {
                     detail: format!(
                         "unsafe cwd_relative for tool '{tool_name}': {}",

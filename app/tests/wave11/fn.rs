@@ -390,7 +390,7 @@ fn wave11_real_two_instance_pc_mobile_qr_pair_proxy_approval_and_cold_restart() 
     let temp_mobile_home: PathBuf = make_app_temp_dir("wave11-mobile-home");
     seed_sample_workspace(&temp_pc_ws);
     seed_sample_workspace(&temp_mobile_ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let llm_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let llm_addr: SocketAddr = llm_listener.local_addr().unwrap();
     let llm_base_url: String = format!("http://{llm_addr}/v1");
@@ -483,7 +483,7 @@ fn wave11_real_two_instance_pc_mobile_qr_pair_proxy_approval_and_cold_restart() 
         .get_untracked()
         .expect("PC QR matrix must be populated");
     assert_iso_18004_qr_matrix(&pc_qr_matrix);
-    let encoded_matrix: QrCodeMatrix = encode_qr_matrix(&qr_uri).unwrap();
+    let encoded_matrix: QrCodeMatrix = QrCodeMatrix::encode(&qr_uri).unwrap();
     assert_eq!(pc_qr_matrix, encoded_matrix);
     let mobile_state: AgentClientState = AgentClientState::initialize(
         temp_mobile_ws.clone(),
@@ -504,7 +504,7 @@ fn wave11_real_two_instance_pc_mobile_qr_pair_proxy_approval_and_cold_restart() 
     assert_eq!(mobile_state.get_paired_pcs().get_untracked().len(), 1);
     let mobile_paired_path: PathBuf = mobile_state.active_paired_pcs_path();
     assert!(mobile_paired_path.exists());
-    let disk_paired_store: PairedPcStore = load_paired_pcs(&mobile_paired_path);
+    let disk_paired_store: PairedPcStore = QrCodeMatrix::load_paired_pcs(&mobile_paired_path);
     assert_eq!(disk_paired_store.get_peers().len(), 1);
     assert_eq!(
         disk_paired_store.get_peers()[0].get_id(),
@@ -765,7 +765,7 @@ fn git_workspace_statuses_survive_fast_path_for_root_and_nested_workspace() {
     fs::create_dir_all(&nested_workspace).unwrap();
     fs::write(repo_root.join("dirty.txt"), "dirty\n").unwrap();
     for workspace in [repo_root.clone(), nested_workspace] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let state: AgentClientState = AgentClientState::initialize(
             workspace,
             None,
@@ -866,7 +866,7 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
     }
     let mut all_violations: Vec<String> = Vec::new();
     for (platform, vw, vh, safe_area) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -877,7 +877,7 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
         );
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let _: bool = state
             .get_paired_pcs()
             .set(vec![peer_a.clone(), peer_b.clone()]);
@@ -1000,7 +1000,7 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
 #[test]
 fn state_deferred_init_debounced_threads_and_active_title_sync() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let root: PathBuf = make_app_temp_dir("state-deferred-init");
     let ws: PathBuf = root.join("ws");
     let home: PathBuf = root.join("home");
@@ -1040,7 +1040,7 @@ fn state_deferred_init_debounced_threads_and_active_title_sync() {
             .is_empty()
     );
     headless_state.run_deferred_post_frame1_init();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let state: AgentClientState = AgentClientState::initialize_deferred(
         ws.clone(),
         Some(home.clone()),
@@ -1108,7 +1108,7 @@ fn state_deferred_init_debounced_threads_and_active_title_sync() {
             .get_max_concurrent_agents(),
         4
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let reloaded: AgentClientState = AgentClientState::initialize_deferred(
         ws.clone(),
         Some(home.clone()),
@@ -1125,7 +1125,7 @@ fn state_deferred_init_debounced_threads_and_active_title_sync() {
 #[test]
 fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let root: PathBuf = make_app_temp_dir("state-voice-setters");
     let ws: PathBuf = root.join("ws");
     let home: PathBuf = root.join("home");
@@ -1178,7 +1178,7 @@ fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
         state.get_voice_notice().get_untracked(),
         state.get_voice_studio_notice().get_untracked()
     );
-    let presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    let presets: Vec<ProviderPresetSpec> = ModelConfigStore::default_provider_presets();
     state.apply_provider_preset(&presets[0]);
     let _: bool = state
         .get_model_form_base_url()
@@ -1317,7 +1317,7 @@ fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
 #[test]
 fn state_voice_call_orb_telemetry_and_mic_error_surfacing() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("state-orb-telemetry");
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),
@@ -1400,7 +1400,7 @@ fn state_voice_call_orb_telemetry_and_mic_error_surfacing() {
 
 #[test]
 fn agent_defaults_to_system_theme_and_updates_dynamically_without_restart() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("sys-theme-agent");
     let mut window_cfg: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = window_cfg
@@ -1548,7 +1548,7 @@ fn agent_defaults_to_system_theme_and_updates_dynamically_without_restart() {
 
 #[test]
 fn voice_call_background_barge_in_cancels_turn_and_idle_poll_avoids_churn() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("voice-bargein-bg");
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),
@@ -1644,7 +1644,7 @@ fn voice_call_background_barge_in_cancels_turn_and_idle_poll_avoids_churn() {
 
 #[test]
 fn chat_bubble_shrink_wraps_and_sidebar_footer_stays_pinned_outside_scroll() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("chat-wrap-sidebar-pin");
     let mut window_cfg: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = window_cfg
@@ -1800,7 +1800,7 @@ fn topology_dag_layout_cache_reuses_and_invalidates_and_emoji_renders_verbatim()
 
     let ws: PathBuf = make_app_temp_dir("round6-emoji-verbatim");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -1809,7 +1809,8 @@ fn topology_dag_layout_cache_reuses_and_invalidates_and_emoji_renders_verbatim()
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let emoji_sample: &str = "Ship 🚀👨‍👩‍👧‍👦👍🏽🇨🇳";
     state.push_chat_turn(ChatRole::User, "You", emoji_sample.to_string(), Vec::new());
     let _: FrameStats = settle_app_animations(&mut app);
@@ -1824,7 +1825,7 @@ fn topology_dag_layout_cache_reuses_and_invalidates_and_emoji_renders_verbatim()
 fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
     let ws: PathBuf = make_app_temp_dir("round7-isolation-sticky-overflow");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -1833,8 +1834,9 @@ fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
         ws.clone(),
         PermissionMode::AskAlways,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
-    let presets: Vec<ProviderPresetSpec> = default_provider_presets();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    let presets: Vec<ProviderPresetSpec> = ModelConfigStore::default_provider_presets();
     state.apply_provider_preset(&presets[0]);
     assert!(
         state.get_model_form_api_key().get_untracked().is_empty(),
@@ -2151,7 +2153,7 @@ fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
         PermissionMode::AutoSafe,
     );
     let (mut mobile_app, mobile_state): (App, AgentClientState) =
-        create_agent_app_for_platform(mobile_spec).unwrap();
+        AgentClientState::create_app_for_platform(mobile_spec).unwrap();
     let _: bool = mobile_state
         .get_queued_user_prompts()
         .set(vec!["queued narrow test".to_string()]);
@@ -2212,7 +2214,7 @@ fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
 
 #[test]
 fn round7_session_isolation_remote_approval_async_and_voice_poll_throttle_coverage() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let ws: PathBuf = env::temp_dir().join(format!(
         "euv-agent-round7-cov-{}",
         SystemTime::now()
@@ -2229,7 +2231,8 @@ fn round7_session_isolation_remote_approval_async_and_voice_poll_throttle_covera
         ws.clone(),
         PermissionMode::AskAlways,
     );
-    let (_app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let tid_a: String = state.get_active_thread_id().get_untracked();
     let tid_b: String = state.create_new_thread();
     assert_eq!(
@@ -2928,7 +2931,7 @@ fn layout_containment_tabs_equal_buttons_slots_and_transitions_audit() {
         (PlatformKind::Android, 360u32, 800u32),
         (PlatformKind::MacOs, 1280u32, 820u32),
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             plat,
             RenderMode::Software,
@@ -2939,7 +2942,7 @@ fn layout_containment_tabs_equal_buttons_slots_and_transitions_audit() {
         );
         spec.set_initial_scale(1.0);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let mut reduced_prefs: UserPreferences = state.get_user_preferences().get_untracked();
         let _: &mut UserPreferences = reduced_prefs.set_reduced_motion(true);
         state.update_preferences(reduced_prefs);
@@ -3052,7 +3055,7 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
             SafeAreaInsets::new(44.0, 0.0, 34.0, 0.0),
         ),
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut spec: AgentBootSpec = AgentBootSpec::new(
             plat,
             RenderMode::Software,
@@ -3063,7 +3066,7 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
         );
         spec.set_initial_scale(1.0);
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
         let _: &mut UserPreferences = prefs.set_reduced_motion(true).set_theme_mode(if dark {
             "dark".to_string()

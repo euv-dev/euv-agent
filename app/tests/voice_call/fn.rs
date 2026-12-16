@@ -3,6 +3,8 @@ use super::*;
 fn assert_display_list_finite_and_crisp(dl: &DisplayList) {
     assert!(!dl.get_commands().is_empty());
     let mut box_shadow_count: usize = 0;
+    let mut circle_count: usize = 0;
+    let mut ring_count: usize = 0;
     let mut line_count: usize = 0;
     let mut clip_depth: i32 = 0;
     for cmd in dl.get_commands() {
@@ -35,12 +37,14 @@ fn assert_display_list_finite_and_crisp(dl: &DisplayList) {
                 border,
                 ..
             } => {
+                ring_count += 1;
                 assert!(rect.get_x().is_finite() && rect.get_y().is_finite());
                 assert!(rect.get_width().is_finite() && rect.get_height().is_finite());
                 assert!(radius.max_radius().is_finite());
                 assert!(border.get_width().is_finite());
             }
             DrawCommand::Circle { center, radius, .. } => {
+                circle_count += 1;
                 assert!(center.get_x().is_finite() && center.get_y().is_finite());
                 assert!(radius.is_finite() && *radius >= 0.0);
             }
@@ -78,8 +82,19 @@ fn assert_display_list_finite_and_crisp(dl: &DisplayList) {
         }
     }
     assert_eq!(clip_depth, 0);
-    assert!(box_shadow_count >= 5);
-    assert!(line_count >= VCALL_ORB_PERIMETER_POINTS * 2);
+    assert_eq!(
+        box_shadow_count, 0,
+        "orb must avoid stacked BoxShadow graininess"
+    );
+    assert!(
+        circle_count >= 16,
+        "orb must render multi-shell smooth anti-aliased radial blooms"
+    );
+    assert!(
+        ring_count > VCALL_ORB_RIPPLE_COUNT,
+        "orb must emit wide expanding acoustic ripple rings plus crisp glass rim"
+    );
+    assert!(line_count >= VCALL_ORB_SPEC_ARC_STEPS);
 }
 
 #[test]
@@ -448,7 +463,7 @@ fn voice_call_overlay_60fps_tick_and_responsive_layout_zero_overlap() {
             .set_initial_scale(2.0)
             .set_safe_area(SafeAreaInsets::new(safe_top, 0.0, safe_bot, 0.0));
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
         let _: FrameStats = settle_app_animations(&mut app);
         state.start_voice_call();
         let _: FrameStats = settle_app_animations(&mut app);
@@ -658,7 +673,7 @@ fn voice_call_overlay_cycles_all_states_locales_themes_and_telemetry_fallbacks()
         .set_initial_scale(2.0)
         .set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = settle_app_animations(&mut app);

@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `bool` - `true` if `raw` references a non-empty secret vault key.
 #[must_use]
-pub fn is_secret_ref(raw: &str) -> bool {
+pub(crate) fn is_secret_ref(raw: &str) -> bool {
     parse_secret_ref(raw).is_some()
 }
 
@@ -24,7 +24,7 @@ pub fn is_secret_ref(raw: &str) -> bool {
 ///
 /// - `Option<&str>` - Trimmed key identifier inside `{secret:...}`, or `None`.
 #[must_use]
-pub fn parse_secret_ref(raw: &str) -> Option<&str> {
+pub(crate) fn parse_secret_ref(raw: &str) -> Option<&str> {
     let trimmed: &str = raw.trim();
     let inner: &str = trimmed
         .strip_prefix(SECRET_REF_PREFIX)?
@@ -46,7 +46,7 @@ pub fn parse_secret_ref(raw: &str) -> Option<&str> {
 ///
 /// - `String` - Formatted `{secret:<key_id>}` reference token.
 #[must_use]
-pub fn make_secret_ref(key_id: &str) -> String {
+pub(crate) fn make_secret_ref(key_id: &str) -> String {
     let clean: &str = key_id.trim();
     format!("{SECRET_REF_PREFIX}{clean}{SECRET_REF_SUFFIX}")
 }
@@ -61,7 +61,7 @@ pub fn make_secret_ref(key_id: &str) -> String {
 ///
 /// - `bool` - `true` when `raw` references an environment variable rather than a plaintext secret.
 #[must_use]
-pub fn is_env_ref(raw: &str) -> bool {
+pub(crate) fn is_env_ref(raw: &str) -> bool {
     let trimmed: &str = raw.trim();
     if let Some(inner) = trimmed
         .strip_prefix(ENV_REF_PREFIX)
@@ -82,7 +82,7 @@ pub fn is_env_ref(raw: &str) -> bool {
 ///
 /// - `String` - Canonical vault key identifier.
 #[must_use]
-pub fn model_api_key_secret_id(profile_id: &str) -> String {
+pub(crate) fn model_api_key_secret_id(profile_id: &str) -> String {
     let clean: String = profile_id
         .trim()
         .chars()

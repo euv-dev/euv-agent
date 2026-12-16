@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `ProgressiveContextState` - Discovered Tier 0 index with strictly zero built-ins and zero Tier 1 bodies loaded.
 #[must_use]
-pub fn scan_tier0_metadata(
+pub(crate) fn scan_tier0_metadata(
     workspace_root: &Path,
     user_home: Option<&Path>,
 ) -> ProgressiveContextState {
@@ -23,7 +23,7 @@ pub fn scan_tier0_metadata(
                 &mut state,
                 &full,
                 rel_file,
-                vendor_from_tag(vendor_tag),
+                ParsedFrontmatter::vendor_from_tag(vendor_tag),
                 RuleScope::WorkspaceRoot,
                 RuleActivationKind::AlwaysOn,
             );
@@ -61,7 +61,7 @@ pub fn scan_tier0_metadata(
             scan_rule_dir(
                 &mut state,
                 &candidate_dir,
-                vendor_from_tag(vendor_tag),
+                ParsedFrontmatter::vendor_from_tag(vendor_tag),
                 RuleScope::WorkspaceRoot,
             );
         }
@@ -73,7 +73,7 @@ pub fn scan_tier0_metadata(
             scan_skill_dir(
                 &mut state,
                 &candidate_dir,
-                vendor_from_tag(vendor_tag),
+                ParsedFrontmatter::vendor_from_tag(vendor_tag),
                 RuleScope::WorkspaceRoot,
                 &mut seen_skill_entries,
             );
@@ -87,7 +87,7 @@ pub fn scan_tier0_metadata(
                 scan_rule_dir(
                     &mut state,
                     &candidate_dir,
-                    vendor_from_tag(vendor_tag),
+                    ParsedFrontmatter::vendor_from_tag(vendor_tag),
                     RuleScope::GlobalUser,
                 );
             }
@@ -99,7 +99,7 @@ pub fn scan_tier0_metadata(
                 scan_skill_dir(
                     &mut state,
                     &candidate_dir,
-                    vendor_from_tag(vendor_tag),
+                    ParsedFrontmatter::vendor_from_tag(vendor_tag),
                     RuleScope::GlobalUser,
                     &mut seen_skill_entries,
                 );
@@ -120,7 +120,10 @@ pub fn scan_tier0_metadata(
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on success or discovery/filesystem error.
-pub fn load_tier1_skill(state: &mut ProgressiveContextState, skill_id: &str) -> Result<(), String> {
+pub(crate) fn load_tier1_skill(
+    state: &mut ProgressiveContextState,
+    skill_id: &str,
+) -> Result<(), String> {
     let maybe_path: Option<String> = state
         .get_discovered()
         .iter()
@@ -131,7 +134,7 @@ pub fn load_tier1_skill(state: &mut ProgressiveContextState, skill_id: &str) -> 
     };
     let raw: String = fs::read_to_string(&entry_path)
         .map_err(|_: io::Error| ERR_READ_SKILL_FAILED.to_string())?;
-    let parsed: ParsedFrontmatter = parse_frontmatter(&raw);
+    let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(&raw);
     let body: String = if parsed.get_body().trim().is_empty() {
         raw
     } else {
@@ -151,12 +154,12 @@ pub fn load_tier1_skill(state: &mut ProgressiveContextState, skill_id: &str) -> 
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on success or safety/filesystem error.
-pub fn load_tier2_resource(
+pub(crate) fn load_tier2_resource(
     state: &mut ProgressiveContextState,
     skill_id: &str,
     rel_path: &str,
 ) -> Result<(), String> {
-    if !is_safe_resource_rel_path(rel_path) {
+    if !ParsedFrontmatter::is_safe_resource_rel_path(rel_path) {
         return Err(ERR_INVALID_RESOURCE_PATH.to_string());
     }
     let maybe_root: Option<String> = state
@@ -187,7 +190,7 @@ pub fn load_tier2_resource(
 /// # Returns
 ///
 /// - `usize` - Number of valid filesystem-backed plugin skills indexed into Tier 0 metadata.
-pub fn register_plugin_skill_packs(
+pub(crate) fn register_plugin_skill_packs(
     state: &mut ProgressiveContextState,
     plugin_id: &str,
     plugin_root: &Path,
@@ -195,7 +198,8 @@ pub fn register_plugin_skill_packs(
 ) -> usize {
     let mut registered: usize = 0;
     for pack in packs.iter() {
-        let Ok(clean_rel) = sanitize_plugin_rel_path(pack.get_relative_markdown_path()) else {
+        let Ok(clean_rel) = PluginManifest::sanitize_rel_path(pack.get_relative_markdown_path())
+        else {
             continue;
         };
         let entry_file: PathBuf = plugin_root.join(&clean_rel);
@@ -204,7 +208,7 @@ pub fn register_plugin_skill_packs(
         }
         let skill_root: &Path = entry_file.parent().unwrap_or(plugin_root);
         let prefix: String = peek_metadata_prefix(&entry_file);
-        let parsed: ParsedFrontmatter = parse_frontmatter(&prefix);
+        let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(&prefix);
         let name: String = if !pack.get_name().trim().is_empty() {
             pack.get_name().trim().to_string()
         } else if !parsed.get_name().trim().is_empty() {
@@ -230,7 +234,10 @@ pub fn register_plugin_skill_packs(
             entry_file.to_string_lossy().to_string(),
         );
         meta.set_root_dir(skill_root.to_string_lossy().to_string());
-        meta.set_estimated_meta_tokens(estimate_tokens(&name) + estimate_tokens(&description));
+        meta.set_estimated_meta_tokens(
+            ParsedFrontmatter::estimate_tokens(&name)
+                + ParsedFrontmatter::estimate_tokens(&description),
+        );
         meta.set_resource_paths(resources);
         meta.set_globs(parsed.get_globs().clone());
         meta.set_activation(parsed.get_activation());
@@ -250,7 +257,7 @@ pub fn register_plugin_skill_packs(
 /// # Returns
 ///
 /// - `usize` - Total count of enabled plugin skills indexed into Tier 0 metadata.
-pub fn register_enabled_registry_skill_packs(
+pub(crate) fn register_enabled_registry_skill_packs(
     state: &mut ProgressiveContextState,
     registry: &PluginRegistry,
 ) -> usize {
@@ -320,7 +327,7 @@ fn register_rule_file(
     default_activation: RuleActivationKind,
 ) {
     let prefix: String = peek_metadata_prefix(file_path);
-    let parsed: ParsedFrontmatter = parse_frontmatter(&prefix);
+    let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(&prefix);
     let name: String = if parsed.get_name().is_empty() {
         fallback_name.to_string()
     } else {
@@ -354,7 +361,10 @@ fn register_rule_file(
         file_path.to_string_lossy().to_string(),
     );
     meta.set_root_dir(root_dir);
-    meta.set_estimated_meta_tokens(estimate_tokens(&name) + estimate_tokens(&description));
+    meta.set_estimated_meta_tokens(
+        ParsedFrontmatter::estimate_tokens(&name)
+            + ParsedFrontmatter::estimate_tokens(&description),
+    );
     meta.set_globs(parsed.get_globs().clone());
     meta.set_activation(activation);
     state.register_discovered(meta);
@@ -450,7 +460,7 @@ fn scan_skill_dir(
             .unwrap_or(SKILL_ENTRY_FILE_NAME)
             .to_string();
         let prefix: String = peek_metadata_prefix(&entry_file);
-        let parsed: ParsedFrontmatter = parse_frontmatter(&prefix);
+        let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(&prefix);
         let name: String = if parsed.get_name().is_empty() {
             dir_name.clone()
         } else {
@@ -471,7 +481,10 @@ fn scan_skill_dir(
             entry_file.to_string_lossy().to_string(),
         );
         meta.set_root_dir(skill_root.to_string_lossy().to_string());
-        meta.set_estimated_meta_tokens(estimate_tokens(&name) + estimate_tokens(&description));
+        meta.set_estimated_meta_tokens(
+            ParsedFrontmatter::estimate_tokens(&name)
+                + ParsedFrontmatter::estimate_tokens(&description),
+        );
         meta.set_resource_paths(resources);
         meta.set_globs(parsed.get_globs().clone());
         meta.set_activation(parsed.get_activation());
@@ -543,7 +556,8 @@ fn collect_skill_subfiles(
             && let Ok(rel) = path.strip_prefix(skill_root)
         {
             let norm: String = rel.to_string_lossy().replace('\\', "/");
-            if norm != SKILL_ENTRY_FILE_NAME && is_safe_resource_rel_path(&norm) {
+            if norm != SKILL_ENTRY_FILE_NAME && ParsedFrontmatter::is_safe_resource_rel_path(&norm)
+            {
                 found.push(norm);
             }
         }

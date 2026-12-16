@@ -633,3 +633,49 @@ impl DotAgentsSkillStore {
         Ok(item)
     }
 }
+
+/// Static associated API wrappers on `DotAgentsSkillStore`.
+impl DotAgentsSkillStore {
+    /// Resolves the active user home directory on native platforms for `~/.agents/skills/` and `~/.euv-agent/`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Resolved home directory path, or `None` when unavailable.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn default_user_home() -> Option<PathBuf> {
+        default_skill_user_home()
+    }
+
+    /// Returns `None` for the user home directory on WebAssembly targets.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Always `None` on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn default_user_home() -> Option<PathBuf> {
+        default_skill_user_home()
+    }
+
+    /// Resolves a cross-scope duplicate skill existing in both `<workspace>/.agents/skills/` and `~/.agents/skills/`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Active workspace root directory.
+    /// - `&str` - Duplicated skill name.
+    /// - `SkillInstallScope` - Scope whose copy keeps the original skill name.
+    /// - `bool` - When `true`, auto-renames the opposite scope's copy to `<name>-2`; when `false`, deletes the opposite scope's copy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` once the cross-scope duplicate is resolved.
+    pub fn resolve_cross_scope_duplicate_in_workspace(
+        workspace_root: &Path,
+        skill_name: &str,
+        keep_scope: SkillInstallScope,
+        auto_rename_other: bool,
+    ) -> Result<(), String> {
+        resolve_cross_scope_duplicate(workspace_root, skill_name, keep_scope, auto_rename_other)
+    }
+}

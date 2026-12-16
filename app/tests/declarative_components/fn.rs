@@ -5,7 +5,7 @@ fn declarative_components_lifecycle_freeze_and_event_store_work() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("declarative_lifecycle");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -14,7 +14,8 @@ fn declarative_components_lifecycle_freeze_and_event_store_work() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let root_comp: AgentWorkspaceRoot = AgentWorkspaceRoot::init_props().state(state.clone());
     const {
         assert!(AgentWorkspaceRoot::NEEDS_LIFECYCLE);
@@ -103,7 +104,7 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("declarative_props");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -112,13 +113,14 @@ fn declarative_components_render_populated_and_default_props_cleanly() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let state_for_mount: AgentClientState = state.clone();
     let root_node: NodeId = app.mount(move || {
         let local_counter: LocalState<u32> = state!(1u32);
         let doubled: Memo<u32> = computed!((local_counter) -> u32 => move |v: u32| v * 2);
-        assert_eq!(untracked(|| doubled.get()), 2);
+        assert_eq!(ReactiveRuntime::untracked(|| doubled.get()), 2);
         let fallback_nodes: Vec<NodeId> = vec![
             view! { AgentWorkspaceRoot {} },
             view! { ChatPanel { tokens: tokens } },
@@ -354,7 +356,7 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("declarative_compat");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -363,8 +365,9 @@ fn declarative_compat_wrappers_and_dynamic_blocks_render_cleanly() {
         ws.clone(),
         PermissionMode::AutoSafe,
     );
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let diff_summary: FileDiffPayload = FileDiffPayload::new(
         "src/lib.rs".to_string(),
         "fn a() {}\n".to_string(),

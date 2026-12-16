@@ -6,7 +6,7 @@ fn full_uninstall_reinstall_round_trip_preserves_all_configs_state_and_downloads
     let persistent_home: PathBuf = make_app_temp_dir("persist-reinstall-home");
     let sandbox_v1: PathBuf = make_app_temp_dir("persist-sandbox-v1");
     seed_sample_workspace(&sandbox_v1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec_v1: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Android,
         RenderMode::Software,
@@ -16,7 +16,8 @@ fn full_uninstall_reinstall_round_trip_preserves_all_configs_state_and_downloads
         PermissionMode::AutoSafe,
     );
     let (_app_v1, state_v1): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec_v1, Some(persistent_home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec_v1, Some(persistent_home.clone()))
+            .unwrap();
     assert!(
         state_v1
             .get_persistent_storage_survives_uninstall()
@@ -148,7 +149,7 @@ fn full_uninstall_reinstall_round_trip_preserves_all_configs_state_and_downloads
     assert!(!sandbox_v1.exists());
     let sandbox_v2: PathBuf = make_app_temp_dir("persist-sandbox-v2");
     seed_sample_workspace(&sandbox_v2);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec_v2: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Android,
         RenderMode::Software,
@@ -158,7 +159,8 @@ fn full_uninstall_reinstall_round_trip_preserves_all_configs_state_and_downloads
         PermissionMode::AutoSafe,
     );
     let (_app_v2, state_v2): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec_v2, Some(persistent_home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec_v2, Some(persistent_home.clone()))
+            .unwrap();
     let restored_models: ModelConfigStore = state_v2.get_model_store().get_untracked();
     assert_eq!(restored_models.get_active_profile_id(), "reinstall-model");
     assert_eq!(
@@ -225,7 +227,7 @@ fn android_relocate_first_install_migrates_sandbox_data_and_rebinds_clones() {
     let shared_home: PathBuf = make_app_temp_dir("android-shared-first");
     let ws: PathBuf = sandbox_home.join("workspace");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Android,
         RenderMode::Software,
@@ -235,7 +237,8 @@ fn android_relocate_first_install_migrates_sandbox_data_and_rebinds_clones() {
         PermissionMode::AutoSafe,
     );
     let (_app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(sandbox_home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(sandbox_home.clone()))
+            .unwrap();
     let cloned_ui_state: AgentClientState = state.clone();
     let mut profile: ModelProviderProfile = ModelProviderProfile::default();
     let _: &mut ModelProviderProfile = profile
@@ -270,7 +273,10 @@ fn android_relocate_first_install_migrates_sandbox_data_and_rebinds_clones() {
     )
     .unwrap();
     let shared_str: String = shared_home.to_string_lossy().into_owned();
-    assert!(on_mobile_persistent_storage_ready(&state, &shared_str));
+    assert!(AgentClientState::on_mobile_persistent_storage_ready(
+        &state,
+        &shared_str
+    ));
     let expected_data_dir: PathBuf = shared_home.join(AGENT_CONFIG_DIR_NAME);
     assert_eq!(
         cloned_ui_state.active_client_config_path(),
@@ -330,7 +336,7 @@ fn android_relocate_reinstall_restores_existing_shared_data_without_clobbering()
     let fresh_sandbox: PathBuf = make_app_temp_dir("android-fresh-sandbox");
     let ws_seed: PathBuf = make_app_temp_dir("android-seed-ws");
     seed_sample_workspace(&ws_seed);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let seed_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Android,
         RenderMode::Software,
@@ -340,7 +346,11 @@ fn android_relocate_reinstall_restores_existing_shared_data_without_clobbering()
         PermissionMode::AutoSafe,
     );
     let (_seed_app, seed_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(seed_spec, Some(existing_shared.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(
+            seed_spec,
+            Some(existing_shared.clone()),
+        )
+        .unwrap();
     let mut prior_model: ModelProviderProfile = ModelProviderProfile::default();
     let _: &mut ModelProviderProfile = prior_model
         .set_id("prior-model".to_string())
@@ -394,7 +404,7 @@ fn android_relocate_reinstall_restores_existing_shared_data_without_clobbering()
     drop(_seed_app);
     let ws_fresh: PathBuf = fresh_sandbox.join("workspace");
     seed_sample_workspace(&ws_fresh);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let fresh_spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::Android,
         RenderMode::Software,
@@ -404,7 +414,11 @@ fn android_relocate_reinstall_restores_existing_shared_data_without_clobbering()
         PermissionMode::AutoSafe,
     );
     let (_fresh_app, fresh_state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(fresh_spec, Some(fresh_sandbox.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(
+            fresh_spec,
+            Some(fresh_sandbox.clone()),
+        )
+        .unwrap();
     let mut fresh_prefs: UserPreferences = fresh_state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences = fresh_prefs
         .set_design_scheme("shadcn".to_string())
@@ -474,7 +488,7 @@ fn settings_persistent_storage_card_renders_cleanly_across_mobile_and_desktop_li
         (PlatformKind::Android, 320_u32, 680_u32),
         (PlatformKind::MacOs, 1440_u32, 900_u32),
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let spec: AgentBootSpec = AgentBootSpec::new(
             platform,
             RenderMode::Software,
@@ -484,7 +498,7 @@ fn settings_persistent_storage_card_renders_cleanly_across_mobile_and_desktop_li
             PermissionMode::AutoSafe,
         );
         let (mut app, state): (App, AgentClientState) =
-            create_agent_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform(spec).unwrap();
         let grant_called: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let grant_flag: Arc<AtomicBool> = Arc::clone(&grant_called);
         state.register_android_grant_persistent_storage_callback(move || {
@@ -507,7 +521,7 @@ fn cold_start_recovery_restores_interrupted_tasks_and_terminal_sessions_with_res
     let home: PathBuf = make_app_temp_dir("cold-start-rec-home");
     let ws: PathBuf = make_app_temp_dir("cold-start-rec-ws");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec1: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -517,7 +531,7 @@ fn cold_start_recovery_restores_interrupted_tasks_and_terminal_sessions_with_res
         PermissionMode::AutoSafe,
     );
     let (_app1, state1): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec1, Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec1, Some(home.clone())).unwrap();
     let active_tid: String = state1.get_active_thread_id().get_untracked();
     state1.checkpoint_in_flight_task(
         "task-cold-1",
@@ -529,7 +543,7 @@ fn cold_start_recovery_restores_interrupted_tasks_and_terminal_sessions_with_res
     state1.checkpoint_terminal_command_start("echo cold-start-ok", &ws.to_string_lossy());
     drop(state1);
     drop(_app1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec2: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -539,7 +553,7 @@ fn cold_start_recovery_restores_interrupted_tasks_and_terminal_sessions_with_res
         PermissionMode::AutoSafe,
     );
     let (mut app2, state2): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec2, Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec2, Some(home.clone())).unwrap();
     let _: FrameStats = settle_app_animations(&mut app2);
     let tasks: Vec<InFlightTaskCheckpoint> =
         state2.get_recovered_interrupted_tasks().get_untracked();

@@ -166,33 +166,43 @@ pub(crate) const VKEY_MESSAGE: &str = "message";
 pub(crate) const VKEY_OK: &str = "ok";
 
 /// JSON key `type`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VKEY_TYPE: &str = "type";
 
 /// JSON key `function`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VKEY_FUNCTION: &str = "function";
 
 /// JSON key `name`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VKEY_NAME: &str = "name";
 
 /// JSON key `description`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VKEY_DESCRIPTION: &str = "description";
 
 /// JSON key `parameters`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VKEY_PARAMETERS: &str = "parameters";
 
 /// JSON key `properties`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VKEY_PROPERTIES: &str = "properties";
 
 /// JSON key `enum`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VKEY_ENUM: &str = "enum";
 
 /// JSON schema type literal `"object"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VVAL_OBJECT: &str = "object";
 
 /// JSON schema type literal `"string"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VVAL_STRING: &str = "string";
 
 /// JSON schema type literal `"function"`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VVAL_FUNCTION: &str = "function";
 
 /// Data URI prefix `"data:"`.
@@ -265,33 +275,43 @@ pub(crate) const FACING_BACK_KEYWORDS: [&str; 9] = [
 ];
 
 /// macOS `system_profiler` top-level JSON key for camera records.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const MACOS_SP_CAMERA_DATA_KEY: &str = "SPCameraDataType";
 
 /// macOS `system_profiler` device name key.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const MACOS_SP_CAMERA_NAME_KEY: &str = "_name";
 
 /// macOS `system_profiler` camera unique ID key.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const MACOS_SP_CAMERA_UID_KEY: &str = "spcamera_unique-id";
 
 /// macOS `system_profiler` camera model ID key.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const MACOS_SP_CAMERA_MODEL_KEY: &str = "spcamera_model-id";
 
 /// `ffmpeg` AVFoundation stderr header introducing video capture devices.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const FFMPEG_AVFOUNDATION_VIDEO_HEADER: &str = "AVFoundation video devices:";
 
 /// `ffmpeg` AVFoundation stderr header introducing audio capture devices.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const FFMPEG_AVFOUNDATION_AUDIO_HEADER: &str = "AVFoundation audio devices:";
 
 /// `ffmpeg` DirectShow stderr header introducing video capture devices.
+#[cfg(any(test, target_os = "windows"))]
 pub(crate) const FFMPEG_DSHOW_VIDEO_HEADER: &str = "DirectShow video devices";
 
 /// `ffmpeg` DirectShow stderr header introducing audio capture devices.
+#[cfg(any(test, target_os = "windows"))]
 pub(crate) const FFMPEG_DSHOW_AUDIO_HEADER: &str = "DirectShow audio devices";
 
 /// `ffmpeg` DirectShow alternate device marker line skipped during enumeration.
+#[cfg(any(test, target_os = "windows"))]
 pub(crate) const FFMPEG_DSHOW_ALT_NAME_MARKER: &str = "Alternative name";
 
 /// `ffmpeg` AVFoundation pseudo-device keyword identifying screen capture entries rather than physical cameras.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const FFMPEG_CAPTURE_SCREEN_PREFIX: &str = "capture screen";
 
 /// Binary name for `ffmpeg`.
@@ -371,6 +391,7 @@ pub(crate) const ARG_SIPS_HORIZONTAL: &str = "horizontal";
 pub(crate) const VISION_COMPACT_DIM_ARG: &str = "960";
 
 /// Substring markers indicating macOS `screencapture` failed due to Screen Recording permissions.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) const MACOS_SCREENCAPTURE_DENIED_MARKERS: [&str; 4] = [
     "could not create image",
     "not permitted",
@@ -407,10 +428,12 @@ pub(crate) const ARG_FFMPEG_VIDEO_SIZE: &str = "-video_size";
 pub(crate) const ARG_FFMPEG_DEFAULT_SIZE: &str = "1280x720";
 
 /// `ffmpeg` scale filter prefix for bounding maximum edge.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_SCALE_FILTER_1280: &str =
     "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease";
 
 /// `ffmpeg` horizontally mirrored scale filter for single-camera front selfie mode.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const ARG_FFMPEG_HFLIP_SCALE_FILTER_1280: &str =
     "hflip,scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease";
 

@@ -193,7 +193,7 @@ impl AgentPlugin for DeepSearchPlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         if trigger != CMD_DEEPSEARCH && trigger != CMD_DS_ALIAS {
             return None;
         }

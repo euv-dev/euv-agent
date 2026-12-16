@@ -14,7 +14,8 @@ fn renders_all_sixteen_dynamic_ai_ui_blocks_cleanly_in_euv_scene() {
         PermissionMode::Yolo,
     );
     spec.set_initial_scale(2.0);
-    let (mut app, state): (App, AgentClientState) = create_agent_app_for_platform(spec).unwrap();
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
     let all_blocks: Vec<DynamicUiBlock> = vec![
         DynamicUiBlock::MetricGrid {
             title: "Telemetry".to_string(),
@@ -129,7 +130,7 @@ fn renders_all_sixteen_dynamic_ai_ui_blocks_cleanly_in_euv_scene() {
     ];
     assert_eq!(all_blocks.len(), 16);
     for block in all_blocks.iter() {
-        assert!(validate_dynamic_ui_block(block).is_ok());
+        assert!(DynamicUiBlock::validate_block(block).is_ok());
     }
     let _: bool = state.get_dynamic_blocks().set(all_blocks);
     let stats: FrameStats = app.step_frame().unwrap();
@@ -152,7 +153,7 @@ fn renders_enriched_live_euv_app_nodes_executes_array_ops_and_client_controls() 
     let home: PathBuf = make_app_temp_dir("dynui-enriched-home");
     let ws: PathBuf = make_app_temp_dir("dynui-enriched-ws");
     seed_sample_workspace(&ws);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -162,7 +163,7 @@ fn renders_enriched_live_euv_app_nodes_executes_array_ops_and_client_controls() 
         PermissionMode::Yolo,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
     let payload: Value = from_str(
         r##"{
             "type": "live_euv_app",
@@ -244,7 +245,7 @@ fn renders_enriched_live_euv_app_nodes_executes_array_ops_and_client_controls() 
         }"##,
     )
     .unwrap();
-    let block: DynamicUiBlock = parse_dynamic_ui_payload(&payload).unwrap();
+    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(&payload).unwrap();
     let _: bool = state.get_dynamic_blocks().set(vec![block]);
     let stats: FrameStats = app.step_frame().unwrap();
     assert!(stats.get_layout_nodes() > 25);

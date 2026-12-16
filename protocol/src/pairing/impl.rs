@@ -598,3 +598,34 @@ impl Default for RemoteHostStateSnapshot {
         }
     }
 }
+
+/// Static associated API wrappers on `PeerPairingPayload`.
+impl PeerPairingPayload {
+    /// Compresses and encodes a [`FullConfigTransferEnvelope`] into a self-contained `euv-agent://config-inline?z=<base64url(zlib(json))>` QR URI.
+    ///
+    /// # Arguments
+    ///
+    /// - `&FullConfigTransferEnvelope` - Full configuration transfer envelope to serialize and compress.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Encoded inline configuration QR URI or serialization/compression error.
+    pub fn encode_config_inline_qr_uri(
+        envelope: &FullConfigTransferEnvelope,
+    ) -> Result<String, String> {
+        encode_config_inline_qr_uri(envelope)
+    }
+
+    /// Parses any scanned QR code payload according to the unified `euv-agent://` protocol into a typed [`EuvAgentQrProtocol`] action.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw scanned QR code URI or legacy JSON pairing payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<EuvAgentQrProtocol, String>` - Typed protocol dispatch target or crisp user-facing validation error.
+    pub fn parse_qr_protocol(raw: &str) -> Result<EuvAgentQrProtocol, String> {
+        parse_euv_agent_qr_protocol(raw)
+    }
+}

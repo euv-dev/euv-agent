@@ -142,8 +142,8 @@ where
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let fg: Color = remap_theme_color(base_fg, tokens, cur_tok);
+        let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let fg: Color = UiThemeState::remap_color(base_fg, tokens, cur_tok);
         draw_app_icon_glyph(glyph, bounds, dl, fg);
     };
     let title_style: Style = style! {
@@ -198,7 +198,7 @@ where
         Paint::Radius(Length::Number(geo.get_radius_sm()))
     }
     .get_paint();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(row_node) {
@@ -220,8 +220,9 @@ where
 /// # Returns
 ///
 /// - `NodeId` - Mounted Command Palette body node handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         CommandPaletteBody {
             state: state.clone()
@@ -242,7 +243,7 @@ pub fn mount_command_palette_body(state: &AgentClientState, tokens: ThemeTokens)
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let query_sig: Signal<String> = state.get_command_palette_query();
@@ -254,8 +255,8 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_tok: ThemeTokens = live_tokens_untracked(live_tok);
-        let fg: Color = remap_theme_color(search_icon_fg, live_tok, cur_tok);
+        let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
+        let fg: Color = UiThemeState::remap_color(search_icon_fg, live_tok, cur_tok);
         draw_app_icon_glyph(AppIconGlyph::Search, bounds, dl, fg);
     };
     let pal_loc: AppLocale = state.active_locale_untracked();
@@ -321,7 +322,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
     let build_results = move || -> Vec<NodeId> {
         let _mode_track: ThemeMode = mode_sig.get();
         let _scheme_track: DesignScheme = scheme_sig.get();
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let needle: String = query_sig.get().trim().to_ascii_lowercase();
@@ -671,7 +672,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
     let build_footer = move || -> Vec<NodeId> {
         let _mode_track: ThemeMode = mode_sig.get();
         let _scheme_track: DesignScheme = scheme_sig.get();
-        let cur_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let count: usize = match_count_sig.get();
         let hint_style: Style = style! {

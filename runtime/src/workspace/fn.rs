@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `&'static str` - Language identifier recognized by `EuvCodeBlock`.
 #[must_use]
-pub fn detect_code_language(file_path: &str) -> &'static str {
+pub(crate) fn detect_code_language(file_path: &str) -> &'static str {
     let ext: String = Path::new(file_path)
         .extension()
         .and_then(|val: &OsStr| val.to_str())
@@ -48,7 +48,10 @@ pub fn detect_code_language(file_path: &str) -> &'static str {
 /// # Returns
 ///
 /// - `Result<PathBuf, String>` - Safe resolved path inside `workspace_root` or traversal error.
-pub fn resolve_workspace_path(workspace_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_workspace_path(
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<PathBuf, String> {
     let trimmed: &str = rel_path.trim().trim_start_matches("./");
     let candidate: PathBuf = if trimmed.is_empty() || trimmed == "." {
         workspace_root.to_path_buf()
@@ -90,7 +93,7 @@ pub fn resolve_workspace_path(workspace_root: &Path, rel_path: &str) -> Result<P
 /// # Returns
 ///
 /// - `Result<FileTreeNode, String>` - Hierarchical workspace directory tree or error.
-pub fn list_directory_tree(
+pub(crate) fn list_directory_tree(
     workspace_root: &Path,
     rel_subpath: &str,
     max_depth: usize,
@@ -192,7 +195,7 @@ fn build_tree_node(
 /// # Returns
 ///
 /// - `Result<FilePreviewPayload, String>` - Preview payload or filesystem error.
-pub fn read_workspace_file(
+pub(crate) fn read_workspace_file(
     workspace_root: &Path,
     rel_path: &str,
     max_bytes: usize,
@@ -263,7 +266,7 @@ pub fn read_workspace_file(
 ///
 /// - `FileDiffPayload` - Full before/after text plus added and removed line counts.
 #[must_use]
-pub fn compute_line_diff(rel_path: &str, old_text: &str, new_text: &str) -> FileDiffPayload {
+pub(crate) fn compute_line_diff(rel_path: &str, old_text: &str, new_text: &str) -> FileDiffPayload {
     let old_lines: Vec<&str> = old_text.lines().collect();
     let new_lines: Vec<&str> = new_text.lines().collect();
     let mut old_counts: HashMap<&str, usize> = HashMap::with_capacity(old_lines.len());
@@ -302,7 +305,7 @@ pub fn compute_line_diff(rel_path: &str, old_text: &str, new_text: &str) -> File
 /// # Returns
 ///
 /// - `Result<(usize, FileDiffPayload), String>` - Written byte count and computed diff payload.
-pub fn write_workspace_file_atomic(
+pub(crate) fn write_workspace_file_atomic(
     workspace_root: &Path,
     rel_path: &str,
     new_content: &str,
@@ -342,7 +345,7 @@ pub fn write_workspace_file_atomic(
 /// # Returns
 ///
 /// - `Result<Vec<String>, String>` - Formatted `rel_path:line: content` hits.
-pub fn search_workspace_text(
+pub(crate) fn search_workspace_text(
     workspace_root: &Path,
     query: &str,
     max_hits: usize,
@@ -431,7 +434,7 @@ fn search_dir_recursive(
 /// - `Option<String>` - Committed UTF-8 file text from `HEAD`, or `None` if untracked or unavailable.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn read_git_head_file(workspace_root: &Path, rel_path: &str) -> Option<String> {
+pub(crate) fn read_git_head_file(workspace_root: &Path, rel_path: &str) -> Option<String> {
     let trimmed: &str = rel_path.trim().trim_start_matches('/');
     if trimmed.is_empty() || trimmed.contains("..") {
         return None;
@@ -461,7 +464,7 @@ pub fn read_git_head_file(workspace_root: &Path, rel_path: &str) -> Option<Strin
 /// - `Option<String>` - Always returns `None` on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn read_git_head_file(_workspace_root: &Path, _rel_path: &str) -> Option<String> {
+pub(crate) fn read_git_head_file(_workspace_root: &Path, _rel_path: &str) -> Option<String> {
     None
 }
 
@@ -476,7 +479,7 @@ pub fn read_git_head_file(_workspace_root: &Path, _rel_path: &str) -> Option<Str
 /// - `String` - Raw porcelain status lines, or empty string when not a Git repository.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn read_workspace_git_porcelain(workspace_root: &Path) -> String {
+pub(crate) fn read_workspace_git_porcelain(workspace_root: &Path) -> String {
     let Ok(out): Result<Output, io::Error> = Command::new(WORKSPACE_GIT_BIN)
         .arg(WORKSPACE_GIT_STATUS)
         .arg(WORKSPACE_GIT_PORCELAIN_FLAG)
@@ -504,7 +507,7 @@ pub fn read_workspace_git_porcelain(workspace_root: &Path) -> String {
 /// - `String` - Always returns an empty string on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn read_workspace_git_porcelain(_workspace_root: &Path) -> String {
+pub(crate) fn read_workspace_git_porcelain(_workspace_root: &Path) -> String {
     String::new()
 }
 
@@ -520,7 +523,7 @@ pub fn read_workspace_git_porcelain(_workspace_root: &Path) -> String {
 ///
 /// - `FileDiffPayload` - Read-only diff payload between `HEAD` (or `current_text` when untracked) and `current_text`.
 #[must_use]
-pub fn compute_workspace_git_diff(
+pub(crate) fn compute_workspace_git_diff(
     workspace_root: &Path,
     rel_path: &str,
     current_text: &str,

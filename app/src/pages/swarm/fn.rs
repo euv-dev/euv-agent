@@ -61,7 +61,7 @@ fn mount_template_button(
     tokens: ThemeTokens,
 ) -> NodeId {
     let on_add_tpl = move |_: &Event| {
-        let tpl: SubAgentProfile = starter_subagent_template(kind);
+        let tpl: SubAgentProfile = SwarmSession::starter_subagent_template(kind);
         let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
         next.upsert_profile(tpl.clone());
         let clean: SubAgentConfigStore = next.sanitized();
@@ -108,7 +108,7 @@ fn mount_profiles_tab(
     notice_sig: Signal<String>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let tpl_researcher: NodeId = mount_template_button(
         SWARM_BTN_TPL_RESEARCHER,
         SUBAGENT_TEMPLATE_RESEARCHER,
@@ -158,7 +158,7 @@ fn mount_profiles_tab(
     let st_cards: AgentClientState = state.clone();
     let sched_cards: AsyncSubAgentScheduler = scheduler.clone();
     let build_profile_cards = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = cur_tok.get_palette();
         let geo: ThemeGeometry = cur_tok.get_geometry();
         let store: SubAgentConfigStore = profiles_sig.get();
@@ -583,7 +583,7 @@ fn mount_roster_kanban_tab(
     notice_sig: Signal<String>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let collab_targets: Signal<String> = Signal::new(String::new());
     let collab_goal: Signal<String> = Signal::new(String::new());
@@ -631,7 +631,7 @@ fn mount_roster_kanban_tab(
             .split(',')
             .map(|part: &str| part.trim().trim_start_matches('@'))
             .filter(|part: &&str| !part.is_empty())
-            .map(normalize_subagent_name)
+            .map(SwarmSession::normalize_subagent_name)
             .collect();
         if target_names.is_empty() {
             target_names = store
@@ -748,7 +748,7 @@ fn mount_roster_kanban_tab(
     };
     let sched_tasks: AsyncSubAgentScheduler = scheduler.clone();
     let build_async_tasks = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let tasks: Vec<AsyncSubAgentTaskRecord> = tasks_sig.get();
@@ -1091,10 +1091,10 @@ fn mount_roster_kanban_tab(
 ///
 /// - `NodeId` - Mounted Collaboration Board tab container.
 fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let swarm_sig: Signal<SwarmSession> = state.get_swarm_session();
     let build_board_children = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = cur_tok.get_palette();
         let geo: ThemeGeometry = cur_tok.get_geometry();
         let session: SwarmSession = swarm_sig.get();
@@ -1282,8 +1282,9 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
 /// # Returns
 ///
 /// - `NodeId` - Mounted scrollable Swarm & Sub-Agents panel handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         SwarmPanel {
             state: state.clone()
@@ -1304,7 +1305,7 @@ pub fn mount_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
     let init_store: SubAgentConfigStore = state.subagent_config_store_snapshot();
@@ -1357,7 +1358,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         }
     };
     let build_notice = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let msg: String = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
@@ -1392,7 +1393,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     let sched_tabs: AsyncSubAgentScheduler = scheduler.clone();
     let prev_swarm_tab: Cell<usize> = Cell::new(active_tab.get_untracked());
     let build_active_tab = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let idx: usize = active_tab.get();
         let switched: bool = prev_swarm_tab.replace(idx) != idx;
         let content: NodeId = match idx {
@@ -1415,7 +1416,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
             ),
         };
         if switched {
-            let ctx_anim: Context = current_context();
+            let ctx_anim: Context = Context::current();
             let reduced: bool = st_tabs.get_reduced_motion().get_untracked();
             ctx_anim.get_scene().with_write(
                 |tree: &mut SceneTree| {
@@ -1438,7 +1439,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
             bind_children: build_active_tab
         }
     };
-    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
+    let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_pad: Edges = Edges::new(
         SPACE_SM,
@@ -1475,7 +1476,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {

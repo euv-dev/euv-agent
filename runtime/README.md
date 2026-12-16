@@ -32,11 +32,11 @@ euv-agent-runtime = { path = "../runtime" }
 ## Usage
 
 ```rust
-use euv_agent_runtime::{builtin_voice_model_catalog, default_models_config_path};
+use euv_agent_runtime::{AgentConfigStore, VoiceEngineHandle};
 
 fn main() {
-    println!("Models config: {}", default_models_config_path().display());
-    println!("Voice catalog entries: {}", builtin_voice_model_catalog().len());
+    println!("Persistent home: {:?}", AgentConfigStore::resolve_persistent_home_dir());
+    println!("Voice catalog entries: {}", VoiceEngineHandle::builtin_model_catalog().len());
 }
 ```
 

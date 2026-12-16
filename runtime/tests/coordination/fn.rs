@@ -97,8 +97,12 @@ fn charter_survives_compaction_and_anchors_recency_with_static_system_prefix() {
         "sk-ant".to_string(),
         "claude-sonnet".to_string(),
     );
-    let (_, anth_body): (String, Value) =
-        build_provider_request_payload(&anth_profile, &after_tool, &[], false);
+    let (_, anth_body): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &anth_profile,
+        &after_tool,
+        &[],
+        false,
+    );
     let anth_sys_blocks: &Vec<Value> = anth_body
         .get(JKEY_SYSTEM)
         .and_then(|v: &Value| v.as_array())
@@ -141,7 +145,7 @@ fn charter_survives_compaction_and_anchors_recency_with_static_system_prefix() {
         "gemini-2.5-pro".to_string(),
     );
     let (_, gem_body): (String, Value) =
-        build_provider_request_payload(&gem_profile, &after_tool, &[], false);
+        ProviderStepResponse::build_provider_request_payload(&gem_profile, &after_tool, &[], false);
     let gem_contents: &Vec<Value> = gem_body
         .get(JKEY_CONTENTS)
         .and_then(|v: &Value| v.as_array())
@@ -442,7 +446,7 @@ fn blackboard_leases_detect_conflicts_deduplicate_facts_and_scope_work_contracts
         true,
     );
     let _: &mut SubAgentProfile = profile.set_max_tool_steps(5);
-    let contract: WorkContract = build_subagent_work_contract(
+    let contract: WorkContract = CoordinationBlackboard::build_subagent_work_contract(
         &profile,
         &charter,
         &bb,

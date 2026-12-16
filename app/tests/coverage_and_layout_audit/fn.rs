@@ -69,31 +69,39 @@ fn mobile_boot_hooks_and_state_management_apis_work_deterministically() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(!has_mobile_background_work(&state));
-    let _: bool = on_mobile_foreground_resume(&state);
+    assert!(!AgentClientState::has_mobile_background_work(&state));
+    let _: bool = AgentClientState::on_mobile_foreground_resume(&state);
     let alt_ws: PathBuf = ws.join("alt-ws");
     fs::create_dir_all(&alt_ws).unwrap();
-    assert!(on_mobile_workspace_directory_picked(
+    assert!(AgentClientState::on_mobile_workspace_directory_picked(
         &state,
         alt_ws.to_string_lossy().as_ref()
     ));
-    assert!(!on_mobile_workspace_directory_picked(&state, "   "));
-    assert!(!on_mobile_qr_code_scanned(&state, "   "));
-    assert!(on_mobile_qr_code_scanned(&state, "not-a-valid-qr"));
+    assert!(!AgentClientState::on_mobile_workspace_directory_picked(
+        &state, "   "
+    ));
+    assert!(!AgentClientState::on_mobile_qr_code_scanned(&state, "   "));
+    assert!(AgentClientState::on_mobile_qr_code_scanned(
+        &state,
+        "not-a-valid-qr"
+    ));
     let qr_payload: String =
         "euv-agent://pair?v=1&endpoint=http%3A%2F%2F127.0.0.1%3A9999&token=tok-1&name=Desktop"
             .to_string();
-    let _: bool = on_mobile_qr_code_scanned(&state, &qr_payload);
+    let _: bool = AgentClientState::on_mobile_qr_code_scanned(&state, &qr_payload);
     let next_home: PathBuf = ws.join("migrated-home");
     fs::create_dir_all(&next_home).unwrap();
-    assert!(on_mobile_persistent_storage_ready(
+    assert!(AgentClientState::on_mobile_persistent_storage_ready(
         &state,
         next_home.to_string_lossy().as_ref()
     ));
-    assert!(!on_mobile_persistent_storage_ready(&state, "   "));
-    let _: bool = on_mobile_vision_frame_captured(&state, "camera", "front", "AAAA");
+    assert!(!AgentClientState::on_mobile_persistent_storage_ready(
+        &state, "   "
+    ));
+    let _: bool =
+        AgentClientState::on_mobile_vision_frame_captured(&state, "camera", "front", "AAAA");
     assert!(!state.client_config_path_display().is_empty());
     assert!(!state.secrets_vault_path_display().is_empty());
     assert!(!state.active_preferences_path().to_string_lossy().is_empty());
@@ -146,7 +154,7 @@ fn live_euv_app_renders_all_widget_nodes_and_logic_ops_with_zero_anomalies() {
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let app_state_sig: Signal<BTreeMap<String, Value>> = Signal::new(BTreeMap::from([
@@ -301,7 +309,7 @@ fn live_euv_app_renders_all_widget_nodes_and_logic_ops_with_zero_anomalies() {
         }
     }"##;
     let payload_val: Value = from_str::<Value>(live_spec_json).unwrap();
-    let block: DynamicUiBlock = parse_dynamic_ui_payload(&payload_val).unwrap();
+    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(&payload_val).unwrap();
     let msg_id: String = "msg-live-euv-all".to_string();
     let mut msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
         state.get_message_blocks().get_untracked();
@@ -377,7 +385,7 @@ fn multi_viewport_light_dark_layout_audit_across_schedules_swarm_skills_and_anal
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let mut sched: ScheduledAgentTask = ScheduledAgentTask::new(
@@ -486,7 +494,7 @@ fn slash_commands_and_client_control_actions_cover_state_transitions_determinist
         PermissionMode::AutoSafe,
     );
     let (mut app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, Some(home)).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     for cmd in [

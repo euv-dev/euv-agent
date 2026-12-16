@@ -32,12 +32,12 @@ where
         lp.get_foreground()
     };
     let hover_bg: Color = if is_destructive {
-        blend_over(lp.get_destructive().with_alpha(28), lp.get_card())
+        ThemeTokens::blend_over(lp.get_destructive().with_alpha(28), lp.get_card())
     } else {
         lp.get_accent()
     };
     let press_bg: Color = if is_destructive {
-        blend_over(lp.get_destructive().with_alpha(48), lp.get_card())
+        ThemeTokens::blend_over(lp.get_destructive().with_alpha(48), lp.get_card())
     } else {
         lp.get_muted()
     };
@@ -115,7 +115,7 @@ where
 ///
 /// - `String` - Formatted user-facing count label.
 #[must_use]
-pub fn format_history_count_label(template: &str, count: usize) -> String {
+pub(crate) fn format_history_count_label(template: &str, count: usize) -> String {
     let count_str: String = count.to_string();
     if template.contains(HIST_COUNT_PLACEHOLDER) {
         template.replace(HIST_COUNT_PLACEHOLDER, &count_str)
@@ -210,7 +210,7 @@ fn attach_history_thread_row_interaction(
 ) {
     let (idle_bg, hover_bg, press_bg, border, radius): HistoryRowPaintConfig = paint_cfg;
     let (long_press_consumed, hold_timer_id, hold_gen, hold_thread): HistoryHoldControl = hold_ctrl;
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let hov_sig: Signal<bool> = Signal::new(false);
     let press_sig: Signal<bool> = Signal::new(false);
     let down_origin: Rc<Cell<Option<Point>>> = Rc::new(Cell::new(None));
@@ -397,7 +397,7 @@ fn attach_history_interactive_paint(
     border: Border,
     radius: f32,
 ) {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let hov_sig: Signal<bool> = Signal::new(false);
     let press_sig: Signal<bool> = Signal::new(false);
     let h_scene: SceneHandle = ctx.get_scene().clone();
@@ -483,7 +483,7 @@ fn mark_history_subtree_theme_owned(tree: &mut SceneTree, root: NodeId) {
 ///
 /// - `&[NodeId]` - Mounted subtree root node handles.
 fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for &nid in nodes.iter() {
@@ -530,7 +530,7 @@ fn build_thread_status_decoration(
         ThreadRunStatus::AwaitingApproval => {
             let warn_col: Color = lp.get_warning();
             let badge_bg: Color =
-                blend_over(warn_col.with_alpha(HIST_APPROVAL_BADGE_ALPHA), row_eff_bg);
+                ThemeTokens::blend_over(warn_col.with_alpha(HIST_APPROVAL_BADGE_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(lp.get_foreground(), badge_bg);
             let badge_text: String = if pending_approvals > 1 {
                 format!("{approval_lbl} ({pending_approvals})")
@@ -588,7 +588,8 @@ fn build_thread_status_decoration(
         }
         ThreadRunStatus::Running => {
             let pri_col: Color = lp.get_primary();
-            let badge_bg: Color = blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+            let badge_bg: Color =
+                ThemeTokens::blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(pri_col, badge_bg);
             let dot_style: Style = style! {
                 Width::Size(Length::Number(6.0))
@@ -641,7 +642,8 @@ fn build_thread_status_decoration(
         }
         ThreadRunStatus::Completed => {
             let ok_col: Color = lp.get_success();
-            let badge_bg: Color = blend_over(ok_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+            let badge_bg: Color =
+                ThemeTokens::blend_over(ok_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(ok_col, badge_bg);
             let icon_style: Style = style! {
                 Width::Size(Length::Number(HIST_STATUS_ICON_PX))
@@ -707,7 +709,8 @@ fn build_thread_status_decoration(
         }
         ThreadRunStatus::Failed => {
             let err_col: Color = lp.get_destructive();
-            let badge_bg: Color = blend_over(err_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+            let badge_bg: Color =
+                ThemeTokens::blend_over(err_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
             let badge_fg: Color = lp.readable_foreground_with(err_col, badge_bg);
             let icon_style: Style = style! {
                 Width::Size(Length::Number(HIST_STATUS_ICON_PX))
@@ -763,7 +766,8 @@ fn build_thread_status_decoration(
 #[must_use]
 fn build_remote_pc_thread_badge(pc_name: &str, row_eff_bg: Color, lp: ThemePalette) -> NodeId {
     let pri_col: Color = lp.get_primary();
-    let badge_bg: Color = blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
+    let badge_bg: Color =
+        ThemeTokens::blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
     let badge_fg: Color = lp.readable_foreground_with(pri_col, badge_bg);
     let icon_style: Style = style! {
         Width::Size(Length::Number(HIST_STATUS_ICON_PX))
@@ -894,7 +898,7 @@ fn mount_sidebar_nav_item(
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_nav_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = live_tokens_untracked(live_tok).get_palette();
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(live_tok).get_palette();
         let fg: Color = cur_pal
             .interaction_colors(InteractionRole::NavItem, is_active, false, false)
             .get_fg();
@@ -1057,8 +1061,9 @@ where
 /// # Returns
 ///
 /// - `NodeId` - Mounted left conversation history sidebar column handle.
+#[cfg(test)]
 #[must_use]
-pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     view! {
         HistoryPane {
             state: state.clone()
@@ -1079,7 +1084,7 @@ pub fn mount_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> Node
 /// - `NodeId` - Mounted root scene node handle.
 #[must_use]
 pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let st_new: AgentClientState = state.clone();
     let on_new = move |_: &Event| {
@@ -1100,7 +1105,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let st_brand: AgentClientState = state.clone();
     let build_brand_name = move || -> Vec<NodeId> {
         let _ws_path: String = ws_path_sig.get();
-        let cur_tok: ThemeTokens = use_live_tokens(tokens);
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let ws_name: String = st_brand.workspace_folder_name();
@@ -1191,7 +1196,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_nav_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let locale_nav_sig: Signal<AppLocale> = state.get_active_locale();
-    let vp_size_sig: Signal<Size> = current_context().get_viewport_size();
+    let vp_size_sig: Signal<Size> = Context::current().get_viewport_size();
     let vp_nav_sig: Signal<WorkspaceViewportMode> = Signal::new(
         AgentClientState::classify_viewport(vp_size_sig.get_untracked().get_width()),
     );
@@ -1199,7 +1204,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let st_nav: AgentClientState = state.clone();
     let build_nav_rows = move || -> Vec<NodeId> {
         let nav_loc: AppLocale = locale_nav_sig.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let is_compact: bool = vp_nav_sig.get() == WorkspaceViewportMode::Mobile;
@@ -1389,7 +1394,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let build_threads_heading = move || -> Vec<NodeId> {
         let head_loc: AppLocale = locale_head_sig.get();
         let is_ms: bool = multi_select_sig.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let heading_txt_style: Style = style! {
             Text::Size(Length::Number(11.0))
@@ -1465,7 +1470,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             return Vec::new();
         }
         let bar_loc: AppLocale = locale_bar_sig.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let threads: Vec<AgentConversationThread> = threads_bar_sig.get();
@@ -1528,7 +1533,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 }
             }
         };
-        let bar_bg: Color = blend_over(
+        let bar_bg: Color = ThemeTokens::blend_over(
             lp.get_primary().with_alpha(HIST_TOOLBAR_BG_ALPHA),
             lp.get_card(),
         );
@@ -1660,7 +1665,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let st_list: AgentClientState = state.clone();
     let build_thread_rows = move || -> Vec<NodeId> {
         let list_loc: AppLocale = locale_list_sig.get();
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
         let threads: Vec<ThreadSidebarRowMeta> = thread_meta_memo.get();
@@ -1764,9 +1769,11 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 let (row_bg, row_border, hover_bg, row_eff_bg): (Color, Border, Color, Color) =
                     if is_selected {
                         let pri_col: Color = lp.get_primary();
-                        let fill: Color =
-                            blend_over(pri_col.with_alpha(HIST_SELECTED_BG_ALPHA), lp.get_card());
-                        let h_fill: Color = blend_over(
+                        let fill: Color = ThemeTokens::blend_over(
+                            pri_col.with_alpha(HIST_SELECTED_BG_ALPHA),
+                            lp.get_card(),
+                        );
+                        let h_fill: Color = ThemeTokens::blend_over(
                             pri_col.with_alpha(HIST_SELECTED_HOVER_ALPHA),
                             lp.get_card(),
                         );
@@ -1779,8 +1786,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         } else {
                             HIST_APPROVAL_BG_ALPHA
                         };
-                        let fill: Color = blend_over(warn_col.with_alpha(bg_alpha), lp.get_card());
-                        let h_fill: Color = blend_over(
+                        let fill: Color =
+                            ThemeTokens::blend_over(warn_col.with_alpha(bg_alpha), lp.get_card());
+                        let h_fill: Color = ThemeTokens::blend_over(
                             warn_col.with_alpha(HIST_APPROVAL_HOVER_ALPHA),
                             lp.get_card(),
                         );
@@ -1959,7 +1967,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     }
                 };
                 if !is_multi_select && let Some(badge_node) = badge_opt {
-                    let ctx_b: Context = current_context();
+                    let ctx_b: Context = Context::current();
                     ctx_b.get_scene().with_write(
                         |tree: &mut SceneTree| {
                             tree.append_child(title_row_node, badge_node);
@@ -1998,7 +2006,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     let updated_at_tick: String = entry.get_updated_at().clone();
                     let tid_tick: String = thread_id.clone();
                     let last_elapsed_seen: Cell<u64> = Cell::new(elapsed_secs);
-                    let ctx_tick: Context = current_context();
+                    let ctx_tick: Context = Context::current();
                     let sc_tick: SceneHandle = ctx_tick.get_scene().clone();
                     let run_tick_scope = move |_: Scope| -> Effect {
                         let tick_eff = move || {
@@ -2069,7 +2077,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 );
                 let tid_ctx_menu: String = thread_id;
                 let st_row_key: AgentClientState = st_list.clone();
-                let mut ctx_row_menu: Context = current_context();
+                let mut ctx_row_menu: Context = Context::current();
                 ctx_row_menu.on_context_menu(item_node, move |ev: &Event| {
                     if let EventKind::ContextMenu(pt) = ev.get_kind() {
                         let _: bool = ctx_menu_rendered_tid.set(Some(tid_ctx_menu.clone()));
@@ -2111,7 +2119,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     };
     let st_footer: AgentClientState = state.clone();
     let build_footer_buttons = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let st_settings: AgentClientState = st_footer.clone();
         let on_settings = move |_: &Event| {
             st_settings.exit_history_multi_select();
@@ -2156,7 +2164,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             bind_children: build_footer_buttons
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let safe_hist_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_hist_bottom: f32 = safe_hist_sig.get_untracked().get_bottom().max(0.0);
     let pane_inner_style: Style = style! {
@@ -2189,7 +2197,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         Paint::Background(pal.get_card())
     };
     let ctx_menu_portal: NodeId = {
-        let mut ctx_m: Context = current_context();
+        let mut ctx_m: Context = Context::current();
         let locale_ctx_sig: Signal<AppLocale> = state.get_active_locale();
         let st_ctx_items: AgentClientState = state.clone();
         let build_ctx_menu_items = move || -> Vec<NodeId> {
@@ -2197,7 +2205,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 return Vec::new();
             };
             let loc: AppLocale = locale_ctx_sig.get();
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
             let st_ms: AgentClientState = st_ctx_items.clone();
@@ -2331,8 +2339,8 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         - HIST_CONTEXT_MENU_EST_HEIGHT_PX
                         - SPACE_XS)
                         .max(min_y);
-                    let left_px: f32 = safe_clamp_f32(click_pt.get_x(), min_x, max_x);
-                    let top_px: f32 = safe_clamp_f32(click_pt.get_y(), min_y, max_y);
+                    let left_px: f32 = AgentSafeSync::clamp_f32(click_pt.get_x(), min_x, max_x);
+                    let top_px: f32 = AgentSafeSync::clamp_f32(click_pt.get_y(), min_y, max_y);
                     h_cm_open.with_write(
                         |tree: &mut SceneTree| {
                             if let Some(node) = tree.get_node_mut(menu_card) {
@@ -2357,7 +2365,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 }
             });
             Effect::new(move || {
-                let live_tok: ThemeTokens = use_live_tokens(tokens);
+                let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let lp: ThemePalette = live_tok.get_palette();
                 let lg: ThemeGeometry = live_tok.get_geometry();
                 h_cm_theme.with_write(
@@ -2379,7 +2387,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         });
         ctx_m.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(tree, &[menu_card]);
+                UiThemeState::mark_owned(tree, &[menu_card]);
                 tree.attach_scope(menu_backdrop, cm_scope);
             },
             (),
@@ -2457,11 +2465,11 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             }
         });
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = live_tok.get_palette();
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
-                    mark_theme_owned(
+                    UiThemeState::mark_owned(
                         tree,
                         &[
                             pane_node,

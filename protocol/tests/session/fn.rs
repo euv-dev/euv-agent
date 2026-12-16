@@ -91,16 +91,16 @@ fn scheduled_agent_task_deserializes_legacy_json_with_long_run_defaults_and_clam
         ScheduleOverlapPolicy::QueueOne
     );
     assert_eq!(
-        clamp_schedule_timeout_secs(999_999),
+        ScheduledAgentTask::clamp_timeout_secs(999_999),
         SCHEDULE_TIMEOUT_MAX_SECS
     );
     assert_eq!(
         clamp_schedule_retry_backoff_secs(999_999),
         SCHEDULE_RETRY_BACKOFF_MAX_SECS
     );
-    assert_eq!(compute_schedule_retry_backoff_secs(30, 0), 30);
-    assert_eq!(compute_schedule_retry_backoff_secs(30, 1), 60);
-    assert_eq!(compute_schedule_retry_backoff_secs(30, 2), 120);
+    assert_eq!(ScheduledAgentTask::compute_retry_backoff_secs(30, 0), 30);
+    assert_eq!(ScheduledAgentTask::compute_retry_backoff_secs(30, 1), 60);
+    assert_eq!(ScheduledAgentTask::compute_retry_backoff_secs(30, 2), 120);
     let encoded: String = serde_json::to_string(&created).unwrap();
     let roundtrip: ScheduledAgentTask = serde_json::from_str(&encoded).unwrap();
     assert_eq!(roundtrip, created);

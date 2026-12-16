@@ -653,31 +653,31 @@ pub(crate) const CHAT_REMOTE_PC_PILL_HOVER_ALPHA: u8 = 48;
 pub(crate) const CHAT_TIMELINE_LIVE_REASONING_PREFIX: &str = "live:r:";
 
 /// Desktop thumbnail width in logical pixels for live vision preview cards.
-pub(crate) const CHAT_VISION_THUMB_W_PX: f32 = 96.0;
+pub(crate) const CHAT_VISION_THUMB_W_PX: f32 = 56.0;
 
 /// Desktop thumbnail height in logical pixels for live vision preview cards.
-pub(crate) const CHAT_VISION_THUMB_H_PX: f32 = 60.0;
+pub(crate) const CHAT_VISION_THUMB_H_PX: f32 = 34.0;
 
 /// Additional vertical top spacer offset in logical pixels reserved when the sticky Chat mode banner (Swarm/Goal/Loop/Plan) is pinned at the top of the reading lane.
 pub(crate) const CHAT_MODE_STICKY_SPACER_PX: f32 = 50.0;
 
 /// Compact mobile thumbnail width in logical pixels for live vision preview cards.
-pub(crate) const CHAT_VISION_THUMB_W_COMPACT_PX: f32 = 76.0;
+pub(crate) const CHAT_VISION_THUMB_W_COMPACT_PX: f32 = 52.0;
 
 /// Compact mobile thumbnail height in logical pixels for live vision preview cards.
-pub(crate) const CHAT_VISION_THUMB_H_COMPACT_PX: f32 = 48.0;
+pub(crate) const CHAT_VISION_THUMB_H_COMPACT_PX: f32 = 32.0;
 
 /// Corner radius in logical pixels applied to live vision `SharedImage` thumbnails.
 pub(crate) const CHAT_VISION_THUMB_RADIUS_PX: f32 = 6.0;
 
 /// Compact action chip height in logical pixels inside live vision preview cards.
-pub(crate) const CHAT_VISION_ACTION_H_PX: f32 = 24.0;
+pub(crate) const CHAT_VISION_ACTION_H_PX: f32 = 28.0;
 
 /// Live indicator dot diameter in logical pixels inside live vision preview cards.
 pub(crate) const CHAT_VISION_DOT_PX: f32 = 8.0;
 
 /// Placeholder icon size in logical pixels shown inside thumbnail frame before first capture completes.
-pub(crate) const CHAT_VISION_PLACEHOLDER_ICON_PX: f32 = 22.0;
+pub(crate) const CHAT_VISION_PLACEHOLDER_ICON_PX: f32 = 16.0;
 
 /// Live streaming group prefix for grouped consecutive tool-call burst drawers.
 pub(crate) const CHAT_LIVE_BURST_PREFIX: &str = "live";

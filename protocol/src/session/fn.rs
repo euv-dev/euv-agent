@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `u64` - Default scheduled task timeout in seconds.
 #[must_use]
-pub fn default_schedule_timeout_secs() -> u64 {
+pub(crate) fn default_schedule_timeout_secs() -> u64 {
     SCHEDULE_TIMEOUT_DEFAULT_SECS
 }
 
@@ -16,7 +16,7 @@ pub fn default_schedule_timeout_secs() -> u64 {
 ///
 /// - `u32` - Default retry ceiling.
 #[must_use]
-pub fn default_schedule_max_retries() -> u32 {
+pub(crate) fn default_schedule_max_retries() -> u32 {
     SCHEDULE_MAX_RETRIES_DEFAULT
 }
 
@@ -26,7 +26,7 @@ pub fn default_schedule_max_retries() -> u32 {
 ///
 /// - `u64` - Default base retry backoff delay in seconds.
 #[must_use]
-pub fn default_schedule_retry_backoff_secs() -> u64 {
+pub(crate) fn default_schedule_retry_backoff_secs() -> u64 {
     SCHEDULE_RETRY_BACKOFF_DEFAULT_SECS
 }
 
@@ -40,7 +40,7 @@ pub fn default_schedule_retry_backoff_secs() -> u64 {
 ///
 /// - `u64` - Clamped timeout in seconds.
 #[must_use]
-pub fn clamp_schedule_timeout_secs(secs: u64) -> u64 {
+pub(crate) fn clamp_schedule_timeout_secs(secs: u64) -> u64 {
     secs.clamp(SCHEDULE_TIMEOUT_MIN_SECS, SCHEDULE_TIMEOUT_MAX_SECS)
 }
 
@@ -54,7 +54,7 @@ pub fn clamp_schedule_timeout_secs(secs: u64) -> u64 {
 ///
 /// - `u32` - Clamped retry ceiling.
 #[must_use]
-pub fn clamp_schedule_max_retries(retries: u32) -> u32 {
+pub(crate) fn clamp_schedule_max_retries(retries: u32) -> u32 {
     retries.min(SCHEDULE_MAX_RETRIES_MAX)
 }
 
@@ -68,7 +68,7 @@ pub fn clamp_schedule_max_retries(retries: u32) -> u32 {
 ///
 /// - `u64` - Clamped base retry backoff in seconds.
 #[must_use]
-pub fn clamp_schedule_retry_backoff_secs(secs: u64) -> u64 {
+pub(crate) fn clamp_schedule_retry_backoff_secs(secs: u64) -> u64 {
     secs.clamp(
         SCHEDULE_RETRY_BACKOFF_MIN_SECS,
         SCHEDULE_RETRY_BACKOFF_MAX_SECS,
@@ -86,7 +86,10 @@ pub fn clamp_schedule_retry_backoff_secs(secs: u64) -> u64 {
 ///
 /// - `u64` - Backoff delay in seconds before the next retry attempt.
 #[must_use]
-pub fn compute_schedule_retry_backoff_secs(base_backoff_secs: u64, failed_attempt: u32) -> u64 {
+pub(crate) fn compute_schedule_retry_backoff_secs(
+    base_backoff_secs: u64,
+    failed_attempt: u32,
+) -> u64 {
     let clamped_base: u64 = clamp_schedule_retry_backoff_secs(base_backoff_secs);
     let shift: u32 = failed_attempt.min(16);
     let multiplier: u64 = 1u64 << shift;

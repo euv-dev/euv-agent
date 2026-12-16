@@ -97,7 +97,7 @@ impl AgentPlugin for ExplorerPlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let trigger: String = normalize_slash_trigger(request.get_trigger());
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
         let args: &str = request.get_args().trim();
         let target: &str = if args.is_empty() {
             TARGET_WORKSPACE_ROOT

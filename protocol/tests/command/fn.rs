@@ -2,36 +2,36 @@ use super::*;
 
 #[test]
 fn parses_mainstream_agent_commands_yolo_shell_and_swarm() {
-    assert_eq!(parse_agent_command("/yolo"), Ok(AgentCommand::Yolo(None)));
+    assert_eq!(AgentCommand::parse("/yolo"), Ok(AgentCommand::Yolo(None)));
     assert_eq!(
-        parse_agent_command("/yolo on"),
+        AgentCommand::parse("/yolo on"),
         Ok(AgentCommand::Yolo(Some(true)))
     );
     assert_eq!(
-        parse_agent_command("/yolo off"),
+        AgentCommand::parse("/yolo off"),
         Ok(AgentCommand::Yolo(Some(false)))
     );
     assert_eq!(
-        parse_agent_command("/permissions bypass-permissions"),
+        AgentCommand::parse("/permissions bypass-permissions"),
         Ok(AgentCommand::Permissions(Some(PermissionMode::Yolo)))
     );
     assert_eq!(
-        parse_agent_command("!git status --short"),
+        AgentCommand::parse("!git status --short"),
         Ok(AgentCommand::ExecShell("git status --short".to_string()))
     );
     assert_eq!(
-        parse_agent_command("/clone https://example.com/demo.git demo"),
+        AgentCommand::parse("/clone https://example.com/demo.git demo"),
         Ok(AgentCommand::CloneRepo {
             url: "https://example.com/demo.git".to_string(),
             target_dir: Some("demo".to_string()),
         })
     );
     assert_eq!(
-        parse_agent_command("/skill load rust-standards"),
+        AgentCommand::parse("/skill load rust-standards"),
         Ok(AgentCommand::LoadSkill("rust-standards".to_string()))
     );
     assert_eq!(
-        parse_agent_command(
+        AgentCommand::parse(
             "/swarm add coder --workspace share --tasks ui,api --brief Implement modules"
         ),
         Ok(AgentCommand::Swarm(SwarmCommand::Add {
@@ -43,14 +43,14 @@ fn parses_mainstream_agent_commands_yolo_shell_and_swarm() {
             fork: None,
         }))
     );
-    assert_eq!(parse_agent_command("/mcp"), Ok(AgentCommand::Mcp));
-    assert_eq!(parse_agent_command("/settings"), Ok(AgentCommand::Settings));
+    assert_eq!(AgentCommand::parse("/mcp"), Ok(AgentCommand::Mcp));
+    assert_eq!(AgentCommand::parse("/settings"), Ok(AgentCommand::Settings));
     assert_eq!(
-        parse_agent_command("/theme dark"),
+        AgentCommand::parse("/theme dark"),
         Ok(AgentCommand::Theme(Some("dark".to_string())))
     );
     assert_eq!(
-        parse_agent_command("/model set https://api.example.com/v1 gpt-5 sk-test responses"),
+        AgentCommand::parse("/model set https://api.example.com/v1 gpt-5 sk-test responses"),
         Ok(AgentCommand::ConfigureModel {
             base_url: "https://api.example.com/v1".to_string(),
             model_id: "gpt-5".to_string(),
@@ -59,12 +59,12 @@ fn parses_mainstream_agent_commands_yolo_shell_and_swarm() {
         })
     );
     assert_eq!(
-        parse_agent_command("Explain how to compile this project"),
+        AgentCommand::parse("Explain how to compile this project"),
         Ok(AgentCommand::Prompt(
             "Explain how to compile this project".to_string()
         ))
     );
-    assert!(!default_command_catalog().is_empty());
+    assert!(!AgentCommand::default_catalog().is_empty());
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn model_and_harness_commands_cover_optional_missing_and_invalid_arguments() {
         ("/harness unknown", Err(ERR_CMD_INVALID_HARNESS.to_string())),
     ];
     for (raw, expected) in cases {
-        assert_eq!(parse_agent_command(raw), expected, "{raw}");
+        assert_eq!(AgentCommand::parse(raw), expected, "{raw}");
     }
 }
 
@@ -182,10 +182,10 @@ fn workspace_commands_cover_required_arguments_and_aliases() {
         ),
     ];
     for (raw, expected) in cases {
-        assert_eq!(parse_agent_command(raw), expected, "{raw}");
+        assert_eq!(AgentCommand::parse(raw), expected, "{raw}");
     }
     assert_eq!(
-        parse_agent_command("/preview NOTES.md"),
+        AgentCommand::parse("/preview NOTES.md"),
         Ok(AgentCommand::ReadFile("NOTES.md".to_string()))
     );
 }
@@ -225,7 +225,7 @@ fn skill_and_connect_commands_cover_missing_and_invalid_arguments() {
         ),
     ];
     for (raw, expected) in cases {
-        assert_eq!(parse_agent_command(raw), expected, "{raw}");
+        assert_eq!(AgentCommand::parse(raw), expected, "{raw}");
     }
 }
 
@@ -288,7 +288,7 @@ fn swarm_commands_reject_missing_and_invalid_flag_arguments() {
         ),
     ];
     for (raw, expected) in cases {
-        assert_eq!(parse_agent_command(raw), expected, "{raw}");
+        assert_eq!(AgentCommand::parse(raw), expected, "{raw}");
     }
 }
 
@@ -331,13 +331,13 @@ fn swarm_add_parses_all_flags_and_normalizes_count_and_tasks() {
     ];
     for (raw, expected) in cases {
         assert_eq!(
-            parse_agent_command(raw),
+            AgentCommand::parse(raw),
             Ok(AgentCommand::Swarm(expected)),
             "{raw}"
         );
     }
     assert_eq!(
-        parse_agent_command("/swarm post Ship the release"),
+        AgentCommand::parse("/swarm post Ship the release"),
         Ok(AgentCommand::Swarm(SwarmCommand::Post {
             sender: SWARM_COORDINATOR_NAME.to_string(),
             message: "Ship the release".to_string(),
@@ -416,29 +416,29 @@ fn remaining_commands_cover_aliases_optional_arguments_and_errors() {
         ("/help", Ok(AgentCommand::Help)),
     ];
     for (raw, expected) in cases {
-        assert_eq!(parse_agent_command(raw), expected, "{raw}");
+        assert_eq!(AgentCommand::parse(raw), expected, "{raw}");
     }
     assert_eq!(
-        parse_agent_command("/clone https://example.com/repo.git"),
+        AgentCommand::parse("/clone https://example.com/repo.git"),
         Ok(AgentCommand::CloneRepo {
             url: "https://example.com/repo.git".to_string(),
             target_dir: None,
         })
     );
     assert_eq!(
-        parse_agent_command("/host 127.0.0.1:9000 secret"),
+        AgentCommand::parse("/host 127.0.0.1:9000 secret"),
         Ok(AgentCommand::HostPeer {
             bind_addr: Some("127.0.0.1:9000".to_string()),
             token: Some("secret".to_string()),
         })
     );
     for raw in ["/peers", "/sync"] {
-        assert_eq!(parse_agent_command(raw), Ok(AgentCommand::Peers), "{raw}");
+        assert_eq!(AgentCommand::parse(raw), Ok(AgentCommand::Peers), "{raw}");
     }
-    assert_eq!(parse_agent_command("/settings"), Ok(AgentCommand::Settings));
-    assert_eq!(parse_agent_command("/theme"), Ok(AgentCommand::Theme(None)));
+    assert_eq!(AgentCommand::parse("/settings"), Ok(AgentCommand::Settings));
+    assert_eq!(AgentCommand::parse("/theme"), Ok(AgentCommand::Theme(None)));
     assert_eq!(
-        parse_agent_command("/does-not-exist"),
+        AgentCommand::parse("/does-not-exist"),
         Err(ERR_CMD_UNKNOWN.to_string())
     );
 }

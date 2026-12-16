@@ -431,3 +431,30 @@ impl LlmAgentTurnResult {
         updated_charter.as_deref()
     }
 }
+
+/// Static associated API wrappers on `ModelConfigStore`.
+impl ModelConfigStore {
+    /// Returns the 8 canonical quick-fill provider presets (OpenAI, Codex Responses, Anthropic, Gemini, DeepSeek, OpenRouter, Ollama, Custom Gateway).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<ProviderPresetSpec>` - Ordered provider preset templates with zero hardcoded API keys.
+    #[must_use]
+    pub fn default_provider_presets() -> Vec<ProviderPresetSpec> {
+        default_provider_presets()
+    }
+
+    /// Extracts the referenced environment variable name when `raw_key` uses `{env:VAR_NAME}` or `$VAR_NAME` syntax.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw API key input stored in a model profile.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Environment variable name if `raw_key` is an env reference, or `None` for literal keys.
+    #[must_use]
+    pub fn parse_env_secret_reference(raw_key: &str) -> Option<String> {
+        parse_env_secret_reference(raw_key)
+    }
+}

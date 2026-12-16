@@ -263,16 +263,16 @@ impl AgentClientState {
                 if user_home.is_some() {
                     web_load_client_config_bundle()
                 } else {
-                    load_client_config_bundle(&client_config_path)
+                    AgentConfigStore::load_bundle(&client_config_path)
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                load_client_config_bundle(&client_config_path)
+                AgentConfigStore::load_bundle(&client_config_path)
             }
         };
         let secrets_vault_path: PathBuf =
-            resolve_secrets_vault_path(&client_config_path, &initial_bundle);
+            AgentConfigStore::resolve_secrets_vault_path(&client_config_path, &initial_bundle);
         let initial_voice_config: VoiceConfig = initial_bundle.get_voice().sanitized();
         let voice_engine: VoiceEngineHandle =
             VoiceEngineHandle::new(initial_voice_config.clone(), voice_models_dir);
@@ -287,8 +287,8 @@ impl AgentClientState {
         } else {
             ThemeModePreference::System
         };
-        let initial_sys_dark: bool = if has_context() {
-            current_context().get_system_prefers_dark().get_untracked()
+        let initial_sys_dark: bool = if Context::has() {
+            Context::current().get_system_prefers_dark().get_untracked()
         } else {
             false
         };
@@ -322,11 +322,12 @@ impl AgentClientState {
             platform,
             effective_boot_mode,
         );
-        let tool_executor: SharedToolExecutor = create_shared_tool_executor(engine.clone());
+        let tool_executor: SharedToolExecutor =
+            RuntimeExternalToolExecutor::create_shared(engine.clone());
         let subagent_scheduler: AsyncSubAgentScheduler =
             AsyncSubAgentScheduler::with_store(initial_bundle.get_subagents().sanitized());
         let analytics_store: AnalyticsStore = AnalyticsStore::open(analytics_path);
-        let a2a_registry: A2aPeerRegistry = a2a_registry_for_engine(&engine);
+        let a2a_registry: A2aPeerRegistry = A2aServerHandle::registry_for_engine(&engine);
         let initial_a2a_peers: Vec<A2aPeerProfile> = a2a_registry.list_peers();
         let initial_a2a_srv: A2aServerConfig = a2a_registry.server_config();
         let initial_a2a_bind: String = if initial_a2a_srv.get_bind_addr().trim().is_empty() {
@@ -353,7 +354,7 @@ impl AgentClientState {
             plugins_dir,
             tool_executor,
         );
-        register_all_first_party_plugins_with_voice(
+        FirstPartyPlugins::register_all_with_voice(
             &mut registry,
             subagent_scheduler.clone(),
             analytics_store.clone(),
@@ -366,12 +367,16 @@ impl AgentClientState {
         let initial_ws_path_str: String = engine.workspace_root().to_string_lossy().into_owned();
         let initial_recent_ws: Vec<String> =
             load_recent_workspaces(&client_config_path, &initial_ws_path_str);
-        let initial_tree: FileTreeNode = match engine.dispatch_rpc(AgentRpcRequest::ListDirectory {
-            path: String::new(),
-            max_depth: DEFAULT_TREE_MAX_DEPTH,
-        }) {
-            AgentRpcResponse::DirectoryTree(tree) => tree,
-            _ => FileTreeNode::default(),
+        let initial_tree: FileTreeNode = if defer_startup_scans {
+            FileTreeNode::default()
+        } else {
+            match engine.dispatch_rpc(AgentRpcRequest::ListDirectory {
+                path: String::new(),
+                max_depth: DEFAULT_TREE_MAX_DEPTH,
+            }) {
+                AgentRpcResponse::DirectoryTree(tree) => tree,
+                _ => FileTreeNode::default(),
+            }
         };
         let initial_expanded: BTreeSet<String> = collect_default_expanded_dirs(&initial_tree);
         let initial_progressive: ProgressiveContextState = if defer_startup_scans {
@@ -491,7 +496,7 @@ impl AgentClientState {
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                load_cold_start_recovery_and_mark_interrupted(&cold_start_recovery_path)
+                ColdStartRecoveryBundle::load_and_mark_interrupted(&cold_start_recovery_path)
             }
         };
         let initial_interrupted_tasks: Vec<InFlightTaskCheckpoint> =
@@ -521,7 +526,9 @@ impl AgentClientState {
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                load_paired_pcs(&paired_pcs_path).get_peers().clone()
+                QrCodeMatrix::load_paired_pcs(&paired_pcs_path)
+                    .get_peers()
+                    .clone()
             }
         };
         let restored_bundle: Option<PersistedThreadsBundle> = if headless_isolated {
@@ -643,7 +650,7 @@ impl AgentClientState {
                 active_target,
             )
         } else {
-            let now_ts: String = current_runtime_timestamp();
+            let now_ts: String = AgentRuntimeEngine::current_timestamp();
             let first_thread_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}1");
             let mut first_thread: AgentConversationThread = AgentConversationThread::new(
                 first_thread_id.clone(),
@@ -938,9 +945,11 @@ impl AgentClientState {
             voice_call_open: Signal::new(false),
             voice_call_minimized: Signal::new(false),
             voice_call_speaker_enabled: Signal::new(
-                detect_active_audio_output_route().is_speaker(),
+                VoiceEngineHandle::detect_active_audio_output_route().is_speaker(),
             ),
-            voice_call_audio_route: Signal::new(detect_active_audio_output_route()),
+            voice_call_audio_route: Signal::new(
+                VoiceEngineHandle::detect_active_audio_output_route(),
+            ),
             voice_call_elapsed_secs: Signal::new(0),
             voice_call_controller,
             voice_call_snapshot: Signal::new(initial_voice_call_snapshot),
@@ -1041,6 +1050,7 @@ impl AgentClientState {
         let statuses: BTreeMap<String, VscodeGitStatus> =
             Self::read_workspace_git_statuses(&ws_root);
         let _: bool = self.get_git_statuses().set(statuses);
+        self.refresh_workspace_tree();
         self.rescan_progressive_rules();
         self.refresh_analytics_snapshot();
     }
@@ -1498,7 +1508,7 @@ impl AgentClientState {
                     self.sync_active_thread_title(&compact);
                 }
             }
-            let now_ts: String = current_runtime_timestamp();
+            let now_ts: String = AgentRuntimeEngine::current_timestamp();
             if entry.get_created_at().trim().is_empty() {
                 entry.set_created_at(now_ts.clone());
             }
@@ -1554,7 +1564,7 @@ impl AgentClientState {
         let seq: u64 = self.get_next_thread_seq().get();
         self.get_next_thread_seq().set(seq.saturating_add(1));
         let next_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}{seq}");
-        let now_ts: String = current_runtime_timestamp();
+        let now_ts: String = AgentRuntimeEngine::current_timestamp();
         let mut new_thread: AgentConversationThread = AgentConversationThread::new(
             next_id.clone(),
             DEFAULT_THREAD_TITLE.to_string(),
@@ -2469,7 +2479,9 @@ impl AgentClientState {
         };
         if has_custom_model_path {
             let model_path: PathBuf = self.active_model_config_path();
-            if let Err(err_msg) = save_model_config_store(&model_path, &redacted_store) {
+            if let Err(err_msg) =
+                ProviderStepResponse::save_model_config_store(&model_path, &redacted_store)
+            {
                 self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
             }
         }
@@ -2577,7 +2589,8 @@ impl AgentClientState {
                 .get_model_status_notice()
                 .set_if_changed(MSG_MODEL_FETCHING.to_string());
             let _: JoinHandle<()> = spawn(move || {
-                let outcome: Result<Vec<String>, String> = fetch_provider_models(&profile);
+                let outcome: Result<Vec<String>, String> =
+                    ProviderStepResponse::fetch_provider_models(&profile);
                 let _: Result<(), _> =
                     tx.send(VoiceAsyncEvent::ModelDiscoveryFinished { base_url, outcome });
             });
@@ -2607,7 +2620,8 @@ impl AgentClientState {
                 .get_model_status_notice()
                 .set_if_changed(MSG_MODEL_TESTING.to_string());
             let _: JoinHandle<()> = spawn(move || {
-                let probe: ModelConnectionTestResult = test_provider_connection(&profile);
+                let probe: ModelConnectionTestResult =
+                    ProviderStepResponse::test_provider_connection(&profile);
                 let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelConnectionTested(probe));
             });
         }
@@ -2621,14 +2635,15 @@ impl AgentClientState {
     pub fn import_local_agent_configs(&self) {
         let home_dir: Option<PathBuf> = self
             .active_persistent_home_dir()
-            .or_else(resolve_persistent_home_dir);
+            .or_else(AgentConfigStore::resolve_persistent_home_dir);
         let Some(home) = home_dir else {
             let _: bool = self
                 .get_model_status_notice()
                 .set_if_changed(ERR_IMPORT_HOME_UNAVAILABLE.to_string());
             return;
         };
-        let discovered: Vec<ModelProviderProfile> = import_external_agent_model_configs(&home);
+        let discovered: Vec<ModelProviderProfile> =
+            ProviderStepResponse::import_external_agent_model_configs(&home);
         if discovered.is_empty() {
             let _: bool = self
                 .get_model_status_notice()
@@ -4286,7 +4301,8 @@ impl AgentClientState {
                             .get_streaming_dynamic_blocks()
                             .set(streaming_dynamic_blocks_snap);
                         for blk in newly_mounted_blocks.iter() {
-                            if let Some((url, title)) = find_auto_open_webview(blk) {
+                            if let Some((url, title)) = DynamicUiBlock::find_auto_open_webview(blk)
+                            {
                                 let _: bool = self.open_dynamic_webview(&url, &title);
                             }
                         }
@@ -4438,7 +4454,7 @@ impl AgentClientState {
             let _: bool = self.get_streaming_timeline().set(Vec::new());
             let _: bool = self.get_composer_streaming().set_if_changed(false);
             for blk in newly_mounted_blocks.iter() {
-                if let Some((url, title)) = find_auto_open_webview(blk) {
+                if let Some((url, title)) = DynamicUiBlock::find_auto_open_webview(blk) {
                     let _: bool = self.open_dynamic_webview(&url, &title);
                 }
             }
@@ -4520,7 +4536,7 @@ impl AgentClientState {
                     if !extra_blocks.contains(blk) {
                         if is_foreground
                             && !mounted_dynamic_blocks.contains(blk)
-                            && let Some((url, title)) = find_auto_open_webview(blk)
+                            && let Some((url, title)) = DynamicUiBlock::find_auto_open_webview(blk)
                         {
                             let _: bool = self.open_dynamic_webview(&url, &title);
                         }
@@ -4686,7 +4702,8 @@ impl AgentClientState {
                     self.sync_voice_call_snapshot();
                     #[cfg(target_arch = "wasm32")]
                     if self.get_voice_call_speaker_enabled().get_untracked() {
-                        let spoken_reply: String = prepare_spoken_response_text(&body);
+                        let spoken_reply: String =
+                            VoiceEngineHandle::prepare_spoken_response_text(&body);
                         if !spoken_reply.is_empty() {
                             self.speak_text_now(&spoken_reply);
                         }
@@ -4701,7 +4718,8 @@ impl AgentClientState {
                         .get_untracked()
                         .get_auto_speak_replies()
                 {
-                    let cleaned_auto: String = prepare_spoken_response_text(&body);
+                    let cleaned_auto: String =
+                        VoiceEngineHandle::prepare_spoken_response_text(&body);
                     if cleaned_auto.is_empty() {
                         None
                     } else {
@@ -4712,11 +4730,12 @@ impl AgentClientState {
                 };
                 let directive_source: String = body.clone();
                 if is_foreground {
-                    let parsed_fenced: ParsedAiResponse = parse_ai_response_segments(&body);
+                    let parsed_fenced: ParsedAiResponse =
+                        DynamicUiBlock::parse_ai_response_segments(&body);
                     for seg in parsed_fenced.get_segments().iter() {
                         if let ParsedResponseSegment::UiBlock(blk) = seg
                             && !extra_blocks.contains(blk)
-                            && let Some((url, title)) = find_auto_open_webview(blk)
+                            && let Some((url, title)) = DynamicUiBlock::find_auto_open_webview(blk)
                         {
                             let _: bool = self.open_dynamic_webview(&url, &title);
                         }
@@ -4931,7 +4950,7 @@ impl AgentClientState {
         let _: bool = self.get_user_preferences().set_if_changed(clean);
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 
     /// Toggles Light and Dark theme modes cleanly in place and persists to user preferences.
@@ -4949,7 +4968,7 @@ impl AgentClientState {
         let _: bool = self.get_user_preferences().set_if_changed(clean);
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 
     /// Selects one of the 17 built-in `euv-ui` design schemes live and persists to user preferences.
@@ -4965,7 +4984,7 @@ impl AgentClientState {
         let _: bool = self.get_user_preferences().set_if_changed(clean);
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 
     /// Dispatches an RPC request to either the local runtime engine or the connected remote PC/Mobile peer.
@@ -5053,7 +5072,7 @@ impl AgentClientState {
         self.get_next_log_id().set(next_id.saturating_add(1));
         let entry: LogEntry = LogEntry::new(
             next_id,
-            current_runtime_timestamp(),
+            AgentRuntimeEngine::current_timestamp(),
             level,
             source.to_string(),
             message,
@@ -5464,7 +5483,7 @@ impl AgentClientState {
             summary_id,
             ChatRole::Assistant,
             CHAT_AUTHOR_CLIENT.to_string(),
-            current_runtime_timestamp(),
+            AgentRuntimeEngine::current_timestamp(),
             summary_md,
         );
         let _: &mut ChatMessageData = summary_msg
@@ -5749,7 +5768,7 @@ impl AgentClientState {
         let seq: u64 = self.get_next_msg_seq().get();
         self.get_next_msg_seq().set(seq.saturating_add(1));
         let msg_id: String = format!("turn-{seq}");
-        let parsed: ParsedAiResponse = parse_ai_response_segments(&content);
+        let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(&content);
         let mut turn_blocks: Vec<DynamicUiBlock> = Vec::new();
         for seg in parsed.get_segments().iter() {
             if let ParsedResponseSegment::UiBlock(block) = seg {
@@ -5758,7 +5777,7 @@ impl AgentClientState {
         }
         let mut seen_approval_ids: BTreeSet<String> = BTreeSet::new();
         for block in extra_blocks.into_iter() {
-            if validate_dynamic_ui_block(&block).is_ok() {
+            if DynamicUiBlock::validate_block(&block).is_ok() {
                 if let DynamicUiBlock::ApprovalGate {
                     ref approval_id, ..
                 } = block
@@ -5781,7 +5800,7 @@ impl AgentClientState {
             msg_id.clone(),
             role,
             author.to_string(),
-            current_runtime_timestamp(),
+            AgentRuntimeEngine::current_timestamp(),
             content,
         );
         let _: &mut ChatMessageData = msg.set_token_usage(usage_text);
@@ -5851,7 +5870,8 @@ impl AgentClientState {
                     }
                 }
             }
-            let _: &mut AgentConversationThread = entry.set_updated_at(current_runtime_timestamp());
+            let _: &mut AgentConversationThread =
+                entry.set_updated_at(AgentRuntimeEngine::current_timestamp());
             entry.get_mut_messages().push(msg);
             if !turn_blocks.is_empty() {
                 let dyn_list: &mut Vec<DynamicUiBlock> = entry.get_mut_dynamic_blocks();
@@ -6099,7 +6119,7 @@ impl AgentClientState {
                 .set_message_id(owner_msg_id.clone())
                 .set_duration_ms(duration_ms)
                 .set_output_text(output_text)
-                .set_timestamp(current_runtime_timestamp());
+                .set_timestamp(AgentRuntimeEngine::current_timestamp());
             upsert_call_record_in_vec(&mut records, record);
             let _: bool = self.get_thread_call_records().set(records);
             if !owner_msg_id.is_empty() {
@@ -6161,7 +6181,7 @@ impl AgentClientState {
                     .set_message_id(owner_msg_id.clone())
                     .set_duration_ms(duration_ms)
                     .set_output_text(output_text)
-                    .set_timestamp(current_runtime_timestamp());
+                    .set_timestamp(AgentRuntimeEngine::current_timestamp());
                 upsert_call_record_in_vec(entry.get_mut_call_records(), record);
                 if !owner_msg_id.is_empty() {
                     let entry_tl: &mut Vec<ChatTimelineSegment> = entry
@@ -6516,7 +6536,7 @@ impl AgentClientState {
             },
         );
         record.set_output_text(detail);
-        record.set_timestamp(current_runtime_timestamp());
+        record.set_timestamp(AgentRuntimeEngine::current_timestamp());
         self.upsert_call_record(record);
     }
 
@@ -7254,9 +7274,9 @@ impl AgentClientState {
                     self.record_command_outcome_for_thread(owner_thread_id, &outcome);
                 }
                 if approve {
-                    format_command_outcome_tool_json(&outcome)
+                    ProviderStepResponse::format_command_outcome_tool_json(&outcome)
                 } else {
-                    format_approval_denied_tool_json()
+                    ProviderStepResponse::format_approval_denied_tool_json()
                 }
             }
             AgentRpcResponse::FileWriteResult(outcome) => {
@@ -7272,7 +7292,8 @@ impl AgentClientState {
                         outcome.get_bytes_written()
                     ),
                 );
-                let write_json: String = format_file_write_outcome_tool_json(&outcome);
+                let write_json: String =
+                    ProviderStepResponse::format_file_write_outcome_tool_json(&outcome);
                 if let Some(ref pending_info) = pending_llm_match {
                     let call_status: AgentCallStatus =
                         if approve && outcome.get_verdict() == PermissionVerdict::Allow {
@@ -7318,13 +7339,13 @@ impl AgentClientState {
                         } else {
                             MSG_TOOL_APPROVAL_DENIED.to_string()
                         })
-                        .set_timestamp(current_runtime_timestamp());
+                        .set_timestamp(AgentRuntimeEngine::current_timestamp());
                     self.emit_direct_call_record_turn(owner_thread_id, record);
                 }
                 if approve {
                     write_json
                 } else {
-                    format_approval_denied_tool_json()
+                    ProviderStepResponse::format_approval_denied_tool_json()
                 }
             }
             AgentRpcResponse::Error { code, message } => {
@@ -7342,9 +7363,9 @@ impl AgentClientState {
                         (None, out_text),
                     );
                     if !approve {
-                        format_approval_denied_tool_json()
+                        ProviderStepResponse::format_approval_denied_tool_json()
                     } else {
-                        format_tool_error_json(&code, &message)
+                        ProviderStepResponse::format_tool_error_json(&code, &message)
                     }
                 } else if !approve {
                     let seq: u64 = self.get_next_call_seq().get();
@@ -7360,11 +7381,11 @@ impl AgentClientState {
                     );
                     let _: &mut AgentCallRecord = record
                         .set_output_text(MSG_TOOL_APPROVAL_DENIED.to_string())
-                        .set_timestamp(current_runtime_timestamp());
+                        .set_timestamp(AgentRuntimeEngine::current_timestamp());
                     self.emit_direct_call_record_turn(owner_thread_id, record);
-                    format_approval_denied_tool_json()
+                    ProviderStepResponse::format_approval_denied_tool_json()
                 } else {
-                    format_tool_error_json(&code, &message)
+                    ProviderStepResponse::format_tool_error_json(&code, &message)
                 }
             }
             _ => {
@@ -7382,9 +7403,12 @@ impl AgentClientState {
                     );
                 }
                 if approve {
-                    format_tool_error_json(RPC_ERR_EXECUTION_FAILED, MSG_TOOL_CANCELLED_BEFORE_EXEC)
+                    ProviderStepResponse::format_tool_error_json(
+                        RPC_ERR_EXECUTION_FAILED,
+                        MSG_TOOL_CANCELLED_BEFORE_EXEC,
+                    )
                 } else {
-                    format_approval_denied_tool_json()
+                    ProviderStepResponse::format_approval_denied_tool_json()
                 }
             }
         };
@@ -7462,8 +7486,8 @@ impl AgentClientState {
             {
                 return BTreeMap::new();
             }
-            let porcelain: String = read_workspace_git_porcelain(workspace_root);
-            parse_vscode_git_porcelain(&porcelain)
+            let porcelain: String = WorkspaceTools::read_git_porcelain(workspace_root);
+            VscodeIconTheme::parse_git_porcelain(&porcelain)
         }
     }
 
@@ -7613,7 +7637,7 @@ impl AgentClientState {
         }
         #[cfg(target_os = "android")]
         {
-            if dispatch_native_action(NATIVE_ACTION_PICK_DIRECTORY, "", "") {
+            if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_PICK_DIRECTORY, "", "") {
                 let _: bool = self
                     .get_status_banner()
                     .set_if_changed(MSG_WORKSPACE_PICKER_OPEN.to_string());
@@ -7636,7 +7660,7 @@ impl AgentClientState {
                 .set_if_changed(MSG_WORKSPACE_PICKER_OPEN.to_string());
             let _: JoinHandle<()> = spawn(move || {
                 let outcome: Result<Option<String>, String> =
-                    pick_native_directory_dialog(&initial_dir);
+                    FirstPartyPlugins::pick_native_directory_dialog(&initial_dir);
                 let _: Result<(), _> = tx.send(VoiceAsyncEvent::WorkspacePicked(outcome));
             });
         }
@@ -7751,8 +7775,11 @@ impl AgentClientState {
         };
         let rel_path: String = preview.get_rel_path().clone();
         let ws_root_str: String = self.get_engine().device_info().get_workspace_root().clone();
-        let diff: FileDiffPayload =
-            compute_workspace_git_diff(Path::new(&ws_root_str), &rel_path, preview.get_content());
+        let diff: FileDiffPayload = WorkspaceTools::compute_git_diff(
+            Path::new(&ws_root_str),
+            &rel_path,
+            preview.get_content(),
+        );
         let _: bool = self.get_latest_diff().set(Some(diff));
     }
 
@@ -8117,7 +8144,7 @@ impl AgentClientState {
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                save_paired_pcs(&paired_path, &store)
+                QrCodeMatrix::save_paired_pcs(&paired_path, &store)
             }
         };
         if let Err(err) = save_res {
@@ -8196,7 +8223,7 @@ impl AgentClientState {
                 let mut charter: TaskCharter = req.get_charter().clone();
                 let tool_registry: SharedPluginRegistry = Arc::clone(&bg_registry);
                 let persona_opt: Option<&str> = req.try_get_custom_system_persona().as_deref();
-                run_agent_turn_streaming_coordinated(
+                ProviderStepResponse::run_agent_turn_streaming_coordinated(
                     &bg_engine,
                     &profile,
                     req.get_messages(),
@@ -8282,18 +8309,18 @@ impl AgentClientState {
                         info.get_device_id().clone()
                     },
                     if info.get_display_name().trim().is_empty() {
-                        detect_local_device_name()
+                        QrCodeMatrix::detect_local_device_name()
                     } else {
                         info.get_display_name().clone()
                     },
                 ),
                 _ => (
                     DEFAULT_LOCAL_PC_DEVICE_ID.to_string(),
-                    detect_local_device_name(),
+                    QrCodeMatrix::detect_local_device_name(),
                 ),
             };
             let workspace_name: String = self.workspace_folder_name();
-            let payload: PeerPairingPayload = build_local_pairing_payload(
+            let payload: PeerPairingPayload = QrCodeMatrix::build_local_pairing_payload(
                 &device_id,
                 &device_name,
                 bound_port,
@@ -8301,7 +8328,7 @@ impl AgentClientState {
                 &workspace_name,
             );
             let pair_uri: String = payload.to_pairing_uri();
-            let qr_matrix: Option<QrCodeMatrix> = encode_qr_matrix(&pair_uri).ok();
+            let qr_matrix: Option<QrCodeMatrix> = QrCodeMatrix::encode(&pair_uri).ok();
             let advertised_url: String = payload.get_endpoint_url().clone();
             {
                 let Self { bridge_host, .. } = self;
@@ -8486,7 +8513,7 @@ impl AgentClientState {
         }
         #[cfg(target_os = "android")]
         {
-            if dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "") {
+            if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "") {
                 let _: bool = self
                     .get_status_banner()
                     .set_if_changed(MSG_QR_SCANNER_OPEN.to_string());
@@ -8691,7 +8718,9 @@ impl AgentClientState {
                         .iter()
                         .any(|kw: &&str| sub.eq_ignore_ascii_case(kw))
                 });
-            if !is_legacy_swarm_rpc && let Some(mode_cmd) = parse_chat_mode_command(trimmed) {
+            if !is_legacy_swarm_rpc
+                && let Some(mode_cmd) = SwarmBoardEngine::parse_chat_mode_command(trimmed)
+            {
                 self.handle_chat_mode_command(trimmed, mode_cmd);
                 return;
             }
@@ -8704,7 +8733,7 @@ impl AgentClientState {
             if self.dispatch_plugin_command(trimmed) {
                 return;
             }
-            match parse_agent_command(trimmed) {
+            match AgentCommand::parse(trimmed) {
                 Ok(cmd) => self.execute_parsed_command(cmd),
                 Err(err_msg) => {
                     let block: DynamicUiBlock = DynamicUiBlock::Callout {
@@ -9324,7 +9353,7 @@ impl AgentClientState {
             AgentCommand::Search(query) => {
                 let root: PathBuf = self.get_engine().workspace_root();
                 let hits: Vec<String> =
-                    search_workspace_text(&root, &query, 40).unwrap_or_default();
+                    WorkspaceTools::search_text(&root, &query, 40).unwrap_or_default();
                 let summary: String = if hits.is_empty() {
                     format!("No matches found for `{query}`.")
                 } else {
@@ -9530,7 +9559,7 @@ impl AgentClientState {
             }
             AgentCommand::Theme(maybe_mode) => {
                 let sys_dark: bool =
-                    has_context() && current_context().get_system_prefers_dark().get_untracked();
+                    Context::has() && Context::current().get_system_prefers_dark().get_untracked();
                 let next_pref: ThemeModePreference = match maybe_mode.as_deref() {
                     Some(raw) if raw.eq_ignore_ascii_case(THEME_MODE_SYSTEM) => {
                         ThemeModePreference::System
@@ -9556,7 +9585,7 @@ impl AgentClientState {
                 );
             }
             AgentCommand::Help => {
-                let catalog: Vec<CommandCatalogItem> = default_command_catalog();
+                let catalog: Vec<CommandCatalogItem> = AgentCommand::default_catalog();
                 let rows: Vec<Vec<String>> = catalog
                     .into_iter()
                     .map(|item: CommandCatalogItem| {
@@ -9864,7 +9893,7 @@ impl AgentClientState {
             let _: JoinHandle<()> = spawn(move || {
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
                 let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
-                    run_agent_turn_streaming_coordinated(
+                    ProviderStepResponse::run_agent_turn_streaming_coordinated(
                         &bg_engine,
                         &profile,
                         &llm_history,
@@ -9982,7 +10011,7 @@ impl AgentClientState {
                 )),
             };
             let mut outbound_history: Vec<LlmChatMessage> = llm_history;
-            let _: usize = attach_active_live_vision_frames_to_convo(
+            let _: usize = ProviderStepResponse::attach_active_live_vision_frames_to_convo(
                 self.get_engine(),
                 &mut outbound_history,
                 false,
@@ -10151,7 +10180,7 @@ impl AgentClientState {
             );
             let _: JoinHandle<()> = spawn(move || {
                 let mut outbound_history: Vec<LlmChatMessage> = llm_history;
-                let _: usize = attach_active_live_vision_frames_to_convo(
+                let _: usize = ProviderStepResponse::attach_active_live_vision_frames_to_convo(
                     &bg_engine,
                     &mut outbound_history,
                     allow_native_vision,
@@ -10290,7 +10319,7 @@ impl AgentClientState {
             let bg_occupancy: u8 = self.context_occupancy_pct();
             let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
             let mut outbound_history: Vec<LlmChatMessage> = llm_history;
-            let _: usize = attach_active_live_vision_frames_to_convo(
+            let _: usize = ProviderStepResponse::attach_active_live_vision_frames_to_convo(
                 self.get_engine(),
                 &mut outbound_history,
                 false,
@@ -10494,7 +10523,7 @@ impl AgentClientState {
             }
             if let Some(blk) = mounted_block {
                 let _: bool = self.get_streaming_dynamic_blocks().set(blocks_snap);
-                if let Some((url, title)) = find_auto_open_webview(&blk) {
+                if let Some((url, title)) = DynamicUiBlock::find_auto_open_webview(&blk) {
                     let _: bool = self.open_dynamic_webview(&url, &title);
                 }
             }
@@ -10666,7 +10695,7 @@ impl AgentClientState {
         let _: &mut AgentCallRecord = record
             .set_duration_ms(outcome.get_duration_ms())
             .set_output_text(output_text)
-            .set_timestamp(current_runtime_timestamp());
+            .set_timestamp(AgentRuntimeEngine::current_timestamp());
         self.emit_direct_call_record_turn(thread_id, record);
     }
 
@@ -11004,7 +11033,7 @@ impl AgentClientState {
         let prompt_trimmed: String = found.get_prompt().trim().to_string();
         if prompt_trimmed.starts_with('/') {
             let now_epoch: u64 = current_epoch_secs();
-            let ts: String = current_runtime_timestamp();
+            let ts: String = AgentRuntimeEngine::current_timestamp();
             if let Some(task) = tasks
                 .iter_mut()
                 .find(|item: &&mut ScheduledAgentTask| item.get_id().as_str() == task_id)
@@ -11087,7 +11116,7 @@ impl AgentClientState {
                 && task.get_prompt().trim().starts_with('/')
             {
                 let interval: u64 = task.get_interval_secs().max(1);
-                let ts: String = current_runtime_timestamp();
+                let ts: String = AgentRuntimeEngine::current_timestamp();
                 let run_num: u64 = task.get_run_count().saturating_add(1);
                 let _: &mut ScheduledAgentTask = task
                     .set_last_run_at(ts.clone())
@@ -11255,7 +11284,7 @@ impl AgentClientState {
         let Self {
             plugin_registry, ..
         } = self;
-        safe_rwlock_read(plugin_registry)
+        AgentSafeSync::rwlock_read(plugin_registry)
     }
 
     /// Acquires an exclusive write guard on the microkernel `tokio::sync::RwLock<PluginRegistry>`.
@@ -11267,7 +11296,7 @@ impl AgentClientState {
         let Self {
             plugin_registry, ..
         } = self;
-        safe_rwlock_write(plugin_registry)
+        AgentSafeSync::rwlock_write(plugin_registry)
     }
 
     /// Synchronizes reactive `plugin_snapshots` and progressive skill packs from the live [`PluginRegistry`].
@@ -11567,7 +11596,7 @@ impl AgentClientState {
         kind: SamplePluginKind,
         persist_to_dir: bool,
     ) -> Result<DynamicImportOutcome, PluginActionError> {
-        let raw_json: String = generate_sample_plugin_manifest(kind);
+        let raw_json: String = ExternalDynamicPlugin::generate_sample_manifest(kind);
         let _: bool = self.get_plugin_import_json_input().set(raw_json.clone());
         self.import_plugin_from_json(&raw_json, persist_to_dir)
     }
@@ -11658,8 +11687,8 @@ impl AgentClientState {
         } else {
             ThemeModePreference::System
         };
-        let sys_dark: bool = if has_context() {
-            current_context().get_system_prefers_dark().get_untracked()
+        let sys_dark: bool = if Context::has() {
+            Context::current().get_system_prefers_dark().get_untracked()
         } else {
             false
         };
@@ -11678,7 +11707,7 @@ impl AgentClientState {
         }
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 
     /// Returns the reactively tracked resolved UI [`AppLocale`] (subscribes the active reactive observer).
@@ -11804,7 +11833,7 @@ impl AgentClientState {
         let Some(raw_trigger) = parts.next() else {
             return false;
         };
-        let trigger: String = normalize_slash_trigger(raw_trigger);
+        let trigger: String = PluginManifest::normalize_slash_trigger(raw_trigger);
         let args_text: String = trimmed
             .strip_prefix(raw_trigger)
             .unwrap_or("")
@@ -12106,7 +12135,7 @@ impl AgentClientState {
     /// - `f32` - Speech rate multiplier.
     pub fn set_voice_tts_rate(&self, rate: f32) {
         let safe_rate: f32 = if rate.is_finite() {
-            safe_clamp_f32(rate, 0.5, 2.0)
+            AgentSafeSync::clamp_f32(rate, 0.5, 2.0)
         } else {
             1.0
         };
@@ -12141,7 +12170,7 @@ impl AgentClientState {
     ///
     /// # Arguments
     ///
-    /// - `&str` - Target TTS model identifier from `builtin_voice_model_catalog()`.
+    /// - `&str` - Target TTS model identifier from `VoiceEngineHandle::builtin_model_catalog()`.
     pub fn select_tts_model(&self, model_id: &str) {
         let trimmed: &str = model_id.trim();
         if trimmed.is_empty() {
@@ -12157,7 +12186,7 @@ impl AgentClientState {
     ///
     /// # Arguments
     ///
-    /// - `&str` - Target STT model identifier from `builtin_voice_model_catalog()`.
+    /// - `&str` - Target STT model identifier from `VoiceEngineHandle::builtin_model_catalog()`.
     pub fn select_stt_model(&self, model_id: &str) {
         let trimmed: &str = model_id.trim();
         if trimmed.is_empty() {
@@ -12230,7 +12259,8 @@ impl AgentClientState {
     pub fn latest_speakable_assistant_text(&self) -> Option<String> {
         let live_stream: String = self.get_streaming_msg_content().get_untracked();
         if !live_stream.trim().is_empty() {
-            let cleaned_stream: String = prepare_spoken_response_text(&live_stream);
+            let cleaned_stream: String =
+                VoiceEngineHandle::prepare_spoken_response_text(&live_stream);
             if !cleaned_stream.is_empty() {
                 return Some(cleaned_stream);
             }
@@ -12242,7 +12272,8 @@ impl AgentClientState {
             {
                 continue;
             }
-            let cleaned: String = prepare_spoken_response_text(msg.get_content());
+            let cleaned: String =
+                VoiceEngineHandle::prepare_spoken_response_text(msg.get_content());
             if !cleaned.is_empty() {
                 return Some(cleaned);
             }
@@ -12251,7 +12282,8 @@ impl AgentClientState {
             if msg.get_role() != ChatRole::Assistant {
                 continue;
             }
-            let cleaned: String = prepare_spoken_response_text(msg.get_content());
+            let cleaned: String =
+                VoiceEngineHandle::prepare_spoken_response_text(msg.get_content());
             if !cleaned.is_empty() {
                 return Some(cleaned);
             }
@@ -12316,7 +12348,7 @@ impl AgentClientState {
     /// - `Option<String>` - Optional originating assistant message identifier.
     #[cfg(not(target_arch = "wasm32"))]
     fn speak_text_internal(&self, text: &str, message_id: Option<String>) {
-        let spoken: String = prepare_spoken_response_text(text);
+        let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(text);
         if spoken.is_empty() {
             let _: bool = self.get_speaking_message_id().set_if_changed(None);
             self.set_voice_notice_unified(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
@@ -12453,7 +12485,7 @@ impl AgentClientState {
     /// - `Option<String>` - Optional originating assistant message identifier.
     #[cfg(target_arch = "wasm32")]
     fn speak_text_internal(&self, text: &str, message_id: Option<String>) {
-        let spoken: String = prepare_spoken_response_text(text);
+        let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(text);
         if spoken.is_empty() {
             let _: bool = self.get_speaking_message_id().set_if_changed(None);
             self.set_voice_notice_unified(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
@@ -12482,7 +12514,7 @@ impl AgentClientState {
                 if let Some(msg) = notice {
                     st_cb.set_voice_notice_unified(msg);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             },
         );
     }
@@ -12506,7 +12538,11 @@ impl AgentClientState {
             let _: Result<(), io::Error> = fs::create_dir_all(&wav_dir);
             let wav_path: PathBuf = wav_dir.join(format!("ptt-{stamp}.wav"));
             let wav_str: String = wav_path.display().to_string();
-            if dispatch_native_action(NATIVE_ACTION_MIC_RECORD_START, &wav_str, "") {
+            if SystemCapabilities::dispatch_native_action(
+                NATIVE_ACTION_MIC_RECORD_START,
+                &wav_str,
+                "",
+            ) {
                 let Self {
                     mobile_mic_wav_path,
                     ..
@@ -12564,7 +12600,11 @@ impl AgentClientState {
                 mobile_mic_wav_path.borrow_mut().take()
             };
             if let Some(wav_path) = mobile_wav_opt {
-                let _: bool = dispatch_native_action(NATIVE_ACTION_MIC_RECORD_STOP, "", "");
+                let _: bool = SystemCapabilities::dispatch_native_action(
+                    NATIVE_ACTION_MIC_RECORD_STOP,
+                    "",
+                    "",
+                );
                 self.sync_voice_engine_config_and_credentials();
                 let stt_gen: u64 = {
                     let Self {
@@ -13259,14 +13299,14 @@ impl AgentClientState {
                             peer_name = url.clone();
                         }
                         let mut profile: A2aPeerProfile = A2aPeerProfile::create(
-                            slugify_a2a_peer_id(&peer_name),
+                            A2aServerHandle::slugify_peer_id(&peer_name),
                             peer_name.clone(),
                             url.clone(),
                             bearer_token,
                         );
                         let _: &mut A2aPeerProfile = profile
                             .set_card(Some(card.clone()))
-                            .set_last_discovered_at(current_a2a_timestamp());
+                            .set_last_discovered_at(A2aServerHandle::current_timestamp());
                         let _: Result<A2aPeerProfile, String> = reg.upsert_peer(profile);
                         self.refresh_a2a_peers();
                         let skill_count: usize = card.get_skills().len();
@@ -13545,7 +13585,7 @@ impl AgentClientState {
         persistent_paths
             .try_borrow()
             .map(|p: Ref<'_, PersistentStoragePaths>| p.cold_start_recovery_path.clone())
-            .unwrap_or_else(|_| default_cold_start_recovery_path())
+            .unwrap_or_else(|_| ColdStartRecoveryBundle::default_path())
     }
 
     /// Atomically persists the current [`ColdStartRecoveryBundle`] to disk (native) or `localStorage` (`wasm32`).
@@ -13570,7 +13610,7 @@ impl AgentClientState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let path: PathBuf = self.active_cold_start_recovery_path();
-            let _: Result<(), String> = save_cold_start_recovery(&path, &bundle);
+            let _: Result<(), String> = ColdStartRecoveryBundle::save(&path, &bundle);
         }
     }
 
@@ -14011,7 +14051,11 @@ impl AgentClientState {
         }
         #[cfg(target_os = "android")]
         {
-            if dispatch_native_action(NATIVE_ACTION_GRANT_PERSISTENT_STORAGE, "", "") {
+            if SystemCapabilities::dispatch_native_action(
+                NATIVE_ACTION_GRANT_PERSISTENT_STORAGE,
+                "",
+                "",
+            ) {
                 let _: bool = self
                     .get_status_banner()
                     .set_if_changed(MSG_PERSISTENT_STORAGE_SETTINGS_OPEN.to_string());
@@ -14063,13 +14107,15 @@ impl AgentClientState {
             (guard.user_home.clone(), data_dir, guard.platform)
         };
         if old_data_dir != target_data_dir {
-            let _: usize = copy_dir_non_destructive(&old_data_dir, &target_data_dir)?;
+            let _: usize =
+                AgentConfigStore::copy_dir_non_destructive(&old_data_dir, &target_data_dir)?;
         }
         if let Some(prev_home) = old_home.as_ref()
             && prev_home != &target_home
         {
             let prev_agents: PathBuf = prev_home.join(DOT_AGENTS_DIR_NAME);
-            let _: usize = copy_dir_non_destructive(&prev_agents, &target_agents_dir)?;
+            let _: usize =
+                AgentConfigStore::copy_dir_non_destructive(&prev_agents, &target_agents_dir)?;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Ok(raw_sandbox) = env::var(ENV_VAR_EUV_AGENT_APP_FILES_DIR)
@@ -14079,11 +14125,17 @@ impl AgentClientState {
             if sandbox_home != target_home {
                 let sandbox_data: PathBuf = sandbox_home.join(AGENT_CONFIG_DIR_NAME);
                 if sandbox_data != old_data_dir && sandbox_data != target_data_dir {
-                    let _: usize = copy_dir_non_destructive(&sandbox_data, &target_data_dir)?;
+                    let _: usize = AgentConfigStore::copy_dir_non_destructive(
+                        &sandbox_data,
+                        &target_data_dir,
+                    )?;
                 }
                 let sandbox_agents: PathBuf = sandbox_home.join(DOT_AGENTS_DIR_NAME);
                 if sandbox_agents != target_agents_dir {
-                    let _: usize = copy_dir_non_destructive(&sandbox_agents, &target_agents_dir)?;
+                    let _: usize = AgentConfigStore::copy_dir_non_destructive(
+                        &sandbox_agents,
+                        &target_agents_dir,
+                    )?;
                 }
             }
         }
@@ -14104,9 +14156,9 @@ impl AgentClientState {
         let new_analytics_path: PathBuf = target_data_dir.join(ANALYTICS_FILE_NAME);
         let new_a2a_path: PathBuf = target_data_dir.join(A2A_PEERS_FILE_NAME);
         let (reloaded_bundle, _reloaded_vault): (ClientConfigBundle, SecretVaultStore) =
-            load_client_config_bundle(&new_client_config_path);
+            AgentConfigStore::load_bundle(&new_client_config_path);
         let new_secrets_vault_path: PathBuf =
-            resolve_secrets_vault_path(&new_client_config_path, &reloaded_bundle);
+            AgentConfigStore::resolve_secrets_vault_path(&new_client_config_path, &reloaded_bundle);
         {
             let Self {
                 persistent_paths, ..
@@ -14181,7 +14233,9 @@ impl AgentClientState {
         };
         let _: bool = self.get_peer_token_input().set_if_changed(next_peer_token);
         let reloaded_paired_pcs: Vec<PairedPcProfile> =
-            load_paired_pcs(&new_paired_pcs_path).get_peers().clone();
+            QrCodeMatrix::load_paired_pcs(&new_paired_pcs_path)
+                .get_peers()
+                .clone();
         let _: bool = self.get_paired_pcs().set(reloaded_paired_pcs);
         if let Some(threads_bundle) = load_threads_bundle(&new_threads_store_path) {
             let threads_list: Vec<AgentConversationThread> = threads_bundle.get_threads().clone();
@@ -14312,7 +14366,8 @@ impl AgentClientState {
             engine_ref.set_user_home(Some(target_home.clone()));
         let ws_root: PathBuf = engine_ref.workspace_root();
         let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
-        let tool_executor: SharedToolExecutor = create_shared_tool_executor(engine_ref.clone());
+        let tool_executor: SharedToolExecutor =
+            RuntimeExternalToolExecutor::create_shared(engine_ref.clone());
         let mut rebuilt_reg: PluginRegistry = PluginRegistry::create(
             ws_root.clone(),
             perm_mode,
@@ -14320,7 +14375,7 @@ impl AgentClientState {
             new_plugins_dir,
             tool_executor,
         );
-        register_all_first_party_plugins_with_voice(
+        FirstPartyPlugins::register_all_with_voice(
             &mut rebuilt_reg,
             self.subagent_scheduler().clone(),
             self.analytics_store().clone(),
@@ -14414,12 +14469,12 @@ impl AgentClientState {
         #[cfg(target_arch = "wasm32")]
         {
             let vault: SecretVaultStore = web_load_secret_vault();
-            resolve_secret_value(raw, &vault)
+            AgentConfigStore::resolve_secret_value(raw, &vault)
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let vault_path: PathBuf = self.active_secrets_vault_path();
-            resolve_secret_value_from_path(raw, &vault_path)
+            AgentConfigStore::resolve_secret_value_from_path(raw, &vault_path)
         }
     }
 
@@ -14449,14 +14504,14 @@ impl AgentClientState {
             {
                 let _: &Path = cfg_path.as_path();
                 if self.is_headless_isolated() {
-                    save_client_config_bundle(&cfg_path, &bundle)
+                    AgentConfigStore::save_bundle(&cfg_path, &bundle)
                 } else {
                     web_save_client_config_bundle(&bundle)
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                save_client_config_bundle(&cfg_path, &bundle)
+                AgentConfigStore::save_bundle(&cfg_path, &bundle)
             }
         };
         match save_outcome {
@@ -14951,15 +15006,16 @@ impl AgentClientState {
                     move |dispatch_req: SubAgentDispatchRequest,
                           cancel_flag: Arc<AtomicBool>|
                           -> Result<String, String> {
-                        let contract: WorkContract = build_subagent_work_contract(
-                            &bg_profile,
-                            &bg_charter,
-                            &bg_blackboard,
-                            dispatch_req.get_agent_name(),
-                            dispatch_req.get_brief(),
-                            Vec::new(),
-                        );
-                        execute_subagent_work_contract(
+                        let contract: WorkContract =
+                            CoordinationBlackboard::build_subagent_work_contract(
+                                &bg_profile,
+                                &bg_charter,
+                                &bg_blackboard,
+                                dispatch_req.get_agent_name(),
+                                dispatch_req.get_brief(),
+                                Vec::new(),
+                            );
+                        AsyncSubAgentScheduler::execute_work_contract(
                             &bg_engine,
                             &resolved_models,
                             &bg_profile,
@@ -15004,7 +15060,8 @@ impl AgentClientState {
         thread_id: &str,
         markdown: &str,
     ) -> usize {
-        let directives: Vec<AiSubAgentDirective> = parse_ai_subagent_directives(markdown);
+        let directives: Vec<AiSubAgentDirective> =
+            AsyncSubAgentScheduler::parse_ai_directives(markdown);
         if directives.is_empty() {
             return 0;
         }
@@ -15226,7 +15283,7 @@ impl AgentClientState {
         let _: Result<(), String> = self.analytics_store().record_event(event);
         self.refresh_live_config_fingerprints();
         self.refresh_analytics_snapshot();
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 
     /// Returns a cloned handle to the long-running agent-internal [`LongRunningScheduleEngine`].
@@ -15319,19 +15376,20 @@ impl AgentClientState {
                     vec![LlmChatMessage::new(LlmMessageRole::User, prompt_text)];
                 let cancel_tok: Arc<AtomicBool> = ctx.cancel_token();
                 let run_registry: SharedPluginRegistry = Arc::clone(&bg_registry);
-                let turn: LlmAgentTurnResult = run_agent_turn_streaming_with_plugins(
-                    &bg_engine,
-                    profile,
-                    &history,
-                    (&active_plugin_tools, custom_persona.as_deref()),
-                    &cancel_tok,
-                    |_: LlmStreamEvent| {},
-                    move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                        let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                            run_registry.blocking_write();
-                        guard.dispatch_tool_call(req)
-                    },
-                )?;
+                let turn: LlmAgentTurnResult =
+                    ProviderStepResponse::run_agent_turn_streaming_with_plugins(
+                        &bg_engine,
+                        profile,
+                        &history,
+                        (&active_plugin_tools, custom_persona.as_deref()),
+                        &cancel_tok,
+                        |_: LlmStreamEvent| {},
+                        move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                                run_registry.blocking_write();
+                            guard.dispatch_tool_call(req)
+                        },
+                    )?;
                 let md: String = turn.get_assistant_markdown().clone();
                 let ckpt: String = md.chars().take(240).collect();
                 Ok(ScheduleRunOutput::with_checkpoint(md, ckpt))
@@ -15590,8 +15648,8 @@ impl AgentClientState {
                 }
                 if let Some(ref mode_raw) = mode {
                     let lower: String = mode_raw.trim().to_ascii_lowercase();
-                    let sys_dark: bool = has_context()
-                        && current_context().get_system_prefers_dark().get_untracked();
+                    let sys_dark: bool = Context::has()
+                        && Context::current().get_system_prefers_dark().get_untracked();
                     if lower == THEME_MODE_SYSTEM {
                         self.set_theme_mode_preference(ThemeModePreference::System, sys_dark);
                     } else if lower == THEME_MODE_DARK {
@@ -16658,7 +16716,8 @@ impl AgentClientState {
                 self.voice_call_controller().active_audio_output_route()
             }
             AudioOutputRoute::Speaker => {
-                let detected: AudioOutputRoute = detect_active_audio_output_route();
+                let detected: AudioOutputRoute =
+                    VoiceEngineHandle::detect_active_audio_output_route();
                 if detected.is_external_headset() {
                     self.voice_call_controller()
                         .set_audio_output_route(detected)
@@ -16725,6 +16784,7 @@ impl AgentClientState {
         {
             web_tts_stop();
             web_audio_stop_mic_meter();
+            web_speech_stop_continuous_stt();
         }
         self.close_overlay(OverlayLayer::VoiceCallOverlay);
         self.refresh_voice_call_sessions_signal();
@@ -16783,6 +16843,7 @@ impl AgentClientState {
             {
                 web_tts_stop();
                 web_audio_stop_mic_meter();
+                web_speech_stop_continuous_stt();
             }
         }
         self.refresh_voice_call_sessions_signal();
@@ -17126,7 +17187,7 @@ impl AgentClientState {
     /// - `bool` - `true` when an active Voice Call orb frame ticked and requires a redraw.
     pub fn tick_voice_call_audio_frame(&self, dt_secs: f32) -> bool {
         let clamped_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
-            safe_clamp_f32(dt_secs, ORB_FRAME_DT_MIN_SECS, ORB_FRAME_DT_MAX_SECS)
+            AgentSafeSync::clamp_f32(dt_secs, ORB_FRAME_DT_MIN_SECS, ORB_FRAME_DT_MAX_SECS)
         } else {
             ORB_FRAME_DT_DEFAULT_SECS
         };
@@ -17164,14 +17225,14 @@ impl AgentClientState {
         };
         let raw_rms: f32 = sample.get_rms();
         let rms: f32 = if raw_rms.is_finite() {
-            safe_clamp_f32(raw_rms, 0.0, 1.0)
+            AgentSafeSync::clamp_f32(raw_rms, 0.0, 1.0)
         } else {
             0.0
         };
         let mut bands: [f32; 8] = sample.get_bands();
         for band in bands.iter_mut() {
             *band = if band.is_finite() {
-                safe_clamp_f32(*band, 0.0, 1.0)
+                AgentSafeSync::clamp_f32(*band, 0.0, 1.0)
             } else {
                 0.0
             };
@@ -17203,18 +17264,43 @@ impl AgentClientState {
         thread_id: &str,
         controller: VoiceCallController,
     ) {
-        let _: &str = thread_id;
+        let tid_owned: String = thread_id.to_string();
         let st_cb: Self = self.clone();
+        let st_stt: Self = self.clone();
+        let ctrl_err: VoiceCallController = controller.clone();
+        let ctrl_interim: VoiceCallController = controller.clone();
+        let ctrl_final: VoiceCallController = controller;
+        let lang_hint: String = self.voice_engine().config().get_stt_language().clone();
         web_audio_start_mic_meter(move |res: Result<(), String>| {
             if let Err(err) = res {
                 let diag: String = format!("{MSG_VOICE_CALL_MIC_ERROR_PREFIX}{err}");
-                controller.set_error(&diag);
+                ctrl_err.set_error(&diag);
                 st_cb.set_voice_notice_unified(diag.clone());
                 st_cb.sync_voice_call_snapshot();
                 st_cb.push_log(LogLevel::Warn, LOG_SRC_VOICE, diag);
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         });
+        web_speech_start_continuous_stt(
+            &lang_hint,
+            move |preview: String| {
+                let snap: VoiceCallSnapshot = ctrl_interim.snapshot();
+                if !snap.get_muted() && snap.get_state() != VoiceCallState::Speaking {
+                    ctrl_interim.set_interim_transcript(&preview);
+                    Context::notify_frame_needed();
+                }
+            },
+            move |final_text: String| {
+                let snap: VoiceCallSnapshot = ctrl_final.snapshot();
+                let clean: String = final_text.trim().to_string();
+                if !clean.is_empty() && !snap.get_muted() {
+                    ctrl_final.set_thinking(&clean);
+                    st_stt.dispatch_user_prompt_for_thread(&tid_owned, &clean, Vec::new());
+                    st_stt.sync_voice_call_snapshot();
+                    Context::notify_frame_needed();
+                }
+            },
+        );
     }
 
     /// Spawns a zero-buffering cross-platform open-source `ffmpeg` 16 kHz mono PCM capture thread bound strictly to `thread_id`.
@@ -17242,9 +17328,33 @@ impl AgentClientState {
         }
         let spec_engine: VoiceEngineHandle = self.voice_engine();
         let _: JoinHandle<()> = spawn(move || {
-            let mut child: Child = match spawn_low_latency_ffmpeg_pcm_stream() {
+            let mut child: Child = match VoiceEngineHandle::spawn_low_latency_pcm_stream() {
                 Ok(proc_child) => proc_child,
                 Err(err) => {
+                    if spec_engine.has_native_stt_hook() {
+                        while !stop_flag.load(Ordering::Acquire) {
+                            let snap: VoiceCallSnapshot = controller.snapshot();
+                            if snap.get_muted() || snap.get_state() == VoiceCallState::Speaking {
+                                sleep(Duration::from_millis(120));
+                                continue;
+                            }
+                            match spec_engine.listen_native_stt_turn() {
+                                Ok(text) => {
+                                    let clean: String = text.trim().to_string();
+                                    if !clean.is_empty() {
+                                        let _: Result<(), SendError<Result<String, String>>> =
+                                            tx.send(Ok(clean));
+                                    } else {
+                                        sleep(Duration::from_millis(120));
+                                    }
+                                }
+                                Err(_) => {
+                                    sleep(Duration::from_millis(350));
+                                }
+                            }
+                        }
+                        return;
+                    }
                     let _: Result<(), SendError<Result<String, String>>> =
                         tx.send(Err(format!("{MSG_VOICE_CALL_MIC_ERROR_PREFIX}{err}")));
                     return;
@@ -17260,7 +17370,7 @@ impl AgentClientState {
             let mut last_spec_samples: usize = 0;
             let spec_in_flight: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             while !stop_flag.load(Ordering::Acquire) {
-                let Ok(frame) = read_pcm_frame_from_stdout_cancellable(
+                let Ok(frame) = VoiceEngineHandle::read_pcm_frame_from_stdout_cancellable(
                     &mut reader,
                     VOICE_CALL_PCM_FRAME_SAMPLES,
                     &stop_flag,
@@ -17452,15 +17562,16 @@ impl AgentClientState {
             .set_enabled(true)
             .set_bind_addr(resolved_addr.clone())
             .set_auth_token(clean_token.clone().unwrap_or_default());
-        let card: A2aAgentCard = build_local_a2a_agent_card(
+        let card: A2aAgentCard = A2aServerHandle::build_local_agent_card(
             self.get_engine(),
             "",
             Some(srv_cfg.get_agent_name()),
             Some(srv_cfg.get_agent_description()),
         );
-        let executor: A2aTaskExecutor = build_default_a2a_executor(self.get_engine().clone());
+        let executor: A2aTaskExecutor =
+            A2aServerHandle::build_default_executor(self.get_engine().clone());
         let handle: A2aServerHandle =
-            start_a2a_server(&resolved_addr, card, clean_token, executor)?;
+            A2aServerHandle::start_server(&resolved_addr, card, clean_token, executor)?;
         let card_url: String = handle.agent_card_url();
         let Self {
             a2a_server_host, ..
@@ -17536,7 +17647,7 @@ impl AgentClientState {
             name.trim().to_string()
         };
         let profile: A2aPeerProfile = A2aPeerProfile::create(
-            slugify_a2a_peer_id(&clean_name),
+            A2aServerHandle::slugify_peer_id(&clean_name),
             clean_name,
             url.trim().to_string(),
             bearer_token.trim().to_string(),
@@ -17627,7 +17738,7 @@ impl AgentClientState {
                 Some(clean_tok.as_str())
             };
             let outcome: Result<A2aAgentCard, String> =
-                discover_a2a_agent_card(&clean_url, tok_opt);
+                A2aServerHandle::discover_agent_card(&clean_url, tok_opt);
             let _: Result<(), SendError<VoiceAsyncEvent>> =
                 tx.send(VoiceAsyncEvent::A2aDiscovered {
                     url: clean_url,
@@ -17676,9 +17787,9 @@ impl AgentClientState {
             if let Some(found) = self.a2a_registry().find_peer(&clean_peer) {
                 Ok(found)
             } else {
-                normalize_a2a_url(&clean_peer).map(|norm: String| {
+                A2aServerHandle::normalize_url(&clean_peer).map(|norm: String| {
                     A2aPeerProfile::create(
-                        slugify_a2a_peer_id(&norm),
+                        A2aServerHandle::slugify_peer_id(&norm),
                         norm.clone(),
                         norm,
                         String::new(),
@@ -17705,7 +17816,7 @@ impl AgentClientState {
         pending_voice_rxs.borrow_mut().push(rx);
         let _: JoinHandle<()> = spawn(move || {
             let mut events_count: usize = 0;
-            let outcome: Result<(A2aTask, usize), String> = stream_a2a_message(
+            let outcome: Result<(A2aTask, usize), String> = A2aServerHandle::stream_message(
                 &peer_profile,
                 &clean_msg,
                 None,
@@ -17924,7 +18035,7 @@ impl AgentClientState {
     /// - `bool` - `true` when `url` is valid and the WebView sheet was opened or updated.
     pub fn open_dynamic_webview(&self, url: &str, title: &str) -> bool {
         let trimmed_url: &str = url.trim();
-        if !is_valid_dynamic_webview_url(trimmed_url) {
+        if !DynamicUiBlock::is_valid_webview_url(trimmed_url) {
             return false;
         }
         let clean_title: String = if title.trim().is_empty() {
@@ -18069,7 +18180,7 @@ impl AgentClientState {
     pub fn pick_attachment_file_native(&self) {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
-            if dispatch_native_action(NATIVE_ACTION_PICK_ATTACHMENT, "", "") {
+            if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_PICK_ATTACHMENT, "", "") {
                 let _: bool = self
                     .get_status_banner()
                     .set_if_changed(MSG_ATTACHMENT_PICKER_OPEN.to_string());
@@ -18224,7 +18335,7 @@ impl AgentClientState {
             .set_task_charter(Some(charter))
             .set_coordination_metrics(Some(metrics))
             .set_known_secrets(known_secrets);
-        export_sanitized_transcript(&input, format)
+        SanitizedExportPayload::export_transcript(&input, format)
     }
 
     /// Shares the sanitized conversation transcript via native OS share sheet (`ACTION_SEND` / `UIActivityViewController`) when supported, or copies it to clipboard as fallback.
@@ -18241,7 +18352,11 @@ impl AgentClientState {
         let active_id: String = self.get_active_thread_id().get_untracked();
         let title: String = self.thread_title_by_id(&active_id);
         let loc: AppLocale = self.active_locale_untracked();
-        if dispatch_native_action(NATIVE_ACTION_SHARE_TEXT, &title, payload.as_str()) {
+        if SystemCapabilities::dispatch_native_action(
+            NATIVE_ACTION_SHARE_TEXT,
+            &title,
+            payload.as_str(),
+        ) {
             let notice: String = format!(
                 "{} ({})",
                 t(loc, I18N_KEY_EXPORT_SHARED_NOTICE),
@@ -18252,7 +18367,7 @@ impl AgentClientState {
             self.push_log(LogLevel::Info, LOG_SRC_EXPORT, notice);
             return Ok(true);
         }
-        let _: bool = current_context().copy_to_clipboard(payload.as_str());
+        let _: bool = Context::current().copy_to_clipboard(payload.as_str());
         #[cfg(target_arch = "wasm32")]
         web_copy_text_to_clipboard(payload.as_str());
         let notice: String = format!(
@@ -18282,7 +18397,7 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let vault_path: PathBuf = self.active_secrets_vault_path();
-                load_secret_vault(&vault_path)
+                AgentConfigStore::load_secret_vault(&vault_path)
             }
         };
         for val in vault.get_secrets().values() {
@@ -18295,7 +18410,7 @@ impl AgentClientState {
             let raw_key: &str = profile.get_api_key().as_str();
             if !raw_key.trim().is_empty() {
                 secrets.push(raw_key.to_string());
-                let resolved: String = resolve_secret_value(raw_key, &vault);
+                let resolved: String = AgentConfigStore::resolve_secret_value(raw_key, &vault);
                 if !resolved.trim().is_empty() {
                     secrets.push(resolved);
                 }
@@ -18305,7 +18420,7 @@ impl AgentClientState {
         let raw_voice_key: &str = voice_cfg.get_api_key().as_str();
         if !raw_voice_key.trim().is_empty() {
             secrets.push(raw_voice_key.to_string());
-            let resolved: String = resolve_secret_value(raw_voice_key, &vault);
+            let resolved: String = AgentConfigStore::resolve_secret_value(raw_voice_key, &vault);
             if !resolved.trim().is_empty() {
                 secrets.push(resolved);
             }
@@ -18314,7 +18429,7 @@ impl AgentClientState {
         let raw_peer_tok: &str = peer_cfg.get_auth_token().as_str();
         if !raw_peer_tok.trim().is_empty() {
             secrets.push(raw_peer_tok.to_string());
-            let resolved: String = resolve_secret_value(raw_peer_tok, &vault);
+            let resolved: String = AgentConfigStore::resolve_secret_value(raw_peer_tok, &vault);
             if !resolved.trim().is_empty() {
                 secrets.push(resolved);
             }
@@ -18370,19 +18485,21 @@ impl AgentClientState {
             let ws_root: PathBuf = self.get_engine().workspace_root();
             let stem: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}");
             let exports_dir: PathBuf = ws_root.join(PRIVACY_EXPORT_DIR_NAME);
-            let dest: PathBuf = match write_sanitized_export_to_dir(&exports_dir, &stem, &payload) {
-                Ok(written) => written,
-                Err(primary_err) => {
-                    if let Some(home_dir) = self.active_persistent_home_dir() {
-                        let fallback_dir: PathBuf = home_dir.join(PRIVACY_EXPORT_DIR_NAME);
-                        write_sanitized_export_to_dir(&fallback_dir, &stem, &payload).map_err(
-                            |fb_err: String| format!("{primary_err}; fallback: {fb_err}"),
-                        )?
-                    } else {
-                        return Err(primary_err);
+            let dest: PathBuf =
+                match SanitizedExportPayload::write_to_dir(&exports_dir, &stem, &payload) {
+                    Ok(written) => written,
+                    Err(primary_err) => {
+                        if let Some(home_dir) = self.active_persistent_home_dir() {
+                            let fallback_dir: PathBuf = home_dir.join(PRIVACY_EXPORT_DIR_NAME);
+                            SanitizedExportPayload::write_to_dir(&fallback_dir, &stem, &payload)
+                                .map_err(|fb_err: String| {
+                                    format!("{primary_err}; fallback: {fb_err}")
+                                })?
+                        } else {
+                            return Err(primary_err);
+                        }
                     }
-                }
-            };
+                };
             Ok((dest, payload.stats().clone()))
         }
     }
@@ -19238,11 +19355,13 @@ impl AgentClientState {
         #[cfg(target_os = "android")]
         {
             let dispatched: bool = match source {
-                VisionCaptureSource::Camera => {
-                    dispatch_native_action(NATIVE_ACTION_CAPTURE_CAMERA, facing.as_str(), "")
-                }
+                VisionCaptureSource::Camera => SystemCapabilities::dispatch_native_action(
+                    NATIVE_ACTION_CAPTURE_CAMERA,
+                    facing.as_str(),
+                    "",
+                ),
                 VisionCaptureSource::Screen => {
-                    dispatch_native_action(NATIVE_ACTION_CAPTURE_SCREEN, "", "")
+                    SystemCapabilities::dispatch_native_action(NATIVE_ACTION_CAPTURE_SCREEN, "", "")
                 }
             };
             if dispatched {
@@ -19288,8 +19407,8 @@ impl AgentClientState {
             let _: bool = self.get_vision_capture_busy().set_if_changed(true);
             let _: JoinHandle<()> = spawn(move || {
                 let outcome: Result<LiveVisionFrame, String> = match source {
-                    VisionCaptureSource::Camera => capture_live_camera_frame(facing),
-                    VisionCaptureSource::Screen => capture_live_screen_frame(),
+                    VisionCaptureSource::Camera => LiveVisionFrame::capture_camera_frame(facing),
+                    VisionCaptureSource::Screen => LiveVisionFrame::capture_screen_frame(),
                 };
                 let _: Result<(), SendError<VisionCaptureAsyncOutcome>> =
                     tx.send((source, capture_gen, outcome));
@@ -19368,23 +19487,24 @@ impl AgentClientState {
             ),
             VisionCaptureSource::Screen => None,
         };
-        let Ok(raw_bytes) = decode_base64_standard(base64_jpeg) else {
+        let Ok(raw_bytes) = LiveVisionFrame::decode_base64_standard(base64_jpeg) else {
             let _: bool = self.get_vision_capture_busy().set_if_changed(false);
             return false;
         };
-        let decoded_preview: Option<(u32, u32, Vec<u8>)> = decode_jpeg_rgba(&raw_bytes)
-            .or_else(|_| decode_png_rgba(&raw_bytes))
-            .ok()
-            .map(|img: DecodedRgbaImage| {
-                (img.get_width(), img.get_height(), img.get_pixels().clone())
-            });
-        let Ok(frame) = build_live_vision_frame_from_encoded(
+        let decoded_preview: Option<(u32, u32, Vec<u8>)> =
+            DecodedRgbaImage::decode_jpeg_rgba(&raw_bytes)
+                .or_else(|_| DecodedRgbaImage::decode_png_rgba(&raw_bytes))
+                .ok()
+                .map(|img: DecodedRgbaImage| {
+                    (img.get_width(), img.get_height(), img.get_pixels().clone())
+                });
+        let Ok(frame) = LiveVisionFrame::build_from_encoded(
             source,
             facing,
             VISION_MIME_JPEG,
             raw_bytes,
             decoded_preview,
-            current_vision_epoch_secs(),
+            LiveVisionFrame::current_epoch_secs(),
         ) else {
             let _: bool = self.get_vision_capture_busy().set_if_changed(false);
             return false;
@@ -19481,9 +19601,9 @@ impl AgentClientState {
         }
         let captured: Result<LiveVisionFrame, String> = match source {
             VisionCaptureSource::Camera => {
-                capture_live_camera_frame(self.get_camera_facing().get_untracked())
+                LiveVisionFrame::capture_camera_frame(self.get_camera_facing().get_untracked())
             }
-            VisionCaptureSource::Screen => capture_live_screen_frame(),
+            VisionCaptureSource::Screen => LiveVisionFrame::capture_screen_frame(),
         };
         match captured {
             Ok(fresh) => {
@@ -19514,7 +19634,7 @@ impl AgentClientState {
             let _: bool = self.poll_live_vision_capture();
         }
         let allow_sync_desktop_capture: bool = !self.has_mobile_vision_callback();
-        let now_secs: u64 = current_vision_epoch_secs();
+        let now_secs: u64 = LiveVisionFrame::current_epoch_secs();
         let mut out: Vec<LlmMediaAttachment> = Vec::new();
         for (active, source) in [
             (cam_on, VisionCaptureSource::Camera),
@@ -19729,7 +19849,7 @@ impl AgentClientState {
         let _: bool = self
             .get_mobile_pane()
             .set_if_changed(MobileWorkspacePane::Chat);
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 
     /// Builds a complete live [`FullConfigTransferEnvelope`] bundling all local settings, secrets, schedules, paired PCs, permissions, A2A peers, and MCP servers.
@@ -19762,14 +19882,14 @@ impl AgentClientState {
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                load_secret_vault(&self.active_secrets_vault_path())
+                AgentConfigStore::load_secret_vault(&self.active_secrets_vault_path())
             }
         };
         let mut envelope: FullConfigTransferEnvelope = FullConfigTransferEnvelope::default();
         let _: &mut FullConfigTransferEnvelope = envelope
             .set_schema_version(CLIENT_CONFIG_SCHEMA_VERSION)
             .set_exported_at(current_epoch_secs())
-            .set_source_device(detect_local_device_name())
+            .set_source_device(QrCodeMatrix::detect_local_device_name())
             .set_client_config(bundle)
             .set_secrets(vault)
             .set_schedules(schedules)
@@ -19807,7 +19927,7 @@ impl AgentClientState {
             }
             if let Ok(parsed_pair) = PeerPairingPayload::from_pairing_uri(&pair_uri) {
                 let unified_uri: String = parsed_pair.to_unified_pair_uri();
-                let matrix: Option<QrCodeMatrix> = encode_qr_matrix(&unified_uri).ok();
+                let matrix: Option<QrCodeMatrix> = QrCodeMatrix::encode(&unified_uri).ok();
                 return Ok((unified_uri, matrix, true));
             }
             let matrix: Option<QrCodeMatrix> = self.get_local_pair_qr_matrix().get_untracked();
@@ -19825,13 +19945,13 @@ impl AgentClientState {
                 parsed_pair.get_token().clone(),
             );
             let sync_uri: String = sync_payload.to_config_sync_uri();
-            let matrix: Option<QrCodeMatrix> = encode_qr_matrix(&sync_uri).ok();
+            let matrix: Option<QrCodeMatrix> = QrCodeMatrix::encode(&sync_uri).ok();
             return Ok((sync_uri, matrix, true));
         }
         let envelope: FullConfigTransferEnvelope = self.export_full_config_transfer_envelope();
-        let inline_uri: String = encode_config_inline_qr_uri(&envelope)?;
+        let inline_uri: String = PeerPairingPayload::encode_config_inline_qr_uri(&envelope)?;
         let matrix: Option<QrCodeMatrix> = if inline_uri.len() <= MAX_INLINE_QR_URI_BYTES {
-            encode_qr_matrix(&inline_uri).ok()
+            QrCodeMatrix::encode(&inline_uri).ok()
         } else {
             None
         };
@@ -19857,7 +19977,7 @@ impl AgentClientState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let vault_path: PathBuf = self.active_secrets_vault_path();
-            save_secret_vault(&vault_path, vault)?;
+            AgentConfigStore::save_secret_vault(&vault_path, vault)?;
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -19884,7 +20004,7 @@ impl AgentClientState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _: (ClientConfigBundle, SecretVaultStore) =
-                save_client_config_bundle_with_vault(&cfg_path, bundle, vault)?;
+                AgentConfigStore::save_bundle_with_vault(&cfg_path, bundle, vault)?;
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -19902,7 +20022,7 @@ impl AgentClientState {
         let status_msg: String = t(loc, I18N_KEY_QR_STATUS_CONFIG_APPLIED).to_string();
         let _: bool = self.get_status_banner().set_if_changed(status_msg.clone());
         self.push_log(LogLevel::Info, LOG_SRC_PEER, status_msg);
-        notify_frame_needed();
+        Context::notify_frame_needed();
         Ok(())
     }
 
@@ -19916,7 +20036,7 @@ impl AgentClientState {
     ///
     /// - `Result<QrScanDispatchOutcome, String>` - Typed dispatch outcome or crisp localized parse error without mutating local state.
     pub fn handle_scanned_qr_payload(&self, raw_qr: &str) -> Result<QrScanDispatchOutcome, String> {
-        let parsed: EuvAgentQrProtocol = match parse_euv_agent_qr_protocol(raw_qr) {
+        let parsed: EuvAgentQrProtocol = match PeerPairingPayload::parse_qr_protocol(raw_qr) {
             Ok(proto) => proto,
             Err(err_msg) => {
                 let loc: AppLocale = self.active_locale_untracked();
@@ -19956,7 +20076,7 @@ impl AgentClientState {
         &self,
         raw_qr: &str,
     ) -> Result<QrScanDispatchOutcome, String> {
-        let parsed: EuvAgentQrProtocol = parse_euv_agent_qr_protocol(raw_qr)?;
+        let parsed: EuvAgentQrProtocol = PeerPairingPayload::parse_qr_protocol(raw_qr)?;
         match parsed {
             EuvAgentQrProtocol::RemoteControlPair(payload) => {
                 let client: PeerBridgeClient = PeerBridgeClient::new(
@@ -20298,7 +20418,7 @@ impl AgentClientState {
                 || current_fps.get(&secrets_path) != prev_fps.get(&secrets_path)
             {
                 let (reloaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
-                    load_client_config_bundle(&cfg_path);
+                    AgentConfigStore::load_bundle(&cfg_path);
                 self.apply_reloaded_client_config_bundle(&reloaded_bundle);
                 reloaded_any = true;
             }
@@ -20324,7 +20444,7 @@ impl AgentClientState {
                 }
             }
             if current_fps.get(&paired_path) != prev_fps.get(&paired_path) {
-                let reloaded_store: PairedPcStore = load_paired_pcs(&paired_path);
+                let reloaded_store: PairedPcStore = QrCodeMatrix::load_paired_pcs(&paired_path);
                 let _: bool = self
                     .get_paired_pcs()
                     .set(reloaded_store.get_peers().clone());
@@ -20342,7 +20462,7 @@ impl AgentClientState {
             }
             if reloaded_any {
                 self.sync_shared_config_export();
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
             reloaded_any
         }
@@ -20434,5 +20554,183 @@ impl AgentClientState {
             target_label,
             payload,
         )
+    }
+}
+
+/// Static associated API wrappers on `AgentClientState`.
+impl AgentClientState {
+    /// Builds an initialized `euv` [`App`] and [`AgentClientState`] with explicit viewport dimensions, DPR scale, and workspace root.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - When `true`, uses deterministic `HeadlessPlatform`; otherwise uses the active native OS backend.
+    /// - `RenderMode` - Initial rendering pipeline mode.
+    /// - `u32` - Initial logical viewport width in pixels.
+    /// - `u32` - Initial logical viewport height in pixels.
+    /// - `f32` - Initial device pixel ratio (`>= 0.5`).
+    /// - `PathBuf` - Active workspace root directory.
+    /// - `PermissionMode` - Initial execution permission mode (`AskAlways` .. `Yolo`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, AgentClientState), PlatformError>` - Mounted native app and reactive state.
+    pub fn create_app_with_viewport(
+        headless: bool,
+        mode: RenderMode,
+        logical_width: u32,
+        logical_height: u32,
+        initial_scale: f32,
+        workspace_root: PathBuf,
+        permission_mode: PermissionMode,
+    ) -> Result<(App, AgentClientState), PlatformError> {
+        create_agent_app_with_viewport(
+            headless,
+            mode,
+            logical_width,
+            logical_height,
+            initial_scale,
+            workspace_root,
+            permission_mode,
+        )
+    }
+
+    /// Builds an `euv` [`App`] and [`AgentClientState`] emulating an explicit Desktop or Mobile [`PlatformKind`] from `spec`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentBootSpec` - Platform, viewport, scale, safe-area, workspace, and permission boot configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, AgentClientState), PlatformError>` - Mounted platform-emulated app and state.
+    pub fn create_app_for_platform(
+        spec: AgentBootSpec,
+    ) -> Result<(App, AgentClientState), PlatformError> {
+        create_agent_app_for_platform(spec)
+    }
+
+    /// Builds an `euv` [`App`] and [`AgentClientState`] emulating an explicit Desktop or Mobile [`PlatformKind`] with an explicit optional `user_home` persistence directory.
+    ///
+    /// # Arguments
+    ///
+    /// - `AgentBootSpec` - Platform, viewport, scale, safe-area, workspace, and permission boot configuration.
+    /// - `Option<PathBuf>` - Optional persistent user home directory (`None` isolates headless tests inside the workspace session folder).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, AgentClientState), PlatformError>` - Mounted platform-emulated app and state.
+    pub fn create_app_for_platform_with_home(
+        spec: AgentBootSpec,
+        user_home: Option<PathBuf>,
+    ) -> Result<(App, AgentClientState), PlatformError> {
+        create_agent_app_for_platform_with_home(spec, user_home)
+    }
+
+    /// Builds an `euv` [`App`] and [`AgentClientState`] configured for a native mobile host (Android, Wear OS, iOS, or HarmonyOS).
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Active native mobile host platform identity.
+    /// - `RenderMode` - Initial rendering pipeline mode (`Auto`, `Hardware`, `Hybrid`, or `Software`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, AgentClientState), PlatformError>` - Mounted mobile host app and reactive state.
+    pub fn create_app_for_mobile_host(
+        platform: PlatformKind,
+        mode: RenderMode,
+    ) -> Result<(App, AgentClientState), PlatformError> {
+        create_agent_app_for_mobile_host(platform, mode)
+    }
+
+    /// Drains all pending asynchronous runtime events and refreshes reactive UI state when a mobile host returns to the foreground.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentClientState` - Shared reactive client state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when foreground resume produced reactive UI updates requiring an immediate redraw.
+    #[must_use]
+    pub fn on_mobile_foreground_resume(state: &AgentClientState) -> bool {
+        on_mobile_foreground_resume(state)
+    }
+
+    /// Returns whether any asynchronous mobile background work (LLM streaming, voice downloads or sessions, schedules, or subagents) is currently active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentClientState` - Shared reactive client state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while background tasks must remain alive across background transitions.
+    #[must_use]
+    pub fn has_mobile_background_work(state: &AgentClientState) -> bool {
+        has_mobile_background_work(state)
+    }
+
+    /// Applies a native mobile directory-picker selection onto `state`, switching the active workspace root and refreshing the Explorer tree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentClientState` - Shared reactive client state.
+    /// - `&str` - Resolved filesystem directory path returned by the native mobile folder chooser, or empty when cancelled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the workspace root switched cleanly.
+    #[must_use]
+    pub fn on_mobile_workspace_directory_picked(state: &AgentClientState, path: &str) -> bool {
+        on_mobile_workspace_directory_picked(state, path)
+    }
+
+    /// Delivers a scanned QR code payload from the native mobile camera scanner onto `state`, initiating non-blocking PC pairing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentClientState` - Shared reactive client state.
+    /// - `&str` - Raw scanned `euv-pair://v1?...` URI or JSON payload, or empty when cancelled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a non-empty payload was accepted for pairing.
+    #[must_use]
+    pub fn on_mobile_qr_code_scanned(state: &AgentClientState, raw: &str) -> bool {
+        on_mobile_qr_code_scanned(state, raw)
+    }
+
+    /// Relocates and hot-reloads `state` when the mobile host grants uninstall-proof shared storage access (`Documents/EuvAgent`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentClientState` - Shared reactive client state.
+    /// - `&str` - Newly granted persistent home root path (e.g. `/storage/emulated/0/Documents/EuvAgent`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when persistent storage was relocated and hot-reloaded cleanly.
+    #[must_use]
+    pub fn on_mobile_persistent_storage_ready(state: &AgentClientState, path: &str) -> bool {
+        on_mobile_persistent_storage_ready(state, path)
+    }
+
+    /// Runs a deterministic single-frame headless render smoke check of the agent client.
+    /// The synthetic blank thread uses a fixed display timestamp so repeated boots of the same workspace produce identical frame input.
+    ///
+    /// # Arguments
+    ///
+    /// - `RenderMode` - Rendering pipeline mode to verify.
+    /// - `PathBuf` - Workspace root directory.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Measured frame statistics and deterministic hash.
+    pub fn run_headless_smoke(
+        mode: RenderMode,
+        workspace_root: PathBuf,
+    ) -> Result<FrameStats, PlatformError> {
+        run_headless_agent_smoke(mode, workspace_root)
     }
 }

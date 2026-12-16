@@ -78,16 +78,6 @@ fn build_tool_schema(
     ])
 }
 
-/// Returns the default persistent path (`~/.euv-agent/models.json`) for storing custom model configurations.
-///
-/// # Returns
-///
-/// - `PathBuf` - Resolved local JSON configuration file path.
-#[must_use]
-pub fn default_model_config_path() -> PathBuf {
-    default_persistent_data_dir().join(MODEL_CONFIG_FILE_NAME)
-}
-
 /// Loads persisted custom model configurations from `config_path`, returning an empty clean store if absent.
 ///
 /// # Arguments
@@ -97,8 +87,9 @@ pub fn default_model_config_path() -> PathBuf {
 /// # Returns
 ///
 /// - `ModelConfigStore` - Loaded custom model profiles or clean empty store.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_model_config_store(config_path: &Path) -> ModelConfigStore {
+pub(crate) fn load_model_config_store(config_path: &Path) -> ModelConfigStore {
     let Ok(raw) = fs::read_to_string(config_path) else {
         return ModelConfigStore::default();
     };
@@ -115,7 +106,10 @@ pub fn load_model_config_store(config_path: &Path) -> ModelConfigStore {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on durable write or filesystem error message.
-pub fn save_model_config_store(config_path: &Path, store: &ModelConfigStore) -> Result<(), String> {
+pub(crate) fn save_model_config_store(
+    config_path: &Path,
+    store: &ModelConfigStore,
+) -> Result<(), String> {
     if let Some(parent) = config_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -141,7 +135,7 @@ pub fn save_model_config_store(config_path: &Path, store: &ModelConfigStore) -> 
 ///
 /// - `String` - Resolved bearer/API key value (empty if unset).
 #[must_use]
-pub fn resolve_profile_api_key(profile: &ModelProviderProfile) -> String {
+pub(crate) fn resolve_profile_api_key(profile: &ModelProviderProfile) -> String {
     resolve_secret_value_default(profile.get_api_key())
 }
 
@@ -155,7 +149,7 @@ pub fn resolve_profile_api_key(profile: &ModelProviderProfile) -> String {
 ///
 /// - `Vec<ModelProviderProfile>` - Validated profiles discovered from local external agent configs.
 #[must_use]
-pub fn import_external_agent_model_configs(user_home: &Path) -> Vec<ModelProviderProfile> {
+pub(crate) fn import_external_agent_model_configs(user_home: &Path) -> Vec<ModelProviderProfile> {
     let mut imported: Vec<ModelProviderProfile> = Vec::new();
     let codex_path: PathBuf = user_home.join(EXTERNAL_CODEX_CONFIG_REL);
     if let Ok(toml_raw) = fs::read_to_string(&codex_path) {
@@ -182,7 +176,7 @@ pub fn import_external_agent_model_configs(user_home: &Path) -> Vec<ModelProvide
 ///
 /// - `Vec<ModelProviderProfile>` - Discovered Codex custom provider profiles.
 #[must_use]
-pub fn parse_codex_toml_providers(raw: &str) -> Vec<ModelProviderProfile> {
+pub(crate) fn parse_codex_toml_providers(raw: &str) -> Vec<ModelProviderProfile> {
     let mut top_model: String = String::new();
     let mut current_id: Option<String> = None;
     let mut table_map: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
@@ -268,7 +262,7 @@ pub fn parse_codex_toml_providers(raw: &str) -> Vec<ModelProviderProfile> {
 ///
 /// - `Vec<ModelProviderProfile>` - Discovered OpenCode provider profiles.
 #[must_use]
-pub fn parse_opencode_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
+pub(crate) fn parse_opencode_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
     let Ok(root) = from_str::<Value>(raw) else {
         return Vec::new();
     };
@@ -338,7 +332,7 @@ pub fn parse_opencode_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
 ///
 /// - `Vec<ModelProviderProfile>` - Discovered Cline provider profiles.
 #[must_use]
-pub fn parse_cline_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
+pub(crate) fn parse_cline_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
     let Ok(root) = from_str::<Value>(raw) else {
         return Vec::new();
     };
@@ -392,7 +386,7 @@ pub fn parse_cline_json_providers(raw: &str) -> Vec<ModelProviderProfile> {
 ///
 /// - `Option<String>` - External progressive context string or `None` when empty.
 #[must_use]
-pub fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<String> {
+pub(crate) fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<String> {
     let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
         workspace_root: None,
     });
@@ -458,8 +452,9 @@ pub fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<S
 /// # Returns
 ///
 /// - `Value` - OpenAI-compatible function tool schema object.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_plugin_tool_schema(spec: &PluginToolSpec) -> Value {
+pub(crate) fn build_plugin_tool_schema(spec: &PluginToolSpec) -> Value {
     let raw_params: &str = spec.get_parameters_schema_json().trim();
     let params_val: Value = if raw_params.is_empty() {
         json_obj(vec![
@@ -493,6 +488,7 @@ pub fn build_plugin_tool_schema(spec: &PluginToolSpec) -> Value {
 /// # Arguments
 ///
 /// - `&mut [Value]` - Tool schema array to sort in place.
+#[cfg(not(target_arch = "wasm32"))]
 fn sort_tool_schemas_canonical(schemas: &mut [Value]) {
     schemas.sort_by(|lhs: &Value, rhs: &Value| {
         let lhs_name: &str = lhs
@@ -516,8 +512,9 @@ fn sort_tool_schemas_canonical(schemas: &mut [Value]) {
 /// # Returns
 ///
 /// - `Vec<Value>` - Deduplicated JSON tool definitions sorted deterministically by canonical name.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) -> Vec<Value> {
+pub(crate) fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) -> Vec<Value> {
     let mut schemas: Vec<Value> = build_agent_tool_schemas();
     let mut seen: HashSet<String> = schemas
         .iter()
@@ -547,8 +544,11 @@ pub fn build_agent_tool_schemas_with_plugins(plugin_tools: &[PluginToolSpec]) ->
 /// # Returns
 ///
 /// - `Vec<Value>` - Full unfiltered JSON tool definitions sorted deterministically by canonical name.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_agent_tool_schemas_with_coordination(plugin_tools: &[PluginToolSpec]) -> Vec<Value> {
+pub(crate) fn build_agent_tool_schemas_with_coordination(
+    plugin_tools: &[PluginToolSpec],
+) -> Vec<Value> {
     let mut schemas: Vec<Value> = build_agent_tool_schemas_with_plugins(plugin_tools);
     let mut seen: HashSet<String> = schemas
         .iter()
@@ -582,7 +582,7 @@ pub fn build_agent_tool_schemas_with_coordination(plugin_tools: &[PluginToolSpec
 ///
 /// - `String` - Static multi-line runtime environment section with zero volatile timestamps or counters.
 #[must_use]
-pub fn build_static_system_environment_block(engine: &AgentRuntimeEngine) -> String {
+pub(crate) fn build_static_system_environment_block(engine: &AgentRuntimeEngine) -> String {
     let ws_root: String = engine.workspace_root().to_string_lossy().to_string();
     let platform: DevicePlatform = engine.device_info().get_platform();
     let host_os: &str = env::consts::OS;
@@ -630,7 +630,7 @@ pub fn build_static_system_environment_block(engine: &AgentRuntimeEngine) -> Str
 ///
 /// - `Vec<LlmChatMessage>` - Leading immutable Block 0 `System` message followed by a trailing volatile runtime `System` message so Block 0 KV cache is never invalidated by runtime state toggles.
 #[must_use]
-pub fn compose_system_context_messages(
+pub(crate) fn compose_system_context_messages(
     engine: &AgentRuntimeEngine,
     custom_system_persona: Option<&str>,
 ) -> Vec<LlmChatMessage> {
@@ -693,8 +693,9 @@ pub fn compose_system_context_messages(
 /// # Returns
 ///
 /// - `bool` - `true` when the auto-continuation guard should nudge the model to execute tools immediately.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn looks_like_premature_plan_narration(
+pub(crate) fn looks_like_premature_plan_narration(
     text: &str,
     total_tools: usize,
     charter: &TaskCharter,
@@ -760,7 +761,7 @@ pub fn looks_like_premature_plan_narration(
 /// # Arguments
 ///
 /// - `&mut Vec<LlmChatMessage>` - Mutable conversation message sequence ending with an `Assistant` tool-call turn and its trailing `Tool` results.
-pub fn ensure_complete_trailing_tool_results(convo: &mut Vec<LlmChatMessage>) {
+pub(crate) fn ensure_complete_trailing_tool_results(convo: &mut Vec<LlmChatMessage>) {
     let tool_start: usize = convo
         .iter()
         .rposition(|m: &LlmChatMessage| m.get_role() != LlmMessageRole::Tool)
@@ -813,6 +814,7 @@ pub fn ensure_complete_trailing_tool_results(convo: &mut Vec<LlmChatMessage>) {
 /// # Returns
 ///
 /// - `bool` - `true` for core runtime workspace tools, `false` for client-control, plugin, or unknown tools.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn is_builtin_runtime_tool(tool_name: &str) -> bool {
     matches!(
@@ -847,8 +849,9 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
 /// # Returns
 ///
 /// - `(AgentCallCategory, String, String)` - Resolved `(category, source_label, resolved_name)` tuple.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn classify_agent_call(
+pub(crate) fn classify_agent_call(
     tool_name: &str,
     normalized_args_json: &str,
     plugin_tools: &[PluginToolSpec],
@@ -947,6 +950,7 @@ pub fn classify_agent_call(
 /// # Returns
 ///
 /// - `Option<LlmPendingApproval>` - Populated pending approval when the plugin tool requires user confirmation.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn extract_plugin_pending_approval(
     call: &LlmToolCall,
@@ -1034,8 +1038,9 @@ fn extract_plugin_pending_approval(
 /// # Returns
 ///
 /// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending approval.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn execute_agent_tool_call_with_client_control<PluginFn>(
+pub(crate) fn execute_agent_tool_call_with_client_control<PluginFn>(
     engine: &AgentRuntimeEngine,
     call: &LlmToolCall,
     plugin_dispatch: &mut PluginFn,
@@ -1169,8 +1174,9 @@ where
 /// # Returns
 ///
 /// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending approval.
+#[cfg(test)]
 #[must_use]
-pub fn execute_agent_tool_call_with_plugin<PluginFn>(
+pub(crate) fn execute_agent_tool_call_with_plugin<PluginFn>(
     engine: &AgentRuntimeEngine,
     call: &LlmToolCall,
     plugin_dispatch: &mut PluginFn,
@@ -1186,8 +1192,9 @@ where
 /// # Returns
 ///
 /// - `Vec<Value>` - JSON tool definitions covering threads, agent-internal schedules, themes, preferences, views, panes, plugins, models, permissions, context, and voice.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_client_control_tool_schemas() -> Vec<Value> {
+pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
     vec![
         build_tool_schema(
             TOOL_CLIENT_LIST_THREADS,
@@ -1617,8 +1624,9 @@ pub fn build_client_control_tool_schemas() -> Vec<Value> {
 /// # Returns
 ///
 /// - `Vec<Value>` - JSON tool definitions.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_agent_tool_schemas() -> Vec<Value> {
+pub(crate) fn build_agent_tool_schemas() -> Vec<Value> {
     let mut schemas: Vec<Value> = vec![
         build_tool_schema(
             TOOL_LIST_DIRECTORY,
@@ -1742,7 +1750,7 @@ pub fn build_agent_tool_schemas() -> Vec<Value> {
 ///
 /// - `Vec<Value>` - Ordered JSON tool definitions executable directly inside the WebAssembly browser runtime.
 #[must_use]
-pub fn build_web_client_safe_tool_schemas() -> Vec<Value> {
+pub(crate) fn build_web_client_safe_tool_schemas() -> Vec<Value> {
     vec![
         build_tool_schema(
             TOOL_RENDER_EUV_UI,
@@ -1802,7 +1810,7 @@ pub fn build_web_client_safe_tool_schemas() -> Vec<Value> {
 ///
 /// - `String` - Compact JSON string encoding the command verdict, exit code, duration, cwd, stdout, and stderr.
 #[must_use]
-pub fn format_command_outcome_tool_json(outcome: &CommandExecutionOutcome) -> String {
+pub(crate) fn format_command_outcome_tool_json(outcome: &CommandExecutionOutcome) -> String {
     let verdict: &str = match outcome.get_verdict() {
         PermissionVerdict::Allow => JVAL_ALLOW,
         PermissionVerdict::RequireApproval => JVAL_REQUIRE_APPROVAL,
@@ -1830,7 +1838,7 @@ pub fn format_command_outcome_tool_json(outcome: &CommandExecutionOutcome) -> St
 ///
 /// - `String` - Compact JSON string encoding the write verdict, relative path, bytes written, and diff summary.
 #[must_use]
-pub fn format_file_write_outcome_tool_json(outcome: &FileWriteOutcome) -> String {
+pub(crate) fn format_file_write_outcome_tool_json(outcome: &FileWriteOutcome) -> String {
     let verdict: &str = match outcome.get_verdict() {
         PermissionVerdict::Allow => JVAL_ALLOW,
         PermissionVerdict::RequireApproval => JVAL_REQUIRE_APPROVAL,
@@ -1857,7 +1865,7 @@ pub fn format_file_write_outcome_tool_json(outcome: &FileWriteOutcome) -> String
 ///
 /// - `String` - Compact JSON string informing the model that permission was denied by the user.
 #[must_use]
-pub fn format_approval_denied_tool_json() -> String {
+pub(crate) fn format_approval_denied_tool_json() -> String {
     let payload: Value = json_obj(vec![
         (JKEY_VERDICT, jstr(JVAL_DENY)),
         (JKEY_APPROVED, Value::Bool(false)),
@@ -1877,7 +1885,7 @@ pub fn format_approval_denied_tool_json() -> String {
 ///
 /// - `String` - Compact JSON string encoding the error verdict, code, and message.
 #[must_use]
-pub fn format_tool_error_json(code: &str, message: &str) -> String {
+pub(crate) fn format_tool_error_json(code: &str, message: &str) -> String {
     let payload: Value = json_obj(vec![
         (JKEY_OK, Value::Bool(false)),
         (JKEY_VERDICT, jstr(JVAL_ERROR)),
@@ -1901,7 +1909,12 @@ pub fn format_tool_error_json(code: &str, message: &str) -> String {
 ///
 /// - `String` - Compact JSON string containing `ok`, `verdict`, `tool`, `code`, `error`, `message`, and `hint`.
 #[must_use]
-pub fn format_tool_error_with_hint(tool_name: &str, code: &str, error: &str, hint: &str) -> String {
+pub(crate) fn format_tool_error_with_hint(
+    tool_name: &str,
+    code: &str,
+    error: &str,
+    hint: &str,
+) -> String {
     let payload: Value = json_obj(vec![
         (JKEY_OK, Value::Bool(false)),
         (JKEY_VERDICT, jstr(JVAL_ERROR)),
@@ -1925,7 +1938,7 @@ pub fn format_tool_error_with_hint(tool_name: &str, code: &str, error: &str, hin
 ///
 /// - `String` - Original string if within budget, or UTF-8-safe head+tail truncated string.
 #[must_use]
-pub fn budget_tool_output(raw: &str, max_chars: usize) -> String {
+pub(crate) fn budget_tool_output(raw: &str, max_chars: usize) -> String {
     let total_chars: usize = raw.chars().count();
     if max_chars == 0 || total_chars <= max_chars {
         return raw.to_string();
@@ -2152,7 +2165,7 @@ fn apply_key_aliases(map: &mut Map<String, Value>, canonical: &str, aliases: &[&
 ///
 /// - `(Value, String)` - Repaired JSON object value and compact canonical JSON string.
 #[must_use]
-pub fn repair_tool_call_arguments(tool_name: &str, raw_args: &str) -> (Value, String) {
+pub(crate) fn repair_tool_call_arguments(tool_name: &str, raw_args: &str) -> (Value, String) {
     let mut map: Map<String, Value> = match parse_resilient_json_value(raw_args) {
         Some(Value::Object(obj)) => obj,
         _ => Map::new(),
@@ -2179,8 +2192,9 @@ pub fn repair_tool_call_arguments(tool_name: &str, raw_args: &str) -> (Value, St
 /// # Returns
 ///
 /// - `(String, Vec<LlmToolCall>)` - Prose with recovered tag blocks removed and ordered recovered [`LlmToolCall`] invocations.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn extract_inline_tool_calls_from_text(text: &str) -> (String, Vec<LlmToolCall>) {
+pub(crate) fn extract_inline_tool_calls_from_text(text: &str) -> (String, Vec<LlmToolCall>) {
     let mut cleaned: String = String::with_capacity(text.len());
     let mut recovered: Vec<LlmToolCall> = Vec::new();
     let mut cursor: usize = 0;
@@ -2490,6 +2504,7 @@ fn execute_edit_file_tool(
 /// # Returns
 ///
 /// - `bool` - `true` if the tool invocation failed.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn is_tool_result_error(tool_json: &str) -> bool {
     let Ok(val) = from_str::<Value>(tool_json) else {
@@ -2547,8 +2562,8 @@ fn inject_loop_guard_hint(tool_json: &str, hint: &str) -> String {
 /// # Returns
 ///
 /// - `Result<(DynamicUiBlock, String), String>` - Validated [`DynamicUiBlock`] and compact receipt JSON, or a validation diagnostic.
-pub fn execute_render_euv_ui_tool(args: &Value) -> Result<(DynamicUiBlock, String), String> {
-    let block: DynamicUiBlock = parse_dynamic_ui_payload(args)?;
+pub(crate) fn execute_render_euv_ui_tool(args: &Value) -> Result<(DynamicUiBlock, String), String> {
+    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(args)?;
     let kind: &str = block.component_kind();
     let receipt: Value = json_obj(vec![
         (JKEY_OK, Value::Bool(true)),
@@ -2589,7 +2604,10 @@ fn register_dynamic_ui_block_in_engine(engine: &AgentRuntimeEngine, block: &Dyna
 ///
 /// - `String` - Serialized JSON response.
 #[must_use]
-pub fn execute_get_dynamic_ui_state_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+pub(crate) fn execute_get_dynamic_ui_state_tool(
+    engine: &AgentRuntimeEngine,
+    args: &Value,
+) -> String {
     let app_id: Option<&str> = args
         .get(JKEY_APP_ID)
         .and_then(Value::as_str)
@@ -2637,7 +2655,10 @@ pub fn execute_get_dynamic_ui_state_tool(engine: &AgentRuntimeEngine, args: &Val
 ///
 /// - `String` - Serialized JSON response.
 #[must_use]
-pub fn execute_get_dynamic_ui_events_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+pub(crate) fn execute_get_dynamic_ui_events_tool(
+    engine: &AgentRuntimeEngine,
+    args: &Value,
+) -> String {
     let app_id: Option<&str> = args.get(JKEY_APP_ID).and_then(Value::as_str);
     let event_type: Option<&str> = args.get(JKEY_EVENT_TYPE).and_then(Value::as_str);
     let limit: usize = args
@@ -2670,7 +2691,7 @@ pub fn execute_get_dynamic_ui_events_tool(engine: &AgentRuntimeEngine, args: &Va
 ///
 /// - `String` - Serialized JSON execution report.
 #[must_use]
-pub fn execute_run_dynamic_logic_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
+pub(crate) fn execute_run_dynamic_logic_tool(engine: &AgentRuntimeEngine, args: &Value) -> String {
     let app_id: Option<&str> = args.get(JKEY_APP_ID).and_then(Value::as_str);
     let handler_id: Option<&str> = args
         .get(JKEY_HANDLER_ID)
@@ -2750,7 +2771,7 @@ pub fn execute_run_dynamic_logic_tool(engine: &AgentRuntimeEngine, args: &Value)
 ///
 /// - `(String, bool, Option<LlmPendingApproval>)` - Serialized JSON tool output, mutation flag, and optional pending HITL approval request.
 #[must_use]
-pub fn execute_agent_tool_call(
+pub(crate) fn execute_agent_tool_call(
     engine: &AgentRuntimeEngine,
     call: &LlmToolCall,
 ) -> (String, bool, Option<LlmPendingApproval>) {
@@ -3021,7 +3042,7 @@ fn build_llm_http_client(timeout_secs: u64) -> HttpClient {
 ///
 /// - `Vec<(String, String)>` - Ordered `(header_name, header_value)` pairs ready for native HTTP or browser `fetch()`.
 #[must_use]
-pub fn build_provider_request_headers(
+pub(crate) fn build_provider_request_headers(
     profile: &ModelProviderProfile,
     resolved_key: &str,
     include_json_content_type: bool,
@@ -3069,7 +3090,7 @@ pub fn build_provider_request_headers(
 /// # Returns
 ///
 /// - `Result<String, String>` - Normalized `/models` endpoint URL or validation error.
-pub fn build_provider_models_url(profile: &ModelProviderProfile) -> Result<String, String> {
+pub(crate) fn build_provider_models_url(profile: &ModelProviderProfile) -> Result<String, String> {
     profile.validate()?;
     let base: String = profile.normalized_base_url();
     let url: String = match profile.get_wire_api() {
@@ -3095,7 +3116,10 @@ pub fn build_provider_models_url(profile: &ModelProviderProfile) -> Result<Strin
 /// # Returns
 ///
 /// - `Result<Vec<String>, String>` - Sorted, deduplicated model identifiers or parse error.
-pub fn parse_provider_models_response(url: &str, body_text: &str) -> Result<Vec<String>, String> {
+pub(crate) fn parse_provider_models_response(
+    url: &str,
+    body_text: &str,
+) -> Result<Vec<String>, String> {
     let parsed: Value = from_str::<Value>(body_text)
         .map_err(|err: Error| format!("invalid JSON from `{url}`: {err}"))?;
     let mut ids: Vec<String> = Vec::new();
@@ -3134,7 +3158,7 @@ pub fn parse_provider_models_response(url: &str, body_text: &str) -> Result<Vec<
 ///
 /// - `String` - Human-readable diagnostic message with CORS mitigation guidance when applicable.
 #[must_use]
-pub fn format_web_fetch_error(url: &str, raw_err: &str) -> String {
+pub(crate) fn format_web_fetch_error(url: &str, raw_err: &str) -> String {
     let clean_err: &str = raw_err.trim();
     let lower: String = clean_err.to_ascii_lowercase();
     let is_cors_or_net: bool = WEB_CORS_ERROR_MARKERS
@@ -3180,7 +3204,7 @@ fn apply_request_headers(
 ///
 /// - `Result<String, String>` - Bounded UTF-8 response body text on HTTP 2xx, or diagnostic error string.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn fetch_dynamic_ui_http_get(url: &str) -> Result<String, String> {
+pub(crate) fn fetch_dynamic_ui_http_get(url: &str) -> Result<String, String> {
     let trimmed: &str = url.trim();
     if !(trimmed.starts_with(HTTP_SCHEME_PREFIX) || trimmed.starts_with(HTTPS_SCHEME_PREFIX)) {
         return Err(ERR_DYNAMIC_UI_URL_SCHEME.to_string());
@@ -3211,7 +3235,7 @@ pub fn fetch_dynamic_ui_http_get(url: &str) -> Result<String, String> {
 ///
 /// - `Result<String, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
 #[cfg(target_arch = "wasm32")]
-pub fn fetch_dynamic_ui_http_get(_url: &str) -> Result<String, String> {
+pub(crate) fn fetch_dynamic_ui_http_get(_url: &str) -> Result<String, String> {
     Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
 }
 
@@ -3225,7 +3249,7 @@ pub fn fetch_dynamic_ui_http_get(_url: &str) -> Result<String, String> {
 ///
 /// - `Result<Vec<String>, String>` - Sorted discovered model identifiers or diagnostic error.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
+pub(crate) fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
     let url: String = build_provider_models_url(profile)?;
     let key: String = resolve_profile_api_key(profile);
     let client: HttpClient = build_llm_http_client(LLM_PROBE_TIMEOUT_SECS);
@@ -3250,7 +3274,9 @@ pub fn fetch_provider_models(profile: &ModelProviderProfile) -> Result<Vec<Strin
 ///
 /// - `Result<Vec<String>, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
 #[cfg(target_arch = "wasm32")]
-pub fn fetch_provider_models(_profile: &ModelProviderProfile) -> Result<Vec<String>, String> {
+pub(crate) fn fetch_provider_models(
+    _profile: &ModelProviderProfile,
+) -> Result<Vec<String>, String> {
     Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
 }
 
@@ -3265,7 +3291,9 @@ pub fn fetch_provider_models(_profile: &ModelProviderProfile) -> Result<Vec<Stri
 /// - `ModelConnectionTestResult` - Structured probe outcome.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn test_provider_connection(profile: &ModelProviderProfile) -> ModelConnectionTestResult {
+pub(crate) fn test_provider_connection(
+    profile: &ModelProviderProfile,
+) -> ModelConnectionTestResult {
     let started: Instant = Instant::now();
     match fetch_provider_models(profile) {
         Ok(models) => {
@@ -3300,7 +3328,9 @@ pub fn test_provider_connection(profile: &ModelProviderProfile) -> ModelConnecti
 /// - `ModelConnectionTestResult` - Failed probe result explaining native runtime requirement.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn test_provider_connection(_profile: &ModelProviderProfile) -> ModelConnectionTestResult {
+pub(crate) fn test_provider_connection(
+    _profile: &ModelProviderProfile,
+) -> ModelConnectionTestResult {
     ModelConnectionTestResult::new(false, 0, 0, 0, ERR_WASM_LLM_UNSUPPORTED.to_string())
 }
 
@@ -3807,7 +3837,7 @@ pub(crate) fn parse_gemini_response_detailed(parsed: &Value) -> ProviderStepResp
 ///
 /// - `ProviderStepResponse` - Assistant text, reasoning text, thinking blocks, tool calls, token counts, and truncation flags.
 #[must_use]
-pub fn parse_provider_response_detailed(
+pub(crate) fn parse_provider_response_detailed(
     wire_api: ProviderWireApi,
     parsed: &Value,
 ) -> ProviderStepResponse {
@@ -3831,7 +3861,7 @@ pub fn parse_provider_response_detailed(
 ///
 /// - `ProviderStepResponse` - Finalized accumulated response across text, reasoning, tool calls, token counts, and truncation flags.
 #[must_use]
-pub fn parse_sse_chunk_for_protocol<ChunkFn>(
+pub(crate) fn parse_sse_chunk_for_protocol<ChunkFn>(
     wire_api: ProviderWireApi,
     chunk: &str,
     on_chunk: &mut ChunkFn,
@@ -3856,6 +3886,7 @@ where
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_provider_sse_stream_dispatch<R, ChunkFn>(
     wire_api: ProviderWireApi,
     reader: R,
@@ -3901,7 +3932,8 @@ where
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
-pub fn read_provider_sse_stream_with_reasoning<R, DeltaFn, ReasoningFn>(
+#[cfg(test)]
+pub(crate) fn read_provider_sse_stream_with_reasoning<R, DeltaFn, ReasoningFn>(
     wire_api: ProviderWireApi,
     reader: R,
     cancel_flag: &AtomicBool,
@@ -3939,7 +3971,8 @@ where
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Accumulated assistant text, reasoning text, thinking blocks, losslessly reassembled tool calls, token counts, and truncation flags.
-pub fn read_provider_sse_stream_detailed<R, DeltaFn>(
+#[cfg(test)]
+pub(crate) fn read_provider_sse_stream_detailed<R, DeltaFn>(
     wire_api: ProviderWireApi,
     reader: R,
     cancel_flag: &AtomicBool,
@@ -3970,7 +4003,8 @@ where
 /// # Returns
 ///
 /// - `Result<(String, Vec<LlmToolCall>, u32, u32), String>` - Accumulated assistant text, tool calls, prompt tokens, and completion tokens.
-pub fn read_provider_sse_stream<R, DeltaFn>(
+#[cfg(test)]
+pub(crate) fn read_provider_sse_stream<R, DeltaFn>(
     wire_api: ProviderWireApi,
     reader: R,
     cancel_flag: &AtomicBool,
@@ -4088,7 +4122,7 @@ fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
 ///
 /// - `String` - Deterministic `euv-agent-<hex>` routing key, or empty string when `messages` has no system or user content.
 #[must_use]
-pub fn derive_prompt_cache_key(
+pub(crate) fn derive_prompt_cache_key(
     profile: &ModelProviderProfile,
     messages: &[LlmChatMessage],
 ) -> String {
@@ -4319,7 +4353,7 @@ fn attach_live_vision_source_if_missing(
 /// # Returns
 ///
 /// - `usize` - Number of newly attached live vision image attachments appended to the trailing user message.
-pub fn attach_active_live_vision_frames_to_convo(
+pub(crate) fn attach_active_live_vision_frames_to_convo(
     engine: &AgentRuntimeEngine,
     convo: &mut [LlmChatMessage],
     allow_native_capture: bool,
@@ -4406,7 +4440,7 @@ fn attach_anthropic_message_cache_control(msg: &mut Value) {
 ///
 /// - `(String, Value)` - Target HTTP endpoint URL and serialized JSON request payload.
 #[must_use]
-pub fn build_provider_request_payload(
+pub(crate) fn build_provider_request_payload(
     profile: &ModelProviderProfile,
     messages: &[LlmChatMessage],
     tools: &[Value],
@@ -5014,8 +5048,9 @@ pub fn build_provider_request_payload(
 /// # Returns
 ///
 /// - `Vec<DynamicTraceSpan>` - Clamped trace spans guaranteed never to violate `min <= max` floating-point bounds.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_normalized_trace_spans(
+pub(crate) fn build_normalized_trace_spans(
     raw_spans: Vec<(String, f32, DynamicTone)>,
     total_ms: f32,
 ) -> Vec<DynamicTraceSpan> {
@@ -5416,7 +5451,7 @@ fn snapshot_suspended_convo(
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_agent_turn_streaming_with_client_control<EventFn, PluginFn>(
+pub(crate) fn run_agent_turn_streaming_with_client_control<EventFn, PluginFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
@@ -5467,7 +5502,7 @@ where
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
 #[cfg(target_arch = "wasm32")]
-pub fn run_agent_turn_streaming_with_client_control<EventFn, PluginFn>(
+pub(crate) fn run_agent_turn_streaming_with_client_control<EventFn, PluginFn>(
     _engine: &AgentRuntimeEngine,
     _profile: &ModelProviderProfile,
     _history: &[LlmChatMessage],
@@ -5593,7 +5628,7 @@ fn compact_convo_to_budget(
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, coordination metrics, updated charter, and execution trace records.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
+pub(crate) fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
@@ -6219,7 +6254,7 @@ where
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
 #[cfg(target_arch = "wasm32")]
-pub fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
+pub(crate) fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
     _engine: &AgentRuntimeEngine,
     _profile: &ModelProviderProfile,
     _history: &[LlmChatMessage],
@@ -6259,7 +6294,7 @@ where
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
-pub fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
+pub(crate) fn run_agent_turn_streaming_with_plugins<EventFn, PluginFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
@@ -6299,7 +6334,8 @@ where
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
-pub fn run_agent_turn_streaming_with_registry<EventFn>(
+#[cfg(test)]
+pub(crate) fn run_agent_turn_streaming_with_registry<EventFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
@@ -6340,8 +6376,8 @@ where
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, pending approvals, and mutation flag.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn run_agent_turn_streaming<EventFn>(
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn run_agent_turn_streaming<EventFn>(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
@@ -6373,8 +6409,8 @@ where
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, tool trace spans, and mutation flag.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn run_agent_turn(
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn run_agent_turn(
     engine: &AgentRuntimeEngine,
     profile: &ModelProviderProfile,
     history: &[LlmChatMessage],
@@ -6402,8 +6438,8 @@ pub fn run_agent_turn(
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
-#[cfg(target_arch = "wasm32")]
-pub fn run_agent_turn_streaming<EventFn>(
+#[cfg(all(test, target_arch = "wasm32"))]
+pub(crate) fn run_agent_turn_streaming<EventFn>(
     _engine: &AgentRuntimeEngine,
     _profile: &ModelProviderProfile,
     _history: &[LlmChatMessage],
@@ -6427,8 +6463,8 @@ where
 /// # Returns
 ///
 /// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
-#[cfg(target_arch = "wasm32")]
-pub fn run_agent_turn(
+#[cfg(all(test, target_arch = "wasm32"))]
+pub(crate) fn run_agent_turn(
     _engine: &AgentRuntimeEngine,
     _profile: &ModelProviderProfile,
     _history: &[LlmChatMessage],

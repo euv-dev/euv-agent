@@ -7,7 +7,7 @@ use super::*;
 /// - `PathBuf` - Resolved local JSON checkpoint file path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn default_cold_start_recovery_path() -> PathBuf {
+pub(crate) fn default_cold_start_recovery_path() -> PathBuf {
     default_persistent_data_dir().join(COLD_START_RECOVERY_FILE_NAME)
 }
 
@@ -18,7 +18,7 @@ pub fn default_cold_start_recovery_path() -> PathBuf {
 /// - `PathBuf` - Relative `cold_start_recovery.json` path.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn default_cold_start_recovery_path() -> PathBuf {
+pub(crate) fn default_cold_start_recovery_path() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME).join(COLD_START_RECOVERY_FILE_NAME)
 }
 
@@ -33,7 +33,7 @@ pub fn default_cold_start_recovery_path() -> PathBuf {
 ///
 /// - `Result<(), String>` - `Ok(())` on durable atomic commit or filesystem error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_cold_start_recovery(
+pub(crate) fn save_cold_start_recovery(
     path: &Path,
     bundle: &ColdStartRecoveryBundle,
 ) -> Result<(), String> {
@@ -64,7 +64,7 @@ pub fn save_cold_start_recovery(
 ///
 /// - `Result<(), String>` - Always returns `Ok(())`.
 #[cfg(target_arch = "wasm32")]
-pub fn save_cold_start_recovery(
+pub(crate) fn save_cold_start_recovery(
     path: &Path,
     bundle: &ColdStartRecoveryBundle,
 ) -> Result<(), String> {
@@ -83,7 +83,9 @@ pub fn save_cold_start_recovery(
 /// - `ColdStartRecoveryBundle` - Loaded recovery bundle with previously running tasks marked interrupted.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_cold_start_recovery_and_mark_interrupted(path: &Path) -> ColdStartRecoveryBundle {
+pub(crate) fn load_cold_start_recovery_and_mark_interrupted(
+    path: &Path,
+) -> ColdStartRecoveryBundle {
     let Ok(raw) = fs::read_to_string(path) else {
         return ColdStartRecoveryBundle::default();
     };
@@ -108,7 +110,9 @@ pub fn load_cold_start_recovery_and_mark_interrupted(path: &Path) -> ColdStartRe
 /// - `ColdStartRecoveryBundle` - Empty default bundle.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn load_cold_start_recovery_and_mark_interrupted(path: &Path) -> ColdStartRecoveryBundle {
+pub(crate) fn load_cold_start_recovery_and_mark_interrupted(
+    path: &Path,
+) -> ColdStartRecoveryBundle {
     let _: &Path = path;
     ColdStartRecoveryBundle::default()
 }

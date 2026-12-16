@@ -66,7 +66,7 @@ pub(crate) fn extension_for_vision_mime(mime: &str) -> &'static str {
 ///
 /// - `u64` - Whole seconds elapsed since the Unix epoch.
 #[must_use]
-pub fn current_vision_epoch_secs() -> u64 {
+pub(crate) fn current_vision_epoch_secs() -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
         SystemTime::now()
@@ -110,7 +110,7 @@ fn base64_char_value(byte: u8) -> Option<u8> {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decoded binary bytes or validation error.
-pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
     let trimmed: &str = input.trim();
     let payload: &str = if trimmed.starts_with(VISION_DATA_URI_PREFIX)
         && let Some(idx) = trimmed.find(VISION_DATA_URI_BASE64_SEP)
@@ -235,7 +235,7 @@ fn parse_jpeg_sof_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 ///
 /// - `Option<(String, u32, u32)>` - Detected MIME type and pixel dimensions when recognized.
 #[must_use]
-pub fn parse_vision_image_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
+pub(crate) fn parse_vision_image_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
     if bytes.len() >= 24 && bytes[0..8] == VISION_PNG_MAGIC && bytes[12..16] == VISION_PNG_IHDR_TAG
     {
         let w: u32 = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
@@ -288,7 +288,7 @@ pub fn parse_vision_image_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
 ///
 /// - `Option<(u32, u32, Vec<u8>)>` - Decoded RGBA8 pixel buffer and dimensions when valid.
 #[must_use]
-pub fn decode_bmp_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) fn decode_bmp_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if bytes.len() < 54 || bytes[0] != b'B' || bytes[1] != b'M' {
         return None;
     }
@@ -356,7 +356,7 @@ pub fn decode_bmp_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 ///
 /// - `Option<(u32, u32, Vec<u8>)>` - Decoded RGBA8 pixel buffer and dimensions when valid.
 #[must_use]
-pub fn decode_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) fn decode_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if bytes.len() < 9 || bytes[0] != b'P' || bytes[1] != b'6' {
         return None;
     }
@@ -429,7 +429,7 @@ pub fn decode_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 ///
 /// - `(u32, u32, Vec<u8>)` - Resized `(dst_w, dst_h, rgba_pixels)` tuple (returns empty pixels if source buffer is malformed).
 #[must_use]
-pub fn downscale_rgba_thumbnail(
+pub(crate) fn downscale_rgba_thumbnail(
     rgba: &[u8],
     src_w: u32,
     src_h: u32,
@@ -490,8 +490,9 @@ pub fn downscale_rgba_thumbnail(
 /// # Returns
 ///
 /// - `Vec<u8>` - Horizontally mirrored straight-RGBA8 buffer (empty when source dimensions or length are invalid).
+#[cfg(test)]
 #[must_use]
-pub fn flip_rgba_horizontal(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn flip_rgba_horizontal(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let w: usize = width as usize;
     let h: usize = height as usize;
     let expected: Option<usize> = w.checked_mul(h).and_then(|px: usize| px.checked_mul(4));
@@ -525,7 +526,7 @@ pub fn flip_rgba_horizontal(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
 /// # Returns
 ///
 /// - `Result<LiveVisionFrame, String>` - Validated live vision frame or diagnostic error.
-pub fn build_live_vision_frame_from_encoded(
+pub(crate) fn build_live_vision_frame_from_encoded(
     source: VisionCaptureSource,
     facing: Option<CameraFacing>,
     mime_type: &str,
@@ -586,7 +587,8 @@ pub fn build_live_vision_frame_from_encoded(
 /// # Returns
 ///
 /// - `Result<LiveVisionFrame, String>` - Validated live vision frame or diagnostic error.
-pub fn build_live_vision_frame_from_base64(
+#[cfg(test)]
+pub(crate) fn build_live_vision_frame_from_base64(
     source: VisionCaptureSource,
     facing: Option<CameraFacing>,
     mime_type: &str,
@@ -615,8 +617,9 @@ pub fn build_live_vision_frame_from_base64(
 /// # Returns
 ///
 /// - `CameraFacing` - Classified lens facing orientation.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
-pub fn classify_camera_facing_from_name(name: &str, device_index: usize) -> CameraFacing {
+pub(crate) fn classify_camera_facing_from_name(name: &str, device_index: usize) -> CameraFacing {
     let lower: String = name.trim().to_ascii_lowercase();
     if FACING_BACK_KEYWORDS
         .iter()
@@ -646,8 +649,11 @@ pub fn classify_camera_facing_from_name(name: &str, device_index: usize) -> Came
 /// # Returns
 ///
 /// - `Vec<CameraDeviceDescriptor>` - Enumerated camera descriptors with inferred facing orientations.
+#[cfg(any(test, target_os = "macos"))]
 #[must_use]
-pub fn parse_macos_system_profiler_cameras_json(json_text: &str) -> Vec<CameraDeviceDescriptor> {
+pub(crate) fn parse_macos_system_profiler_cameras_json(
+    json_text: &str,
+) -> Vec<CameraDeviceDescriptor> {
     let Ok(root): Result<Value, Error> = from_str(json_text) else {
         return Vec::new();
     };
@@ -687,8 +693,11 @@ pub fn parse_macos_system_profiler_cameras_json(json_text: &str) -> Vec<CameraDe
 /// # Returns
 ///
 /// - `Vec<CameraDeviceDescriptor>` - Enumerated AVFoundation camera descriptors (excluding `"Capture screen N"` pseudo-devices).
+#[cfg(any(test, target_os = "macos"))]
 #[must_use]
-pub fn parse_ffmpeg_avfoundation_video_devices(stderr_text: &str) -> Vec<CameraDeviceDescriptor> {
+pub(crate) fn parse_ffmpeg_avfoundation_video_devices(
+    stderr_text: &str,
+) -> Vec<CameraDeviceDescriptor> {
     let mut in_video: bool = false;
     let mut devices: Vec<CameraDeviceDescriptor> = Vec::new();
     for line in stderr_text.lines() {
@@ -742,8 +751,9 @@ pub fn parse_ffmpeg_avfoundation_video_devices(stderr_text: &str) -> Vec<CameraD
 /// # Returns
 ///
 /// - `Vec<CameraDeviceDescriptor>` - Enumerated DirectShow video camera descriptors.
+#[cfg(any(test, target_os = "windows"))]
 #[must_use]
-pub fn parse_ffmpeg_dshow_video_devices(stderr_text: &str) -> Vec<CameraDeviceDescriptor> {
+pub(crate) fn parse_ffmpeg_dshow_video_devices(stderr_text: &str) -> Vec<CameraDeviceDescriptor> {
     let mut in_video: bool = false;
     let mut devices: Vec<CameraDeviceDescriptor> = Vec::new();
     for line in stderr_text.lines() {
@@ -788,8 +798,9 @@ pub fn parse_ffmpeg_dshow_video_devices(stderr_text: &str) -> Vec<CameraDeviceDe
 /// # Returns
 ///
 /// - `(Option<CameraDeviceDescriptor>, bool, bool)` - Selected device, `should_mirror_horizontal` (`true` for single-camera front mode), and `hardware_lens_switched` (`true` when distinct hardware cameras exist).
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
-pub fn resolve_camera_capture_plan(
+pub(crate) fn resolve_camera_capture_plan(
     devices: &[CameraDeviceDescriptor],
     desired: CameraFacing,
 ) -> (Option<CameraDeviceDescriptor>, bool, bool) {
@@ -838,8 +849,9 @@ pub fn resolve_camera_capture_plan(
 /// # Returns
 ///
 /// - `Option<CameraDeviceDescriptor>` - Selected camera descriptor when at least one camera is available.
+#[cfg(test)]
 #[must_use]
-pub fn select_camera_for_facing(
+pub(crate) fn select_camera_for_facing(
     devices: &[CameraDeviceDescriptor],
     desired: CameraFacing,
 ) -> Option<CameraDeviceDescriptor> {
@@ -856,8 +868,12 @@ pub fn select_camera_for_facing(
 /// # Returns
 ///
 /// - `String` - Actionable error guiding the user to macOS Screen Recording permissions when applicable.
+#[cfg(any(test, target_os = "macos"))]
 #[must_use]
-pub fn format_macos_screen_capture_error(stderr_text: &str, file_missing_or_empty: bool) -> String {
+pub(crate) fn format_macos_screen_capture_error(
+    stderr_text: &str,
+    file_missing_or_empty: bool,
+) -> String {
     let trimmed: &str = stderr_text.trim();
     let lower: String = trimmed.to_ascii_lowercase();
     let looks_permission_denied: bool = file_missing_or_empty
@@ -884,8 +900,9 @@ pub fn format_macos_screen_capture_error(stderr_text: &str, file_missing_or_empt
 /// # Returns
 ///
 /// - `&'static str` - `ffmpeg` `-vf` filter specification.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
-pub fn ffmpeg_camera_scale_filter(mirror_horizontal: bool) -> &'static str {
+pub(crate) fn ffmpeg_camera_scale_filter(mirror_horizontal: bool) -> &'static str {
     if mirror_horizontal {
         ARG_FFMPEG_HFLIP_SCALE_FILTER_1280
     } else {
@@ -901,7 +918,11 @@ pub fn ffmpeg_camera_scale_filter(mirror_horizontal: bool) -> &'static str {
 /// - `bool` - When `true`, horizontally mirrors the image via `sips -f horizontal`.
 /// - `usize` - Target maximum byte budget before triggering the compact second pass.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub fn compact_macos_jpeg_for_vision(jpg_path: &Path, mirror_horizontal: bool, max_bytes: usize) {
+pub(crate) fn compact_macos_jpeg_for_vision(
+    jpg_path: &Path,
+    mirror_horizontal: bool,
+    max_bytes: usize,
+) {
     let mut cmd: Command = Command::new(BIN_SIPS);
     if mirror_horizontal {
         let _: &mut Command = cmd.arg("-f").arg(ARG_SIPS_HORIZONTAL);
@@ -1080,8 +1101,9 @@ fn generate_rgba_preview_from_file(image_path: &Path) -> Option<(u32, u32, Vec<u
 /// # Returns
 ///
 /// - `Vec<CameraDeviceDescriptor>` - Ordered list of detected cameras (empty when none are found or on WebAssembly).
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
-pub fn enumerate_camera_devices() -> Vec<CameraDeviceDescriptor> {
+pub(crate) fn enumerate_camera_devices() -> Vec<CameraDeviceDescriptor> {
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
     {
         if let Some(ffmpeg_bin) = resolve_ffmpeg_binary()
@@ -1173,7 +1195,7 @@ pub fn enumerate_camera_devices() -> Vec<CameraDeviceDescriptor> {
 /// # Returns
 ///
 /// - `Result<LiveVisionFrame, String>` - Captured live screen frame or diagnostic error.
-pub fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
+pub(crate) fn capture_live_screen_frame() -> Result<LiveVisionFrame, String> {
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
     {
         let jpg_path: PathBuf = allocate_vision_temp_path(VISION_EXT_JPG);
@@ -1442,7 +1464,7 @@ fn try_macos_ffmpeg_camera_capture(
 /// # Returns
 ///
 /// - `Result<LiveVisionFrame, String>` - Captured live camera frame or diagnostic error.
-pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame, String> {
+pub(crate) fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame, String> {
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
     {
         let devices: Vec<CameraDeviceDescriptor> = enumerate_camera_devices();
@@ -1680,41 +1702,6 @@ pub fn capture_live_camera_frame(facing: CameraFacing) -> Result<LiveVisionFrame
     }
 }
 
-/// Captures a live screen frame strictly after verifying user screen-sharing consent in `permissions`.
-///
-/// # Arguments
-///
-/// - `&VisionSessionPermissions` - Active session consent state.
-///
-/// # Returns
-///
-/// - `Result<LiveVisionFrame, String>` - Captured screen frame, consent error, or capture error.
-pub fn capture_screen_frame_with_consent(
-    permissions: &VisionSessionPermissions,
-) -> Result<LiveVisionFrame, String> {
-    permissions.require_consent(VisionCaptureSource::Screen)?;
-    capture_live_screen_frame()
-}
-
-/// Captures a live camera frame strictly after verifying user camera consent in `permissions`.
-///
-/// # Arguments
-///
-/// - `&VisionSessionPermissions` - Active session consent state.
-/// - `Option<CameraFacing>` - Optional explicit facing override (defaults to `permissions.get_camera_facing()`).
-///
-/// # Returns
-///
-/// - `Result<LiveVisionFrame, String>` - Captured camera frame, consent error, or capture error.
-pub fn capture_camera_frame_with_consent(
-    permissions: &VisionSessionPermissions,
-    requested_facing: Option<CameraFacing>,
-) -> Result<LiveVisionFrame, String> {
-    permissions.require_consent(VisionCaptureSource::Camera)?;
-    let target_facing: CameraFacing = requested_facing.unwrap_or(permissions.get_camera_facing());
-    capture_live_camera_frame(target_facing)
-}
-
 /// Returns `true` when `tool_name` is one of the built-in live vision AI tools.
 ///
 /// # Arguments
@@ -1725,7 +1712,7 @@ pub fn capture_camera_frame_with_consent(
 ///
 /// - `bool` - `true` for `capture_camera_frame`, `flip_camera`, or `capture_screen_frame`.
 #[must_use]
-pub fn is_vision_tool_name(tool_name: &str) -> bool {
+pub(crate) fn is_vision_tool_name(tool_name: &str) -> bool {
     tool_name == TOOL_CAPTURE_CAMERA_FRAME
         || tool_name == TOOL_FLIP_CAMERA
         || tool_name == TOOL_CAPTURE_SCREEN_FRAME
@@ -1736,8 +1723,9 @@ pub fn is_vision_tool_name(tool_name: &str) -> bool {
 /// # Returns
 ///
 /// - `Vec<Value>` - Ordered JSON tool definitions for multimodal live vision control.
+#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn build_vision_tool_schemas() -> Vec<Value> {
+pub(crate) fn build_vision_tool_schemas() -> Vec<Value> {
     let facing_prop: Value = vision_json_obj(vec![
         (VKEY_TYPE, Value::String(VVAL_STRING.to_string())),
         (
@@ -1861,7 +1849,7 @@ fn format_vision_tool_error_json(message: &str, consent_required: bool) -> Strin
 ///
 /// - `VisionToolExecutionOutcome` - Tool output JSON, optional multimodal attachment, optional captured frame, and optional facing update.
 #[must_use]
-pub fn execute_vision_tool_with_permissions(
+pub(crate) fn execute_vision_tool_with_permissions(
     tool_name: &str,
     args: &Value,
     permissions: &mut VisionSessionPermissions,

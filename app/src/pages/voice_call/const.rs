@@ -61,10 +61,10 @@ pub(crate) const VCALL_A11Y_ORB: &str = "Live voice energy orb";
 pub(crate) const VCALL_HINT_DOWNLOADING_LC: &str = "downloading";
 
 /// Edge dimension in logical pixels for the fluid GPU Voice Orb canvas on standard viewports.
-pub(crate) const VCALL_ORB_STAGE_PX: f32 = 216.0;
+pub(crate) const VCALL_ORB_STAGE_PX: f32 = 264.0;
 
 /// Edge dimension in logical pixels for the fluid GPU Voice Orb canvas on compact mobile heights.
-pub(crate) const VCALL_ORB_STAGE_COMPACT_PX: f32 = 120.0;
+pub(crate) const VCALL_ORB_STAGE_COMPACT_PX: f32 = 128.0;
 
 /// Square logical dimension for the top-center HD app logo card on compact mobile heights.
 pub(crate) const VCALL_LOGO_CARD_COMPACT_PX: f32 = 56.0;
@@ -168,20 +168,26 @@ pub(crate) const VCALL_ORB_STATE_BLEND_RATE: f32 = 4.6;
 /// Smooth exponential damping factor for state personality weights (`speaking`, `thinking`, `muted`).
 pub(crate) const VCALL_ORB_MODE_DAMP_COEFF: f32 = 0.14;
 
-/// Resting core sphere radius fraction of available orb stage radius (`48%`).
-pub(crate) const VCALL_ORB_BASE_RADIUS_RATIO: f32 = 0.48;
+/// Resting core sphere radius fraction of available orb stage radius (`44%`), reserving generous outer headroom for wide expanding acoustic ripples.
+pub(crate) const VCALL_ORB_BASE_RADIUS_RATIO: f32 = 0.44;
 
 /// Dynamic core radius gain during active user speech (`+28%` relative sphere growth at full RMS).
-pub(crate) const VCALL_ORB_SCALE_BOOST_MIC: f32 = 0.135;
+pub(crate) const VCALL_ORB_SCALE_BOOST_MIC: f32 = 0.122;
 
-/// Dynamic core radius gain during active AI TTS speech (`+38%` relative sphere growth at full RMS).
-pub(crate) const VCALL_ORB_SCALE_BOOST_TTS: f32 = 0.182;
+/// Dynamic core radius gain during active AI TTS speech (`+36%` relative sphere growth at full RMS).
+pub(crate) const VCALL_ORB_SCALE_BOOST_TTS: f32 = 0.162;
 
 /// Minimum clamped core sphere radius fraction of available stage radius.
-pub(crate) const VCALL_ORB_MIN_CORE_RATIO: f32 = 0.44;
+pub(crate) const VCALL_ORB_MIN_CORE_RATIO: f32 = 0.38;
 
-/// Maximum clamped core sphere radius fraction ensuring outer harmonic waves never clip bounds.
-pub(crate) const VCALL_ORB_MAX_CORE_RATIO: f32 = 0.70;
+/// Maximum clamped core sphere radius fraction ensuring wide acoustic wave rings never clip bounds.
+pub(crate) const VCALL_ORB_MAX_CORE_RATIO: f32 = 0.66;
+
+/// Number of smooth concentric radial bloom shells eliminating BoxShadow dither graininess.
+pub(crate) const VCALL_ORB_BLOOM_SHELLS: usize = 6;
+
+/// Number of staggered continuous acoustic expansion ripple waves radiating to the outer stage boundary.
+pub(crate) const VCALL_ORB_RIPPLE_COUNT: usize = 4;
 
 /// Crisp glass core rim highlight stroke width in logical pixels.
 pub(crate) const VCALL_ORB_RIM_STROKE_PX: f32 = 1.4;
