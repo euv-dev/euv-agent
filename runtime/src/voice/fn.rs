@@ -4132,6 +4132,18 @@ pub fn resolve_sherpa_capi_library_in_dir(bin_dir: &Path) -> Option<PathBuf> {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn resolve_sherpa_capi_library() -> Option<PathBuf> {
+    if let Ok(native_dir) = env::var(VOICE_ENV_NATIVE_LIB_DIR) {
+        let trimmed: &str = native_dir.trim();
+        if !trimmed.is_empty() {
+            let native_path: PathBuf = PathBuf::from(trimmed);
+            for lib_name in VOICE_SHERPA_CAPI_LIB_NAMES.iter() {
+                let candidate: PathBuf = native_path.join(lib_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
     let default_bin: PathBuf = default_voice_bin_dir();
     if let Some(found) = resolve_sherpa_capi_library_in_dir(&default_bin) {
         return Some(found);
@@ -5284,7 +5296,393 @@ pub(crate) fn synthesize_openai_to_file_with_fallback(
     ))
 }
 
-/// Transcribes `audio_path` locally using open-source SenseVoice-Small ONNX via `sherpa-onnx-offline`, NEVER falling back to OS speech APIs.
+/// Decodes a standard PCM16 RIFF/WAVE buffer into mono `f32` samples normalized to `[-1.0, 1.0]`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw WAV file bytes.
+///
+/// # Returns
+///
+/// - `Result<(i32, Vec<f32>), String>` - Tuple `(sample_rate_hz, mono_samples)` or validation error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn decode_wav_pcm16_mono_f32(wav_bytes: &[u8]) -> Result<(i32, Vec<f32>), String> {
+    if wav_bytes.len() < 44
+        || &wav_bytes[0..4] != VOICE_WAV_RIFF_MAGIC
+        || &wav_bytes[8..12] != VOICE_WAV_WAVE_MAGIC
+    {
+        return Err(ERR_VOICE_WAV_INVALID.to_string());
+    }
+    let mut cursor: usize = 12;
+    let mut channels: u16 = 1;
+    let mut sample_rate: i32 = 16_000;
+    let mut bits_per_sample: u16 = 16;
+    let mut data_slice: Option<&[u8]> = None;
+    while cursor + 8 <= wav_bytes.len() {
+        let chunk_id: &[u8] = &wav_bytes[cursor..cursor + 4];
+        let chunk_len: usize = u32::from_le_bytes([
+            wav_bytes[cursor + 4],
+            wav_bytes[cursor + 5],
+            wav_bytes[cursor + 6],
+            wav_bytes[cursor + 7],
+        ]) as usize;
+        let payload_start: usize = cursor + 8;
+        let payload_end: usize = payload_start.saturating_add(chunk_len).min(wav_bytes.len());
+        if chunk_id == VOICE_WAV_FMT_CHUNK && payload_end >= payload_start + 16 {
+            channels =
+                u16::from_le_bytes([wav_bytes[payload_start + 2], wav_bytes[payload_start + 3]])
+                    .max(1);
+            sample_rate = u32::from_le_bytes([
+                wav_bytes[payload_start + 4],
+                wav_bytes[payload_start + 5],
+                wav_bytes[payload_start + 6],
+                wav_bytes[payload_start + 7],
+            ]) as i32;
+            bits_per_sample =
+                u16::from_le_bytes([wav_bytes[payload_start + 14], wav_bytes[payload_start + 15]]);
+        } else if chunk_id == VOICE_WAV_DATA_CHUNK {
+            data_slice = Some(&wav_bytes[payload_start..payload_end]);
+            break;
+        }
+        let padded_len: usize = chunk_len.saturating_add(chunk_len % 2);
+        cursor = payload_start.saturating_add(padded_len);
+    }
+    let Some(pcm_bytes) = data_slice else {
+        return Err(ERR_VOICE_WAV_INVALID.to_string());
+    };
+    if bits_per_sample != 16 || sample_rate <= 0 || pcm_bytes.len() < 2 {
+        return Err(ERR_VOICE_WAV_INVALID.to_string());
+    }
+    let ch_count: usize = usize::from(channels);
+    let frame_bytes: usize = ch_count.saturating_mul(2);
+    let frame_count: usize = pcm_bytes.len() / frame_bytes;
+    let mut samples: Vec<f32> = Vec::with_capacity(frame_count);
+    for frame_idx in 0..frame_count {
+        let base: usize = frame_idx.saturating_mul(frame_bytes);
+        let mut acc: f32 = 0.0;
+        for ch_idx in 0..ch_count {
+            let off: usize = base + ch_idx * 2;
+            let raw: i16 = i16::from_le_bytes([pcm_bytes[off], pcm_bytes[off + 1]]);
+            acc += (raw as f32) / 32_768.0;
+        }
+        samples.push((acc / (ch_count as f32)).clamp(-1.0, 1.0));
+    }
+    Ok((sample_rate, samples))
+}
+
+/// Assembles a [`SherpaCapiSttLibrary`] function table by resolving all 8 required C-API symbols through `resolve`.
+///
+/// # Arguments
+///
+/// - `Vec<*mut c_void>` - Owned dynamic library handles kept alive for the lifetime of the table.
+/// - `F` - Symbol loader callback mapping each null-terminated C symbol name to its raw pointer.
+///
+/// # Returns
+///
+/// - `Result<SherpaCapiSttLibrary, String>` - Loaded STT C-API table or descriptive symbol error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn load_sherpa_capi_stt_with_resolver<F>(
+    handles: Vec<*mut c_void>,
+    mut resolve: F,
+) -> Result<SherpaCapiSttLibrary, String>
+where
+    F: FnMut(&[u8]) -> Result<*mut c_void, String>,
+{
+    let create_rec_sym: *mut c_void = resolve(VOICE_SYM_CREATE_OFFLINE_RECOGNIZER)?;
+    let destroy_rec_sym: *mut c_void = resolve(VOICE_SYM_DESTROY_OFFLINE_RECOGNIZER)?;
+    let create_stream_sym: *mut c_void = resolve(VOICE_SYM_CREATE_OFFLINE_STREAM)?;
+    let destroy_stream_sym: *mut c_void = resolve(VOICE_SYM_DESTROY_OFFLINE_STREAM)?;
+    let accept_sym: *mut c_void = resolve(VOICE_SYM_ACCEPT_WAVEFORM_OFFLINE)?;
+    let decode_sym: *mut c_void = resolve(VOICE_SYM_DECODE_OFFLINE_STREAM)?;
+    let get_res_sym: *mut c_void = resolve(VOICE_SYM_GET_OFFLINE_STREAM_RESULT)?;
+    let destroy_res_sym: *mut c_void = resolve(VOICE_SYM_DESTROY_OFFLINE_RESULT)?;
+    let create_recognizer: SherpaCreateOfflineRecognizerFn = unsafe { transmute(create_rec_sym) };
+    let destroy_recognizer: SherpaDestroyOfflineRecognizerFn =
+        unsafe { transmute(destroy_rec_sym) };
+    let create_stream: SherpaCreateOfflineStreamFn = unsafe { transmute(create_stream_sym) };
+    let destroy_stream: SherpaDestroyOfflineStreamFn = unsafe { transmute(destroy_stream_sym) };
+    let accept_waveform: SherpaAcceptWaveformOfflineFn = unsafe { transmute(accept_sym) };
+    let decode_stream: SherpaDecodeOfflineStreamFn = unsafe { transmute(decode_sym) };
+    let get_result: SherpaGetOfflineStreamResultFn = unsafe { transmute(get_res_sym) };
+    let destroy_result: SherpaDestroyOfflineResultFn = unsafe { transmute(destroy_res_sym) };
+    Ok(SherpaCapiSttLibrary {
+        _handles: handles,
+        create_recognizer,
+        destroy_recognizer,
+        create_stream,
+        destroy_stream,
+        accept_waveform,
+        decode_stream,
+        get_result,
+        destroy_result,
+    })
+}
+
+/// Loads the in-process `SherpaOnnxOfflineRecognizer` C-API function table from `libsherpa-onnx-c-api`.
+///
+/// # Returns
+///
+/// - `Result<SherpaCapiSttLibrary, String>` - Loaded STT C-API table or descriptive diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn load_sherpa_capi_stt_library() -> Result<SherpaCapiSttLibrary, String> {
+    let lib_path: PathBuf = resolve_sherpa_capi_library()
+        .ok_or_else(|| ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())?;
+    #[cfg(target_os = "macos")]
+    if let Some(lib_dir) = lib_path.parent() {
+        clear_macos_quarantine(lib_dir, true);
+    }
+    let mut handles: Vec<*mut c_void> = preload_sibling_onnxruntime(&lib_path);
+    let main_handle: *mut c_void = open_dynamic_library(&lib_path)?;
+    handles.push(main_handle);
+    load_sherpa_capi_stt_with_resolver(handles, |sym: &[u8]| load_dynamic_symbol(main_handle, sym))
+}
+
+/// Runs in-process `SenseVoice-Small` ONNX speech recognition via a loaded [`SherpaCapiSttLibrary`] table.
+///
+/// # Arguments
+///
+/// - `&SherpaCapiSttLibrary` - Loaded or mocked Sherpa C-API STT function table.
+/// - `&Path` - Source WAV audio file path.
+/// - `&Path` - Resolved SenseVoice `.onnx` model file path.
+/// - `&Path` - Outer model directory containing `tokens.txt`.
+/// - `&VoiceConfig` - Sanitized voice configuration.
+/// - `Instant` - Start timestamp for latency reporting.
+///
+/// # Returns
+///
+/// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or descriptive error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn run_sherpa_capi_stt_with_table(
+    capi: &SherpaCapiSttLibrary,
+    audio_path: &Path,
+    model_path: &Path,
+    outer_model_dir: &Path,
+    config: &VoiceConfig,
+    started: Instant,
+) -> Result<VoiceTranscriptionResult, String> {
+    let wav_bytes: Vec<u8> = fs::read(audio_path)
+        .map_err(|err: io::Error| format!("read wav for in-process STT failed: {err}"))?;
+    let (sample_rate, samples): (i32, Vec<f32>) = decode_wav_pcm16_mono_f32(&wav_bytes)?;
+    let model_dir: &Path = model_path.parent().unwrap_or(outer_model_dir);
+    let tokens_path: PathBuf =
+        find_model_asset_file(model_dir, outer_model_dir, VOICE_SHERPA_ARG_TOKENS_FILE)
+            .ok_or_else(|| ERR_VOICE_SHERPA_STT_NULL_HANDLE.to_string())?;
+    let model_c: CString = path_to_c_string(model_path)?;
+    let tokens_c: CString = path_to_c_string(&tokens_path)?;
+    let lang_norm: &str =
+        normalize_sensevoice_language(config.get_stt_language().as_str()).unwrap_or("");
+    let lang_c: CString = CString::new(lang_norm)
+        .map_err(|err: NulError| format!("invalid stt language string: {err}"))?;
+    let empty_ptr: *const c_char = VOICE_SHERPA_EMPTY_CSTR.as_ptr() as *const c_char;
+    let provider_ptr: *const c_char = VOICE_SHERPA_PROVIDER_CPU.as_ptr() as *const c_char;
+    let decoding_ptr: *const c_char = VOICE_DECODING_GREEDY_SEARCH.as_ptr() as *const c_char;
+    let rec_cfg: SherpaOnnxOfflineRecognizerConfig = SherpaOnnxOfflineRecognizerConfig {
+        feat_config: SherpaOnnxFeatureConfig {
+            sample_rate: 16_000,
+            feature_dim: 80,
+        },
+        model_config: SherpaOnnxOfflineModelConfig {
+            transducer: SherpaOnnxOfflineTransducerModelConfig {
+                encoder: empty_ptr,
+                decoder: empty_ptr,
+                joiner: empty_ptr,
+            },
+            paraformer: SherpaOnnxOfflineParaformerModelConfig { model: empty_ptr },
+            nemo_ctc: SherpaOnnxOfflineNemoEncDecCtcModelConfig { model: empty_ptr },
+            whisper: SherpaOnnxOfflineWhisperModelConfig {
+                encoder: empty_ptr,
+                decoder: empty_ptr,
+                language: empty_ptr,
+                task: empty_ptr,
+                tail_paddings: -1,
+            },
+            tdnn: SherpaOnnxOfflineTdnnModelConfig { model: empty_ptr },
+            tokens: tokens_c.as_ptr(),
+            num_threads: (optimal_voice_cpu_threads() as i32).max(1),
+            debug: 0,
+            provider: provider_ptr,
+            model_type: empty_ptr,
+            modeling_unit: empty_ptr,
+            bpe_vocab: empty_ptr,
+            telespeech_ctc: empty_ptr,
+            sense_voice: SherpaOnnxOfflineSenseVoiceModelConfig {
+                model: model_c.as_ptr(),
+                language: lang_c.as_ptr(),
+                use_itn: 1,
+            },
+            moonshine: SherpaOnnxOfflineMoonshineModelConfig {
+                preprocessor: empty_ptr,
+                encoder: empty_ptr,
+                uncached_decoder: empty_ptr,
+                cached_decoder: empty_ptr,
+            },
+            fire_red_asr: SherpaOnnxOfflineFireRedAsrModelConfig {
+                encoder: empty_ptr,
+                decoder: empty_ptr,
+            },
+            dolphin: SherpaOnnxOfflineDolphinModelConfig { model: empty_ptr },
+        },
+        lm_config: SherpaOnnxOfflineLMConfig {
+            model: empty_ptr,
+            scale: 1.0,
+        },
+        decoding_method: decoding_ptr,
+        max_active_paths: 4,
+        hotwords_file: empty_ptr,
+        hotwords_score: 1.5,
+        rule_fsts: empty_ptr,
+        rule_fars: empty_ptr,
+        blank_penalty: 0.0,
+    };
+    let recognizer: *const c_void = unsafe { (capi.create_recognizer)(&rec_cfg) };
+    if recognizer.is_null() {
+        return Err(ERR_VOICE_SHERPA_STT_NULL_HANDLE.to_string());
+    }
+    let stream: *const c_void = unsafe { (capi.create_stream)(recognizer) };
+    if stream.is_null() {
+        unsafe { (capi.destroy_recognizer)(recognizer) };
+        return Err(ERR_VOICE_SHERPA_STT_NULL_HANDLE.to_string());
+    }
+    unsafe {
+        (capi.accept_waveform)(stream, sample_rate, samples.as_ptr(), samples.len() as i32);
+        (capi.decode_stream)(recognizer, stream);
+    }
+    let result_ptr: *const SherpaOnnxOfflineRecognizerResult = unsafe { (capi.get_result)(stream) };
+    let transcript: String = if !result_ptr.is_null() {
+        let text_ptr: *const c_char = unsafe { (*result_ptr).text };
+        let extracted: String = if !text_ptr.is_null() {
+            unsafe { CStr::from_ptr(text_ptr) }
+                .to_string_lossy()
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        };
+        unsafe { (capi.destroy_result)(result_ptr) };
+        extracted
+    } else {
+        String::new()
+    };
+    unsafe {
+        (capi.destroy_stream)(stream);
+        (capi.destroy_recognizer)(recognizer);
+    }
+    if transcript.is_empty() {
+        return Err(ERR_VOICE_SHERPA_STT_EMPTY.to_string());
+    }
+    Ok(VoiceTranscriptionResult::new(
+        config.get_active_stt_model_id().clone(),
+        config.get_stt_language().clone(),
+        transcript,
+        started.elapsed().as_millis() as u64,
+        VOICE_BACKEND_LOCAL_SHERPA_CAPI_STT.to_string(),
+    ))
+}
+
+/// Runs in-process `SenseVoice-Small` ONNX speech recognition via `libsherpa-onnx-c-api` without spawning any child executable.
+///
+/// # Arguments
+///
+/// - `&Path` - Source WAV audio file path.
+/// - `&Path` - Resolved SenseVoice `.onnx` model file path.
+/// - `&Path` - Outer model directory containing `tokens.txt`.
+/// - `&VoiceConfig` - Sanitized voice configuration.
+/// - `Instant` - Start timestamp for latency reporting.
+///
+/// # Returns
+///
+/// - `Result<VoiceTranscriptionResult, String>` - Transcribed UTF-8 text or descriptive error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn transcribe_sherpa_capi_sensevoice(
+    audio_path: &Path,
+    model_path: &Path,
+    outer_model_dir: &Path,
+    config: &VoiceConfig,
+    started: Instant,
+) -> Result<VoiceTranscriptionResult, String> {
+    let capi: SherpaCapiSttLibrary = load_sherpa_capi_stt_library()?;
+    run_sherpa_capi_stt_with_table(
+        &capi,
+        audio_path,
+        model_path,
+        outer_model_dir,
+        config,
+        started,
+    )
+}
+
+/// Resolves the effective mobile native TTS voice tag carrying both the active model ID and any explicit non-auto voice override so mobile OS fallbacks switch distinct timbres per model.
+///
+/// # Arguments
+///
+/// - `&VoiceConfig` - Active voice configuration.
+///
+/// # Returns
+///
+/// - `String` - Effective voice/model selector passed to the Android/iOS native TTS bridge.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn resolve_effective_mobile_tts_voice(config: &VoiceConfig) -> String {
+    let explicit: &str = config.get_tts_voice_name().trim();
+    let model_id: &str = config.get_active_tts_model_id().trim();
+    if explicit.is_empty() || explicit.eq_ignore_ascii_case(VOICE_AUTO_TAG_LOWER) {
+        model_id.to_string()
+    } else if model_id.is_empty() || explicit.eq_ignore_ascii_case(model_id) {
+        explicit.to_string()
+    } else {
+        format!("{model_id}|{explicit}")
+    }
+}
+
+/// Computes an origin-root `/v1` fallback base URL when `base_url` includes a coding/plan subpath prefix before `/v1`.
+///
+/// # Arguments
+///
+/// - `&str` - Resolved OpenAI-compatible base URL.
+///
+/// # Returns
+///
+/// - `Option<String>` - Origin-root `/v1` base URL when distinct from `base_url`, else `None`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn resolve_openai_audio_fallback_base_url(base_url: &str) -> Option<String> {
+    let trimmed: &str = base_url.trim().trim_end_matches('/');
+    let scheme_idx: usize = trimmed.find("://")?;
+    let after_scheme: &str = &trimmed[scheme_idx + 3..];
+    let slash_off: usize = after_scheme.find('/')?;
+    let origin: &str = &trimmed[..scheme_idx + 3 + slash_off];
+    let path_part: &str = &after_scheme[slash_off..];
+    if path_part.eq_ignore_ascii_case(VOICE_CANONICAL_V1_SUFFIX) {
+        return None;
+    }
+    Some(format!("{origin}{VOICE_CANONICAL_V1_SUFFIX}"))
+}
+
+/// Resolves an alternative ASR model identifier for providers whose `/v1/audio/transcriptions` endpoint expects a provider-specific model name when the default `whisper-1` is rejected.
+///
+/// # Arguments
+///
+/// - `&str` - Target audio API base URL.
+/// - `&str` - Requested STT model identifier.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - Provider-specific ASR model fallback when applicable.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn resolve_provider_stt_model_fallback(
+    base_url: &str,
+    current_model: &str,
+) -> Option<&'static str> {
+    if base_url.to_ascii_lowercase().contains(VOICE_STEPFUN_HOST)
+        && current_model.eq_ignore_ascii_case(VOICE_DEFAULT_API_STT_MODEL)
+    {
+        return Some(VOICE_STEPFUN_ASR_MODEL);
+    }
+    None
+}
+
+/// Transcribes `audio_path` locally using open-source SenseVoice-Small ONNX via in-process `libsherpa-onnx-c-api` first and `sherpa-onnx-offline` CLI fallback second.
 ///
 /// # Arguments
 ///
@@ -5325,6 +5723,16 @@ fn transcribe_local_onnx(
             "open-source STT model `{model_id}` weights not installed at {}; click Download in Voice Studio (source: {dl_hint})",
             model_path.display()
         ));
+    }
+    let outer_model_dir: PathBuf = models_dir.join(model_id);
+    if let Ok(capi_res) = transcribe_sherpa_capi_sensevoice(
+        audio_path,
+        &model_path,
+        &outer_model_dir,
+        config,
+        started,
+    ) {
+        return Ok(capi_res);
     }
     let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_STT]) else {
         #[cfg(target_os = "android")]
@@ -5529,30 +5937,66 @@ fn transcribe_openai_audio_with_fallback(
         .and_then(|n: &OsStr| n.to_str())
         .unwrap_or(VOICE_DEFAULT_AUDIO_FILENAME)
         .to_string();
-    let seq: u64 = VOICE_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let boundary: String = format!("{VOICE_MULTIPART_BOUNDARY_PREFIX}{seq}");
-    let body: Vec<u8> = build_openai_stt_multipart_body(
-        &boundary,
-        &audio_bytes,
-        &filename,
-        config.get_api_stt_model().as_str(),
-        config.get_stt_language().as_str(),
-    );
     let base_url: String = resolve_voice_api_base_url(config, fallback_base_url);
-    let endpoint: String = format!("{base_url}{VOICE_OPENAI_TRANSCRIPTIONS_PATH}");
-    let content_type: String = format!("multipart/form-data; boundary={boundary}");
+    let mut candidate_bases: Vec<String> = vec![base_url.clone()];
+    if let Some(alt_base) = resolve_openai_audio_fallback_base_url(&base_url) {
+        candidate_bases.push(alt_base);
+    }
     let client: HttpClient = build_voice_http_client(VOICE_HTTP_TIMEOUT_SECS);
     let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
     let cancel: AtomicBool = AtomicBool::new(false);
     let auth_header: String = format!("Bearer {api_key}");
-    let response: HttpResponse = send_http_with_retry(&policy, &cancel, &endpoint, || {
-        let mut req: RequestBuilder = client.post(&endpoint);
-        let _: &mut RequestBuilder = req
-            .header(VOICE_HEADER_CONTENT_TYPE, &content_type)
-            .header(VOICE_HEADER_AUTHORIZATION, &auth_header)
-            .body(body.clone());
-        req.send()
-    })?;
+    let primary_model: &str = config.get_api_stt_model().as_str();
+    let mut last_err: String = String::new();
+    let mut response_opt: Option<HttpResponse> = None;
+    'attempt: for candidate_base in candidate_bases.iter() {
+        let mut candidate_models: Vec<&str> = vec![primary_model];
+        if let Some(alt_model) = resolve_provider_stt_model_fallback(candidate_base, primary_model)
+        {
+            candidate_models.push(alt_model);
+        }
+        let endpoint: String = format!("{candidate_base}{VOICE_OPENAI_TRANSCRIPTIONS_PATH}");
+        for stt_model in candidate_models {
+            let seq: u64 = VOICE_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let boundary: String = format!("{VOICE_MULTIPART_BOUNDARY_PREFIX}{seq}");
+            let body: Vec<u8> = build_openai_stt_multipart_body(
+                &boundary,
+                &audio_bytes,
+                &filename,
+                stt_model,
+                config.get_stt_language().as_str(),
+            );
+            let content_type: String = format!("multipart/form-data; boundary={boundary}");
+            match send_http_with_retry(&policy, &cancel, &endpoint, || {
+                let mut req: RequestBuilder = client.post(&endpoint);
+                let _: &mut RequestBuilder = req
+                    .header(VOICE_HEADER_CONTENT_TYPE, &content_type)
+                    .header(VOICE_HEADER_AUTHORIZATION, &auth_header)
+                    .body(body.clone());
+                req.send()
+            }) {
+                Ok(resp) => {
+                    response_opt = Some(resp);
+                    break 'attempt;
+                }
+                Err(err) => {
+                    let is_not_found: bool = err.contains(VOICE_HTTP_404_MARKER);
+                    let is_bad_req: bool = err.contains(VOICE_HTTP_400_MARKER);
+                    last_err = err;
+                    if is_not_found {
+                        continue 'attempt;
+                    }
+                    if !is_bad_req {
+                        break 'attempt;
+                    }
+                }
+            }
+        }
+    }
+    let response: HttpResponse = match response_opt {
+        Some(resp) => resp,
+        None => return Err(last_err),
+    };
     let parsed: Value = from_slice::<Value>(response.bytes())
         .map_err(|err: Error| format!("parse OpenAI STT JSON failed: {err}"))?;
     let text: String = parsed

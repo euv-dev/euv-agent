@@ -206,7 +206,7 @@ where
         Space::Padding(Edges::new(0.0, 10.0, 0.0, 8.0))
         Paint::Background(idle_bg)
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
@@ -215,7 +215,7 @@ where
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_colors.get_bg())
         Paint::Border(Border::new(geo.get_border_width(), hover_colors.get_border()))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let label_owned: String = label.to_string();
@@ -449,51 +449,6 @@ fn mount_minimal_plugin_scroll_stage(
         (),
     );
     root
-}
-
-/// Mounts a responsive single-row input + trailing action button bar shared across Voice, DeepSearch, and Memory views, keeping input and submit button strictly on one horizontal row from `360px` mobile to desktop.
-///
-/// # Arguments
-///
-/// - `NodeId` - Mounted input node receiving flexible horizontal width.
-/// - `NodeId` - Mounted trailing action button node sized to content with `FlexShrink(0.0)`.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted single-row horizontal container handle.
-#[must_use]
-fn mount_pui_input_action_row(input_node: NodeId, action_btn: NodeId) -> NodeId {
-    let input_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-    };
-    let btn_wrap_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Flex::Shrink(FlexFactor::None)
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-    };
-    let bar_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_SM))
-    };
-    view! {
-        row {
-            style: bar_row_style
-            column {
-                style: input_wrap_style
-                { input_node }
-            }
-            row {
-                style: btn_wrap_style
-                { action_btn }
-            }
-        }
-    }
 }
 
 /// Mounts an isolated live progress badge subscribing solely to `dl_prog_sig` so parent Voice Studio catalog cards and `Download`/`Use` buttons retain 100% stable `NodeId`s across download progress ticks.
@@ -869,13 +824,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let stt_path_sig: Signal<String> = Signal::new(String::new());
     let rate_idx: Signal<usize> = Signal::new(voice_rate_to_index(init_cfg.get_tts_rate()));
     let lang_idx: Signal<usize> = Signal::new(voice_lang_to_index(init_cfg.get_stt_language()));
-    let speak_input: NodeId = view! {
-        EuvInput {
-            value: speak_sig
-            placeholder: PUI_VOICE_TTS_PLACEHOLDER.to_string()
-            tokens: live_tok
-        }
-    };
     let st_speak: AgentClientState = state.clone();
     let on_speak = move |_: &Event| {
         let text: String = speak_sig.get_untracked();
@@ -892,7 +840,16 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         EuvButton {
             label: PUI_VOICE_BTN_SPEAK.to_string()
             tokens: live_tok
+            small()
             on_click: on_speak
+        }
+    };
+    let speak_bar: NodeId = view! {
+        EuvInput {
+            value: speak_sig
+            placeholder: PUI_VOICE_TTS_PLACEHOLDER.to_string()
+            trailing: speak_btn
+            tokens: live_tok
         }
     };
     let rate_seg: NodeId = view! {
@@ -922,13 +879,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             on_t,
         )]
     };
-    let stt_input: NodeId = view! {
-        EuvInput {
-            value: stt_path_sig
-            placeholder: PUI_VOICE_STT_PLACEHOLDER.to_string()
-            tokens: live_tok
-        }
-    };
     let st_stt: AgentClientState = state.clone();
     let on_transcribe = move |_: &Event| {
         let path_val: String = stt_path_sig.get_untracked();
@@ -944,8 +894,17 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         EuvButton {
             label: PUI_VOICE_BTN_TRANSCRIBE.to_string()
             tokens: live_tok
-            outline()
+            secondary()
+            small()
             on_click: on_transcribe
+        }
+    };
+    let stt_bar: NodeId = view! {
+        EuvInput {
+            value: stt_path_sig
+            placeholder: PUI_VOICE_STT_PLACEHOLDER.to_string()
+            trailing: transcribe_btn
+            tokens: live_tok
         }
     };
     let lang_seg: NodeId = view! {
@@ -975,18 +934,20 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             on_t,
         )]
     };
-    let speak_bar: NodeId = mount_pui_input_action_row(speak_input, speak_btn);
-    let stt_bar: NodeId = mount_pui_input_action_row(stt_input, transcribe_btn);
     let rate_wrap_style: Style = style! {
-        Width::Size(Length::Number(PUI_VOICE_RATE_SEG_WIDTH_PX))
-        Width::Max(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(180.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
     let lang_wrap_style: Style = style! {
-        Width::Size(Length::Number(PUI_VOICE_LANG_SEG_WIDTH_PX))
-        Width::Max(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(160.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
     let opt_slot_style: Style = style! {
@@ -1362,13 +1323,6 @@ fn mount_minimal_deepsearch_view(
         }
     };
     let query_sig: Signal<String> = Signal::new(String::new());
-    let query_input: NodeId = view! {
-        EuvInput {
-            value: query_sig
-            placeholder: PUI_DS_QUERY_PLACEHOLDER.to_string()
-            tokens: live_tok
-        }
-    };
     let st_run: AgentClientState = state.clone();
     let on_run = move |_: &Event| {
         let raw: String = query_sig.get_untracked();
@@ -1385,10 +1339,18 @@ fn mount_minimal_deepsearch_view(
         EuvButton {
             label: PUI_DS_BTN_RUN.to_string()
             tokens: live_tok
+            small()
             on_click: on_run
         }
     };
-    let search_bar: NodeId = mount_pui_input_action_row(query_input, search_btn);
+    let search_bar: NodeId = view! {
+        EuvInput {
+            value: query_sig
+            placeholder: PUI_DS_QUERY_PLACEHOLDER.to_string()
+            trailing: search_btn
+            tokens: live_tok
+        }
+    };
     let outputs_sig: Signal<BTreeMap<String, Vec<DynamicUiBlock>>> =
         state.get_plugin_view_outputs();
     let pid_for_chips: String = plugin_id.clone();
@@ -1515,13 +1477,6 @@ fn mount_minimal_memory_view(
     let fact_sig: Signal<String> = Signal::new(String::new());
     let recall_sig: Signal<String> = Signal::new(String::new());
     let forget_sig: Signal<String> = Signal::new(String::new());
-    let fact_input: NodeId = view! {
-        EuvInput {
-            value: fact_sig
-            placeholder: PUI_MEM_ADD_PLACEHOLDER.to_string()
-            tokens: live_tok
-        }
-    };
     let st_rem: AgentClientState = state.clone();
     let on_remember = move |_: &Event| {
         let text: String = fact_sig.get_untracked();
@@ -1537,13 +1492,15 @@ fn mount_minimal_memory_view(
         EuvButton {
             label: PUI_MEM_BTN_REMEMBER.to_string()
             tokens: live_tok
+            small()
             on_click: on_remember
         }
     };
-    let recall_input: NodeId = view! {
+    let add_bar: NodeId = view! {
         EuvInput {
-            value: recall_sig
-            placeholder: PUI_MEM_RECALL_PLACEHOLDER.to_string()
+            value: fact_sig
+            placeholder: PUI_MEM_ADD_PLACEHOLDER.to_string()
+            trailing: save_btn
             tokens: live_tok
         }
     };
@@ -1562,14 +1519,16 @@ fn mount_minimal_memory_view(
         EuvButton {
             label: PUI_MEM_BTN_RECALL.to_string()
             tokens: live_tok
-            outline()
+            secondary()
+            small()
             on_click: on_recall
         }
     };
-    let forget_input: NodeId = view! {
+    let filter_bar: NodeId = view! {
         EuvInput {
-            value: forget_sig
-            placeholder: PUI_MEM_FORGET_PLACEHOLDER.to_string()
+            value: recall_sig
+            placeholder: PUI_MEM_RECALL_PLACEHOLDER.to_string()
+            trailing: filter_btn
             tokens: live_tok
         }
     };
@@ -1589,12 +1548,18 @@ fn mount_minimal_memory_view(
             label: PUI_MEM_BTN_FORGET.to_string()
             tokens: live_tok
             destructive()
+            small()
             on_click: on_forget
         }
     };
-    let add_bar: NodeId = mount_pui_input_action_row(fact_input, save_btn);
-    let filter_bar: NodeId = mount_pui_input_action_row(recall_input, filter_btn);
-    let forget_bar: NodeId = mount_pui_input_action_row(forget_input, forget_btn);
+    let forget_bar: NodeId = view! {
+        EuvInput {
+            value: forget_sig
+            placeholder: PUI_MEM_FORGET_PLACEHOLDER.to_string()
+            trailing: forget_btn
+            tokens: live_tok
+        }
+    };
     let output_stream: NodeId = mount_plugin_output_stream(
         state,
         plugin_id,
@@ -2263,8 +2228,151 @@ pub(crate) fn render_dynamic_plugin_view(
         VIEW_ID_DEEPSEARCH => {
             mount_minimal_deepsearch_view(state, plugin_id, default_blocks, live_tok)
         }
+        VIEW_ID_COMPUTER_USE => {
+            mount_minimal_computer_use_view(state, plugin_id, default_blocks, live_tok)
+        }
         VIEW_ID_MEMORY => mount_minimal_memory_view(state, plugin_id, default_blocks, live_tok),
         VIEW_ID_REPLAY => mount_minimal_replay_view(state, plugin_id, default_blocks, live_tok),
         _ => mount_external_dynamic_plugin_view(&snap, &view_spec, state, live_tok),
     }
+}
+
+/// Normalizes raw Computer Use workbench input into a canonical `/computer ...` slash command.
+///
+/// # Arguments
+///
+/// - `&str` - Raw input field contents entered by the user.
+///
+/// # Returns
+///
+/// - `String` - Canonical slash command ready for plugin dispatch.
+#[must_use]
+pub(crate) fn normalize_computer_use_command(raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        PUI_CMD_COMPUTER_APPS.to_string()
+    } else if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("{PUI_CMD_COMPUTER_PREFIX}{trimmed}")
+    }
+}
+
+/// Renders the minimalist OS Accessibility Computer Use workbench view (`view.computer_use`).
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Global client state.
+/// - `String` - Owning plugin identifier (`builtin.computer_use`).
+/// - `Vec<DynamicUiBlock>` - Optional fallback blocks.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Computer Use workbench view handle.
+#[must_use]
+fn mount_minimal_computer_use_view(
+    state: &AgentClientState,
+    plugin_id: String,
+    default_blocks: Vec<DynamicUiBlock>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let pal: ThemePalette = live_tok.get_palette();
+    let geo: ThemeGeometry = live_tok.get_geometry();
+    let init_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let (_, _, gap_px): (f32, f32, f32) = resolve_pui_density_metrics(init_prefs.get_density());
+    let title_style: Style = style! {
+        Text::Size(Length::Number(geo.get_font_heading() + 1.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+    };
+    let backend_badge: NodeId = view! {
+        EuvBadge {
+            label: ComputerUsePlugin::backend_label().to_string()
+            tokens: live_tok
+        }
+    };
+    let header_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    let header_row: NodeId = view! {
+        row {
+            style: header_row_style
+            text {
+                style: title_style
+                { PUI_CU_WORKBENCH_TITLE }
+            }
+            { backend_badge }
+        }
+    };
+    let cmd_sig: Signal<String> = Signal::new(String::new());
+    let st_run: AgentClientState = state.clone();
+    let on_run = move |_: &Event| {
+        let cmd: String = normalize_computer_use_command(cmd_sig.get_untracked().as_str());
+        let _: bool = st_run.dispatch_plugin_command(&cmd);
+    };
+    let inspect_btn: NodeId = view! {
+        EuvButton {
+            label: PUI_CU_BTN_INSPECT.to_string()
+            tokens: live_tok
+            small()
+            on_click: on_run
+        }
+    };
+    let cmd_input: NodeId = view! {
+        EuvInput {
+            value: cmd_sig
+            placeholder: PUI_CU_INPUT_PLACEHOLDER.to_string()
+            trailing: inspect_btn
+            tokens: live_tok
+        }
+    };
+    let st_apps: AgentClientState = state.clone();
+    let on_list_apps = move |_: &Event| {
+        let _: bool = st_apps.dispatch_plugin_command(PUI_CMD_COMPUTER_APPS);
+    };
+    let apps_btn: NodeId = view! {
+        EuvButton {
+            label: PUI_CU_BTN_LIST_APPS.to_string()
+            tokens: live_tok
+            secondary()
+            small()
+            on_click: on_list_apps
+        }
+    };
+    let st_tree: AgentClientState = state.clone();
+    let on_fg_tree = move |_: &Event| {
+        let _: bool = st_tree.dispatch_plugin_command(PUI_CMD_COMPUTER_TREE);
+    };
+    let tree_btn: NodeId = view! {
+        EuvButton {
+            label: PUI_CU_BTN_FOREGROUND_TREE.to_string()
+            tokens: live_tok
+            outline()
+            small()
+            on_click: on_fg_tree
+        }
+    };
+    let quick_actions: NodeId = view! {
+        EuvActionRow {
+            { apps_btn }
+            { tree_btn }
+        }
+    };
+    let output_stream: NodeId = mount_plugin_output_stream(
+        state,
+        plugin_id,
+        default_blocks,
+        PUI_CU_EMPTY_HINT,
+        gap_px,
+        live_tok,
+    );
+    let body_children: Vec<NodeId> = vec![header_row, cmd_input, quick_actions, output_stream];
+    mount_minimal_plugin_scroll_stage(state, body_children, live_tok)
 }

@@ -2707,3 +2707,253 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
     register_native_voice_extended_hooks(None, None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
+    let pcm: Vec<u8> = vec![0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F, 0x00, 0x80];
+    let wav: Vec<u8> = encode_pcm_le_to_wav_bytes(16_000, &pcm);
+    let (sr, samples): (i32, Vec<f32>) = decode_wav_pcm16_mono_f32(&wav).unwrap();
+    assert_eq!(sr, 16_000);
+    assert_eq!(samples.len(), 4);
+    assert!(samples[0] > 0.45 && samples[0] < 0.55);
+    assert!(samples[1] < -0.45 && samples[1] > -0.55);
+    assert!(decode_wav_pcm16_mono_f32(b"not-a-wav").is_err());
+
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_V1.to_string())
+        .set_tts_voice_name("auto".to_string());
+    assert_eq!(
+        resolve_effective_mobile_tts_voice(&cfg),
+        VOICE_MODEL_ID_KOKORO_V1
+    );
+    let _: &mut VoiceConfig = cfg.set_tts_voice_name("af_heart".to_string());
+    assert_eq!(
+        resolve_effective_mobile_tts_voice(&cfg),
+        format!("{VOICE_MODEL_ID_KOKORO_V1}|af_heart")
+    );
+
+    assert_eq!(
+        resolve_openai_audio_fallback_base_url("https://api.stepfun.com/step_plan/v1"),
+        Some("https://api.stepfun.com/v1".to_string())
+    );
+    assert_eq!(
+        resolve_openai_audio_fallback_base_url("https://api.openai.com/v1"),
+        None
+    );
+
+    let dir: PathBuf = make_voice_temp_path("subpath_404_stt", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    let stt_wav: PathBuf = dir.join("sample.wav");
+    fs::write(&stt_wav, &wav).unwrap();
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let stop_srv: Arc<AtomicBool> = Arc::clone(&stop);
+    let _: Result<(), io::Error> = listener.set_nonblocking(true);
+    let srv: JoinHandle<()> = spawn(move || {
+        while !stop_srv.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _: Result<(), io::Error> = stream.set_nonblocking(false);
+                    let _: Result<(), io::Error> =
+                        stream.set_read_timeout(Some(Duration::from_millis(500)));
+                    let mut buf: [u8; 4096] = [0u8; 4096];
+                    let n: usize = stream.read(&mut buf).unwrap_or(0);
+                    let head: Cow<'_, str> = String::from_utf8_lossy(&buf[..n]);
+                    if head.starts_with("POST /step_plan/v1/audio/transcriptions") {
+                        let resp: &str = "HTTP/1.1 404 Not Found\r\nContent-Length: 18\r\nConnection: close\r\n\r\n404 page not found";
+                        let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                    } else if head.starts_with("POST /v1/audio/transcriptions") {
+                        let body: &str = "{\"text\":\"fallback root v1 ok\"}";
+                        let resp: String = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                    }
+                    let _: Result<(), io::Error> = stream.flush();
+                }
+                Err(_) => sleep(Duration::from_millis(10)),
+            }
+        }
+    });
+    let mut api_cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = api_cfg
+        .set_active_stt_model_id(VOICE_MODEL_ID_API_STT.to_string())
+        .set_api_base_url(format!("http://{addr}/step_plan/v1"))
+        .set_api_key("sk-test".to_string());
+    let res: VoiceTranscriptionResult = transcribe_audio_file(&stt_wav, &api_cfg, &dir).unwrap();
+    assert_eq!(res.get_text(), "fallback root v1 ok");
+    stop.store(true, Ordering::Release);
+    srv.join().unwrap();
+
+    assert_eq!(
+        resolve_provider_stt_model_fallback("https://api.stepfun.com/v1", "whisper-1"),
+        Some(VOICE_STEPFUN_ASR_MODEL)
+    );
+    assert_eq!(
+        resolve_provider_stt_model_fallback("https://api.openai.com/v1", "whisper-1"),
+        None
+    );
+
+    let mut cfg_same: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg_same
+        .set_active_tts_model_id("kokoro-v1".to_string())
+        .set_tts_voice_name("kokoro-v1".to_string());
+    assert_eq!(resolve_effective_mobile_tts_voice(&cfg_same), "kokoro-v1");
+
+    let mut bad_wav: Vec<u8> = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00\x80\x3e\x00\x00\x00\xfa\x00\x00\x04\x00\x08\x00data\x04\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    assert!(decode_wav_pcm16_mono_f32(&bad_wav).is_err());
+    bad_wav[34] = 16;
+    let (sr_stereo, samples_stereo): (i32, Vec<f32>) = decode_wav_pcm16_mono_f32(&bad_wav).unwrap();
+    assert_eq!(sr_stereo, 16_000);
+    assert_eq!(samples_stereo.len(), 1);
+    let no_data_wav: Vec<u8> = b"RIFF\x18\x00\x00\x00WAVEJUNK\x03\x00\x00\x00abc\x00".to_vec();
+    assert!(decode_wav_pcm16_mono_f32(&no_data_wav).is_err());
+
+    let tokens_file: PathBuf = dir.join("tokens.txt");
+    let model_file: PathBuf = dir.join("model.onnx");
+    fs::write(&tokens_file, "a 0\n").unwrap();
+    fs::write(&model_file, b"onnx").unwrap();
+    let fake_lib_dir: PathBuf = dir.join("native_libs");
+    fs::create_dir_all(&fake_lib_dir).unwrap();
+    let fake_lib_path: PathBuf = fake_lib_dir.join(VOICE_SHERPA_CAPI_LIB_NAMES[0]);
+    fs::write(&fake_lib_path, b"not-a-real-dylib").unwrap();
+    unsafe {
+        env::set_var(VOICE_ENV_NATIVE_LIB_DIR, &fake_lib_dir);
+    }
+    assert_eq!(resolve_sherpa_capi_library(), Some(fake_lib_path));
+    assert!(load_sherpa_capi_stt_library().is_err());
+    assert!(
+        transcribe_sherpa_capi_sensevoice(&stt_wav, &model_file, &dir, &cfg, Instant::now())
+            .is_err()
+    );
+    unsafe {
+        env::remove_var(VOICE_ENV_NATIVE_LIB_DIR);
+    }
+
+    static MOCK_TEXT: &[u8] = b"  hello sensevoice  \0";
+    static MOCK_EMPTY: &[u8] = b"   \0";
+    static mut MOCK_RES: SherpaOnnxOfflineRecognizerResult = SherpaOnnxOfflineRecognizerResult {
+        text: ptr::null(),
+        timestamps: ptr::null(),
+        count: 0,
+        tokens: ptr::null(),
+        tokens_arr: ptr::null(),
+        json: ptr::null(),
+        lang: ptr::null(),
+        emotion: ptr::null(),
+        event: ptr::null(),
+    };
+    unsafe extern "C" fn mock_create_ok(
+        _: *const SherpaOnnxOfflineRecognizerConfig,
+    ) -> *const c_void {
+        ptr::dangling::<c_void>()
+    }
+    unsafe extern "C" fn mock_create_null(
+        _: *const SherpaOnnxOfflineRecognizerConfig,
+    ) -> *const c_void {
+        ptr::null()
+    }
+    unsafe extern "C" fn mock_destroy(_: *const c_void) {}
+    unsafe extern "C" fn mock_stream_ok(_: *const c_void) -> *const c_void {
+        ptr::dangling::<c_void>()
+    }
+    unsafe extern "C" fn mock_stream_null(_: *const c_void) -> *const c_void {
+        ptr::null()
+    }
+    unsafe extern "C" fn mock_accept(_: *const c_void, _: i32, _: *const f32, _: i32) {}
+    unsafe extern "C" fn mock_decode(_: *const c_void, _: *const c_void) {}
+    unsafe extern "C" fn mock_res_ok(_: *const c_void) -> *const SherpaOnnxOfflineRecognizerResult {
+        unsafe {
+            MOCK_RES.text = MOCK_TEXT.as_ptr() as *const c_char;
+            ptr::addr_of!(MOCK_RES)
+        }
+    }
+    unsafe extern "C" fn mock_res_empty(
+        _: *const c_void,
+    ) -> *const SherpaOnnxOfflineRecognizerResult {
+        unsafe {
+            MOCK_RES.text = MOCK_EMPTY.as_ptr() as *const c_char;
+            ptr::addr_of!(MOCK_RES)
+        }
+    }
+    unsafe extern "C" fn mock_res_null_text(
+        _: *const c_void,
+    ) -> *const SherpaOnnxOfflineRecognizerResult {
+        unsafe {
+            MOCK_RES.text = ptr::null();
+            ptr::addr_of!(MOCK_RES)
+        }
+    }
+    unsafe extern "C" fn mock_res_null(
+        _: *const c_void,
+    ) -> *const SherpaOnnxOfflineRecognizerResult {
+        ptr::null()
+    }
+    unsafe extern "C" fn mock_destroy_res(_: *const SherpaOnnxOfflineRecognizerResult) {}
+
+    let mut table: SherpaCapiSttLibrary =
+        load_sherpa_capi_stt_with_resolver(Vec::new(), |sym: &[u8]| {
+            if sym == VOICE_SYM_CREATE_OFFLINE_RECOGNIZER {
+                Ok(mock_create_ok as *const () as *mut c_void)
+            } else if sym == VOICE_SYM_DESTROY_OFFLINE_RECOGNIZER {
+                Ok(mock_destroy as *const () as *mut c_void)
+            } else if sym == VOICE_SYM_CREATE_OFFLINE_STREAM {
+                Ok(mock_stream_ok as *const () as *mut c_void)
+            } else if sym == VOICE_SYM_DESTROY_OFFLINE_STREAM {
+                Ok(mock_destroy as *const () as *mut c_void)
+            } else if sym == VOICE_SYM_ACCEPT_WAVEFORM_OFFLINE {
+                Ok(mock_accept as *const () as *mut c_void)
+            } else if sym == VOICE_SYM_DECODE_OFFLINE_STREAM {
+                Ok(mock_decode as *const () as *mut c_void)
+            } else if sym == VOICE_SYM_GET_OFFLINE_STREAM_RESULT {
+                Ok(mock_res_ok as *const () as *mut c_void)
+            } else if sym == VOICE_SYM_DESTROY_OFFLINE_RESULT {
+                Ok(mock_destroy_res as *const () as *mut c_void)
+            } else {
+                Err("unknown symbol".to_string())
+            }
+        })
+        .unwrap();
+    assert!(
+        load_sherpa_capi_stt_with_resolver(Vec::new(), |_: &[u8]| Err("missing".to_string()))
+            .is_err()
+    );
+    let ok_res: VoiceTranscriptionResult =
+        run_sherpa_capi_stt_with_table(&table, &stt_wav, &model_file, &dir, &cfg, Instant::now())
+            .unwrap();
+    assert_eq!(ok_res.get_text(), "hello sensevoice");
+    assert_eq!(
+        ok_res.get_backend_label(),
+        VOICE_BACKEND_LOCAL_SHERPA_CAPI_STT
+    );
+
+    table.get_result = mock_res_empty;
+    assert!(
+        run_sherpa_capi_stt_with_table(&table, &stt_wav, &model_file, &dir, &cfg, Instant::now())
+            .is_err()
+    );
+    table.get_result = mock_res_null_text;
+    assert!(
+        run_sherpa_capi_stt_with_table(&table, &stt_wav, &model_file, &dir, &cfg, Instant::now())
+            .is_err()
+    );
+    table.get_result = mock_res_null;
+    assert!(
+        run_sherpa_capi_stt_with_table(&table, &stt_wav, &model_file, &dir, &cfg, Instant::now())
+            .is_err()
+    );
+    table.create_stream = mock_stream_null;
+    assert!(
+        run_sherpa_capi_stt_with_table(&table, &stt_wav, &model_file, &dir, &cfg, Instant::now())
+            .is_err()
+    );
+    table.create_recognizer = mock_create_null;
+    assert!(
+        run_sherpa_capi_stt_with_table(&table, &stt_wav, &model_file, &dir, &cfg, Instant::now())
+            .is_err()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

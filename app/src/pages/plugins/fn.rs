@@ -405,14 +405,14 @@ fn mount_optional_toggle_switch(
         Space::Padding(Edges::new(3.0, 6.0, 3.0, 8.0))
         Paint::Background(COLOR_TRANSPARENT)
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(pal.get_accent())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let st_toggle: AgentClientState = state.clone();
@@ -709,8 +709,10 @@ fn mount_dynamic_import_studio(
         }
     };
     let compact_btn_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Flex::Shrink(FlexFactor::None)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
     };
     let st_json: AgentClientState = state.clone();
     let on_import_json = move |_: &Event| {
@@ -760,17 +762,11 @@ fn mount_dynamic_import_studio(
         Text::Overflow(TextOverflow::Ellipsis)
     };
     let json_hdr_btns_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
-    };
-    let json_hdr_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::SpaceBetween)
-        Space::Gap(Length::Number(SPACE_XS))
     };
     let json_block_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -780,19 +776,16 @@ fn mount_dynamic_import_studio(
     let json_block: NodeId = view! {
         column {
             style: json_block_style
-            row {
-                style: json_hdr_row_style
-                text {
-                    style: json_lbl_style
-                    { PLG_FIELD_JSON_LABEL }
-                }
-                row {
-                    style: json_hdr_btns_style
-                    { import_json_btn }
-                    { clear_json_btn }
-                }
+            text {
+                style: json_lbl_style
+                { PLG_FIELD_JSON_LABEL }
             }
             { json_input }
+            row {
+                style: json_hdr_btns_style
+                { import_json_btn }
+                { clear_json_btn }
+            }
         }
     };
     let notice_sig: Signal<String> = state.get_plugin_status_notice();
@@ -1103,8 +1096,10 @@ fn mount_plugin_card(
         (),
     );
     let card_btn_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Flex::Shrink(FlexFactor::None)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(68.0))
     };
     let mut action_btns: Vec<NodeId> = Vec::new();
     let first_nav_view: Option<String> = manifest
@@ -1421,29 +1416,23 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         }
     };
     let tabs_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(240.0))
+        Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
     };
     let search_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(180.0))
+        Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
     };
     let toolbar_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::SpaceBetween)
-        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Stretch)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let filter_toolbar: NodeId = view! {
-        row {
+        column {
             style: toolbar_style
             column {
                 style: tabs_wrap_style

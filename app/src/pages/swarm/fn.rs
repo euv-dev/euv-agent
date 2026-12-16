@@ -80,6 +80,7 @@ fn mount_template_button(
             tokens: tokens
             outline()
             small()
+            fill(true)
             on_click: on_add_tpl
         }
     }
@@ -144,21 +145,14 @@ fn mount_profiles_tab(
         notice_sig,
         live_tok,
     );
-    let tpl_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
-        Flex::Shrink(FlexFactor::None)
-    };
     let tpl_row: NodeId = view! {
-        row {
-            style: tpl_row_style
-            { tpl_researcher }
-            { tpl_coder }
-            { tpl_reviewer }
-            { tpl_verifier }
+        EuvResponsiveGrid {
+            tokens: live_tok
+            cols_compact: 2
+            cols_medium: 4
+            cols_expanded: 4
+            gap: SPACE_XS
+            children: vec![tpl_researcher, tpl_coder, tpl_reviewer, tpl_verifier]
         }
     };
     let st_cards: AgentClientState = state.clone();
@@ -258,6 +252,7 @@ fn mount_profiles_tab(
                     label: SWARM_BTN_SPAWN_SHORT.to_string()
                     tokens: cur_tok
                     small()
+                    fill(true)
                     on_click: on_spawn_prof
                 }
             };
@@ -278,28 +273,29 @@ fn mount_profiles_tab(
                     tokens: cur_tok
                     outline()
                     small()
+                    fill(true)
                     on_click: on_delete_prof
                 }
             };
             let header_left_style: Style = style! {
-                Flex::Direction(FlexDirection::Row)
-                Flex::Wrap(FlexWrap::Wrap)
-                Flex::AlignItems(AlignItems::Center)
-                Space::Gap(Length::Number(SPACE_XS))
-                Flex::Shrink(FlexFactor::None)
-            };
-            let header_right_style: Style = style! {
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Center)
-                Space::Gap(Length::Number(SPACE_XS))
-                Flex::Shrink(FlexFactor::None)
-            };
-            let header_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Row)
                 Flex::Wrap(FlexWrap::Wrap)
                 Flex::AlignItems(AlignItems::Center)
-                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let card_action_cell_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+            };
+            let header_right_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_XS))
                 Flex::Shrink(FlexFactor::None)
             };
@@ -327,26 +323,29 @@ fn mount_profiles_tab(
                 column {
                     style: card_style
                     row {
-                        style: header_row_style
-                        row {
-                            style: header_left_style
-                            text {
-                                style: name_style
-                                { format!("@{}", prof.get_name()) }
-                            }
-                            { role_badge }
-                            { ws_badge }
-                            { ro_badge }
+                        style: header_left_style
+                        text {
+                            style: name_style
+                            { format!("@{}", prof.get_name()) }
                         }
-                        row {
-                            style: header_right_style
-                            { spawn_btn }
-                            { del_btn }
-                        }
+                        { role_badge }
+                        { ws_badge }
+                        { ro_badge }
                     }
                     text {
                         style: meta_style
                         { summary_line }
+                    }
+                    row {
+                        style: header_right_style
+                        column {
+                            style: card_action_cell_style
+                            { spawn_btn }
+                        }
+                        column {
+                            style: card_action_cell_style
+                            { del_btn }
+                        }
                     }
                 }
             };
@@ -1331,22 +1330,21 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
         }
     };
     let seg_wrap_style: Style = style! {
-        Width::Size(Length::Number(SWARM_TAB_SEG_WIDTH_PX))
-        Width::Max(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Direction(FlexDirection::Column)
     };
     let header_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Stretch)
         Space::Gap(Length::Number(SPACE_SM))
         Flex::Shrink(FlexFactor::None)
     };
     let header_row: NodeId = view! {
-        row {
+        column {
             style: header_row_style
             text {
                 style: heading_style
@@ -1392,9 +1390,11 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     };
     let st_tabs: AgentClientState = state.clone();
     let sched_tabs: AsyncSubAgentScheduler = scheduler.clone();
+    let prev_swarm_tab: Cell<usize> = Cell::new(active_tab.get_untracked());
     let build_active_tab = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let idx: usize = active_tab.get();
+        let switched: bool = prev_swarm_tab.replace(idx) != idx;
         let content: NodeId = match idx {
             1 => mount_roster_kanban_tab(
                 &st_tabs,
@@ -1414,6 +1414,16 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
                 cur_tok,
             ),
         };
+        if switched {
+            let ctx_anim: Context = current_context();
+            let reduced: bool = st_tabs.get_reduced_motion().get_untracked();
+            ctx_anim.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    animate_tab_content_enter(tree, content, reduced);
+                },
+                (),
+            );
+        }
         vec![content]
     };
     let body_host_style: Style = style! {

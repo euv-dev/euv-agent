@@ -238,6 +238,20 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     run_gate("ci check", ["cargo", "fmt", "--all", "--", "--check"], snapshot, env)
     python_gate("package versions", "scripts/package_version.py", snapshot, env)
 
+    print("pre-commit (euv-agent): [ci clippy] running clippy (-D warnings) ...", flush=True)
+    run_gate("ci clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], snapshot, env)
+
+    print("pre-commit (euv-agent): [ci wasm-check] checking wasm32 ...", flush=True)
+    wasm_env = dict(env)
+    wasm_env["RUSTFLAGS"] = '-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
+    run_gate("ci wasm-check", ["cargo", "check", "--workspace", "--lib", "--target", "wasm32-unknown-unknown"], snapshot, wasm_env)
+
+    print("pre-commit (euv-agent): [ci build] checking all android abis ...", flush=True)
+    for target in ANDROID_TARGETS:
+        android_env = dict(env)
+        android_env["RUSTFLAGS"] = "-D warnings"
+        run_gate("ci android", [sys.executable, "-B", "scripts/android_cargo.py", "--target", target], snapshot, android_env)
+
     print("pre-commit (euv-agent): [ci tests] verifying hook and package-version fixtures ...", flush=True)
     test_env = dict(env)
     test_env["EUV_GITHOOKS_SELF_TEST_ACTIVE"] = "1"
@@ -252,9 +266,6 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
          "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
         snapshot, env,
     )
-
-    print("pre-commit (euv-agent): [ci clippy] running clippy (-D warnings) ...", flush=True)
-    run_gate("ci clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv-agent): [ci tests] running workspace tests and headless smoke ...", flush=True)
     run_gate("ci tests", [sys.executable, "-B", "scripts/test/workspace_tests.py", "fast"], snapshot, env)
@@ -275,17 +286,6 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
         snapshot,
         coverage_env,
     )
-
-    print("pre-commit (euv-agent): [ci build] checking all android abis ...", flush=True)
-    for target in ANDROID_TARGETS:
-        android_env = dict(env)
-        android_env["RUSTFLAGS"] = "-D warnings"
-        run_gate("ci android", [sys.executable, "-B", "scripts/android_cargo.py", "--target", target], snapshot, android_env)
-
-    print("pre-commit (euv-agent): [ci wasm-check] checking wasm32 ...", flush=True)
-    wasm_env = dict(env)
-    wasm_env["RUSTFLAGS"] = '-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
-    run_gate("ci wasm-check", ["cargo", "check", "--workspace", "--lib", "--target", "wasm32-unknown-unknown"], snapshot, wasm_env)
 
 
 def main() -> int:

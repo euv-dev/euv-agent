@@ -436,3 +436,457 @@ fn swarm_plugin_agent_commands_dynamic_tools_and_async_wait_work_cleanly() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn computer_use_plugin_accessibility_tools_commands_permissions_and_toggle_work() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-computer-use");
+    let mut reg: PluginRegistry = create_rich_registry(&tmp, &tmp);
+    assert!(reg.is_enabled(PLUGIN_ID_BUILTIN_COMPUTER_USE));
+    let tools: Vec<(String, PluginToolSpec)> = reg.active_tools();
+    for expected in [
+        TOOL_COMPUTER_USE_LIST_APPS,
+        TOOL_COMPUTER_USE_INSPECT_TREE,
+        TOOL_COMPUTER_USE_FIND_ELEMENTS,
+        TOOL_COMPUTER_USE_ACT,
+    ] {
+        assert!(
+            tools
+                .iter()
+                .any(|(_, t): &(String, PluginToolSpec)| t.get_name().as_str() == expected)
+        );
+    }
+    assert_eq!(
+        ComputerUseActionKind::parse("press"),
+        Some(ComputerUseActionKind::Press)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("CLICK"),
+        Some(ComputerUseActionKind::Press)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("focus"),
+        Some(ComputerUseActionKind::Focus)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("blur"),
+        Some(ComputerUseActionKind::Blur)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("toggle"),
+        Some(ComputerUseActionKind::Toggle)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("select"),
+        Some(ComputerUseActionKind::Select)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("expand"),
+        Some(ComputerUseActionKind::Expand)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("collapse"),
+        Some(ComputerUseActionKind::Collapse)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("show_menu"),
+        Some(ComputerUseActionKind::ShowMenu)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("increment"),
+        Some(ComputerUseActionKind::Increment)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("decrement"),
+        Some(ComputerUseActionKind::Decrement)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("scroll_into_view"),
+        Some(ComputerUseActionKind::ScrollIntoView)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("activate"),
+        Some(ComputerUseActionKind::Activate)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("set-value"),
+        Some(ComputerUseActionKind::SetValue)
+    );
+    assert_eq!(
+        ComputerUseActionKind::parse("type_text"),
+        Some(ComputerUseActionKind::TypeText)
+    );
+    assert_eq!(ComputerUseActionKind::parse("unknown_verb"), None);
+    assert!(!ComputerUsePlugin::backend_label().is_empty());
+
+    let apps_report: ComputerUseReport = ComputerUseReport::new(
+        true,
+        ComputerUsePlugin::backend_label().to_string(),
+        String::new(),
+        "ok".to_string(),
+        vec![
+            ComputerUseAppInfo::new("Safari".to_string(), Some(42), 2),
+            ComputerUseAppInfo::new("Finder".to_string(), None, 1),
+        ],
+        Vec::new(),
+        false,
+    );
+    let app_blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&apps_report);
+    assert_eq!(app_blocks.len(), 3);
+    let nodes_report: ComputerUseReport = ComputerUseReport::new(
+        true,
+        ComputerUsePlugin::backend_label().to_string(),
+        "Safari".to_string(),
+        "captured".to_string(),
+        Vec::new(),
+        vec![
+            ComputerUseNodeInfo::new(
+                0,
+                "Button".to_string(),
+                "Submit".to_string(),
+                String::new(),
+                vec!["press".to_string()],
+                vec!["enabled".to_string()],
+            ),
+            ComputerUseNodeInfo::new(
+                1,
+                "TextField".to_string(),
+                "Search".to_string(),
+                "hello".to_string(),
+                Vec::new(),
+                Vec::new(),
+            ),
+            ComputerUseNodeInfo::new(
+                2,
+                "Group".to_string(),
+                "Empty".to_string(),
+                String::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
+        ],
+        false,
+    );
+    let node_blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&nodes_report);
+    assert_eq!(node_blocks.len(), 3);
+
+    let empty_sel_act: ComputerUseReport = ComputerUsePlugin::execute_accessibility_action(
+        Some("Finder"),
+        None,
+        "   ",
+        ComputerUseActionKind::Press,
+        None,
+        PermissionMode::Yolo,
+    );
+    assert!(!empty_sel_act.get_ok());
+
+    let tree_cmd_req: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_COMPUTER_USE.to_string(),
+        "tree __nonexistent_euv_app__ | 3".to_string(),
+        "/computer tree __nonexistent_euv_app__ | 3".to_string(),
+    );
+    let _: PluginCommandResult = reg.dispatch_command(&tree_cmd_req).unwrap();
+
+    let find_cmd_req: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_COMPUTER_USE.to_string(),
+        "find __nonexistent_euv_app__ | button".to_string(),
+        "/computer find __nonexistent_euv_app__ | button".to_string(),
+    );
+    let _: PluginCommandResult = reg.dispatch_command(&find_cmd_req).unwrap();
+
+    let direct_app_req: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_COMPUTER_USE.to_string(),
+        "__nonexistent_euv_app__".to_string(),
+        "/computer __nonexistent_euv_app__".to_string(),
+    );
+    let _: PluginCommandResult = reg.dispatch_command(&direct_app_req).unwrap();
+
+    let inspect_tool_req: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_USE_INSPECT_TREE.to_string(),
+        r#"{"app_name":"__nonexistent_euv_app__","max_depth":4,"max_nodes":20}"#.to_string(),
+    );
+    let _: PluginToolCallResult = reg.dispatch_tool_call(&inspect_tool_req).unwrap();
+
+    let find_tool_req: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_USE_FIND_ELEMENTS.to_string(),
+        r#"{"app_name":"__nonexistent_euv_app__","selector":"button","limit":5}"#.to_string(),
+    );
+    let _: PluginToolCallResult = reg.dispatch_tool_call(&find_tool_req).unwrap();
+
+    let act_missing_action: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_USE_ACT.to_string(),
+        r#"{"selector":"button"}"#.to_string(),
+    );
+    let act_missing_action_res: PluginToolCallResult =
+        reg.dispatch_tool_call(&act_missing_action).unwrap();
+    assert!(!act_missing_action_res.get_ok());
+
+    let apps_req: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_COMPUTER_USE.to_string(),
+        "apps".to_string(),
+        "/computer apps".to_string(),
+    );
+    let apps_res: PluginCommandResult = reg.dispatch_command(&apps_req).unwrap();
+    assert_eq!(apps_res.focus_view_id_ref(), Some(VIEW_ID_COMPUTER_USE));
+    assert!(
+        apps_res
+            .get_blocks()
+            .iter()
+            .any(|b: &DynamicUiBlock| matches!(b, DynamicUiBlock::MetricGrid { .. }))
+    );
+
+    let act_usage_req: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_A11Y_ALIAS.to_string(),
+        "act incomplete".to_string(),
+        "/a11y act incomplete".to_string(),
+    );
+    let act_usage_res: PluginCommandResult = reg.dispatch_command(&act_usage_req).unwrap();
+    assert!(!act_usage_res.get_ok());
+
+    let act_unknown_req: PluginCommandRequest = PluginCommandRequest::new(
+        CMD_CU_ALIAS.to_string(),
+        "act Finder | button | teleport".to_string(),
+        "/cu act Finder | button | teleport".to_string(),
+    );
+    let act_unknown_res: PluginCommandResult = reg.dispatch_command(&act_unknown_req).unwrap();
+    assert!(!act_unknown_res.get_ok());
+
+    let read_only_res: ComputerUseReport = ComputerUsePlugin::execute_accessibility_action(
+        Some("Finder"),
+        None,
+        "button",
+        ComputerUseActionKind::Press,
+        None,
+        PermissionMode::PlanReadOnly,
+    );
+    assert!(!read_only_res.get_ok());
+    assert!(read_only_res.get_summary().contains("PlanReadOnly"));
+
+    let empty_sel_find: ComputerUseReport = find_accessibility_elements(None, None, "   ", 10);
+    assert!(!empty_sel_find.get_ok());
+
+    let find_missing: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_USE_FIND_ELEMENTS.to_string(),
+        "{}".to_string(),
+    );
+    let find_missing_res: PluginToolCallResult = reg.dispatch_tool_call(&find_missing).unwrap();
+    assert!(!find_missing_res.get_ok());
+
+    let act_missing_sel: PluginToolCallRequest =
+        PluginToolCallRequest::new(TOOL_COMPUTER_USE_ACT.to_string(), "{}".to_string());
+    let act_missing_sel_res: PluginToolCallResult =
+        reg.dispatch_tool_call(&act_missing_sel).unwrap();
+    assert!(!act_missing_sel_res.get_ok());
+
+    let act_bad_verb: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_USE_ACT.to_string(),
+        r#"{"selector":"button","action":"invalid"}"#.to_string(),
+    );
+    let act_bad_verb_res: PluginToolCallResult = reg.dispatch_tool_call(&act_bad_verb).unwrap();
+    assert!(!act_bad_verb_res.get_ok());
+
+    let list_tool_req: PluginToolCallRequest =
+        PluginToolCallRequest::new(TOOL_COMPUTER_USE_LIST_APPS.to_string(), "{}".to_string());
+    let list_tool_res: PluginToolCallResult = reg.dispatch_tool_call(&list_tool_req).unwrap();
+    let parsed_report: ComputerUseReport = from_str(list_tool_res.get_output()).unwrap();
+    assert_eq!(parsed_report.get_backend(), computer_use_backend_label());
+
+    reg.disable_plugin(PLUGIN_ID_BUILTIN_COMPUTER_USE).unwrap();
+    assert!(!reg.is_enabled(PLUGIN_ID_BUILTIN_COMPUTER_USE));
+    assert!(reg.find_enabled_view(VIEW_ID_COMPUTER_USE).is_none());
+    reg.enable_plugin(PLUGIN_ID_BUILTIN_COMPUTER_USE).unwrap();
+    assert!(reg.is_enabled(PLUGIN_ID_BUILTIN_COMPUTER_USE));
+    assert!(reg.find_enabled_view(VIEW_ID_COMPUTER_USE).is_some());
+
+    let long_field: String = "x".repeat(MAX_CU_FIELD_CHARS + 16);
+    let truncated_field: String = truncate_cu_field(long_field.as_str());
+    assert!(truncated_field.ends_with(CU_ELLIPSIS));
+    assert_eq!(truncate_cu_field("  short  "), "short");
+
+    let node_val: ComputerUseNodeInfo = summarize_element_fields(
+        1,
+        "TextField".to_string(),
+        (Some("Search"), None),
+        (Some("query"), None),
+        &["focus".to_string()],
+        "focused",
+    );
+    let node_act: ComputerUseNodeInfo = summarize_element_fields(
+        2,
+        "Button".to_string(),
+        (None, Some("Submit")),
+        (None, None),
+        &["press".to_string(), "focus".to_string()],
+        "",
+    );
+    let node_empty: ComputerUseNodeInfo = summarize_element_fields(
+        3,
+        "Group".to_string(),
+        (None, None),
+        (None, Some("hint")),
+        &[],
+        "visible",
+    );
+    assert_eq!(node_val.get_name(), "Search");
+    assert_eq!(node_act.get_name(), "Submit");
+    assert_eq!(node_empty.get_value(), "hint");
+    assert!(node_act.get_states().is_empty());
+
+    let ok_apps_fin: ComputerUseReport = finalize_apps_list_result(
+        computer_use_backend_label().to_string(),
+        Ok(vec![ComputerUseAppInfo::new(
+            "Finder".to_string(),
+            Some(1),
+            1,
+        )]),
+    );
+    assert!(ok_apps_fin.get_ok());
+    let err_apps_fin: ComputerUseReport = finalize_apps_list_result(
+        computer_use_backend_label().to_string(),
+        Err("denied".to_string()),
+    );
+    assert!(!err_apps_fin.get_ok());
+    let ok_cap_fin: ComputerUseReport = finalize_capture_result(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        4,
+        Ok((vec![node_val.clone()], false)),
+    );
+    assert!(ok_cap_fin.get_ok());
+    let err_cap_fin: ComputerUseReport = finalize_capture_result(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        4,
+        Err("timeout".to_string()),
+    );
+    assert!(!err_cap_fin.get_ok());
+    let ok_find_fin: ComputerUseReport = finalize_find_result(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        "button",
+        10,
+        Ok((1, vec![node_val.clone()])),
+    );
+    assert!(ok_find_fin.get_ok());
+    let err_find_fin: ComputerUseReport = finalize_find_result(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        "button",
+        10,
+        Err("bad selector".to_string()),
+    );
+    assert!(!err_find_fin.get_ok());
+
+    let apps_rep: ComputerUseReport = format_apps_report(
+        computer_use_backend_label().to_string(),
+        vec![
+            ComputerUseAppInfo::new("Finder".to_string(), Some(123), 2),
+            ComputerUseAppInfo::new("Notes".to_string(), None, 0),
+        ],
+    );
+    assert!(apps_rep.get_ok());
+    let app_blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&apps_rep);
+    assert_eq!(app_blocks.len(), 3);
+
+    let cap_rep: ComputerUseReport = format_capture_report(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        4,
+        vec![node_val.clone(), node_act.clone(), node_empty],
+        true,
+    );
+    assert!(cap_rep.get_truncated());
+    let cap_blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&cap_rep);
+    assert_eq!(cap_blocks.len(), 3);
+
+    let find_rep: ComputerUseReport = format_find_report(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        "button",
+        5,
+        vec![node_act],
+        true,
+    );
+    assert!(find_rep.get_summary().contains("Matched 5 element(s)"));
+
+    let ok_act: ComputerUseReport = format_action_report(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        "button",
+        ComputerUseActionKind::Press,
+        Ok(()),
+    );
+    assert!(ok_act.get_ok());
+    let err_act: ComputerUseReport = format_action_report(
+        computer_use_backend_label().to_string(),
+        "Finder".to_string(),
+        "button",
+        ComputerUseActionKind::SetValue,
+        Err("not found".to_string()),
+    );
+    assert!(!err_act.get_ok());
+
+    let fg_tree: ComputerUseReport =
+        ComputerUsePlugin::inspect_accessibility_tree(None, None, 2, 10);
+    assert_eq!(fg_tree.get_backend(), computer_use_backend_label());
+    let miss_pid_tree: ComputerUseReport =
+        ComputerUsePlugin::inspect_accessibility_tree(None, Some(u32::MAX), 2, 10);
+    assert!(!miss_pid_tree.get_ok());
+    let miss_name_find: ComputerUseReport = ComputerUsePlugin::find_accessibility_elements(
+        Some("__euv_nonexistent_app__"),
+        None,
+        "button",
+        5,
+    );
+    assert!(!miss_name_find.get_ok());
+    let miss_empty_act: ComputerUseReport = ComputerUsePlugin::execute_accessibility_action(
+        Some("__euv_nonexistent_app__"),
+        None,
+        "   ",
+        ComputerUseActionKind::Focus,
+        None,
+        PermissionMode::AutoSafe,
+    );
+    assert!(!miss_empty_act.get_ok());
+    let miss_name_act: ComputerUseReport = ComputerUsePlugin::execute_accessibility_action(
+        Some("__euv_nonexistent_app__"),
+        None,
+        "button",
+        ComputerUseActionKind::TypeText,
+        Some("hi"),
+        PermissionMode::AutoSafe,
+    );
+    assert!(!miss_name_act.get_ok());
+    for kind in [
+        ComputerUseActionKind::Press,
+        ComputerUseActionKind::Focus,
+        ComputerUseActionKind::Blur,
+        ComputerUseActionKind::Toggle,
+        ComputerUseActionKind::Select,
+        ComputerUseActionKind::Expand,
+        ComputerUseActionKind::Collapse,
+        ComputerUseActionKind::ShowMenu,
+        ComputerUseActionKind::Increment,
+        ComputerUseActionKind::Decrement,
+        ComputerUseActionKind::ScrollIntoView,
+        ComputerUseActionKind::Activate,
+        ComputerUseActionKind::SetValue,
+        ComputerUseActionKind::TypeText,
+    ] {
+        let mut seen: Option<(ComputerUseActionKind, Option<String>)> = None;
+        let res: Result<(), String> = dispatch_computer_use_action_with(
+            kind,
+            Some("payload"),
+            |k: ComputerUseActionKind, v: Option<&str>| {
+                seen = Some((k, v.map(str::to_string)));
+                Ok(())
+            },
+        );
+        assert!(res.is_ok());
+        assert_eq!(
+            seen.as_ref()
+                .map(|x: &(ComputerUseActionKind, Option<String>)| x.0),
+            Some(kind)
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}

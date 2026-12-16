@@ -337,14 +337,14 @@ where
         Space::Padding(Edges::symmetric(0.0, 10.0))
         Paint::Background(idle_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let lbl_owned: String = label.to_string();
@@ -451,14 +451,14 @@ where
         Space::Padding(Edges::symmetric(0.0, 11.0))
         Paint::Background(idle_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_color))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let btn: NodeId = view! {
@@ -886,9 +886,11 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let target_wrap_style: Style = style! {
-        Width::Size(Length::Number(TERM_TARGET_SEG_WIDTH))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(140.0))
+        Width::Min(Length::Number(140.0))
         Width::Max(Length::Percent(100.0))
-        Flex::Shrink(FlexFactor::None)
         Flex::Direction(FlexDirection::Column)
     };
     let target_wrap: NodeId = view! {
@@ -898,9 +900,11 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let approval_wrap_style: Style = style! {
-        Width::Size(Length::Number(TERM_APPROVAL_SEG_WIDTH))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(180.0))
+        Width::Min(Length::Number(180.0))
         Width::Max(Length::Percent(100.0))
-        Flex::Shrink(FlexFactor::None)
         Flex::Direction(FlexDirection::Column)
     };
     let approval_wrap: NodeId = view! {
@@ -940,11 +944,14 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let policy_right_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(240.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(8.0))
-        Flex::Shrink(FlexFactor::One)
     };
     let policy_right: NodeId = view! {
         row {
@@ -973,25 +980,6 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             { policy_right }
         }
     };
-    let cmd_input: NodeId = view! {
-        EuvInput {
-            value: state.get_terminal_cmd_input()
-            placeholder: TERM_CMD_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let cmd_input_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-    };
-    let cmd_input_wrap: NodeId = view! {
-        column {
-            style: cmd_input_wrap_style
-            { cmd_input }
-        }
-    };
     let st_run: AgentClientState = state.clone();
     let on_run = move |_: &Event| {
         let cmd: String = st_run.get_terminal_cmd_input().get_untracked();
@@ -1006,6 +994,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         EuvButton {
             label: t(term_loc, I18N_KEY_LOGS_BTN_RUN).to_string()
             tokens: tokens
+            small()
             style: run_btn_style
             on_click: on_run
         }
@@ -1018,24 +1007,29 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         EuvButton {
             label: TERM_BTN_GIT_STATUS.to_string()
             tokens: tokens
-            outline()
+            secondary()
+            small()
             style: run_btn_style
             on_click: on_git
+        }
+    };
+    let cmd_input: NodeId = view! {
+        EuvInput {
+            value: state.get_terminal_cmd_input()
+            placeholder: TERM_CMD_PLACEHOLDER.to_string()
+            tokens: tokens
+            trailing_actions(vec![run_btn, git_btn])
         }
     };
     let run_bar_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Shrink(FlexFactor::None)
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
+        Flex::Direction(FlexDirection::Column)
     };
     let run_bar: NodeId = view! {
-        row {
+        column {
             style: run_bar_style
-            { cmd_input_wrap }
-            { run_btn }
-            { git_btn }
+            { cmd_input }
         }
     };
     let level_filter: Signal<usize> = Signal::new(0);
@@ -1053,6 +1047,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             TERM_FILTER_ERROR,
         ];
         let mut pills: Vec<NodeId> = Vec::with_capacity(4);
+        let ctx_pills: Context = current_context();
         for (idx, lbl) in labels.iter().enumerate() {
             let btn: NodeId = mount_term_pill_button(
                 lbl,
@@ -1063,13 +1058,28 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
                     let _: bool = level_filter.set_if_changed(idx);
                 },
             );
+            ctx_pills.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(btn) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_width(Length::Auto)
+                            .set_flex_grow(1.0)
+                            .set_flex_shrink(1.0)
+                            .set_flex_basis(Length::Number(0.0))
+                            .set_min_width(Length::Number(0.0));
+                    }
+                },
+                (),
+            );
             pills.push(btn);
         }
         pills
     };
     let filter_pills_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
         Flex::Shrink(FlexFactor::None)
@@ -1354,6 +1364,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             Space::Gap(Length::Number(2.0))
         };
         let actions_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(6.0))
@@ -1365,6 +1376,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
                 tokens: live_tok
                 outline()
                 small()
+                fill(true)
                 on_click: move |_: &Event| {
                     let _: bool = st_dismiss.dismiss_recovered_terminal_session(&sid_dismiss);
                 }
@@ -1376,16 +1388,30 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
                     label: t(cur_loc, I18N_KEY_RECOVERY_BTN_RERUN).to_string()
                     tokens: live_tok
                     small()
+                    fill(true)
                     on_click: move |_: &Event| {
                         let _: bool = st_rerun.rerun_recovered_terminal_command(&sid_rerun);
                     }
                 }
             };
+            let btn_cell_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+            };
             view! {
                 row {
                     style: actions_row_style
-                    { rerun_btn }
-                    { dismiss_btn }
+                    column {
+                        style: btn_cell_style
+                        { rerun_btn }
+                    }
+                    column {
+                        style: btn_cell_style
+                        { dismiss_btn }
+                    }
                 }
             }
         } else {
@@ -1481,21 +1507,16 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let handle_rec_vis: SceneHandle = ctx.get_scene().clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let st_rec_motion: AgentClientState = state.clone();
         let _: Effect = Effect::new(move || {
             let show_rec: bool = !recovered_terms_sig.get().is_empty();
-            let next_disp: Display = if show_rec {
-                Display::Flex
-            } else {
-                Display::None
-            };
+            let reduced: bool = st_rec_motion.get_reduced_motion().get_untracked();
             handle_rec_vis.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(term_recovery_host) {
-                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        if layout.get_display() != next_disp {
-                            let _: &mut LayoutStyle = layout.set_display(next_disp);
-                            tree.mark_dirty(term_recovery_host, DIRTY_LAYOUT | DIRTY_PAINT);
-                        }
+                    if show_rec {
+                        animate_reveal_section(tree, term_recovery_host, reduced);
+                    } else {
+                        animate_reveal_exit(tree, term_recovery_host, reduced);
                     }
                 },
                 (),

@@ -1874,9 +1874,10 @@ impl VoiceEngineHandle {
                     }
                 }
                 TtsBackendKind::BuiltInOs => {
+                    let mobile_voice: String = resolve_effective_mobile_tts_voice(&config);
                     if let Some(bridge_res) = invoke_native_tts_speak_hook(
                         &spoken,
-                        config.get_tts_voice_name().as_str(),
+                        mobile_voice.as_str(),
                         config.get_tts_rate(),
                     ) {
                         bridge_res.map(|()| {
@@ -1997,7 +1998,7 @@ impl VoiceEngineHandle {
                                 ))
                             } else if let Some(bridge_res) = invoke_native_tts_speak_hook(
                                 &spoken,
-                                config.get_tts_voice_name().as_str(),
+                                resolve_effective_mobile_tts_voice(&config).as_str(),
                                 config.get_tts_rate(),
                             ) {
                                 bridge_res.map(|()| {

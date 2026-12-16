@@ -150,8 +150,12 @@ fn build_mode_action_button(
     } else {
         palette.readable_foreground_with(palette.get_foreground(), idle_bg)
     };
+    let btn_radius: f32 = ThemeTokens::default().get_geometry().get_radius_md();
     let btn_style: Style = style! {
-        Width::Size(Length::FitContent)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(56.0))
         Height::Size(Length::Number(CHAT_MODE_ACTION_BTN_HEIGHT_PX))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
@@ -159,15 +163,18 @@ fn build_mode_action_button(
         Space::Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
         Paint::Background(idle_bg)
         Paint::Border(Border::new(1.0, border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Flex::Shrink(FlexFactor::None)
+        Paint::Radius(Length::Number(btn_radius))
+        Layout::Overflow(Overflow::Hidden)
         Interact::Cursor(CursorIcon::Pointer)
     };
     let lbl_style: Style = style! {
         Text::Size(Length::Number(12.0))
         Text::Weight(FontWeight::Medium)
         Text::Color(fg_col)
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
         Interact::PointerEvents(PointerEvents::None)
     };
     let label_str: String = label.to_string();
@@ -190,7 +197,7 @@ fn build_mode_action_button(
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(1.0, border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_radius))
     }
     .get_paint();
     attach_chat_mode_hover_paint(btn_node, hover_paint);
@@ -750,22 +757,39 @@ pub(crate) fn render_active_chat_mode_banner(
     };
     let ctx: Context = current_context();
     let scene_for_vis: SceneHandle = ctx.get_scene().clone();
+    let prev_active: Cell<bool> = Cell::new(mode_sig.get_untracked().is_active());
     let (banner_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let is_active: bool = mode_sig.get().is_active();
-            let next_display: Display = if is_active {
-                Display::Flex
-            } else {
-                Display::None
-            };
+            let changed: bool = prev_active.replace(is_active) != is_active;
             scene_for_vis.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(root) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(next_display);
-                        tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
+                    if !changed || is_active {
+                        let next_display: Display = if is_active {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        tree.cancel_node_transitions(root);
+                        if let Some(node) = tree.get_node_mut(root) {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(next_display);
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_opacity(1.0)
+                                .set_pointer_events(if is_active {
+                                    PointerEvents::Auto
+                                } else {
+                                    PointerEvents::None
+                                })
+                                .set_transform(Transform2D::default());
+                            tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    } else {
+                        animate_reveal_exit(tree, root, is_reduced_motion());
                     }
                 },
                 (),

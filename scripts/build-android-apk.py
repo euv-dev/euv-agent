@@ -10,11 +10,19 @@ import platform
 import shutil
 import subprocess
 import sys
+import urllib.request
 import zipfile
 from pathlib import Path
 
 from android_cargo import android_config
 from package_version import read_workspace_version
+
+SHERPA_ANDROID_AAR_VERSION = "1.11.3"
+SHERPA_ANDROID_AAR_URL = (
+    f"https://github.com/k2-fsa/sherpa-onnx/releases/download/v{SHERPA_ANDROID_AAR_VERSION}/"
+    f"sherpa-onnx-{SHERPA_ANDROID_AAR_VERSION}.aar"
+)
+SHERPA_ANDROID_SO_NAMES = ("libonnxruntime.so", "libsherpa-onnx-c-api.so")
 
 PACKAGE_ID = "dev.euv.agent"
 APP_LABEL = "Euv Agent"
@@ -260,6 +268,14 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <application
         android:label="{APP_LABEL}"
         android:allowBackup="true"
@@ -1425,6 +1441,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import android.speech.RecognizerIntent;\n"
             "import android.speech.SpeechRecognizer;\n"
             "import android.speech.tts.TextToSpeech;\n"
+            "import android.speech.tts.Voice;\n"
             "import android.util.Base64;\n"
             "import android.util.DisplayMetrics;\n"
             "import android.view.PixelCopy;\n"
@@ -1443,6 +1460,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "import java.util.Collections;\n"
             "import java.util.List;\n"
             "import java.util.Locale;\n"
+            "import java.util.Set;\n"
             "import java.util.concurrent.CountDownLatch;\n"
             "import java.util.concurrent.TimeUnit;\n"
             "import java.util.concurrent.atomic.AtomicBoolean;\n"
@@ -1588,6 +1606,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '            android.system.Os.setenv("EUV_AGENT_APP_FILES_DIR", appFilesDir, true);\n'
             '            android.system.Os.setenv("EUV_AGENT_EXEC_DIR", execBinDir.getAbsolutePath(), true);\n'
             '            android.system.Os.setenv("EUV_AGENT_LOCALE", java.util.Locale.getDefault().toLanguageTag(), true);\n'
+            "            String nativeLibDir = getApplicationInfo() != null ? getApplicationInfo().nativeLibraryDir : null;\n"
+            "            if (nativeLibDir != null && !nativeLibDir.isEmpty()) {\n"
+            '                android.system.Os.setenv("EUV_AGENT_NATIVE_LIB_DIR", nativeLibDir, true);\n'
+            "            }\n"
             "        } catch (Throwable ignored) {}\n"
             "        File persistentRoot = canonicalPersistentRoot();\n"
             '        File dataDir = new File(persistentRoot, ".euv-agent");\n'
@@ -2651,14 +2673,59 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            tts.setAudioAttributes(buildVoiceAudioAttributes());\n"
             "            float safeRate = Math.max(0.5f, Math.min(2.0f, rate > 0.0f ? rate : 1.0f));\n"
             "            tts.setSpeechRate(safeRate);\n"
+            "            String rawVoice = voice != null ? voice.trim() : \"\";\n"
+            "            String lower = rawVoice.toLowerCase(Locale.US);\n"
             "            Locale targetLocale = androidTextContainsCjk(text) ? Locale.SIMPLIFIED_CHINESE : Locale.US;\n"
-            "            if (voice != null && !voice.trim().isEmpty()) {\n"
-            "                String lower = voice.trim().toLowerCase(Locale.US);\n"
-            '                if (lower.startsWith("zh")) { targetLocale = Locale.SIMPLIFIED_CHINESE; }\n'
-            '                else if (lower.startsWith("en")) { targetLocale = Locale.US; }\n'
-            '                else if (lower.startsWith("ja")) { targetLocale = Locale.JAPAN; }\n'
+            '            if (lower.contains("zh-tw") || lower.contains("breeze2")) { targetLocale = Locale.TRADITIONAL_CHINESE; }\n'
+            '            else if (lower.startsWith("zh") || lower.contains("zh_cn") || lower.contains("zh-cn")) { targetLocale = Locale.SIMPLIFIED_CHINESE; }\n'
+            '            else if (lower.startsWith("en") || lower.contains("en_us") || lower.contains("en-us")) { targetLocale = Locale.US; }\n'
+            '            else if (lower.startsWith("ja") || lower.contains("ja_jp")) { targetLocale = Locale.JAPAN; }\n'
+            "            float mappedPitch = 1.0f;\n"
+            "            int preferredSlot = 0;\n"
+            '            if (lower.contains("breeze2")) { mappedPitch = 1.08f; preferredSlot = 1; }\n'
+            '            else if (lower.contains("kokoro")) { mappedPitch = 1.02f; preferredSlot = 2; }\n'
+            '            else if (lower.contains("huayan") || lower.contains("piper-zh")) { mappedPitch = 1.12f; preferredSlot = 3; }\n'
+            '            else if (lower.contains("matcha")) { mappedPitch = 0.92f; preferredSlot = 4; }\n'
+            '            else if (lower.contains("lessac") || lower.contains("piper-en")) { mappedPitch = 0.96f; preferredSlot = 5; }\n'
+            "            else if (!lower.isEmpty() && !lower.equals(\"auto\") && !lower.contains(\"system-native\")) {\n"
+            "                int h = Math.abs(lower.hashCode());\n"
+            "                preferredSlot = h;\n"
+            "                mappedPitch = 0.90f + ((h % 5) * 0.05f);\n"
             "            }\n"
             "            tts.setLanguage(targetLocale);\n"
+            "            tts.setPitch(mappedPitch);\n"
+            "            try {\n"
+            "                Set<Voice> allVoices = tts.getVoices();\n"
+            "                if (allVoices != null && !allVoices.isEmpty()) {\n"
+            "                    String targetLang = targetLocale.getLanguage();\n"
+            "                    List<Voice> matching = new ArrayList<>();\n"
+            "                    Voice exactMatch = null;\n"
+            "                    for (Voice v : allVoices) {\n"
+            "                        if (v == null || v.getName() == null) { continue; }\n"
+            "                        String vn = v.getName().toLowerCase(Locale.US);\n"
+            "                        if (!lower.isEmpty() && (vn.equals(lower) || lower.contains(vn))) {\n"
+            "                            exactMatch = v;\n"
+            "                            break;\n"
+            "                        }\n"
+            "                        if (v.getLocale() != null && targetLang.equalsIgnoreCase(v.getLocale().getLanguage())) {\n"
+            "                            matching.add(v);\n"
+            "                        }\n"
+            "                    }\n"
+            "                    if (exactMatch != null) {\n"
+            "                        tts.setVoice(exactMatch);\n"
+            "                    } else if (!matching.isEmpty()) {\n"
+            "                        Collections.sort(matching, (a, b) -> {\n"
+            "                            int netCmp = Boolean.compare(a.isNetworkConnectionRequired(), b.isNetworkConnectionRequired());\n"
+            "                            if (netCmp != 0) { return netCmp; }\n"
+            "                            int qCmp = Integer.compare(b.getQuality(), a.getQuality());\n"
+            "                            if (qCmp != 0) { return qCmp; }\n"
+            "                            return a.getName().compareTo(b.getName());\n"
+            "                        });\n"
+            "                        Voice chosen = matching.get(preferredSlot % matching.size());\n"
+            "                        tts.setVoice(chosen);\n"
+            "                    }\n"
+            "                }\n"
+            "            } catch (Throwable ignored) {}\n"
             '            int rc = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "euv-tts-" + System.currentTimeMillis());\n'
             "            EuvNativeBridge.requestFrameWakeup();\n"
             "            return rc == TextToSpeech.SUCCESS;\n"
@@ -2694,27 +2761,51 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        }\n"
             "        return wavPlaying || ttsPlaying;\n"
             "    }\n\n"
-            "    public byte[] transcribeAndroidAudioFile(String wavPath, String lang) {\n"
-            "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
-            '            return "ERR:Missing Android audio file path".getBytes(StandardCharsets.UTF_8);\n'
+            "    private byte[] extractRawPcm16FromWavFile(File wavFile) {\n"
+            "        try (FileInputStream in = new FileInputStream(wavFile)) {\n"
+            "            ByteArrayOutputStream out = new ByteArrayOutputStream();\n"
+            "            byte[] buf = new byte[8192];\n"
+            "            int n;\n"
+            "            while ((n = in.read(buf)) > 0) {\n"
+            "                out.write(buf, 0, n);\n"
+            "            }\n"
+            "            byte[] all = out.toByteArray();\n"
+            "            if (all.length <= 44) {\n"
+            "                return new byte[0];\n"
+            "            }\n"
+            "            int dataOffset = 44;\n"
+            "            int dataLen = all.length - 44;\n"
+            "            if (all[0] == 'R' && all[1] == 'I' && all[2] == 'F' && all[3] == 'F') {\n"
+            "                int pos = 12;\n"
+            "                while (pos + 8 <= all.length) {\n"
+            "                    int chunkSize = (all[pos + 4] & 0xFF)\n"
+            "                        | ((all[pos + 5] & 0xFF) << 8)\n"
+            "                        | ((all[pos + 6] & 0xFF) << 16)\n"
+            "                        | ((all[pos + 7] & 0xFF) << 24);\n"
+            "                    if (all[pos] == 'd' && all[pos + 1] == 'a' && all[pos + 2] == 't' && all[pos + 3] == 'a') {\n"
+            "                        dataOffset = pos + 8;\n"
+            "                        dataLen = Math.max(0, Math.min(chunkSize, all.length - dataOffset));\n"
+            "                        break;\n"
+            "                    }\n"
+            "                    pos += 8 + Math.max(0, chunkSize) + (chunkSize & 1);\n"
+            "                }\n"
+            "            }\n"
+            "            byte[] pcm = new byte[dataLen];\n"
+            "            System.arraycopy(all, dataOffset, pcm, 0, dataLen);\n"
+            "            return pcm;\n"
+            "        } catch (Throwable ignored) {\n"
+            "            return new byte[0];\n"
             "        }\n"
-            "        File wavFile = new File(wavPath.trim());\n"
-            "        if (!wavFile.isFile() || wavFile.length() <= 44L) {\n"
-            '            return "ERR:Recorded Android audio file is empty".getBytes(StandardCharsets.UTF_8);\n'
-            "        }\n"
-            "        if (Build.VERSION.SDK_INT < 33) {\n"
-            '            return "ERR:Android file SpeechRecognizer requires API 33+ or configured OpenAI STT fallback".getBytes(StandardCharsets.UTF_8);\n'
-            "        }\n"
+            "    }\n\n"
+            "    private String runAndroidSpeechRecognizerOnce(final byte[] pcmBytes, final String langTag, final boolean preferOnDevice) {\n"
             "        final AtomicReference<String> outcome = new AtomicReference<>(\"ERR:Android SpeechRecognizer timed out\");\n"
             "        final CountDownLatch doneLatch = new CountDownLatch(1);\n"
-            "        final String langTag = (lang != null && !lang.trim().isEmpty() && !lang.trim().equalsIgnoreCase(\"auto\"))\n"
-            "            ? lang.trim()\n"
-            '            : Locale.getDefault().toLanguageTag();\n'
             "        runOnUiThread(() -> {\n"
             "            SpeechRecognizer recognizer = null;\n"
-            "            ParcelFileDescriptor pfd = null;\n"
+            "            ParcelFileDescriptor readPfd = null;\n"
+            "            ParcelFileDescriptor writePfd = null;\n"
             "            try {\n"
-            "                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
+            "                if (preferOnDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
             "                    recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
             "                } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
             "                    recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
@@ -2724,15 +2815,19 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                    doneLatch.countDown();\n"
             "                    return;\n"
             "                }\n"
-            "                pfd = ParcelFileDescriptor.open(wavFile, ParcelFileDescriptor.MODE_READ_ONLY);\n"
+            "                ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();\n"
+            "                readPfd = pipe[0];\n"
+            "                writePfd = pipe[1];\n"
             "                final SpeechRecognizer activeRec = recognizer;\n"
-            "                final ParcelFileDescriptor activePfd = pfd;\n"
+            "                final ParcelFileDescriptor activeReadPfd = readPfd;\n"
+            "                final ParcelFileDescriptor activeWritePfd = writePfd;\n"
             "                final AtomicReference<String> bestPartial = new AtomicReference<>(\"\");\n"
             "                activeRec.setRecognitionListener(new RecognitionListener() {\n"
             "                    private void finishWith(String msg) {\n"
             "                        outcome.set(msg);\n"
             "                        try { activeRec.destroy(); } catch (Throwable ignored) {}\n"
-            "                        try { activePfd.close(); } catch (Throwable ignored) {}\n"
+            "                        try { activeReadPfd.close(); } catch (Throwable ignored) {}\n"
+            "                        try { activeWritePfd.close(); } catch (Throwable ignored) {}\n"
             "                        doneLatch.countDown();\n"
             "                    }\n"
             "                    @Override public void onReadyForSpeech(Bundle params) {}\n"
@@ -2769,20 +2864,68 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);\n"
             "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);\n"
             "                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, activeReadPfd);\n"
             "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);\n"
             "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);\n"
             "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);\n"
             "                activeRec.startListening(intent);\n"
+            "                Thread feedThread = new Thread(() -> {\n"
+            "                    try (ParcelFileDescriptor.AutoCloseOutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(activeWritePfd)) {\n"
+            "                        int offset = 0;\n"
+            "                        int chunk = 3200;\n"
+            "                        while (offset < pcmBytes.length) {\n"
+            "                            int len = Math.min(chunk, pcmBytes.length - offset);\n"
+            "                            out.write(pcmBytes, offset, len);\n"
+            "                            out.flush();\n"
+            "                            offset += len;\n"
+            "                        }\n"
+            "                    } catch (Throwable ignored) {}\n"
+            '                }, "euv-stt-pipe");\n'
+            "                feedThread.setDaemon(true);\n"
+            "                feedThread.start();\n"
             "            } catch (Throwable t) {\n"
             '                outcome.set("ERR:Android SpeechRecognizer launch failed: " + t.getMessage());\n'
             "                if (recognizer != null) { try { recognizer.destroy(); } catch (Throwable ignored) {} }\n"
-            "                if (pfd != null) { try { pfd.close(); } catch (Throwable ignored) {} }\n"
+            "                if (readPfd != null) { try { readPfd.close(); } catch (Throwable ignored) {} }\n"
+            "                if (writePfd != null) { try { writePfd.close(); } catch (Throwable ignored) {} }\n"
             "                doneLatch.countDown();\n"
             "            }\n"
             "        });\n"
             "        try { doneLatch.await(15000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
-            "        return outcome.get().getBytes(StandardCharsets.UTF_8);\n"
+            "        return outcome.get();\n"
+            "    }\n\n"
+            "    public byte[] transcribeAndroidAudioFile(String wavPath, String lang) {\n"
+            "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
+            '            return "ERR:Missing Android audio file path".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        File wavFile = new File(wavPath.trim());\n"
+            "        if (!wavFile.isFile() || wavFile.length() <= 44L) {\n"
+            '            return "ERR:Recorded Android audio file is empty".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        if (Build.VERSION.SDK_INT < 33) {\n"
+            '            return "ERR:Android file SpeechRecognizer requires API 33+ or configured OpenAI STT fallback".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        byte[] pcmBytes = extractRawPcm16FromWavFile(wavFile);\n"
+            "        if (pcmBytes.length < 32) {\n"
+            '            return "ERR:Recorded Android audio file has no PCM frames".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        final String langTag = (lang != null && !lang.trim().isEmpty() && !lang.trim().equalsIgnoreCase(\"auto\"))\n"
+            "            ? lang.trim()\n"
+            '            : Locale.getDefault().toLanguageTag();\n'
+            "        String first = runAndroidSpeechRecognizerOnce(pcmBytes, langTag, true);\n"
+            '        if (first != null && first.startsWith("OK:")) {\n'
+            "            return first.getBytes(StandardCharsets.UTF_8);\n"
+            "        }\n"
+            "        if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
+            "            String second = runAndroidSpeechRecognizerOnce(pcmBytes, langTag, false);\n"
+            '            if (second != null && second.startsWith("OK:")) {\n'
+            "                return second.getBytes(StandardCharsets.UTF_8);\n"
+            "            }\n"
+            "            if (second != null && !second.isEmpty()) {\n"
+            "                return second.getBytes(StandardCharsets.UTF_8);\n"
+            "            }\n"
+            "        }\n"
+            '        return (first != null ? first : "ERR:Android SpeechRecognizer failed").getBytes(StandardCharsets.UTF_8);\n'
             "    }\n\n"
             "    public boolean startAndroidMicRecording(String wavPath) {\n"
             "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
@@ -3604,6 +3747,39 @@ def ensure_keystore(keystore_path: Path, store_pass: str, key_pass: str, alias: 
     )
 
 
+def load_android_sherpa_capi_libs(abi: str, offline: bool) -> list[tuple[str, bytes]]:
+    if os.environ.get("EUV_SKIP_ANDROID_SHERPA_BUNDLE", "").strip().lower() in ("1", "true", "yes"):
+        return []
+    cache_dir = Path.home() / ".cache" / "euv-agent"
+    aar_path = cache_dir / f"sherpa-onnx-{SHERPA_ANDROID_AAR_VERSION}.aar"
+    if not aar_path.is_file():
+        if offline:
+            print(f"      Skipping sherpa-onnx Android C-API bundle in --offline mode ({aar_path} missing)")
+            return []
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = aar_path.with_suffix(".aar.tmp")
+        try:
+            print(f"      Downloading sherpa-onnx Android C-API runtime ({SHERPA_ANDROID_AAR_VERSION})...")
+            urllib.request.urlretrieve(SHERPA_ANDROID_AAR_URL, tmp_path)
+            tmp_path.replace(aar_path)
+        except Exception as exc:
+            tmp_path.unlink(missing_ok=True)
+            print(f"      Warning: sherpa-onnx Android C-API download skipped: {exc}")
+            return []
+    bundled: list[tuple[str, bytes]] = []
+    try:
+        with zipfile.ZipFile(aar_path, "r") as zf:
+            for so_name in SHERPA_ANDROID_SO_NAMES:
+                entry = f"jni/{abi}/{so_name}"
+                if entry in zf.namelist():
+                    data = zf.read(entry)
+                    bundled.append((f"lib/{abi}/{so_name}", data))
+                    print(f"      Bundled Android native voice library lib/{abi}/{so_name} ({len(data):,} bytes)")
+    except Exception as exc:
+        print(f"      Warning: failed to read {aar_path}: {exc}")
+    return bundled
+
+
 def list_online_devices(adb_bin: Path) -> list[str]:
     proc = run_checked([str(adb_bin), "devices"])
     serials: list[str] = []
@@ -3719,6 +3895,7 @@ def main() -> int:
             verify_release_so_clean(so_path)
         staged_entries.append((f"lib/{abi}/{HOST_SO_NAME}", so_path.read_bytes()))
         print(f"      Built {so_path} ({so_path.stat().st_size:,} bytes, devtools_markers=0)")
+        staged_entries.extend(load_android_sherpa_capi_libs(abi, args.offline))
 
     print("[3/6] Compiling Android Java bridge and Activity to classes.dex...")
     classes_dir = build_dir / "classes"

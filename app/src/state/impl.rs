@@ -11894,6 +11894,7 @@ impl AgentClientState {
                     || plugin_id == PLUGIN_ID_BUILTIN_DEEPSEARCH
                     || plugin_id == PLUGIN_ID_BUILTIN_REPLAY
                     || plugin_id == PLUGIN_ID_BUILTIN_VOICE
+                    || plugin_id == PLUGIN_ID_BUILTIN_COMPUTER_USE
                     || self.get_plugin_snapshots().get_untracked().iter().any(
                         |snap: &PluginStatusSnapshot| {
                             snap.get_manifest().get_id() == &plugin_id

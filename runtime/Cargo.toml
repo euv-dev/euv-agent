@@ -9,7 +9,7 @@ repository.workspace = true
 description = """Cross-platform agent client execution runtime providing progressive filesystem rule loading, repository cloning, file inspection and editing, command execution, Swarm worktrees, and PC-mobile peer interop."""
 keywords = ["agent", "runtime", "swarm", "git", "cross-platform"]
 categories = ["development-tools", "network-programming"]
-exclude = ["target", "sh", ".github", "Cargo.lock"]
+exclude.workspace = true
 autotests = false
 
 [lib]

@@ -52,6 +52,11 @@ fn assert_display_list_finite_and_crisp(dl: &DisplayList) {
                 assert!(to.get_x().is_finite() && to.get_y().is_finite());
                 assert!(width.is_finite() && *width > 0.0);
             }
+            DrawCommand::PushClip(rect) => {
+                clip_depth += 1;
+                assert!(rect.get_x().is_finite() && rect.get_y().is_finite());
+                assert!(rect.get_width().is_finite() && rect.get_height().is_finite());
+            }
             DrawCommand::PushRoundedClip { rect, radius } => {
                 clip_depth += 1;
                 assert!(rect.get_x().is_finite() && rect.get_y().is_finite());

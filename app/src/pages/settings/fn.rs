@@ -679,7 +679,7 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
         let cur_tok: ThemeTokens = use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
         let lg: ThemeGeometry = cur_tok.get_geometry();
-        let pill_radius: f32 = lg.get_radius_sm();
+        let pill_radius: f32 = lg.get_radius_md();
         let border_w: f32 = lg.get_border_width();
         let active_prefix: &str = t(active_loc, I18N_KEY_LOCALE_ACTIVE_PREFIX);
         let active_native: &str = locale_native_label(active_loc);
@@ -936,17 +936,25 @@ fn mount_general_tab(
                 scheme, cur_mode, is_active, cur_tok, &st_grid,
             ));
         }
-        cards
+        let grid_node: NodeId = view! {
+            EuvResponsiveGrid {
+                tokens: cur_tok
+                cols_compact: 2
+                cols_medium: 3
+                cols_expanded: 4
+                gap: SPACE_XS
+                children: cards
+            }
+        };
+        vec![grid_node]
     };
     let grid_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Direction(FlexDirection::Column)
         Flex::Shrink(FlexFactor::None)
     };
     let swatch_grid: NodeId = view! {
-        row {
+        column {
             style: grid_style
             bind_children: build_swatch_grid
         }
@@ -1823,14 +1831,14 @@ where
         Space::Padding(Edges::new(0.0, SET_A2A_PILL_PAD_X_PX, 0.0, SET_A2A_PILL_PAD_X_PX))
         Paint::Background(idle_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Layout::Overflow(Overflow::Hidden)
         Interact::Cursor(CursorIcon::Pointer)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let mut lbl_node: NodeId = NodeId::default();
@@ -1884,7 +1892,7 @@ where
             let next_hover: PaintStyle = style! {
                 Paint::Background(next_hov)
                 Paint::Border(Border::new(lg.get_border_width(), next_border))
-                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Radius(Length::Number(lg.get_radius_md()))
             }
             .get_paint();
             handle_theme.with_write(
@@ -1894,7 +1902,8 @@ where
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(next_idle))
-                            .set_border(Border::new(lg.get_border_width(), next_border));
+                            .set_border(Border::new(lg.get_border_width(), next_border))
+                            .set_radius(CornerRadius::all(lg.get_radius_md()));
                         let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
                         tree.mark_dirty(btn, DIRTY_PAINT);
                     }
@@ -2458,7 +2467,11 @@ fn mount_a2a_protocol_section(
 /// - `&QrCodeMatrix` - Encoded QR code module matrix.
 /// - `Rect` - Target logical bounding rectangle (`180x180`).
 /// - `&mut DisplayList` - Destination vector display list.
-fn draw_qr_matrix_canvas(matrix: &QrCodeMatrix, bounds: Rect, dl: &mut DisplayList) {
+pub(crate) fn draw_qr_matrix_canvas(matrix: &QrCodeMatrix, bounds: Rect, dl: &mut DisplayList) {
+    if bounds.get_width() < 4.0 || bounds.get_height() < 4.0 {
+        return;
+    }
+    dl.push(DrawCommand::PushClip(bounds));
     dl.push(DrawCommand::FillRoundedRect {
         rect: bounds,
         color: SET_QR_QUIET_BG,
@@ -2467,6 +2480,7 @@ fn draw_qr_matrix_canvas(matrix: &QrCodeMatrix, bounds: Rect, dl: &mut DisplayLi
     });
     let n: usize = matrix.size();
     if n == 0 {
+        dl.push(DrawCommand::PopClip);
         return;
     }
     let total_modules: f32 = (n + 2 * SET_QR_QUIET_MODULES) as f32;
@@ -2500,6 +2514,7 @@ fn draw_qr_matrix_canvas(matrix: &QrCodeMatrix, bounds: Rect, dl: &mut DisplayLi
             });
         }
     }
+    dl.push(DrawCommand::PopClip);
 }
 
 /// Mounts a compact fit-content `RADIUS_PILL` action button (`28px` uniform height) with matching idle and hover corner radius and live reactivity across all 34 themes.
@@ -2566,14 +2581,14 @@ where
         Space::Padding(Edges::new(0.0, SET_PAIR_PILL_PAD_X_PX, 0.0, SET_PAIR_PILL_PAD_X_PX))
         Paint::Background(idle_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
     let mut lbl_node: NodeId = NodeId::default();
@@ -2627,7 +2642,7 @@ where
             let next_hover: PaintStyle = style! {
                 Paint::Background(next_hov)
                 Paint::Border(Border::new(lg.get_border_width(), next_border))
-                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Radius(Length::Number(lg.get_radius_md()))
             }
             .get_paint();
             handle_theme.with_write(
@@ -2637,7 +2652,8 @@ where
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(next_idle))
-                            .set_border(Border::new(lg.get_border_width(), next_border));
+                            .set_border(Border::new(lg.get_border_width(), next_border))
+                            .set_radius(CornerRadius::all(lg.get_radius_md()));
                         let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
                         tree.mark_dirty(btn, DIRTY_PAINT);
                     }
@@ -2890,12 +2906,14 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             };
             let qr_frame_style: Style = style! {
                 Width::Size(Length::FitContent)
+                Width::Max(Length::Percent(100.0))
                 Height::Size(Length::FitContent)
                 Space::Padding(Edges::all(SET_QR_FRAME_PAD_PX))
                 Paint::Background(SET_QR_QUIET_BG)
                 Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
                 Paint::Radius(Length::Number(lg.get_radius_md()))
-                Flex::Shrink(FlexFactor::None)
+                Layout::Overflow(Overflow::Hidden)
+                Flex::Shrink(FlexFactor::One)
             };
             let qr_box: NodeId = view! {
                 column {
@@ -3002,19 +3020,6 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
 fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let loc: AppLocale = state.active_locale_untracked();
     let uri_draft: Signal<String> = Signal::new(String::new());
-    let uri_input: NodeId = view! {
-        EuvInput {
-            value: uri_draft
-            placeholder: t(loc, I18N_KEY_QR_SCAN_PLACEHOLDER).to_string()
-            tokens: tokens
-        }
-    };
-    let uri_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-    };
     let st_pair: AgentClientState = state.clone();
     let on_pair = move |_: &Event| {
         let raw: String = uri_draft.get_untracked();
@@ -3032,6 +3037,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
         EuvButton {
             label: t(loc, I18N_KEY_QR_BTN_APPLY).to_string()
             tokens: tokens
+            small()
             style: pair_btn_style
             on_click: on_pair
         }
@@ -3048,29 +3054,31 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
         EuvButton {
             label: t(loc, I18N_KEY_QR_BTN_SCAN).to_string()
             tokens: tokens
-            outline()
+            secondary()
+            small()
             style: scan_btn_style
             on_click: on_scan_qr
         }
     };
+    let uri_input: NodeId = view! {
+        EuvInput {
+            value: uri_draft
+            placeholder: t(loc, I18N_KEY_QR_SCAN_PLACEHOLDER).to_string()
+            tokens: tokens
+            trailing_actions(vec![pair_btn, scan_btn])
+        }
+    };
     let input_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Direction(FlexDirection::Column)
         Flex::Shrink(FlexFactor::None)
     };
     let input_row: NodeId = view! {
-        row {
+        column {
             style: input_row_style
             role: A11yRole::Group
             a11y_label: SET_PAIR_URI_A11Y.to_string()
-            column {
-                style: uri_wrap_style
-                { uri_input }
-            }
-            { pair_btn }
-            { scan_btn }
+            { uri_input }
         }
     };
     let paired_pcs_sig: Signal<Vec<PairedPcProfile>> = state.get_paired_pcs();
@@ -3149,10 +3157,11 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             let st_chat: AgentClientState = st_cards.clone();
             let chat_pc_id: String = pc_id.clone();
             let chat_pc_name: String = pc_name.clone();
-            let new_chat_btn: NodeId = mount_pair_fit_pill_btn(
+            let new_chat_btn: NodeId = mount_a2a_pill_btn(
                 SET_PAIR_BTN_NEW_CHAT.to_string(),
                 format!("{SET_PAIR_BTN_NEW_CHAT} {pc_name}"),
                 EuvTone::Primary,
+                SET_ICON_BTN_PX,
                 live_tok,
                 move |_: &Event| {
                     let _: String =
@@ -3170,16 +3179,18 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             );
             let st_rm: AgentClientState = st_cards.clone();
             let rm_pc_id: String = pc_id;
-            let rm_btn: NodeId = mount_pair_fit_pill_btn(
+            let rm_btn: NodeId = mount_a2a_pill_btn(
                 SET_PAIR_BTN_REMOVE.to_string(),
                 format!("{SET_PAIR_BTN_REMOVE} {pc_name}"),
                 EuvTone::Destructive,
+                SET_ICON_BTN_PX,
                 live_tok,
                 move |_: &Event| {
                     st_rm.remove_paired_pc(&rm_pc_id);
                 },
             );
             let card_actions_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_XS))
@@ -4498,17 +4509,13 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             }
         }
     };
-    let xfer_btn_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Flex::Shrink(FlexFactor::None)
-    };
     let export_btn: NodeId = view! {
         EuvButton {
             label: SET_STORAGE_BTN_EXPORT.to_string()
             tokens: tokens
             outline()
             small()
-            style: xfer_btn_style
+            fill(true)
             on_click: on_export_json
         }
     };
@@ -4517,13 +4524,20 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             label: SET_STORAGE_BTN_IMPORT.to_string()
             tokens: tokens
             small()
-            style: xfer_btn_style
+            fill(true)
             on_click: on_import_json
         }
     };
+    let xfer_cell_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+    };
     let xfer_actions_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
@@ -4531,8 +4545,14 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let xfer_actions: NodeId = view! {
         row {
             style: xfer_actions_style
-            { export_btn }
-            { import_btn }
+            column {
+                style: xfer_cell_style
+                { export_btn }
+            }
+            column {
+                style: xfer_cell_style
+                { import_btn }
+            }
         }
     };
     let build_xfer_notice = move || -> Vec<NodeId> {
@@ -4755,13 +4775,14 @@ where
     };
     let tab_style: Style = style! {
         Width::Size(Length::FitContent)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::None)
         Height::Size(Length::Number(height_px))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Stretch)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Paint::Background(COLOR_TRANSPARENT)
         Paint::Radius(Length::Number(geo.get_radius_md()))
-        Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
     let hover_paint: PaintStyle = style! {
@@ -4994,9 +5015,11 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
         let is_desktop: bool = cur_vp == WorkspaceViewportMode::Desktop;
         let is_compact: bool = cur_vp == WorkspaceViewportMode::Mobile;
         let st_tabs: AgentClientState = st_layout.clone();
+        let prev_tab: Cell<usize> = Cell::new(active_tab.get_untracked());
         let build_tab_body = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = use_live_tokens(tokens);
             let tab: usize = active_tab.get();
+            let switched: bool = prev_tab.replace(tab) != tab;
             let content: NodeId = match tab {
                 1 => mount_models_modal_body(&st_tabs, live_tok),
                 2 => mount_voice_audio_tab(&st_tabs, live_tok),
@@ -5012,6 +5035,15 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 4 => mount_extensions_sync_tab(&st_tabs, live_tok),
                 _ => mount_general_tab(&st_tabs, live_tok, mode_pref_sig, output_level_idx),
             };
+            if switched {
+                let reduced_tab: bool = st_tabs.get_reduced_motion().get_untracked();
+                current_context().get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        animate_tab_content_enter(tree, content, reduced_tab);
+                    },
+                    (),
+                );
+            }
             vec![content]
         };
         let build_category_nav = move || -> Vec<NodeId> {

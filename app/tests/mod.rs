@@ -55,8 +55,8 @@ use std::{
 
 use {
     euv_automation::{
-        UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport,
-        UiAnomalySeverity,
+        AutomationError, UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport,
+        UiAnomalySeverity, UiAutomator, UiSelector, UiTestReport, UiTestScript, UiTestStep,
     },
     serde_json::{Map, Value, from_str, json, to_string},
 };

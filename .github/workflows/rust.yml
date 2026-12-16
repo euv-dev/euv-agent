@@ -100,6 +100,7 @@ jobs:
           python3 -B scripts/package_version.py
 
   tests:
+    needs: [check, clippy, build, wasm-check]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -117,6 +118,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.14'
+
+      - name: install linux accessibility link deps
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev
 
       - name: setup rust
         uses: dtolnay/rust-toolchain@stable
@@ -155,6 +159,7 @@ jobs:
           cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .
 
   coverage:
+    needs: [check, clippy, tests, build, wasm-check]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -168,6 +173,9 @@ jobs:
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: install linux accessibility link deps
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev
 
       - name: setup rust
         uses: dtolnay/rust-toolchain@stable
@@ -245,6 +253,9 @@ jobs:
         with:
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
+      - name: install linux accessibility link deps
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev
+
       - name: setup rust with clippy
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -259,8 +270,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   android-check:
+    needs: [check, clippy]
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         target:
           [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]
@@ -332,6 +344,7 @@ jobs:
         run: test "$ANDROID" = success
 
   wasm-check:
+    needs: [check, clippy]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -363,7 +376,7 @@ jobs:
 
   package-android:
     name: package-android-${{ matrix.abi }}
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -371,7 +384,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - abi: arm64-v8a
@@ -503,7 +516,7 @@ jobs:
 
   package-native:
     name: package-${{ matrix.platform }}-${{ matrix.arch }}
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -511,11 +524,14 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - platform: linux
             arch: x86_64
+            installer_file_prefix: euv-agent
+            installer_arch: amd64
+            installer_suffix: .deb
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ''
@@ -523,6 +539,9 @@ jobs:
             smoke: 'true'
           - platform: linux
             arch: aarch64
+            installer_file_prefix: euv-agent
+            installer_arch: arm64
+            installer_suffix: .deb
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             ext: ''
@@ -530,6 +549,9 @@ jobs:
             smoke: 'true'
           - platform: macos
             arch: arm64
+            installer_file_prefix: EuvAgent
+            installer_arch: arm64
+            installer_suffix: .dmg
             os: macos-latest
             target: aarch64-apple-darwin
             ext: ''
@@ -537,6 +559,9 @@ jobs:
             smoke: 'true'
           - platform: macos
             arch: x86_64
+            installer_file_prefix: EuvAgent
+            installer_arch: x86_64
+            installer_suffix: .dmg
             os: macos-latest
             target: x86_64-apple-darwin
             ext: ''
@@ -544,6 +569,9 @@ jobs:
             smoke: 'false'
           - platform: windows
             arch: x86_64
+            installer_file_prefix: EuvAgent
+            installer_arch: x86_64
+            installer_suffix: -setup.exe
             os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: '.exe'
@@ -551,6 +579,9 @@ jobs:
             smoke: 'true'
           - platform: windows
             arch: aarch64
+            installer_file_prefix: EuvAgent
+            installer_arch: aarch64
+            installer_suffix: -setup.exe
             os: windows-latest
             target: aarch64-pc-windows-msvc
             ext: '.exe'
@@ -567,6 +598,10 @@ jobs:
         uses: ./euv-agent/.github/actions/checkout-siblings
         with:
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Install Linux accessibility link deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -585,33 +620,40 @@ jobs:
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           ASSET_NAME="euv-agent-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
+          INSTALLER_NAME="${{ matrix.installer_file_prefix }}-${VERSION}-${{ matrix.platform }}-${{ matrix.installer_arch }}${{ matrix.installer_suffix }}"
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
           cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
+          cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${BIN_PATH}" --headless --software --workspace .
           fi
           mkdir -p "${STAGE_DIR}" dist/release-assets
-          cp "${BIN_PATH}" "${STAGE_DIR}/euv-agent${{ matrix.ext }}"
-          cp README.md "${STAGE_DIR}/README.md"
-          printf '%s' "$VERSION" > "${STAGE_DIR}/VERSION"
-          if [ "${{ matrix.archive_ext }}" = "zip" ]; then
-            powershell -NoProfile -Command "Compress-Archive -Path '${STAGE_DIR}/*' -DestinationPath 'dist/release-assets/${ASSET_NAME}' -Force"
-          else
-            tar -czf "dist/release-assets/${ASSET_NAME}" -C "${STAGE_DIR}" .
-          fi
-          ls -lh "dist/release-assets/${ASSET_NAME}"
+          ../euv/target/cli-fast/euv${{ matrix.ext }} build \
+            --target "${{ matrix.platform }}" \
+            --rust-target "${{ matrix.target }}" \
+            --package euv-agent-app \
+            --app-name "Euv Agent" \
+            --bundle-id "dev.euv.agent" \
+            --release \
+            --version "$VERSION" \
+            --out-dir "${STAGE_DIR}" \
+            --archive "dist/release-assets/${ASSET_NAME}" \
+            --installer "dist/release-assets/${INSTALLER_NAME}"
+          test -s "dist/release-assets/${ASSET_NAME}"
+          test -s "dist/release-assets/${INSTALLER_NAME}"
+          ls -lh dist/release-assets
 
       - name: Upload ${{ matrix.platform }}-${{ matrix.arch }} release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-${{ matrix.platform }}-${{ matrix.arch }}
-          path: euv-agent/dist/release-assets/euv-agent-${{ needs.setup.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
+          path: euv-agent/dist/release-assets/
           if-no-files-found: error
 
   package-web-wasm:
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -671,7 +713,7 @@ jobs:
           if-no-files-found: error
 
   package-ios-sim:
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -728,7 +770,7 @@ jobs:
 
   package-ios-targets:
     name: package-${{ matrix.label }}
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -736,7 +778,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - label: ios-arm64
@@ -846,6 +888,12 @@ jobs:
           IOS_SIM_ARM64_ASSET="EuvAgent-${VERSION}-ios-sim.tar.gz"
           IOS_ARM64_ASSET="EuvAgent-${VERSION}-ios-arm64.tar.gz"
           IOS_SIM_X86_64_ASSET="EuvAgent-${VERSION}-ios-sim-x86_64.tar.gz"
+          MACOS_ARM64_DMG_ASSET="EuvAgent-${VERSION}-macos-arm64.dmg"
+          MACOS_X86_64_DMG_ASSET="EuvAgent-${VERSION}-macos-x86_64.dmg"
+          WINDOWS_X86_64_SETUP_ASSET="EuvAgent-${VERSION}-windows-x86_64-setup.exe"
+          WINDOWS_ARM64_SETUP_ASSET="EuvAgent-${VERSION}-windows-aarch64-setup.exe"
+          LINUX_X86_64_DEB_ASSET="euv-agent-${VERSION}-linux-amd64.deb"
+          LINUX_ARM64_DEB_ASSET="euv-agent-${VERSION}-linux-arm64.deb"
           MACOS_ARM64_ASSET="euv-agent-${VERSION}-macos-arm64.tar.gz"
           MACOS_X86_64_ASSET="euv-agent-${VERSION}-macos-x86_64.tar.gz"
           WINDOWS_X86_64_ASSET="euv-agent-${VERSION}-windows-x86_64.zip"
@@ -862,6 +910,12 @@ jobs:
             "$IOS_SIM_ARM64_ASSET"
             "$IOS_ARM64_ASSET"
             "$IOS_SIM_X86_64_ASSET"
+            "$MACOS_ARM64_DMG_ASSET"
+            "$MACOS_X86_64_DMG_ASSET"
+            "$WINDOWS_X86_64_SETUP_ASSET"
+            "$WINDOWS_ARM64_SETUP_ASSET"
+            "$LINUX_X86_64_DEB_ASSET"
+            "$LINUX_ARM64_DEB_ASSET"
             "$MACOS_ARM64_ASSET"
             "$MACOS_X86_64_ASSET"
             "$WINDOWS_X86_64_ASSET"
@@ -896,12 +950,18 @@ jobs:
             printf '| iOS / iPadOS Simulator | `arm64` | `%s` | [Download .app Bundle](%s/%s) |\n' "$IOS_SIM_ARM64_ASSET" "$BASE_URL" "$IOS_SIM_ARM64_ASSET"
             printf '| iOS / iPadOS Device Library | `arm64` | `%s` | [Download Library](%s/%s) |\n' "$IOS_ARM64_ASSET" "$BASE_URL" "$IOS_ARM64_ASSET"
             printf '| iOS / iPadOS Simulator Library | `x86_64` | `%s` | [Download Library](%s/%s) |\n' "$IOS_SIM_X86_64_ASSET" "$BASE_URL" "$IOS_SIM_X86_64_ASSET"
-            printf '| macOS (Apple Silicon) | `arm64` | `%s` | [Download macOS](%s/%s) |\n' "$MACOS_ARM64_ASSET" "$BASE_URL" "$MACOS_ARM64_ASSET"
-            printf '| macOS (Intel) | `x86_64` | `%s` | [Download macOS](%s/%s) |\n' "$MACOS_X86_64_ASSET" "$BASE_URL" "$MACOS_X86_64_ASSET"
-            printf '| Windows | `x86_64` | `%s` | [Download Windows](%s/%s) |\n' "$WINDOWS_X86_64_ASSET" "$BASE_URL" "$WINDOWS_X86_64_ASSET"
-            printf '| Windows | `aarch64` | `%s` | [Download Windows](%s/%s) |\n' "$WINDOWS_ARM64_ASSET" "$BASE_URL" "$WINDOWS_ARM64_ASSET"
-            printf '| Linux | `x86_64` | `%s` | [Download Linux](%s/%s) |\n' "$LINUX_X86_64_ASSET" "$BASE_URL" "$LINUX_X86_64_ASSET"
-            printf '| Linux | `aarch64` | `%s` | [Download Linux](%s/%s) |\n' "$LINUX_ARM64_ASSET" "$BASE_URL" "$LINUX_ARM64_ASSET"
+            printf '| macOS Installer (Apple Silicon) | `arm64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_ARM64_DMG_ASSET" "$BASE_URL" "$MACOS_ARM64_DMG_ASSET"
+            printf '| macOS Installer (Intel) | `x86_64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_X86_64_DMG_ASSET" "$BASE_URL" "$MACOS_X86_64_DMG_ASSET"
+            printf '| Windows Installer | `x86_64` | `%s` | [Download Setup EXE](%s/%s) |\n' "$WINDOWS_X86_64_SETUP_ASSET" "$BASE_URL" "$WINDOWS_X86_64_SETUP_ASSET"
+            printf '| Windows Installer | `aarch64` | `%s` | [Download Setup EXE](%s/%s) |\n' "$WINDOWS_ARM64_SETUP_ASSET" "$BASE_URL" "$WINDOWS_ARM64_SETUP_ASSET"
+            printf '| Linux Installer (Debian/Ubuntu) | `amd64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_X86_64_DEB_ASSET" "$BASE_URL" "$LINUX_X86_64_DEB_ASSET"
+            printf '| Linux Installer (Debian/Ubuntu) | `arm64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_ARM64_DEB_ASSET" "$BASE_URL" "$LINUX_ARM64_DEB_ASSET"
+            printf '| macOS Portable (Apple Silicon) | `arm64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_ARM64_ASSET" "$BASE_URL" "$MACOS_ARM64_ASSET"
+            printf '| macOS Portable (Intel) | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_X86_64_ASSET" "$BASE_URL" "$MACOS_X86_64_ASSET"
+            printf '| Windows Portable | `x86_64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_X86_64_ASSET" "$BASE_URL" "$WINDOWS_X86_64_ASSET"
+            printf '| Windows Portable | `aarch64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_ARM64_ASSET" "$BASE_URL" "$WINDOWS_ARM64_ASSET"
+            printf '| Linux Portable | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_X86_64_ASSET" "$BASE_URL" "$LINUX_X86_64_ASSET"
+            printf '| Linux Portable | `aarch64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_ARM64_ASSET" "$BASE_URL" "$LINUX_ARM64_ASSET"
             printf '| WebAssembly | `wasm32` | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
             printf '| Source Archive | `src` | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
             printf '| SHA-256 Checksums | `all` | `%s` | [Download SHA256SUMS](%s/%s) |\n' "$CHECKSUMS_ASSET" "$BASE_URL" "$CHECKSUMS_ASSET"

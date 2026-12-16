@@ -101,6 +101,7 @@ where
         Text::Overflow(TextOverflow::Ellipsis)
         Interact::PointerEvents(PointerEvents::None)
     };
+    let btn_rad: f32 = geo.get_radius_md();
     let btn_style: Style = if fill_width {
         style! {
             Flex::Grow(FlexFactor::One)
@@ -114,7 +115,7 @@ where
             Space::Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
             Paint::Background(idle_bg)
             Paint::Border(Border::new(geo.get_border_width(), border_col))
-            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Radius(Length::Number(btn_rad))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
         }
@@ -128,7 +129,7 @@ where
             Space::Padding(Edges::new(0.0, SKILLS_PILL_PAD_X_PX, 0.0, SKILLS_PILL_PAD_X_PX))
             Paint::Background(idle_bg)
             Paint::Border(Border::new(geo.get_border_width(), border_col))
-            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Radius(Length::Number(btn_rad))
             Interact::Cursor(CursorIcon::Pointer)
             Flex::Shrink(FlexFactor::None)
         }
@@ -136,7 +137,7 @@ where
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(geo.get_border_width(), border_col))
-        Paint::Radius(Length::Number(RADIUS_PILL))
+        Paint::Radius(Length::Number(btn_rad))
     }
     .get_paint();
     let mut lbl_node: NodeId = NodeId::default();
@@ -169,7 +170,7 @@ where
             let next_hover: PaintStyle = style! {
                 Paint::Background(next_hov)
                 Paint::Border(Border::new(lg.get_border_width(), next_border))
-                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Radius(Length::Number(lg.get_radius_md()))
             }
             .get_paint();
             handle_theme.with_write(
@@ -380,13 +381,15 @@ fn mount_conflict_side_box(
     let box_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(140.0))
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Flex::AlignSelf(AlignSelf::Stretch)
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(4.0))
         Space::Padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM))
         Paint::Background(pal.get_muted())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
     };
     let hdr_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -1190,24 +1193,11 @@ pub(crate) fn render_skills_manager_section(
     let busy_sig: Signal<String> = Signal::new(String::new());
     let notice_sig: Signal<(bool, String)> = Signal::new((false, String::new()));
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
-    let url_field_input: NodeId = view! {
-        EuvInput {
-            value: url_input_sig
-            placeholder: SKILLS_URL_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
     let input_wrap_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
-    };
-    let input_wrap: NodeId = view! {
-        column {
-            style: input_wrap_style
-            { url_field_input }
-        }
     };
     let st_hdr: AgentClientState = state.clone();
     let build_header_controls = move || -> Vec<NodeId> {
@@ -1230,7 +1220,7 @@ pub(crate) fn render_skills_manager_section(
             scope_label.to_string(),
             SKILLS_A11Y_TOGGLE_SCOPE.to_string(),
             EuvTone::Neutral,
-            false,
+            true,
             live_tok,
             on_toggle_scope,
         );
@@ -1242,16 +1232,17 @@ pub(crate) fn render_skills_manager_section(
             SKILLS_BTN_REFRESH.to_string(),
             SKILLS_A11Y_REFRESH.to_string(),
             EuvTone::Neutral,
-            false,
+            true,
             live_tok,
             on_refresh,
         );
         vec![scope_btn, refresh_btn]
     };
     let hdr_controls_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
+        Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
     };
     let hdr_controls_row: NodeId = view! {
@@ -1317,6 +1308,8 @@ pub(crate) fn render_skills_manager_section(
             EuvButton {
                 label: fetch_lbl.to_string()
                 tokens: live_tok
+                ghost()
+                small()
                 style: fetch_btn_style
                 on_click: on_fetch
             }
@@ -1334,11 +1327,19 @@ pub(crate) fn render_skills_manager_section(
             bind_children: build_fetch_btn
         }
     };
-    let add_bar_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
+    let url_field_input: NodeId = view! {
+        EuvInput {
+            value: url_input_sig
+            placeholder: SKILLS_URL_PLACEHOLDER.to_string()
+            tokens: tokens
+            trailing: fetch_slot
+        }
+    };
+    let add_bar_row: NodeId = view! {
+        column {
+            style: input_wrap_style
+            { url_field_input }
+        }
     };
     let build_notice = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
@@ -1519,11 +1520,7 @@ pub(crate) fn render_skills_manager_section(
                     style: subtitle_style
                     { SKILLS_MGR_SUBTITLE }
                 }
-                row {
-                    style: add_bar_row_style
-                    { input_wrap }
-                    { fetch_slot }
-                }
+                { add_bar_row }
                 { notice_host }
             }
             { conflict_host }

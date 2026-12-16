@@ -141,7 +141,7 @@ fn format_run_copy_payload(record: &ScheduledTaskRunRecord) -> String {
 fn mount_policy_selector_group(
     label: &str,
     control: NodeId,
-    width_px: f32,
+    _width_px: f32,
     tokens: ThemeTokens,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
@@ -151,10 +151,11 @@ fn mount_policy_selector_group(
         Text::Color(pal.get_muted_foreground())
     };
     let wrap_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(width_px))
-        Width::Min(Length::Number(150.0))
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(4.0))
@@ -819,13 +820,6 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 tokens: cur_tok
             }
         };
-        let prompt_input: NodeId = view! {
-            EuvInput {
-                value: st_creator.get_schedule_form_prompt()
-                placeholder: SCHED_FIELD_PROMPT_PLACEHOLDER.to_string()
-                tokens: cur_tok
-            }
-        };
         let interval_options: Vec<String> = SCHEDULE_INTERVAL_LABELS
             .iter()
             .map(|s: &&str| (*s).to_string())
@@ -942,18 +936,38 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         };
         let add_btn_style: Style = style! {
             Width::Size(Length::FitContent)
-            Height::Size(Length::Number(SCHED_SUBMIT_BTN_H))
             Flex::Shrink(FlexFactor::None)
         };
         let add_btn: NodeId = view! {
             EuvButton {
                 label: SCHED_BTN_ADD.to_string()
                 tokens: cur_tok
+                ghost()
                 small()
                 style: add_btn_style
                 on_click: on_add
             }
         };
+        let prompt_input: NodeId = view! {
+            EuvInput {
+                value: st_creator.get_schedule_form_prompt()
+                placeholder: SCHED_FIELD_PROMPT_PLACEHOLDER.to_string()
+                tokens: cur_tok
+                trailing: add_btn
+            }
+        };
+        let policy_grid: NodeId = EuvResponsiveGrid::new(cur_tok)
+            .cols_compact(1)
+            .cols_medium(2)
+            .cols_expanded(2)
+            .gap(SPACE_SM)
+            .children(vec![
+                interval_group,
+                timeout_group,
+                overlap_group,
+                retry_group,
+            ])
+            .mount();
         let name_wrap_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -977,36 +991,10 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
         };
-        let policy_row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::End)
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let policy_group_row_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::End)
-            Space::Gap(Length::Number(SPACE_SM))
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-        };
-        let footer_row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
         let hint_style: Style = style! {
             Text::Size(Length::Number(11.5))
             Text::Color(cp.get_muted_foreground())
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
+            Width::Size(Length::Percent(100.0))
             Text::Overflow(TextOverflow::Wrap)
         };
         let creator_card_style: Style = style! {
@@ -1033,23 +1021,10 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                         { prompt_input }
                     }
                 }
-                row {
-                    style: policy_row_style
-                    row {
-                        style: policy_group_row_style
-                        { interval_group }
-                        { timeout_group }
-                        { overlap_group }
-                        { retry_group }
-                    }
-                }
-                row {
-                    style: footer_row_style
-                    text {
-                        style: hint_style
-                        { SCHED_SEC_CREATE_SUB }
-                    }
-                    { add_btn }
+                { policy_grid }
+                text {
+                    style: hint_style
+                    { SCHED_SEC_CREATE_SUB }
                 }
             }
         };

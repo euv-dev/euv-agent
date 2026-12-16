@@ -27,7 +27,7 @@ fn all_sixteen_first_party_plugins_register_with_unique_ids_and_valid_manifests(
     let tmp: PathBuf = make_catalog_tmp_dir("euv-plugins-catalog");
     let reg: PluginRegistry = create_catalog_registry(&tmp);
     let snaps: Vec<PluginStatusSnapshot> = reg.snapshots();
-    assert_eq!(snaps.len(), 17);
+    assert_eq!(snaps.len(), 18);
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut core_count: usize = 0;
     let mut optional_count: usize = 0;
@@ -47,7 +47,7 @@ fn all_sixteen_first_party_plugins_register_with_unique_ids_and_valid_manifests(
         }
     }
     assert_eq!(core_count, 5);
-    assert_eq!(optional_count, 12);
+    assert_eq!(optional_count, 13);
     assert_eq!(reg.next_tick_delay_ms(1_000), None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
@@ -75,6 +75,7 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             "Replay",
             "Analytics",
             "Voice",
+            "Computer Use",
             "Skills & MCP",
             "Terminal",
             "Plugins",
@@ -90,6 +91,7 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             VIEW_ID_REPLAY,
             VIEW_ID_ANALYTICS,
             VIEW_ID_VOICE,
+            VIEW_ID_COMPUTER_USE,
             VIEW_ID_BUILTIN_SKILLS,
             VIEW_ID_BUILTIN_TERMINAL,
             VIEW_ID_CORE_PLUGINS,

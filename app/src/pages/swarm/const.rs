@@ -129,4 +129,3 @@ pub(crate) const SWARM_DEFAULT_SPAWN_BRIEF: &str =
     "Ready for @mention collaboration on the shared board.";
 pub(crate) const SWARM_DEFAULT_ROLE_LABEL: &str = "Specialist";
 pub(crate) const SWARM_ALL_BADGE_LABEL: &str = "@all";
-pub(crate) const SWARM_TAB_SEG_WIDTH_PX: f32 = 420.0;
