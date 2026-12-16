@@ -900,7 +900,7 @@ pub(crate) fn format_macos_screen_capture_error(
 /// # Returns
 ///
 /// - `&'static str` - `ffmpeg` `-vf` filter specification.
-#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[cfg(any(test, target_os = "macos"))]
 #[must_use]
 pub(crate) fn ffmpeg_camera_scale_filter(mirror_horizontal: bool) -> &'static str {
     if mirror_horizontal {

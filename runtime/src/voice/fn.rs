@@ -6374,8 +6374,8 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
         }
     }
     #[cfg(target_os = "linux")]
-    if let Some(parecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PARECORD]) {
-        if let Ok(mut child) = Command::new(&parecord_bin)
+    if let Some(parecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_PARECORD])
+        && let Ok(mut child) = Command::new(&parecord_bin)
             .arg(VOICE_PARECORD_ARG_RAW)
             .arg(VOICE_PARECORD_ARG_RATE)
             .arg(VOICE_PARECORD_ARG_CHANNELS)
@@ -6384,14 +6384,13 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            && verify_recorder_child_started(&mut child).is_ok()
-        {
-            return Ok(child);
-        }
+        && verify_recorder_child_started(&mut child).is_ok()
+    {
+        return Ok(child);
     }
     #[cfg(target_os = "linux")]
-    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD]) {
-        if let Ok(mut child) = Command::new(&arecord_bin)
+    if let Some(arecord_bin) = resolve_voice_runner_binary(&[VOICE_CMD_ARECORD])
+        && let Ok(mut child) = Command::new(&arecord_bin)
             .arg("-q")
             .arg("-f")
             .arg(VOICE_LINUX_RAW_FORMAT)
@@ -6405,10 +6404,9 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            && verify_recorder_child_started(&mut child).is_ok()
-        {
-            return Ok(child);
-        }
+        && verify_recorder_child_started(&mut child).is_ok()
+    {
+        return Ok(child);
     }
     if let Some(reason) = last_failure {
         return Err(reason);
