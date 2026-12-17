@@ -71,9 +71,6 @@ pub const SWARM_BOARD_EMPTY_TITLE: &str = "No Swarm Board Posts Yet";
 /// Empty board guidance caption.
 pub const SWARM_BOARD_EMPTY_DESC: &str = "Spawn a worker above or run `/swarm add coder --workspace share --brief ...` to start coordinating.";
 
-pub(crate) const SWARM_TAB_PROFILES: &str = "Profiles";
-pub(crate) const SWARM_TAB_ROSTER: &str = "Roster & Kanban";
-pub(crate) const SWARM_TAB_BOARD: &str = "Collaboration Board";
 pub(crate) const SWARM_SEC_PROFILES_TITLE: &str = "Sub-Agent Profiles";
 pub(crate) const SWARM_SEC_PROFILES_SUB: &str =
     "Configure reusable sub-agents or insert a 1-click starter template (zero built-in defaults)";

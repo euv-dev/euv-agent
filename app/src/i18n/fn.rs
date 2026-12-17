@@ -477,6 +477,9 @@ pub(crate) fn localized_plugin_view_title(
         VIEW_ID_VOICE => Some(I18N_KEY_NAV_VOICE),
         VIEW_ID_MEMORY => Some(I18N_KEY_CHAT_STARTER_MEMORY_TITLE),
         VIEW_ID_DEEPSEARCH => Some(I18N_KEY_CHAT_STARTER_SEARCH_TITLE),
+        VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS => Some(I18N_KEY_NAV_PEER_BRIDGE),
+        VIEW_ID_REPLAY => Some(I18N_KEY_NAV_REPLAY),
+        VIEW_ID_COMPUTER_USE => Some(I18N_KEY_NAV_COMPUTER_USE),
         _ => None,
     };
     if let Some(lookup_key) = key {
@@ -486,4 +489,175 @@ pub(crate) fn localized_plugin_view_title(
         }
     }
     fallback_title.to_string()
+}
+
+/// Resolves the localized display name for a first-party built-in plugin identifier.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&str` - Registered plugin manifest identifier.
+/// - `&str` - Fallback manifest name preserved for custom or external plugins.
+///
+/// # Returns
+///
+/// - `String` - Localized plugin name for built-in plugins, or `fallback_name` otherwise.
+#[must_use]
+pub(crate) fn localized_plugin_name(
+    locale: AppLocale,
+    plugin_id: &str,
+    fallback_name: &str,
+) -> String {
+    let key: Option<&str> = match plugin_id {
+        PLUGIN_ID_CORE_CHAT => Some(I18N_KEY_PLUGIN_NAME_CORE_CHAT),
+        PLUGIN_ID_CORE_MODELS => Some(I18N_KEY_PLUGIN_NAME_CORE_MODELS),
+        PLUGIN_ID_CORE_PERMISSIONS => Some(I18N_KEY_PLUGIN_NAME_CORE_PERMISSIONS),
+        PLUGIN_ID_CORE_PLUGINS => Some(I18N_KEY_PLUGIN_NAME_CORE_PLUGINS),
+        PLUGIN_ID_CORE_THEME => Some(I18N_KEY_PLUGIN_NAME_CORE_THEME),
+        PLUGIN_ID_BUILTIN_VOICE => Some(I18N_KEY_PLUGIN_NAME_VOICE),
+        PLUGIN_ID_BUILTIN_PEER_BRIDGE => Some(I18N_KEY_PLUGIN_NAME_PEER_BRIDGE),
+        PLUGIN_ID_BUILTIN_SWARM => Some(I18N_KEY_PLUGIN_NAME_SWARM),
+        PLUGIN_ID_BUILTIN_SKILLS => Some(I18N_KEY_PLUGIN_NAME_SKILLS),
+        PLUGIN_ID_BUILTIN_EXPLORER => Some(I18N_KEY_PLUGIN_NAME_EXPLORER),
+        PLUGIN_ID_BUILTIN_TERMINAL => Some(I18N_KEY_PLUGIN_NAME_TERMINAL),
+        PLUGIN_ID_BUILTIN_SCHEDULES => Some(I18N_KEY_PLUGIN_NAME_SCHEDULES),
+        PLUGIN_ID_BUILTIN_COMMAND_PALETTE => Some(I18N_KEY_PLUGIN_NAME_COMMAND_PALETTE),
+        PLUGIN_ID_BUILTIN_ANALYTICS => Some(I18N_KEY_PLUGIN_NAME_ANALYTICS),
+        PLUGIN_ID_BUILTIN_MEMORY => Some(I18N_KEY_PLUGIN_NAME_MEMORY),
+        PLUGIN_ID_BUILTIN_DEEPSEARCH => Some(I18N_KEY_PLUGIN_NAME_DEEPSEARCH),
+        PLUGIN_ID_BUILTIN_REPLAY => Some(I18N_KEY_PLUGIN_NAME_REPLAY),
+        PLUGIN_ID_BUILTIN_COMPUTER_USE => Some(I18N_KEY_PLUGIN_NAME_COMPUTER_USE),
+        _ => None,
+    };
+    if let Some(lookup_key) = key {
+        let translated: &str = t(locale, lookup_key);
+        if !translated.is_empty() {
+            return translated.to_string();
+        }
+    }
+    fallback_name.to_string()
+}
+
+/// Resolves the localized summary description for a first-party built-in plugin identifier.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&str` - Registered plugin manifest identifier.
+/// - `&str` - Fallback manifest description preserved for custom or external plugins.
+///
+/// # Returns
+///
+/// - `String` - Localized plugin description for built-in plugins, or `fallback_desc` otherwise.
+#[must_use]
+pub(crate) fn localized_plugin_desc(
+    locale: AppLocale,
+    plugin_id: &str,
+    fallback_desc: &str,
+) -> String {
+    let key: Option<&str> = match plugin_id {
+        PLUGIN_ID_CORE_CHAT => Some(I18N_KEY_PLUGIN_DESC_CORE_CHAT),
+        PLUGIN_ID_CORE_MODELS => Some(I18N_KEY_PLUGIN_DESC_CORE_MODELS),
+        PLUGIN_ID_CORE_PERMISSIONS => Some(I18N_KEY_PLUGIN_DESC_CORE_PERMISSIONS),
+        PLUGIN_ID_CORE_PLUGINS => Some(I18N_KEY_PLUGIN_DESC_CORE_PLUGINS),
+        PLUGIN_ID_CORE_THEME => Some(I18N_KEY_PLUGIN_DESC_CORE_THEME),
+        PLUGIN_ID_BUILTIN_VOICE => Some(I18N_KEY_PLUGIN_DESC_VOICE),
+        PLUGIN_ID_BUILTIN_PEER_BRIDGE => Some(I18N_KEY_PLUGIN_DESC_PEER_BRIDGE),
+        PLUGIN_ID_BUILTIN_SWARM => Some(I18N_KEY_PLUGIN_DESC_SWARM),
+        PLUGIN_ID_BUILTIN_SKILLS => Some(I18N_KEY_PLUGIN_DESC_SKILLS),
+        PLUGIN_ID_BUILTIN_EXPLORER => Some(I18N_KEY_PLUGIN_DESC_EXPLORER),
+        PLUGIN_ID_BUILTIN_TERMINAL => Some(I18N_KEY_PLUGIN_DESC_TERMINAL),
+        PLUGIN_ID_BUILTIN_SCHEDULES => Some(I18N_KEY_PLUGIN_DESC_SCHEDULES),
+        PLUGIN_ID_BUILTIN_COMMAND_PALETTE => Some(I18N_KEY_PLUGIN_DESC_COMMAND_PALETTE),
+        PLUGIN_ID_BUILTIN_ANALYTICS => Some(I18N_KEY_PLUGIN_DESC_ANALYTICS),
+        PLUGIN_ID_BUILTIN_MEMORY => Some(I18N_KEY_PLUGIN_DESC_MEMORY),
+        PLUGIN_ID_BUILTIN_DEEPSEARCH => Some(I18N_KEY_PLUGIN_DESC_DEEPSEARCH),
+        PLUGIN_ID_BUILTIN_REPLAY => Some(I18N_KEY_PLUGIN_DESC_REPLAY),
+        PLUGIN_ID_BUILTIN_COMPUTER_USE => Some(I18N_KEY_PLUGIN_DESC_COMPUTER_USE),
+        _ => None,
+    };
+    if let Some(lookup_key) = key {
+        let translated: &str = t(locale, lookup_key);
+        if !translated.is_empty() {
+            return translated.to_string();
+        }
+    }
+    fallback_desc.to_string()
+}
+
+/// Resolves the localized label for a [`PluginCategory`].
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `PluginCategory` - Plugin functional category.
+///
+/// # Returns
+///
+/// - `&'static str` - Localized category label.
+#[must_use]
+pub(crate) fn localized_plugin_category(
+    locale: AppLocale,
+    category: PluginCategory,
+) -> &'static str {
+    let key: &str = match category {
+        PluginCategory::Core => I18N_KEY_PLUGINS_CAT_CORE,
+        PluginCategory::Workspace => I18N_KEY_PLUGINS_CAT_WORKSPACE,
+        PluginCategory::Automation => I18N_KEY_PLUGINS_CAT_AUTOMATION,
+        PluginCategory::Orchestration => I18N_KEY_PLUGINS_CAT_ORCHESTRATION,
+        PluginCategory::Knowledge => I18N_KEY_PLUGINS_CAT_KNOWLEDGE,
+        PluginCategory::Integration => I18N_KEY_PLUGINS_CAT_INTEGRATION,
+        PluginCategory::Appearance => I18N_KEY_PLUGINS_CAT_APPEARANCE,
+        PluginCategory::Custom => I18N_KEY_PLUGINS_CAT_CUSTOM,
+    };
+    t(locale, key)
+}
+
+/// Resolves the localized label for an [`AnalyticsGranularity`] bucket.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `AnalyticsGranularity` - Selected time bucket granularity.
+///
+/// # Returns
+///
+/// - `&'static str` - Localized short granularity label.
+#[must_use]
+pub(crate) fn localized_granularity_label(
+    locale: AppLocale,
+    gran: AnalyticsGranularity,
+) -> &'static str {
+    let key: &str = match gran {
+        AnalyticsGranularity::Minute => I18N_KEY_ANALYTICS_GRAN_MIN,
+        AnalyticsGranularity::Hour => I18N_KEY_ANALYTICS_GRAN_HOUR,
+        AnalyticsGranularity::Day => I18N_KEY_ANALYTICS_GRAN_DAY,
+        AnalyticsGranularity::Month => I18N_KEY_ANALYTICS_GRAN_MONTH,
+        AnalyticsGranularity::Year => I18N_KEY_ANALYTICS_GRAN_YEAR,
+    };
+    t(locale, key)
+}
+
+/// Resolves the localized short weekday label for Monday (`0`) through Sunday (`6`).
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `usize` - Zero-based weekday index (`0 = Mon .. 6 = Sun`).
+///
+/// # Returns
+///
+/// - `&'static str` - Localized short weekday label.
+#[must_use]
+pub(crate) fn localized_weekday_label(locale: AppLocale, day_index: usize) -> &'static str {
+    let key: &str = match day_index {
+        0 => I18N_KEY_ANALYTICS_WEEKDAY_MON,
+        1 => I18N_KEY_ANALYTICS_WEEKDAY_TUE,
+        2 => I18N_KEY_ANALYTICS_WEEKDAY_WED,
+        3 => I18N_KEY_ANALYTICS_WEEKDAY_THU,
+        4 => I18N_KEY_ANALYTICS_WEEKDAY_FRI,
+        5 => I18N_KEY_ANALYTICS_WEEKDAY_SAT,
+        _ => I18N_KEY_ANALYTICS_WEEKDAY_SUN,
+    };
+    t(locale, key)
 }

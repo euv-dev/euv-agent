@@ -382,11 +382,11 @@ fn settings_decluttered_three_tabs_and_output_level_persisted() {
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
     let loc: AppLocale = state.active_locale_untracked();
-    assert!(find_visible_text_bounds(&app, SET_TAB_GENERAL).is_some());
-    assert!(find_visible_text_bounds(&app, SET_TAB_MODELS).is_some());
-    assert!(find_visible_text_bounds(&app, SET_TAB_VOICE).is_some());
-    assert!(find_visible_text_bounds(&app, SET_TAB_AGENT).is_some());
-    assert!(find_visible_text_bounds(&app, SET_TAB_EXTENSIONS).is_some());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SETTINGS_TAB_GENERAL)).is_some());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SETTINGS_TAB_MODELS)).is_some());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SETTINGS_TAB_AGENT)).is_some());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SETTINGS_TAB_VOICE)).is_none());
+    assert!(find_visible_text_bounds(&app, t(loc, I18N_KEY_SETTINGS_TAB_EXTENSIONS)).is_none());
     assert!(find_visible_text_bounds(&app, "Layout").is_none());
     assert!(find_visible_text_bounds(&app, "110%").is_none());
     assert!(find_visible_text_bounds(&app, "Reduced Motion").is_none());
@@ -1439,7 +1439,14 @@ fn chat_run_details_toggle_shows_concise_active_call_summary() {
             .expect("More Actions overflow button must mount in top-right header");
     click_rect_center(&mut app, overflow_rect);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(find_visible_text_bounds(&app, "Calls 1").is_some());
+    let calls_expected: String = format!(
+        "{} 1",
+        t(
+            state.active_locale_untracked(),
+            I18N_KEY_INSPECTOR_TITLE_CALLS
+        )
+    );
+    assert!(find_visible_text_bounds(&app, &calls_expected).is_some());
     assert_eq!(chat_run_details_label(0, None), "Run Details");
     assert_eq!(chat_run_details_label(1, None), "Run Details · 1 call");
     assert_eq!(chat_run_details_label(2, None), "Run Details · 2 calls");

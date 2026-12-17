@@ -1499,10 +1499,11 @@ pub(crate) fn render_code_editor_surface(
                 Paint::Background(lp.get_card())
                 Flex::Shrink(FlexFactor::None)
             };
+            let stage_loc: AppLocale = st_stage.active_locale_untracked();
             let empty: NodeId = view! {
                 EuvEmpty {
-                    title: EXP_EMPTY_TITLE.to_string()
-                    description: EXP_EMPTY_DESC.to_string()
+                    title: t(stage_loc, I18N_KEY_EXPLORER_EMPTY_TITLE).to_string()
+                    description: t(stage_loc, I18N_KEY_EXPLORER_EMPTY_DESC).to_string()
                     tokens: live_tok
                 }
             };
@@ -1521,10 +1522,11 @@ pub(crate) fn render_code_editor_surface(
                 let safe_code: String =
                     sanitize_code_preview_utf8_boundaries(preview.get_content());
                 let mut header_actions: Vec<EuvCodeBlockAction> = Vec::with_capacity(2);
+                let stage_loc: AppLocale = st_stage.active_locale_untracked();
                 if has_changes {
                     let st_diff_btn: AgentClientState = st_stage.clone();
                     header_actions.push(EuvCodeBlockAction::text(
-                        EXP_MODE_DIFF.to_string(),
+                        t(stage_loc, I18N_KEY_EXPLORER_DIFF).to_string(),
                         move |_: &Event| {
                             st_diff_btn.refresh_active_file_git_diff();
                             let _: bool = st_diff_btn
@@ -1579,10 +1581,11 @@ pub(crate) fn render_code_editor_surface(
                 vec![code_block]
             }
             CodeStageMode::Diff => {
+                let stage_loc: AppLocale = st_stage.active_locale_untracked();
                 let st_prev_btn: AgentClientState = st_stage.clone();
                 let preview_btn: NodeId = view! {
                     EuvButton {
-                        label: EXP_MODE_PREVIEW.to_string()
+                        label: t(stage_loc, I18N_KEY_EXPLORER_CODE).to_string()
                         tokens: live_tok
                         outline()
                         small()
@@ -1629,8 +1632,8 @@ pub(crate) fn render_code_editor_surface(
                 let Some(diff) = diff_sig.get() else {
                     let empty: NodeId = view! {
                         EuvEmpty {
-                            title: EXP_DIFF_EMPTY_TITLE.to_string()
-                            description: EXP_DIFF_EMPTY_DESC.to_string()
+                            title: t(stage_loc, I18N_KEY_EXPLORER_DIFF_EMPTY_TITLE).to_string()
+                            description: t(stage_loc, I18N_KEY_EXPLORER_DIFF_EMPTY_DESC).to_string()
                             tokens: live_tok
                         }
                     };

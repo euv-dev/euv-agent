@@ -357,12 +357,6 @@ pub(crate) const SHELL_OVERFLOW_MENU_Z_INDEX: i32 = 940;
 /// Accessibility label for the top header overflow actions popover container.
 pub(crate) const SHELL_OVERFLOW_MENU_A11Y: &str = "Header Actions Menu";
 
-/// Overflow menu action label switching the workspace theme to Light mode.
-pub(crate) const SHELL_OVERFLOW_THEME_LIGHT: &str = "Light Mode";
-
-/// Overflow menu action label switching the workspace theme to Dark mode.
-pub(crate) const SHELL_OVERFLOW_THEME_DARK: &str = "Dark Mode";
-
 var! {
     pub(crate) const SHELL_WORKSPACE_BORDER_PX: f32 = 1.0;
     pub(crate) const SHELL_WORKSPACE_FULL_PERCENT: f32 = 100.0;

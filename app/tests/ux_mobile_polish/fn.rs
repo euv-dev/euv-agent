@@ -938,37 +938,44 @@ fn assistant_message_actions_sit_tightly_below_bubble_and_settings_uses_scrollab
     });
     state.push_overlay(OverlayLayer::SettingsModal);
     settle_app_animations(&mut app);
-    let (tab_bar_id, _): (NodeId, Rect) = find_visible_node_by_a11y(&app, SET_TAB_BAR_A11Y)
-        .expect("settings scrollable tab bar must mount on mobile");
-    let is_scrollable_tabs: bool = app.get_scene().with_read(
+    let (tab_bar_id, tab_bar_rect): (NodeId, Rect) =
+        find_visible_node_by_a11y(&app, SET_TAB_BAR_A11Y)
+            .expect("settings mobile tab bar must mount on mobile");
+    let is_contained_tabs: bool = app.get_scene().with_read(
         |tree: &SceneTree| -> bool {
             tree.get_node(tab_bar_id).is_some_and(|n: &SceneNode| {
-                n.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                n.style_ref().get_layout().get_overflow() == Overflow::Hidden
             })
         },
         false,
     );
     assert!(
-        is_scrollable_tabs,
-        "settings category tab bar must be horizontally scrollable"
+        is_contained_tabs,
+        "settings mobile tab bar must use normal equal-width tabs without horizontal overflow"
     );
     let mut tab_ys: Vec<f32> = Vec::new();
-    for tab_lbl in [
-        SET_TAB_GENERAL,
-        SET_TAB_MODELS,
-        SET_TAB_VOICE,
-        SET_TAB_AGENT,
-        SET_TAB_EXTENSIONS,
-    ] {
+    let mut tab_ws: Vec<f32> = Vec::new();
+    for tab_lbl in [SET_TAB_GENERAL, SET_TAB_MODELS, SET_TAB_AGENT] {
         let (_, r): (NodeId, Rect) = find_visible_node_by_a11y(&app, tab_lbl)
             .unwrap_or_else(|| panic!("settings tab {tab_lbl} must mount"));
+        assert!(
+            r.get_x() + r.get_width() <= tab_bar_rect.get_x() + tab_bar_rect.get_width() + 1.5,
+            "settings tab {tab_lbl} must stay inside mobile tab bar width"
+        );
         tab_ys.push(r.get_y());
+        tab_ws.push(r.get_width());
     }
     let first_y: f32 = tab_ys[0];
+    let first_w: f32 = tab_ws[0];
     for (idx, y_val) in tab_ys.iter().enumerate() {
         assert!(
             (*y_val - first_y).abs() <= 1.0,
             "settings tab #{idx} must sit on a single horizontal row (first_y={first_y}, got={y_val})"
+        );
+        assert!(
+            (tab_ws[idx] - first_w).abs() <= 2.0,
+            "settings tab #{idx} must share equal width on mobile (first_w={first_w}, got={})",
+            tab_ws[idx]
         );
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);

@@ -961,9 +961,6 @@ pub(crate) const CHAT_RECOVERY_TPL_STEPS: &str = "{steps}";
 /// Suffix appended to the hidden message count in the windowed Load Earlier button.
 pub(crate) const CHAT_LOAD_EARLIER_HIDDEN_SUFFIX: &str = "earlier";
 
-/// Short live indicator suffix appended to the Topology inspector chip while active.
-pub(crate) const CHAT_INSPECTOR_LIVE_SUFFIX: &str = "Live";
-
 /// Short active status badge rendered beside enabled media controls in the `+` composer popover.
 pub(crate) const CHAT_PLUS_ACTIVE_SUFFIX: &str = "Active";
 

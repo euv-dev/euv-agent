@@ -328,12 +328,15 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let needle: String = query_sig.get().trim().to_ascii_lowercase();
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let store: ModelConfigStore = store_sig.get();
+        let pal_loc: AppLocale = st_items.active_locale_untracked();
         let mut view_specs: Vec<(PluginViewSpec, String)> = Vec::new();
         for snap in snaps.iter() {
             if !snap.get_enabled() {
                 continue;
             }
-            let plugin_name: String = snap.get_manifest().get_name().clone();
+            let pid: &str = snap.get_manifest().get_id().as_str();
+            let plugin_name: String =
+                localized_plugin_name(pal_loc, pid, snap.get_manifest().get_name());
             for view_spec in snap.get_manifest().get_views().iter() {
                 if view_spec.get_show_in_sidebar() {
                     view_specs.push((view_spec.clone(), plugin_name.clone()));
@@ -349,8 +352,11 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         );
         let mut view_rows: Vec<NodeId> = Vec::new();
         for (view_spec, plugin_name) in view_specs.into_iter() {
+            let localized_vtitle: String =
+                localized_plugin_view_title(pal_loc, view_spec.get_id(), view_spec.get_title());
             let hay: String = format!(
-                "{} {} {}",
+                "{} {} {} {}",
+                localized_vtitle,
                 view_spec.get_title(),
                 plugin_name,
                 view_spec.get_id()
@@ -367,9 +373,9 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             let glyph: AppIconGlyph = app_icon_glyph_for_key(view_spec.get_icon());
             view_rows.push(mount_palette_row(
                 glyph,
-                view_spec.get_title().clone(),
+                localized_vtitle,
                 plugin_name,
-                PAL_PILL_VIEW.to_string(),
+                t(pal_loc, I18N_KEY_PALETTE_PILL_VIEW).to_string(),
                 EuvTone::Primary,
                 cur_tok,
                 on_pick,
@@ -402,7 +408,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                     AppIconGlyph::Terminal,
                     cmd.get_trigger().clone(),
                     cmd.get_description().clone(),
-                    PAL_PILL_CMD.to_string(),
+                    t(pal_loc, I18N_KEY_PALETTE_PILL_CMD).to_string(),
                     EuvTone::Neutral,
                     cur_tok,
                     on_run,
@@ -417,15 +423,18 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             let m: &PluginManifest = snap.get_manifest();
             let is_on: bool = snap.get_enabled();
             let verb: &str = if is_on {
-                PAL_PLUGIN_DISABLE_PREFIX
+                t(pal_loc, I18N_KEY_PLUGINS_BTN_DISABLE)
             } else {
-                PAL_PLUGIN_ENABLE_PREFIX
+                t(pal_loc, I18N_KEY_PLUGINS_BTN_ENABLE)
             };
-            let row_title: String = format!("{verb} {}", m.get_name());
+            let loc_name: String = localized_plugin_name(pal_loc, m.get_id(), m.get_name());
+            let loc_desc: String = localized_plugin_desc(pal_loc, m.get_id(), m.get_description());
+            let row_title: String = format!("{verb} {loc_name}");
             let hay: String = format!(
-                "{row_title} {} {} {}",
+                "{row_title} {} {} {} {}",
+                m.get_name(),
                 m.get_id(),
-                m.get_description(),
+                loc_desc,
                 PAL_SEC_PLUGINS
             );
             if !palette_fuzzy_matches(&hay, &needle) {
@@ -437,14 +446,20 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                 let _: Result<(), PluginActionError> = st_tog.toggle_plugin(&plugin_id, !is_on);
             };
             let (pill_text, pill_tone): (&str, EuvTone) = if is_on {
-                (PAL_PILL_PLUGIN_ON, EuvTone::Success)
+                (
+                    t(pal_loc, I18N_KEY_PALETTE_PILL_PLUGIN_ON),
+                    EuvTone::Success,
+                )
             } else {
-                (PAL_PILL_PLUGIN_OFF, EuvTone::Neutral)
+                (
+                    t(pal_loc, I18N_KEY_PALETTE_PILL_PLUGIN_OFF),
+                    EuvTone::Neutral,
+                )
             };
             plugin_rows.push(mount_palette_row(
                 app_icon_glyph_for_key(m.get_icon()),
                 row_title,
-                m.get_description().clone(),
+                loc_desc,
                 pill_text.to_string(),
                 pill_tone,
                 cur_tok,
@@ -492,7 +507,10 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             ));
         }
         let mut action_rows: Vec<NodeId> = Vec::new();
-        let hay_new: String = format!("{PAL_ACT_NEW_THREAD} {PAL_ACT_NEW_THREAD_DESC}");
+        let act_pill: &str = t(pal_loc, I18N_KEY_PALETTE_PILL_ACTION);
+        let act_new_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_NEW_THREAD);
+        let hay_new: String =
+            format!("{act_new_lbl} {PAL_ACT_NEW_THREAD} {PAL_ACT_NEW_THREAD_DESC}");
         if palette_fuzzy_matches(&hay_new, &needle) {
             let st_act: AgentClientState = st_items.clone();
             let on_new = move |_: &Event| {
@@ -501,15 +519,17 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             };
             action_rows.push(mount_palette_row(
                 AppIconGlyph::Plus,
-                PAL_ACT_NEW_THREAD.to_string(),
+                act_new_lbl.to_string(),
                 PAL_ACT_NEW_THREAD_DESC.to_string(),
-                PAL_PILL_ACTION.to_string(),
+                act_pill.to_string(),
                 EuvTone::Neutral,
                 cur_tok,
                 on_new,
             ));
         }
-        let hay_theme: String = format!("{PAL_ACT_TOGGLE_THEME} {PAL_ACT_TOGGLE_THEME_DESC}");
+        let act_theme_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_TOGGLE_THEME);
+        let hay_theme: String =
+            format!("{act_theme_lbl} {PAL_ACT_TOGGLE_THEME} {PAL_ACT_TOGGLE_THEME_DESC}");
         if palette_fuzzy_matches(&hay_theme, &needle) {
             let st_act: AgentClientState = st_items.clone();
             let theme_glyph: AppIconGlyph = if mode_sig.get_untracked() == ThemeMode::Dark {
@@ -523,15 +543,17 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             };
             action_rows.push(mount_palette_row(
                 theme_glyph,
-                PAL_ACT_TOGGLE_THEME.to_string(),
+                act_theme_lbl.to_string(),
                 PAL_ACT_TOGGLE_THEME_DESC.to_string(),
-                PAL_PILL_ACTION.to_string(),
+                act_pill.to_string(),
                 EuvTone::Neutral,
                 cur_tok,
                 on_theme,
             ));
         }
-        let hay_models: String = format!("{PAL_ACT_OPEN_MODELS} {PAL_ACT_OPEN_MODELS_DESC}");
+        let act_models_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_OPEN_MODELS);
+        let hay_models: String =
+            format!("{act_models_lbl} {PAL_ACT_OPEN_MODELS} {PAL_ACT_OPEN_MODELS_DESC}");
         if palette_fuzzy_matches(&hay_models, &needle) {
             let st_act: AgentClientState = st_items.clone();
             let on_models = move |_: &Event| {
@@ -540,15 +562,17 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             };
             action_rows.push(mount_palette_row(
                 AppIconGlyph::Cpu,
-                PAL_ACT_OPEN_MODELS.to_string(),
+                act_models_lbl.to_string(),
                 PAL_ACT_OPEN_MODELS_DESC.to_string(),
-                PAL_PILL_ACTION.to_string(),
+                act_pill.to_string(),
                 EuvTone::Neutral,
                 cur_tok,
                 on_models,
             ));
         }
-        let hay_settings: String = format!("{PAL_ACT_OPEN_SETTINGS} {PAL_ACT_OPEN_SETTINGS_DESC}");
+        let act_settings_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_OPEN_SETTINGS);
+        let hay_settings: String =
+            format!("{act_settings_lbl} {PAL_ACT_OPEN_SETTINGS} {PAL_ACT_OPEN_SETTINGS_DESC}");
         if palette_fuzzy_matches(&hay_settings, &needle) {
             let st_act: AgentClientState = st_items.clone();
             let on_settings = move |_: &Event| {
@@ -557,9 +581,9 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             };
             action_rows.push(mount_palette_row(
                 AppIconGlyph::Gear,
-                PAL_ACT_OPEN_SETTINGS.to_string(),
+                act_settings_lbl.to_string(),
                 PAL_ACT_OPEN_SETTINGS_DESC.to_string(),
-                PAL_PILL_ACTION.to_string(),
+                act_pill.to_string(),
                 EuvTone::Neutral,
                 cur_tok,
                 on_settings,

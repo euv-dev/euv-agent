@@ -18,7 +18,7 @@
 
 ## Overview
 
-`euv-agent-plugins` implements all 18 first-party plugins (5 mandatory locked core plugins and 13 toggleable optional plugins): Chat, Models, Permissions, Theme, Plugins Manager, Explorer, Schedules, Skills & MCP, Terminal, Swarm, Peer Bridge, Command Palette, Long-Term Memory, DeepSearch, Replay & Evals, Voice Studio, Analytics, and OS Accessibility Computer Use (`builtin.computer_use`, powered by `xa11y` over native macOS `AXUIElement`, Windows `UI Automation`, and Linux `AT-SPI2` with zero screenshots).
+`euv-agent-plugins` implements all 18 first-party plugins (7 mandatory locked core plugins and 11 toggleable optional plugins): Chat, Models, Permissions, Theme, Plugins Manager, Voice Studio, Peer Bridge, Explorer, Schedules, Skills & MCP, Terminal, Swarm, Command Palette, Long-Term Memory, DeepSearch, Replay & Evals, Analytics, and OS Accessibility Computer Use (`builtin.computer_use`, powered by `xa11y` over native macOS `AXUIElement`, Windows `UI Automation`, and Linux `AT-SPI2` with zero screenshots).
 
 ## Installation
 

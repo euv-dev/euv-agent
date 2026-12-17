@@ -400,67 +400,18 @@ fn resolve_voice_call_status_badge(
     loc: AppLocale,
     pal: ThemePalette,
 ) -> (&'static str, Color) {
-    let is_zh: bool = matches!(loc, AppLocale::ZhCn);
     let orb_pal: VoiceOrbPalette = resolve_orb_state_palette(state, pal);
-    let text: &'static str = match state {
-        VoiceCallState::Listening => {
-            if is_zh {
-                VCALL_STATUS_ZH_LISTENING
-            } else {
-                VCALL_STATUS_LISTENING
-            }
-        }
-        VoiceCallState::Speaking => {
-            if is_zh {
-                VCALL_STATUS_ZH_SPEAKING
-            } else {
-                VCALL_STATUS_SPEAKING
-            }
-        }
-        VoiceCallState::Thinking => {
-            if is_zh {
-                VCALL_STATUS_ZH_THINKING
-            } else {
-                VCALL_STATUS_THINKING
-            }
-        }
-        VoiceCallState::Transcribing => {
-            if is_zh {
-                VCALL_STATUS_ZH_TRANSCRIBING
-            } else {
-                VCALL_STATUS_TRANSCRIBING
-            }
-        }
-        VoiceCallState::Connecting => {
-            if is_zh {
-                VCALL_STATUS_ZH_CONNECTING
-            } else {
-                VCALL_STATUS_CONNECTING
-            }
-        }
-        VoiceCallState::Muted => {
-            if is_zh {
-                VCALL_STATUS_ZH_MUTED
-            } else {
-                VCALL_STATUS_MUTED
-            }
-        }
-        VoiceCallState::Error => {
-            if is_zh {
-                VCALL_STATUS_ZH_ERROR
-            } else {
-                VCALL_STATUS_ERROR
-            }
-        }
-        VoiceCallState::Inactive => {
-            if is_zh {
-                VCALL_STATUS_ZH_READY
-            } else {
-                VCALL_STATUS_READY
-            }
-        }
+    let key: &str = match state {
+        VoiceCallState::Listening => I18N_KEY_VOICE_STATUS_LISTENING,
+        VoiceCallState::Speaking => I18N_KEY_VOICE_STATUS_SPEAKING,
+        VoiceCallState::Thinking => I18N_KEY_VOICE_STATUS_THINKING,
+        VoiceCallState::Transcribing => I18N_KEY_VOICE_STATUS_TRANSCRIBING,
+        VoiceCallState::Connecting => I18N_KEY_VOICE_STATUS_CONNECTING,
+        VoiceCallState::Muted => I18N_KEY_VOICE_STATUS_MUTED,
+        VoiceCallState::Error => I18N_KEY_STATUS_ERROR,
+        VoiceCallState::Inactive => I18N_KEY_STATUS_READY,
     };
-    (text, orb_pal.get_core_mid())
+    (t(loc, key), orb_pal.get_core_mid())
 }
 
 /// Validates finite center/radius bounds and non-zero opacity before pushing orb draw primitives.
@@ -2567,13 +2518,18 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let drag_active_items: Rc<Cell<bool>> = Rc::clone(&drag_active);
     let drag_start_pt_items: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
     let drag_start_origin_items: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
+    let pill_loc_sig: Signal<AppLocale> = state.get_active_locale();
     ctx.bind_children_keyed(
         pill,
-        move || minimized_ids_sig.get(),
+        move || {
+            let _: AppLocale = pill_loc_sig.get();
+            minimized_ids_sig.get()
+        },
         |tid: &String| tid.clone(),
         move |tid: String| -> NodeId {
             let item_ctx: Context = Context::current();
             let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
+            let cur_pill_loc: AppLocale = pill_loc_sig.get_untracked();
             let pal: ThemePalette = cur_tok.get_palette();
             let geo: ThemeGeometry = cur_tok.get_geometry();
             let thread_id: String = tid;
@@ -2588,7 +2544,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 init_summary
                     .as_ref()
                     .map(|s: &VoiceCallSessionSummary| s.get_thread_title().as_str())
-                    .unwrap_or(VCALL_SESSION_FALLBACK),
+                    .unwrap_or_else(|| t(cur_pill_loc, I18N_KEY_VOICE_SESSION_FALLBACK)),
             );
             let init_timer: String = format_voice_call_elapsed(
                 init_summary

@@ -604,8 +604,11 @@ pub(crate) fn render_active_chat_mode_banner(
             ThemeTokens::blend_over(accent.with_alpha(CHAT_MODE_BADGE_TINT_ALPHA), strip_bg);
         let badge_fg: Color = lp.readable_foreground_with(accent, badge_bg);
         let summary_fg: Color = lp.readable_foreground_with(lp.get_foreground(), strip_bg);
+        let mode_loc: AppLocale = current_ui_locale();
         let badge_text: String = match &mode {
-            ChatExecutionMode::Plan { .. } => CHAT_MODE_PLAN_READ_ONLY_BADGE.to_string(),
+            ChatExecutionMode::Plan { .. } => {
+                t(mode_loc, I18N_KEY_CHAT_MODE_PLAN_READONLY).to_string()
+            }
             _ => mode.badge_label(),
         };
         let summary_text: String = mode.summary_text();
@@ -670,7 +673,7 @@ pub(crate) fn render_active_chat_mode_banner(
         match &mode {
             ChatExecutionMode::Swarm { board_open, .. } => {
                 action_buttons.push(build_mode_action_button(
-                    CHAT_MODE_BTN_BOARD,
+                    t(mode_loc, I18N_KEY_CHAT_MODE_BOARD),
                     CHAT_MODE_A11Y_TOGGLE_BOARD,
                     *board_open,
                     strip_bg,
@@ -678,7 +681,7 @@ pub(crate) fn render_active_chat_mode_banner(
                     Rc::clone(&toggle_cb),
                 ));
                 action_buttons.push(build_mode_action_button(
-                    CHAT_MODE_BTN_STOP,
+                    t(mode_loc, I18N_KEY_CHAT_MODE_STOP),
                     CHAT_MODE_A11Y_STOP,
                     false,
                     strip_bg,
@@ -688,7 +691,7 @@ pub(crate) fn render_active_chat_mode_banner(
             }
             ChatExecutionMode::Goal { .. } | ChatExecutionMode::Loop { .. } => {
                 action_buttons.push(build_mode_action_button(
-                    CHAT_MODE_BTN_STOP,
+                    t(mode_loc, I18N_KEY_CHAT_MODE_STOP),
                     CHAT_MODE_A11Y_STOP,
                     false,
                     strip_bg,
@@ -698,7 +701,7 @@ pub(crate) fn render_active_chat_mode_banner(
             }
             ChatExecutionMode::Plan { .. } => {
                 action_buttons.push(build_mode_action_button(
-                    CHAT_MODE_BTN_EXIT_PLAN,
+                    t(mode_loc, I18N_KEY_CHAT_MODE_EXIT_PLAN),
                     CHAT_MODE_A11Y_EXIT_PLAN,
                     false,
                     strip_bg,

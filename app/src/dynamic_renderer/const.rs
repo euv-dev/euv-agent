@@ -83,9 +83,6 @@ pub(crate) const DYNAMIC_PAYLOAD_Y: &str = "y";
 /// JSON object key carrying custom interaction payload data.
 pub(crate) const DYNAMIC_PAYLOAD_PAYLOAD: &str = "payload";
 
-/// High-visibility warning badge label shown on every `ApprovalGate` card.
-pub(crate) const GATE_BADGE_REQUIRED: &str = "Permission Required";
-
 /// Fallback heading when an `ApprovalGate` omits its title text.
 pub(crate) const GATE_FALLBACK_TITLE: &str = "Action Requires Approval";
 

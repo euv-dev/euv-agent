@@ -326,10 +326,14 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let prog_loc: AppLocale = state.active_locale_untracked();
     let active_tab: Signal<usize> = Signal::new(0);
     let tab_seg: NodeId = view! {
         EuvSegmented {
-            options: vec![PROG_TAB_SKILLS.to_string(), PROG_TAB_MCP.to_string()]
+            options: vec![
+                t(prog_loc, I18N_KEY_SKILLS_TAB_SKILLS).to_string(),
+                t(prog_loc, I18N_KEY_SKILLS_TAB_MCP).to_string(),
+            ]
             selected: active_tab
             tokens: tokens
         }
@@ -347,7 +351,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     );
     let readonly_badge: NodeId = view! {
         EuvBadge {
-            label: PROG_BADGE_READONLY.to_string()
+            label: t(prog_loc, I18N_KEY_SKILLS_BADGE_READONLY).to_string()
             tone: EuvTone::Neutral
             tokens: tokens
         }

@@ -3163,13 +3163,13 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             Paint::Background(lp.get_card())
             Flex::Shrink(FlexFactor::None)
         };
-        let picker_title_loc: AppLocale = current_ui_locale();
+        let picker_loc: AppLocale = st_build.get_active_locale().get();
         let hdr_row: NodeId = view! {
             row {
                 style: hdr_style
                 text {
                     style: title_style
-                    { t(picker_title_loc, I18N_KEY_SHELL_PICKER_TITLE) }
+                    { t(picker_loc, I18N_KEY_SHELL_PICKER_TITLE) }
                 }
                 { close_btn }
             }
@@ -3253,7 +3253,6 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
         let paint_cpu = move |bounds: Rect, dl: &mut DisplayList| {
             draw_app_icon_glyph(AppIconGlyph::Cpu, bounds, dl, icon_fg);
         };
-        let picker_loc: AppLocale = st_build.active_locale_untracked();
         let local_title_txt: &str = t(picker_loc, I18N_KEY_SHELL_PICKER_LOCAL_TITLE);
         let local_sub_txt: &str = t(picker_loc, I18N_KEY_SHELL_PICKER_LOCAL_SUB);
         let local_row: NodeId = view! {
@@ -3985,7 +3984,7 @@ fn mount_header_overflow_popover(
             let st_files: AgentClientState = st_menu.clone();
             let item: NodeId = mount_header_overflow_item(
                 AppIconGlyph::Files,
-                SHELL_BTN_FILES,
+                t(cur_loc, I18N_KEY_SHELL_BTN_FILES),
                 SHELL_BTN_FILES,
                 live_tok,
                 move |_: &Event| {
@@ -3998,7 +3997,7 @@ fn mount_header_overflow_popover(
         let st_export: AgentClientState = st_menu.clone();
         let export_item: NodeId = mount_header_overflow_item(
             AppIconGlyph::Export,
-            SHELL_BTN_EXPORT,
+            t(cur_loc, I18N_KEY_EXPORT_BTN),
             SHELL_BTN_EXPORT,
             live_tok,
             move |_: &Event| {
@@ -4014,7 +4013,7 @@ fn mount_header_overflow_popover(
             let st_pal: AgentClientState = st_menu.clone();
             let pal_item: NodeId = mount_header_overflow_item(
                 AppIconGlyph::Palette,
-                SHELL_BTN_PALETTE,
+                t(cur_loc, I18N_KEY_SHELL_BTN_PALETTE),
                 SHELL_BTN_PALETTE,
                 live_tok,
                 move |_: &Event| {
@@ -4031,9 +4030,9 @@ fn mount_header_overflow_popover(
             AppIconGlyph::Moon
         };
         let theme_label: &str = if is_dark {
-            SHELL_OVERFLOW_THEME_LIGHT
+            t(cur_loc, I18N_KEY_SHELL_THEME_LIGHT_MODE)
         } else {
-            SHELL_OVERFLOW_THEME_DARK
+            t(cur_loc, I18N_KEY_SHELL_THEME_DARK_MODE)
         };
         let st_theme: AgentClientState = st_menu.clone();
         let theme_item: NodeId = mount_header_overflow_item(
@@ -4053,10 +4052,11 @@ fn mount_header_overflow_popover(
             .iter()
             .filter(|s: &&LoadedSkillSummary| s.get_active())
             .count();
+        let skills_title: &str = t(cur_loc, I18N_KEY_SKILLS_TAB_SKILLS);
         let skills_label: String = if active_skills > 0 {
-            format!("{CHAT_RUN_DETAILS_SKILLS} {active_skills}/{}", skills.len())
+            format!("{skills_title} {active_skills}/{}", skills.len())
         } else {
-            format!("{CHAT_RUN_DETAILS_SKILLS} {}", skills.len())
+            format!("{skills_title} {}", skills.len())
         };
         let st_sk: AgentClientState = st_menu.clone();
         items.push(mount_header_overflow_toggle_item(
@@ -4072,7 +4072,8 @@ fn mount_header_overflow_popover(
             },
         ));
         let mcps: Vec<LoadedMcpSummary> = st_menu.loaded_mcp_summaries();
-        let mcp_label: String = format!("{CHAT_RUN_DETAILS_MCP} {}", mcps.len());
+        let mcp_title: &str = t(cur_loc, I18N_KEY_SKILLS_TAB_MCP);
+        let mcp_label: String = format!("{mcp_title} {}", mcps.len());
         let st_mc: AgentClientState = st_menu.clone();
         items.push(mount_header_overflow_toggle_item(
             AppIconGlyph::Plugins,
@@ -4086,10 +4087,11 @@ fn mount_header_overflow_popover(
                 st_mc.toggle_chat_inspector_tab(ChatInspectorTab::Mcp);
             },
         ));
+        let calls_title: &str = t(cur_loc, I18N_KEY_INSPECTOR_TITLE_CALLS);
         let calls_label: String = if total_calls == 0 {
-            CHAT_CALLS_EMPTY_CHIP.to_string()
+            calls_title.to_string()
         } else {
-            format!("{CHAT_RUN_DETAILS_CALLS} {total_calls}")
+            format!("{calls_title} {total_calls}")
         };
         let st_cl: AgentClientState = st_menu.clone();
         items.push(mount_header_overflow_toggle_item(
@@ -4105,8 +4107,9 @@ fn mount_header_overflow_popover(
             },
         ));
         let topo_prefix: &str = t(cur_loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_CHIP);
+        let topo_live: &str = t(cur_loc, I18N_KEY_CHAT_STREAMING_LIVE);
         let topo_label: String = if is_live || worker_cnt > 0 {
-            format!("{topo_prefix} · {CHAT_INSPECTOR_LIVE_SUFFIX}")
+            format!("{topo_prefix} · {topo_live}")
         } else {
             topo_prefix.to_string()
         };
@@ -4126,20 +4129,21 @@ fn mount_header_overflow_popover(
         ));
         let (ms_done, ms_total): (usize, usize) = charter_snap.milestone_progress();
         let saved_tok: u64 = metrics_snap.total_tokens_saved();
+        let charter_title: &str = t(cur_loc, I18N_KEY_CHAT_CHARTER_TITLE);
         let charter_label: String = if ms_total > 0 && saved_tok > 0 {
             format!(
-                "{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total} · -{}",
+                "{charter_title} {ms_done}/{ms_total} · -{}",
                 AgentClientState::format_compact_tokens(saved_tok)
             )
         } else if ms_total > 0 {
-            format!("{CHAT_CHARTER_CHIP_DEFAULT} {ms_done}/{ms_total}")
+            format!("{charter_title} {ms_done}/{ms_total}")
         } else if saved_tok > 0 {
             format!(
-                "{CHAT_CHARTER_CHIP_DEFAULT} -{}",
+                "{charter_title} -{}",
                 AgentClientState::format_compact_tokens(saved_tok)
             )
         } else {
-            CHAT_CHARTER_CHIP_DEFAULT.to_string()
+            charter_title.to_string()
         };
         let st_ch: AgentClientState = st_menu.clone();
         items.push(mount_header_overflow_toggle_item(
@@ -4426,15 +4430,17 @@ pub(crate) fn mount_workspace_header(
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let active_thread_title_sig: Signal<String> = state.get_active_thread_title();
+    let title_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let build_context_title = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
         let active_vid: String = active_vid_sig.get();
+        let cur_title_loc: AppLocale = title_locale_sig.get();
         let context_label: String = if active_vid == VIEW_ID_CORE_CHAT {
             active_thread_title_sig.get()
         } else {
             let snaps: Vec<PluginStatusSnapshot> = snaps_title_sig.get();
-            snaps
+            let raw_title: String = snaps
                 .iter()
                 .find_map(|snap: &PluginStatusSnapshot| {
                     snap.get_manifest()
@@ -4443,7 +4449,8 @@ pub(crate) fn mount_workspace_header(
                         .find(|v: &&PluginViewSpec| v.get_id().as_str() == active_vid.as_str())
                         .map(|v: &PluginViewSpec| v.get_title().clone())
                 })
-                .unwrap_or_else(|| active_vid.clone())
+                .unwrap_or_else(|| active_vid.clone());
+            localized_plugin_view_title(cur_title_loc, &active_vid, &raw_title)
         };
         let title_text: String = if context_label.is_empty() {
             APP_BRAND_NAME.to_string()

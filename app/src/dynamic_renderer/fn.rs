@@ -828,9 +828,10 @@ pub(crate) fn render_approval_gate_card(
     } else {
         risk_summary.to_string()
     };
+    let gate_loc: AppLocale = state.active_locale_untracked();
     let badge: NodeId = view! {
         EuvBadge {
-            label: GATE_BADGE_REQUIRED.to_string()
+            label: t(gate_loc, I18N_KEY_APPROVAL_TITLE).to_string()
             tone: EuvTone::Warning
             tokens: live_tok
         }
@@ -895,7 +896,7 @@ pub(crate) fn render_approval_gate_card(
     };
     let approve_btn: NodeId = view! {
         EuvButton {
-            label: BTN_APPROVE_ONCE.to_string()
+            label: t(gate_loc, I18N_KEY_APPROVAL_ALLOW_ONCE).to_string()
             tokens: live_tok
             small()
             on_click: on_approve
@@ -908,7 +909,7 @@ pub(crate) fn render_approval_gate_card(
     };
     let deny_btn: NodeId = view! {
         EuvButton {
-            label: BTN_DENY_ACTION.to_string()
+            label: t(gate_loc, I18N_KEY_APPROVAL_DENY).to_string()
             tokens: live_tok
             destructive()
             small()
@@ -924,7 +925,7 @@ pub(crate) fn render_approval_gate_card(
         };
         let yolo_btn: NodeId = view! {
             EuvButton {
-                label: BTN_ENABLE_YOLO.to_string()
+                label: t(gate_loc, I18N_KEY_APPROVAL_YOLO).to_string()
                 tokens: live_tok
                 outline()
                 small()

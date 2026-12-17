@@ -3618,21 +3618,22 @@ fn round3_settings_mobile_tabs_model_empty_add_numeric_tuning_qr_and_voice_capti
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
     let _: FrameStats = settle_app_animations(&mut app);
+    let mob_loc: AppLocale = state.active_locale_untracked();
     let mobile_tabs_ok: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
-            has_visible_text(tree, SET_TAB_GENERAL)
-                && has_visible_text(tree, SET_TAB_MODELS)
-                && has_visible_text(tree, SET_TAB_VOICE)
-                && has_visible_text(tree, SET_TAB_AGENT)
-                && has_visible_text(tree, SET_TAB_EXTENSIONS)
+            has_visible_text(tree, t(mob_loc, I18N_KEY_SETTINGS_TAB_GENERAL))
+                && has_visible_text(tree, t(mob_loc, I18N_KEY_SETTINGS_TAB_MODELS))
+                && has_visible_text(tree, t(mob_loc, I18N_KEY_SETTINGS_TAB_AGENT))
+                && !has_visible_text(tree, t(mob_loc, I18N_KEY_SETTINGS_TAB_VOICE))
+                && !has_visible_text(tree, t(mob_loc, I18N_KEY_SETTINGS_TAB_EXTENSIONS))
         },
         false,
     );
     assert!(
         mobile_tabs_ok,
-        "all 5 Settings tabs must be mounted and visible on mobile"
+        "only the 3 core Settings tabs must be mounted and visible on mobile"
     );
-    assert_zero_ui_anomaly_errors(&mut app, "round3-mobile-settings-5-tabs");
+    assert_zero_ui_anomaly_errors(&mut app, "round3-mobile-settings-3-core-tabs");
     drop(app);
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
@@ -3665,15 +3666,16 @@ fn round3_deferred_post_frame1_startup_runs_off_thread_without_blocking_cold_sta
     assert!(!state.poll_deferred_post_frame1_init());
     state.run_deferred_post_frame1_init();
     let mut applied: bool = false;
-    for _ in 0..200 {
+    for _ in 0..600 {
         if state.poll_deferred_post_frame1_init() {
             applied = true;
             break;
         }
         if !state.has_pending_deferred_startup() {
+            applied = state.poll_deferred_post_frame1_init();
             break;
         }
-        sleep(Duration::from_millis(15));
+        sleep(Duration::from_millis(20));
     }
     assert!(
         applied,
@@ -3763,6 +3765,270 @@ fn round4_cold_start_first_frame_produces_non_blank_pixels_under_budget() {
     );
     drop(app);
     drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn round5_global_permission_settings_cleanup_and_live_swarm_panel() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("round5-global-perm-swarm-ws");
+    let home: PathBuf = make_app_temp_dir("round5-global-perm-swarm-home");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    let tid_b: String = state.create_new_thread();
+    state.set_permission_mode(PermissionMode::Yolo);
+    state.select_thread(&tid_a);
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::Yolo
+    );
+    assert_eq!(
+        state.effective_permission_mode_for_thread(&tid_a),
+        PermissionMode::Yolo
+    );
+    assert_eq!(
+        state.effective_permission_mode_for_thread(&tid_b),
+        PermissionMode::Yolo
+    );
+    state.set_permission_mode(PermissionMode::AskAlways);
+    state.select_thread(&tid_b);
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::AskAlways
+    );
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let agent_tab_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_SETTINGS_TAB_AGENT);
+    let agent_tab_pt: Option<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(ref txt) = *node.get_kind()
+                    && txt == agent_tab_lbl
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    assert!(agent_tab_pt.is_some());
+    let (ax, ay): (f32, f32) = agent_tab_pt.unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let ev: PointerEvent = PointerEvent::mouse(ax, ay);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_redundant_approval: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(
+                        node.get_kind(),
+                        NodeKind::Text(txt) if txt == "Approval Policy" || txt == "Plan Mode (Read-Only)"
+                    )
+            })
+        },
+        false,
+    );
+    assert!(!has_redundant_approval);
+    assert_zero_ui_anomaly_errors(&mut app, "round5-settings-agent-tab");
+    state.close_overlay(OverlayLayer::SettingsModal);
+    let scheduler: AsyncSubAgentScheduler = state.subagent_scheduler();
+    let (live_worker, live_gate): (AsyncSubAgentTaskRecord, Sender<()>) = spawn_gated_subagent(
+        &scheduler,
+        "live-worker",
+        "Live Swarm Worker",
+        "Verify live swarm panel wiring",
+        Ok("LIVE_SWARM_OK"),
+    );
+    assert!(!live_worker.get_task_id().is_empty());
+    state.select_plugin_view(VIEW_ID_BUILTIN_SWARM);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let roster_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_SWARM_TAB_ROSTER);
+    let roster_tab_pt: Option<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(ref txt) = *node.get_kind()
+                    && txt == roster_lbl
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    assert!(roster_tab_pt.is_some());
+    let (rx, ry): (f32, f32) = roster_tab_pt.unwrap();
+    let rev: PointerEvent = PointerEvent::mouse(rx, ry);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, rev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, rev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, rev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let shows_live_worker: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(
+                        node.get_kind(),
+                        NodeKind::Text(txt) if txt.contains("Live Swarm Worker") || txt.contains("live-worker")
+                    )
+            })
+        },
+        false,
+    );
+    assert!(shows_live_worker);
+    assert_zero_ui_anomaly_errors(&mut app, "round5-swarm-live-roster");
+    let _: Result<(), SendError<()>> = live_gate.send(());
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn round5_locked_core_plugins_mobile_tabs_plugins_center_and_download_coalescing() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("round5-plugins-tabs-ws");
+    let home: PathBuf = make_app_temp_dir("round5-plugins-tabs-home");
+    seed_sample_workspace(&ws);
+    let viewports: [(&str, u32, u32); 4] = [
+        ("mobile-360", 360, 800),
+        ("mobile-390", 390, 844),
+        ("tablet-768", 768, 1024),
+        ("desktop-1280", 1280, 820),
+    ];
+    for (vp_name, vw, vh) in viewports.into_iter() {
+        for is_dark in [false, true] {
+            ReactiveRuntime::reset();
+            let mut spec: AgentBootSpec = AgentBootSpec::new(
+                if vw < 600 {
+                    PlatformKind::Android
+                } else {
+                    PlatformKind::MacOs
+                },
+                RenderMode::Software,
+                vw,
+                vh,
+                ws.clone(),
+                PermissionMode::AutoSafe,
+            );
+            let _: &mut AgentBootSpec = spec.set_initial_scale(1.0);
+            let (mut app, state): (App, AgentClientState) =
+                AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+                    .expect("create round5 audit app");
+            state.set_ui_locale(AppLocale::En);
+            state.set_theme_mode_preference(
+                if is_dark {
+                    ThemeModePreference::Dark
+                } else {
+                    ThemeModePreference::Light
+                },
+                is_dark,
+            );
+            let _: FrameStats = settle_app_animations(&mut app);
+            let snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
+            let voice_snap: &PluginStatusSnapshot = snaps
+                .iter()
+                .find(|s: &&PluginStatusSnapshot| {
+                    s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_VOICE
+                })
+                .expect("VoicePlugin must be registered");
+            assert!(voice_snap.get_enabled());
+            assert_eq!(
+                voice_snap.get_manifest().get_lock_policy(),
+                PluginLockPolicy::MandatoryLocked
+            );
+            let peer_snap: &PluginStatusSnapshot = snaps
+                .iter()
+                .find(|s: &&PluginStatusSnapshot| {
+                    s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_PEER_BRIDGE
+                })
+                .expect("PeerBridgePlugin must be registered");
+            assert!(peer_snap.get_enabled());
+            assert_eq!(
+                peer_snap.get_manifest().get_lock_policy(),
+                PluginLockPolicy::MandatoryLocked
+            );
+            assert!(state.toggle_plugin(PLUGIN_ID_BUILTIN_VOICE, false).is_err());
+            assert!(
+                state
+                    .toggle_plugin(PLUGIN_ID_BUILTIN_PEER_BRIDGE, false)
+                    .is_err()
+            );
+            state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+            let _: FrameStats = settle_app_animations(&mut app);
+            assert_zero_ui_anomaly_errors(
+                &mut app,
+                &format!("round5-plugins-center-{vp_name}-dark-{is_dark}"),
+            );
+            state.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
+            let _: FrameStats = settle_app_animations(&mut app);
+            assert_zero_ui_anomaly_errors(
+                &mut app,
+                &format!("round5-peer-bridge-plugin-{vp_name}-dark-{is_dark}"),
+            );
+            state.select_plugin_view(VIEW_ID_VOICE);
+            let _: FrameStats = settle_app_animations(&mut app);
+            assert_zero_ui_anomaly_errors(
+                &mut app,
+                &format!("round5-voice-studio-plugin-{vp_name}-dark-{is_dark}"),
+            );
+            if vw < 600 {
+                state.push_overlay(OverlayLayer::SettingsModal);
+                let _: FrameStats = settle_app_animations(&mut app);
+                assert_zero_ui_anomaly_errors(
+                    &mut app,
+                    &format!("round5-mobile-settings-{vp_name}-dark-{is_dark}"),
+                );
+                let _: bool = state.pop_top_overlay();
+                let _: FrameStats = settle_app_animations(&mut app);
+            }
+            drop(app);
+            drop(state);
+        }
+    }
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);

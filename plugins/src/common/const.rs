@@ -79,6 +79,9 @@ pub const SIDEBAR_ORDER_TERMINAL: u16 = 70;
 /// Canonical sidebar order for Swarm (`builtin.swarm`).
 pub const SIDEBAR_ORDER_SWARM: u16 = 80;
 
+/// Canonical sidebar order for Peer Interop & Sync (`builtin.peer_bridge`).
+pub const SIDEBAR_ORDER_PEER_BRIDGE: u16 = 85;
+
 /// Canonical sidebar order for Plugins Manager (`core.plugins`).
 pub const SIDEBAR_ORDER_PLUGINS: u16 = 90;
 

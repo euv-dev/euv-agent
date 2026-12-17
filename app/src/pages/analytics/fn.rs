@@ -88,6 +88,7 @@ pub(crate) fn build_token_line_chart_option(
     let cached_line: EuvChartLineSeries = EuvChartLineSeries::from_values(cached)
         .smooth(true)
         .area(0.10);
+    let loc: AppLocale = current_ui_locale();
     EuvChartOption::default()
         .legend(EuvChartLegend::default())
         .tooltip(EuvChartTooltip::new(
@@ -103,19 +104,19 @@ pub(crate) fn build_token_line_chart_option(
         .x_axis(EuvChartAxis::category(labels))
         .y_axis(EuvChartAxis::default())
         .add_series(EuvChartSeries::new(
-            ANALYTICS_SERIES_TOTAL,
+            t(loc, I18N_KEY_ANALYTICS_SERIES_TOTAL),
             EuvChartSeriesData::Line(total_line),
         ))
         .add_series(EuvChartSeries::new(
-            ANALYTICS_SERIES_PROMPT,
+            t(loc, I18N_KEY_ANALYTICS_SERIES_PROMPT),
             EuvChartSeriesData::Line(prompt_line),
         ))
         .add_series(EuvChartSeries::new(
-            ANALYTICS_SERIES_COMPLETION,
+            t(loc, I18N_KEY_ANALYTICS_SERIES_COMPLETION),
             EuvChartSeriesData::Line(completion_line),
         ))
         .add_series(EuvChartSeries::new(
-            ANALYTICS_SERIES_CACHED,
+            t(loc, I18N_KEY_ANALYTICS_SERIES_CACHED),
             EuvChartSeriesData::Line(cached_line),
         ))
 }
@@ -470,7 +471,7 @@ fn mount_token_trend_card(
     };
     let gran_badge: NodeId = view! {
         EuvBadge {
-            label: snap.get_granularity().label().to_string()
+            label: localized_granularity_label(current_ui_locale(), snap.get_granularity()).to_string()
             tone: EuvTone::Neutral
             tokens: tokens
         }
@@ -608,7 +609,9 @@ fn mount_activity_heatmap_card(
         let muted_bg: Color = cur_pal.get_muted();
         let primary_fg: Color = cur_pal.get_primary();
         let border_col: Color = cur_pal.get_border();
-        for (row_idx, day_name) in ANALYTICS_WEEKDAY_LABELS.iter().enumerate() {
+        let hm_loc: AppLocale = current_ui_locale();
+        for row_idx in 0..ANALYTICS_WEEKDAY_LABELS.len() {
+            let day_name: &str = localized_weekday_label(hm_loc, row_idx);
             let y_pos: f32 = grid_origin_y + (row_idx as f32) * (cell_size + gap);
             dl.push(DrawCommand::TextRun {
                 rect: Rect::new(
@@ -617,7 +620,7 @@ fn mount_activity_heatmap_card(
                     (label_left - 2.0).max(22.0),
                     14.0,
                 ),
-                text: (*day_name).to_string(),
+                text: day_name.to_string(),
                 style: tick_style,
             });
             for col_idx in 0..ANALYTICS_HEATMAP_HOURS {
@@ -1467,9 +1470,10 @@ pub(crate) fn render_analytics_dashboard_view(
     let gran_idx: Signal<usize> = Signal::new(gran_sig.get_untracked().to_index());
     let prev_gran_idx: Rc<Cell<usize>> = Rc::new(Cell::new(gran_idx.get_untracked()));
     let prev_gran_sync: Rc<Cell<usize>> = Rc::clone(&prev_gran_idx);
+    let gran_loc: AppLocale = current_ui_locale();
     let gran_options: Vec<String> = AnalyticsGranularity::all()
         .iter()
-        .map(|g: &AnalyticsGranularity| g.label().to_string())
+        .map(|g: &AnalyticsGranularity| localized_granularity_label(gran_loc, *g).to_string())
         .collect();
     let gran_seg: NodeId = view! {
         EuvSegmented {
@@ -1783,7 +1787,7 @@ pub(crate) fn render_chart_fullscreen_modal(
         };
         let gran_badge: NodeId = view! {
             EuvBadge {
-                label: snap.get_granularity().label().to_string()
+                label: localized_granularity_label(current_ui_locale(), snap.get_granularity()).to_string()
                 tone: EuvTone::Neutral
                 tokens: live_tok
             }
@@ -1890,7 +1894,9 @@ pub(crate) fn render_chart_fullscreen_modal(
                     let muted_bg: Color = cur_pal.get_muted();
                     let primary_fg: Color = cur_pal.get_primary();
                     let border_col: Color = cur_pal.get_border();
-                    for (row_idx, day_name) in ANALYTICS_WEEKDAY_LABELS.iter().enumerate() {
+                    let fs_hm_loc: AppLocale = current_ui_locale();
+                    for row_idx in 0..ANALYTICS_WEEKDAY_LABELS.len() {
+                        let day_name: &str = localized_weekday_label(fs_hm_loc, row_idx);
                         let y_pos: f32 = grid_origin_y + (row_idx as f32) * (cell_size + gap);
                         dl.push(DrawCommand::TextRun {
                             rect: Rect::new(
@@ -1899,7 +1905,7 @@ pub(crate) fn render_chart_fullscreen_modal(
                                 label_left - 4.0,
                                 16.0,
                             ),
-                            text: (*day_name).to_string(),
+                            text: day_name.to_string(),
                             style: tick_style,
                         });
                         for col_idx in 0..ANALYTICS_HEATMAP_HOURS {

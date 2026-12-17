@@ -2,7 +2,7 @@ use super::*;
 
 /// Construction, status reporting, and voice runtime helpers for [`VoicePlugin`].
 impl VoicePlugin {
-    /// Creates the optional `builtin.voice` plugin wired to the default local `~/.euv-agent/voice.json` engine.
+    /// Creates the mandatory locked `builtin.voice` plugin wired to the default local `~/.euv-agent/voice.json` engine.
     ///
     /// # Returns
     ///
@@ -12,7 +12,7 @@ impl VoicePlugin {
         Self::with_engine(VoiceEngineHandle::default_local())
     }
 
-    /// Creates the optional `builtin.voice` plugin backed by an explicit [`VoiceEngineHandle`].
+    /// Creates the mandatory locked `builtin.voice` plugin backed by an explicit [`VoiceEngineHandle`].
     ///
     /// # Arguments
     ///
@@ -29,7 +29,7 @@ impl VoicePlugin {
             VOICE_PLUGIN_DESC.to_string(),
             PluginCategory::Integration,
             VOICE_PLUGIN_ICON.to_string(),
-            PluginLockPolicy::Optional,
+            PluginLockPolicy::MandatoryLocked,
             true,
         );
         let capabilities: Vec<PluginCapability> = vec![

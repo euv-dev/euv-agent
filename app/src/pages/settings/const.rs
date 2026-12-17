@@ -88,43 +88,6 @@ pub const SET_BTN_SYNC: &str = "Sync Events";
 /// Accessible label disconnecting remote peer.
 pub const SET_BTN_DISCONNECT: &str = "Disconnect";
 
-/// Section title for execution safety and approval controls inside the Peer Interop tab.
-pub const SET_SEC_PERM_TITLE: &str = "Safety";
-
-/// Section subtitle for execution safety and approval controls.
-pub const SET_SEC_PERM_SUB: &str = "Approval policy";
-
-/// Field label for the 3-tier execution approval policy selector.
-pub const SET_FIELD_PERM_LABEL: &str = "Approval Policy";
-
-/// Segmented option label for strict interactive confirmation (`AskAlways`).
-pub const SET_OPT_APPROVAL_ASK: &str = "Ask";
-
-/// Segmented option label for recommended safe auto-approval (`AutoSafe`).
-pub const SET_OPT_APPROVAL_AUTO: &str = "Auto";
-
-/// Segmented option label for full autonomous execution (`Yolo`).
-pub const SET_OPT_APPROVAL_YOLO: &str = "YOLO";
-
-/// Guidance caption displayed when the `Ask` approval tier is active.
-pub const SET_APPROVAL_HINT_ASK: &str = "Confirm every file write and shell command before running";
-
-/// Guidance caption displayed when the `Auto` approval tier is active.
-pub const SET_APPROVAL_HINT_AUTO: &str = "Auto-approve safe workspace actions (Recommended)";
-
-/// Guidance caption displayed when the `YOLO` approval tier is active.
-pub const SET_APPROVAL_HINT_YOLO: &str = "Full autonomous execution without approval prompts";
-
-/// Guidance caption displayed when orthogonal read-only Plan Mode is active.
-pub const SET_APPROVAL_HINT_PLAN: &str =
-    "Read-only planning active — all file writes and shell commands are blocked";
-
-/// Setting row label for the orthogonal read-only Plan Mode toggle.
-pub const SET_ROW_PLAN_LABEL: &str = "Plan Mode (Read-Only)";
-
-/// Setting row description for the orthogonal read-only Plan Mode toggle.
-pub const SET_ROW_PLAN_DESC: &str = "Block all file writes and shell commands while planning";
-
 /// Section title for 17-scheme euv-ui theme and runtime chrome settings.
 pub const SET_SEC_APPEARANCE_TITLE: &str = "Theme";
 

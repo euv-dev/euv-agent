@@ -1300,9 +1300,10 @@ fn mount_quick_connect_card(
     let on_cfg = move |_: &Event| {
         st_cfg.push_overlay(OverlayLayer::ModelsModal);
     };
+    let qc_loc: AppLocale = state.active_locale_untracked();
     let configure_btn: NodeId = view! {
         EuvButton {
-            label: CHAT_BTN_CONFIGURE_MODEL.to_string()
+            label: t(qc_loc, I18N_KEY_CHAT_BTN_CONFIG_MODEL).to_string()
             tokens: tokens
             small()
             on_click: on_cfg
@@ -4471,10 +4472,11 @@ fn mount_assistant_read_aloud_bar(
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
+    let bar_loc: AppLocale = state.active_locale_untracked();
     let init_label: &str = if init_active {
-        CHAT_MSG_STOP_READING_LABEL
+        t(bar_loc, I18N_KEY_CHAT_BTN_STOP_READING)
     } else {
-        CHAT_MSG_READ_ALOUD_LABEL
+        t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
     };
     let init_a11y: &str = if init_active {
         CHAT_MSG_STOP_READING_A11Y
@@ -4562,7 +4564,7 @@ fn mount_assistant_read_aloud_bar(
             }
             text {
                 style: copy_lbl_style
-                { CHAT_CALL_BTN_COPY }
+                { t(bar_loc, I18N_KEY_CHAT_BTN_COPY) }
             }
         }
     };
@@ -4590,7 +4592,7 @@ fn mount_assistant_read_aloud_bar(
                 }
                 text {
                     style: copy_lbl_style
-                    { CHAT_MSG_REGEN_LABEL }
+                    { t(bar_loc, I18N_KEY_CHAT_BTN_REGENERATE) }
                 }
             }
         })
@@ -4668,9 +4670,9 @@ fn mount_assistant_read_aloud_bar(
             };
             let hov: Color = if is_this_speaking { bg } else { g_hov.get_bg() };
             let next_lbl: &str = if is_this_speaking {
-                CHAT_MSG_STOP_READING_LABEL
+                t(bar_loc, I18N_KEY_CHAT_BTN_STOP_READING)
             } else {
-                CHAT_MSG_READ_ALOUD_LABEL
+                t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
             };
             let next_a11y: &str = if is_this_speaking {
                 CHAT_MSG_STOP_READING_A11Y
@@ -7231,10 +7233,10 @@ fn mount_chat_inspector_drawer_inner(
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let drawer_title: &str = match tab {
-        ChatInspectorTab::Skills => CHAT_INSPECTOR_TITLE_SKILLS,
-        ChatInspectorTab::Mcp => CHAT_INSPECTOR_TITLE_MCP,
-        ChatInspectorTab::Calls => CHAT_INSPECTOR_TITLE_CALLS,
-        ChatInspectorTab::Charter => CHAT_INSPECTOR_TITLE_CHARTER,
+        ChatInspectorTab::Skills => t(loc, I18N_KEY_INSPECTOR_TITLE_SKILLS),
+        ChatInspectorTab::Mcp => t(loc, I18N_KEY_INSPECTOR_TITLE_MCP),
+        ChatInspectorTab::Calls => t(loc, I18N_KEY_INSPECTOR_TITLE_CALLS),
+        ChatInspectorTab::Charter => t(loc, I18N_KEY_CHAT_CHARTER_TITLE),
         ChatInspectorTab::Topology => t(loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_TITLE),
     };
     let title_style: Style = style! {

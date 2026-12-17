@@ -199,6 +199,25 @@ pub(crate) fn create_agent_app_for_platform_with_home(
     spec: AgentBootSpec,
     user_home: Option<PathBuf>,
 ) -> Result<(App, AgentClientState), PlatformError> {
+    create_agent_app_for_platform_with_options(spec, user_home, false)
+}
+
+/// Builds an `euv` [`App`] and [`AgentClientState`] with explicit optional `user_home` and deferred post-Frame-1 startup control.
+///
+/// # Arguments
+///
+/// - `AgentBootSpec` - Platform, viewport, scale, safe-area, workspace, and permission boot configuration.
+/// - `Option<PathBuf>` - Optional persistent user home directory.
+/// - `bool` - When `true`, defers non-critical disk and git scans until after Frame 1 to eliminate cold-start white-screen stalls.
+///
+/// # Returns
+///
+/// - `Result<(App, AgentClientState), PlatformError>` - Mounted platform-emulated app and state.
+pub(crate) fn create_agent_app_for_platform_with_options(
+    spec: AgentBootSpec,
+    user_home: Option<PathBuf>,
+    defer_startup: bool,
+) -> Result<(App, AgentClientState), PlatformError> {
     EuvOverlayStack::clear();
     EuvFullscreenContext::reset();
     UiThemeState::clear_provided();
@@ -235,12 +254,21 @@ pub(crate) fn create_agent_app_for_platform_with_home(
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
     app.dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(safe_area)));
     let dev_platform: DevicePlatform = map_euv_platform_kind(platform);
-    let state: AgentClientState = AgentClientState::initialize(
-        spec.get_workspace_root().clone(),
-        user_home,
-        dev_platform,
-        spec.get_permission_mode(),
-    );
+    let state: AgentClientState = if defer_startup {
+        AgentClientState::initialize_deferred(
+            spec.get_workspace_root().clone(),
+            user_home,
+            dev_platform,
+            spec.get_permission_mode(),
+        )
+    } else {
+        AgentClientState::initialize(
+            spec.get_workspace_root().clone(),
+            user_home,
+            dev_platform,
+            spec.get_permission_mode(),
+        )
+    };
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
         view! {
@@ -307,7 +335,7 @@ pub(crate) fn create_agent_app_for_mobile_host(
         PermissionMode::AutoSafe,
     );
     let (app, state): (App, AgentClientState) =
-        create_agent_app_for_platform_with_home(spec, mobile_home)?;
+        create_agent_app_for_platform_with_options(spec, mobile_home, true)?;
     if platform == PlatformKind::Android {
         state.register_android_folder_picker_callback(|| {
             let _: bool =

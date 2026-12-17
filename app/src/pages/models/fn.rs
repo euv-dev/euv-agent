@@ -99,6 +99,7 @@ pub(crate) fn mount_models_modal_body(state: &AgentClientState, tokens: ThemeTok
 #[must_use]
 pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+    let loc: AppLocale = state.active_locale_untracked();
     let store_sig: Signal<ModelConfigStore> = state.get_model_store();
     let st_saved: AgentClientState = state.clone();
     let build_saved_rows = move || -> Vec<NodeId> {
@@ -113,7 +114,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             let empty_hint: NodeId = view! {
                 text {
                     style: empty_style
-                    { MOD_EMPTY_DESC }
+                    { t(loc, I18N_KEY_MODELS_EMPTY_DESC) }
                 }
             };
             return vec![empty_hint];
@@ -140,7 +141,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             let use_ctrl: NodeId = if is_active {
                 view! {
                     EuvBadge {
-                        label: MOD_BADGE_ACTIVE.to_string()
+                        label: t(loc, I18N_KEY_MODELS_BADGE_ACTIVE).to_string()
                         tone: EuvTone::Success
                         tokens: live_tok
                     }
@@ -152,7 +153,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 };
                 view! {
                     EuvButton {
-                        label: MOD_BTN_USE.to_string()
+                        label: t(loc, I18N_KEY_MODELS_BTN_USE).to_string()
                         tokens: live_tok
                         small()
                         style: use_btn_style
@@ -227,7 +228,6 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             bind_children: build_saved_rows
         }
     };
-    let loc: AppLocale = state.active_locale_untracked();
     let st_add: AgentClientState = state.clone();
     let on_add_model = move |_: &Event| {
         st_add.open_empty_model_form();
@@ -238,7 +238,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let add_btn: NodeId = view! {
         EuvButton {
-            label: MOD_BTN_ADD.to_string()
+            label: t(loc, I18N_KEY_MODELS_BTN_ADD).to_string()
             tokens: tokens
             small()
             style: add_btn_style
@@ -258,14 +258,14 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let id_field: NodeId = mount_model_text_field(
-        MOD_FIELD_ID_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_ID),
         state.get_model_form_id(),
         MOD_FIELD_ID_PLACEHOLDER,
         false,
         tokens,
     );
     let name_field: NodeId = mount_model_text_field(
-        MOD_FIELD_NAME_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_NAME),
         state.get_model_form_name(),
         MOD_FIELD_NAME_PLACEHOLDER,
         false,
@@ -313,49 +313,49 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let wire_row: NodeId = view! {
         EuvField {
-            label: MOD_ROW_WIRE_LABEL.to_string()
+            label: t(loc, I18N_KEY_MODELS_FIELD_WIRE).to_string()
             error: String::new()
             control: wire_seg
             tokens: tokens
         }
     };
     let url_field: NodeId = mount_model_text_field(
-        MOD_FIELD_URL_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_URL),
         state.get_model_form_base_url(),
         MOD_FIELD_URL_PLACEHOLDER,
         false,
         tokens,
     );
     let key_field: NodeId = mount_model_text_field(
-        MOD_FIELD_KEY_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_KEY),
         state.get_model_form_api_key(),
         MOD_FIELD_KEY_PLACEHOLDER,
         true,
         tokens,
     );
     let model_field: NodeId = mount_model_text_field(
-        MOD_FIELD_MODEL_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_MODEL),
         state.get_model_form_model_id(),
         MOD_FIELD_MODEL_PLACEHOLDER,
         false,
         tokens,
     );
     let ctx_win_field: NodeId = mount_model_text_field(
-        MOD_FIELD_CTX_WIN_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_CTX),
         state.get_model_form_context_window(),
         MOD_FIELD_CTX_WIN_PLACEHOLDER,
         false,
         tokens,
     );
     let max_tok_field: NodeId = mount_model_text_field(
-        MOD_FIELD_MAX_TOK_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_MAX_TOK),
         state.get_model_form_max_tokens(),
         MOD_FIELD_MAX_TOK_PLACEHOLDER,
         false,
         tokens,
     );
     let temp_field: NodeId = mount_model_text_field(
-        MOD_FIELD_TEMP_LABEL,
+        t(loc, I18N_KEY_MODELS_FIELD_TEMP),
         state.get_model_form_temperature(),
         MOD_FIELD_TEMP_PLACEHOLDER,
         false,
@@ -381,10 +381,10 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let effort_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
-                EFFORT_LABEL_DEFAULT.to_string(),
-                EFFORT_LABEL_LOW.to_string(),
-                EFFORT_LABEL_MEDIUM.to_string(),
-                EFFORT_LABEL_HIGH.to_string(),
+                t(loc, I18N_KEY_MODELS_EFFORT_DEFAULT).to_string(),
+                t(loc, I18N_KEY_MODELS_EFFORT_LOW).to_string(),
+                t(loc, I18N_KEY_MODELS_EFFORT_MEDIUM).to_string(),
+                t(loc, I18N_KEY_MODELS_EFFORT_HIGH).to_string(),
             ]
             selected: state.get_model_form_effort_idx()
             tokens: tokens
@@ -392,7 +392,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let effort_row: NodeId = view! {
         EuvField {
-            label: MOD_ROW_EFFORT_LABEL.to_string()
+            label: t(loc, I18N_KEY_MODELS_FIELD_EFFORT).to_string()
             error: String::new()
             control: effort_seg
             tokens: tokens
@@ -454,7 +454,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         };
         let alert: NodeId = view! {
             EuvAlert {
-                title: MOD_STATUS_TITLE.to_string()
+                title: t(loc, I18N_KEY_MODELS_STATUS_TITLE).to_string()
                 description: text
                 tone: tone
                 tokens: live_tok
@@ -530,7 +530,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         };
         let sec: NodeId = view! {
             EuvSection {
-                title: MOD_SEC_DISCOVERED_TITLE.to_string()
+                title: t(loc, I18N_KEY_MODELS_SEC_DISCOVERED).to_string()
                 tokens: live_tok
                 style: sec_no_shrink
                 { chip_row }
@@ -576,7 +576,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             style: adv_body_style
             text {
                 style: adv_heading_style
-                { MOD_ADV_TUNING_TITLE }
+                { t(loc, I18N_KEY_MODELS_ADV_TUNING) }
             }
             { numeric_pair_row }
             { effort_row }

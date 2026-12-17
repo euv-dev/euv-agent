@@ -807,12 +807,13 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
+    let voice_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
             text {
                 style: title_style
-                { PUI_VOICE_TITLE }
+                { t(voice_loc, I18N_KEY_VOICE_STUDIO_TITLE) }
             }
             row {
                 style: hdr_actions_style
@@ -1170,12 +1171,13 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
                 }
             }
         };
+        let cat_loc: AppLocale = st_catalog.active_locale_untracked();
         let rt_card: NodeId = view! {
             row {
                 style: rt_card_style
                 text {
                     style: rt_label_style
-                    { PUI_VOICE_RUNTIME_TITLE }
+                    { t(cat_loc, I18N_KEY_VOICE_RUNTIME_TITLE) }
                 }
                 { rt_right }
             }
@@ -1185,7 +1187,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         nodes.push(view! {
             text {
                 style: sec_style
-                { PUI_VOICE_SEC_TTS }
+                { t(cat_loc, I18N_KEY_VOICE_SEC_TTS) }
             }
         });
         for spec in all_models
@@ -1207,7 +1209,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         nodes.push(view! {
             text {
                 style: sec_style
-                { PUI_VOICE_SEC_STT }
+                { t(cat_loc, I18N_KEY_VOICE_SEC_STT) }
             }
         });
         for spec in all_models
@@ -1239,9 +1241,25 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             bind_children: build_catalog
         }
     };
+    let voice_cfg_open: Signal<bool> = Signal::new(false);
+    let voice_cfg_body: NodeId = mount_voice_config_plugin_section(state, live_tok);
+    let voice_cfg_collapse: NodeId = view! {
+        EuvCollapsible {
+            open: voice_cfg_open
+            title: t(voice_loc, I18N_KEY_SETTINGS_TAB_VOICE).to_string()
+            content: voice_cfg_body
+            tokens: live_tok
+        }
+    };
     let root: NodeId = mount_minimal_plugin_scroll_stage(
         state,
-        vec![header_row, test_card, notice_host, catalog_host],
+        vec![
+            header_row,
+            test_card,
+            notice_host,
+            catalog_host,
+            voice_cfg_collapse,
+        ],
         live_tok,
     );
     let st_sync: AgentClientState = state.clone();
@@ -1316,10 +1334,11 @@ fn mount_minimal_deepsearch_view(
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
     };
+    let ds_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         text {
             style: title_style
-            { PUI_DS_WORKBENCH_TITLE }
+            { t(ds_loc, I18N_KEY_WORKBENCH_DEEPSEARCH_TITLE) }
         }
     };
     let query_sig: Signal<String> = Signal::new(String::new());
@@ -1464,12 +1483,13 @@ fn mount_minimal_memory_view(
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
+    let mem_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
             text {
                 style: title_style
-                { PUI_MEM_WORKBENCH_TITLE }
+                { t(mem_loc, I18N_KEY_WORKBENCH_MEMORY_TITLE) }
             }
             { refresh_btn }
         }
@@ -1676,12 +1696,13 @@ fn mount_minimal_replay_view(
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
+    let rpl_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
             text {
                 style: title_style
-                { PUI_RPL_WORKBENCH_TITLE }
+                { t(rpl_loc, I18N_KEY_WORKBENCH_REPLAY_TITLE) }
             }
             row {
                 style: actions_style
@@ -2101,6 +2122,7 @@ pub(crate) fn render_plugin_view(
                 tokens: tokens
             }
         },
+        VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS => mount_peer_sync_plugin_view(state, tokens),
         VIEW_ID_VOICE => mount_minimal_voice_view(state, tokens),
         VIEW_ID_ANALYTICS => {
             state.refresh_analytics_snapshot();
@@ -2303,12 +2325,13 @@ fn mount_minimal_computer_use_view(
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
+    let cu_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         row {
             style: header_row_style
             text {
                 style: title_style
-                { PUI_CU_WORKBENCH_TITLE }
+                { t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_TITLE) }
             }
             { backend_badge }
         }

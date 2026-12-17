@@ -55,11 +55,8 @@ fn analytics_cache_hit_kpi_chart_series_and_live_refresh_work_without_page_switc
         .iter()
         .map(|item: &EuvChartSeries| item.get_name().clone())
         .collect();
-    assert!(
-        series_names
-            .iter()
-            .any(|name: &String| name == ANALYTICS_SERIES_CACHED)
-    );
+    let cached_lbl: &str = t(current_ui_locale(), I18N_KEY_ANALYTICS_SERIES_CACHED);
+    assert!(series_names.iter().any(|name: &String| name == cached_lbl));
     let (mut app, live_state): (App, AgentClientState) =
         AgentClientState::create_app_with_viewport(
             true,
@@ -625,43 +622,9 @@ fn remote_pc_approval_and_usage_strictly_isolated_and_ui_classified() {
             .get_untracked()
             .is_remote()
     );
-    controller.push_overlay(OverlayLayer::SettingsModal);
+    controller.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
     let _: bool = controller.get_qr_generator_mode().set(1);
     settle_app_animations(&mut app);
-    let loc_now: AppLocale = controller.active_locale_untracked();
-    let peer_tab_label: &str = t(loc_now, I18N_KEY_SET_TAB_PEER);
-    if let Some((px, py)) = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            for (idx, node) in tree.get_nodes().iter().enumerate() {
-                if !node.get_alive() {
-                    continue;
-                }
-                if let NodeKind::Text(ref txt) = *node.get_kind()
-                    && txt == peer_tab_label
-                {
-                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if let Some(bounds) = tree.node_screen_bounds(nid)
-                        && bounds.get_width() > 0.0
-                        && bounds.get_height() > 0.0
-                    {
-                        return Some((
-                            bounds.get_x() + bounds.get_width() * 0.5,
-                            bounds.get_y() + bounds.get_height() * 0.5,
-                        ));
-                    }
-                }
-            }
-            None
-        },
-        None,
-    ) {
-        let wid: WindowId = app.get_window_state().get_id();
-        let ev: PointerEvent = PointerEvent::mouse(px, py);
-        app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
-        app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
-        app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
-        settle_app_animations(&mut app);
-    }
     let _: bool = controller
         .get_host_bind_input()
         .set("127.0.0.1:0".to_string());

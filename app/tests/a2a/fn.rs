@@ -195,13 +195,12 @@ fn settings_peer_tab_a2a_section_renders_with_zero_ui_anomalies_on_mobile_and_de
         let _: A2aPeerProfile = state
             .add_or_update_a2a_peer("demo-agent", "http://127.0.0.1:9420", "")
             .expect("add peer");
-        state.push_overlay(OverlayLayer::SettingsModal);
+        state.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
         let _: FrameStats = settle_app_animations(&mut app);
-        scroll_text_into_view_and_click_a2a(&mut app, SET_TAB_EXTENSIONS);
         scroll_text_into_view_and_click_a2a(&mut app, SET_SEC_MCP_A2A_TITLE);
         assert!(
             find_text_center_in_app(&app, SET_SEC_A2A_TITLE).is_some(),
-            "A2A Protocol section must render inside Settings Extensions & Sync tab at {vw}x{vh}"
+            "A2A Protocol section must render inside Peer Bridge plugin view at {vw}x{vh}"
         );
         let report: UiAnomalyReport =
             UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());

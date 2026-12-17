@@ -1218,7 +1218,11 @@ fn approval_gate_command_renders_exactly_once_and_deduplicates_across_state() {
         vec![gate.clone(), gate],
     );
     let _: FrameStats = settle_app_animations(&mut app);
-    let approve_btn_count: usize = count_visible_buttons_by_label(&app, BTN_APPROVE_ONCE);
+    let approve_lbl: &str = t(
+        state.active_locale_untracked(),
+        I18N_KEY_APPROVAL_ALLOW_ONCE,
+    );
+    let approve_btn_count: usize = count_visible_buttons_by_label(&app, approve_lbl);
     assert_eq!(
         approve_btn_count, 1,
         "pending approval gate must render exactly ONCE (not duplicated inline + dock)"
@@ -1237,7 +1241,7 @@ fn approval_gate_command_renders_exactly_once_and_deduplicates_across_state() {
         }],
     );
     let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(count_visible_buttons_by_label(&app, BTN_APPROVE_ONCE), 1);
+    assert_eq!(count_visible_buttons_by_label(&app, approve_lbl), 1);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 

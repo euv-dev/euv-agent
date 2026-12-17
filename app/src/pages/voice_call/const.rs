@@ -282,54 +282,6 @@ pub(crate) const VCALL_ORB_MUTE_RIBBON_B: Color = Color::rgb(203, 213, 225);
 /// Subtle slate specular tint for `Muted` mode.
 pub(crate) const VCALL_ORB_MUTE_SPEC: Color = Color::rgb(226, 232, 240);
 
-/// English status badge text when actively listening to microphone input.
-pub(crate) const VCALL_STATUS_LISTENING: &str = "Listening";
-
-/// English status badge text when AI TTS voice is speaking.
-pub(crate) const VCALL_STATUS_SPEAKING: &str = "Speaking";
-
-/// English status badge text when assistant is generating a response.
-pub(crate) const VCALL_STATUS_THINKING: &str = "Thinking";
-
-/// English status badge text when transcribing user speech.
-pub(crate) const VCALL_STATUS_TRANSCRIBING: &str = "Transcribing";
-
-/// English status badge text while connecting the call session.
-pub(crate) const VCALL_STATUS_CONNECTING: &str = "Connecting";
-
-/// English status badge text while the microphone is muted.
-pub(crate) const VCALL_STATUS_MUTED: &str = "Muted";
-
-/// English status badge text when a recoverable voice error occurs.
-pub(crate) const VCALL_STATUS_ERROR: &str = "Attention";
-
-/// English status badge text when the voice call is idle/ready.
-pub(crate) const VCALL_STATUS_READY: &str = "Ready";
-
-/// Simplified Chinese status badge text when listening.
-pub(crate) const VCALL_STATUS_ZH_LISTENING: &str = "聆听中";
-
-/// Simplified Chinese status badge text when speaking.
-pub(crate) const VCALL_STATUS_ZH_SPEAKING: &str = "播报中";
-
-/// Simplified Chinese status badge text when thinking.
-pub(crate) const VCALL_STATUS_ZH_THINKING: &str = "思考中";
-
-/// Simplified Chinese status badge text when transcribing.
-pub(crate) const VCALL_STATUS_ZH_TRANSCRIBING: &str = "识别中";
-
-/// Simplified Chinese status badge text when connecting.
-pub(crate) const VCALL_STATUS_ZH_CONNECTING: &str = "连接中";
-
-/// Simplified Chinese status badge text when muted.
-pub(crate) const VCALL_STATUS_ZH_MUTED: &str = "已静音";
-
-/// Simplified Chinese status badge text on recoverable error.
-pub(crate) const VCALL_STATUS_ZH_ERROR: &str = "异常提示";
-
-/// Simplified Chinese status badge text when ready.
-pub(crate) const VCALL_STATUS_ZH_READY: &str = "就绪";
-
 /// Fallback thread title label used in minimized voice call pills.
 pub(crate) const VCALL_SESSION_FALLBACK: &str = "Session";
 pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_BITS: u32 = 32;

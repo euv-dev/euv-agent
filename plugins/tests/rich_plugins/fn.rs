@@ -286,10 +286,7 @@ fn voice_plugin_status_commands_toggle_and_tool_schemas_work_cleanly() {
     );
     let stt_missing_res: PluginToolCallResult = reg.dispatch_tool_call(&stt_missing).unwrap();
     assert!(!stt_missing_res.get_ok());
-    reg.disable_plugin(PLUGIN_ID_BUILTIN_VOICE).unwrap();
-    assert!(!reg.is_enabled(PLUGIN_ID_BUILTIN_VOICE));
-    assert!(reg.find_enabled_view(VIEW_ID_VOICE).is_none());
-    reg.enable_plugin(PLUGIN_ID_BUILTIN_VOICE).unwrap();
+    assert!(reg.disable_plugin(PLUGIN_ID_BUILTIN_VOICE).is_err());
     assert!(reg.is_enabled(PLUGIN_ID_BUILTIN_VOICE));
     assert!(reg.find_enabled_view(VIEW_ID_VOICE).is_some());
     let skewed: Vec<DynamicTraceSpan> = build_execution_trace_spans(&[
