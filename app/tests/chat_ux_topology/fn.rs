@@ -3709,3 +3709,61 @@ fn round3_deferred_post_frame1_startup_runs_off_thread_without_blocking_cold_sta
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn round4_cold_start_first_frame_produces_non_blank_pixels_under_budget() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("round4-cold-start-gate-ws");
+    let home: PathBuf = make_app_temp_dir("round4-cold-start-gate-home");
+    seed_sample_workspace(&ws);
+    let t0: Instant = Instant::now();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+    let stats: FrameStats = app.step_frame().unwrap();
+    let cold_start_ms: f64 = t0.elapsed().as_secs_f64() * 1_000.0;
+    let non_blank_pixels: usize = app
+        .get_renderer()
+        .framebuffer()
+        .map(|fb: &Framebuffer| {
+            fb.get_pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px: &&[u8; 4]| px[0] != 255 || px[1] != 255 || px[2] != 255)
+                .count()
+        })
+        .unwrap_or(0);
+    assert!(stats.get_draw_batches() > 0);
+    assert!(
+        non_blank_pixels > 20_000,
+        "agent cold-start Frame 1 must paint real non-blank UI pixels, got {non_blank_pixels}"
+    );
+    assert!(
+        cold_start_ms < 2_500.0,
+        "agent cold-start Frame 1 exceeded debug white-screen ceiling: {cold_start_ms:.1}ms"
+    );
+    let audit: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        audit.get_error_count(),
+        0,
+        "agent cold-start 16-rule UI anomaly audit failed: {:?}",
+        audit.get_findings()
+    );
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

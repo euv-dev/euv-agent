@@ -346,7 +346,7 @@ pub(crate) const SHELL_MOBILE_SHEET_WIDTH_PERCENT: f32 = 98.0;
 pub(crate) const SHELL_MOBILE_SHEET_MAX_H_PERCENT: f32 = 94.0;
 
 /// Logical width in pixels for the top header overflow actions popover menu (`232px`).
-pub(crate) const SHELL_OVERFLOW_MENU_WIDTH_PX: f32 = 232.0;
+pub(crate) const SHELL_OVERFLOW_MENU_WIDTH_PX: f32 = 268.0;
 
 /// Compact logical row height in pixels for top header overflow menu items (`34px`).
 pub(crate) const SHELL_OVERFLOW_MENU_ITEM_H_PX: f32 = 34.0;

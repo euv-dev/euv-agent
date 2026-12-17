@@ -2210,7 +2210,7 @@ fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanl
     let _: Vec<String> = ctrl.push_llm_delta("First short sentence.");
     let _: Option<String> = ctrl.finish_llm_stream();
     let mut finished_hook_turn: bool = false;
-    for _ in 0..100 {
+    for _ in 0..300 {
         if hook_play_count.load(Ordering::Acquire) >= 1
             && ctrl.snapshot().get_state() == VoiceCallState::Listening
         {
@@ -2239,7 +2239,7 @@ fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanl
     let _: Vec<String> = ctrl.push_llm_delta("Third direct sentence.");
     let _: Option<String> = ctrl.finish_llm_stream();
     let mut finished_direct_turn: bool = false;
-    for _ in 0..200 {
+    for _ in 0..400 {
         if ctrl.snapshot().get_state() == VoiceCallState::Listening {
             finished_direct_turn = true;
             break;

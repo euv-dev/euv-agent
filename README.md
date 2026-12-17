@@ -51,7 +51,7 @@ cargo run --manifest-path ../euv/Cargo.toml -p euv-cli -- build \
   --target macos --release --installer --app-name "Euv Agent" --bundle-id dev.euv.agent
 ```
 
-Run workspace checks and headless UI verification:
+Run workspace checks, cold-start non-blank first-frame gate, and 16-rule headless UI verification:
 
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
