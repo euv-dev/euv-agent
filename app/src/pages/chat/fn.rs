@@ -5540,7 +5540,9 @@ fn build_session_call_topology_parts(
             let _: Option<usize> = call_index_by_id.insert(rec.get_id().as_str(), idx);
         }
     }
+    let mut step_seq: usize = 0;
     for rec in merged_calls.into_iter() {
+        step_seq = step_seq.saturating_add(1);
         let st: TopologyNodeStatus = call_status_to_topology_status(rec.get_status());
         let is_running: bool = matches!(
             rec.get_status(),
@@ -5573,6 +5575,9 @@ fn build_session_call_topology_parts(
                 .get_total_duration_ms()
                 .saturating_add(rec.get_duration_ms());
             let next_st: TopologyNodeStatus = merge_topology_status(existing.get_status(), st);
+            if existing.get_first_seq() == 0 {
+                let _: &mut AgentTopologyNode = existing.set_first_seq(step_seq);
+            }
             let _: &mut AgentTopologyNode = existing
                 .set_status(next_st)
                 .set_call_count(next_calls)
@@ -5590,15 +5595,27 @@ fn build_session_call_topology_parts(
                 .set_latest_target(rec.get_name().clone())
                 .set_latest_preview(preview.clone())
                 .set_norm_x(0.5)
-                .set_norm_y(0.84);
+                .set_norm_y(0.84)
+                .set_first_seq(step_seq);
             let _: Option<AgentTopologyNode> = node_map.insert(target_id.clone(), node);
         }
-        let src_lower: String = rec.get_source_label().trim().to_ascii_lowercase();
-        let caller_id: String = if let Some(wid) = worker_ids_by_name.get(&src_lower) {
+        let src_trimmed: String = rec
+            .get_source_label()
+            .trim()
+            .trim_start_matches('@')
+            .to_ascii_lowercase();
+        let src_clean: &str = src_trimmed
+            .strip_prefix("subagent:")
+            .or_else(|| src_trimmed.strip_prefix("worker:"))
+            .or_else(|| src_trimmed.strip_prefix("swarm:"))
+            .unwrap_or(src_trimmed.as_str())
+            .trim();
+        let caller_id: String = if let Some(wid) = worker_ids_by_name.get(src_clean) {
             wid.clone()
         } else {
             CHAT_TOPOLOGY_NODE_COORDINATOR.to_string()
         };
+        let ordered_label: String = format!("#{step_seq} · {}", rec.get_name());
         upsert_topology_edge(
             &mut edge_map,
             &caller_id,
@@ -5606,8 +5623,13 @@ fn build_session_call_topology_parts(
             is_running,
             is_failed,
             rec.get_duration_ms(),
-            rec.get_name(),
+            &ordered_label,
         );
+        if let Some(edge) = edge_map.get_mut(&(caller_id.clone(), target_id.clone()))
+            && edge.get_first_seq() == 0
+        {
+            let _: &mut AgentTopologyEdge = edge.set_first_seq(step_seq);
+        }
         if let Some(coord) = node_map.get_mut(CHAT_TOPOLOGY_NODE_COORDINATOR) {
             let next_calls: usize = coord.get_call_count().saturating_add(1);
             let next_failed: usize = coord
@@ -5668,6 +5690,19 @@ fn position_topology_graph(
     let layer_count: usize = active_layers.len();
     let mut positioned_nodes: Vec<AgentTopologyNode> = Vec::new();
     for (layer_idx, mut band) in active_layers.into_iter().enumerate() {
+        band.sort_by(|a: &AgentTopologyNode, b: &AgentTopologyNode| {
+            let a_ord: usize = if a.get_first_seq() == 0 {
+                usize::MAX
+            } else {
+                a.get_first_seq()
+            };
+            let b_ord: usize = if b.get_first_seq() == 0 {
+                usize::MAX
+            } else {
+                b.get_first_seq()
+            };
+            a_ord.cmp(&b_ord).then_with(|| a.get_id().cmp(b.get_id()))
+        });
         let norm_y: f32 = match layer_count {
             1 => 0.50,
             2 => {
@@ -5690,7 +5725,23 @@ fn position_topology_graph(
         }
         positioned_nodes.extend(band);
     }
-    let edges: Vec<AgentTopologyEdge> = edge_map.into_values().collect();
+    let mut edges: Vec<AgentTopologyEdge> = edge_map.into_values().collect();
+    edges.sort_by(|a: &AgentTopologyEdge, b: &AgentTopologyEdge| {
+        let a_ord: usize = if a.get_first_seq() == 0 {
+            usize::MAX
+        } else {
+            a.get_first_seq()
+        };
+        let b_ord: usize = if b.get_first_seq() == 0 {
+            usize::MAX
+        } else {
+            b.get_first_seq()
+        };
+        a_ord
+            .cmp(&b_ord)
+            .then_with(|| a.get_from_id().cmp(b.get_from_id()))
+            .then_with(|| a.get_to_id().cmp(b.get_to_id()))
+    });
     AgentCallTopologyGraph::new(positioned_nodes, edges, live_active)
 }
 

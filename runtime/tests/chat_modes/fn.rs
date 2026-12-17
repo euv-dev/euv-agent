@@ -250,4 +250,53 @@ fn goal_loop_evaluator_handles_complete_cancelled_auto_audit_and_limit() {
     let unbounded_tick: String = GoalLoopEvaluator::build_loop_tick_prompt("Check CI", 4, 0);
     assert!(unbounded_tick.contains("#4"));
     assert!(unbounded_tick.contains("Check CI"));
+    let unbounded_goal: GoalTurnDecision =
+        GoalLoopEvaluator::evaluate_goal_turn_output("Still working on round 10", 25, 0);
+    assert!(matches!(
+        unbounded_goal,
+        GoalTurnDecision::ContinueWithAudit(_)
+    ));
+
+    let swarm_engine: SwarmBoardEngine = SwarmBoardEngine::create();
+    let _: SwarmBoardSnapshot = swarm_engine.start_swarm("Auto Swarm", "Ship all modules");
+    let _: u64 = swarm_engine.add_worker("coder", "Coder", "Implement core");
+    let active_snap: SwarmBoardSnapshot = swarm_engine.snapshot();
+    assert!(matches!(
+        SwarmBoardEngine::evaluate_swarm_turn_output(
+            "All good <!-- SWARM_COMPLETE -->",
+            &active_snap,
+            0
+        ),
+        GoalTurnDecision::ContinueWithAudit(_)
+    ));
+    let _: u64 = swarm_engine.post_message("coder", "[done] Finished implementation");
+    let done_snap: SwarmBoardSnapshot = swarm_engine.snapshot();
+    assert!(matches!(
+        SwarmBoardEngine::evaluate_swarm_turn_output("Summary without sentinel", &done_snap, 0),
+        GoalTurnDecision::ContinueWithAudit(_)
+    ));
+    assert!(matches!(
+        SwarmBoardEngine::evaluate_swarm_turn_output(
+            "Verified <!-- SWARM_COMPLETE -->",
+            &done_snap,
+            1
+        ),
+        GoalTurnDecision::ContinueWithAudit(_)
+    ));
+    assert_eq!(
+        SwarmBoardEngine::evaluate_swarm_turn_output(
+            "Verified <!-- SWARM_COMPLETE -->",
+            &done_snap,
+            0
+        ),
+        GoalTurnDecision::Complete
+    );
+    assert_eq!(
+        SwarmBoardEngine::evaluate_swarm_turn_output(
+            "Aborted <!-- SWARM_CANCELLED -->",
+            &done_snap,
+            1
+        ),
+        GoalTurnDecision::Cancelled
+    );
 }

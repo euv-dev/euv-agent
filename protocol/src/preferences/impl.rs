@@ -40,6 +40,9 @@ impl Default for UserPreferences {
             ui_locale: AppLocale::Auto,
             auto_hide_chrome_on_scroll: DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL,
             output_level: ChatOutputLevel::AiOnly,
+            right_explorer_width_px: DEFAULT_RIGHT_EXPLORER_WIDTH_PX,
+            code_viewer_width_px: DEFAULT_CODE_VIEWER_WIDTH_PX,
+            max_subagents: DEFAULT_MAX_SUBAGENTS,
         }
     }
 }
@@ -336,6 +339,24 @@ impl UserPreferences {
             MAX_AUTO_COMPACT_KEEP_RECENT_TURNS,
         );
         let _: &mut Self = out.set_auto_compact_keep_recent_turns(clean_keep);
+        let raw_exp_w: f32 = out.get_right_explorer_width_px();
+        let clean_exp_w: f32 = if raw_exp_w.is_finite() {
+            raw_exp_w.clamp(MIN_RIGHT_EXPLORER_WIDTH_PX, MAX_RIGHT_EXPLORER_WIDTH_PX)
+        } else {
+            DEFAULT_RIGHT_EXPLORER_WIDTH_PX
+        };
+        let _: &mut Self = out.set_right_explorer_width_px(clean_exp_w);
+        let raw_code_w: f32 = out.get_code_viewer_width_px();
+        let clean_code_w: f32 = if raw_code_w.is_finite() {
+            raw_code_w.clamp(MIN_CODE_VIEWER_WIDTH_PX, MAX_CODE_VIEWER_WIDTH_PX)
+        } else {
+            DEFAULT_CODE_VIEWER_WIDTH_PX
+        };
+        let _: &mut Self = out.set_code_viewer_width_px(clean_code_w);
+        let clean_subagents: usize = out
+            .get_max_subagents()
+            .clamp(MIN_MAX_SUBAGENTS, MAX_MAX_SUBAGENTS);
+        let _: &mut Self = out.set_max_subagents(clean_subagents);
         out
     }
 }

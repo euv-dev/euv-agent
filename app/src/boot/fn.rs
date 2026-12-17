@@ -114,6 +114,9 @@ pub(crate) fn create_agent_app_with_viewport(
         .set_size(init_w, init_h)
         .set_render(render_cfg)
         .set_icon(Some(EuvBrandLogo::image()));
+    if init_w >= 900 && init_h >= 640 {
+        let _: &mut WindowConfig = window_cfg.set_min_window_size(900, 640);
+    }
     let mut app_cfg: AppConfig =
         AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
     app_cfg.set_window(window_cfg);
@@ -210,6 +213,9 @@ pub(crate) fn create_agent_app_for_platform_with_home(
         .set_size(init_w, init_h)
         .set_render(render_cfg)
         .set_icon(Some(EuvBrandLogo::image()));
+    if init_w >= 900 && init_h >= 640 {
+        let _: &mut WindowConfig = window_cfg.set_min_window_size(900, 640);
+    }
     let mut app_cfg: AppConfig =
         AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
     app_cfg.set_window(window_cfg);

@@ -348,14 +348,19 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
         .iter()
         .filter(|m: &&Value| m.get(JKEY_ROLE).and_then(|v: &Value| v.as_str()) == Some(JVAL_SYSTEM))
         .collect();
-    assert_eq!(first_system_msgs.len(), 1);
+    assert!((1..=2).contains(&first_system_msgs.len()));
     let first_system_content: &str = first_system_msgs[0]
         .get(JKEY_CONTENT)
         .and_then(|v: &Value| v.as_str())
         .unwrap();
+    let combined_system_content: String = first_system_msgs
+        .iter()
+        .filter_map(|m: &&Value| m.get(JKEY_CONTENT).and_then(|v: &Value| v.as_str()))
+        .collect::<Vec<&str>>()
+        .join("\n\n");
     assert!(first_system_content.starts_with(BUILTIN_AGENT_EXECUTION_PROMPT));
-    assert!(first_system_content.contains("Be concise."));
-    assert!(first_system_content.contains(PermissionMode::AskAlways.display_label()));
+    assert!(combined_system_content.contains("Be concise."));
+    assert!(combined_system_content.contains(PermissionMode::AskAlways.display_label()));
     assert_eq!(turn.get_tool_calls_executed(), 0);
     assert_eq!(turn.get_pending_approvals().len(), 1);
     let apr: &LlmPendingApproval = &turn.get_pending_approvals()[0];
@@ -442,12 +447,13 @@ fn tool_call_requiring_approval_pauses_immediately_with_clean_suspended_convo() 
         .iter()
         .filter(|m: &&Value| m.get("role").and_then(|v: &Value| v.as_str()) == Some("system"))
         .collect();
-    assert_eq!(system_msgs2.len(), 1);
+    assert!((1..=2).contains(&system_msgs2.len()));
     assert_eq!(system_msgs2[0], &msgs2[0]);
-    let merged_system_content: &str = system_msgs2[0]
-        .get(JKEY_CONTENT)
-        .and_then(|v: &Value| v.as_str())
-        .unwrap();
+    let merged_system_content: String = system_msgs2
+        .iter()
+        .filter_map(|m: &&Value| m.get(JKEY_CONTENT).and_then(|v: &Value| v.as_str()))
+        .collect::<Vec<&str>>()
+        .join("\n\n");
     assert!(merged_system_content.starts_with(BUILTIN_AGENT_EXECUTION_PROMPT));
     assert!(merged_system_content.contains("Be concise."));
     assert!(merged_system_content.contains(PermissionMode::AskAlways.display_label()));
@@ -2499,7 +2505,10 @@ fn anthropic_payload_emits_exact_three_point_ephemeral_cache_control_and_openai_
     assert_eq!(key1, key3);
     assert_eq!(key3, resp_key3);
     let other_thread: Vec<LlmChatMessage> = vec![
-        LlmChatMessage::new(LlmMessageRole::System, "Static KV contract.".to_string()),
+        LlmChatMessage::new(
+            LlmMessageRole::System,
+            "Different workspace KV contract.".to_string(),
+        ),
         LlmChatMessage::new(LlmMessageRole::User, "Different thread prompt.".to_string()),
     ];
     let (_, other_body): (String, Value) = ProviderStepResponse::build_provider_request_payload(
@@ -3093,13 +3102,13 @@ fn prompt_cache_99_anthropic_four_breakpoint_rolling_cache_and_separate_volatile
             .and_then(|v: &Value| v.as_str()),
         Some("Immutable Block 0")
     );
-    assert!(sys_blocks_a[0].get(JKEY_CACHE_CONTROL).is_none());
     assert_eq!(
-        sys_blocks_a[1]
+        sys_blocks_a[0]
             .pointer("/cache_control/type")
             .and_then(|v: &Value| v.as_str()),
         Some(JVAL_EPHEMERAL)
     );
+    assert!(sys_blocks_a[1].get(JKEY_CACHE_CONTROL).is_none());
 
     let msgs_a: &[Value] = body_a
         .get(JKEY_MESSAGES)
@@ -3486,4 +3495,619 @@ fn multi_step_turn_tracks_final_step_context_size_separately_from_cumulative_pro
     assert_eq!(turn.get_cache_read_tokens(), 20_600);
     assert!(turn.get_coordination_metrics().cache_hit_rate_pct() >= 63);
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn live_http11_chunked_sse_transport_streams_tokens_before_eof_and_handles_redirects() {
+    let parsed_v4: ParsedStreamUrl =
+        parse_stream_http_url("http://127.0.0.1:8080/v1/chat/completions?foo=1")
+            .expect("parse http url");
+    assert!(!parsed_v4.is_https);
+    assert_eq!(parsed_v4.host, "127.0.0.1");
+    assert_eq!(parsed_v4.port, 8080);
+    assert_eq!(parsed_v4.host_header, "127.0.0.1:8080");
+    assert_eq!(parsed_v4.path_and_query, "/v1/chat/completions?foo=1");
+    let parsed_v6: ParsedStreamUrl =
+        parse_stream_http_url("https://[::1]/v1/messages").expect("parse ipv6 https");
+    assert!(parsed_v6.is_https);
+    assert_eq!(parsed_v6.host, "::1");
+    assert_eq!(parsed_v6.port, 443);
+    assert_eq!(parsed_v6.host_header, "[::1]");
+    assert!(parse_stream_http_url("ftp://example.com/x").is_err());
+
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind live sse mock");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let chunk1_seen: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let chunk1_seen_srv: Arc<AtomicBool> = Arc::clone(&chunk1_seen);
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().expect("accept");
+        let mut req_buf: [u8; 4096] = [0_u8; 4096];
+        let _: io::Result<usize> = stream.read(&mut req_buf);
+        let head: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+        stream.write_all(head.as_bytes()).expect("write head");
+        let sse1: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n";
+        let frame1: String = format!("{:x}\r\n{sse1}\r\n", sse1.len());
+        stream.write_all(frame1.as_bytes()).expect("write chunk 1");
+        stream.flush().expect("flush chunk 1");
+        let wait_start: Instant = Instant::now();
+        while !chunk1_seen_srv.load(Ordering::Acquire)
+            && wait_start.elapsed() < Duration::from_secs(3)
+        {
+            sleep(Duration::from_millis(10));
+        }
+        let sse2: &str =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"live!\"}}]}\n\ndata: [DONE]\n\n";
+        let frame2: String = format!("{:x}\r\n{sse2}\r\n0\r\n\r\n", sse2.len());
+        stream.write_all(frame2.as_bytes()).expect("write chunk 2");
+        stream.flush().expect("flush chunk 2");
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "live-sse".to_string(),
+        "Live SSE".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-live".to_string(),
+        "gpt-5".to_string(),
+    );
+    let client: HttpClient = build_llm_http_client(10);
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Say hello live".to_string(),
+    )];
+    let mut received: Vec<String> = Vec::new();
+    let step: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-live",
+        &msgs,
+        &[],
+        (true, &cancel),
+        &mut |is_reasoning: bool, slice: &str| {
+            if !is_reasoning {
+                received.push(slice.to_string());
+                if slice.contains("Hello ") {
+                    chunk1_seen.store(true, Ordering::Release);
+                }
+            }
+        },
+    )
+    .expect("live streaming call");
+    srv_handle.join().expect("join server");
+    assert!(
+        chunk1_seen.load(Ordering::Acquire),
+        "chunk 1 must arrive live before server transmits chunk 2"
+    );
+    assert_eq!(received.concat(), "Hello live!");
+    assert_eq!(step.get_text(), "Hello live!");
+
+    let json_listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind json mock");
+    let json_addr: SocketAddr = json_listener.local_addr().expect("json addr");
+    let json_srv: JoinHandle<()> = spawn(move || {
+        for req_idx in 0..3_usize {
+            let (mut s, _): (TcpStream, SocketAddr) = json_listener.accept().expect("accept");
+            let mut req_buf: [u8; 4096] = [0_u8; 4096];
+            let _: io::Result<usize> = s.read(&mut req_buf);
+            let resp: String = match req_idx {
+                0 => "HTTP/1.1 307 Temporary Redirect\r\nLocation: /v1/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                1 => {
+                    let body: &str = r#"{"choices":[{"message":{"role":"assistant","content":"json-fallback-ok"}}]}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                }
+                _ => {
+                    let body: &str = r#"{"error":{"message":"rate limited"}}"#;
+                    format!(
+                        "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                }
+            };
+            s.write_all(resp.as_bytes()).expect("write resp");
+            s.flush().expect("flush resp");
+        }
+    });
+    let json_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "live-json".to_string(),
+        "Live JSON".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{json_addr}/v1"),
+        "sk-live".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut fallback_chunks: Vec<String> = Vec::new();
+    let fb_step: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &json_profile,
+        "sk-live",
+        &msgs,
+        &[],
+        (true, &cancel),
+        &mut |_: bool, slice: &str| {
+            fallback_chunks.push(slice.to_string());
+        },
+    )
+    .expect("redirect + json fallback");
+    assert_eq!(fb_step.get_text(), "json-fallback-ok");
+    assert_eq!(fallback_chunks.concat(), "json-fallback-ok");
+    let err_res: Result<ProviderStepResponse, String> = call_provider_once_streaming_dispatch(
+        &client,
+        &json_profile,
+        "sk-live",
+        &msgs,
+        &[],
+        (true, &cancel),
+        &mut |_: bool, _: &str| {},
+    );
+    assert!(err_res.is_err());
+    assert!(err_res.unwrap_err().contains("429"));
+    json_srv.join().expect("join json srv");
+}
+
+#[test]
+fn prompt_cache_key_and_prefixes_remain_invariant_across_compact_and_thinking_effort() {
+    let mut oai_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "oai-cache".to_string(),
+        "OpenAI Cache".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "https://api.openai.com/v1".to_string(),
+        "sk-test".to_string(),
+        "gpt-5".to_string(),
+    );
+    let pre_compact: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(
+            LlmMessageRole::System,
+            "Immutable static system prefix".to_string(),
+        ),
+        LlmChatMessage::new(LlmMessageRole::System, "Dynamic skills: A".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "Original first turn".to_string()),
+    ];
+    let post_compact: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(
+            LlmMessageRole::System,
+            "Immutable static system prefix".to_string(),
+        ),
+        LlmChatMessage::new(LlmMessageRole::System, "Dynamic skills: B".to_string()),
+        LlmChatMessage::new(
+            LlmMessageRole::User,
+            "[Compacted Summary] Archived 12 turns.".to_string(),
+        ),
+    ];
+    let key_before: String = derive_prompt_cache_key(&oai_profile, &pre_compact);
+    let key_after_compact: String = derive_prompt_cache_key(&oai_profile, &post_compact);
+    assert_eq!(key_before, key_after_compact);
+    let _: &mut ModelProviderProfile = oai_profile.set_reasoning_effort(ReasoningEffort::High);
+    let key_high_effort: String = derive_prompt_cache_key(&oai_profile, &post_compact);
+    assert_eq!(key_before, key_high_effort);
+
+    let (_, oai_body_a): (String, Value) =
+        ProviderStepResponse::build_provider_request_payload(&oai_profile, &pre_compact, &[], true);
+    let (_, oai_body_b): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &oai_profile,
+        &post_compact,
+        &[],
+        true,
+    );
+    assert_eq!(
+        oai_body_a.pointer("/messages/0"),
+        oai_body_b.pointer("/messages/0"),
+        "leading static system message must remain byte-identical across dynamic context and /compact"
+    );
+
+    let mut anth_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "anth-cache".to_string(),
+        "Anthropic Cache".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.anthropic.com".to_string(),
+        "sk-ant".to_string(),
+        "claude-sonnet-4".to_string(),
+    );
+    let _: &mut ModelProviderProfile = anth_profile
+        .set_max_tokens(16_384)
+        .set_reasoning_effort(ReasoningEffort::High);
+    let (_, anth_body): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &anth_profile,
+        &post_compact,
+        &[],
+        true,
+    );
+    assert_eq!(
+        anth_body
+            .pointer("/system/0/cache_control/type")
+            .and_then(Value::as_str),
+        Some(JVAL_EPHEMERAL)
+    );
+    assert_eq!(
+        anth_body.pointer("/thinking/type").and_then(Value::as_str),
+        Some("enabled")
+    );
+    assert_eq!(
+        anth_body
+            .pointer("/thinking/budget_tokens")
+            .and_then(Value::as_u64),
+        Some(12_288)
+    );
+
+    let mut resp_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "resp-cache".to_string(),
+        "Responses Cache".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        "https://api.openai.com/v1".to_string(),
+        "sk-test".to_string(),
+        "o3".to_string(),
+    );
+    let _: &mut ModelProviderProfile = resp_profile.set_reasoning_effort(ReasoningEffort::Medium);
+    let (_, resp_body): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &resp_profile,
+        &post_compact,
+        &[],
+        true,
+    );
+    assert_eq!(
+        resp_body
+            .pointer("/reasoning/effort")
+            .and_then(Value::as_str),
+        Some("medium")
+    );
+}
+
+#[test]
+fn live_stream_url_parser_chunked_reader_and_cancel_edge_cases() {
+    let parsed_def_https: ParsedStreamUrl =
+        parse_stream_http_url("https://api.example.com").expect("https default port");
+    assert!(parsed_def_https.is_https);
+    assert_eq!(parsed_def_https.port, 443);
+    assert_eq!(parsed_def_https.host_header, "api.example.com");
+    assert_eq!(parsed_def_https.path_and_query, "/");
+
+    let parsed_query: ParsedStreamUrl =
+        parse_stream_http_url("http://127.0.0.1?foo=1").expect("query only");
+    assert!(!parsed_query.is_https);
+    assert_eq!(parsed_query.port, 80);
+    assert_eq!(parsed_query.path_and_query, "/?foo=1");
+
+    let parsed_v6_def: ParsedStreamUrl =
+        parse_stream_http_url("https://[::1]/v1").expect("ipv6 default port");
+    assert_eq!(parsed_v6_def.host_header, "[::1]");
+    assert_eq!(parsed_v6_def.port, 443);
+
+    assert!(parse_stream_http_url("ftp://example.com").is_err());
+    assert!(parse_stream_http_url("http:///only-path").is_err());
+    assert!(parse_stream_http_url("http://[::1").is_err());
+    assert!(parse_stream_http_url("http://[::1]:bad/v1").is_err());
+    assert!(parse_stream_http_url("http://example.com:bad/v1").is_err());
+    assert!(parse_stream_http_url("http://:8080/v1").is_err());
+
+    let chunked_data: &[u8] = b"5;ext=1\r\nHello\r\n0\r\nX-Trailer: 1\r\n\r\n";
+    let mut reader: HttpChunkedReader<io::Cursor<&[u8]>> =
+        HttpChunkedReader::new(io::Cursor::new(chunked_data));
+    let mut decoded: String = String::new();
+    let _: usize = reader.read_to_string(&mut decoded).expect("decode chunked");
+    assert_eq!(decoded, "Hello");
+    let mut zero_buf: [u8; 4] = [0_u8; 4];
+    assert_eq!(reader.read(&mut zero_buf).expect("eof read"), 0);
+
+    let mut bad_hex: HttpChunkedReader<io::Cursor<&[u8]>> =
+        HttpChunkedReader::new(io::Cursor::new(b"ZZZZ\r\nabc\r\n".as_slice()));
+    let mut scratch: Vec<u8> = Vec::new();
+    assert!(bad_hex.read_to_end(&mut scratch).is_err());
+
+    let mut eof_chunk: HttpChunkedReader<io::Cursor<&[u8]>> =
+        HttpChunkedReader::new(io::Cursor::new(b"".as_slice()));
+    assert_eq!(eof_chunk.read(&mut zero_buf).expect("empty eof"), 0);
+
+    let cancel_now: AtomicBool = AtomicBool::new(true);
+    let mut cancel_reader: CancelAwareStreamReader<'_, io::Cursor<&[u8]>> =
+        CancelAwareStreamReader {
+            inner: io::Cursor::new(b"abc".as_slice()),
+            cancel_flag: &cancel_now,
+            idle_timeout: Duration::from_secs(1),
+        };
+    assert_eq!(cancel_reader.read(&mut zero_buf).expect("cancelled"), 0);
+
+    let cancel_flag: AtomicBool = AtomicBool::new(false);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind relative redirect");
+    let addr: SocketAddr = listener.local_addr().expect("addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for idx in 0..2_usize {
+            let (mut s, _): (TcpStream, SocketAddr) = listener.accept().expect("accept");
+            let mut req_buf: [u8; 4096] = [0_u8; 4096];
+            let _: io::Result<usize> = s.read(&mut req_buf);
+            let resp: &str = if idx == 0 {
+                "HTTP/1.1 302 Found\r\nLocation: next/step\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            } else {
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"rel-ok\"}}]}\n\n"
+            };
+            s.write_all(resp.as_bytes()).expect("write");
+            s.flush().expect("flush");
+        }
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "rel-redir".to_string(),
+        "Rel Redir".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-rel".to_string(),
+        "gpt-5".to_string(),
+    );
+    let client: HttpClient = build_llm_http_client(5);
+    let msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "ping".to_string(),
+    )];
+    let res: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-rel",
+        &msgs,
+        &[],
+        (true, &cancel_flag),
+        &mut |_: bool, _: &str| {},
+    )
+    .expect("relative redirect + non-chunked sse");
+    assert_eq!(res.get_text(), "rel-ok");
+    srv.join().expect("join rel srv");
+
+    let cancelled_res: Result<ProviderStepResponse, String> = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-rel",
+        &msgs,
+        &[],
+        (true, &cancel_now),
+        &mut |_: bool, _: &str| {},
+    );
+    assert!(cancelled_res.is_err());
+}
+
+#[test]
+fn live_stream_http_edge_cases_and_non_stream_fallback_paths() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind edge srv");
+    let addr: SocketAddr = listener.local_addr().expect("edge addr");
+    let json_with_reasoning: &str =
+        r#"{"choices":[{"message":{"reasoning_content":"step-1","content":"final-ok"}}]}"#;
+    let chunked_json_body: String = format!(
+        "{:x}\r\n{}\r\n0\r\n\r\n",
+        json_with_reasoning.len(),
+        json_with_reasoning
+    );
+    let plain_sse_body: &str =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"sniff-sse\"}}]}\n\ndata: [DONE]\n\n";
+    let redirect_target: String = format!("http://{addr}/v1/loop");
+    let responses: Vec<String> = vec![
+        format!(
+            "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{chunked_json_body}"
+        ),
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{plain_sse_body}"
+        ),
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 3\r\nConnection: close\r\n\r\n   ".to_string(),
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nboom\r\n0\r\n\r\n".to_string(),
+        String::new(),
+        "NOTHTTP\r\n\r\n".to_string(),
+        format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_with_reasoning}",
+            json_with_reasoning.len()
+        ),
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{plain_sse_body}",
+            plain_sse_body.len()
+        ),
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{plain_sse_body}",
+            plain_sse_body.len()
+        ),
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 3\r\nConnection: close\r\n\r\n   ".to_string(),
+    ];
+    let srv: JoinHandle<()> = spawn(move || {
+        for raw_resp in responses {
+            let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().expect("accept edge");
+            let mut req_buf: [u8; 4096] = [0_u8; 4096];
+            let _: io::Result<usize> = stream.read(&mut req_buf);
+            if !raw_resp.is_empty() {
+                let _: io::Result<()> = stream.write_all(raw_resp.as_bytes());
+                let _: io::Result<()> = stream.flush();
+            }
+        }
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "edge-http".to_string(),
+        "Edge HTTP".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-edge".to_string(),
+        "gpt-5".to_string(),
+    );
+    let client: HttpClient = build_llm_http_client(5);
+    let msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "edge".to_string(),
+    )];
+    let cancel: AtomicBool = AtomicBool::new(false);
+
+    let mut seen_reasoning: Vec<String> = Vec::new();
+    let mut seen_text: Vec<String> = Vec::new();
+    let r_chunked: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-edge",
+        &msgs,
+        &[],
+        (true, &cancel),
+        &mut |is_r: bool, s: &str| {
+            if is_r {
+                seen_reasoning.push(s.to_string());
+            } else {
+                seen_text.push(s.to_string());
+            }
+        },
+    )
+    .expect("100 continue + chunked json");
+    assert_eq!(r_chunked.get_text(), "final-ok");
+    assert_eq!(seen_reasoning, vec!["step-1".to_string()]);
+    assert_eq!(seen_text, vec!["final-ok".to_string()]);
+
+    let r_sniff: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-edge",
+        &msgs,
+        &[],
+        (true, &cancel),
+        &mut |_: bool, _: &str| {},
+    )
+    .expect("plain sse sniff");
+    assert_eq!(r_sniff.get_text(), "sniff-sse");
+
+    assert!(
+        call_provider_once_streaming_dispatch(
+            &client,
+            &profile,
+            "sk-edge",
+            &msgs,
+            &[],
+            (true, &cancel),
+            &mut |_: bool, _: &str| {},
+        )
+        .is_err()
+    );
+    assert!(
+        call_provider_once_streaming_dispatch(
+            &client,
+            &profile,
+            "sk-edge",
+            &msgs,
+            &[],
+            (true, &cancel),
+            &mut |_: bool, _: &str| {},
+        )
+        .is_err()
+    );
+    let r_chunked_err: String = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-edge",
+        &msgs,
+        &[],
+        (true, &cancel),
+        &mut |_: bool, _: &str| {},
+    )
+    .expect_err("chunked 500");
+    assert!(r_chunked_err.contains("boom"));
+    assert!(
+        call_provider_once_streaming_dispatch(
+            &client,
+            &profile,
+            "sk-edge",
+            &msgs,
+            &[],
+            (true, &cancel),
+            &mut |_: bool, _: &str| {},
+        )
+        .is_err()
+    );
+    assert!(
+        call_provider_once_streaming_dispatch(
+            &client,
+            &profile,
+            "sk-edge",
+            &msgs,
+            &[],
+            (true, &cancel),
+            &mut |_: bool, _: &str| {},
+        )
+        .is_err()
+    );
+    let r_redir_loop: Result<ProviderStepResponse, String> = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-edge",
+        &msgs,
+        &[],
+        (true, &cancel),
+        &mut |_: bool, _: &str| {},
+    );
+    assert!(r_redir_loop.is_err());
+
+    let mut non_stream_r: Vec<String> = Vec::new();
+    let mut non_stream_t: Vec<String> = Vec::new();
+    let r_ns_json: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-edge",
+        &msgs,
+        &[],
+        (false, &cancel),
+        &mut |is_r: bool, s: &str| {
+            if is_r {
+                non_stream_r.push(s.to_string());
+            } else {
+                non_stream_t.push(s.to_string());
+            }
+        },
+    )
+    .expect("non-stream json");
+    assert_eq!(r_ns_json.get_text(), "final-ok");
+    assert_eq!(non_stream_r, vec!["step-1".to_string()]);
+    assert_eq!(non_stream_t, vec!["final-ok".to_string()]);
+
+    let r_ns_sse: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-edge",
+        &msgs,
+        &[],
+        (false, &cancel),
+        &mut |_: bool, _: &str| {},
+    )
+    .expect("non-stream sse content-type");
+    assert_eq!(r_ns_sse.get_text(), "sniff-sse");
+
+    let r_ns_sniff: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-edge",
+        &msgs,
+        &[],
+        (false, &cancel),
+        &mut |_: bool, _: &str| {},
+    )
+    .expect("non-stream sse sniff");
+    assert_eq!(r_ns_sniff.get_text(), "sniff-sse");
+
+    assert!(
+        call_provider_once_streaming_dispatch(
+            &client,
+            &profile,
+            "sk-edge",
+            &msgs,
+            &[],
+            (false, &cancel),
+            &mut |_: bool, _: &str| {},
+        )
+        .is_err()
+    );
+    assert!(
+        call_provider_once_streaming_dispatch(
+            &client,
+            &profile,
+            "sk-edge",
+            &msgs,
+            &[],
+            (false, &cancel),
+            &mut |_: bool, _: &str| {},
+        )
+        .is_err()
+    );
+    srv.join().expect("join edge srv");
 }

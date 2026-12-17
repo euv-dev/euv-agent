@@ -2563,7 +2563,16 @@ fn inject_loop_guard_hint(tool_json: &str, hint: &str) -> String {
 ///
 /// - `Result<(DynamicUiBlock, String), String>` - Validated [`DynamicUiBlock`] and compact receipt JSON, or a validation diagnostic.
 pub(crate) fn execute_render_euv_ui_tool(args: &Value) -> Result<(DynamicUiBlock, String), String> {
-    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(args)?;
+    let block: DynamicUiBlock = if let Some(openui_src) = args
+        .get("openui")
+        .or_else(|| args.get("openui_lang"))
+        .and_then(Value::as_str)
+        && !openui_src.trim().is_empty()
+    {
+        OpenUiLangParser::compile_to_block(openui_src, false)?
+    } else {
+        DynamicUiBlock::parse_payload(args)?
+    };
     let kind: &str = block.component_kind();
     let receipt: Value = json_obj(vec![
         (JKEY_OK, Value::Bool(true)),
@@ -3018,7 +3027,7 @@ pub(crate) fn execute_agent_tool_call(
 ///
 /// - `HttpClient` - Configured synchronous HTTP client instance.
 #[cfg(not(target_arch = "wasm32"))]
-fn build_llm_http_client(timeout_secs: u64) -> HttpClient {
+pub(crate) fn build_llm_http_client(timeout_secs: u64) -> HttpClient {
     let timeout_ms: u64 = timeout_secs.saturating_mul(1000);
     let connect_ms: u64 = LLM_CONNECT_TIMEOUT_MS.min(timeout_ms);
     HttpClient::builder()
@@ -4137,8 +4146,7 @@ pub(crate) fn derive_prompt_cache_key(
         has_seed = true;
         hash = fnv1a_update(hash, first_sys.get_content().as_bytes());
         hash = fnv1a_update(hash, CACHE_KEY_SEP_RECORD);
-    }
-    if let Some(first_user) = messages
+    } else if let Some(first_user) = messages
         .iter()
         .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
     {
@@ -4455,24 +4463,37 @@ pub(crate) fn build_provider_request_payload(
     let cache_key: String = derive_prompt_cache_key(profile, messages);
     let (url, mut payload): (String, Value) = match profile.get_wire_api() {
         ProviderWireApi::OpenAiChat => {
-            let mut leading_sys_parts: Vec<&str> = Vec::new();
-            let mut non_leading_start: usize = 0;
-            while non_leading_start < messages.len()
-                && messages[non_leading_start].get_role() == LlmMessageRole::System
-            {
-                let content: &str = messages[non_leading_start].get_content().as_str();
-                if !content.trim().is_empty() {
-                    leading_sys_parts.push(content);
-                }
-                non_leading_start += 1;
-            }
             let mut wire_msgs: Vec<Value> = Vec::with_capacity(messages.len());
-            if !leading_sys_parts.is_empty() {
-                let merged_sys: String = leading_sys_parts.join("\n\n");
-                wire_msgs.push(json_obj(vec![
-                    (JKEY_ROLE, jstr(JVAL_SYSTEM)),
-                    (JKEY_CONTENT, jstr(&merged_sys)),
-                ]));
+            let mut non_leading_start: usize = 0;
+            if let Some(first_sys) = messages
+                .first()
+                .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::System)
+            {
+                let first_text: &str = first_sys.get_content().as_str();
+                if !first_text.trim().is_empty() {
+                    wire_msgs.push(json_obj(vec![
+                        (JKEY_ROLE, jstr(JVAL_SYSTEM)),
+                        (JKEY_CONTENT, jstr(first_text)),
+                    ]));
+                }
+                non_leading_start = 1;
+                let mut trailing_sys_parts: Vec<&str> = Vec::new();
+                while non_leading_start < messages.len()
+                    && messages[non_leading_start].get_role() == LlmMessageRole::System
+                {
+                    let content: &str = messages[non_leading_start].get_content().as_str();
+                    if !content.trim().is_empty() {
+                        trailing_sys_parts.push(content);
+                    }
+                    non_leading_start += 1;
+                }
+                if !trailing_sys_parts.is_empty() {
+                    let merged_dynamic: String = trailing_sys_parts.join("\n\n");
+                    wire_msgs.push(json_obj(vec![
+                        (JKEY_ROLE, jstr(JVAL_SYSTEM)),
+                        (JKEY_CONTENT, jstr(&merged_dynamic)),
+                    ]));
+                }
             }
             for m in messages[non_leading_start..].iter() {
                 let encoded: Value = match m.get_role() {
@@ -4673,6 +4694,15 @@ pub(crate) fn build_provider_request_payload(
             if !cache_key.is_empty() {
                 body_entries.push((JKEY_PROMPT_CACHE_KEY, jstr(&cache_key)));
             }
+            if profile.get_reasoning_effort() != ReasoningEffort::Default {
+                body_entries.push((
+                    "reasoning",
+                    json_obj(vec![(
+                        "effort",
+                        jstr(profile.get_reasoning_effort().as_str()),
+                    )]),
+                ));
+            }
             (format!("{base}/responses"), json_obj(body_entries))
         }
         ProviderWireApi::AnthropicMessages => {
@@ -4830,6 +4860,7 @@ pub(crate) fn build_provider_request_payload(
                 let mut sys_blocks: Vec<Value> = vec![json_obj(vec![
                     (JKEY_TYPE, jstr(JVAL_TEXT)),
                     (JKEY_TEXT, jstr(&sys_parts[0])),
+                    (JKEY_CACHE_CONTROL, ephemeral_cache_control()),
                 ])];
                 if sys_parts.len() > 1 {
                     let extra_sys_text: String = sys_parts[1..].join("\n\n");
@@ -4840,13 +4871,23 @@ pub(crate) fn build_provider_request_payload(
                         ]));
                     }
                 }
-                if let Some(last_sys) = sys_blocks.last_mut()
-                    && let Some(obj) = last_sys.as_object_mut()
-                {
-                    let _: Option<Value> =
-                        obj.insert(JKEY_CACHE_CONTROL.to_string(), ephemeral_cache_control());
-                }
                 body_entries.push((JKEY_SYSTEM, Value::Array(sys_blocks)));
+            }
+            if profile.get_reasoning_effort() != ReasoningEffort::Default && max_tokens > 1024 {
+                let desired_budget: u32 = match profile.get_reasoning_effort() {
+                    ReasoningEffort::Low => 2_048,
+                    ReasoningEffort::Medium => 6_144,
+                    ReasoningEffort::High => 12_288,
+                    ReasoningEffort::Default => 0,
+                };
+                let safe_budget: u32 = desired_budget.min(max_tokens.saturating_sub(256)).max(1024);
+                body_entries.push((
+                    "thinking",
+                    json_obj(vec![
+                        (JKEY_TYPE, jstr("enabled")),
+                        ("budget_tokens", Value::from(safe_budget)),
+                    ]),
+                ));
             }
             let endpoint: String = if base.ends_with(ANTHROPIC_V1_SUFFIX) {
                 format!("{base}/messages")
@@ -5089,23 +5130,487 @@ pub(crate) fn build_normalized_trace_spans(
     spans
 }
 
-/// Performs one HTTP turn against `profile` using `http-request` with SSE payload parsing and automatic JSON fallback, dispatching `(is_reasoning, chunk)` live.
+/// Parses an HTTP or HTTPS URL into host, port, `Host` header, and request path+query components.
 ///
 /// # Arguments
 ///
-/// - `&HttpClient` - Configured `http-request` HTTP client.
-/// - `&ModelProviderProfile` - Active provider profile.
-/// - `&str` - Resolved API key secret.
-/// - `&[LlmChatMessage]` - Conversation history payload.
-/// - `&[Value]` - Tool schema declarations.
-/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
-/// - `&mut ChunkFn` - Unified live callback invoked with `(false, visible_chunk)` or `(true, reasoning_chunk)`.
+/// - `&str` - Absolute `http://` or `https://` endpoint URL.
 ///
 /// # Returns
 ///
-/// - `Result<ProviderStepResponse, String>` - Assistant text, reasoning text, thinking blocks, requested tool calls, token counts, and truncation flags.
+/// - `Result<ParsedStreamUrl, String>` - Parsed endpoint components or validation error.
 #[cfg(not(target_arch = "wasm32"))]
-fn call_provider_once_streaming_dispatch<ChunkFn>(
+pub(crate) fn parse_stream_http_url(url: &str) -> Result<ParsedStreamUrl, String> {
+    let trimmed: &str = url.trim();
+    let (is_https, rest): (bool, &str) =
+        if let Some(after) = trimmed.strip_prefix(STREAM_URL_PREFIX_HTTPS) {
+            (true, after)
+        } else if let Some(after) = trimmed.strip_prefix(STREAM_URL_PREFIX_HTTP) {
+            (false, after)
+        } else {
+            return Err(format!("unsupported streaming URL scheme: `{trimmed}`"));
+        };
+    let (authority, path_and_query): (&str, String) = if let Some(slash_idx) = rest.find(['/', '?'])
+    {
+        let auth: &str = &rest[..slash_idx];
+        let tail: &str = &rest[slash_idx..];
+        let normalized_tail: String = if tail.starts_with('?') {
+            format!("/{tail}")
+        } else {
+            tail.to_string()
+        };
+        (auth, normalized_tail)
+    } else {
+        (rest, STREAM_DEFAULT_PATH.to_string())
+    };
+    if authority.is_empty() {
+        return Err(format!("missing host in streaming URL `{trimmed}`"));
+    }
+    let default_port: u16 = if is_https { 443 } else { 80 };
+    let (host, port, is_ipv6): (String, u16, bool) =
+        if let Some(after_open) = authority.strip_prefix('[') {
+            let close_idx: usize = after_open
+                .find(']')
+                .ok_or_else(|| format!("unterminated IPv6 host in `{trimmed}`"))?;
+            let host_part: String = after_open[..close_idx].to_string();
+            let after_close: &str = &after_open[close_idx + 1..];
+            let port_num: u16 = if let Some(port_str) = after_close.strip_prefix(':') {
+                port_str
+                    .parse::<u16>()
+                    .map_err(|_| format!("invalid port `{port_str}` in `{trimmed}`"))?
+            } else {
+                default_port
+            };
+            (host_part, port_num, true)
+        } else if let Some((host_part, port_str)) = authority.rsplit_once(':') {
+            let port_num: u16 = port_str
+                .parse::<u16>()
+                .map_err(|_| format!("invalid port `{port_str}` in `{trimmed}`"))?;
+            (host_part.to_string(), port_num, false)
+        } else {
+            (authority.to_string(), default_port, false)
+        };
+    if host.is_empty() {
+        return Err(format!("empty host in streaming URL `{trimmed}`"));
+    }
+    let host_header: String = if port == default_port {
+        if is_ipv6 {
+            format!("[{host}]")
+        } else {
+            host.clone()
+        }
+    } else if is_ipv6 {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    Ok(ParsedStreamUrl {
+        is_https,
+        host,
+        port,
+        host_header,
+        path_and_query,
+    })
+}
+
+/// Returns `true` when any outbound HTTP/HTTPS proxy environment variable is non-empty.
+///
+/// # Returns
+///
+/// - `bool` - `true` when requests should use the buffered proxy-aware client path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn has_http_proxy_env() -> bool {
+    HTTP_PROXY_ENV_KEYS.iter().any(|key: &&str| {
+        env::var(key)
+            .ok()
+            .is_some_and(|val: String| !val.trim().is_empty())
+    })
+}
+
+/// Returns the shared process-wide `rustls::ClientConfig` pinned to HTTP/1.1 ALPN.
+///
+/// # Returns
+///
+/// - `Arc<ClientConfig>` - Cached TLS client configuration with WebPKI root certificates.
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_llm_tls_config() -> Arc<ClientConfig> {
+    Arc::clone(SHARED_LLM_TLS_CONFIG.get_or_init(|| {
+        let roots: RootCertStore = RootCertStore::from_iter(TLS_SERVER_ROOTS.iter().cloned());
+        let mut cfg: ClientConfig = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Arc::new(cfg)
+    }))
+}
+
+/// Connects a plain TCP or rustls TLS stream to `parsed` with bounded connect/read/write timeouts.
+///
+/// # Arguments
+///
+/// - `&ParsedStreamUrl` - Parsed endpoint target.
+/// - `Duration` - TCP connection timeout.
+///
+/// # Returns
+///
+/// - `Result<LiveHttpStream, String>` - Connected bidirectional stream ready for HTTP/1.1 I/O.
+#[cfg(not(target_arch = "wasm32"))]
+fn connect_live_http_stream(
+    parsed: &ParsedStreamUrl,
+    connect_timeout: Duration,
+) -> Result<LiveHttpStream, String> {
+    let addrs: Vec<SocketAddr> = (parsed.host.as_str(), parsed.port)
+        .to_socket_addrs()
+        .map_err(|err: io::Error| {
+            format!(
+                "DNS resolve failed for `{}:{}`: {err}",
+                parsed.host, parsed.port
+            )
+        })?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!(
+            "no socket addresses resolved for `{}:{}`",
+            parsed.host, parsed.port
+        ));
+    }
+    let mut last_err: String = String::new();
+    let mut connected: Option<TcpStream> = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, connect_timeout) {
+            Ok(stream) => {
+                connected = Some(stream);
+                break;
+            }
+            Err(err) => {
+                last_err = format!("connect to `{addr}` failed: {err}");
+            }
+        }
+    }
+    let tcp: TcpStream = connected.ok_or(last_err)?;
+    let _: io::Result<()> = tcp.set_nodelay(true);
+    let _: io::Result<()> =
+        tcp.set_read_timeout(Some(Duration::from_millis(LIVE_STREAM_READ_POLL_MS)));
+    let _: io::Result<()> = tcp.set_write_timeout(Some(connect_timeout));
+    if !parsed.is_https {
+        return Ok(LiveHttpStream::Plain(tcp));
+    }
+    let server_name: ServerName<'static> = match ServerName::try_from(parsed.host.clone()) {
+        Ok(name) => name,
+        Err(err) => return Err(format!("invalid TLS server name `{}`: {err}", parsed.host)),
+    };
+    let tls_conn: ClientConnection =
+        match ClientConnection::new(shared_llm_tls_config(), server_name) {
+            Ok(conn) => conn,
+            Err(err) => return Err(format!("TLS handshake initialization failed: {err}")),
+        };
+    Ok(LiveHttpStream::Tls(Box::new(StreamOwned::new(
+        tls_conn, tcp,
+    ))))
+}
+
+/// Reads an HTTP/1.1 response status code and lowercase header map, skipping intermediate `1xx` responses.
+///
+/// # Arguments
+///
+/// - `&mut R` - Buffered response stream positioned at the HTTP status line.
+///
+/// # Returns
+///
+/// - `Result<(u16, HashMap<String, String>), String>` - Parsed HTTP status code and lowercase header map.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_http_response_head<R>(reader: &mut R) -> Result<(u16, HashMap<String, String>), String>
+where
+    R: BufRead,
+{
+    let mut total_bytes: usize = 0;
+    loop {
+        let mut status_line: Vec<u8> = Vec::new();
+        let n: usize = reader
+            .read_until(b'\n', &mut status_line)
+            .map_err(|err: io::Error| format!("read HTTP status line failed: {err}"))?;
+        if n == 0 {
+            return Err(STREAM_ERR_CLOSED_BEFORE_STATUS.to_string());
+        }
+        total_bytes = total_bytes.saturating_add(n);
+        if total_bytes > LIVE_STREAM_MAX_HEADER_BYTES {
+            return Err(STREAM_ERR_HEADERS_TOO_LARGE.to_string());
+        }
+        let status_str: &str = from_utf8(&status_line)
+            .map_err(|err: Utf8Error| format!("invalid UTF-8 status line: {err}"))?
+            .trim();
+        let status_code: u16 = status_str
+            .split_whitespace()
+            .nth(1)
+            .and_then(|tok: &str| tok.parse::<u16>().ok())
+            .ok_or_else(|| format!("malformed HTTP status line: `{status_str}`"))?;
+        let mut headers: HashMap<String, String> = HashMap::new();
+        loop {
+            let mut hline: Vec<u8> = Vec::new();
+            let hn: usize = reader
+                .read_until(b'\n', &mut hline)
+                .map_err(|err: io::Error| format!("read HTTP header failed: {err}"))?;
+            if hn == 0 {
+                break;
+            }
+            total_bytes = total_bytes.saturating_add(hn);
+            if total_bytes > LIVE_STREAM_MAX_HEADER_BYTES {
+                return Err(STREAM_ERR_HEADERS_TOO_LARGE.to_string());
+            }
+            if hline == b"\r\n" || hline == b"\n" {
+                break;
+            }
+            let header_cow: Cow<'_, str> = String::from_utf8_lossy(&hline);
+            if let Some((k, v)) = header_cow.split_once(':') {
+                let key_lc: String = k.trim().to_ascii_lowercase();
+                let val_trim: String = v.trim().to_string();
+                let _: Option<String> = headers.insert(key_lc, val_trim);
+            }
+        }
+        if (100..200).contains(&status_code) {
+            continue;
+        }
+        return Ok((status_code, headers));
+    }
+}
+
+/// Resolves an HTTP redirect `Location` header relative to `current`.
+///
+/// # Arguments
+///
+/// - `&ParsedStreamUrl` - Current request endpoint.
+/// - `&str` - Raw `Location` header value.
+///
+/// # Returns
+///
+/// - `String` - Normalized absolute redirect URL.
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_stream_redirect_url(current: &ParsedStreamUrl, location: &str) -> String {
+    let trimmed: &str = location.trim();
+    if trimmed.starts_with(STREAM_URL_PREFIX_HTTP) || trimmed.starts_with(STREAM_URL_PREFIX_HTTPS) {
+        return trimmed.to_string();
+    }
+    let scheme: &str = if current.is_https {
+        STREAM_SCHEME_HTTPS
+    } else {
+        STREAM_SCHEME_HTTP
+    };
+    if trimmed.starts_with('/') {
+        format!("{scheme}://{}{trimmed}", current.host_header)
+    } else {
+        format!("{scheme}://{}/{trimmed}", current.host_header)
+    }
+}
+
+/// Dispatches one HTTP/1.1 streaming POST request directly over TCP/TLS so every SSE token invokes `on_chunk` live without waiting for EOF.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Active provider profile.
+/// - `&str` - Resolved API key secret.
+/// - `&str` - Target endpoint URL.
+/// - `&[u8]` - Serialized JSON request payload.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+/// - `&mut ChunkFn` - Live callback invoked with `(is_reasoning, text_slice)`.
+///
+/// # Returns
+///
+/// - `Result<ProviderStepResponse, String>` - Finalized provider step response or structured error.
+#[cfg(not(target_arch = "wasm32"))]
+fn call_provider_live_http_stream_once<ChunkFn>(
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    initial_url: &str,
+    req_bytes: &[u8],
+    cancel_flag: &AtomicBool,
+    on_chunk: &mut ChunkFn,
+) -> Result<ProviderStepResponse, String>
+where
+    ChunkFn: FnMut(bool, &str),
+{
+    let timeout_secs: u64 = LLM_HTTP_TIMEOUT_SECS.max(10);
+    let idle_timeout: Duration = Duration::from_secs(timeout_secs);
+    let connect_timeout: Duration =
+        Duration::from_millis(LLM_CONNECT_TIMEOUT_MS.min(timeout_secs.saturating_mul(1000)));
+    let mut current_url: String = initial_url.to_string();
+    for redirect_idx in 0..=LLM_MAX_REDIRECTS {
+        if cancel_flag.load(Ordering::Acquire) {
+            return Err(STREAM_ERR_CANCELLED.to_string());
+        }
+        let parsed: ParsedStreamUrl = parse_stream_http_url(&current_url)?;
+        let mut stream: LiveHttpStream = connect_live_http_stream(&parsed, connect_timeout)?;
+        let mut req_head: Vec<u8> = Vec::with_capacity(512 + req_bytes.len());
+        let _: io::Result<()> = write!(
+            &mut req_head,
+            "POST {} HTTP/1.1\r\nHost: {}\r\nAccept: {MIME_EVENT_STREAM}, application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
+            parsed.path_and_query,
+            parsed.host_header,
+            req_bytes.len()
+        );
+        for (hk, hv) in build_provider_request_headers(profile, resolved_key, true) {
+            let hk_lc: String = hk.to_ascii_lowercase();
+            if hk_lc == STREAM_HDR_HOST
+                || hk_lc == STREAM_HDR_CONTENT_LENGTH
+                || hk_lc == STREAM_HDR_CONNECTION
+                || hk_lc == STREAM_HDR_ACCEPT_ENCODING
+            {
+                continue;
+            }
+            let _: io::Result<()> = write!(&mut req_head, "{hk}: {hv}\r\n");
+        }
+        req_head.extend_from_slice(b"\r\n");
+        req_head.extend_from_slice(req_bytes);
+        stream
+            .write_all(&req_head)
+            .map_err(|err: io::Error| format!("write LLM request failed: {err}"))?;
+        stream
+            .flush()
+            .map_err(|err: io::Error| format!("flush LLM request failed: {err}"))?;
+        let cancel_reader: CancelAwareStreamReader<'_, LiveHttpStream> = CancelAwareStreamReader {
+            inner: stream,
+            cancel_flag,
+            idle_timeout,
+        };
+        let mut buf_reader: BufReader<CancelAwareStreamReader<'_, LiveHttpStream>> =
+            BufReader::new(cancel_reader);
+        let (status_code, headers): (u16, HashMap<String, String>) =
+            read_http_response_head(&mut buf_reader)?;
+        let is_redirect: bool =
+            status_code == 301 || status_code == 302 || status_code == 307 || status_code == 308;
+        if is_redirect
+            && redirect_idx < LLM_MAX_REDIRECTS
+            && let Some(loc) = headers.get(STREAM_HDR_LOCATION)
+        {
+            current_url = resolve_stream_redirect_url(&parsed, loc);
+            continue;
+        }
+        let is_chunked: bool = headers
+            .get(STREAM_HDR_TRANSFER_ENCODING)
+            .is_some_and(|v: &String| v.to_ascii_lowercase().contains(STREAM_TRANSFER_CHUNKED));
+        let content_len: Option<u64> = headers
+            .get(STREAM_HDR_CONTENT_LENGTH)
+            .and_then(|v: &String| v.trim().parse::<u64>().ok());
+        let content_type: String = headers
+            .get(STREAM_HDR_CONTENT_TYPE)
+            .map(|v: &String| v.to_ascii_lowercase())
+            .unwrap_or_default();
+        if status_code >= 400 {
+            let mut err_buf: Vec<u8> = Vec::new();
+            if is_chunked {
+                let mut chunked: HttpChunkedReader<
+                    BufReader<CancelAwareStreamReader<'_, LiveHttpStream>>,
+                > = HttpChunkedReader::new(buf_reader);
+                let _: io::Result<usize> = (&mut chunked)
+                    .take(LIVE_STREAM_ERR_BODY_LIMIT as u64)
+                    .read_to_end(&mut err_buf);
+            } else {
+                let limit: u64 = content_len
+                    .unwrap_or(LIVE_STREAM_ERR_BODY_LIMIT as u64)
+                    .min(LIVE_STREAM_ERR_BODY_LIMIT as u64);
+                let _: io::Result<usize> = (&mut buf_reader).take(limit).read_to_end(&mut err_buf);
+            }
+            let err_text: String = String::from_utf8_lossy(&err_buf).into_owned();
+            return Err(format_http_status_error(
+                &current_url,
+                status_code,
+                &err_text,
+            ));
+        }
+        if content_type.contains(MIME_EVENT_STREAM) {
+            if is_chunked {
+                let chunked: HttpChunkedReader<
+                    BufReader<CancelAwareStreamReader<'_, LiveHttpStream>>,
+                > = HttpChunkedReader::new(buf_reader);
+                return read_provider_sse_stream_dispatch(
+                    profile.get_wire_api(),
+                    BufReader::new(chunked),
+                    cancel_flag,
+                    on_chunk,
+                );
+            }
+            if let Some(len) = content_len {
+                return read_provider_sse_stream_dispatch(
+                    profile.get_wire_api(),
+                    BufReader::new(buf_reader.take(len)),
+                    cancel_flag,
+                    on_chunk,
+                );
+            }
+            return read_provider_sse_stream_dispatch(
+                profile.get_wire_api(),
+                buf_reader,
+                cancel_flag,
+                on_chunk,
+            );
+        }
+        let mut raw_body: Vec<u8> = Vec::new();
+        if is_chunked {
+            let mut chunked: HttpChunkedReader<
+                BufReader<CancelAwareStreamReader<'_, LiveHttpStream>>,
+            > = HttpChunkedReader::new(buf_reader);
+            chunked
+                .read_to_end(&mut raw_body)
+                .map_err(|err: io::Error| format!("read chunked response failed: {err}"))?;
+        } else if let Some(len) = content_len {
+            buf_reader
+                .take(len)
+                .read_to_end(&mut raw_body)
+                .map_err(|err: io::Error| format!("read response body failed: {err}"))?;
+        } else {
+            buf_reader
+                .read_to_end(&mut raw_body)
+                .map_err(|err: io::Error| format!("read response body failed: {err}"))?;
+        }
+        if raw_body.is_empty() {
+            return Err(format!("{HTTP_ERR_EMPTY_BODY} from `{current_url}`"));
+        }
+        let text_body: String = String::from_utf8_lossy(&raw_body).into_owned();
+        let trimmed_body: &str = text_body.trim_start();
+        if trimmed_body.is_empty() {
+            return Err(format!("{HTTP_ERR_EMPTY_BODY} from `{current_url}`"));
+        }
+        if trimmed_body.starts_with(SSE_DATA_PREFIX) || trimmed_body.starts_with(SSE_EVENT_PREFIX) {
+            let cursor: io::Cursor<&[u8]> = io::Cursor::new(raw_body.as_slice());
+            return read_provider_sse_stream_dispatch(
+                profile.get_wire_api(),
+                cursor,
+                cancel_flag,
+                on_chunk,
+            );
+        }
+        let parsed_json: Value = from_str::<Value>(&text_body)
+            .map_err(|err: Error| format!("invalid JSON response from `{current_url}`: {err}"))?;
+        let result: ProviderStepResponse =
+            parse_provider_response_detailed(profile.get_wire_api(), &parsed_json);
+        if !result.get_reasoning_text().is_empty() {
+            on_chunk(true, result.get_reasoning_text().as_str());
+        }
+        if !result.get_text().is_empty() {
+            on_chunk(false, result.get_text().as_str());
+        }
+        return Ok(result);
+    }
+    Err(format!("too many HTTP redirects from `{initial_url}`"))
+}
+
+/// Body of the `call_provider_once_streaming_dispatch` free function.
+///
+/// # Arguments
+///
+/// - `&HttpClient` - Shared reference to a `HttpClient`.
+/// - `&ModelProviderProfile` - Shared reference to a `ModelProviderProfile`.
+/// - `&str` - Shared reference to a `str`.
+/// - `&[LlmChatMessage]` - Shared reference to a `[LlmChatMessage]`.
+/// - `&[Value]` - Shared reference to a `[Value]`.
+/// - `(bool, &AtomicBool)` - A `(bool, &AtomicBool)` parameter.
+/// - `&mut ChunkFn` - Mutable reference to a `ChunkFn` (mutated in place).
+///
+/// # Returns
+///
+/// - `Result<ProviderStepResponse, String>` - Result of the operation; an `Err` variant on failure.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn call_provider_once_streaming_dispatch<ChunkFn>(
     client: &HttpClient,
     profile: &ModelProviderProfile,
     resolved_key: &str,
@@ -5122,6 +5627,16 @@ where
         build_provider_request_payload(profile, messages, tools, request_stream);
     let req_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
+    if request_stream && !has_http_proxy_env() {
+        return call_provider_live_http_stream_once(
+            profile,
+            resolved_key,
+            &url,
+            &req_bytes,
+            cancel_flag,
+            on_chunk,
+        );
+    }
     let policy: HttpRetryPolicy = HttpRetryPolicy::default_api();
     let resp: HttpResponse = send_http_with_retry(&policy, cancel_flag, &url, || {
         let mut req: RequestBuilder = client.post(&url);

@@ -1,6 +1,12 @@
 /// Completion marker tag detected inside worker board posts to mark a worker as `Done`.
 pub const SWARM_BOARD_DONE_MARKER: &str = "[done]";
 
+/// Sentinel emitted by the Swarm Coordinator only once every worker handoff and verification check is truly complete.
+pub const SWARM_COMPLETE_MARKER: &str = "<!-- SWARM_COMPLETE -->";
+
+/// Sentinel emitted by the Swarm Coordinator when a Swarm run is explicitly aborted or unrecoverable.
+pub const SWARM_CANCELLED_MARKER: &str = "<!-- SWARM_CANCELLED -->";
+
 /// Timestamp format string used for inline Swarm board posts.
 pub(crate) const CHAT_MODE_BOARD_TS_FMT: &str = "%H:%M:%S";
 
@@ -42,7 +48,13 @@ Operating rules:\n\
 1. Split independent work into specialist workers with strictly disjoint file ownership (zero two-worker collisions).\n\
 2. Spawn workers using the sub-agent / swarm tools (`subagent_spawn_async`, `subagent_message`, `subagent_board_read`, `subagent_wait`) with concise, self-contained briefs naming exact owned files and done criteria.\n\
 3. Coordinate via the shared message board: reference earlier posts by `#seq`, require workers to start final handoffs with `[done]`, and dedicate a verifier worker to test and audit deliverables before reporting final completion to the user.\n\
-4. Keep your own coordinator turns crisp: delegate technical work to workers, synthesize verified results, and never claim completion until tests pass.";
+4. Keep driving continuously without stopping early. ONLY after every worker has finished and all verification checks pass, emit `<!-- SWARM_COMPLETE -->` at the end of your final response (or `<!-- SWARM_CANCELLED -->` if aborted).";
+
+/// Follow-up continuation prompt automatically dispatched in Swarm mode while workers remain active or completion has not been verified.
+pub(crate) const SWARM_CONTINUATION_PROMPT_TEMPLATE: &str = "\
+[SWARM AUTO-CONTINUE — Active workers: {ACTIVE}, Pending sub-agents: {SUBAGENTS}]\n\
+Your previous turn did not emit `<!-- SWARM_COMPLETE -->`.\n\
+Inspect worker progress via `subagent_board_read` / `subagent_wait`, resolve any remaining blockers, verify all deliverables end-to-end, and emit `<!-- SWARM_COMPLETE -->` ONLY once every objective is genuinely complete (or `<!-- SWARM_CANCELLED -->` if blocked).";
 
 /// System directive template injected on every autonomous `/goal` turn.
 pub(crate) const GOAL_SYSTEM_DIRECTIVE_TEMPLATE: &str = "\

@@ -1326,7 +1326,7 @@ impl AgentClientState {
             .set(restored.get_pending_attachments().clone());
         let _: bool = self
             .get_chat_inspector_tab()
-            .set_if_changed(restored.get_chat_inspector_tab());
+            .set_if_changed(restored.try_get_chat_inspector_tab());
         let _: bool = self.get_composer_plus_menu_open().set_if_changed(false);
         let _: bool = self.get_voice_notice().set_if_changed(String::new());
         self.get_session_total_tokens()
@@ -9913,6 +9913,7 @@ impl AgentClientState {
                             &cancel_flag,
                             move |ev: LlmStreamEvent| {
                                 let _: Result<(), SendError<LlmStreamEvent>> = tx_stream.send(ev);
+                                Context::notify_frame_needed();
                             },
                             move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
                                 let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
@@ -9924,6 +9925,7 @@ impl AgentClientState {
                 });
                 let _: Result<(), SendError<LlmStreamEvent>> =
                     tx.send(LlmStreamEvent::Completed(res));
+                Context::notify_frame_needed();
             });
         }
         #[cfg(target_arch = "wasm32")]
@@ -14777,6 +14779,52 @@ impl AgentClientState {
         self.persist_unified_client_config();
     }
 
+    /// Updates the maximum concurrent sub-agent count across both [`UserPreferences`] and the live [`SubAgentConfigStore`].
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Desired maximum concurrent sub-agents (`1..=16`).
+    pub fn set_max_subagents(&self, count: usize) {
+        let clamped: usize = count.clamp(MIN_MAX_SUBAGENTS, MAX_MAX_SUBAGENTS);
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_max_subagents(clamped);
+        let clean_prefs: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean_prefs);
+        let mut store: SubAgentConfigStore = self.subagent_config_store_snapshot();
+        let _: &mut SubAgentConfigStore = store.set_max_concurrent_agents(clamped);
+        self.subagent_scheduler()
+            .replace_config_store(store.sanitized());
+        self.persist_unified_client_config();
+    }
+
+    /// Updates and persists the desktop workspace panel widths (`sidebar`, `right_explorer`, `code_viewer`) after interactive split-gutter resizing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<f32>` - Optional updated left sidebar width in logical pixels.
+    /// - `Option<f32>` - Optional updated right Code Explorer width in logical pixels.
+    /// - `Option<f32>` - Optional updated docked Code Viewer width in logical pixels.
+    pub fn set_workspace_panel_widths(
+        &self,
+        sidebar_px: Option<f32>,
+        right_explorer_px: Option<f32>,
+        code_viewer_px: Option<f32>,
+    ) {
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        if let Some(w) = sidebar_px {
+            let _: &mut UserPreferences = prefs.set_sidebar_width_px(w);
+        }
+        if let Some(w) = right_explorer_px {
+            let _: &mut UserPreferences = prefs.set_right_explorer_width_px(w);
+        }
+        if let Some(w) = code_viewer_px {
+            let _: &mut UserPreferences = prefs.set_code_viewer_width_px(w);
+        }
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
+    }
+
     /// Returns a cloned thread-safe handle to the shared [`CoordinationBlackboard`].
     ///
     /// # Returns
@@ -18859,6 +18907,50 @@ impl AgentClientState {
                             next_tick_epoch_secs: next_due,
                         },
                     );
+                }
+            }
+            ChatExecutionMode::Swarm { .. } => {
+                if !self.swarm_board_engine().is_active() {
+                    return;
+                }
+                let snap: SwarmBoardSnapshot = self.swarm_board_engine().snapshot();
+                let active_subagents: usize = self
+                    .list_subagent_tasks()
+                    .iter()
+                    .filter(|task: &&AsyncSubAgentTaskRecord| {
+                        matches!(
+                            task.get_state(),
+                            AsyncSubAgentTaskState::Queued
+                                | AsyncSubAgentTaskState::Running
+                                | AsyncSubAgentTaskState::Waiting
+                        )
+                    })
+                    .count();
+                let decision: GoalTurnDecision = SwarmBoardEngine::evaluate_swarm_turn_output(
+                    assistant_output,
+                    &snap,
+                    active_subagents,
+                );
+                match decision {
+                    GoalTurnDecision::Complete => {
+                        self.swarm_board_engine().stop_swarm();
+                        self.refresh_swarm_board_snapshot();
+                        self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed("Swarm completed and verified.".to_string());
+                    }
+                    GoalTurnDecision::Cancelled | GoalTurnDecision::ReachedLimit => {
+                        self.swarm_board_engine().stop_swarm();
+                        self.refresh_swarm_board_snapshot();
+                        self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
+                        let _: bool = self
+                            .get_status_banner()
+                            .set_if_changed("Swarm stopped.".to_string());
+                    }
+                    GoalTurnDecision::ContinueWithAudit(next_prompt) => {
+                        self.dispatch_user_prompt_for_thread(thread_id, &next_prompt, Vec::new());
+                    }
                 }
             }
             _ => {}

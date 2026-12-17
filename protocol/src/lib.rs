@@ -14,6 +14,7 @@ mod coordination;
 mod dynamic_ui;
 mod model;
 mod omni;
+mod openui;
 mod pairing;
 mod permission;
 mod plugin;
@@ -31,8 +32,8 @@ mod tests;
 
 pub use {
     a2a::*, analytics::*, chat_modes::*, client_control::*, command::*, config::*, coordination::*,
-    dynamic_ui::*, model::*, omni::*, pairing::*, permission::*, plugin::*, preferences::*,
-    progressive::*, rpc::*, session::*, skills::*, swarm::*, voice::*,
+    dynamic_ui::*, model::*, omni::*, openui::*, pairing::*, permission::*, plugin::*,
+    preferences::*, progressive::*, rpc::*, session::*, skills::*, swarm::*, voice::*,
 };
 
 use std::{

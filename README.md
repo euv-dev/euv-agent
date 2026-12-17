@@ -65,13 +65,13 @@ python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick
 
 All five crates inherit their version and Rust 2024 edition from the [workspace manifest](./Cargo.toml).
 
-| Crate                                             | Path        | Responsibility                                                                                             |
-| ------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
-| [`euv-agent-protocol`](./protocol/README.md)      | `protocol/` | Zero-OS domain schemas, model/provider configs, permission modes, dynamic UI blocks, Swarm and RPC types   |
-| [`euv-agent-kernel`](./kernel/README.md)          | `kernel/`   | Microkernel plugin registry, capability indexing, lifecycle hooks, command dispatch and external plugin IO |
-| [`euv-agent-runtime`](./runtime/README.md)        | `runtime/`  | Workspace tools, multi-protocol LLM client, local/remote STT/TTS voice engine, Swarm runner and peer RPC   |
-| [`euv-agent-plugins`](./plugins/README.md)        | `plugins/`  | 18 first-party plugins (5 mandatory core + 13 optional including OS Accessibility Computer Use)            |
-| [`euv-agent-app`](./app/README.md)                | `app/`      | Native `euv` + `euv-ui` adaptive desktop/mobile/web client, plugin views and headless UI test suites       |
+| Crate                                        | Path        | Responsibility                                                                                             |
+| -------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
+| [`euv-agent-protocol`](./protocol/README.md) | `protocol/` | Zero-OS domain schemas, model/provider configs, permission modes, dynamic UI blocks, Swarm and RPC types   |
+| [`euv-agent-kernel`](./kernel/README.md)     | `kernel/`   | Microkernel plugin registry, capability indexing, lifecycle hooks, command dispatch and external plugin IO |
+| [`euv-agent-runtime`](./runtime/README.md)   | `runtime/`  | Workspace tools, multi-protocol LLM client, local/remote STT/TTS voice engine, Swarm runner and peer RPC   |
+| [`euv-agent-plugins`](./plugins/README.md)   | `plugins/`  | 18 first-party plugins (5 mandatory core + 13 optional including OS Accessibility Computer Use)            |
+| [`euv-agent-app`](./app/README.md)           | `app/`      | Native `euv` + `euv-ui` adaptive desktop/mobile/web client, plugin views and headless UI test suites       |
 
 ---
 

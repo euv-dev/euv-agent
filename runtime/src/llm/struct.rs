@@ -117,3 +117,49 @@ pub struct ProviderSseStreamParser {
     #[new(skip)]
     pub(crate) think_splitter: ThinkTagStreamSplitter,
 }
+
+/// Parsed HTTP or HTTPS endpoint components for direct incremental HTTP/1.1 streaming requests.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ParsedStreamUrl {
+    /// Whether TLS encryption (`https://`) is required.
+    pub(crate) is_https: bool,
+    /// Unbracketed hostname or IP literal used for TCP dial and TLS SNI.
+    pub(crate) host: String,
+    /// Target TCP port number.
+    pub(crate) port: u16,
+    /// Formatted HTTP `Host` header value preserving explicit non-default ports and IPv6 brackets.
+    pub(crate) host_header: String,
+    /// Request target path plus optional `?query` component.
+    pub(crate) path_and_query: String,
+}
+
+/// Incremental HTTP/1.1 `Transfer-Encoding: chunked` body decoder implementing [`Read`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct HttpChunkedReader<R>
+where
+    R: BufRead,
+{
+    /// Underlying buffered response stream.
+    pub(crate) inner: R,
+    /// Unread payload bytes remaining in the active HTTP chunk.
+    pub(crate) remaining_in_chunk: usize,
+    /// Whether the terminating `0\r\n` chunk has been consumed.
+    pub(crate) finished: bool,
+    /// Reusable line scratch buffer for chunk-size headers and trailer lines.
+    pub(crate) line_buf: Vec<u8>,
+}
+
+/// Read adapter wrapping a socket stream with short poll slices so `cancel_flag` aborts mid-stream immediately.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct CancelAwareStreamReader<'a, R>
+where
+    R: Read,
+{
+    /// Underlying plain TCP or TLS stream.
+    pub(crate) inner: R,
+    /// Cooperative cancellation flag checked whenever a read slice times out.
+    pub(crate) cancel_flag: &'a AtomicBool,
+    /// Maximum continuous idle duration tolerated without receiving any response bytes.
+    pub(crate) idle_timeout: Duration,
+}

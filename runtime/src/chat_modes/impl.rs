@@ -456,6 +456,15 @@ impl GoalLoopEvaluator {
         if assistant_text.contains(GOAL_COMPLETE_MARKER) {
             return GoalTurnDecision::Complete;
         }
+        if max_iterations == 0 {
+            let next_iter: u32 = iteration.saturating_add(1);
+            let audit_prompt: String = GOAL_AUDIT_PROMPT_TEMPLATE
+                .replace(PLACEHOLDER_NEXT_ITER, &next_iter.to_string())
+                .replace(PLACEHOLDER_MAX, "∞")
+                .replace(PLACEHOLDER_COMPLETE_MARKER, GOAL_COMPLETE_MARKER)
+                .replace(PLACEHOLDER_CANCEL_MARKER, GOAL_CANCELLED_MARKER);
+            return GoalTurnDecision::ContinueWithAudit(audit_prompt);
+        }
         let capped_max: u32 = max_iterations.clamp(1, MAX_GOAL_ITERATIONS_CAP);
         if iteration < capped_max {
             let next_iter: u32 = iteration.saturating_add(1);
@@ -512,5 +521,43 @@ impl SwarmBoardEngine {
     #[must_use]
     pub fn parse_chat_mode_command(input: &str) -> Option<ParsedChatModeCommand> {
         parse_chat_mode_command(input)
+    }
+
+    /// Evaluates a Swarm Coordinator turn output alongside active board workers and background sub-agents so Swarm mode keeps driving autonomously until verified complete.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Assistant output emitted by the Swarm Coordinator on the completed turn.
+    /// - `&SwarmBoardSnapshot` - Current Swarm board worker roster snapshot.
+    /// - `usize` - Count of still-running asynchronous sub-agent tasks.
+    ///
+    /// # Returns
+    ///
+    /// - `GoalTurnDecision` - `Complete`, `Cancelled`, or `ContinueWithAudit` with a live continuation directive.
+    #[must_use]
+    pub fn evaluate_swarm_turn_output(
+        assistant_text: &str,
+        snapshot: &SwarmBoardSnapshot,
+        active_subagents: usize,
+    ) -> GoalTurnDecision {
+        if assistant_text.contains(SWARM_CANCELLED_MARKER)
+            || assistant_text.contains(GOAL_CANCELLED_MARKER)
+        {
+            return GoalTurnDecision::Cancelled;
+        }
+        let working_count: usize = snapshot
+            .get_workers()
+            .iter()
+            .filter(|w: &&SwarmWorkerEntry| w.get_state() == SwarmWorkerState::Working)
+            .count();
+        let has_complete_sentinel: bool = assistant_text.contains(SWARM_COMPLETE_MARKER)
+            || assistant_text.contains(GOAL_COMPLETE_MARKER);
+        if has_complete_sentinel && working_count == 0 && active_subagents == 0 {
+            return GoalTurnDecision::Complete;
+        }
+        let prompt: String = SWARM_CONTINUATION_PROMPT_TEMPLATE
+            .replace("{ACTIVE}", &working_count.to_string())
+            .replace("{SUBAGENTS}", &active_subagents.to_string());
+        GoalTurnDecision::ContinueWithAudit(prompt)
     }
 }
