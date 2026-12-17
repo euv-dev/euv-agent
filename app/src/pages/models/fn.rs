@@ -228,12 +228,30 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         }
     };
     let loc: AppLocale = state.active_locale_untracked();
+    let st_add: AgentClientState = state.clone();
+    let on_add_model = move |_: &Event| {
+        st_add.open_empty_model_form();
+    };
+    let add_btn_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let add_btn: NodeId = view! {
+        EuvButton {
+            label: MOD_BTN_ADD.to_string()
+            tokens: tokens
+            small()
+            style: add_btn_style
+            on_click: on_add_model
+        }
+    };
     let saved_no_shrink: Style = style! {
         Flex::Shrink(FlexFactor::None)
     };
     let saved_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_MODELS_SAVED).to_string()
+            trailing_actions: vec![add_btn]
             tokens: tokens
             style: saved_no_shrink
             { saved_host }
@@ -288,7 +306,6 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
                 WIRE_LABEL_OPENAI_CHAT.to_string(),
                 WIRE_LABEL_OPENAI_RESPONSES.to_string(),
                 WIRE_LABEL_ANTHROPIC_MESSAGES.to_string(),
-                WIRE_LABEL_GEMINI_GENERATE.to_string(),
             ]
             selected: state.get_model_form_wire_idx()
             tokens: tokens
@@ -532,25 +549,37 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             bind_children: build_discovered
         }
     };
-    let adv_open: Signal<bool> = Signal::new(false);
+    let st_close_editor: AgentClientState = state.clone();
+    let on_close_editor = move |_: &Event| {
+        st_close_editor.close_model_form();
+    };
+    let close_editor_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Close,
+        MOD_BTN_CLOSE_EDITOR,
+        MOD_ICON_BTN_PX,
+        tokens,
+        on_close_editor,
+    );
+    let adv_heading_style: Style = style! {
+        Text::Size(Length::Number(12.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(tokens.get_palette().get_muted_foreground())
+    };
     let adv_body_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
-    };
-    let adv_body: NodeId = view! {
-        column {
-            style: adv_body_style
-            { numeric_pair_row }
-            { effort_row }
-        }
+        Flex::Shrink(FlexFactor::None)
     };
     let adv_section: NodeId = view! {
-        EuvCollapsible {
-            open: adv_open
-            title: MOD_ADV_TUNING_TITLE.to_string()
-            content: adv_body
-            tokens: tokens
+        column {
+            style: adv_body_style
+            text {
+                style: adv_heading_style
+                { MOD_ADV_TUNING_TITLE }
+            }
+            { numeric_pair_row }
+            { effort_row }
         }
     };
     let editor_no_shrink: Style = style! {
@@ -559,7 +588,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let editor_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_MODELS_EDITOR).to_string()
-            trailing_actions: vec![fetch_btn, test_btn, save_btn]
+            trailing_actions: vec![fetch_btn, test_btn, save_btn, close_editor_btn]
             tokens: tokens
             style: editor_no_shrink
             { id_name_row }
@@ -571,6 +600,28 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             { notice_host }
         }
     };
+    let form_open_sig: Signal<bool> = state.get_model_form_open();
+    let build_editor_visibility = move || -> Vec<NodeId> {
+        let show_editor: bool = form_open_sig.get();
+        Context::current().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(editor_section) {
+                    let _: &mut LayoutStyle =
+                        node.get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if show_editor {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            });
+                    let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    tree.mark_dirty(editor_section, dirty_layout | DIRTY_PAINT);
+                }
+            },
+            (),
+        );
+        Vec::new()
+    };
     let body_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -578,12 +629,19 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         Space::Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
         Flex::Shrink(FlexFactor::None)
     };
+    let vis_sync_style: Style = style! {
+        Layout::Display(Display::None)
+    };
     view! {
         column {
             style: body_style
             { saved_section }
             { editor_section }
             { discovered_host }
+            view {
+                style: vis_sync_style
+                bind_children: build_editor_visibility
+            }
         }
     }
 }

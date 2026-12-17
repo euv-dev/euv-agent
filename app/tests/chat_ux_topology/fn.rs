@@ -3565,3 +3565,156 @@ fn chronological_call_topology_and_resizable_workspace_panel_widths_and_subagent
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn round3_settings_mobile_tabs_model_empty_add_numeric_tuning_qr_and_voice_caption() {
+    let mut snap: VoiceCallSnapshot = VoiceCallSnapshot::default();
+    let _: &mut VoiceCallSnapshot = snap
+        .set_state(VoiceCallState::Listening)
+        .set_ai_transcript("Previous AI reply".to_string())
+        .set_interim_transcript("Hello multilingual".to_string());
+    let (cap_interim, muted_interim): (String, bool) = resolve_live_voice_caption(&snap);
+    assert_eq!(cap_interim, "Hello multilingual");
+    assert!(!muted_interim);
+
+    let _: &mut VoiceCallSnapshot = snap
+        .set_interim_transcript(String::new())
+        .set_user_transcript("Recognized user question".to_string())
+        .set_state(VoiceCallState::Thinking);
+    let (cap_user, muted_user): (String, bool) = resolve_live_voice_caption(&snap);
+    assert_eq!(cap_user, "Recognized user question");
+    assert!(!muted_user);
+
+    let _: &mut VoiceCallSnapshot = snap.set_state(VoiceCallState::Speaking);
+    let (cap_ai, _): (String, bool) = resolve_live_voice_caption(&snap);
+    assert_eq!(cap_ai, "Previous AI reply");
+
+    let _: &mut VoiceCallSnapshot = snap
+        .set_state(VoiceCallState::Inactive)
+        .set_ai_transcript(String::new());
+    let (cap_idle_user, _): (String, bool) = resolve_live_voice_caption(&snap);
+    assert_eq!(cap_idle_user, "Recognized user question");
+
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("round3-settings-models-qr");
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 820);
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    assert!(!state.get_model_form_open().get_untracked());
+    assert!(state.get_model_form_id().get_untracked().is_empty());
+    assert!(state.get_model_form_base_url().get_untracked().is_empty());
+    assert!(state.get_model_form_model_id().get_untracked().is_empty());
+    state.open_empty_model_form();
+    assert!(state.get_model_form_open().get_untracked());
+    assert!(state.get_model_form_base_url().get_untracked().is_empty());
+    state.close_model_form();
+    assert!(!state.get_model_form_open().get_untracked());
+
+    let _: bool = state.on_foreground_resume();
+    SystemCapabilities::clear_clipboard_cache();
+    state.scan_qr_to_pair_pc();
+    SystemCapabilities::cache_clipboard_text(
+        "euv-pair://v1?url=http%3A%2F%2F127.0.0.1%3A9&token=abc&name=TestPC",
+    );
+    state.scan_qr_to_pair_pc();
+    SystemCapabilities::clear_clipboard_cache();
+
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_zero_ui_anomaly_errors(&mut app, "round3-desktop-settings-split-scroll");
+
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mobile_tabs_ok: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            has_visible_text(tree, SET_TAB_GENERAL)
+                && has_visible_text(tree, SET_TAB_MODELS)
+                && has_visible_text(tree, SET_TAB_VOICE)
+                && has_visible_text(tree, SET_TAB_AGENT)
+                && has_visible_text(tree, SET_TAB_EXTENSIONS)
+        },
+        false,
+    );
+    assert!(
+        mobile_tabs_ok,
+        "all 5 Settings tabs must be mounted and visible on mobile"
+    );
+    assert_zero_ui_anomaly_errors(&mut app, "round3-mobile-settings-5-tabs");
+
+    drop(app);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn round3_deferred_post_frame1_startup_runs_off_thread_without_blocking_cold_start() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("round3-deferred-startup-ws");
+    let home: PathBuf = make_app_temp_dir("round3-deferred-startup-home");
+    seed_sample_workspace(&ws);
+    let _: Result<(), io::Error> = fs::create_dir_all(ws.join("Library").join("Caches"));
+    let _: Result<(), io::Error> =
+        fs::write(ws.join("Library").join("Caches").join("huge.bin"), "x");
+    let state: AgentClientState = AgentClientState::initialize_deferred(
+        ws.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    assert!(
+        state
+            .get_workspace_tree()
+            .get_untracked()
+            .get_children()
+            .is_empty()
+    );
+    assert!(!state.has_pending_deferred_startup());
+    assert!(!state.poll_deferred_post_frame1_init());
+    state.run_deferred_post_frame1_init();
+    let mut applied: bool = false;
+    for _ in 0..200 {
+        if state.poll_deferred_post_frame1_init() {
+            applied = true;
+            break;
+        }
+        if !state.has_pending_deferred_startup() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(
+        applied,
+        "background post-frame1 startup scan must complete and apply"
+    );
+    assert!(!state.has_pending_deferred_startup());
+    let tree: FileTreeNode = state.get_workspace_tree().get_untracked();
+    assert!(!tree.get_children().is_empty());
+    let library_node: Option<&FileTreeNode> = tree
+        .get_children()
+        .iter()
+        .find(|child: &&FileTreeNode| child.get_name() == "Library");
+    assert!(
+        library_node.is_some_and(|node: &FileTreeNode| node.get_children().is_empty()),
+        "OS Library folder must stay collapsed without recursive traversal"
+    );
+    let headless_deferred: AgentClientState = AgentClientState::initialize_deferred(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    headless_deferred.run_deferred_post_frame1_init();
+    assert!(!headless_deferred.has_pending_deferred_startup());
+    assert!(
+        !headless_deferred
+            .get_workspace_tree()
+            .get_untracked()
+            .get_children()
+            .is_empty()
+    );
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

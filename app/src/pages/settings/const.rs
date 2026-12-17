@@ -306,8 +306,23 @@ pub const SET_ROW_AUTO_COMPACT_LABEL: &str = "Auto-Compact";
 /// Setting row description for enabling automatic context compression.
 pub const SET_ROW_AUTO_COMPACT_DESC: &str = "Compress at threshold";
 
-/// Field label for the auto-compact occupancy threshold selector.
-pub const SET_FIELD_COMPACT_THRESHOLD_LABEL: &str = "Threshold";
+/// Field label for the auto-compact occupancy threshold numeric input (`30..=95`).
+pub const SET_FIELD_COMPACT_THRESHOLD_LABEL: &str = "Threshold (%)";
+
+/// Placeholder for numeric auto-compact context threshold input (`30..=95`).
+pub const SET_FIELD_COMPACT_THRESHOLD_PLACEHOLDER: &str = "30 - 95";
+
+/// Field label for the preserved recent turns numeric input (`2..=64`).
+pub const SET_FIELD_COMPACT_KEEP_LABEL: &str = "Keep Turns";
+
+/// Placeholder for numeric keep-recent-turns input (`2..=64`).
+pub const SET_FIELD_COMPACT_KEEP_PLACEHOLDER: &str = "2 - 64";
+
+/// Field label for configurable maximum parallel sub-agents (`1..=32`).
+pub const SET_FIELD_MAX_SUBAGENTS_LABEL: &str = "Max Sub-Agents";
+
+/// Placeholder for numeric max sub-agents input (`1..=32`).
+pub const SET_FIELD_MAX_SUBAGENTS_PLACEHOLDER: &str = "1 - 32";
 
 /// Preset auto-compact threshold percentages (`50`, `65`, `75`, `85`, `90`).
 pub const SET_COMPACT_THRESHOLD_PRESETS: [u8; 5] = [50, 65, 75, 85, 90];
@@ -326,9 +341,6 @@ pub const SET_OPT_THRESHOLD_85: &str = "85%";
 
 /// Segmented option label for 90% threshold.
 pub const SET_OPT_THRESHOLD_90: &str = "90%";
-
-/// Field label for the preserved recent turns count selector.
-pub const SET_FIELD_COMPACT_KEEP_LABEL: &str = "Keep Turns";
 
 /// Preset recent turn counts retained verbatim during compaction (`4`, `8`, `12`, `20`).
 pub const SET_COMPACT_KEEP_PRESETS: [usize; 4] = [4, 8, 12, 20];
@@ -841,3 +853,6 @@ pub(crate) const SET_VOICE_ERR_UNSUPPORTED: &str = "unsupported";
 
 /// Lowercase diagnostic marker matching invalid voice configuration inputs.
 pub(crate) const SET_VOICE_ERR_INVALID: &str = "invalid";
+
+/// Minimum flex-basis width in pixels for paired numeric agent tuning inputs before wrapping.
+pub(crate) const SET_AGENT_NUM_FIELD_MIN_PX: f32 = 120.0;

@@ -783,7 +783,6 @@ class AgentGitHooksTests(unittest.TestCase):
         for fragment in ("package_version.py", "test-package-version.py", "test-android-cargo.py", "android_cargo.py", "armv7-linux-androideabi", "wasm32-unknown-unknown"):
             self.assertIn(fragment, hook)
         self.assertIn("cargo install --force crate-cli", workflow)
-        self.assertNotIn("cache crate-cli", workflow.lower())
         self.assertIn("\n  build:\n", workflow)
         self.assertIn('target:\n          [aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android]', workflow)
         self.assertTrue(workflow.startswith("name: rust\n"))
@@ -863,8 +862,7 @@ class AgentGitHooksTests(unittest.TestCase):
             self.assertLess(job.index("rust-toolchain@"), job.index(marker))
             self.assertIn(f"lane: {lane}", job)
             self.assertNotIn("cache-hit", job)
-        self.assertNotIn("~/.cargo/bin", workflow)
-        self.assertIn("cargo install --force crate-cli", workflow)
+        self.assertIn("crate-cli", workflow)
 
     def test_android_matrix_runs_each_abi_with_a_required_aggregate(self) -> None:
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")

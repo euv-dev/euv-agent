@@ -357,6 +357,9 @@ pub struct AgentClientState {
     /// Form segmented index signal for reasoning effort (`0=Default`, `1=Low`, `2=Medium`, `3=High`).
     #[get(type(copy))]
     pub(crate) model_form_effort_idx: Signal<usize>,
+    /// Whether the Model Configuration editor form is expanded (starts collapsed until Add/Edit is clicked).
+    #[get(type(copy))]
+    pub(crate) model_form_open: Signal<bool>,
     /// Dynamically discovered model IDs fetched from the provider `/models` endpoint.
     #[get(type(copy))]
     pub(crate) model_discovered_list: Signal<Vec<String>>,
@@ -1043,6 +1046,11 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) deferred_post_frame1_done: Rc<Cell<bool>>,
+    /// Non-blocking receiver delivering off-thread post-Frame-1 workspace, git, rules, analytics, and voice startup scans.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) deferred_startup_rx: Rc<RefCell<Option<Receiver<DeferredStartupResult>>>>,
     /// Baseline default permission posture assigned to newly created isolated conversation threads (never inherits YOLO from another thread).
     #[get(type(copy))]
     pub(crate) default_permission_mode: PermissionMode,
@@ -1092,4 +1100,23 @@ pub(crate) struct ThreadVoiceCallSession {
     pub(crate) elapsed_secs: u64,
     /// Latest telemetry snapshot for this session.
     pub(crate) snapshot: VoiceCallSnapshot,
+}
+
+/// Off-thread post-Frame-1 startup scan payload applied non-blockingly on the UI thread without stalling cold start.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct DeferredStartupResult {
+    /// Workspace root path scanned by the background worker to discard stale results after a workspace switch.
+    pub(crate) workspace_root: PathBuf,
+    /// Directory tree snapshot for the Explorer pane.
+    pub(crate) tree: FileTreeNode,
+    /// Git working-tree statuses for workspace badges.
+    pub(crate) git_statuses: BTreeMap<String, VscodeGitStatus>,
+    /// Progressive workspace rules and skills discovery state.
+    pub(crate) progressive: ProgressiveContextState,
+    /// Initial analytics dashboard aggregation snapshot.
+    pub(crate) analytics_snap: AnalyticsDashboardSnapshot,
+    /// Available model identifiers extracted from `analytics_snap`.
+    pub(crate) analytics_models: Vec<String>,
+    /// Initial voice engine status (installed models and available CLI runners).
+    pub(crate) voice_status: VoiceEngineStatus,
 }

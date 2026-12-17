@@ -1049,6 +1049,12 @@ fn state_deferred_init_debounced_threads_and_active_title_sync() {
     );
     assert!(state.get_git_statuses().get_untracked().is_empty());
     state.run_deferred_post_frame1_init();
+    for _ in 0..200 {
+        if state.poll_deferred_post_frame1_init() || !state.has_pending_deferred_startup() {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
     assert!(
         state
             .get_git_statuses()
@@ -1671,15 +1677,9 @@ fn chat_bubble_shrink_wraps_and_sidebar_footer_stays_pinned_outside_scroll() {
     let _: FrameStats = settle_app_animations(&mut app);
     let settings_rect: Rect =
         find_visible_a11y_bounds_w11(&app, HIST_BTN_SETTINGS).expect("Settings button visible");
-    let models_rect: Rect =
-        find_visible_a11y_bounds_w11(&app, HIST_BTN_MODELS).expect("Models button visible");
     assert!(
-        (settings_rect.get_height() - models_rect.get_height()).abs() <= 0.5,
-        "Sidebar footer buttons must have consistent height: settings={settings_rect:?}, models={models_rect:?}"
-    );
-    assert!(
-        (settings_rect.get_y() - models_rect.get_y()).abs() <= 0.5,
-        "Sidebar footer buttons must align on the same pinned row"
+        find_visible_a11y_bounds_w11(&app, HIST_BTN_MODELS).is_none(),
+        "Duplicate Models button must be consolidated under Settings"
     );
     assert!(
         settings_rect.get_y() + settings_rect.get_height() <= 860.5,

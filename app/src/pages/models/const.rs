@@ -17,7 +17,7 @@ pub const MOD_EMPTY_DESC: &str = "Add Base URL, Model ID, and API Key below.";
 pub const MOD_SEC_EDITOR_TITLE: &str = "Endpoint";
 
 /// Section subtitle explaining Base URL, secret env refs, and model discovery.
-pub const MOD_SEC_EDITOR_SUB: &str = "OpenAI, Anthropic, Gemini, Ollama & custom proxies";
+pub const MOD_SEC_EDITOR_SUB: &str = "OpenAI, Anthropic, Ollama & custom proxies";
 
 /// Field label for profile unique identifier.
 pub const MOD_FIELD_ID_LABEL: &str = "ID";
@@ -78,6 +78,12 @@ pub const MOD_ROW_EFFORT_LABEL: &str = "Reasoning";
 
 /// Setting row description for reasoning effort selector.
 pub const MOD_ROW_EFFORT_DESC: &str = "Reasoning effort budget";
+
+/// Primary button label opening an empty custom model editor form.
+pub const MOD_BTN_ADD: &str = "+ Add Model";
+
+/// Accessible label closing the custom model editor form.
+pub const MOD_BTN_CLOSE_EDITOR: &str = "Close Model Editor";
 
 /// Primary button label saving and activating the edited custom model profile.
 pub const MOD_BTN_SAVE: &str = "Save";

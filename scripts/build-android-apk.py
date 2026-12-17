@@ -3370,11 +3370,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         (
             "                EuvNativeBridge.nativeSetSurface(handle, surface, width, height, scale);\n"
             "                surfaceReady = true;\n"
-            "                EuvNativeBridge.nativeOnForegroundResume(handle);\n"
-            "                renderHandler.removeCallbacks(foregroundResumeFollowupRunnable);\n"
-            "                renderHandler.postDelayed(foregroundResumeFollowupRunnable, FOREGROUND_RESUME_FOLLOWUP_MS);\n"
             "                float initDt = 1.0f / Math.max(60.0f, targetFps);\n"
-            "                stepAndPresentOnRenderThread(initDt, true);"
+            "                stepAndPresentOnRenderThread(initDt, true);\n"
+            "                renderHandler.removeCallbacks(foregroundResumeFollowupRunnable);\n"
+            "                renderHandler.post(foregroundResumeFollowupRunnable);"
         ),
         "activity surfaceCreated foreground flush",
     )
@@ -3393,7 +3392,6 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                renderHandler.removeCallbacks(backgroundWorkPollRunnable);\n"
             "                renderHandler.removeCallbacks(foregroundResumeFollowupRunnable);\n"
             "                if (handle != 0) {\n"
-            "                    EuvNativeBridge.nativeOnForegroundResume(handle);\n"
             "                    EuvNativeBridge.nativeSystemLifecycle(handle, 3);\n"
             "                }\n"
             "                startLoopOnRenderThread();\n"
@@ -3401,7 +3399,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                    scheduleNextFrameOnRenderThread(true);\n"
             "                }\n"
             "                if (handle != 0) {\n"
-            "                    renderHandler.postDelayed(foregroundResumeFollowupRunnable, FOREGROUND_RESUME_FOLLOWUP_MS);\n"
+            "                    renderHandler.post(foregroundResumeFollowupRunnable);\n"
             "                }"
         ),
         "activity onActivityResumed immediate flush and followup",

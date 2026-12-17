@@ -120,17 +120,6 @@ pub(crate) fn create_agent_app_with_viewport(
     let mut app_cfg: AppConfig =
         AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
     app_cfg.set_window(window_cfg);
-    let mut app: App = if headless {
-        App::headless(app_cfg)?
-    } else {
-        App::new(app_cfg)?
-    };
-    if (init_scale - 1.0).abs() > 0.005 {
-        let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
-        let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
-        app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
-    }
-    let dev_platform: DevicePlatform = map_euv_platform_kind(app.platform_kind());
     let user_home: Option<PathBuf> = if headless {
         None
     } else {
@@ -143,15 +132,32 @@ pub(crate) fn create_agent_app_with_viewport(
             AgentConfigStore::resolve_persistent_home_dir()
         }
     };
-    let state: AgentClientState = if headless {
-        AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode)
+    let (mut app, state): (App, AgentClientState) = if headless {
+        let mut created_app: App = App::headless(app_cfg)?;
+        if (init_scale - 1.0).abs() > 0.005 {
+            let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
+            let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
+            created_app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
+        }
+        let dev_platform: DevicePlatform = map_euv_platform_kind(created_app.platform_kind());
+        let created_state: AgentClientState =
+            AgentClientState::initialize(workspace_root, user_home, dev_platform, permission_mode);
+        (created_app, created_state)
     } else {
-        AgentClientState::initialize_deferred(
+        let pre_platform: DevicePlatform = AgentRuntimeEngine::detect_host_platform();
+        let created_state: AgentClientState = AgentClientState::initialize_deferred(
             workspace_root,
             user_home,
-            dev_platform,
+            pre_platform,
             permission_mode,
-        )
+        );
+        let mut created_app: App = App::new(app_cfg)?;
+        if (init_scale - 1.0).abs() > 0.005 {
+            let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
+            let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
+            created_app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
+        }
+        (created_app, created_state)
     };
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {

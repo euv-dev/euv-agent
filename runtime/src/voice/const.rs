@@ -298,6 +298,64 @@ pub(crate) const VOICE_SAY_ARG_FILE_FORMAT: &str = "--file-format=WAVE";
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const VOICE_SAY_ARG_DATA_FORMAT: &str = "--data-format=LEI16@22050";
 
+/// Default macOS `say` voice for Japanese speech synthesis.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_DEFAULT_JA_VOICE: &str = "Kyoko";
+
+/// Default macOS `say` voice for Korean speech synthesis.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_DEFAULT_KO_VOICE: &str = "Yuna";
+
+/// Default macOS `say` voice for Russian speech synthesis.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_DEFAULT_RU_VOICE: &str = "Milena";
+
+/// Default macOS `say` voice for Arabic speech synthesis.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_DEFAULT_AR_VOICE: &str = "Majed";
+
+/// Normalized ISO-639-1 language tag for Mandarin Chinese speech detection.
+pub(crate) const VOICE_LANG_TAG_ZH: &str = "zh";
+
+/// Normalized ISO-639-1 language tag for English/Latin speech detection.
+pub(crate) const VOICE_LANG_TAG_EN: &str = "en";
+
+/// Normalized ISO-639-1 language tag for Japanese speech detection.
+pub(crate) const VOICE_LANG_TAG_JA: &str = "ja";
+
+/// Normalized ISO-639-1 language tag for Korean speech detection.
+pub(crate) const VOICE_LANG_TAG_KO: &str = "ko";
+
+/// Normalized ISO-639-1 language tag for Russian/Cyrillic speech detection.
+pub(crate) const VOICE_LANG_TAG_RU: &str = "ru";
+
+/// Normalized ISO-639-1 language tag for Arabic speech detection.
+pub(crate) const VOICE_LANG_TAG_AR: &str = "ar";
+
+/// Preferred physical microphone name keywords when selecting a macOS AVFoundation audio input.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_MIC_PREFERRED_KEYWORDS: [&str; 7] = [
+    "macbook",
+    "built-in",
+    "microphone",
+    "airpods",
+    "headset",
+    "usb",
+    "external",
+];
+
+/// Virtual or loopback audio device name keywords deprioritized when selecting a macOS AVFoundation microphone.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_MIC_VIRTUAL_KEYWORDS: [&str; 7] = [
+    "blackhole",
+    "zoom",
+    "teams",
+    "loopback",
+    "soundflower",
+    "virtual",
+    "background music",
+];
+
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
 pub(crate) const VOICE_CMD_ESPEAK_NG: &str = "espeak-ng";
 
@@ -306,12 +364,6 @@ pub(crate) const VOICE_CMD_ESPEAK: &str = "espeak";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
 pub(crate) const VOICE_CMD_SPD_SAY: &str = "spd-say";
-
-#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
-pub(crate) const VOICE_ESPEAK_VOICE_ZH: &str = "zh";
-
-#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
-pub(crate) const VOICE_ESPEAK_VOICE_EN: &str = "en";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 pub(crate) const VOICE_PS_ARG_NO_PROFILE: &str = "-NoProfile";

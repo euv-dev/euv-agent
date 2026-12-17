@@ -1002,6 +1002,7 @@ pub(crate) fn mount_compact_config_modal(
     } else {
         SPACE_LG
     };
+    let is_split_scroll_modal: bool = layer == OverlayLayer::SettingsModal;
     let body_wrap_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
@@ -1010,12 +1011,25 @@ pub(crate) fn mount_compact_config_modal(
         Flex::Direction(FlexDirection::Column)
         Space::Padding(Edges::all(init_body_pad))
         Paint::Background(pal.get_card())
-        Layout::Overflow(Overflow::Scroll)
+        Layout::Overflow(if is_split_scroll_modal {
+            Overflow::Hidden
+        } else {
+            Overflow::Scroll
+        })
     };
-    let body_wrap: NodeId = view! {
-        scroll {
-            style: body_wrap_style
-            { body }
+    let body_wrap: NodeId = if is_split_scroll_modal {
+        view! {
+            column {
+                style: body_wrap_style
+                { body }
+            }
+        }
+    } else {
+        view! {
+            scroll {
+                style: body_wrap_style
+                { body }
+            }
         }
     };
     let portal_style: Style = style! {
