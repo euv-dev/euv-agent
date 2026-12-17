@@ -378,7 +378,8 @@ impl AgentClientState {
         }
         let initial_plugin_snapshots: Vec<PluginStatusSnapshot> = registry.snapshots();
         let plugin_registry: SharedPluginRegistry = Arc::new(RwLock::new(registry));
-        let initial_ws_path_str: String = engine.workspace_root().to_string_lossy().into_owned();
+        let initial_boot_workspace: PathBuf = engine.workspace_root();
+        let initial_ws_path_str: String = initial_boot_workspace.to_string_lossy().into_owned();
         let initial_recent_ws: Vec<String> =
             load_recent_workspaces(&client_config_path, &initial_ws_path_str);
         let initial_tree: FileTreeNode = if defer_startup_scans {
@@ -702,6 +703,8 @@ impl AgentClientState {
             })
             .map(|t: &AgentConversationThread| t.get_title().clone())
             .unwrap_or_else(|| DEFAULT_THREAD_TITLE.to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        let (remote_mirror_tx, remote_mirror_rx_raw): RemoteMirrorChannel = channel();
         let client: Self = Self {
             theme,
             settings_modal_open: Signal::new(false),
@@ -759,6 +762,11 @@ impl AgentClientState {
             peer_connection: Signal::new(initial_peer),
             last_peer_event_seq: Signal::new(0),
             paired_pcs: Signal::new(initial_paired_pcs),
+            remote_peer_health: Signal::new(BTreeMap::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            remote_mirror_tx,
+            #[cfg(not(target_arch = "wasm32"))]
+            remote_mirror_rx: Rc::new(RefCell::new(remote_mirror_rx_raw)),
             active_thread_target: Signal::new(initial_active_thread_target),
             local_pair_qr_uri: Signal::new(String::new()),
             local_pair_qr_matrix: Signal::new(None),
@@ -958,11 +966,15 @@ impl AgentClientState {
             default_permission_mode,
             session_isolations: Rc::new(RefCell::new(BTreeMap::new())),
             subagent_task_threads: Rc::new(RefCell::new(BTreeMap::new())),
+            default_boot_workspace: initial_boot_workspace,
+            #[cfg(not(target_arch = "wasm32"))]
+            workspace_tree_refresh_rx: Rc::new(RefCell::new(None)),
         };
         client.capture_active_session_isolation();
         client.sync_voice_engine_fallback_credentials();
         client.sync_pc_bridge_active_model();
         client.sync_shared_config_export();
+        client.register_live_subagent_work_executor();
         client.refresh_live_config_fingerprints();
         client.refresh_composer_telemetry();
         for term_cp in initial_recovered_terminals.iter() {
@@ -1092,6 +1104,8 @@ impl AgentClientState {
         let _: bool = self.poll_voice_call();
         let _: bool = self.poll_async_subagents();
         let _: bool = self.poll_live_vision_capture();
+        let _: bool = self.poll_async_workspace_tree_refresh();
+        let _: bool = self.poll_remote_mirrored_turns();
     }
 
     /// Drains the off-thread post-Frame-1 startup scan result non-blockingly and applies it to reactive UI signals.
@@ -1359,12 +1373,154 @@ impl AgentClientState {
             .set_chat_inspector_tab(self.get_chat_inspector_tab().get_untracked())
             .set_session_total_tokens(self.get_session_total_tokens().get())
             .set_last_turn_elapsed_ms(self.get_last_turn_elapsed_ms().get())
-            .set_last_context_tokens(self.get_last_context_tokens().get());
+            .set_last_context_tokens(self.get_last_context_tokens().get())
+            .set_workspace_path(Some(self.get_workspace_path().get_untracked()));
         let Self {
             session_isolations, ..
         } = self;
+        let existing_prev: Option<ThreadSessionIsolation> =
+            session_isolations.borrow().get(&active_id).cloned();
+        if let Some(prev) = existing_prev {
+            let _: &mut ThreadSessionIsolation = iso
+                .set_model_profile_id(prev.try_get_model_profile_id().clone())
+                .set_output_level(prev.try_get_output_level());
+        }
         let _: Option<ThreadSessionIsolation> =
             session_isolations.borrow_mut().insert(active_id, iso);
+    }
+
+    /// Resolves the deterministic 3-tier effective configuration (`Tier 3 Per-Session > Tier 2 New-Session Defaults > Tier 1 Global Fallback`) for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `ResolvedSessionConfig` - Effective workspace, permission posture, model profile ID, output level, and execution target.
+    #[must_use]
+    pub fn resolve_thread_effective_config(&self, thread_id: &str) -> ResolvedSessionConfig {
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let nsd: &NewSessionDefaults = prefs.get_new_session_defaults();
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let thread_opt: Option<&AgentConversationThread> = threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
+        let iso_opt: Option<ThreadSessionIsolation> = {
+            let Self {
+                session_isolations, ..
+            } = self;
+            session_isolations.borrow().get(thread_id).cloned()
+        };
+        let tier3_ws: Option<String> = thread_opt
+            .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
+            .or_else(|| {
+                iso_opt
+                    .as_ref()
+                    .and_then(|i: &ThreadSessionIsolation| i.try_get_workspace_path().clone())
+            })
+            .filter(|s: &String| !s.trim().is_empty());
+        let tier2_ws: Option<String> = {
+            let raw: &str = nsd.get_default_workspace_path().trim();
+            if raw.is_empty() {
+                None
+            } else {
+                Some(raw.to_string())
+            }
+        };
+        let tier1_ws: String = self
+            .get_default_boot_workspace()
+            .to_string_lossy()
+            .into_owned();
+        let workspace_path: String = tier3_ws.or(tier2_ws).unwrap_or(tier1_ws);
+        let permission_mode: PermissionMode = thread_opt
+            .and_then(|t: &AgentConversationThread| t.try_get_permission_mode())
+            .unwrap_or_else(|| nsd.get_default_permission_mode());
+        let tier3_model: Option<String> = thread_opt
+            .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone())
+            .or_else(|| {
+                iso_opt
+                    .as_ref()
+                    .and_then(|i: &ThreadSessionIsolation| i.try_get_model_profile_id().clone())
+            })
+            .filter(|s: &String| !s.trim().is_empty());
+        let tier2_model: Option<String> = {
+            let raw: &str = nsd.get_default_model_profile_id().trim();
+            if raw.is_empty() {
+                None
+            } else {
+                Some(raw.to_string())
+            }
+        };
+        let tier1_model: String = self
+            .get_model_store()
+            .get_untracked()
+            .active_profile()
+            .map(|p: &ModelProviderProfile| p.get_id().clone())
+            .unwrap_or_default();
+        let model_profile_id: String = tier3_model.or(tier2_model).unwrap_or(tier1_model);
+        let output_level: ChatOutputLevel = thread_opt
+            .and_then(|t: &AgentConversationThread| t.try_get_output_level())
+            .or_else(|| {
+                iso_opt
+                    .as_ref()
+                    .and_then(|i: &ThreadSessionIsolation| i.try_get_output_level())
+            })
+            .unwrap_or_else(|| prefs.get_output_level());
+        let execution_target: ThreadExecutionTarget = thread_opt
+            .map(|t: &AgentConversationThread| t.get_execution_target().clone())
+            .unwrap_or_else(|| nsd.get_default_execution_target().clone());
+        ResolvedSessionConfig {
+            workspace_path,
+            permission_mode,
+            model_profile_id,
+            output_level,
+            execution_target,
+        }
+    }
+
+    /// Resolves the local filesystem workspace path owned by `thread_opt` following strict 3-tier precedence (`Thread > NewSessionDefaults > BootFallback`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&AgentConversationThread>` - Target thread metadata.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Resolved local workspace directory path.
+    #[must_use]
+    fn resolve_thread_local_workspace(
+        &self,
+        thread_opt: Option<&AgentConversationThread>,
+    ) -> PathBuf {
+        let fallback: PathBuf = self.get_default_boot_workspace().clone();
+        if let Some(raw) = thread_opt
+            .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
+            .filter(|s: &String| !s.trim().is_empty())
+        {
+            let cand: PathBuf = PathBuf::from(raw.trim());
+            #[cfg(not(target_arch = "wasm32"))]
+            if cand.is_dir() {
+                return cand;
+            }
+            #[cfg(target_arch = "wasm32")]
+            return cand;
+        }
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let nsd_raw: &str = prefs
+            .get_new_session_defaults()
+            .get_default_workspace_path()
+            .trim();
+        if !nsd_raw.is_empty() {
+            let cand: PathBuf = PathBuf::from(nsd_raw);
+            #[cfg(not(target_arch = "wasm32"))]
+            if cand.is_dir() {
+                return cand;
+            }
+            #[cfg(target_arch = "wasm32")]
+            return cand;
+        }
+        fallback
     }
 
     /// Restores every session-scoped signal and engine handle strictly for `thread_id` so Swarm, drafts, attachments, telemetry, and inspector tabs never bleed across sessions while preserving the global local permission policy.
@@ -1391,6 +1547,19 @@ impl AgentClientState {
                 let draft: String = thread_opt
                     .map(|t: &AgentConversationThread| t.get_composer_draft().clone())
                     .unwrap_or_default();
+                let ws_opt: Option<String> = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
+                    .or_else(|| {
+                        Some(
+                            self.resolve_thread_local_workspace(thread_opt)
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
+                    });
+                let model_opt: Option<String> = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone());
+                let out_lvl_opt: Option<ChatOutputLevel> =
+                    thread_opt.and_then(|t: &AgentConversationThread| t.try_get_output_level());
                 let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
                 let _: &mut ThreadSessionIsolation = fresh
                     .set_permission_mode(self.get_permission_policy().get_untracked().get_mode())
@@ -1403,7 +1572,10 @@ impl AgentClientState {
                     .set_chat_inspector_tab(None)
                     .set_session_total_tokens(0)
                     .set_last_turn_elapsed_ms(0)
-                    .set_last_context_tokens(0);
+                    .set_last_context_tokens(0)
+                    .set_workspace_path(ws_opt)
+                    .set_model_profile_id(model_opt)
+                    .set_output_level(out_lvl_opt);
                 let _: Option<ThreadSessionIsolation> = session_isolations
                     .borrow_mut()
                     .insert(thread_id.to_string(), fresh.clone());
@@ -1441,6 +1613,23 @@ impl AgentClientState {
             .set(restored.get_last_turn_elapsed_ms());
         self.get_last_context_tokens()
             .set(restored.get_last_context_tokens());
+        if let Some(model_id) = restored
+            .try_get_model_profile_id()
+            .clone()
+            .filter(|m: &String| !m.trim().is_empty())
+        {
+            let store: ModelConfigStore = self.get_model_store().get_untracked();
+            if store
+                .get_profiles()
+                .iter()
+                .any(|p: &ModelProviderProfile| p.get_id().as_str() == model_id.as_str())
+                && store.get_active_profile_id().as_str() != model_id.as_str()
+            {
+                let mut next_store: ModelConfigStore = store;
+                let _: &mut ModelConfigStore = next_store.set_active_profile_id(model_id);
+                let _: bool = self.get_model_store().set(next_store);
+            }
+        }
     }
 
     /// Removes isolated session state and sub-agent ownership entries associated with a deleted conversation thread.
@@ -1540,7 +1729,17 @@ impl AgentClientState {
     }
 
     /// Persists the active chat messages, reasonings, call traces, and dynamic UI blocks back into the thread history list.
+    /// Captures the active thread's in-memory signals into `threads` and persists synchronously to disk.
     pub fn sync_active_thread_snapshot(&self) {
+        self.sync_active_thread_snapshot_inner(true);
+    }
+
+    /// Captures the active thread's in-memory signals into `threads` without blocking on synchronous disk writes when `flush_now` is `false`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - When `true`, writes `threads.json` immediately; when `false`, skips the blocking flush so the caller can batch one debounced write.
+    fn sync_active_thread_snapshot_inner(&self, flush_now: bool) {
         self.capture_active_session_isolation();
         let active_id: String = self.get_active_thread_id().get_untracked();
         let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
@@ -1604,13 +1803,22 @@ impl AgentClientState {
             }
             entry.set_chat_execution_mode(self.get_chat_execution_mode().get_untracked());
             entry.set_composer_draft(self.get_composer_draft().get_untracked());
+            if !entry.get_execution_target().is_remote() && entry.try_get_workspace_path().is_none()
+            {
+                let cur_ws: String = self.get_workspace_path().get_untracked();
+                if !cur_ws.trim().is_empty() {
+                    entry.set_workspace_path(Some(cur_ws));
+                }
+            }
             if let Some(rt) = run_snap {
                 entry.set_last_run_status(rt.get_status());
                 entry.set_last_run_duration_secs(rt.get_elapsed_secs());
             }
         }
         let _: bool = self.get_threads().set(threads);
-        self.persist_threads_store();
+        if flush_now {
+            self.persist_threads_store();
+        }
     }
 
     /// Creates a clean new local conversation thread (strictly 0 built-in skills/prompts) and activates it without cancelling or pausing any running background threads.
@@ -1619,10 +1827,17 @@ impl AgentClientState {
     ///
     /// - `String` - Newly allocated thread identifier.
     pub fn create_new_thread(&self) -> String {
-        self.create_new_thread_with_target(ThreadExecutionTarget::Local)
+        let default_target: ThreadExecutionTarget = self
+            .get_user_preferences()
+            .get_untracked()
+            .sanitized()
+            .get_new_session_defaults()
+            .get_default_execution_target()
+            .clone();
+        self.create_new_thread_with_target(default_target)
     }
 
-    /// Creates a clean new conversation thread bound to `target` (`Local` or `RemotePc`), activates it without interrupting running threads, and refreshes Explorer from that target.
+    /// Creates a clean new conversation thread bound to `target` (`Local` or `RemotePc`), inheriting Tier-2 [`NewSessionDefaults`] without mutating existing threads, and refreshes Explorer asynchronously.
     ///
     /// # Arguments
     ///
@@ -1634,8 +1849,21 @@ impl AgentClientState {
     pub fn create_new_thread_with_target(&self, target: ThreadExecutionTarget) -> String {
         let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
         self.adopt_legacy_test_llm_slot();
-        self.sync_active_thread_snapshot();
+        self.sync_active_thread_snapshot_inner(false);
         let prev_target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let nsd: &NewSessionDefaults = prefs.get_new_session_defaults();
+        let default_ws_path: PathBuf = self.resolve_thread_local_workspace(None);
+        let default_ws_str: String = default_ws_path.to_string_lossy().into_owned();
+        let default_model_override: Option<String> = {
+            let m: &str = nsd.get_default_model_profile_id().trim();
+            if m.is_empty() {
+                None
+            } else {
+                Some(m.to_string())
+            }
+        };
+        let default_perm: PermissionMode = nsd.get_default_permission_mode();
         let seq: u64 = self.get_next_thread_seq().get();
         self.get_next_thread_seq().set(seq.saturating_add(1));
         let next_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}{seq}");
@@ -1650,9 +1878,12 @@ impl AgentClientState {
         let _: &mut AgentConversationThread = new_thread
             .set_created_at(now_ts)
             .set_execution_target(target.clone())
-            .set_permission_mode(Some(self.get_default_permission_mode()))
+            .set_permission_mode(Some(default_perm))
             .set_chat_execution_mode(ChatExecutionMode::Standard)
-            .set_composer_draft(String::new());
+            .set_composer_draft(String::new())
+            .set_workspace_path(Some(default_ws_str.clone()))
+            .set_model_profile_id(default_model_override)
+            .set_output_level(Some(nsd.get_default_output_level()));
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         threads.insert(0, new_thread.clone());
         let _: bool = self.get_threads().set(threads);
@@ -1712,10 +1943,23 @@ impl AgentClientState {
             .get_mobile_nav_key()
             .set_if_changed(MOBILE_TAB_CHAT.to_string());
         self.close_overlay(OverlayLayer::TabletHistoryDrawer);
-        if target.is_remote() || prev_target != target {
+        let ws_changed: bool =
+            if !target.is_remote() && self.get_engine().workspace_root() != default_ws_path {
+                self.get_engine().set_workspace_root(default_ws_path);
+                let _: bool = self.get_workspace_path().set_if_changed(default_ws_str);
+                let _: bool = self.get_selected_file_path().set(None);
+                let _: bool = self.get_file_preview().set(None);
+                let _: bool = self.get_latest_diff().set(None);
+                true
+            } else {
+                false
+            };
+        if target.is_remote() {
             self.refresh_workspace_tree();
+        } else if prev_target != target || ws_changed {
+            self.refresh_workspace_tree_async();
         }
-        self.persist_threads_store();
+        self.persist_threads_store_debounced();
         next_id
     }
 
@@ -2022,7 +2266,7 @@ impl AgentClientState {
     pub fn select_thread(&self, thread_id: &str) {
         self.reveal_chrome();
         self.adopt_legacy_test_llm_slot();
-        self.sync_active_thread_snapshot();
+        self.sync_active_thread_snapshot_inner(false);
         let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(target) = threads
             .iter()
@@ -2085,10 +2329,26 @@ impl AgentClientState {
                 .get_mobile_nav_key()
                 .set_if_changed(MOBILE_TAB_CHAT.to_string());
             self.close_overlay(OverlayLayer::TabletHistoryDrawer);
-            if prev_target != next_target {
-                self.refresh_workspace_tree();
+            let ws_changed: bool = if !next_target.is_remote() {
+                let target_ws: PathBuf = self.resolve_thread_local_workspace(Some(target));
+                if self.get_engine().workspace_root() != target_ws {
+                    let target_ws_str: String = target_ws.to_string_lossy().into_owned();
+                    self.get_engine().set_workspace_root(target_ws);
+                    let _: bool = self.get_workspace_path().set_if_changed(target_ws_str);
+                    let _: bool = self.get_selected_file_path().set(None);
+                    let _: bool = self.get_file_preview().set(None);
+                    let _: bool = self.get_latest_diff().set(None);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if prev_target != next_target || ws_changed {
+                self.refresh_workspace_tree_async();
             }
-            self.persist_threads_store();
+            self.persist_threads_store_debounced();
         }
     }
 
@@ -4518,6 +4778,11 @@ impl AgentClientState {
             live_timeline,
             voice_call_bound,
         } = finished;
+        if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
+            self.thread_execution_target(&thread_id)
+        {
+            self.set_remote_peer_online(&pc_id, outcome.is_ok());
+        }
         let active_id: String = self.get_active_thread_id().get_untracked();
         let is_foreground: bool = thread_id.as_str() == active_id.as_str();
         let voice_call_active: bool = self.has_voice_call_for_thread(&thread_id);
@@ -5130,11 +5395,17 @@ impl AgentClientState {
             let client: PeerBridgeClient =
                 PeerBridgeClient::new(peer.get_endpoint_url().clone(), peer.get_token().clone());
             return match client.call(&request) {
-                Ok(resp) => resp,
-                Err(message) => AgentRpcResponse::Error {
-                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message,
-                },
+                Ok(resp) => {
+                    self.set_remote_peer_online(&pc_id, true);
+                    resp
+                }
+                Err(message) => {
+                    self.set_remote_peer_online(&pc_id, false);
+                    AgentRpcResponse::Error {
+                        code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                        message,
+                    }
+                }
             };
         }
         let target: ExecutionTarget = self.get_execution_target().get_untracked();
@@ -5473,6 +5744,7 @@ impl AgentClientState {
     pub fn compact_active_conversation(&self, trigger_label: &str) -> bool {
         let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
         let keep_recent: usize = prefs.get_auto_compact_keep_recent_turns();
+        let keep_ratio_pct: u8 = prefs.get_auto_compact_keep_ratio_pct();
         let threshold: u8 = prefs.get_auto_compact_threshold_pct();
         let msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
         if msgs.is_empty() {
@@ -5481,11 +5753,29 @@ impl AgentClientState {
         let cur_occ: u8 = self.context_occupancy_pct();
         let is_overflowing: bool = cur_occ >= threshold || cur_occ >= COMPACT_OVERFLOW_PROTECT_PCT;
         let ctx_limit: u64 = self.active_context_window_tokens().max(1);
+        let keep_token_budget: u64 = ctx_limit
+            .saturating_mul(u64::from(keep_ratio_pct))
+            .checked_div(100)
+            .unwrap_or(ctx_limit / 3)
+            .max(1);
         let per_msg_char_budget: usize = ((ctx_limit.saturating_mul(2))
             .checked_div((msgs.len() as u64).max(2))
             .unwrap_or(2_048))
         .clamp(512, 16_000) as usize;
-        let mut effective_keep: usize = keep_recent;
+        let mut ratio_fit_turns: usize = 0;
+        let mut ratio_acc_tokens: u64 = 0;
+        for item in msgs.iter().rev() {
+            let tok: u64 = Self::estimate_text_tokens(item.get_content().as_str());
+            if ratio_fit_turns >= COMPACT_MIN_KEEP_TURNS
+                && ratio_acc_tokens.saturating_add(tok) > keep_token_budget
+            {
+                break;
+            }
+            ratio_acc_tokens = ratio_acc_tokens.saturating_add(tok);
+            ratio_fit_turns += 1;
+        }
+        let mut effective_keep: usize =
+            keep_recent.min(ratio_fit_turns.max(COMPACT_MIN_KEEP_TURNS));
         if msgs.len() <= effective_keep && is_overflowing {
             effective_keep = COMPACT_MIN_KEEP_TURNS.min(msgs.len().saturating_sub(1));
         }
@@ -7588,6 +7878,138 @@ impl AgentClientState {
         let _: bool = self.get_git_statuses().set(statuses);
     }
 
+    /// Launches a non-blocking background refresh of the workspace directory tree and Git statuses so switching between Remote Control and Local sessions never stalls the UI thread.
+    pub fn refresh_workspace_tree_async(&self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.refresh_workspace_tree();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
+            let ws_root: PathBuf = self.get_engine().workspace_root();
+            let engine_bg: AgentRuntimeEngine = self.get_engine().clone();
+            let paired_pcs: Vec<PairedPcProfile> = self.get_paired_pcs().get_untracked();
+            let (tx, rx): (
+                Sender<AsyncWorkspaceTreeRefresh>,
+                Receiver<AsyncWorkspaceTreeRefresh>,
+            ) = channel();
+            {
+                let Self {
+                    workspace_tree_refresh_rx,
+                    ..
+                } = self;
+                *workspace_tree_refresh_rx.borrow_mut() = Some(rx);
+            }
+            let _: JoinHandle<()> = spawn(move || {
+                let req: AgentRpcRequest = AgentRpcRequest::ListDirectory {
+                    path: String::new(),
+                    max_depth: DEFAULT_TREE_MAX_DEPTH,
+                };
+                let (tree, error_message): (Option<FileTreeNode>, Option<String>) = match &target {
+                    ThreadExecutionTarget::Local => match engine_bg.dispatch_rpc(req) {
+                        AgentRpcResponse::DirectoryTree(t) => (Some(t), None),
+                        AgentRpcResponse::Error { message, .. } => (None, Some(message)),
+                        _ => (None, None),
+                    },
+                    ThreadExecutionTarget::RemotePc { pc_id, .. } => {
+                        let peer_opt: Option<&PairedPcProfile> = paired_pcs
+                            .iter()
+                            .find(|p: &&PairedPcProfile| p.get_id().as_str() == pc_id.as_str());
+                        match peer_opt {
+                            Some(peer) => {
+                                let client: PeerBridgeClient = PeerBridgeClient::new(
+                                    peer.get_endpoint_url().clone(),
+                                    peer.get_token().clone(),
+                                );
+                                match client.call(&req) {
+                                    Ok(AgentRpcResponse::DirectoryTree(t)) => (Some(t), None),
+                                    Ok(AgentRpcResponse::Error { message, .. }) => {
+                                        (None, Some(message))
+                                    }
+                                    Ok(_) => (None, None),
+                                    Err(err) => (None, Some(err)),
+                                }
+                            }
+                            None => (None, Some("Paired remote PC not found".to_string())),
+                        }
+                    }
+                };
+                let git_statuses: BTreeMap<String, VscodeGitStatus> = if target.is_remote() {
+                    BTreeMap::new()
+                } else {
+                    Self::read_workspace_git_statuses(&ws_root)
+                };
+                let _: Result<(), SendError<AsyncWorkspaceTreeRefresh>> =
+                    tx.send(AsyncWorkspaceTreeRefresh {
+                        workspace_root: ws_root,
+                        execution_target: target,
+                        tree,
+                        git_statuses,
+                        error_message,
+                    });
+            });
+        }
+    }
+
+    /// Drains any completed off-thread workspace tree refresh non-blockingly and applies it to Explorer signals when still matching the active workspace and target.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an async refresh result was applied.
+    pub fn poll_async_workspace_tree_refresh(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let outcome: Option<AsyncWorkspaceTreeRefresh> = {
+                let Self {
+                    workspace_tree_refresh_rx,
+                    ..
+                } = self;
+                let mut slot: RefMut<'_, Option<Receiver<AsyncWorkspaceTreeRefresh>>> =
+                    workspace_tree_refresh_rx.borrow_mut();
+                match slot.as_ref() {
+                    Some(rx) => match rx.try_recv() {
+                        Ok(payload) => {
+                            *slot = None;
+                            Some(payload)
+                        }
+                        Err(TryRecvError::Empty) => None,
+                        Err(TryRecvError::Disconnected) => {
+                            *slot = None;
+                            None
+                        }
+                    },
+                    None => None,
+                }
+            };
+            let Some(payload) = outcome else {
+                return false;
+            };
+            let cur_target: ThreadExecutionTarget = self.get_active_thread_target().get_untracked();
+            if cur_target != payload.execution_target
+                || (!cur_target.is_remote()
+                    && self.get_engine().workspace_root() != payload.workspace_root)
+            {
+                return false;
+            }
+            if let Some(tree) = payload.tree {
+                let expanded: BTreeSet<String> = collect_default_expanded_dirs(&tree);
+                let _: bool = self.get_workspace_tree().set(tree);
+                let _: bool = self.get_expanded_dirs().set(expanded);
+            }
+            if let Some(err_msg) = payload.error_message {
+                self.push_log(LogLevel::Error, LOG_SRC_EXEC, err_msg);
+            }
+            let _: bool = self.get_git_statuses().set(payload.git_statuses);
+            Context::notify_frame_needed();
+            true
+        }
+    }
+
     /// Validates, canonicalizes, and switches the active local workspace directory, clearing stale file previews/diffs, refreshing the directory tree and Git statuses, rescanning `.agents/skills/` and progressive rules, and persisting recent workspace history.
     ///
     /// # Arguments
@@ -7622,6 +8044,28 @@ impl AgentClientState {
             let _: bool = self
                 .get_workspace_path()
                 .set_if_changed(canonical_str.clone());
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            if !active_id.is_empty() {
+                let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+                if let Some(entry) =
+                    threads
+                        .iter_mut()
+                        .find(|item: &&mut AgentConversationThread| {
+                            item.get_id().as_str() == active_id.as_str()
+                        })
+                {
+                    let _: &mut AgentConversationThread =
+                        entry.set_workspace_path(Some(canonical_str.clone()));
+                    let _: bool = self.get_threads().set(threads);
+                }
+                let Self {
+                    session_isolations, ..
+                } = self;
+                if let Some(iso) = session_isolations.borrow_mut().get_mut(&active_id) {
+                    let _: &mut ThreadSessionIsolation =
+                        iso.set_workspace_path(Some(canonical_str.clone()));
+                }
+            }
             let _: bool = self.get_selected_file_path().set(None);
             let _: bool = self.get_file_preview().set(None);
             let _: bool = self.get_latest_diff().set(None);
@@ -7638,6 +8082,7 @@ impl AgentClientState {
             let _: bool = self.get_recent_workspaces().set(recent.clone());
             let cfg_path: PathBuf = self.active_client_config_path();
             save_recent_workspaces(&cfg_path, &recent);
+            self.persist_threads_store_debounced();
             let banner: String = format!("Workspace switched to {canonical_str}");
             let _: bool = self.get_status_banner().set_if_changed(banner.clone());
             self.push_log(LogLevel::Info, LOG_SRC_EXEC, banner);
@@ -8272,10 +8717,12 @@ impl AgentClientState {
         let Self {
             plugin_registry,
             pc_bridge_model_profile,
+            remote_mirror_tx,
             ..
         } = self;
         let bg_registry: SharedPluginRegistry = Arc::clone(plugin_registry);
         let bg_model_slot: SharedPcModelProfile = Arc::clone(pc_bridge_model_profile);
+        let bg_mirror_tx: Sender<(String, String, String, String)> = remote_mirror_tx.clone();
         let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
         Arc::new(
             move |req: &RemoteChatStreamRequest,
@@ -8299,32 +8746,187 @@ impl AgentClientState {
                 let mut charter: TaskCharter = req.get_charter().clone();
                 let tool_registry: SharedPluginRegistry = Arc::clone(&bg_registry);
                 let persona_opt: Option<&str> = req.try_get_custom_system_persona().as_deref();
-                ProviderStepResponse::run_agent_turn_streaming_coordinated(
-                    &bg_engine,
-                    &profile,
-                    req.get_messages(),
-                    (&active_plugin_tools, persona_opt, None),
-                    (
-                        &mut charter,
-                        &bg_blackboard,
-                        role,
-                        req.get_occupancy_pct(),
-                        req.get_compact_threshold_pct(),
-                    ),
-                    (
-                        cancel_flag,
-                        move |ev: LlmStreamEvent| {
-                            on_event(ev);
-                        },
-                        move |tool_req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
-                            let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
-                                tool_registry.blocking_write();
-                            guard.dispatch_tool_call(tool_req)
-                        },
-                    ),
-                )
+                let last_user_text: String = req
+                    .get_messages()
+                    .iter()
+                    .rev()
+                    .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
+                    .map(|m: &LlmChatMessage| m.get_content().clone())
+                    .unwrap_or_default();
+                let raw_tid: &str = req.get_thread_id().trim();
+                let mirror_thread_id: String = if raw_tid.is_empty() {
+                    "remote-mirror-mobile".to_string()
+                } else {
+                    format!("remote-mirror-{raw_tid}")
+                };
+                let mirror_title: String = if raw_tid.is_empty() {
+                    "Remote: Mobile Peer".to_string()
+                } else {
+                    format!("Remote: {raw_tid}")
+                };
+                let outcome: Result<LlmAgentTurnResult, String> =
+                    ProviderStepResponse::run_agent_turn_streaming_coordinated(
+                        &bg_engine,
+                        &profile,
+                        req.get_messages(),
+                        (&active_plugin_tools, persona_opt, None),
+                        (
+                            &mut charter,
+                            &bg_blackboard,
+                            role,
+                            req.get_occupancy_pct(),
+                            req.get_compact_threshold_pct(),
+                        ),
+                        (
+                            cancel_flag,
+                            move |ev: LlmStreamEvent| {
+                                on_event(ev);
+                            },
+                            move |tool_req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                                let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                                    tool_registry.blocking_write();
+                                guard.dispatch_tool_call(tool_req)
+                            },
+                        ),
+                    );
+                if let Ok(ref turn_res) = outcome
+                    && !last_user_text.trim().is_empty()
+                {
+                    let _: Result<(), SendError<(String, String, String, String)>> = bg_mirror_tx
+                        .send((
+                            mirror_thread_id,
+                            mirror_title,
+                            last_user_text,
+                            turn_res.get_assistant_markdown().clone(),
+                        ));
+                }
+                outcome
             },
         )
+    }
+
+    /// Updates live reachability state (`online` / `offline`) for a paired remote PC so the Chat remote banner reacts immediately to disconnects and reconnects.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Paired PC identifier.
+    /// - `bool` - `true` when reachable, `false` when disconnected.
+    pub fn set_remote_peer_online(&self, pc_id: &str, online: bool) {
+        let mut map: BTreeMap<String, bool> = self.get_remote_peer_health().get_untracked();
+        if map.get(pc_id).copied() != Some(online) {
+            let _: Option<bool> = map.insert(pc_id.to_string(), online);
+            let _: bool = self.get_remote_peer_health().set(map);
+        }
+    }
+
+    /// Probes a paired remote PC via `PeerBridgeClient::call(GetDeviceInfo)` and refreshes its live online/offline indicator without stalling on success.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target paired PC identifier.
+    pub fn probe_remote_peer_health(&self, pc_id: &str) {
+        let Some(peer) = self.find_paired_pc(pc_id) else {
+            self.set_remote_peer_online(pc_id, false);
+            return;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let client: PeerBridgeClient =
+                PeerBridgeClient::new(peer.get_endpoint_url().clone(), peer.get_token().clone());
+            let ok: bool = client.call(&AgentRpcRequest::GetDeviceInfo).is_ok();
+            self.set_remote_peer_online(pc_id, ok);
+            if ok {
+                self.refresh_workspace_tree_async();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: PairedPcProfile = peer;
+            self.set_remote_peer_online(pc_id, true);
+        }
+    }
+
+    /// Drains mirrored mobile remote-control turns executed on this controlled PC and appends them into visible local PC threads so controlled clients stay in full sync.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one mirrored remote turn was ingested.
+    pub fn poll_remote_mirrored_turns(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut drained: Vec<(String, String, String, String)> = Vec::new();
+            {
+                let Self {
+                    remote_mirror_rx, ..
+                } = self;
+                let rx_guard: Ref<'_, Receiver<(String, String, String, String)>> =
+                    remote_mirror_rx.borrow();
+                while let Ok(item) = rx_guard.try_recv() {
+                    drained.push(item);
+                }
+            }
+            if drained.is_empty() {
+                return false;
+            }
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            let now_ts: String = AgentRuntimeEngine::current_timestamp();
+            for (mirror_id, title, user_prompt, assistant_reply) in drained.into_iter() {
+                let seq_u: u64 = self.get_next_msg_seq().get();
+                self.get_next_msg_seq().set(seq_u.saturating_add(2));
+                let user_msg: ChatMessageData = ChatMessageData::new(
+                    format!("msg-{seq_u}"),
+                    ChatRole::User,
+                    user_prompt,
+                    title.clone(),
+                    now_ts.clone(),
+                );
+                let asst_msg: ChatMessageData = ChatMessageData::new(
+                    format!("msg-{}", seq_u.saturating_add(1)),
+                    ChatRole::Assistant,
+                    assistant_reply,
+                    CHAT_AUTHOR_CLIENT.to_string(),
+                    now_ts.clone(),
+                );
+                if let Some(existing) =
+                    threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                        t.get_id().as_str() == mirror_id.as_str()
+                    })
+                {
+                    existing.get_mut_messages().push(user_msg.clone());
+                    existing.get_mut_messages().push(asst_msg.clone());
+                    let _: &mut AgentConversationThread = existing
+                        .set_updated_at(now_ts.clone())
+                        .set_last_run_status(ThreadRunStatus::Completed);
+                } else {
+                    let mut created: AgentConversationThread = AgentConversationThread::new(
+                        mirror_id.clone(),
+                        title,
+                        now_ts.clone(),
+                        vec![user_msg.clone(), asst_msg.clone()],
+                        Vec::new(),
+                    );
+                    let _: &mut AgentConversationThread = created
+                        .set_created_at(now_ts.clone())
+                        .set_last_run_status(ThreadRunStatus::Completed);
+                    threads.insert(0, created);
+                }
+                if active_id == mirror_id {
+                    let mut cur_msgs: Vec<ChatMessageData> =
+                        self.get_chat_messages().get_untracked();
+                    cur_msgs.push(user_msg);
+                    cur_msgs.push(asst_msg);
+                    let _: bool = self.get_chat_messages().set(cur_msgs);
+                }
+            }
+            let _: bool = self.get_threads().set(threads);
+            self.persist_threads_store_debounced();
+            true
+        }
     }
 
     /// Starts the local PC [`PeerBridgeServer`] on a LAN-reachable `0.0.0.0:<port>` socket wired to this PC's live chat executor, generates a scannable ISO/IEC 18004 QR matrix, and updates `local_pair_qr_uri` and `local_pair_qr_matrix`.
@@ -11925,16 +12527,166 @@ impl AgentClientState {
         self.read_plugin_registry().next_tick_delay_ms(now_ms)
     }
 
-    /// Dispatches plugin-managed slash commands (`/plugins`, `/palette`, Memory, DeepSearch, Replay, and external dynamic plugin commands).
+    /// Registers the live LLM + tool-calling [`SubAgentWorkExecutor`] on the shared [`AsyncSubAgentScheduler`] so `subagent_spawn_async` and Swarm dispatches run real coordinated model turns instead of 0ms echo stubs.
+    fn register_live_subagent_work_executor(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
+            let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
+            let bg_scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
+            let Self {
+                shared_config_export,
+                ..
+            } = self;
+            let cfg_export_arc: Arc<RwLock<FullConfigTransferEnvelope>> =
+                Arc::clone(shared_config_export);
+            let sched_for_lookup: AsyncSubAgentScheduler = bg_scheduler.clone();
+            bg_scheduler.set_work_executor(
+                move |dispatch_req: SubAgentDispatchRequest,
+                      cancel_flag: Arc<AtomicBool>|
+                      -> Result<String, String> {
+                    let envelope: FullConfigTransferEnvelope = cfg_export_arc
+                        .try_read()
+                        .map(|g: RwLockReadGuard<'_, FullConfigTransferEnvelope>| g.clone())
+                        .unwrap_or_default();
+                    let mut resolved_models: ModelConfigStore =
+                        envelope.get_client_config().get_models().clone();
+                    let vault: &SecretVaultStore = envelope.get_secrets();
+                    for item in resolved_models.get_mut_profiles().iter_mut() {
+                        let raw_key: String = item.get_api_key().clone();
+                        let resolved: String = if let Some(secret_name) =
+                            SecretVaultStore::parse_secret_ref(&raw_key)
+                        {
+                            vault
+                                .get_secret(secret_name)
+                                .unwrap_or_default()
+                                .to_string()
+                        } else {
+                            raw_key
+                        };
+                        let _: &mut ModelProviderProfile = item.set_api_key(resolved);
+                    }
+                    let profile: SubAgentProfile = sched_for_lookup
+                        .find_profile(dispatch_req.get_agent_name())
+                        .unwrap_or_else(|| {
+                            let mut fallback: SubAgentProfile = SubAgentProfile::new(
+                                dispatch_req.get_agent_name().clone(),
+                                dispatch_req.get_agent_name().clone(),
+                                dispatch_req.get_role().clone(),
+                                dispatch_req.get_workspace_mode(),
+                                dispatch_req.get_read_only(),
+                            );
+                            let _: &mut SubAgentProfile = fallback
+                                .set_model_profile_id(dispatch_req.get_model_profile_id().clone())
+                                .set_system_prompt(dispatch_req.get_system_prompt().clone());
+                            fallback.sanitized()
+                        });
+                    let charter: TaskCharter = TaskCharter::new(dispatch_req.get_brief().clone());
+                    let contract: WorkContract =
+                        CoordinationBlackboard::build_subagent_work_contract(
+                            &profile,
+                            &charter,
+                            &bg_blackboard,
+                            dispatch_req.get_agent_name(),
+                            dispatch_req.get_brief(),
+                            Vec::new(),
+                        );
+                    AsyncSubAgentScheduler::execute_work_contract(
+                        &bg_engine,
+                        &resolved_models,
+                        &profile,
+                        &contract,
+                        &bg_blackboard,
+                        &cancel_flag,
+                    )
+                    .map(|report: HandoverReport| report.render_compact_markdown())
+                },
+            );
+        }
+    }
+
+    /// Opens an external OS URI or system settings deep-link (such as macOS Accessibility settings) using the native platform launcher.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Trimmed user input line starting with `/`.
+    /// - `&str` - Target URI (`https://...`, `x-apple.systempreferences:...`, etc.).
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when handled by the plugin microkernel; `false` to fall through to core command parsing.
+    /// - `Result<(), String>` - `Ok(())` when launched or diagnostic error.
+    pub fn open_external_url(&self, url: &str) -> Result<(), String> {
+        let trimmed: &str = url.trim();
+        if trimmed.is_empty() {
+            return Err("URL must not be empty".to_string());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _: Child = Command::new("open")
+                .arg(trimmed)
+                .spawn()
+                .map_err(|err: io::Error| err.to_string())?;
+            Ok(())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _: Child = Command::new("xdg-open")
+                .arg(trimmed)
+                .spawn()
+                .map_err(|err: io::Error| err.to_string())?;
+            Ok(())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let _: Child = Command::new("cmd")
+                .args(["/C", "start", "", trimmed])
+                .spawn()
+                .map_err(|err: io::Error| err.to_string())?;
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        {
+            let _: &str = trimmed;
+            Ok(())
+        }
+    }
+
+    /// Executes a plugin slash command from Chat composer (emitting results into the active Chat conversation AND the plugin workbench).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw slash command string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the command matched a registered plugin command.
     pub fn dispatch_plugin_command(&self, raw_input: &str) -> bool {
+        self.dispatch_plugin_command_scoped(raw_input, true)
+    }
+
+    /// Executes a plugin slash command from a non-Chat workbench surface (Computer Use, Memory, DeepSearch, Replay, Evals, Plugins) updating ONLY the workbench output panel and runtime log — NEVER polluting Chat.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw plugin slash command string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the command matched a registered plugin command.
+    pub fn dispatch_plugin_command_in_workbench(&self, raw_input: &str) -> bool {
+        self.dispatch_plugin_command_scoped(raw_input, false)
+    }
+
+    /// Internal scoped plugin command dispatcher controlling whether output is emitted into Chat (`emit_to_chat = true`) or strictly isolated to the owning plugin workbench (`emit_to_chat = false`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw slash command string.
+    /// - `bool` - Whether to append an assistant message into the active Chat timeline.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when handled.
+    fn dispatch_plugin_command_scoped(&self, raw_input: &str, emit_to_chat: bool) -> bool {
         let trimmed: &str = raw_input.trim();
         let mut parts: SplitWhitespace<'_> = trimmed.split_whitespace();
         let Some(raw_trigger) = parts.next() else {
@@ -12051,16 +12803,26 @@ impl AgentClientState {
                         res.get_markdown().clone()
                     };
                     let blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
-                    if !blocks.is_empty() {
-                        let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
-                            self.get_plugin_view_outputs().get_untracked();
-                        let _: Option<Vec<DynamicUiBlock>> =
-                            map.insert(plugin_id.clone(), blocks.clone());
-                        let _: bool = self.get_plugin_view_outputs().set(map);
-                    }
-                    self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, md, blocks);
-                    if let Some(focus_id) = res.focus_view_id_ref() {
-                        self.select_plugin_view(focus_id);
+                    let wb_blocks: Vec<DynamicUiBlock> = if !blocks.is_empty() {
+                        blocks.clone()
+                    } else {
+                        vec![DynamicUiBlock::Callout {
+                            title: plugin_id.clone(),
+                            description: md.clone(),
+                            tone: DynamicTone::Primary,
+                        }]
+                    };
+                    let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
+                        self.get_plugin_view_outputs().get_untracked();
+                    let _: Option<Vec<DynamicUiBlock>> = map.insert(plugin_id.clone(), wb_blocks);
+                    let _: bool = self.get_plugin_view_outputs().set(map);
+                    if emit_to_chat {
+                        self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, md, blocks);
+                        if let Some(focus_id) = res.focus_view_id_ref() {
+                            self.select_plugin_view(focus_id);
+                        }
+                    } else {
+                        self.push_log(LogLevel::Info, LOG_SRC_EXEC, md);
                     }
                     true
                 } else {

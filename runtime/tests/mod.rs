@@ -30,7 +30,10 @@ mod workspace;
 
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
-use std::{env, process, sync::atomic::AtomicU64};
+use std::{
+    env, process,
+    sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicU64},
+};
 
 use super::*;
 use common::r#fn::{init_sample_git_repo, make_temp_dir};

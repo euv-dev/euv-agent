@@ -155,6 +155,12 @@ fn mount_profiles_tab(
             children: vec![tpl_researcher, tpl_coder, tpl_reviewer, tpl_verifier]
         }
     };
+    let prof_name: Signal<String> = Signal::new(String::new());
+    let prof_role: Signal<String> = Signal::new(String::new());
+    let prof_model: Signal<String> = Signal::new(String::new());
+    let prof_prompt: Signal<String> = Signal::new(String::new());
+    let prof_ws_idx: Signal<usize> = Signal::new(0);
+    let prof_read_only: Signal<bool> = Signal::new(false);
     let st_cards: AgentClientState = state.clone();
     let sched_cards: AsyncSubAgentScheduler = scheduler.clone();
     let build_profile_cards = move || -> Vec<NodeId> {
@@ -234,11 +240,13 @@ fn mount_profiles_tab(
                     },
                     SWARM_COORDINATOR_NAME,
                 );
-                let req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
+                let mut req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
                     &prof_for_spawn,
                     brief,
                     SWARM_COORDINATOR_NAME.to_string(),
                 );
+                let _: &mut SubAgentDispatchRequest =
+                    req.set_thread_id(st_spawn.get_active_thread_id().get_untracked());
                 let rec: AsyncSubAgentTaskRecord = sched_spawn.spawn_board_task(req);
                 let _: bool = tasks_sig.set(sched_spawn.list_tasks());
                 let _: bool = notice_sig.set(format!(
@@ -254,6 +262,32 @@ fn mount_profiles_tab(
                     small()
                     fill(true)
                     on_click: on_spawn_prof
+                }
+            };
+            let prof_for_edit: SubAgentProfile = prof.clone();
+            let on_edit_prof = move |_: &Event| {
+                let ws_idx: usize = match prof_for_edit.get_workspace_mode() {
+                    SwarmWorkspaceMode::Inherit => 0,
+                    SwarmWorkspaceMode::Share => 1,
+                    SwarmWorkspaceMode::Branch => 2,
+                };
+                let _: bool = prof_name.set(prof_for_edit.get_name().clone());
+                let _: bool = prof_role.set(prof_for_edit.get_role().clone());
+                let _: bool = prof_model.set(prof_for_edit.get_model_profile_id().clone());
+                let _: bool = prof_prompt.set(prof_for_edit.get_system_prompt().clone());
+                let _: bool = prof_ws_idx.set(ws_idx);
+                let _: bool = prof_read_only.set(prof_for_edit.get_read_only());
+                let _: bool =
+                    notice_sig.set(format!("Editing @{} below.", prof_for_edit.get_name()));
+            };
+            let edit_btn: NodeId = view! {
+                EuvButton {
+                    label: SWARM_BTN_EDIT_SHORT.to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    fill(true)
+                    on_click: on_edit_prof
                 }
             };
             let del_name: String = prof.get_name().clone();
@@ -344,6 +378,10 @@ fn mount_profiles_tab(
                         }
                         column {
                             style: card_action_cell_style
+                            { edit_btn }
+                        }
+                        column {
+                            style: card_action_cell_style
                             { del_btn }
                         }
                     }
@@ -374,12 +412,6 @@ fn mount_profiles_tab(
             { cards_host }
         }
     };
-    let prof_name: Signal<String> = Signal::new(String::new());
-    let prof_role: Signal<String> = Signal::new(String::new());
-    let prof_model: Signal<String> = Signal::new(String::new());
-    let prof_prompt: Signal<String> = Signal::new(String::new());
-    let prof_ws_idx: Signal<usize> = Signal::new(0);
-    let prof_read_only: Signal<bool> = Signal::new(false);
     let name_input: NodeId = view! {
         EuvInput {
             value: prof_name

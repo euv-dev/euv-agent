@@ -629,7 +629,7 @@ pub(crate) const VOICE_CALL_HINT_SPEAKING: &str = "Streaming open-source TTS alo
 pub(crate) const VOICE_CALL_HINT_INTERRUPTED: &str = "Interrupted AI speech — listening.";
 pub(crate) const VOICE_CALL_HINT_BARGE_IN: &str = "Auto barge-in detected — listening.";
 pub(crate) const VOICE_VAD_DEFAULT_SAMPLE_RATE: u32 = 16_000;
-pub(crate) const VOICE_VAD_MIN_CJK_SENTENCE_CHARS: usize = 2;
+pub(crate) const VOICE_VAD_MIN_CJK_SENTENCE_CHARS: usize = 6;
 pub(crate) const VOICE_VAD_NOISE_FLOOR_INIT: f32 = 0.005;
 pub(crate) const VOICE_VAD_NOISE_FLOOR_ALPHA: f32 = 0.06;
 pub(crate) const VOICE_VAD_NOISE_FLOOR_MIN: f32 = 0.001;
@@ -984,7 +984,13 @@ pub(crate) const VOICE_SHERPA_VITS_NOISE_SCALE: f32 = 0.667;
 pub(crate) const VOICE_SHERPA_VITS_NOISE_SCALE_W: f32 = 0.8;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VOICE_SHERPA_SILENCE_SCALE: f32 = 0.2;
+pub(crate) const VOICE_SHERPA_SILENCE_SCALE: f32 = 0.85;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_TTS_EDGE_FADE_SAMPLES: usize = 144;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_TTS_TRAILING_PAD_SAMPLES: usize = 2_400;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_MIN_REAL_ONNX_BYTES: u64 = 4_096;

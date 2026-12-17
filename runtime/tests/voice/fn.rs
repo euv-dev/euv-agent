@@ -1591,8 +1591,17 @@ fn voice_audio_meter_computes_bands_and_protects_tts_from_mic_silence_during_spe
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 
+fn lock_voice_native_hooks() -> MutexGuard<'static, ()> {
+    static HOOK_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    HOOK_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e: PoisonError<MutexGuard<'static, ()>>| e.into_inner())
+}
+
 #[test]
 fn native_voice_bridge_hooks_and_async_speak_dispatch_without_blocking() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
         AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-bridge-async");
@@ -1730,6 +1739,7 @@ fn spawn_mock_voice_http_server(
 
 #[test]
 fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
         AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-openai-loopback");
@@ -1947,6 +1957,7 @@ fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
 
 #[test]
 fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let dir: PathBuf = make_temp_dir("voice-os-native-fallback");
     let mut os_cfg: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = os_cfg
@@ -2141,6 +2152,7 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
 
 #[test]
 fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanly() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
         AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-call-playback-worker");
@@ -2363,6 +2375,7 @@ fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
 
 #[test]
 fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
         AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = env::temp_dir().join("euv_agent_tts_strict_isolation");
@@ -2423,6 +2436,7 @@ fn tts_backend_routing_strictly_isolates_local_and_remote_modes() {
 
 #[test]
 fn voice_engine_native_stt_bridge_and_generation_isolation_work_cleanly() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
         AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-native-stt-gen");
@@ -2494,6 +2508,7 @@ fn voice_engine_native_stt_bridge_and_generation_isolation_work_cleanly() {
 
 #[test]
 fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let _bridge_guard: RwLockWriteGuard<'_, ()> =
         AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-e2e-full-pipeline");
@@ -2984,6 +2999,7 @@ fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
 
 #[test]
 fn native_stt_hook_detection_and_turn_dispatch_work_cleanly() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let dir: PathBuf = make_temp_dir("native-stt-turn");
     let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
     VoiceEngineHandle::register_native_extended_hooks(None, None);

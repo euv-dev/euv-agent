@@ -21,6 +21,7 @@ mod plugin;
 mod preferences;
 mod progressive;
 mod rpc;
+mod script_vm;
 mod session;
 mod skills;
 mod swarm;
@@ -33,7 +34,8 @@ mod tests;
 pub use {
     a2a::*, analytics::*, chat_modes::*, client_control::*, command::*, config::*, coordination::*,
     dynamic_ui::*, model::*, omni::*, openui::*, pairing::*, permission::*, plugin::*,
-    preferences::*, progressive::*, rpc::*, session::*, skills::*, swarm::*, voice::*,
+    preferences::*, progressive::*, rpc::*, script_vm::*, session::*, skills::*, swarm::*,
+    voice::*,
 };
 
 use std::{

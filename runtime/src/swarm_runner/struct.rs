@@ -16,15 +16,17 @@ pub(crate) struct AsyncSubAgentSchedulerInner {
 }
 
 /// Lock-free-reader asynchronous sub-agent scheduler backed by `tokio::sync::RwLock`, `Notify`, and `Semaphore` (zero `std::sync::Mutex`).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AsyncSubAgentScheduler {
     /// Shared async read-write state for profiles, tasks, cancellation flags, and completed inbox.
     pub(crate) inner: Arc<RwLock<AsyncSubAgentSchedulerInner>>,
     /// Reactive wakeup notifier signaled whenever any task changes state or finishes.
     pub(crate) state_notify: Arc<Notify>,
-    /// Semaphore capping simultaneous running sub-agents to `max_concurrent_agents`.
+    /// Optional registered live LLM + tool work executor replacing the fallback echo stub when configured by the host client.
+    pub(crate) work_executor: Arc<RwLock<Option<SubAgentWorkExecutor>>>,
+    /// Dynamic semaphore holder capping simultaneous running sub-agents to `max_concurrent_agents`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) concurrency_sem: Arc<Semaphore>,
+    pub(crate) concurrency_sem: Arc<RwLock<Arc<Semaphore>>>,
     /// Dedicated multi-threaded Tokio runtime driving native background sub-agent tasks and `timeout` waits.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) runtime: Option<Arc<Runtime>>,

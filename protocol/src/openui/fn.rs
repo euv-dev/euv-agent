@@ -102,6 +102,29 @@ pub(crate) fn tokenize_openui_statement(input: &str) -> Result<Vec<OpenUiToken>,
             }
             b'"' | b'\'' => {
                 let quote: u8 = b;
+                if bytes[i..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+                    i += 3;
+                    let mut s: String = String::new();
+                    let mut closed: bool = false;
+                    while i < len {
+                        if bytes[i..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+                            closed = true;
+                            i += 3;
+                            break;
+                        }
+                        let rest: &str = &input[i..];
+                        let Some(ch) = rest.chars().next() else {
+                            break;
+                        };
+                        s.push(ch);
+                        i += ch.len_utf8();
+                    }
+                    if !closed {
+                        return Err("unterminated OpenUI-Lang triple-quoted string".to_string());
+                    }
+                    out.push(OpenUiToken::String(s));
+                    continue;
+                }
                 i += 1;
                 let mut s: String = String::new();
                 let mut closed: bool = false;
@@ -205,68 +228,181 @@ pub(crate) fn tokenize_openui_statement(input: &str) -> Result<Vec<OpenUiToken>,
     Ok(out)
 }
 
-/// Splits raw OpenUI-Lang text into balanced logical statements so multiline calls or arrays parse cleanly.
+/// Splits raw OpenUI-Lang text into balanced logical statements, preserving multiline triple-quoted scripts and auto-closing an incomplete trailing list/call when `streaming` is `true`.
 ///
 /// # Arguments
 ///
 /// - `&str` - Raw OpenUI-Lang source text.
+/// - `bool` - When `true`, salvages completed items inside an unclosed trailing statement for progressive streaming rendering.
 ///
 /// # Returns
 ///
 /// - `Vec<String>` - Logical statement buffers.
-pub(crate) fn split_openui_logical_statements(raw: &str) -> Vec<String> {
+pub(crate) fn split_openui_logical_statements(raw: &str, streaming: bool) -> Vec<String> {
     let mut statements: Vec<String> = Vec::new();
     let mut cur: String = String::new();
-    let mut paren_depth: i32 = 0;
-    let mut bracket_depth: i32 = 0;
-    let mut brace_depth: i32 = 0;
+    let mut delim_stack: Vec<char> = Vec::new();
+    let mut in_triple_quote: bool = false;
+    let mut in_quote: Option<char> = None;
+    let mut escaped: bool = false;
     for line in raw.lines() {
         let trimmed: &str = line.trim();
-        if cur.is_empty()
+        if !in_triple_quote
+            && cur.is_empty()
             && (trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#'))
         {
             continue;
         }
         if !cur.is_empty() {
-            cur.push(' ');
+            if in_triple_quote {
+                cur.push('\n');
+            } else {
+                cur.push(' ');
+            }
         }
-        cur.push_str(trimmed);
-        let mut in_quote: Option<char> = None;
-        let mut escaped: bool = false;
-        for ch in trimmed.chars() {
+        let line_slice: &str = if in_triple_quote { line } else { trimmed };
+        cur.push_str(line_slice);
+        let bytes: &[u8] = line_slice.as_bytes();
+        let mut idx: usize = 0;
+        while idx < bytes.len() {
+            let b: u8 = bytes[idx];
+            if in_triple_quote {
+                if bytes[idx..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+                    in_triple_quote = false;
+                    idx += 3;
+                    continue;
+                }
+                idx += 1;
+                continue;
+            }
             if let Some(q) = in_quote {
                 if escaped {
                     escaped = false;
-                } else if ch == '\\' {
+                } else if b == b'\\' {
                     escaped = true;
-                } else if ch == q {
+                } else if b == q as u8 {
                     in_quote = None;
                 }
+                idx += 1;
                 continue;
             }
-            match ch {
-                '"' | '\'' => in_quote = Some(ch),
-                '(' => paren_depth += 1,
-                ')' => paren_depth -= 1,
-                '[' => bracket_depth += 1,
-                ']' => bracket_depth -= 1,
-                '{' => brace_depth += 1,
-                '}' => brace_depth -= 1,
+            if b == b'/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'/' {
+                break;
+            }
+            if bytes[idx..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+                in_triple_quote = true;
+                idx += 3;
+                continue;
+            }
+            match b {
+                b'"' | b'\'' => in_quote = Some(b as char),
+                b'(' => delim_stack.push(')'),
+                b'[' => delim_stack.push(']'),
+                b'{' => delim_stack.push('}'),
+                b')' | b']' | b'}' => {
+                    let _: Option<char> = delim_stack.pop();
+                }
                 _ => {}
             }
+            idx += 1;
         }
-        if in_quote.is_none() && paren_depth <= 0 && bracket_depth <= 0 && brace_depth <= 0 {
+        if !in_triple_quote && in_quote.is_none() && delim_stack.is_empty() {
             let stmt: String = cur.trim().to_string();
             if !stmt.is_empty() {
                 statements.push(stmt);
             }
             cur.clear();
-            paren_depth = 0;
-            bracket_depth = 0;
-            brace_depth = 0;
         }
     }
+    if streaming
+        && !cur.trim().is_empty()
+        && let Some(salvaged) = salvage_streaming_openui_statement(&cur)
+    {
+        statements.push(salvaged);
+    }
     statements
+}
+
+/// Salvages all completed elements inside an unclosed streaming OpenUI-Lang statement by trimming any partial tail item at the last balanced comma and synthesizing missing closing delimiters.
+///
+/// # Arguments
+///
+/// - `&str` - Unclosed in-flight OpenUI-Lang statement buffer.
+///
+/// # Returns
+///
+/// - `Option<String>` - Balanced statement suitable for progressive rendering, or `None` if no complete prefix exists yet.
+#[must_use]
+pub(crate) fn salvage_streaming_openui_statement(raw: &str) -> Option<String> {
+    let bytes: &[u8] = raw.as_bytes();
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    let mut in_triple: bool = false;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped: bool = false;
+    let mut last_safe_comma: Option<(usize, Vec<char>)> = None;
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        let b: u8 = bytes[i];
+        if in_triple {
+            if bytes[i..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+                in_triple = false;
+                i += 3;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+            in_triple = true;
+            i += 3;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => in_quote = Some(b),
+            b'(' => stack.push((')', i)),
+            b'[' => stack.push((']', i)),
+            b'{' => stack.push(('}', i)),
+            b')' | b']' | b'}' => {
+                let _: Option<(char, usize)> = stack.pop();
+            }
+            b',' if !stack.is_empty() => {
+                let closers: Vec<char> = stack.iter().map(|(c, _): &(char, usize)| *c).collect();
+                last_safe_comma = Some((i, closers));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if let Some((comma_idx, closers)) = last_safe_comma {
+        let mut out: String = raw[..comma_idx].trim_end().to_string();
+        for closer in closers.into_iter().rev() {
+            out.push(closer);
+        }
+        return Some(out);
+    }
+    if !in_triple && in_quote.is_none() && !stack.is_empty() {
+        let mut out: String = raw.trim_end().to_string();
+        while out.ends_with(',') || out.ends_with(':') {
+            let _: Option<char> = out.pop();
+            out = out.trim_end().to_string();
+        }
+        for (closer, _) in stack.into_iter().rev() {
+            out.push(closer);
+        }
+        return Some(out);
+    }
+    None
 }
 
 /// Parses an OpenUI-Lang program string into a hoisted [`OpenUiProgram`], tolerating incomplete trailing lines when `streaming` is `true`.
@@ -282,7 +418,7 @@ pub(crate) fn split_openui_logical_statements(raw: &str) -> Vec<String> {
 #[must_use]
 pub(crate) fn parse_openui_program(raw: &str, streaming: bool) -> OpenUiProgram {
     let mut prog: OpenUiProgram = OpenUiProgram::default();
-    let statements: Vec<String> = split_openui_logical_statements(raw);
+    let statements: Vec<String> = split_openui_logical_statements(raw, streaming);
     for stmt in statements {
         let tokens: Vec<OpenUiToken> = match tokenize_openui_statement(&stmt) {
             Ok(toks) => toks,
@@ -309,9 +445,15 @@ pub(crate) fn parse_openui_program(raw: &str, streaming: bool) -> OpenUiProgram 
         match cursor.parse_expr() {
             Ok(expr) => {
                 let name_owned: String = lhs_name.clone();
+                let is_script_decl: bool = matches!(
+                    &expr,
+                    OpenUiExpr::Call { name, .. } if name.eq_ignore_ascii_case(OPENUI_KW_SCRIPT)
+                );
+                let is_ui_call: bool = matches!(&expr, OpenUiExpr::Call { .. }) && !is_script_decl;
                 if prog.entry_ident.is_empty()
                     && name_owned != OPENUI_STATE_IDENT
                     && name_owned != OPENUI_TITLE_IDENT
+                    && is_ui_call
                 {
                     prog.entry_ident = name_owned.clone();
                 }
@@ -421,6 +563,7 @@ pub(crate) fn compile_openui_to_block(
             let _: Option<serde_json::Value> = ctx.initial_state.insert(k, ctx.expr_to_json(&v, 0));
         }
     }
+    ctx.register_named_script_handlers();
     let explicit_title: String = ctx
         .bindings
         .get(OPENUI_TITLE_IDENT)

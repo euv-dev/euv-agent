@@ -81,6 +81,9 @@ pub const ANALYTICS_HDR_SHARE: &str = "Share";
 /// Table header caption for turns and latency column.
 pub const ANALYTICS_HDR_METRICS: &str = "Turns · Latency · Ok";
 
+/// Placeholder shown for unavailable KPI averages when zero turns have been recorded.
+pub const ANALYTICS_DASH_EMPTY: &str = "--";
+
 /// Compact viewport width threshold switching Analytics cards and rows to tight mobile spacing.
 pub(crate) const ANALYTICS_COMPACT_BP_PX: f32 = 600.0;
 

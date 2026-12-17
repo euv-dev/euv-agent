@@ -5517,7 +5517,10 @@ where
                 &err_text,
             ));
         }
-        if content_type.contains(MIME_EVENT_STREAM) {
+        let stream_capable_ct: bool = content_type.contains(MIME_EVENT_STREAM)
+            || content_type.contains("text/plain")
+            || (content_type.is_empty() && is_chunked);
+        if stream_capable_ct {
             if is_chunked {
                 let chunked: HttpChunkedReader<
                     BufReader<CancelAwareStreamReader<'_, LiveHttpStream>>,

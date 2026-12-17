@@ -677,17 +677,8 @@ impl AgentPlugin for SwarmPlugin {
                     brief,
                     SWARM_COORDINATOR_NAME.to_string(),
                 );
-                let rec: AsyncSubAgentTaskRecord = self.get_scheduler().spawn_async(
-                    dispatch_req,
-                    |job: SubAgentDispatchRequest, _cancel: Arc<AtomicBool>| {
-                        Ok(format!(
-                            "@coordinator [done] @{} ({}) processed: {}",
-                            job.get_agent_name(),
-                            job.get_role(),
-                            job.get_brief()
-                        ))
-                    },
-                );
+                let rec: AsyncSubAgentTaskRecord =
+                    self.get_scheduler().spawn_configured_async(dispatch_req);
                 let payload: String = to_string(&rec).unwrap_or_default();
                 Some(PluginToolCallResult::new(true, payload))
             }

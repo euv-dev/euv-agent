@@ -2739,15 +2739,42 @@ pub(crate) fn float_samples_to_pcm_le_bytes(samples: &[f32]) -> Vec<u8> {
     } else {
         1.0
     };
-    let mut bytes: Vec<u8> = Vec::with_capacity(samples.len().saturating_mul(2));
-    for &sample in samples.iter() {
+    let total_len: usize = samples.len();
+    let apply_clip_smoothing: bool = total_len >= 256;
+    let fade_len: usize = if apply_clip_smoothing {
+        (total_len / 20).clamp(1, VOICE_TTS_EDGE_FADE_SAMPLES)
+    } else {
+        0
+    };
+    let pad_samples: usize = if apply_clip_smoothing {
+        VOICE_TTS_TRAILING_PAD_SAMPLES
+    } else {
+        0
+    };
+    let mut bytes: Vec<u8> =
+        Vec::with_capacity(total_len.saturating_add(pad_samples).saturating_mul(2));
+    for (idx, &sample) in samples.iter().enumerate() {
+        let mut env: f32 = 1.0;
+        if apply_clip_smoothing && total_len > fade_len.saturating_mul(2) {
+            if idx < fade_len {
+                let t: f32 = (idx as f32) / (fade_len as f32);
+                env = 0.5 - 0.5 * (t * PI).cos();
+            } else if idx + fade_len >= total_len {
+                let rem: usize = total_len.saturating_sub(1).saturating_sub(idx);
+                let t: f32 = (rem as f32) / (fade_len as f32);
+                env = 0.5 - 0.5 * (t * PI).cos();
+            }
+        }
         let clean: f32 = if sample.is_finite() {
-            safe_clamp_f32(sample * gain, -1.0, 1.0)
+            safe_clamp_f32(sample * gain * env, -1.0, 1.0)
         } else {
             0.0
         };
         let quant: i16 = safe_clamp_f32((clean * 32_767.0).round(), -32_767.0, 32_767.0) as i16;
         bytes.extend_from_slice(&quant.to_le_bytes());
+    }
+    if pad_samples > 0 {
+        bytes.resize(bytes.len().saturating_add(pad_samples.saturating_mul(2)), 0);
     }
     bytes
 }

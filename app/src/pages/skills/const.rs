@@ -97,7 +97,6 @@ pub(crate) const SKILLS_A11Y_KEEP_EXISTING: &str = "Keep existing skill and disc
 pub(crate) const SKILLS_A11Y_OVERWRITE: &str = "Overwrite existing skill with incoming";
 pub(crate) const SKILLS_A11Y_AUTORENAME: &str = "Install incoming skill with automatic rename";
 pub(crate) const SKILLS_A11Y_REFETCH: &str = "Re-fetch and overwrite skill from source URL";
-pub(crate) const SKILLS_A11Y_DELETE: &str = "Delete managed skill";
 pub(crate) const SKILLS_A11Y_LOAD: &str = "Load skill into active context";
 pub(crate) const SKILLS_A11Y_UNLOAD: &str = "Unload skill from active context";
 pub(crate) const SKILLS_MSG_KEPT_EXISTING: &str = "Kept existing skill untouched.";

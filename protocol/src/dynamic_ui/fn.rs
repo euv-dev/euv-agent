@@ -323,6 +323,12 @@ fn validate_dynamic_node(
             }
             Ok(())
         }
+        EuvDynamicNode::Canvas2d { draw_script, .. } => {
+            if !draw_script.trim().is_empty() {
+                DynamicScriptVm::validate_syntax(draw_script)?;
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
@@ -353,6 +359,9 @@ fn count_dynamic_logic_ops(ops: &[DynamicLogicOp], total: &mut usize) -> Result<
             DynamicLogicOp::ForEach { ops: body_ops, .. }
             | DynamicLogicOp::While { ops: body_ops, .. } => {
                 count_dynamic_logic_ops(body_ops, total)?;
+            }
+            DynamicLogicOp::RunScript { code } => {
+                DynamicScriptVm::validate_syntax(code)?;
             }
             _ => {}
         }
@@ -2523,6 +2532,26 @@ fn execute_dynamic_logic_slice(
             DynamicLogicOp::ResetState => {
                 drop(eval_map);
                 *state = initial_state.clone();
+            }
+            DynamicLogicOp::RunScript { code } => {
+                let mut event_map: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+                if let Some(serde_json::Value::Object(ev_obj)) = eval_map.get(DYNAMIC_EVENT_VAR) {
+                    for (k, v) in ev_obj.iter() {
+                        let _: Option<serde_json::Value> = event_map.insert(k.clone(), v.clone());
+                    }
+                }
+                drop(eval_map);
+                if let Ok(exec_res) =
+                    DynamicScriptVm::execute(code, state, &event_map, (400.0, 280.0))
+                {
+                    *state = exec_res.get_next_state().clone();
+                    if let Some(toast) = exec_res.try_get_toast_message() {
+                        report.get_mut_toasts().push(toast.clone());
+                    }
+                    if let Some(ret) = exec_res.try_get_return_value() {
+                        report.set_result(ret.clone());
+                    }
+                }
             }
             DynamicLogicOp::OpenWebView { .. }
             | DynamicLogicOp::CloseWebView

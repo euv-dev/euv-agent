@@ -801,6 +801,33 @@ pub(crate) fn build_computer_use_blocks(report: &ComputerUseReport) -> Vec<Dynam
     blocks
 }
 
+/// Normalizes OS accessibility lookup results so macOS displays the exact `Privacy & Security -> Accessibility` remediation including stale TCC code-signature refresh guidance.
+///
+/// # Arguments
+///
+/// - `&str` - Context prefix describing the lookup operation.
+/// - `Result<T, E>` - Raw accessibility lookup result returned by `xa11y`.
+///
+/// # Returns
+///
+/// - `Result<T, String>` - Unwrapped accessibility handle or actionable diagnostic message.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn map_xa11y_result<T, E>(context: &str, res: Result<T, E>) -> Result<T, String>
+where
+    E: Display,
+{
+    res.map_err(|err: E| {
+        let raw: String = err.to_string();
+        #[cfg(target_os = "macos")]
+        {
+            if raw.contains(CU_ERR_MARKER_PERM) || raw.contains(CU_ERR_MARKER_DEVICE_ACCESS) {
+                return format!("{context}: {CU_MACOS_PERM_HINT}");
+            }
+        }
+        format!("{context}: {raw}")
+    })
+}
+
 /// Resolves the target desktop application by PID, exact name, or current foreground focus.
 ///
 /// # Arguments
@@ -815,18 +842,24 @@ pub(crate) fn build_computer_use_blocks(report: &ComputerUseReport) -> Vec<Dynam
 fn resolve_target_app(app_name: Option<&str>, pid: Option<u32>) -> Result<xa11y::App, String> {
     let lookup_timeout: Duration = Duration::from_millis(250);
     if let Some(target_pid) = pid {
-        return xa11y::App::by_pid(target_pid, lookup_timeout)
-            .map_err(|err: xa11y::Error| format!("Could not resolve app pid={target_pid}: {err}"));
+        return map_xa11y_result(
+            &format!("Could not resolve app pid={target_pid}"),
+            xa11y::App::by_pid(target_pid, lookup_timeout),
+        );
     }
     if let Some(raw_name) = app_name {
         let trimmed: &str = raw_name.trim();
         if !trimmed.is_empty() {
-            return xa11y::App::by_name(trimmed, lookup_timeout)
-                .map_err(|err: xa11y::Error| format!("Could not resolve app `{trimmed}`: {err}"));
+            return map_xa11y_result(
+                &format!("Could not resolve app `{trimmed}`"),
+                xa11y::App::by_name(trimmed, lookup_timeout),
+            );
         }
     }
-    xa11y::App::foreground(Duration::ZERO)
-        .map_err(|err: xa11y::Error| format!("Could not resolve foreground app: {err}"))
+    map_xa11y_result(
+        "Could not resolve foreground app",
+        xa11y::App::foreground(Duration::ZERO),
+    )
 }
 
 /// Converts a live `xa11y::Element` into a bounded, serializable [`ComputerUseNodeInfo`].

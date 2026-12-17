@@ -101,7 +101,7 @@ where
         Text::Overflow(TextOverflow::Ellipsis)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let btn_rad: f32 = geo.get_radius_md();
+    let btn_rad: f32 = geo.get_radius_sm();
     let btn_style: Style = if fill_width {
         style! {
             Flex::Grow(FlexFactor::One)
@@ -1023,6 +1023,8 @@ fn mount_managed_skill_card(
     let toggle_btn: NodeId = if is_active {
         let on_unload = move |_: &Event| {
             st_load.unload_progressive_skill(&load_name);
+            let next_rev: u64 = refresh_rev.get_untracked().wrapping_add(1);
+            let _: bool = refresh_rev.set(next_rev);
         };
         mount_skills_pill_btn(
             SKILLS_BTN_UNLOAD.to_string(),
@@ -1035,6 +1037,8 @@ fn mount_managed_skill_card(
     } else {
         let on_load = move |_: &Event| {
             st_load.load_progressive_skill(&load_name);
+            let next_rev: u64 = refresh_rev.get_untracked().wrapping_add(1);
+            let _: bool = refresh_rev.set(next_rev);
         };
         mount_skills_pill_btn(
             SKILLS_BTN_LOAD.to_string(),
@@ -1085,34 +1089,6 @@ fn mount_managed_skill_card(
         );
         action_btns.push(refetch_btn);
     }
-    let del_name: String = item.get_name().clone();
-    let del_scope: SkillInstallScope = item.get_scope();
-    let st_del: AgentClientState = state.clone();
-    let on_delete = move |_: &Event| {
-        let store: DotAgentsSkillStore = skill_store_for_state(&st_del);
-        match store.delete_skill(&del_name, del_scope) {
-            Ok(()) => {
-                st_del.unload_progressive_skill(&del_name);
-                let _: bool = notice_sig.set((
-                    false,
-                    format!("Deleted `{del_name}` from {}", del_scope.dir_hint()),
-                ));
-                refresh_managed_skills_inventory(&st_del, refresh_rev);
-            }
-            Err(err) => {
-                let _: bool = notice_sig.set((true, err));
-            }
-        }
-    };
-    let delete_btn: NodeId = mount_skills_pill_btn(
-        SKILLS_BTN_DELETE.to_string(),
-        format!("{SKILLS_A11Y_DELETE} {}", item.get_name()),
-        EuvTone::Destructive,
-        true,
-        tokens,
-        on_delete,
-    );
-    action_btns.push(delete_btn);
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             for btn in action_btns.into_iter() {
@@ -1441,7 +1417,10 @@ pub(crate) fn render_skills_manager_section(
         }
         let mut cards: Vec<NodeId> = Vec::with_capacity(items.len());
         for item in items.iter() {
-            let active: bool = prog.get_active_skills().contains_key(item.get_name());
+            let active: bool = prog
+                .get_active_skills()
+                .keys()
+                .any(|k: &String| k.eq_ignore_ascii_case(item.get_name()));
             cards.push(mount_managed_skill_card(
                 item,
                 active,

@@ -18,7 +18,7 @@
 
 ## Overview
 
-`euv-agent-protocol` defines all serializable, OS-independent data contracts shared across `euv-agent`, including multi-provider LLM configurations, permission policies, progressive skill tiers, Swarm state machines, plugin manifests, dynamic UI blocks, voice profiles, and peer RPC payloads.
+`euv-agent-protocol` defines all serializable, OS-independent data contracts shared across `euv-agent`, including multi-provider LLM configurations, 3-tier session preferences and per-session workspace defaults, permission policies, progressive skill tiers, Swarm and multi-role sub-agent state machines, plugin manifests, zero-JSON progressive streaming OpenUI-Lang and fuel-bounded `DynamicScriptVm` / `GameCanvas` contracts, voice profiles, and peer RPC payloads.
 
 ## Installation
 

@@ -1261,6 +1261,15 @@ pub(crate) const TKEY_CHAT_EXECUTION_MODE: &str = "chat_execution_mode";
 /// JSON field key `composer_draft` inside `threads.json`.
 pub(crate) const TKEY_COMPOSER_DRAFT: &str = "composer_draft";
 
+/// JSON field key `workspace_path` inside `threads.json`.
+pub(crate) const TKEY_WORKSPACE_PATH: &str = "workspace_path";
+
+/// JSON field key `model_profile_id` inside `threads.json`.
+pub(crate) const TKEY_MODEL_PROFILE_ID: &str = "model_profile_id";
+
+/// JSON field key `output_level` inside `threads.json`.
+pub(crate) const TKEY_OUTPUT_LEVEL: &str = "output_level";
+
 /// Markdown body prefix identifying sub-agent completion reports that must never expose Regenerate.
 pub(crate) const SUBAGENT_REPORT_BODY_PREFIX: &str = "**Sub-agent";
 

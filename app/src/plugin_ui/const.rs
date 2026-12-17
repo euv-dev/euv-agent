@@ -216,3 +216,8 @@ pub(crate) const PUI_VOICE_ERR_UNSUPPORTED: &str = "unsupported";
 pub(crate) const PUI_VOICE_ERR_INVALID: &str = "invalid";
 pub(crate) const PUI_MAX_WIDTH_DEFAULT_PX: f32 = 960.0;
 pub(crate) const PUI_FALLBACK_VP_HEIGHT_PX: f32 = 720.0;
+#[cfg(target_os = "macos")]
+pub(crate) const PUI_CU_BTN_A11Y_SETTINGS: &str = "Accessibility Settings";
+#[cfg(target_os = "macos")]
+pub(crate) const PUI_CU_MACOS_A11Y_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";

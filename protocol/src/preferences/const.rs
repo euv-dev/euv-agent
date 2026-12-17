@@ -96,6 +96,15 @@ pub const MIN_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 2;
 /// Maximum allowed recent conversation turns preserved verbatim during compaction (`40`).
 pub const MAX_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 40;
 
+/// Default percentage of context window retained verbatim during compaction (`35%`).
+pub const DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 35;
+
+/// Minimum allowed compaction keep ratio percentage (`10%`).
+pub const MIN_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 10;
+
+/// Maximum allowed compaction keep ratio percentage (`80%`).
+pub const MAX_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 80;
+
 /// Automatic system language preference identifier.
 pub const LOCALE_TAG_AUTO: &str = "auto";
 

@@ -75,6 +75,16 @@ pub struct AgentConversationThread {
     /// Persisted per-session unsent composer draft text isolated strictly per conversation thread.
     #[new(skip)]
     pub(crate) composer_draft: String,
+    /// Persisted per-session independent local workspace directory path (`None` falls back to Tier-2 new-session default then Tier-1 boot workspace).
+    #[new(skip)]
+    pub(crate) workspace_path: Option<String>,
+    /// Optional persisted per-session model provider profile ID override (`None` falls back to Tier-2/Tier-1 active model).
+    #[new(skip)]
+    pub(crate) model_profile_id: Option<String>,
+    /// Optional persisted per-session output verbosity override (`None` falls back to Tier-2/Tier-1 output level).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) output_level: Option<ChatOutputLevel>,
 }
 
 /// Authoritative per-session isolated runtime and UI state owned exclusively by one conversation thread (`thread_id`).
@@ -110,6 +120,30 @@ pub struct ThreadSessionIsolation {
     /// Isolated last observed context window occupancy in tokens.
     #[get(type(copy))]
     pub(crate) last_context_tokens: u64,
+    /// Isolated per-session local workspace path preserved across thread switches.
+    pub(crate) workspace_path: Option<String>,
+    /// Isolated optional per-session model profile override preserved across thread switches.
+    pub(crate) model_profile_id: Option<String>,
+    /// Isolated optional per-session output verbosity override preserved across thread switches.
+    #[get(type(copy))]
+    pub(crate) output_level: Option<ChatOutputLevel>,
+}
+
+/// Deterministic 3-tier resolved effective session configuration (`Tier 3 Per-Session > Tier 2 New-Session Defaults > Tier 1 Global Fallback`).
+#[derive(Clone, Data, Debug, PartialEq)]
+pub struct ResolvedSessionConfig {
+    /// Effective local workspace directory path for this conversation session.
+    pub(crate) workspace_path: String,
+    /// Effective permission mode (`AskAlways`, `AutoSafe`, `PlanReadOnly`, `Yolo`).
+    #[get(type(copy))]
+    pub(crate) permission_mode: PermissionMode,
+    /// Effective model provider profile identifier (empty when no model profile exists).
+    pub(crate) model_profile_id: String,
+    /// Effective Chat timeline output verbosity level.
+    #[get(type(copy))]
+    pub(crate) output_level: ChatOutputLevel,
+    /// Effective execution target (`Local` or paired `RemotePc`).
+    pub(crate) execution_target: ThreadExecutionTarget,
 }
 
 /// Versioned atomic persistence bundle storing all conversation threads and active thread selection in `~/.euv-agent/threads.json`.
@@ -476,6 +510,19 @@ pub struct AgentClientState {
     /// Reactive list of paired remote PCs available for QR-paired mobile control and remote chats.
     #[get(type(copy))]
     pub(crate) paired_pcs: Signal<Vec<PairedPcProfile>>,
+    /// Live per-peer remote reachability map (`pc_id -> online`) driving real-time disconnect banners and distributed peer health telemetry.
+    #[get(type(copy))]
+    pub(crate) remote_peer_health: Signal<BTreeMap<String, bool>>,
+    /// Non-blocking channel receiving mirrored mobile remote-control conversation turns executed on this controlled PC host.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) remote_mirror_tx: Sender<RemoteMirrorTurn>,
+    /// Non-blocking receiver draining mirrored remote-control turns into real visible PC client conversation threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) remote_mirror_rx: RemoteMirrorReceiver,
     /// Reactive execution target (`Local` vs `RemotePc { pc_id, pc_name }`) of the currently active conversation thread.
     #[get(type(copy))]
     pub(crate) active_thread_target: Signal<ThreadExecutionTarget>,
@@ -1062,6 +1109,13 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) subagent_task_threads: SubAgentTaskThreadMap,
+    /// Immutable Tier-1 host boot workspace directory used as ultimate fallback when neither a thread nor Tier-2 defaults specify a workspace.
+    pub(crate) default_boot_workspace: PathBuf,
+    /// Non-blocking channel receiver delivering off-thread workspace directory tree and Git status refreshes without stalling the UI thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) workspace_tree_refresh_rx: Rc<RefCell<Option<Receiver<AsyncWorkspaceTreeRefresh>>>>,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.
@@ -1119,4 +1173,19 @@ pub(crate) struct DeferredStartupResult {
     pub(crate) analytics_models: Vec<String>,
     /// Initial voice engine status (installed models and available CLI runners).
     pub(crate) voice_status: VoiceEngineStatus,
+}
+
+/// Off-thread Explorer directory tree and Git working-tree refresh payload preventing multi-second UI freezes on remote-to-local or workspace switches.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct AsyncWorkspaceTreeRefresh {
+    /// Expected workspace root path at dispatch time so stale completions are ignored.
+    pub(crate) workspace_root: PathBuf,
+    /// Expected execution target at dispatch time so stale completions are ignored.
+    pub(crate) execution_target: ThreadExecutionTarget,
+    /// Refreshed directory tree snapshot when RPC succeeded.
+    pub(crate) tree: Option<FileTreeNode>,
+    /// Refreshed Git working-tree status badges for local workspaces.
+    pub(crate) git_statuses: BTreeMap<String, VscodeGitStatus>,
+    /// Optional diagnostic error message if the remote or local scan failed.
+    pub(crate) error_message: Option<String>,
 }

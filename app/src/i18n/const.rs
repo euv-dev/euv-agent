@@ -2077,6 +2077,69 @@ pub const I18N_KEY_PALETTE_PILL_ACTION: &str = "palette.pill_action";
 /// Translation key for `palette.results_count` ("{count} results").
 pub const I18N_KEY_PALETTE_RESULTS_COUNT: &str = "palette.results_count";
 
+/// Translation key for `chat.remote_reconnect` ("Reconnect").
+pub const I18N_KEY_CHAT_REMOTE_RECONNECT: &str = "chat.remote_reconnect";
+
+/// Translation key for `chat.remote_offline` ("Disconnected").
+pub const I18N_KEY_CHAT_REMOTE_OFFLINE: &str = "chat.remote_offline";
+
+/// Translation key for `settings.field_keep_ratio` ("Keep Ratio (%)").
+pub const I18N_KEY_SETTINGS_FIELD_KEEP_RATIO: &str = "settings.field_keep_ratio";
+
+/// Translation key for `settings.sec_roles` ("Sub-Agent Roles").
+pub const I18N_KEY_SETTINGS_SEC_ROLES: &str = "settings.sec_roles";
+
+/// Translation key for `settings.roles_sub`.
+pub const I18N_KEY_SETTINGS_ROLES_SUB: &str = "settings.roles_sub";
+
+/// Translation key for `settings.roles_empty`.
+pub const I18N_KEY_SETTINGS_ROLES_EMPTY: &str = "settings.roles_empty";
+
+/// Translation key for `settings.roles_name`.
+pub const I18N_KEY_SETTINGS_ROLES_NAME: &str = "settings.roles_name";
+
+/// Translation key for `settings.roles_identity`.
+pub const I18N_KEY_SETTINGS_ROLES_IDENTITY: &str = "settings.roles_identity";
+
+/// Translation key for `settings.roles_model`.
+pub const I18N_KEY_SETTINGS_ROLES_MODEL: &str = "settings.roles_model";
+
+/// Translation key for `settings.roles_prompt`.
+pub const I18N_KEY_SETTINGS_ROLES_PROMPT: &str = "settings.roles_prompt";
+
+/// Translation key for `settings.roles_readonly`.
+pub const I18N_KEY_SETTINGS_ROLES_READONLY: &str = "settings.roles_readonly";
+
+/// Translation key for `settings.roles_save`.
+pub const I18N_KEY_SETTINGS_ROLES_SAVE: &str = "settings.roles_save";
+
+/// Translation key for `settings.roles_edit`.
+pub const I18N_KEY_SETTINGS_ROLES_EDIT: &str = "settings.roles_edit";
+
+/// Translation key for `settings.roles_delete`.
+pub const I18N_KEY_SETTINGS_ROLES_DELETE: &str = "settings.roles_delete";
+
+/// Translation key for `settings.sec_new_session`.
+pub const I18N_KEY_SETTINGS_SEC_NEW_SESSION: &str = "settings.sec_new_session";
+
+/// Translation key for `settings.new_session_sub`.
+pub const I18N_KEY_SETTINGS_NEW_SESSION_SUB: &str = "settings.new_session_sub";
+
+/// Translation key for `settings.new_session_ws`.
+pub const I18N_KEY_SETTINGS_NEW_SESSION_WS: &str = "settings.new_session_ws";
+
+/// Translation key for `settings.new_session_perm`.
+pub const I18N_KEY_SETTINGS_NEW_SESSION_PERM: &str = "settings.new_session_perm";
+
+/// Translation key for `settings.new_session_model`.
+pub const I18N_KEY_SETTINGS_NEW_SESSION_MODEL: &str = "settings.new_session_model";
+
+/// Translation key for `settings.new_session_save`.
+pub const I18N_KEY_SETTINGS_NEW_SESSION_SAVE: &str = "settings.new_session_save";
+
+/// Translation key for `settings.ws_session_note`.
+pub const I18N_KEY_SETTINGS_WS_SESSION_NOTE: &str = "settings.ws_session_note";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 pub(crate) const I18N_LANG_EN: &str = "en";
 pub(crate) const I18N_LANG_ZH: &str = "zh";

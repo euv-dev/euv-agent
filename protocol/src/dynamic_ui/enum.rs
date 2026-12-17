@@ -462,6 +462,11 @@ pub enum DynamicLogicOp {
         /// Expression resolving to the return value.
         value_expr: String,
     },
+    /// Executes a fuel-bounded, zero-IO sandboxed [`DynamicScriptVm`] script mutating `state` and reacting to `event`.
+    RunScript {
+        /// Sandboxed script source code executed against `state` and `event`.
+        code: String,
+    },
 }
 
 /// Declarative composable native `euv-ui` node tree rendered live inside `DynamicUiBlock::LiveEuvApp`.
@@ -826,8 +831,8 @@ pub enum EuvDynamicNode {
         #[serde(default)]
         items: Vec<DynamicKeyValue>,
     },
-    /// Declarative GPU 2D vector canvas executing [`DynamicCanvas2dCommand`] primitives natively via `euv` `DisplayList`.
-    #[serde(rename = "canvas2d", alias = "canvas_2d")]
+    /// Declarative GPU 2D vector canvas executing [`DynamicCanvas2dCommand`] primitives and optional live sandboxed [`DynamicScriptVm`] game/draw scripts natively via `euv` `DisplayList`.
+    #[serde(rename = "canvas2d", alias = "canvas_2d", alias = "game_canvas")]
     Canvas2d {
         /// Canvas logical width in pixels.
         #[serde(default = "default_canvas_width_px")]
@@ -838,9 +843,30 @@ pub enum EuvDynamicNode {
         /// Optional hex canvas background color (`#RRGGBB` or `#RRGGBBAA`).
         #[serde(default)]
         background: String,
-        /// Ordered vector draw commands (`rect`, `circle`, `line`, `polyline`, `text`).
+        /// Ordered static vector draw commands (`rect`, `circle`, `line`, `polyline`, `text`).
         #[serde(default)]
         commands: Vec<DynamicCanvas2dCommand>,
+        /// Optional sandboxed [`DynamicScriptVm`] draw script evaluated against live reactive `state` on every frame.
+        #[serde(default)]
+        draw_script: String,
+        /// Optional named handler key in `LiveEuvApp::handlers` invoked periodically at `tick_ms` interval.
+        #[serde(default)]
+        on_tick_handler: String,
+        /// Frame tick interval in milliseconds (`0` disables timer; positive values clamp to `16..=1000` ms).
+        #[serde(default)]
+        tick_ms: u32,
+        /// Optional named handler key invoked on keyboard input (`event.key`).
+        #[serde(default)]
+        on_key_handler: String,
+        /// Optional named handler key invoked on pointer/touch press (`event.x`, `event.y`).
+        #[serde(default)]
+        on_pointer_down_handler: String,
+        /// Optional named handler key invoked on pointer/touch move (`event.x`, `event.y`).
+        #[serde(default)]
+        on_pointer_move_handler: String,
+        /// Whether compact Play/Pause, Reset, and touch directional controls render beneath the canvas.
+        #[serde(default)]
+        interactive_controls: bool,
     },
     /// Interactive rotatable 3D GPU shaded/wireframe primitive viewport rendered natively via `euv` `DisplayList`.
     #[serde(rename = "viewport3d", alias = "viewport_3d")]

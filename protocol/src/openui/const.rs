@@ -45,3 +45,54 @@ pub(crate) const OPENUI_KW_INPUT: &str = "input";
 
 /// OpenUI-Lang tone and button variant keyword `primary`.
 pub(crate) const OPENUI_KW_PRIMARY: &str = "primary";
+
+/// OpenUI-Lang constructor keyword for sandboxed script handlers (`Script("""...""")`).
+pub(crate) const OPENUI_KW_SCRIPT: &str = "script";
+
+/// OpenUI-Lang component alias for interactive 2D game canvases (`GameCanvas(...)`).
+pub(crate) const OPENUI_KW_GAME_CANVAS: &str = "gamecanvas";
+
+/// OpenUI-Lang component alias for 2D canvases (`Canvas2d(...)`).
+pub(crate) const OPENUI_KW_CANVAS2D: &str = "canvas2d";
+
+/// OpenUI-Lang component alias for generic 2D canvases (`Canvas(...)`).
+pub(crate) const OPENUI_KW_CANVAS: &str = "canvas";
+
+/// OpenUI-Lang option key for canvas background color.
+pub(crate) const OPENUI_OPT_BG: &str = "bg";
+
+/// OpenUI-Lang alternate option key for canvas background color.
+pub(crate) const OPENUI_OPT_BACKGROUND: &str = "background";
+
+/// OpenUI-Lang option key for interactive canvas target FPS.
+pub(crate) const OPENUI_OPT_FPS: &str = "fps";
+
+/// OpenUI-Lang option key for interactive canvas tick interval in milliseconds.
+pub(crate) const OPENUI_OPT_TICK_MS: &str = "tick_ms";
+
+/// OpenUI-Lang option key for interactive canvas tick handler.
+pub(crate) const OPENUI_OPT_ON_TICK: &str = "on_tick";
+
+/// OpenUI-Lang option key for interactive canvas key handler.
+pub(crate) const OPENUI_OPT_ON_KEY: &str = "on_key";
+
+/// OpenUI-Lang option key for interactive canvas pointer down handler.
+pub(crate) const OPENUI_OPT_ON_POINTER_DOWN: &str = "on_pointer_down";
+
+/// OpenUI-Lang alternate option key for interactive canvas pointer handler.
+pub(crate) const OPENUI_OPT_ON_POINTER: &str = "on_pointer";
+
+/// OpenUI-Lang option key for interactive canvas pointer move handler.
+pub(crate) const OPENUI_OPT_ON_POINTER_MOVE: &str = "on_pointer_move";
+
+/// OpenUI-Lang option key for interactive canvas sandboxed draw script.
+pub(crate) const OPENUI_OPT_DRAW: &str = "draw";
+
+/// OpenUI-Lang option key enabling play/pause/reset/d-pad game controls.
+pub(crate) const OPENUI_OPT_CONTROLS: &str = "controls";
+
+/// Default tick interval in milliseconds when `on_tick` is attached without explicit `fps`/`tick_ms`.
+pub(crate) const OPENUI_DEFAULT_GAME_TICK_MS: u32 = 33;
+
+/// Byte prefix for triple-quoted OpenUI-Lang multiline script literals (`"""`).
+pub(crate) const OPENUI_TRIPLE_QUOTE_BYTES: &[u8; 3] = b"\"\"\"";
