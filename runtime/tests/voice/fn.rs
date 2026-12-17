@@ -3008,3 +3008,105 @@ fn native_stt_hook_detection_and_turn_dispatch_work_cleanly() {
     assert!(!engine.has_native_stt_hook());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() {
+    assert_eq!(
+        VoiceEngineHandle::detect_spoken_language_tag("你好世界"),
+        "zh"
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_spoken_language_tag("こんにちは"),
+        "ja"
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_spoken_language_tag("カタカナ"),
+        "ja"
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_spoken_language_tag("안녕하세요"),
+        "ko"
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_spoken_language_tag("Привет мир"),
+        "ru"
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_spoken_language_tag("مرحبا بالعالم"),
+        "ar"
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_spoken_language_tag("Hello world"),
+        "en"
+    );
+    assert_eq!(VoiceEngineHandle::detect_spoken_language_tag(""), "en");
+    assert_eq!(
+        resolve_macos_multilingual_voice("你好世界"),
+        VOICE_DEFAULT_ZH_VOICE
+    );
+    assert_eq!(
+        resolve_macos_multilingual_voice("こんにちは"),
+        VOICE_DEFAULT_JA_VOICE
+    );
+    assert_eq!(
+        resolve_macos_multilingual_voice("안녕하세요"),
+        VOICE_DEFAULT_KO_VOICE
+    );
+    assert_eq!(
+        resolve_macos_multilingual_voice("Привет мир"),
+        VOICE_DEFAULT_RU_VOICE
+    );
+    assert_eq!(
+        resolve_macos_multilingual_voice("مرحبا"),
+        VOICE_DEFAULT_AR_VOICE
+    );
+    assert_eq!(
+        resolve_macos_multilingual_voice("Hello world"),
+        VOICE_DEFAULT_EN_VOICE
+    );
+    let listing_virtual_first: &str = concat!(
+        "[AVFoundation indev @ 0x1] AVFoundation video devices:\n",
+        "[AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n",
+        "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n",
+        "[AVFoundation indev @ 0x1] [0] BlackHole 2ch\n",
+        "[AVFoundation indev @ 0x1] [1] ZoomAudioDevice\n",
+        "[AVFoundation indev @ 0x1] [2] MacBook Pro Microphone\n"
+    );
+    assert_eq!(
+        parse_avfoundation_audio_device_index(listing_virtual_first),
+        Some(":2".to_string())
+    );
+    let listing_neutral: &str = concat!(
+        "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n",
+        "[AVFoundation indev @ 0x1] [0] Loopback Audio\n",
+        "[AVFoundation indev @ 0x1] [1] Studio Interface\n"
+    );
+    assert_eq!(
+        parse_avfoundation_audio_device_index(listing_neutral),
+        Some(":1".to_string())
+    );
+    let listing_virtual_only: &str = concat!(
+        "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n",
+        "[AVFoundation indev @ 0x1] [0] BlackHole 16ch\n"
+    );
+    assert_eq!(
+        parse_avfoundation_audio_device_index(listing_virtual_only),
+        Some(":0".to_string())
+    );
+    assert_eq!(
+        parse_avfoundation_audio_device_index("no audio devices"),
+        None
+    );
+    let wav_linux: Vec<&'static str> = build_ffmpeg_capture_prefix_args(true, true);
+    assert_eq!(wav_linux[0], VOICE_FFMPEG_ARG_OVERWRITE);
+    assert!(wav_linux.contains(&VOICE_FFMPEG_ARG_FFLAGS));
+    assert!(wav_linux.contains(&VOICE_FFMPEG_VAL_LOW_DELAY));
+    let wav_macos: Vec<&'static str> = build_ffmpeg_capture_prefix_args(true, false);
+    assert_eq!(wav_macos[0], VOICE_FFMPEG_ARG_OVERWRITE);
+    assert!(!wav_macos.contains(&VOICE_FFMPEG_ARG_FFLAGS));
+    let pcm_linux: Vec<&'static str> = build_ffmpeg_capture_prefix_args(false, true);
+    assert!(!pcm_linux.contains(&VOICE_FFMPEG_ARG_OVERWRITE));
+    assert!(pcm_linux.contains(&VOICE_FFMPEG_ARG_PROBESIZE));
+    let pcm_macos: Vec<&'static str> = build_ffmpeg_capture_prefix_args(false, false);
+    assert_eq!(pcm_macos.len(), 2);
+}

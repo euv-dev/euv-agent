@@ -977,21 +977,9 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
-    let tools_pos: (f32, f32) = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| {
-                find_a11y_button_y_and_center(tree, HIST_TOOLS_TOGGLE_A11Y)
-                    .map(|(_, cx, cy): (f32, f32, f32)| (cx, cy))
-            },
-            None,
-        )
-        .expect("Tools sidebar group toggle must appear in sidebar");
-    dispatch_click(&mut app, tools_pos.0, tools_pos.1);
-    let _: FrameStats = app.step_frame().unwrap();
     let sched_nav_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_NAV_SCHEDULES);
     let sched_nav_pos: (f32, f32) = find_text_node_center(&app, sched_nav_lbl)
-        .expect("Scheduled Tasks sidebar nav item must appear after expanding Tools");
+        .expect("Scheduled Tasks sidebar nav item must appear directly in sidebar");
     dispatch_click(&mut app, sched_nav_pos.0, sched_nav_pos.1);
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(

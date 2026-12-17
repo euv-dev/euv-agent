@@ -1462,7 +1462,6 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     wave9_assert_audit(&app, "mobile-320x640-dark-theme-tap");
     wave9_click_or_tap_node(&mut app, SHELL_BTN_HISTORY, true);
     assert!(state.get_tablet_history_drawer_open().get_untracked());
-    wave9_click_or_tap_node(&mut app, HIST_TOOLS_TOGGLE_A11Y, true);
     wave9_click_or_tap_node(&mut app, HIST_NAV_SCHEDULES, true);
     assert_eq!(
         state.get_active_plugin_view_id().get_untracked(),
@@ -1490,10 +1489,28 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     wave9_scroll_to_node(&mut app, agent_tab);
     wave9_click_or_tap_node(&mut app, SET_TAB_AGENT, true);
     assert!(scene_visible_text_contains(&app, SET_FIELD_PERSONA_LABEL));
-    let threshold_button: NodeId = wave9_find_visible_a11y_node(&app, SET_OPT_THRESHOLD_50)
-        .expect("[wave9-interaction] compact threshold button");
-    wave9_scroll_to_node(&mut app, threshold_button);
-    wave9_click_or_tap_node(&mut app, SET_OPT_THRESHOLD_50, true);
+    let threshold_input: NodeId =
+        wave9_find_visible_a11y_node(&app, SET_FIELD_COMPACT_THRESHOLD_PLACEHOLDER)
+            .expect("[wave9-interaction] compact threshold numeric input");
+    wave9_scroll_to_node(&mut app, threshold_input);
+    let thresh_bounds: Rect =
+        wave9_node_bounds(&app, threshold_input).expect("[wave9-interaction] threshold bounds");
+    let tx: f32 = thresh_bounds.get_x() + thresh_bounds.get_width() * 0.5;
+    let ty: f32 = thresh_bounds.get_y() + thresh_bounds.get_height() * 0.5;
+    let wid_mob: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid_mob,
+        PointerEvent::mouse(tx, ty),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid_mob, PointerEvent::mouse(tx, ty)));
+    let _: FrameStats = app.step_frame().unwrap();
+    wave9_press_key(
+        &mut app,
+        KeyCode::Character('a'),
+        Modifiers::new(false, true, false, false),
+    );
+    app.dispatch_window_event(WindowEvent::TextInput(wid_mob, "50".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(
         state
             .get_user_preferences()
@@ -1548,8 +1565,18 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
         .get_model_form_model_id()
         .set("wave9-smoke".to_string());
     state.save_model_form_and_activate().unwrap();
-    wave9_click_or_tap_node(&mut app, HIST_BTN_MODELS, false);
+    state.push_overlay(OverlayLayer::ModelsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
     assert!(state.get_models_modal_open().get_untracked());
+    wave9_click_or_tap_node(&mut app, MOD_BTN_ADD, false);
+    assert!(state.get_model_form_open().get_untracked());
+    assert!(state.get_model_form_base_url().get_untracked().is_empty());
+    assert!(state.get_model_form_model_id().get_untracked().is_empty());
+    assert!(!scene_visible_text_contains(
+        &app,
+        WIRE_LABEL_GEMINI_GENERATE
+    ));
+    assert!(scene_visible_text_contains(&app, MOD_FIELD_CTX_WIN_LABEL));
     wave9_click_or_tap_node(&mut app, MOD_BTN_EDIT, false);
     let name_input: NodeId = wave9_find_visible_a11y_node(&app, MOD_FIELD_NAME_PLACEHOLDER)
         .expect("[wave9-interaction] model name input");
@@ -1592,7 +1619,8 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     wave9_assert_audit(&app, "desktop-models-edit-save");
     wave9_press_key(&mut app, KeyCode::Escape, Modifiers::default());
     assert!(!state.get_models_modal_open().get_untracked());
-    wave9_click_or_tap_node(&mut app, HIST_BTN_MODELS, false);
+    state.push_overlay(OverlayLayer::ModelsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
     assert!(state.get_models_modal_open().get_untracked());
     assert!(scene_visible_text_contains(&app, "Wave9 Renamed"));
     let dialog: NodeId = wave9_find_visible_a11y_node(&app, MOD_MODAL_TITLE)

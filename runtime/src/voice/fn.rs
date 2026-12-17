@@ -3697,7 +3697,74 @@ pub(crate) fn normalize_sensevoice_language(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Extracts the first macOS AVFoundation audio input index (`":N"`) from `ffmpeg -f avfoundation -list_devices true -i ""` stderr output.
+/// Detects the dominant ISO-639-1 spoken language tag (`zh`, `ja`, `ko`, `ru`, `ar`, or `en`) from Unicode script ratios in `text`.
+///
+/// # Arguments
+///
+/// - `&str` - Spoken text to classify.
+///
+/// # Returns
+///
+/// - `&'static str` - Normalized ISO-639-1 language tag.
+#[must_use]
+pub(crate) fn detect_spoken_language_tag(text: &str) -> &'static str {
+    let mut kana_count: usize = 0;
+    let mut hangul_count: usize = 0;
+    let mut cjk_count: usize = 0;
+    let mut cyrillic_count: usize = 0;
+    let mut arabic_count: usize = 0;
+    for ch in text.chars() {
+        let code: u32 = ch as u32;
+        if (0x3040..=0x30FF).contains(&code) || (0x31F0..=0x31FF).contains(&code) {
+            kana_count = kana_count.saturating_add(1);
+        } else if (0xAC00..=0xD7AF).contains(&code) || (0x1100..=0x11FF).contains(&code) {
+            hangul_count = hangul_count.saturating_add(1);
+        } else if (0x4E00..=0x9FFF).contains(&code) || (0x3400..=0x4DBF).contains(&code) {
+            cjk_count = cjk_count.saturating_add(1);
+        } else if (0x0400..=0x04FF).contains(&code) {
+            cyrillic_count = cyrillic_count.saturating_add(1);
+        } else if (0x0600..=0x06FF).contains(&code) {
+            arabic_count = arabic_count.saturating_add(1);
+        }
+    }
+    if kana_count > 0 {
+        VOICE_LANG_TAG_JA
+    } else if hangul_count > 0 {
+        VOICE_LANG_TAG_KO
+    } else if cjk_count > 0 {
+        VOICE_LANG_TAG_ZH
+    } else if cyrillic_count > 0 {
+        VOICE_LANG_TAG_RU
+    } else if arabic_count > 0 {
+        VOICE_LANG_TAG_AR
+    } else {
+        VOICE_LANG_TAG_EN
+    }
+}
+
+/// Resolves the preferred macOS `say` voice name matching the detected spoken language of `text`.
+///
+/// # Arguments
+///
+/// - `&str` - Spoken text to synthesize.
+///
+/// # Returns
+///
+/// - `&'static str` - Canonical macOS system voice name for the detected language.
+#[cfg(any(test, target_os = "macos"))]
+#[must_use]
+pub(crate) fn resolve_macos_multilingual_voice(text: &str) -> &'static str {
+    match detect_spoken_language_tag(text) {
+        VOICE_LANG_TAG_ZH => VOICE_DEFAULT_ZH_VOICE,
+        VOICE_LANG_TAG_JA => VOICE_DEFAULT_JA_VOICE,
+        VOICE_LANG_TAG_KO => VOICE_DEFAULT_KO_VOICE,
+        VOICE_LANG_TAG_RU => VOICE_DEFAULT_RU_VOICE,
+        VOICE_LANG_TAG_AR => VOICE_DEFAULT_AR_VOICE,
+        _ => VOICE_DEFAULT_EN_VOICE,
+    }
+}
+
+/// Extracts the best macOS AVFoundation audio input index (`":N"`) from `ffmpeg -f avfoundation -list_devices true -i ""` stderr output, prioritizing physical microphones over virtual loopback sinks.
 ///
 /// # Arguments
 ///
@@ -3705,11 +3772,12 @@ pub(crate) fn normalize_sensevoice_language(raw: &str) -> Option<&'static str> {
 ///
 /// # Returns
 ///
-/// - `Option<String>` - First discovered AVFoundation audio selector such as `":0"` or `":1"`, or `None` when no audio inputs exist.
+/// - `Option<String>` - Preferred AVFoundation audio selector such as `":0"` or `":1"`, or `None` when no audio inputs exist.
 #[cfg(any(test, target_os = "macos"))]
 #[must_use]
 pub(crate) fn parse_avfoundation_audio_device_index(listing: &str) -> Option<String> {
     let mut in_audio_section: bool = false;
+    let mut best_match: Option<(i32, String)> = None;
     for line in listing.lines() {
         let lower: String = line.to_ascii_lowercase();
         if lower.contains("avfoundation audio devices") {
@@ -3724,20 +3792,45 @@ pub(crate) fn parse_avfoundation_audio_device_index(listing: &str) -> Option<Str
             continue;
         }
         let mut search_from: usize = 0;
+        let mut found_idx: Option<(String, usize)> = None;
         while let Some(open_rel) = line[search_from..].find('[') {
             let open_idx: usize = search_from + open_rel;
             if let Some(close_rel) = line[open_idx + 1..].find(']') {
                 let inside: &str = line[open_idx + 1..open_idx + 1 + close_rel].trim();
+                let after_close: usize = open_idx + 1 + close_rel + 1;
                 if !inside.is_empty() && inside.chars().all(|c: char| c.is_ascii_digit()) {
-                    return Some(format!(":{inside}"));
+                    found_idx = Some((inside.to_string(), after_close));
+                    break;
                 }
-                search_from = open_idx + 1 + close_rel + 1;
+                search_from = after_close;
             } else {
                 break;
             }
         }
+        if let Some((digits, after_close)) = found_idx {
+            let device_name_lc: String = line[after_close..].trim().to_ascii_lowercase();
+            let is_virtual: bool = VOICE_MIC_VIRTUAL_KEYWORDS
+                .iter()
+                .any(|kw: &&str| device_name_lc.contains(kw));
+            let is_preferred: bool = VOICE_MIC_PREFERRED_KEYWORDS
+                .iter()
+                .any(|kw: &&str| device_name_lc.contains(kw));
+            let score: i32 = if is_virtual {
+                0
+            } else if is_preferred {
+                20
+            } else {
+                10
+            };
+            let replace: bool = best_match
+                .as_ref()
+                .is_none_or(|(best_score, _): &(i32, String)| score > *best_score);
+            if replace {
+                best_match = Some((score, format!(":{digits}")));
+            }
+        }
     }
-    None
+    best_match.map(|(_, selector): (i32, String)| selector)
 }
 
 /// Probes macOS AVFoundation audio devices via `ffmpeg` and returns the first valid audio input selector when available.
@@ -4826,11 +4919,36 @@ pub(crate) fn synthesize_os_native_to_wav(
                     ));
                 }
             }
-            let default_voice: &str = if text_contains_cjk(text) {
-                VOICE_DEFAULT_ZH_VOICE
-            } else {
-                VOICE_DEFAULT_EN_VOICE
-            };
+            let default_voice: &str = resolve_macos_multilingual_voice(text);
+            let mut lang_cmd: Command = Command::new(&say_bin);
+            let _: &mut Command = lang_cmd
+                .arg("-v")
+                .arg(default_voice)
+                .arg("-r")
+                .arg(&wpm_str)
+                .arg(VOICE_SAY_ARG_FILE_FORMAT)
+                .arg(VOICE_SAY_ARG_DATA_FORMAT)
+                .arg("-o")
+                .arg(output_path)
+                .arg(text)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            if let Ok(out) = lang_cmd.output()
+                && out.status.success()
+                && fs::metadata(output_path)
+                    .map(|m: Metadata| m.is_file() && m.len() > 44)
+                    .unwrap_or(false)
+            {
+                return Ok(VoiceSynthesisResult::new(
+                    model_id,
+                    default_voice.to_string(),
+                    output_path.to_string_lossy().into_owned(),
+                    started.elapsed().as_millis() as u64,
+                    backend_label.to_string(),
+                    false,
+                ));
+            }
             let mut default_cmd: Command = Command::new(&say_bin);
             let _: &mut Command = default_cmd
                 .arg("-r")
@@ -4910,11 +5028,7 @@ pub(crate) fn synthesize_os_native_to_wav(
         if let Some(espeak_bin) =
             resolve_voice_runner_binary(&[VOICE_CMD_ESPEAK_NG, VOICE_CMD_ESPEAK])
         {
-            let voice_tag: &str = if text_contains_cjk(text) {
-                VOICE_ESPEAK_VOICE_ZH
-            } else {
-                VOICE_ESPEAK_VOICE_EN
-            };
+            let voice_tag: &str = detect_spoken_language_tag(text);
             let output: Output = Command::new(&espeak_bin)
                 .arg("-v")
                 .arg(voice_tag)
@@ -6035,6 +6149,41 @@ pub(crate) fn signal_recorder_interrupt(child: &mut Child) {
     }
 }
 
+/// Builds shared leading `ffmpeg` arguments for microphone capture, skipping low-buffer flags on macOS AVFoundation.
+///
+/// # Arguments
+///
+/// - `bool` - When `true`, prepends `-y` for file-backed WAV capture.
+/// - `bool` - When `true`, appends low-latency demuxer flags for non-macOS capture devices.
+///
+/// # Returns
+///
+/// - `Vec<&'static str>` - Ordered leading CLI arguments for `ffmpeg`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn build_ffmpeg_capture_prefix_args(
+    overwrite_output: bool,
+    low_latency_flags: bool,
+) -> Vec<&'static str> {
+    let mut args: Vec<&'static str> = Vec::with_capacity(11);
+    if overwrite_output {
+        args.push(VOICE_FFMPEG_ARG_OVERWRITE);
+    }
+    args.push(VOICE_FFMPEG_ARG_LOGLEVEL);
+    args.push(VOICE_FFMPEG_ARG_ERROR);
+    if low_latency_flags {
+        args.push(VOICE_FFMPEG_ARG_FFLAGS);
+        args.push(VOICE_FFMPEG_VAL_NOBUFFER);
+        args.push(VOICE_FFMPEG_ARG_FLAGS);
+        args.push(VOICE_FFMPEG_VAL_LOW_DELAY);
+        args.push(VOICE_FFMPEG_ARG_PROBESIZE);
+        args.push(VOICE_FFMPEG_VAL_PROBESIZE);
+        args.push(VOICE_FFMPEG_ARG_ANALYZEDURATION);
+        args.push(VOICE_FFMPEG_VAL_ZERO);
+    }
+    args
+}
+
 /// Spawns cross-platform open-source 16 kHz mono PCM WAV microphone capture via `ffmpeg`, automatically falling back to `rec`/`sox`, Linux `arecord`, or `sherpa-onnx-microphone-offline` when `ffmpeg` is absent.
 ///
 /// # Arguments
@@ -6072,18 +6221,11 @@ pub(crate) fn spawn_mic_recorder(
             VOICE_FFMPEG_FMT_FALLBACK,
             VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
         );
-        let spawned: Result<Child, io::Error> = Command::new(&ffmpeg_bin)
-            .arg("-y")
-            .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-            .arg(VOICE_FFMPEG_ARG_ERROR)
-            .arg(VOICE_FFMPEG_ARG_FFLAGS)
-            .arg(VOICE_FFMPEG_VAL_NOBUFFER)
-            .arg(VOICE_FFMPEG_ARG_FLAGS)
-            .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
-            .arg(VOICE_FFMPEG_ARG_PROBESIZE)
-            .arg(VOICE_FFMPEG_VAL_PROBESIZE)
-            .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
-            .arg(VOICE_FFMPEG_VAL_ZERO)
+        let prefix_args: Vec<&'static str> =
+            build_ffmpeg_capture_prefix_args(true, !cfg!(target_os = "macos"));
+        let mut ffmpeg_cmd: Command = Command::new(&ffmpeg_bin);
+        let _: &mut Command = ffmpeg_cmd.args(&prefix_args);
+        let spawned: Result<Child, io::Error> = ffmpeg_cmd
             .arg("-f")
             .arg(fmt)
             .arg("-i")
@@ -6272,17 +6414,11 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             VOICE_FFMPEG_FMT_FALLBACK,
             VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
         );
-        let spawned: Result<Child, io::Error> = Command::new(&ffmpeg_bin)
-            .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-            .arg(VOICE_FFMPEG_ARG_ERROR)
-            .arg(VOICE_FFMPEG_ARG_FFLAGS)
-            .arg(VOICE_FFMPEG_VAL_NOBUFFER)
-            .arg(VOICE_FFMPEG_ARG_FLAGS)
-            .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
-            .arg(VOICE_FFMPEG_ARG_PROBESIZE)
-            .arg(VOICE_FFMPEG_VAL_PROBESIZE)
-            .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
-            .arg(VOICE_FFMPEG_VAL_ZERO)
+        let prefix_args: Vec<&'static str> =
+            build_ffmpeg_capture_prefix_args(false, !cfg!(target_os = "macos"));
+        let mut ffmpeg_pcm_cmd: Command = Command::new(&ffmpeg_bin);
+        let _: &mut Command = ffmpeg_pcm_cmd.args(&prefix_args);
+        let spawned: Result<Child, io::Error> = ffmpeg_pcm_cmd
             .arg("-f")
             .arg(fmt)
             .arg("-i")

@@ -149,22 +149,24 @@ fn build_tree_node(
     let mut children: Vec<FileTreeNode> = Vec::new();
     let is_collapsed_ignored: bool = depth > 0 && COLLAPSED_IGNORED_DIRS.contains(&name.as_str());
     if is_dir && !is_collapsed_ignored && depth < max_depth && *visited < MAX_TREE_ENTRIES {
-        let mut raw_entries: Vec<PathBuf> = Vec::new();
+        let mut raw_entries: Vec<(bool, PathBuf)> = Vec::new();
         if let Ok(read_dir) = fs::read_dir(current) {
             for entry in read_dir.flatten() {
                 let entry_name: String = entry.file_name().to_string_lossy().to_string();
                 if HIDDEN_WORKSPACE_DIRS.contains(&entry_name.as_str()) {
                     continue;
                 }
-                raw_entries.push(entry.path());
+                let entry_is_dir: bool = entry
+                    .file_type()
+                    .map(|ft: fs::FileType| ft.is_dir())
+                    .unwrap_or(false);
+                raw_entries.push((entry_is_dir, entry.path()));
             }
         }
-        raw_entries.sort_by(|left: &PathBuf, right: &PathBuf| {
-            let left_dir: bool = left.is_dir();
-            let right_dir: bool = right.is_dir();
-            right_dir.cmp(&left_dir).then_with(|| left.cmp(right))
+        raw_entries.sort_by(|left: &(bool, PathBuf), right: &(bool, PathBuf)| {
+            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
         });
-        for child_path in raw_entries.into_iter() {
+        for (_, child_path) in raw_entries.into_iter() {
             if *visited >= MAX_TREE_ENTRIES {
                 break;
             }

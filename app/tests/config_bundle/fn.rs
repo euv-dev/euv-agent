@@ -507,6 +507,19 @@ fn per_model_context_window_switches_cleanly_and_ignores_legacy_global_override(
     let (_app2, state2): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec2).unwrap();
     assert_eq!(state2.active_context_window_tokens(), 32_000);
+    assert!(
+        state2
+            .get_model_form_context_window()
+            .get_untracked()
+            .is_empty()
+    );
+    let active_prof2: ModelProviderProfile = state2
+        .get_model_store()
+        .get_untracked()
+        .active_profile()
+        .cloned()
+        .expect("active profile");
+    state2.load_profile_into_form(&active_prof2);
     assert_eq!(
         state2.get_model_form_context_window().get_untracked(),
         "32000"

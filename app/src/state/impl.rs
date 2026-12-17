@@ -276,7 +276,19 @@ impl AgentClientState {
         let initial_voice_config: VoiceConfig = initial_bundle.get_voice().sanitized();
         let voice_engine: VoiceEngineHandle =
             VoiceEngineHandle::new(initial_voice_config.clone(), voice_models_dir);
-        let initial_voice_status: VoiceEngineStatus = voice_engine.status();
+        let initial_voice_status: VoiceEngineStatus = if defer_startup_scans {
+            VoiceEngineStatus::new(
+                false,
+                false,
+                initial_voice_config.get_active_tts_model_id().clone(),
+                initial_voice_config.get_active_stt_model_id().clone(),
+                Vec::new(),
+                Vec::new(),
+                None,
+            )
+        } else {
+            voice_engine.status()
+        };
         let initial_prefs: UserPreferences = initial_bundle.get_preferences().sanitized();
         let initial_scheme: DesignScheme =
             resolve_design_scheme_by_name(initial_prefs.get_design_scheme());
@@ -418,70 +430,17 @@ impl AgentClientState {
             .active_profile()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
             .unwrap_or_else(|| MODEL_UNCONFIGURED_LABEL.to_string());
-        let seed_profile: Option<ModelProviderProfile> =
-            initial_model_store.active_profile().cloned();
-        let init_form_id: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| p.get_id().clone())
-            .unwrap_or_else(|| PRESET_ID_OPENAI.to_string());
-        let init_form_name: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| p.get_name().clone())
-            .unwrap_or_else(|| PRESET_NAME_OPENAI.to_string());
-        let init_form_wire: usize = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| match p.get_wire_api() {
-                ProviderWireApi::OpenAiChat => 0,
-                ProviderWireApi::OpenAiResponses => 1,
-                ProviderWireApi::AnthropicMessages => 2,
-                ProviderWireApi::GeminiGenerateContent => 3,
-            })
-            .unwrap_or(0);
-        let init_form_url: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| p.get_base_url().clone())
-            .unwrap_or_else(|| PRESET_URL_OPENAI.to_string());
-        let init_form_key: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| p.get_api_key().clone())
-            .filter(|k: &String| !k.trim().starts_with(ENV_SECRET_PREFIX))
-            .unwrap_or_default();
-        let init_form_model: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-            .unwrap_or_else(|| PRESET_MODEL_OPENAI.to_string());
-        let init_form_ctx_win: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| {
-                let win: u32 = if p.get_context_window() > 0 {
-                    p.get_context_window()
-                } else {
-                    DEFAULT_MODEL_CONTEXT_WINDOW
-                };
-                win.to_string()
-            })
-            .unwrap_or_else(|| DEFAULT_MODEL_CONTEXT_WINDOW.to_string());
-        let init_form_max_tok: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| p.get_max_tokens().to_string())
-            .unwrap_or_else(|| DEFAULT_MODEL_MAX_TOKENS.to_string());
-        let init_form_temp: String = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| format!("{:.2}", p.get_temperature()))
-            .unwrap_or_else(|| format!("{DEFAULT_MODEL_TEMPERATURE:.2}"));
-        let init_form_effort: usize = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| match p.get_reasoning_effort() {
-                ReasoningEffort::Default => 0,
-                ReasoningEffort::Low => 1,
-                ReasoningEffort::Medium => 2,
-                ReasoningEffort::High => 3,
-            })
-            .unwrap_or(0);
-        let init_discovered: Vec<String> = seed_profile
-            .as_ref()
-            .map(|p: &ModelProviderProfile| p.get_available_models().clone())
-            .unwrap_or_default();
+        let init_form_id: String = String::new();
+        let init_form_name: String = String::new();
+        let init_form_wire: usize = 0;
+        let init_form_url: String = String::new();
+        let init_form_key: String = String::new();
+        let init_form_model: String = String::new();
+        let init_form_ctx_win: String = String::new();
+        let init_form_max_tok: String = String::new();
+        let init_form_temp: String = String::new();
+        let init_form_effort: usize = 0;
+        let init_discovered: Vec<String> = Vec::new();
         let headless_isolated: bool = !has_user_home;
         let threads_store_path: PathBuf = resolve_threads_store_path(&client_config_path);
         let paired_pcs_path: PathBuf = resolve_paired_pcs_store_path(&client_config_path);
@@ -774,6 +733,7 @@ impl AgentClientState {
             model_form_max_tokens: Signal::new(init_form_max_tok),
             model_form_temperature: Signal::new(init_form_temp),
             model_form_effort_idx: Signal::new(init_form_effort),
+            model_form_open: Signal::new(false),
             model_discovered_list: Signal::new(init_discovered),
             model_status_notice: Signal::new(String::new()),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1008,6 +968,8 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             threads_last_persisted_at: Rc::new(Cell::new(None)),
             deferred_post_frame1_done: Rc::new(Cell::new(!defer_startup_scans)),
+            #[cfg(not(target_arch = "wasm32"))]
+            deferred_startup_rx: Rc::new(RefCell::new(None)),
             default_permission_mode,
             session_isolations: Rc::new(RefCell::new(BTreeMap::new())),
             subagent_task_threads: Rc::new(RefCell::new(BTreeMap::new())),
@@ -1029,7 +991,7 @@ impl AgentClientState {
         client
     }
 
-    /// Executes deferred non-critical startup scans (git statuses, progressive rules scan, analytics aggregation) once after Frame 1 so cold start stays snappy.
+    /// Executes deferred non-critical startup scans (git statuses, directory tree, progressive rules, analytics, and voice runners) off the UI thread after Frame 1 so cold start never stalls on a blank window.
     pub fn run_deferred_post_frame1_init(&self) {
         let already_done: bool = {
             let Self {
@@ -1046,13 +1008,165 @@ impl AgentClientState {
         if already_done {
             return;
         }
-        let ws_root: PathBuf = self.get_engine().workspace_root();
-        let statuses: BTreeMap<String, VscodeGitStatus> =
-            Self::read_workspace_git_statuses(&ws_root);
-        let _: bool = self.get_git_statuses().set(statuses);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.is_headless_isolated() {
+            let ws_root: PathBuf = self.get_engine().workspace_root();
+            let engine_bg: AgentRuntimeEngine = self.get_engine().clone();
+            let (analytics_bg, voice_bg): (AnalyticsStore, VoiceEngineHandle) = {
+                let Self {
+                    analytics_store,
+                    voice_engine,
+                    ..
+                } = self;
+                (analytics_store.clone(), voice_engine.clone())
+            };
+            let analytics_gran: AnalyticsGranularity =
+                self.get_analytics_granularity().get_untracked();
+            let analytics_filter: Option<String> =
+                self.get_analytics_model_filter().get_untracked();
+            let (tx, rx): (
+                Sender<DeferredStartupResult>,
+                Receiver<DeferredStartupResult>,
+            ) = channel();
+            {
+                let Self {
+                    deferred_startup_rx,
+                    ..
+                } = self;
+                *deferred_startup_rx.borrow_mut() = Some(rx);
+            }
+            let _: JoinHandle<()> = spawn(move || {
+                let tree: FileTreeNode =
+                    match engine_bg.dispatch_rpc(AgentRpcRequest::ListDirectory {
+                        path: String::new(),
+                        max_depth: DEFAULT_TREE_MAX_DEPTH,
+                    }) {
+                        AgentRpcResponse::DirectoryTree(node) => node,
+                        _ => FileTreeNode::default(),
+                    };
+                let git_statuses: BTreeMap<String, VscodeGitStatus> =
+                    Self::read_workspace_git_statuses(&ws_root);
+                let progressive: ProgressiveContextState =
+                    match engine_bg.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+                        workspace_root: None,
+                    }) {
+                        AgentRpcResponse::ProgressiveState(state) => state,
+                        _ => ProgressiveContextState::new_clean(),
+                    };
+                let analytics_snap: AnalyticsDashboardSnapshot = analytics_bg.aggregate(
+                    analytics_gran,
+                    current_epoch_secs(),
+                    analytics_filter.as_deref(),
+                );
+                let analytics_models: Vec<String> = analytics_snap
+                    .get_models()
+                    .iter()
+                    .map(|row: &AnalyticsModelBreakdown| row.get_model_id().clone())
+                    .collect();
+                let voice_status: VoiceEngineStatus = voice_bg.status();
+                let _: Result<(), SendError<DeferredStartupResult>> =
+                    tx.send(DeferredStartupResult {
+                        workspace_root: ws_root,
+                        tree,
+                        git_statuses,
+                        progressive,
+                        analytics_snap,
+                        analytics_models,
+                        voice_status,
+                    });
+            });
+            return;
+        }
         self.refresh_workspace_tree();
         self.rescan_progressive_rules();
         self.refresh_analytics_snapshot();
+        self.refresh_voice_status();
+    }
+
+    /// Polls all non-blocking runtime background subsystems once after Frame 1 has been presented.
+    pub fn poll_runtime_background_ticks(&self) {
+        let _: bool = self.poll_client_control_requests();
+        let _: bool = self.poll_pending_llm_turn();
+        let _: bool = self.poll_live_config_hot_reload_if_due();
+        let _: bool = self.poll_scheduled_tasks();
+        let _: bool = self.poll_plugin_background_ticks();
+        let _: bool = self.poll_voice_events();
+        let _: bool = self.poll_voice_call();
+        let _: bool = self.poll_async_subagents();
+        let _: bool = self.poll_live_vision_capture();
+    }
+
+    /// Drains the off-thread post-Frame-1 startup scan result non-blockingly and applies it to reactive UI signals.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when deferred startup data arrived and updated reactive UI signals.
+    pub fn poll_deferred_post_frame1_init(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let outcome: Option<Result<DeferredStartupResult, TryRecvError>> = {
+                let Self {
+                    deferred_startup_rx,
+                    ..
+                } = self;
+                let mut slot: RefMut<'_, Option<Receiver<DeferredStartupResult>>> =
+                    deferred_startup_rx.borrow_mut();
+                match slot.as_ref() {
+                    Some(rx) => match rx.try_recv() {
+                        Ok(payload) => {
+                            *slot = None;
+                            Some(Ok(payload))
+                        }
+                        Err(TryRecvError::Empty) => None,
+                        Err(TryRecvError::Disconnected) => {
+                            *slot = None;
+                            Some(Err(TryRecvError::Disconnected))
+                        }
+                    },
+                    None => None,
+                }
+            };
+            let Some(Ok(payload)) = outcome else {
+                return false;
+            };
+            if self.get_engine().workspace_root() == payload.workspace_root {
+                let _: bool = self.get_workspace_tree().set(payload.tree);
+                let _: bool = self.get_git_statuses().set(payload.git_statuses);
+                let _: bool = self.get_progressive_state().set(payload.progressive);
+            }
+            let _: bool = self
+                .get_analytics_available_models()
+                .set(payload.analytics_models);
+            let _: bool = self.get_analytics_snapshot().set(payload.analytics_snap);
+            let _: bool = self.get_voice_status().set(payload.voice_status);
+            Context::notify_frame_needed();
+            true
+        }
+    }
+
+    /// Returns whether an off-thread post-Frame-1 startup scan is still in flight.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while awaiting delivery of the deferred startup scan payload.
+    #[must_use]
+    pub fn has_pending_deferred_startup(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                deferred_startup_rx,
+                ..
+            } = self;
+            deferred_startup_rx.borrow().is_some()
+        }
     }
 
     /// Classifies a logical viewport width into `Desktop`, `Tablet`, or `Mobile` responsive layout mode.
@@ -2395,6 +2509,34 @@ impl AgentClientState {
         ));
     }
 
+    /// Clears all Model Configuration editor inputs to empty strings and opens the editor form for creating a new provider profile.
+    pub fn open_empty_model_form(&self) {
+        let _: bool = self.get_model_form_id().set_if_changed(String::new());
+        let _: bool = self.get_model_form_name().set_if_changed(String::new());
+        let _: bool = self.get_model_form_wire_idx().set_if_changed(0);
+        let _: bool = self.get_model_form_base_url().set_if_changed(String::new());
+        let _: bool = self.get_model_form_api_key().set_if_changed(String::new());
+        let _: bool = self.get_model_form_model_id().set_if_changed(String::new());
+        let _: bool = self
+            .get_model_form_context_window()
+            .set_if_changed(String::new());
+        let _: bool = self
+            .get_model_form_max_tokens()
+            .set_if_changed(String::new());
+        let _: bool = self
+            .get_model_form_temperature()
+            .set_if_changed(String::new());
+        let _: bool = self.get_model_form_effort_idx().set_if_changed(0);
+        let _: bool = self.get_model_discovered_list().set(Vec::new());
+        let _: bool = self.get_model_status_notice().set_if_changed(String::new());
+        let _: bool = self.get_model_form_open().set_if_changed(true);
+    }
+
+    /// Closes the Model Configuration editor form and returns to the saved profiles list view.
+    pub fn close_model_form(&self) {
+        let _: bool = self.get_model_form_open().set_if_changed(false);
+    }
+
     /// Loads an existing saved [`ModelProviderProfile`] into the Model Configuration editor form.
     ///
     /// # Arguments
@@ -2402,10 +2544,9 @@ impl AgentClientState {
     /// - `&ModelProviderProfile` - Saved profile to inspect or edit.
     pub fn load_profile_into_form(&self, profile: &ModelProviderProfile) {
         let wire_idx: usize = match profile.get_wire_api() {
-            ProviderWireApi::OpenAiChat => 0,
+            ProviderWireApi::OpenAiChat | ProviderWireApi::GeminiGenerateContent => 0,
             ProviderWireApi::OpenAiResponses => 1,
             ProviderWireApi::AnthropicMessages => 2,
-            ProviderWireApi::GeminiGenerateContent => 3,
         };
         let effort_idx: usize = match profile.get_reasoning_effort() {
             ReasoningEffort::Default => 0,
@@ -2447,6 +2588,7 @@ impl AgentClientState {
         let _: bool = self
             .get_model_discovered_list()
             .set(profile.get_available_models().clone());
+        let _: bool = self.get_model_form_open().set_if_changed(true);
     }
 
     /// Synchronizes `active_model` and `selected_model_idx` signals from `store` and persists to disk.
@@ -2794,8 +2936,8 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when any state or UI signal changed during foreground synchronization.
     pub fn on_foreground_resume(&self) -> bool {
+        Context::notify_frame_needed();
         self.run_deferred_post_frame1_init();
-        self.flush_debounced_threads_store();
         let mut changed: bool = false;
         if self.poll_client_control_requests() {
             changed = true;
@@ -2837,7 +2979,6 @@ impl AgentClientState {
         }
         let active_id: String = self.get_active_thread_id().get_untracked();
         self.hydrate_active_thread_live_signals(&active_id);
-        self.refresh_voice_status();
         self.refresh_composer_telemetry();
         changed
     }
@@ -8495,6 +8636,25 @@ impl AgentClientState {
         *android_qr_scanner_cb.borrow_mut() = Some(Arc::new(callback));
     }
 
+    /// Returns whether `trimmed` starts with a recognized pairing, config-sync, or inline JSON QR payload prefix.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed clipboard or scanned QR text.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the payload can be handled by `on_qr_code_scanned`.
+    #[must_use]
+    pub fn is_supported_qr_payload(trimmed: &str) -> bool {
+        !trimmed.is_empty()
+            && (trimmed.starts_with(PAIR_URI_SCHEME)
+                || trimmed.starts_with(UNIFIED_QR_PAIR_PREFIX)
+                || trimmed.starts_with(UNIFIED_QR_CONFIG_SYNC_PREFIX)
+                || trimmed.starts_with(UNIFIED_QR_CONFIG_INLINE_PREFIX)
+                || trimmed.starts_with('{'))
+    }
+
     /// Launches the native mobile QR code scanner (when registered or running on Android) to scan a PC's pairing QR code.
     pub fn scan_qr_to_pair_pc(&self) {
         let registered_cb: Option<AndroidQrScannerCallback> = {
@@ -8511,7 +8671,7 @@ impl AgentClientState {
             cb();
             return;
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "") {
                 let _: bool = self
@@ -8520,9 +8680,19 @@ impl AgentClientState {
                 return;
             }
         }
-        let msg: String = ERR_QR_SCANNER_UNAVAILABLE.to_string();
-        let _: bool = self.get_status_banner().set_if_changed(msg.clone());
-        self.push_log(LogLevel::Info, LOG_SRC_PEER, msg);
+        let state_clip: Self = self.clone();
+        SystemCapabilities::request_clipboard(Rc::new(move |clip: Option<String>| {
+            if let Some(text) = clip {
+                let trimmed: &str = text.trim();
+                if Self::is_supported_qr_payload(trimmed) {
+                    let _: bool = state_clip.on_qr_code_scanned(trimmed);
+                    return;
+                }
+            }
+            let msg: String = ERR_QR_SCANNER_UNAVAILABLE.to_string();
+            let _: bool = state_clip.get_status_banner().set_if_changed(msg.clone());
+            state_clip.push_log(LogLevel::Info, LOG_SRC_PEER, msg);
+        }));
     }
 
     /// Handles a raw QR code string delivered by the native mobile scanner (or JNI bridge), initiating non-blocking PC pairing when non-empty.
@@ -17510,6 +17680,7 @@ impl AgentClientState {
     /// - `bool` - `true` when any background runtime produced reactive state updates requiring a redraw.
     pub fn poll_mobile_runtime(&self) -> bool {
         self.run_deferred_post_frame1_init();
+        let deferred_changed: bool = self.poll_deferred_post_frame1_init();
         self.flush_debounced_threads_store();
         let control_changed: bool = self.poll_client_control_requests();
         let llm_changed: bool = self.poll_pending_llm_turn();
@@ -17520,7 +17691,8 @@ impl AgentClientState {
         let call_changed: bool = self.poll_voice_call();
         let subagent_changed: bool = self.poll_async_subagents();
         let vision_changed: bool = self.poll_live_vision_capture();
-        control_changed
+        deferred_changed
+            || control_changed
             || llm_changed
             || loop_changed
             || schedule_changed
@@ -20437,10 +20609,11 @@ impl AgentClientState {
     /// - `bool` - `true` when at least one external config or analytics change was hot-reloaded live.
     pub fn poll_live_config_hot_reload_if_due(&self) -> bool {
         self.run_deferred_post_frame1_init();
+        let deferred_applied: bool = self.poll_deferred_post_frame1_init();
         self.flush_debounced_threads_store();
         #[cfg(target_arch = "wasm32")]
         {
-            false
+            deferred_applied
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -20457,7 +20630,7 @@ impl AgentClientState {
                 }
             };
             if !due {
-                return false;
+                return deferred_applied;
             }
             {
                 let Self {
@@ -20466,7 +20639,7 @@ impl AgentClientState {
                 } = self;
                 last_config_hot_reload.set(Some(Instant::now()));
             }
-            self.poll_live_config_hot_reload()
+            self.poll_live_config_hot_reload() || deferred_applied
         }
     }
 

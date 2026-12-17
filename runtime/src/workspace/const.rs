@@ -1,14 +1,24 @@
 /// Directory names completely hidden from Explorer tree scans.
 pub const HIDDEN_WORKSPACE_DIRS: [&str; 2] = [".git", ".euv-swarm"];
 
-/// Heavy build or dependency directories shown collapsed in Explorer without recursive traversal.
-pub const COLLAPSED_IGNORED_DIRS: [&str; 6] = [
+/// Heavy build, dependency, or OS user-home system directories shown collapsed in Explorer without recursive traversal.
+pub const COLLAPSED_IGNORED_DIRS: [&str; 16] = [
     "target",
     "node_modules",
     "dist",
     "www",
     "build",
     ".euv-updates",
+    "Library",
+    "Applications",
+    "Movies",
+    "Music",
+    "Pictures",
+    ".Trash",
+    ".cargo",
+    ".rustup",
+    ".cache",
+    ".npm",
 ];
 
 /// Directory names skipped during recursive workspace text grep scans.

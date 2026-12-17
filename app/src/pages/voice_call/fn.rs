@@ -894,7 +894,7 @@ pub(crate) fn draw_voice_call_orb(
 ///
 /// - `(String, bool)` - Tuple of `(caption_text, is_muted_placeholder)`.
 #[must_use]
-fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, bool) {
+pub(crate) fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, bool) {
     let call_state: VoiceCallState = snap.get_state();
     let loc: AppLocale = current_ui_locale();
     let (raw_text, is_muted_style): (&str, bool) = if call_state == VoiceCallState::Muted {
@@ -902,10 +902,19 @@ fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, bool) {
     } else if call_state == VoiceCallState::Speaking && !snap.get_ai_transcript().trim().is_empty()
     {
         (snap.get_ai_transcript().trim(), false)
-    } else if call_state == VoiceCallState::Listening
-        && !snap.get_interim_transcript().trim().is_empty()
+    } else if matches!(
+        call_state,
+        VoiceCallState::Listening | VoiceCallState::Transcribing | VoiceCallState::Thinking
+    ) && !snap.get_interim_transcript().trim().is_empty()
     {
         (snap.get_interim_transcript().trim(), false)
+    } else if (matches!(
+        call_state,
+        VoiceCallState::Listening | VoiceCallState::Transcribing | VoiceCallState::Thinking
+    ) || snap.get_ai_transcript().trim().is_empty())
+        && !snap.get_user_transcript().trim().is_empty()
+    {
+        (snap.get_user_transcript().trim(), false)
     } else if !snap.get_ai_transcript().trim().is_empty() {
         (snap.get_ai_transcript().trim(), false)
     } else if !snap.get_user_transcript().trim().is_empty() {

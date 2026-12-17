@@ -300,13 +300,13 @@ def generate_ios_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    _state: ShowcaseState,",
-        "    state: AgentClientState,",
+        "    state: AgentClientState,\n    pending_foreground_sync: bool,",
         "ios host_lib state field",
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
         "        _state: state,",
-        "        state,",
+        "        state,\n        pending_foreground_sync: false,",
         "ios host_lib state init",
     )
     host_lib_rs = replace_exact(
@@ -328,7 +328,8 @@ def generate_ios_host_project(
             "    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {\n"
             "        h.app.dispatch_system_event(ev);\n"
             "        if tag == 3 {\n"
-            "            let _: bool = AgentClientState::on_mobile_foreground_resume(&h.state);\n"
+            "            h.pending_foreground_sync = true;\n"
+            "            euv::Context::notify_frame_needed();\n"
             "        }\n"
             "    }));"
         ),
@@ -340,6 +341,7 @@ def generate_ios_host_project(
         (
             "    if h.width == 0\n"
             "        || h.height == 0\n"
+            "        || h.pending_foreground_sync\n"
             "        || h.app.has_pending_work()\n"
             "        || AgentClientState::has_mobile_background_work(&h.state)\n"
             "        || h.state.has_pending_mobile_runtime_work()\n"
@@ -349,7 +351,7 @@ def generate_ios_host_project(
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {",
+        "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {\n        return 0;\n    };",
         (
             "    let mut att_buf: [u8; 4096] = [0u8; 4096];\n"
             "    let att_len: i32 = unsafe { euv_agent_ios_take_picked_attachment_path(att_buf.as_mut_ptr(), att_buf.len()) };\n"
@@ -358,8 +360,17 @@ def generate_ios_host_project(
             "            let _: bool = AgentClientState::on_mobile_attachment_picked(&h.state, path_str);\n"
             "        }\n"
             "    }\n"
-            "    let _: bool = h.state.poll_mobile_runtime();\n"
-            "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {"
+            "    let deferred_fg_sync: bool = h.pending_foreground_sync;\n"
+            "    h.pending_foreground_sync = false;\n"
+            "    if !deferred_fg_sync {\n"
+            "        let _: bool = h.state.poll_mobile_runtime();\n"
+            "    }\n"
+            "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {\n"
+            "        return 0;\n"
+            "    };\n"
+            "    if deferred_fg_sync && AgentClientState::on_mobile_foreground_resume(&h.state) {\n"
+            "        euv::Context::notify_frame_needed();\n"
+            "    }"
         ),
         "ios host_lib step frame runtime poll",
     )

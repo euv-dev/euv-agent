@@ -124,12 +124,6 @@ pub(crate) const HIST_SELECTED_BORDER_PX: f32 = 1.0;
 /// Subtle accent tint alpha applied to the multi-select action toolbar surface.
 pub(crate) const HIST_TOOLBAR_BG_ALPHA: u8 = 24;
 
-/// Collapsed disclosure chevron rendered beside the collapsible Tools group heading.
-pub(crate) const HIST_GLYPH_COLLAPSED: &str = "▸";
-
-/// Expanded disclosure chevron rendered beside the collapsible Tools group heading.
-pub(crate) const HIST_GLYPH_EXPANDED: &str = "▾";
-
 /// Balanced height in logical pixels (`34px`) for primary sidebar footer and navigation row targets.
 pub(crate) const HIST_TOUCH_TARGET_PX: f32 = 34.0;
 

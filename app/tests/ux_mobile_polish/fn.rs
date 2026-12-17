@@ -447,6 +447,9 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
         ),
         (OverlayLayer::MobileFilesDrawer, EXP_MOBILE_FILES_A11Y),
     ] {
+        if layer == OverlayLayer::ModelsModal {
+            state.open_empty_model_form();
+        }
         state.push_overlay(layer);
         let _: FrameStats = settle_app_animations(&mut app);
         let scrolls: Vec<(NodeId, Rect, Size, Point)> =

@@ -62,15 +62,9 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         } else if !cur_focused {
             window_focused = false;
         }
-        let _: bool = state.poll_client_control_requests();
-        let _: bool = state.poll_pending_llm_turn();
-        let _: bool = state.poll_live_config_hot_reload_if_due();
-        let _: bool = state.poll_scheduled_tasks();
-        let _: bool = state.poll_plugin_background_ticks();
-        let _: bool = state.poll_voice_events();
-        let _: bool = state.poll_voice_call();
-        let _: bool = state.poll_async_subagents();
-        let _: bool = state.poll_live_vision_capture();
+        if rendered_initial {
+            state.poll_runtime_background_ticks();
+        }
         let any_thread_running: bool = state.has_any_running_thread();
         let vision_active: bool = state.get_camera_active().get_untracked()
             || state.get_screen_share_active().get_untracked();
@@ -94,7 +88,8 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             || state.get_voice_is_recording().get_untracked()
             || state.get_voice_is_speaking().get_untracked();
         let subagent_active: bool = state.subagent_scheduler().active_task_count() > 0;
-        let has_bg_work: bool = state.has_active_background_work();
+        let has_bg_work: bool =
+            state.has_active_background_work() || state.has_pending_deferred_startup();
         let sched_delay_ms: Option<u64> = state.next_scheduled_task_delay_ms();
         let plugin_delay_ms: Option<u64> = state.next_plugin_tick_delay_ms();
         let has_remote_peer: bool = state.get_peer_connection().get_untracked().get_connected();
@@ -239,7 +234,10 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         prev_tick = frame_start;
         match app.step_game_frame(dt) {
             Ok(stats) => {
-                rendered_initial = true;
+                if !rendered_initial {
+                    rendered_initial = true;
+                    state.run_deferred_post_frame1_init();
+                }
                 last_stats = stats;
             }
             Err(err) => {

@@ -31,48 +31,39 @@ fn settings_scheme_label(scheme: DesignScheme) -> &'static str {
     }
 }
 
-/// Finds the closest auto-compact threshold preset index (`0..=4`) for `pct`.
+/// Mounts a compact labeled numeric `EuvInput` field inside Settings -> Agent & Safety.
 ///
 /// # Arguments
 ///
-/// - `u8` - Configured auto-compact occupancy threshold percentage (`30..=95`).
+/// - `&str` - Visible field label and accessibility name.
+/// - `Signal<String>` - Controlled draft text signal.
+/// - `&str` - Numeric range placeholder text.
+/// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `usize` - Closest index into [`SET_COMPACT_THRESHOLD_PRESETS`].
-fn compact_threshold_to_index(pct: u8) -> usize {
-    let mut best_idx: usize = 2;
-    let mut best_dist: u8 = u8::MAX;
-    for (idx, preset) in SET_COMPACT_THRESHOLD_PRESETS.iter().enumerate() {
-        let dist: u8 = pct.abs_diff(*preset);
-        if dist < best_dist {
-            best_dist = dist;
-            best_idx = idx;
+/// - `NodeId` - Mounted `EuvField` wrapping a responsive `EuvInput`.
+fn mount_numeric_setting_field(
+    label: &str,
+    value: Signal<String>,
+    placeholder: &str,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let input_node: NodeId = view! {
+        EuvInput {
+            value: value
+            placeholder: placeholder.to_string()
+            tokens: tokens
+        }
+    };
+    view! {
+        EuvField {
+            label: label.to_string()
+            error: String::new()
+            control: input_node
+            tokens: tokens
         }
     }
-    best_idx
-}
-
-/// Finds the closest keep-recent-turns preset index (`0..=3`) for `turns`.
-///
-/// # Arguments
-///
-/// - `usize` - Configured number of recent turns retained verbatim.
-///
-/// # Returns
-///
-/// - `usize` - Closest index into [`SET_COMPACT_KEEP_PRESETS`].
-fn compact_keep_to_index(turns: usize) -> usize {
-    let mut best_idx: usize = 1;
-    let mut best_dist: usize = usize::MAX;
-    for (idx, preset) in SET_COMPACT_KEEP_PRESETS.iter().enumerate() {
-        let dist: usize = turns.abs_diff(*preset);
-        if dist < best_dist {
-            best_dist = dist;
-            best_idx = idx;
-        }
-    }
-    best_idx
 }
 
 /// Formats a token window capacity into a compact human-readable label (`128K`, `1.0M`).
@@ -1156,7 +1147,7 @@ fn mount_output_level_section(
 /// - `Signal<bool>` - Reactive orthogonal read-only Plan Mode switch signal.
 /// - `Signal<String>` - Reactive persona editor text signal.
 /// - `Signal<bool>` - Reactive auto-compact enabled switch signal.
-/// - `(Signal<usize>, Signal<usize>)` - `(compact_threshold_idx, compact_keep_idx)` preset selector signals.
+/// - `(Signal<String>, Signal<String>, Signal<String>)` - `(compact_threshold_draft, compact_keep_draft, max_subagents_draft)` numeric input signals.
 ///
 /// # Returns
 ///
@@ -1168,7 +1159,7 @@ fn mount_agent_safety_tab(
     plan_mode_checked: Signal<bool>,
     persona_draft: Signal<String>,
     auto_compact_checked: Signal<bool>,
-    compact_presets: (Signal<usize>, Signal<usize>),
+    numeric_drafts: (Signal<String>, Signal<String>, Signal<String>),
 ) -> NodeId {
     let approval_seg: NodeId = view! {
         EuvSegmented {
@@ -1251,7 +1242,11 @@ fn mount_agent_safety_tab(
             { plan_row }
         }
     };
-    let (compact_threshold_idx, compact_keep_idx): (Signal<usize>, Signal<usize>) = compact_presets;
+    let (compact_threshold_draft, compact_keep_draft, max_subagents_draft): (
+        Signal<String>,
+        Signal<String>,
+        Signal<String>,
+    ) = numeric_drafts;
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let tele_sig: Signal<String> = state.get_composer_telemetry();
@@ -1298,29 +1293,57 @@ fn mount_agent_safety_tab(
         false,
         tokens,
     );
-    let thresh_field: NodeId = mount_segmented_field(
+    let thresh_field: NodeId = mount_numeric_setting_field(
         SET_FIELD_COMPACT_THRESHOLD_LABEL,
-        &[
-            SET_OPT_THRESHOLD_50,
-            SET_OPT_THRESHOLD_65,
-            SET_OPT_THRESHOLD_75,
-            SET_OPT_THRESHOLD_85,
-            SET_OPT_THRESHOLD_90,
-        ],
-        compact_threshold_idx,
+        compact_threshold_draft,
+        SET_FIELD_COMPACT_THRESHOLD_PLACEHOLDER,
         tokens,
     );
-    let keep_field: NodeId = mount_segmented_field(
+    let keep_field: NodeId = mount_numeric_setting_field(
         SET_FIELD_COMPACT_KEEP_LABEL,
-        &[
-            SET_OPT_KEEP_4,
-            SET_OPT_KEEP_8,
-            SET_OPT_KEEP_12,
-            SET_OPT_KEEP_20,
-        ],
-        compact_keep_idx,
+        compact_keep_draft,
+        SET_FIELD_COMPACT_KEEP_PLACEHOLDER,
         tokens,
     );
+    let subagents_field: NodeId = mount_numeric_setting_field(
+        SET_FIELD_MAX_SUBAGENTS_LABEL,
+        max_subagents_draft,
+        SET_FIELD_MAX_SUBAGENTS_PLACEHOLDER,
+        tokens,
+    );
+    let num_cell_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(SET_AGENT_NUM_FIELD_MIN_PX))
+        Width::Min(Length::Number(SET_AGENT_NUM_FIELD_MIN_PX))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    let num_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Start)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let numeric_tuning_row: NodeId = view! {
+        row {
+            style: num_row_style
+            column {
+                style: num_cell_style
+                { thresh_field }
+            }
+            column {
+                style: num_cell_style
+                { keep_field }
+            }
+            column {
+                style: num_cell_style
+                { subagents_field }
+            }
+        }
+    };
     let st_compact_now: AgentClientState = state.clone();
     let on_compact_now = move |_: &Event| {
         let _: bool = st_compact_now.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
@@ -1343,8 +1366,7 @@ fn mount_agent_safety_tab(
             style: compact_no_shrink
             { ctx_status_host }
             { auto_compact_row }
-            { thresh_field }
-            { keep_field }
+            { numeric_tuning_row }
         }
     };
     let area_style: Style = style! {
@@ -4762,11 +4784,11 @@ where
     };
     let lbl_row_style: Style = style! {
         Width::Size(Length::FitContent)
-        Flex::Grow(FlexFactor::One)
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::Center)
         Space::Padding(Edges::new(0.0, 12.0, 0.0, 12.0))
+        Flex::Grow(FlexFactor::One)
         Interact::PointerEvents(PointerEvents::None)
     };
     let indicator_style: Style = style! {
@@ -4779,7 +4801,6 @@ where
     };
     let tab_style: Style = style! {
         Width::Size(Length::FitContent)
-        Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::None)
         Height::Size(Length::Number(height_px))
         Flex::Direction(FlexDirection::Column)
@@ -4866,16 +4887,12 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let output_level_idx: Signal<usize> = Signal::new(init_prefs.get_output_level().to_index());
     let persona_draft: Signal<String> = Signal::new(init_prefs.get_custom_system_persona().clone());
     let auto_compact_checked: Signal<bool> = Signal::new(init_prefs.get_auto_compact_enabled());
-    let init_thresh_idx: usize =
-        compact_threshold_to_index(init_prefs.get_auto_compact_threshold_pct());
-    let init_keep_idx: usize =
-        compact_keep_to_index(init_prefs.get_auto_compact_keep_recent_turns());
-    let compact_threshold_idx: Signal<usize> = Signal::new(init_thresh_idx);
-    let compact_keep_idx: Signal<usize> = Signal::new(init_keep_idx);
-    let prev_thresh_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_thresh_idx));
-    let prev_keep_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_keep_idx));
-    let prev_thresh_sync: Rc<Cell<usize>> = Rc::clone(&prev_thresh_idx);
-    let prev_keep_sync: Rc<Cell<usize>> = Rc::clone(&prev_keep_idx);
+    let compact_threshold_draft: Signal<String> =
+        Signal::new(init_prefs.get_auto_compact_threshold_pct().to_string());
+    let compact_keep_draft: Signal<String> =
+        Signal::new(init_prefs.get_auto_compact_keep_recent_turns().to_string());
+    let max_subagents_draft: Signal<String> =
+        Signal::new(init_prefs.get_max_subagents().to_string());
     let init_approval_idx: usize = approval_tier_to_index(init_perm).unwrap_or(1);
     let approval_idx: Signal<usize> = Signal::new(init_approval_idx);
     let plan_mode_checked: Signal<bool> = Signal::new(init_perm == PermissionMode::PlanReadOnly);
@@ -4894,6 +4911,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let st_compact_en: AgentClientState = state.clone();
     let st_compact_th: AgentClientState = state.clone();
     let st_compact_kp: AgentClientState = state.clone();
+    let st_max_sub: AgentClientState = state.clone();
     let st_perm: AgentClientState = state.clone();
     let st_plan: AgentClientState = state.clone();
     let (settings_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -4907,12 +4925,23 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             let _: bool = output_level_idx.set_if_changed(prefs.get_output_level().to_index());
             let _: bool = persona_draft.set_if_changed(prefs.get_custom_system_persona().clone());
             let _: bool = auto_compact_checked.set_if_changed(prefs.get_auto_compact_enabled());
-            let next_th: usize = compact_threshold_to_index(prefs.get_auto_compact_threshold_pct());
-            prev_thresh_sync.set(next_th);
-            let _: bool = compact_threshold_idx.set_if_changed(next_th);
-            let next_kp: usize = compact_keep_to_index(prefs.get_auto_compact_keep_recent_turns());
-            prev_keep_sync.set(next_kp);
-            let _: bool = compact_keep_idx.set_if_changed(next_kp);
+            let cur_th: String = compact_threshold_draft.get_untracked();
+            if cur_th.trim().parse::<u8>().ok() != Some(prefs.get_auto_compact_threshold_pct()) {
+                let _: bool = compact_threshold_draft
+                    .set_if_changed(prefs.get_auto_compact_threshold_pct().to_string());
+            }
+            let cur_kp: String = compact_keep_draft.get_untracked();
+            if cur_kp.trim().parse::<usize>().ok()
+                != Some(prefs.get_auto_compact_keep_recent_turns())
+            {
+                let _: bool = compact_keep_draft
+                    .set_if_changed(prefs.get_auto_compact_keep_recent_turns().to_string());
+            }
+            let cur_sub: String = max_subagents_draft.get_untracked();
+            if cur_sub.trim().parse::<usize>().ok() != Some(prefs.get_max_subagents()) {
+                let _: bool =
+                    max_subagents_draft.set_if_changed(prefs.get_max_subagents().to_string());
+            }
         });
         let sync_pref_fx = move || {
             let cur_pref: ThemeModePreference = theme_pref_sig.get();
@@ -4961,13 +4990,14 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             }
         });
         let _: Effect = Effect::new(move || {
-            let idx: usize = compact_threshold_idx
-                .get()
-                .min(SET_COMPACT_THRESHOLD_PRESETS.len() - 1);
-            if prev_thresh_idx.replace(idx) == idx {
+            let raw: String = compact_threshold_draft.get();
+            let Ok(parsed) = raw.trim().parse::<u8>() else {
                 return;
-            }
-            let desired_pct: u8 = SET_COMPACT_THRESHOLD_PRESETS[idx];
+            };
+            let desired_pct: u8 = parsed.clamp(
+                MIN_AUTO_COMPACT_THRESHOLD_PCT,
+                MAX_AUTO_COMPACT_THRESHOLD_PCT,
+            );
             let mut next: UserPreferences = st_compact_th.get_user_preferences().get_untracked();
             if next.get_auto_compact_threshold_pct() != desired_pct {
                 let _: &mut UserPreferences = next.set_auto_compact_threshold_pct(desired_pct);
@@ -4975,17 +5005,30 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             }
         });
         let _: Effect = Effect::new(move || {
-            let idx: usize = compact_keep_idx
-                .get()
-                .min(SET_COMPACT_KEEP_PRESETS.len() - 1);
-            if prev_keep_idx.replace(idx) == idx {
+            let raw: String = compact_keep_draft.get();
+            let Ok(parsed) = raw.trim().parse::<usize>() else {
                 return;
-            }
-            let desired_keep: usize = SET_COMPACT_KEEP_PRESETS[idx];
+            };
+            let desired_keep: usize = parsed.clamp(
+                MIN_AUTO_COMPACT_KEEP_RECENT_TURNS,
+                MAX_AUTO_COMPACT_KEEP_RECENT_TURNS,
+            );
             let mut next: UserPreferences = st_compact_kp.get_user_preferences().get_untracked();
             if next.get_auto_compact_keep_recent_turns() != desired_keep {
                 let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(desired_keep);
                 st_compact_kp.update_preferences(next);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let raw: String = max_subagents_draft.get();
+            let Ok(parsed) = raw.trim().parse::<usize>() else {
+                return;
+            };
+            let desired_sub: usize = parsed.clamp(MIN_MAX_SUBAGENTS, MAX_MAX_SUBAGENTS);
+            let mut next: UserPreferences = st_max_sub.get_user_preferences().get_untracked();
+            if next.get_max_subagents() != desired_sub {
+                let _: &mut UserPreferences = next.set_max_subagents(desired_sub);
+                st_max_sub.update_preferences(next);
             }
         });
         let _: Effect = Effect::new(move || {
@@ -5035,7 +5078,11 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                     plan_mode_checked,
                     persona_draft,
                     auto_compact_checked,
-                    (compact_threshold_idx, compact_keep_idx),
+                    (
+                        compact_threshold_draft,
+                        compact_keep_draft,
+                        max_subagents_draft,
+                    ),
                 ),
                 4 => mount_extensions_sync_tab(&st_tabs, live_tok),
                 _ => mount_general_tab(&st_tabs, live_tok, mode_pref_sig, output_level_idx),
@@ -5077,24 +5124,10 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             }
             btns
         };
-        let tab_content_style: Style = if is_desktop {
-            style! {
-                Flex::Grow(FlexFactor::One)
-                Flex::Shrink(FlexFactor::One)
-                Flex::Basis(Length::Number(0.0))
-                Width::Min(Length::Number(0.0))
-                Flex::Direction(FlexDirection::Column)
-            }
-        } else {
-            style! {
-                Width::Size(Length::Percent(100.0))
-                Flex::Direction(FlexDirection::Column)
-                Flex::Shrink(FlexFactor::None)
-            }
-        };
         if is_desktop {
-            let rail_style: Style = style! {
+            let rail_scroll_style: Style = style! {
                 Width::Size(Length::Number(SET_RAIL_WIDTH_PX))
+                Height::Max(Length::Percent(100.0))
                 Flex::Shrink(FlexFactor::None)
                 Flex::Direction(FlexDirection::Column)
                 Space::Gap(Length::Number(4.0))
@@ -5105,23 +5138,41 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                     cur_tok.get_palette().get_border(),
                 ))
                 Paint::Radius(Length::Number(cur_tok.get_geometry().get_radius_md()))
+                Layout::Overflow(Overflow::Scroll)
+                Interact::StopScroll(Toggle::On)
+            };
+            let right_scroll_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
+                Width::Min(Length::Number(0.0))
+                Height::Size(Length::Percent(100.0))
+                Height::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Padding(Edges::new(0.0, 2.0, SPACE_SM, 0.0))
+                Layout::Overflow(Overflow::Scroll)
+                Interact::StopScroll(Toggle::On)
             };
             let split_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Height::Min(Length::Number(0.0))
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
                 Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Start)
+                Flex::AlignItems(AlignItems::Stretch)
                 Space::Gap(Length::Number(SPACE_MD))
-                Flex::Shrink(FlexFactor::None)
+                Layout::Overflow(Overflow::Hidden)
             };
             return vec![view! {
                 row {
                     style: split_row_style
-                    column {
-                        style: rail_style
+                    scroll {
+                        style: rail_scroll_style
                         bind_children: build_category_nav
                     }
-                    column {
-                        style: tab_content_style
+                    scroll {
+                        style: right_scroll_style
                         bind_children: build_tab_body
                     }
                 }
@@ -5150,11 +5201,25 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             Flex::Direction(FlexDirection::Column)
             Flex::Shrink(FlexFactor::None)
         };
+        let mobile_content_scroll_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopScroll(Toggle::On)
+        };
         let mobile_col_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
             Flex::Direction(FlexDirection::Column)
             Space::Gap(Length::Number(SPACE_SM))
-            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
         };
         vec![view! {
             column {
@@ -5171,8 +5236,8 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                         style: tab_divider_style
                     }
                 }
-                column {
-                    style: tab_content_style
+                scroll {
+                    style: mobile_content_scroll_style
                     bind_children: build_tab_body
                 }
             }
@@ -5180,9 +5245,12 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     };
     let body_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
         Flex::Direction(FlexDirection::Column)
-        Space::Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
-        Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
     };
     let body_node: NodeId = view! {
         column {

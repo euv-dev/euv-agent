@@ -4968,6 +4968,20 @@ impl VoiceEngineHandle {
         text_contains_cjk(text)
     }
 
+    /// Detects the dominant ISO-639-1 spoken language tag (`zh`, `ja`, `ko`, `ru`, `ar`, or `en`) from Unicode scripts in `text`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Spoken text to classify.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Normalized ISO-639-1 language tag.
+    #[must_use]
+    pub fn detect_spoken_language_tag(text: &str) -> &'static str {
+        detect_spoken_language_tag(text)
+    }
+
     /// Transcribes a local 16 kHz audio file at `audio_path` using cross-platform open-source local ONNX/GGML STT or OpenAI-compatible API.
     ///
     /// # Arguments

@@ -280,6 +280,7 @@ fn attach_history_thread_row_interaction(
             timer_down.set(tid);
         }
     });
+    let st_move: AgentClientState = state.clone();
     let ctx_move: Context = ctx.clone();
     let consumed_move: Rc<Cell<bool>> = Rc::clone(&long_press_consumed);
     let timer_move: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
@@ -295,12 +296,18 @@ fn attach_history_thread_row_interaction(
             if dx.hypot(dy) > HIST_LONG_PRESS_DRAG_CANCEL_PX {
                 let _: bool = press_sig.set_if_changed(false);
                 consumed_move.set(true);
-                origin_move.set(None);
                 let prev_tid: u64 = timer_move.replace(0);
                 ctx_move.cancel_timeout(prev_tid);
                 gen_move.set(gen_move.get().wrapping_add(1));
                 if let Ok(mut slot) = thread_move.try_borrow_mut() {
                     *slot = None;
+                }
+                if dx <= -SHELL_DRAWER_COLLAPSE_THRESHOLD_PX
+                    && dx.abs() > dy.abs() * SHELL_SWIPE_DIR_RATIO
+                    && st_move.get_tablet_history_drawer_open().get_untracked()
+                {
+                    origin_move.set(None);
+                    st_move.close_overlay(OverlayLayer::TabletHistoryDrawer);
                 }
             }
         }
@@ -391,58 +398,13 @@ fn attach_history_thread_row_interaction(
 /// - `f32` - Corner radius in logical pixels.
 fn attach_history_interactive_paint(
     node_id: NodeId,
-    idle_bg: Color,
+    _idle_bg: Color,
     hover_bg: Color,
-    press_bg: Color,
+    _press_bg: Color,
     border: Border,
     radius: f32,
 ) {
-    let mut ctx: Context = Context::current();
-    let hov_sig: Signal<bool> = Signal::new(false);
-    let press_sig: Signal<bool> = Signal::new(false);
-    let h_scene: SceneHandle = ctx.get_scene().clone();
-    ctx.on_pointer_enter(node_id, move |_: &Event| {
-        let _: bool = hov_sig.set_if_changed(true);
-    });
-    ctx.on_pointer_leave(node_id, move |_: &Event| {
-        let _: bool = hov_sig.set_if_changed(false);
-        let _: bool = press_sig.set_if_changed(false);
-    });
-    ctx.on_pointer_down(node_id, move |_: &Event| {
-        let _: bool = press_sig.set_if_changed(true);
-    });
-    ctx.on_pointer_up(node_id, move |_: &Event| {
-        let _: bool = press_sig.set_if_changed(false);
-    });
-    ctx.on_pointer_cancel(node_id, move |_: &Event| {
-        let _: bool = press_sig.set_if_changed(false);
-    });
-    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let is_hov: bool = hov_sig.get();
-            let is_press: bool = press_sig.get();
-            let next_bg: Color = if is_press {
-                press_bg
-            } else if is_hov {
-                hover_bg
-            } else {
-                idle_bg
-            };
-            h_scene.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(node_id) {
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(next_bg))
-                            .set_border(border);
-                        tree.mark_dirty(node_id, DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        })
-    });
+    let ctx: Context = Context::current();
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
         Paint::Border(Border::new(border.get_width(), border.get_color()))
@@ -455,7 +417,6 @@ fn attach_history_interactive_paint(
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
-            tree.attach_scope(node_id, scope);
         },
         (),
     );
@@ -1200,16 +1161,12 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let vp_nav_sig: Signal<WorkspaceViewportMode> = Signal::new(
         AgentClientState::classify_viewport(vp_size_sig.get_untracked().get_width()),
     );
-    let tools_expanded_sig: Signal<bool> = Signal::new(false);
     let st_nav: AgentClientState = state.clone();
     let build_nav_rows = move || -> Vec<NodeId> {
         let nav_loc: AppLocale = locale_nav_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let lp: ThemePalette = live_tok.get_palette();
-        let lg: ThemeGeometry = live_tok.get_geometry();
         let is_compact: bool = vp_nav_sig.get() == WorkspaceViewportMode::Mobile;
         let active_vid: String = active_vid_sig.get();
-        let tools_open: bool = tools_expanded_sig.get();
         let snaps: Vec<PluginStatusSnapshot> = snaps_nav_sig.get();
         let mut nav_views: Vec<PluginViewSpec> = Vec::new();
         for snap in snaps.iter() {
@@ -1217,7 +1174,11 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 continue;
             }
             for view_spec in snap.get_manifest().get_views().iter() {
-                if view_spec.get_show_in_sidebar() {
+                let vid: &str = view_spec.get_id().as_str();
+                if view_spec.get_show_in_sidebar()
+                    && vid != VIEW_ID_CORE_PLUGINS
+                    && vid != VIEW_ID_VOICE
+                {
                     nav_views.push(view_spec.clone());
                 }
             }
@@ -1227,136 +1188,12 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 .cmp(&b.get_order())
                 .then_with(|| a.get_id().cmp(b.get_id()))
         });
-        let mut primary_views: Vec<PluginViewSpec> = Vec::new();
-        let mut tool_views: Vec<PluginViewSpec> = Vec::new();
-        for view_spec in nav_views.into_iter() {
-            let vid: &str = view_spec.get_id().as_str();
-            if vid == VIEW_ID_CORE_CHAT || vid == VIEW_ID_BUILTIN_EXPLORER_PANE {
-                primary_views.push(view_spec);
-            } else {
-                tool_views.push(view_spec);
-            }
-        }
-        let mut nodes: Vec<NodeId> = Vec::with_capacity(primary_views.len() + tool_views.len() + 2);
-        for view_spec in primary_views.iter() {
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_views.len());
+        for view_spec in nav_views.iter() {
             let is_active: bool = active_vid.as_str() == view_spec.get_id().as_str();
             nodes.push(mount_sidebar_nav_item(
                 view_spec, nav_loc, is_active, is_compact, live_tok, &st_nav,
             ));
-        }
-        if !tool_views.is_empty() {
-            let tool_active: bool = tool_views
-                .iter()
-                .any(|v: &PluginViewSpec| v.get_id().as_str() == active_vid.as_str());
-            let idle_surf: SurfaceColors = lp.interaction_colors(
-                InteractionRole::NavItem,
-                tool_active && !tools_open,
-                false,
-                false,
-            );
-            let hov_surf: SurfaceColors = lp.interaction_colors(
-                InteractionRole::NavItem,
-                tool_active && !tools_open,
-                true,
-                false,
-            );
-            let press_surf: SurfaceColors = lp.interaction_colors(
-                InteractionRole::NavItem,
-                tool_active && !tools_open,
-                true,
-                true,
-            );
-            let toggle_h: f32 = if is_compact {
-                HIST_TOUCH_TARGET_PX
-            } else {
-                lg.get_control_sm().max(32.0)
-            };
-            let toggle_r: f32 = lg.get_radius_md();
-            let chevron_glyph: &str = if tools_open {
-                HIST_GLYPH_EXPANDED
-            } else {
-                HIST_GLYPH_COLLAPSED
-            };
-            let chevron_style: Style = style! {
-                Text::Size(Length::Number(12.0))
-                Text::Weight(FontWeight::SemiBold)
-                Text::Color(lp.get_muted_foreground())
-                Flex::Shrink(FlexFactor::None)
-                Interact::PointerEvents(PointerEvents::None)
-            };
-            let tools_lbl_style: Style = style! {
-                Text::Size(Length::Number(13.0))
-                Text::Weight(FontWeight::Medium)
-                Text::Color(idle_surf.get_fg())
-                Flex::Grow(FlexFactor::One)
-                Flex::Shrink(FlexFactor::One)
-                Width::Min(Length::Number(0.0))
-                Layout::Overflow(Overflow::Hidden)
-                Text::Overflow(TextOverflow::Ellipsis)
-                Interact::PointerEvents(PointerEvents::None)
-            };
-            let count_tone: EuvTone = if tool_active && !tools_open {
-                EuvTone::Primary
-            } else {
-                EuvTone::Neutral
-            };
-            let count_badge: NodeId = view! {
-                EuvBadge {
-                    label: tool_views.len().to_string()
-                    tone: count_tone
-                    tokens: live_tok
-                }
-            };
-            let toggle_row_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Number(toggle_h))
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Center)
-                Space::Gap(Length::Number(SPACE_XS))
-                Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                Paint::Radius(Length::Number(toggle_r))
-                Paint::Background(idle_surf.get_bg())
-                Flex::Shrink(FlexFactor::None)
-                Interact::Cursor(CursorIcon::Pointer)
-            };
-            let on_toggle_tools = move |_: &Event| {
-                let next_open: bool = !tools_expanded_sig.get_untracked();
-                let _: bool = tools_expanded_sig.set(next_open);
-            };
-            let toggle_row: NodeId = view! {
-                row {
-                    style: toggle_row_style
-                    role: A11yRole::Button
-                    a11y_label: HIST_TOOLS_TOGGLE_A11Y.to_string()
-                    on_click: on_toggle_tools
-                    text {
-                        style: chevron_style
-                        { chevron_glyph }
-                    }
-                    text {
-                        style: tools_lbl_style
-                        { HIST_TOOLS_GROUP_LABEL }
-                    }
-                    { count_badge }
-                }
-            };
-            attach_history_interactive_paint(
-                toggle_row,
-                idle_surf.get_bg(),
-                hov_surf.get_bg(),
-                press_surf.get_bg(),
-                Border::new(0.0, COLOR_TRANSPARENT),
-                toggle_r,
-            );
-            nodes.push(toggle_row);
-            if tools_open {
-                for view_spec in tool_views.iter() {
-                    let is_active: bool = active_vid.as_str() == view_spec.get_id().as_str();
-                    nodes.push(mount_sidebar_nav_item(
-                        view_spec, nav_loc, is_active, is_compact, live_tok, &st_nav,
-                    ));
-                }
-            }
         }
         mark_history_nodes_theme_owned(&nodes);
         nodes
@@ -2133,20 +1970,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             live_tok,
             on_settings,
         );
-        let st_models: AgentClientState = st_footer.clone();
-        let on_models = move |_: &Event| {
-            st_models.exit_history_multi_select();
-            st_models.close_overlay(OverlayLayer::TabletHistoryDrawer);
-            st_models.push_overlay(OverlayLayer::ModelsModal);
-        };
-        let models_btn: NodeId = mount_sidebar_footer_btn(
-            AppIconGlyph::Cpu,
-            HIST_BTN_MODELS,
-            false,
-            live_tok,
-            on_models,
-        );
-        let footer_nodes: Vec<NodeId> = vec![settings_btn, models_btn];
+        let footer_nodes: Vec<NodeId> = vec![settings_btn];
         mark_history_nodes_theme_owned(&footer_nodes);
         footer_nodes
     };
