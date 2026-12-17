@@ -543,10 +543,10 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
             .expect("More Actions button must be mounted in top-right header");
     click_rect_center(&mut app, overflow_rect);
     let _: FrameStats = settle_app_animations(&mut app);
-    let (_, chip_rect): (NodeId, Rect) =
-        find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y))
-            .expect("Output Display Level quick-cycle item must mount in More Actions menu");
-    click_rect_center(&mut app, chip_rect);
+    let (_, full_tab_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS))
+            .expect("Output Display Level Full Process tab must mount in More Actions menu");
+    click_rect_center(&mut app, full_tab_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(
         state
@@ -554,6 +554,18 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
             .get_untracked()
             .get_output_level(),
         ChatOutputLevel::FullProcess
+    );
+    let (_, ai_tab_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, t(loc, I18N_KEY_SET_OUTPUT_AI_ONLY))
+            .expect("Output Display Level AI Only tab must mount in More Actions menu");
+    click_rect_center(&mut app, ai_tab_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_output_level(),
+        ChatOutputLevel::AiOnly
     );
     let _: bool = state.get_composer_streaming().set(false);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);

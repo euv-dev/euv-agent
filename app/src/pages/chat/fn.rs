@@ -1597,13 +1597,25 @@ fn mount_editorial_welcome_stage(
             Space::Gap(Length::Number(SPACE_SM))
         }
     };
-    let starters_grid: NodeId = view! {
-        row {
-            style: cards_grid_style
-            { card_diff }
-            { card_search }
-            { card_memory }
-            { card_plugins }
+    let starters_grid: NodeId = if is_compact {
+        view! {
+            column {
+                style: cards_grid_style
+                { card_diff }
+                { card_search }
+                { card_memory }
+                { card_plugins }
+            }
+        }
+    } else {
+        view! {
+            row {
+                style: cards_grid_style
+                { card_diff }
+                { card_search }
+                { card_memory }
+                { card_plugins }
+            }
         }
     };
     let wrap_style: Style = style! {

@@ -1013,8 +1013,8 @@ pub(crate) fn mount_compact_config_modal(
         Paint::Background(pal.get_card())
         Layout::Overflow(if is_split_scroll_modal {
             Overflow::Hidden
-        } else {
-            Overflow::Scroll
+            } else {
+                Overflow::Scroll
         })
     };
     let body_wrap: NodeId = if is_split_scroll_modal {
@@ -4155,23 +4155,100 @@ fn mount_header_overflow_popover(
             },
         ));
         let cur_out_level: ChatOutputLevel = cur_prefs.get_output_level();
-        let out_label: &str = match cur_out_level {
-            ChatOutputLevel::AiOnly => t(cur_loc, I18N_KEY_SET_OUTPUT_AI_ONLY),
-            ChatOutputLevel::ToolCalls => t(cur_loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS),
-            ChatOutputLevel::FullProcess => t(cur_loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS),
-        };
         let out_a11y: &str = t(cur_loc, I18N_KEY_CHAT_OUTPUT_LEVEL_A11Y);
-        let st_ol: AgentClientState = st_menu.clone();
-        items.push(mount_header_overflow_toggle_item(
-            AppIconGlyph::Sparkles,
-            out_label,
-            out_a11y,
-            cur_out_level != ChatOutputLevel::FullProcess,
-            live_tok,
-            move |_: &Event| {
-                let _: ChatOutputLevel = st_ol.cycle_chat_output_level();
-            },
-        ));
+        let live_pal: ThemePalette = live_tok.get_palette();
+        let live_geo: ThemeGeometry = live_tok.get_geometry();
+        let tab_rail_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(2.0))
+            Space::Padding(Edges::all(2.0))
+            Paint::Background(live_pal.get_muted())
+            Paint::Border(Border::new(live_geo.get_border_width(), live_pal.get_border()))
+            Paint::Radius(Length::Number(live_geo.get_radius_md()))
+        };
+        let level_tabs: [(ChatOutputLevel, &str); 3] = [
+            (
+                ChatOutputLevel::AiOnly,
+                t(cur_loc, I18N_KEY_SET_OUTPUT_AI_ONLY),
+            ),
+            (
+                ChatOutputLevel::ToolCalls,
+                t(cur_loc, I18N_KEY_SET_OUTPUT_TOOL_CALLS),
+            ),
+            (
+                ChatOutputLevel::FullProcess,
+                t(cur_loc, I18N_KEY_SET_OUTPUT_FULL_PROCESS),
+            ),
+        ];
+        let mut tab_nodes: Vec<NodeId> = Vec::with_capacity(level_tabs.len());
+        for (target_level, tab_label) in level_tabs {
+            let is_selected: bool = cur_out_level == target_level;
+            let st_tab: AgentClientState = st_menu.clone();
+            let tab_btn_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Height::Size(Length::Number(28.0))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::symmetric(4.0, 6.0))
+                Paint::Background(if is_selected {
+                    live_pal.get_card()
+                    } else {
+                        Color::rgba(0, 0, 0, 0)
+                })
+                Paint::Radius(Length::Number(live_geo.get_radius_sm()))
+                Interact::Cursor(CursorIcon::Pointer)
+                Layout::Overflow(Overflow::Hidden)
+            };
+            let tab_txt_style: Style = style! {
+                Text::Size(Length::Number(11.0))
+                Text::Weight(if is_selected {
+                    FontWeight::SemiBold
+                    } else {
+                        FontWeight::Medium
+                })
+                Text::Color(if is_selected {
+                    live_pal.get_foreground()
+                    } else {
+                        live_pal.get_muted_foreground()
+                })
+                Text::Overflow(TextOverflow::Ellipsis)
+            };
+            let tab_a11y: A11yProps = A11yProps::new(A11yRole::Tab, tab_label.to_string());
+            let on_pick_tab = move |_: &Event| {
+                let mut next: UserPreferences = st_tab.get_user_preferences().get_untracked();
+                if next.get_output_level() != target_level {
+                    let _: &mut UserPreferences = next.set_output_level(target_level);
+                    st_tab.update_preferences(next);
+                }
+            };
+            let tab_node: NodeId = view! {
+                row {
+                    style: tab_btn_style
+                    a11y: tab_a11y
+                    on_click: on_pick_tab
+                    text {
+                        style: tab_txt_style
+                        { tab_label }
+                    }
+                }
+            };
+            tab_nodes.push(tab_node);
+        }
+        let rail_a11y: A11yProps = A11yProps::new(A11yRole::Button, out_a11y.to_string());
+        let rail_node: NodeId = view! {
+            row {
+                style: tab_rail_style
+                a11y: rail_a11y
+                for tab_id in tab_nodes {
+                    { tab_id }
+                }
+            }
+        };
+        items.push(rail_node);
         items
     };
     let init_vp_h: f32 = vp_sig.get_untracked().get_height();
