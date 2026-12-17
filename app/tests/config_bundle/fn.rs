@@ -645,13 +645,13 @@ fn cfg_find_visible_switch(app: &App) -> Option<NodeId> {
                 if !cfg_node_visible(tree, nid) {
                     continue;
                 }
-                let is_switch: bool = node
-                    .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Switch);
+                let is_setting_switch: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Switch && a.get_label().is_empty()
+                });
                 let has_bounds: bool = tree
                     .node_screen_bounds(nid)
                     .is_some_and(|b: Rect| b.get_width() > 0.0 && b.get_height() > 0.0);
-                if is_switch && has_bounds {
+                if is_setting_switch && has_bounds {
                     return Some(nid);
                 }
             }
@@ -675,7 +675,7 @@ fn cfg_scroll_modal_to_node(app: &mut App, node_id: NodeId) {
             return;
         };
         let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
-        if cy >= 110.0 && cy <= vp_h - 110.0 {
+        if cy >= 220.0 && cy <= vp_h - 140.0 {
             return;
         }
         let delta_y: f32 = cy - y;

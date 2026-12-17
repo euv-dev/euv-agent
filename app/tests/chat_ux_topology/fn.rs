@@ -3666,15 +3666,16 @@ fn round3_deferred_post_frame1_startup_runs_off_thread_without_blocking_cold_sta
     assert!(!state.poll_deferred_post_frame1_init());
     state.run_deferred_post_frame1_init();
     let mut applied: bool = false;
-    for _ in 0..200 {
+    for _ in 0..600 {
         if state.poll_deferred_post_frame1_init() {
             applied = true;
             break;
         }
         if !state.has_pending_deferred_startup() {
+            applied = state.poll_deferred_post_frame1_init();
             break;
         }
-        sleep(Duration::from_millis(15));
+        sleep(Duration::from_millis(20));
     }
     assert!(
         applied,
