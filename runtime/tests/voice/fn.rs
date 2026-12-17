@@ -3040,7 +3040,6 @@ fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() 
         "en"
     );
     assert_eq!(VoiceEngineHandle::detect_spoken_language_tag(""), "en");
-
     assert_eq!(
         resolve_macos_multilingual_voice("你好世界"),
         VOICE_DEFAULT_ZH_VOICE
@@ -3065,7 +3064,6 @@ fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() 
         resolve_macos_multilingual_voice("Hello world"),
         VOICE_DEFAULT_EN_VOICE
     );
-
     let listing_virtual_first: &str = concat!(
         "[AVFoundation indev @ 0x1] AVFoundation video devices:\n",
         "[AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n",
@@ -3099,4 +3097,16 @@ fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() 
         parse_avfoundation_audio_device_index("no audio devices"),
         None
     );
+    let wav_linux: Vec<&'static str> = build_ffmpeg_capture_prefix_args(true, true);
+    assert_eq!(wav_linux[0], VOICE_FFMPEG_ARG_OVERWRITE);
+    assert!(wav_linux.contains(&VOICE_FFMPEG_ARG_FFLAGS));
+    assert!(wav_linux.contains(&VOICE_FFMPEG_VAL_LOW_DELAY));
+    let wav_macos: Vec<&'static str> = build_ffmpeg_capture_prefix_args(true, false);
+    assert_eq!(wav_macos[0], VOICE_FFMPEG_ARG_OVERWRITE);
+    assert!(!wav_macos.contains(&VOICE_FFMPEG_ARG_FFLAGS));
+    let pcm_linux: Vec<&'static str> = build_ffmpeg_capture_prefix_args(false, true);
+    assert!(!pcm_linux.contains(&VOICE_FFMPEG_ARG_OVERWRITE));
+    assert!(pcm_linux.contains(&VOICE_FFMPEG_ARG_PROBESIZE));
+    let pcm_macos: Vec<&'static str> = build_ffmpeg_capture_prefix_args(false, false);
+    assert_eq!(pcm_macos.len(), 2);
 }

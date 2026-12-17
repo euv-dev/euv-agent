@@ -3576,7 +3576,6 @@ fn round3_settings_mobile_tabs_model_empty_add_numeric_tuning_qr_and_voice_capti
     let (cap_interim, muted_interim): (String, bool) = resolve_live_voice_caption(&snap);
     assert_eq!(cap_interim, "Hello multilingual");
     assert!(!muted_interim);
-
     let _: &mut VoiceCallSnapshot = snap
         .set_interim_transcript(String::new())
         .set_user_transcript("Recognized user question".to_string())
@@ -3584,22 +3583,18 @@ fn round3_settings_mobile_tabs_model_empty_add_numeric_tuning_qr_and_voice_capti
     let (cap_user, muted_user): (String, bool) = resolve_live_voice_caption(&snap);
     assert_eq!(cap_user, "Recognized user question");
     assert!(!muted_user);
-
     let _: &mut VoiceCallSnapshot = snap.set_state(VoiceCallState::Speaking);
     let (cap_ai, _): (String, bool) = resolve_live_voice_caption(&snap);
     assert_eq!(cap_ai, "Previous AI reply");
-
     let _: &mut VoiceCallSnapshot = snap
         .set_state(VoiceCallState::Inactive)
         .set_ai_transcript(String::new());
     let (cap_idle_user, _): (String, bool) = resolve_live_voice_caption(&snap);
     assert_eq!(cap_idle_user, "Recognized user question");
-
     ReactiveRuntime::reset();
     let ws: PathBuf = make_app_temp_dir("round3-settings-models-qr");
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 820);
     let _: FrameStats = settle_app_animations(&mut app);
-
     assert!(!state.get_model_form_open().get_untracked());
     assert!(state.get_model_form_id().get_untracked().is_empty());
     assert!(state.get_model_form_base_url().get_untracked().is_empty());
@@ -3609,7 +3604,6 @@ fn round3_settings_mobile_tabs_model_empty_add_numeric_tuning_qr_and_voice_capti
     assert!(state.get_model_form_base_url().get_untracked().is_empty());
     state.close_model_form();
     assert!(!state.get_model_form_open().get_untracked());
-
     let _: bool = state.on_foreground_resume();
     SystemCapabilities::clear_clipboard_cache();
     state.scan_qr_to_pair_pc();
@@ -3618,11 +3612,9 @@ fn round3_settings_mobile_tabs_model_empty_add_numeric_tuning_qr_and_voice_capti
     );
     state.scan_qr_to_pair_pc();
     SystemCapabilities::clear_clipboard_cache();
-
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
     assert_zero_ui_anomaly_errors(&mut app, "round3-desktop-settings-split-scroll");
-
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
     let _: FrameStats = settle_app_animations(&mut app);
@@ -3641,7 +3633,6 @@ fn round3_settings_mobile_tabs_model_empty_add_numeric_tuning_qr_and_voice_capti
         "all 5 Settings tabs must be mounted and visible on mobile"
     );
     assert_zero_ui_anomaly_errors(&mut app, "round3-mobile-settings-5-tabs");
-
     drop(app);
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);

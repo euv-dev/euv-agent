@@ -8623,6 +8623,25 @@ impl AgentClientState {
         *android_qr_scanner_cb.borrow_mut() = Some(Arc::new(callback));
     }
 
+    /// Returns whether `trimmed` starts with a recognized pairing, config-sync, or inline JSON QR payload prefix.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed clipboard or scanned QR text.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the payload can be handled by `on_qr_code_scanned`.
+    #[must_use]
+    pub fn is_supported_qr_payload(trimmed: &str) -> bool {
+        !trimmed.is_empty()
+            && (trimmed.starts_with(PAIR_URI_SCHEME)
+                || trimmed.starts_with(UNIFIED_QR_PAIR_PREFIX)
+                || trimmed.starts_with(UNIFIED_QR_CONFIG_SYNC_PREFIX)
+                || trimmed.starts_with(UNIFIED_QR_CONFIG_INLINE_PREFIX)
+                || trimmed.starts_with('{'))
+    }
+
     /// Launches the native mobile QR code scanner (when registered or running on Android) to scan a PC's pairing QR code.
     pub fn scan_qr_to_pair_pc(&self) {
         let registered_cb: Option<AndroidQrScannerCallback> = {
@@ -8652,13 +8671,7 @@ impl AgentClientState {
         SystemCapabilities::request_clipboard(Rc::new(move |clip: Option<String>| {
             if let Some(text) = clip {
                 let trimmed: &str = text.trim();
-                if !trimmed.is_empty()
-                    && (trimmed.starts_with(PAIR_URI_SCHEME)
-                        || trimmed.starts_with(UNIFIED_QR_PAIR_PREFIX)
-                        || trimmed.starts_with(UNIFIED_QR_CONFIG_SYNC_PREFIX)
-                        || trimmed.starts_with(UNIFIED_QR_CONFIG_INLINE_PREFIX)
-                        || trimmed.starts_with('{'))
-                {
+                if Self::is_supported_qr_payload(trimmed) {
                     let _: bool = state_clip.on_qr_code_scanned(trimmed);
                     return;
                 }

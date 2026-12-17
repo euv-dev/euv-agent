@@ -6149,6 +6149,41 @@ pub(crate) fn signal_recorder_interrupt(child: &mut Child) {
     }
 }
 
+/// Builds shared leading `ffmpeg` arguments for microphone capture, skipping low-buffer flags on macOS AVFoundation.
+///
+/// # Arguments
+///
+/// - `bool` - When `true`, prepends `-y` for file-backed WAV capture.
+/// - `bool` - When `true`, appends low-latency demuxer flags for non-macOS capture devices.
+///
+/// # Returns
+///
+/// - `Vec<&'static str>` - Ordered leading CLI arguments for `ffmpeg`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn build_ffmpeg_capture_prefix_args(
+    overwrite_output: bool,
+    low_latency_flags: bool,
+) -> Vec<&'static str> {
+    let mut args: Vec<&'static str> = Vec::with_capacity(11);
+    if overwrite_output {
+        args.push(VOICE_FFMPEG_ARG_OVERWRITE);
+    }
+    args.push(VOICE_FFMPEG_ARG_LOGLEVEL);
+    args.push(VOICE_FFMPEG_ARG_ERROR);
+    if low_latency_flags {
+        args.push(VOICE_FFMPEG_ARG_FFLAGS);
+        args.push(VOICE_FFMPEG_VAL_NOBUFFER);
+        args.push(VOICE_FFMPEG_ARG_FLAGS);
+        args.push(VOICE_FFMPEG_VAL_LOW_DELAY);
+        args.push(VOICE_FFMPEG_ARG_PROBESIZE);
+        args.push(VOICE_FFMPEG_VAL_PROBESIZE);
+        args.push(VOICE_FFMPEG_ARG_ANALYZEDURATION);
+        args.push(VOICE_FFMPEG_VAL_ZERO);
+    }
+    args
+}
+
 /// Spawns cross-platform open-source 16 kHz mono PCM WAV microphone capture via `ffmpeg`, automatically falling back to `rec`/`sox`, Linux `arecord`, or `sherpa-onnx-microphone-offline` when `ffmpeg` is absent.
 ///
 /// # Arguments
@@ -6186,23 +6221,10 @@ pub(crate) fn spawn_mic_recorder(
             VOICE_FFMPEG_FMT_FALLBACK,
             VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
         );
+        let prefix_args: Vec<&'static str> =
+            build_ffmpeg_capture_prefix_args(true, !cfg!(target_os = "macos"));
         let mut ffmpeg_cmd: Command = Command::new(&ffmpeg_bin);
-        let _: &mut Command = ffmpeg_cmd
-            .arg("-y")
-            .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-            .arg(VOICE_FFMPEG_ARG_ERROR);
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _: &mut Command = ffmpeg_cmd
-                .arg(VOICE_FFMPEG_ARG_FFLAGS)
-                .arg(VOICE_FFMPEG_VAL_NOBUFFER)
-                .arg(VOICE_FFMPEG_ARG_FLAGS)
-                .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
-                .arg(VOICE_FFMPEG_ARG_PROBESIZE)
-                .arg(VOICE_FFMPEG_VAL_PROBESIZE)
-                .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
-                .arg(VOICE_FFMPEG_VAL_ZERO);
-        }
+        let _: &mut Command = ffmpeg_cmd.args(&prefix_args);
         let spawned: Result<Child, io::Error> = ffmpeg_cmd
             .arg("-f")
             .arg(fmt)
@@ -6392,22 +6414,10 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
             VOICE_FFMPEG_FMT_FALLBACK,
             VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
         );
+        let prefix_args: Vec<&'static str> =
+            build_ffmpeg_capture_prefix_args(false, !cfg!(target_os = "macos"));
         let mut ffmpeg_pcm_cmd: Command = Command::new(&ffmpeg_bin);
-        let _: &mut Command = ffmpeg_pcm_cmd
-            .arg(VOICE_FFMPEG_ARG_LOGLEVEL)
-            .arg(VOICE_FFMPEG_ARG_ERROR);
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _: &mut Command = ffmpeg_pcm_cmd
-                .arg(VOICE_FFMPEG_ARG_FFLAGS)
-                .arg(VOICE_FFMPEG_VAL_NOBUFFER)
-                .arg(VOICE_FFMPEG_ARG_FLAGS)
-                .arg(VOICE_FFMPEG_VAL_LOW_DELAY)
-                .arg(VOICE_FFMPEG_ARG_PROBESIZE)
-                .arg(VOICE_FFMPEG_VAL_PROBESIZE)
-                .arg(VOICE_FFMPEG_ARG_ANALYZEDURATION)
-                .arg(VOICE_FFMPEG_VAL_ZERO);
-        }
+        let _: &mut Command = ffmpeg_pcm_cmd.args(&prefix_args);
         let spawned: Result<Child, io::Error> = ffmpeg_pcm_cmd
             .arg("-f")
             .arg(fmt)

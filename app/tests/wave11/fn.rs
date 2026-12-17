@@ -3168,6 +3168,31 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
                 let mut dl_ok: DisplayList = DisplayList::default();
                 draw_qr_matrix_canvas(&qr, Rect::new(0.0, 0.0, 180.0, 180.0), &mut dl_ok);
                 assert!(!dl_ok.get_commands().is_empty());
+                assert!(AgentClientState::is_supported_qr_payload(&format!(
+                    "{PAIR_URI_SCHEME}127.0.0.1"
+                )));
+                assert!(AgentClientState::is_supported_qr_payload(&format!(
+                    "{UNIFIED_QR_PAIR_PREFIX}abc"
+                )));
+                assert!(AgentClientState::is_supported_qr_payload(&format!(
+                    "{UNIFIED_QR_CONFIG_SYNC_PREFIX}abc"
+                )));
+                assert!(AgentClientState::is_supported_qr_payload(&format!(
+                    "{UNIFIED_QR_CONFIG_INLINE_PREFIX}abc"
+                )));
+                assert!(AgentClientState::is_supported_qr_payload("{\"v\":1}"));
+                assert!(!AgentClientState::is_supported_qr_payload(""));
+                assert!(!AgentClientState::is_supported_qr_payload("plain text"));
+                let mut updated_prefs: UserPreferences =
+                    state.get_user_preferences().get_untracked();
+                let _: &mut UserPreferences = updated_prefs
+                    .set_auto_compact_threshold_pct(72)
+                    .set_auto_compact_keep_recent_turns(9)
+                    .set_max_subagents(6);
+                state.update_preferences(updated_prefs);
+                let _: FrameStats = bot.app_mut().step_frame().unwrap();
+                assert!(!state.has_pending_deferred_startup());
+                assert!(!state.poll_deferred_post_frame1_init());
             }
             let ov_report: UiAnomalyReport =
                 UiAnomalyAuditor::audit_app(bot.app_mut(), &UiAnomalyAuditConfig::default());

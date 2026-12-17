@@ -441,6 +441,9 @@ pub(crate) const VOICE_FFMPEG_ARG_AUTOEXIT: &str = "-autoexit";
 pub(crate) const VOICE_FFMPEG_ARG_LOGLEVEL: &str = "-loglevel";
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_FFMPEG_ARG_OVERWRITE: &str = "-y";
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_FFMPEG_ARG_QUIET: &str = "quiet";
 
 /// FFmpeg error-only loglevel value preserving actionable microphone failure diagnostics without noisy banners.
