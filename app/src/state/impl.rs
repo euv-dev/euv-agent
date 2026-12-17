@@ -1083,6 +1083,19 @@ impl AgentClientState {
         self.refresh_voice_status();
     }
 
+    /// Polls all non-blocking runtime background subsystems once after Frame 1 has been presented.
+    pub fn poll_runtime_background_ticks(&self) {
+        let _: bool = self.poll_client_control_requests();
+        let _: bool = self.poll_pending_llm_turn();
+        let _: bool = self.poll_live_config_hot_reload_if_due();
+        let _: bool = self.poll_scheduled_tasks();
+        let _: bool = self.poll_plugin_background_ticks();
+        let _: bool = self.poll_voice_events();
+        let _: bool = self.poll_voice_call();
+        let _: bool = self.poll_async_subagents();
+        let _: bool = self.poll_live_vision_capture();
+    }
+
     /// Drains the off-thread post-Frame-1 startup scan result non-blockingly and applies it to reactive UI signals.
     ///
     /// # Returns

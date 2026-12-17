@@ -3193,6 +3193,7 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
                 let _: FrameStats = bot.app_mut().step_frame().unwrap();
                 assert!(!state.has_pending_deferred_startup());
                 assert!(!state.poll_deferred_post_frame1_init());
+                state.poll_runtime_background_ticks();
             }
             let ov_report: UiAnomalyReport =
                 UiAnomalyAuditor::audit_app(bot.app_mut(), &UiAnomalyAuditConfig::default());

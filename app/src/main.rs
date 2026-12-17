@@ -63,15 +63,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             window_focused = false;
         }
         if rendered_initial {
-            let _: bool = state.poll_client_control_requests();
-            let _: bool = state.poll_pending_llm_turn();
-            let _: bool = state.poll_live_config_hot_reload_if_due();
-            let _: bool = state.poll_scheduled_tasks();
-            let _: bool = state.poll_plugin_background_ticks();
-            let _: bool = state.poll_voice_events();
-            let _: bool = state.poll_voice_call();
-            let _: bool = state.poll_async_subagents();
-            let _: bool = state.poll_live_vision_capture();
+            state.poll_runtime_background_ticks();
         }
         let any_thread_running: bool = state.has_any_running_thread();
         let vision_active: bool = state.get_camera_active().get_untracked()
