@@ -708,49 +708,6 @@ fn cfg_click_label(app: &mut App, label: &str) {
     cfg_click_node_id(app, nid);
 }
 
-fn cfg_find_visible_inputs_sorted(app: &App) -> Vec<NodeId> {
-    app.get_scene().with_read(
-        |tree: &SceneTree| {
-            let dialog_opt: Option<NodeId> = cfg_find_settings_dialog(tree);
-            let mut entries: Vec<(f32, f32, NodeId)> = Vec::new();
-            for (idx, node) in tree.get_nodes().iter().enumerate() {
-                if !node.get_alive() {
-                    continue;
-                }
-                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                if let Some(dialog_id) = dialog_opt
-                    && !cfg_is_descendant(tree, nid, dialog_id)
-                {
-                    continue;
-                }
-                if !cfg_node_visible(tree, nid) {
-                    continue;
-                }
-                let is_input: bool = node
-                    .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::TextInput);
-                if !is_input {
-                    continue;
-                }
-                if let Some(b) = tree.node_screen_bounds(nid)
-                    && b.get_width() > 0.0
-                    && b.get_height() > 0.0
-                {
-                    entries.push((b.get_y(), b.get_x(), nid));
-                }
-            }
-            entries.sort_by(|a: &(f32, f32, NodeId), b: &(f32, f32, NodeId)| {
-                a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
-            });
-            entries
-                .into_iter()
-                .map(|(_, _, nid): (f32, f32, NodeId)| nid)
-                .collect()
-        },
-        Vec::new(),
-    )
-}
-
 fn cfg_type_into_node_id(app: &mut App, nid: NodeId, text: &str) {
     cfg_click_node_id(app, nid);
     let wid: WindowId = app.get_window_state().get_id();
@@ -782,17 +739,6 @@ fn cfg_type_into_node_id(app: &mut App, nid: NodeId, text: &str) {
         app.dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
     }
     let _: FrameStats = app.step_frame().unwrap();
-}
-
-fn cfg_type_into_input_idx(app: &mut App, input_idx: usize, text: &str) {
-    let inputs: Vec<NodeId> = cfg_find_visible_inputs_sorted(app);
-    let nid: NodeId = *inputs.get(input_idx).unwrap_or_else(|| {
-        panic!(
-            "missing settings TextInput #{input_idx} (found {})",
-            inputs.len()
-        )
-    });
-    cfg_type_into_node_id(app, nid, text);
 }
 
 fn cfg_type_into_label(app: &mut App, placeholder: &str, text: &str) {
@@ -841,16 +787,38 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
     state.set_ui_locale(AppLocale::En);
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(cfg_scene_has_text(&app, SET_TAB_GENERAL));
-    assert!(cfg_scene_has_text(&app, SET_TAB_MODELS));
-    assert!(cfg_scene_has_text(&app, SET_TAB_VOICE));
-    assert!(cfg_scene_has_text(&app, SET_TAB_AGENT));
-    assert!(cfg_scene_has_text(&app, SET_TAB_EXTENSIONS));
+    let loc: AppLocale = AppLocale::En;
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_GENERAL)
+    ));
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_MODELS)
+    ));
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_AGENT)
+    ));
+    assert!(!cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_VOICE)
+    ));
+    assert!(!cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_EXTENSIONS)
+    ));
     cfg_click_label(&mut app, SET_TAB_MODELS);
     assert!(cfg_scene_has_text(&app, MOD_FIELD_URL_LABEL));
-    cfg_click_label(&mut app, SET_TAB_VOICE);
-    assert!(cfg_scene_has_text(&app, SET_SEC_VOICE_ENGINE_TITLE));
-    cfg_click_label(&mut app, SET_VOICE_ENG_API);
+    state.close_overlay(OverlayLayer::SettingsModal);
+    state.select_plugin_view(VIEW_ID_VOICE);
+    let _: FrameStats = settle_app_animations(&mut app);
+    cfg_click_label(&mut app, t(loc, I18N_KEY_SETTINGS_TAB_VOICE));
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_VOICE_SEC_ENGINE)
+    ));
+    cfg_click_label(&mut app, t(loc, I18N_KEY_SETTINGS_VOICE_ENG_API));
     assert_eq!(
         state
             .get_voice_config()
@@ -859,7 +827,7 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
         VOICE_MODEL_ID_API_TTS
     );
     assert!(cfg_scene_has_text(&app, SET_VOICE_HINT_API));
-    cfg_click_label(&mut app, SET_VOICE_ENG_LOCAL);
+    cfg_click_label(&mut app, t(loc, I18N_KEY_SETTINGS_VOICE_ENG_LOCAL));
     assert_eq!(
         state
             .get_voice_config()
@@ -873,7 +841,7 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
         kokoro_cfg.set_active_tts_model_id(VOICE_MODEL_ID_KOKORO_V1.to_string());
     state.update_voice_config(kokoro_cfg);
     let _: FrameStats = app.step_frame().unwrap();
-    cfg_click_label(&mut app, SET_VOICE_ENG_NATIVE);
+    cfg_click_label(&mut app, t(loc, I18N_KEY_SETTINGS_VOICE_ENG_NATIVE));
     assert_eq!(
         state
             .get_voice_config()
@@ -882,15 +850,19 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
         VOICE_MODEL_ID_SYSTEM_NATIVE
     );
     assert!(cfg_scene_has_text(&app, SET_VOICE_HINT_NATIVE));
-    cfg_type_into_input_idx(&mut app, 0, "https://voice.example/v1");
-    cfg_type_into_input_idx(&mut app, 1, "sk-typed-key-999");
-    cfg_type_into_input_idx(&mut app, 2, "tts-1-hd");
-    cfg_type_into_input_idx(&mut app, 3, "nova voice");
+    let url_nid: NodeId = cfg_find_nth_visible_node(&app, SET_VOICE_PLACEHOLDER_BASE_URL, 0)
+        .expect("voice API base URL input");
+    let key_nid: NodeId = cfg_find_nth_visible_node(&app, SET_VOICE_PLACEHOLDER_API_KEY, 1)
+        .expect("voice API key input");
+    cfg_type_into_node_id(&mut app, url_nid, "https://voice.example/v1");
+    cfg_type_into_node_id(&mut app, key_nid, "sk-typed-key-999");
+    cfg_type_into_label(&mut app, SET_VOICE_PLACEHOLDER_TTS_MODEL, "tts-1-hd");
+    cfg_type_into_label(&mut app, SET_VOICE_PLACEHOLDER_VOICE_NAME, "nova voice");
     assert_ne!(
         state.get_voice_config().get_untracked().get_api_key(),
         "{secret:voice.api_key}"
     );
-    cfg_click_label(&mut app, SET_VOICE_BTN_SAVE_API);
+    cfg_click_label(&mut app, t(loc, I18N_KEY_SETTINGS_VOICE_BTN_SAVE_API));
     let saved_voice: VoiceConfig = state.get_voice_config().get_untracked();
     assert_eq!(saved_voice.get_api_base_url(), "https://voice.example/v1");
     assert_eq!(saved_voice.get_api_key(), "{secret:voice.api_key}");
@@ -947,13 +919,29 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
     cfg_type_into_label(&mut app, SET_VOICE_TEST_PLACEHOLDER, "");
     cfg_click_label(&mut app, SET_VOICE_BTN_TEST_SPEAK);
     state.stop_speaking();
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
     cfg_click_label(&mut app, SET_TAB_AGENT);
-    assert!(cfg_scene_has_text(&app, SET_FIELD_PERSONA_LABEL));
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_FIELD_PERSONA)
+    ));
     cfg_click_label(&mut app, SET_TAB_GENERAL);
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
     let _: FrameStats = app.step_frame().unwrap();
-    assert!(cfg_scene_has_text(&app, SET_TAB_VOICE));
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_GENERAL)
+    ));
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_MODELS)
+    ));
+    assert!(cfg_scene_has_text(
+        &app,
+        t(loc, I18N_KEY_SETTINGS_TAB_AGENT)
+    ));
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -989,36 +977,36 @@ fn settings_modal_extensions_sync_toggles_plugins_mcp_and_json_export_import() {
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
     state.set_ui_locale(AppLocale::En);
-    state.push_overlay(OverlayLayer::SettingsModal);
+    state.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
     let _: FrameStats = settle_app_animations(&mut app);
-    cfg_click_label(&mut app, SET_TAB_EXTENSIONS);
-    assert!(cfg_scene_has_text(&app, SET_SEC_PLUGINS_TITLE));
-    cfg_click_label(&mut app, SET_MCP_BADGE_ENABLED);
-    assert!(cfg_scene_has_text(&app, SET_MCP_BADGE_DISABLED));
-    cfg_click_label(&mut app, SET_MCP_BADGE_DISABLED);
+    let ext_loc: AppLocale = AppLocale::En;
+    assert!(cfg_scene_has_text(
+        &app,
+        t(ext_loc, I18N_KEY_SETTINGS_TAB_EXTENSIONS)
+    ));
     cfg_click_label(&mut app, SET_SEC_MCP_A2A_TITLE);
     assert!(cfg_scene_has_text(&app, SET_MCP_SUBTITLE));
     cfg_click_label(&mut app, SET_MCP_BTN_IMPORT);
     assert!(cfg_scene_has_text(&app, "docs-enabled"));
-    cfg_click_label(&mut app, SET_SEC_PAIRING_TITLE);
+    cfg_click_label(&mut app, t(ext_loc, I18N_KEY_SETTINGS_SEC_PAIRING));
     assert!(cfg_scene_has_text(&app, SET_SEC_QR_HOST_TITLE));
-    cfg_click_label(&mut app, SET_SEC_STORAGE_SYNC_TITLE);
+    cfg_click_label(&mut app, t(ext_loc, I18N_KEY_SETTINGS_SEC_STORAGE_SYNC));
     assert!(cfg_scene_has_text(&app, SET_STORAGE_TRANSFER_LABEL));
-    cfg_click_label(&mut app, SET_STORAGE_BTN_IMPORT);
+    cfg_click_label(&mut app, t(ext_loc, I18N_KEY_SETTINGS_STORAGE_BTN_IMPORT));
     assert!(cfg_scene_has_text(&app, SET_STORAGE_IMPORT_EMPTY));
     cfg_type_into_label(
         &mut app,
         SET_STORAGE_TRANSFER_PLACEHOLDER,
         "{not-valid-json",
     );
-    cfg_click_label(&mut app, SET_STORAGE_BTN_IMPORT);
+    cfg_click_label(&mut app, t(ext_loc, I18N_KEY_SETTINGS_STORAGE_BTN_IMPORT));
     assert!(cfg_scene_has_text(&app, "Invalid JSON bundle:"));
-    cfg_click_label(&mut app, SET_STORAGE_BTN_EXPORT);
+    cfg_click_label(&mut app, t(ext_loc, I18N_KEY_SETTINGS_STORAGE_BTN_EXPORT));
     assert!(cfg_scene_has_text(&app, SET_STORAGE_EXPORT_OK));
-    cfg_click_label(&mut app, SET_STORAGE_BTN_IMPORT);
+    cfg_click_label(&mut app, t(ext_loc, I18N_KEY_SETTINGS_STORAGE_BTN_IMPORT));
     assert!(cfg_scene_has_text(&app, SET_STORAGE_IMPORT_OK));
-    cfg_click_label(&mut app, SET_PLUGINS_BTN_OPEN_CENTER);
-    assert!(!state.get_settings_modal_open().get_untracked());
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(
         state.get_active_plugin_view_id().get_untracked(),
         VIEW_ID_CORE_PLUGINS

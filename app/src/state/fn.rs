@@ -2152,3 +2152,39 @@ pub(crate) fn format_command_call_target_label(command: &str) -> (&'static str, 
         (CALL_SOURCE_SHELL, format!("$ {trimmed}"))
     }
 }
+
+/// Evaluates whether a background voice download progress tick should emit an event to the UI thread (throttled to 250ms except on stage change or completion).
+///
+/// # Arguments
+///
+/// - `Instant` - Monotonic timestamp of the incoming progress callback.
+/// - `&mut Option<Instant>` - Last emitted progress timestamp, updated when emitting.
+/// - `&mut String` - Last emitted stage label, updated when emitting.
+/// - `u64` - Completed byte count.
+/// - `Option<u64>` - Optional known total byte count.
+/// - `&str` - Current download stage label.
+///
+/// # Returns
+///
+/// - `bool` - `true` when this progress update should be forwarded to the UI channel.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn should_emit_voice_download_progress(
+    now_tick: Instant,
+    last_emit: &mut Option<Instant>,
+    last_stage: &mut String,
+    done: u64,
+    total: Option<u64>,
+    stage: &str,
+) -> bool {
+    let stage_changed: bool = stage != last_stage.as_str();
+    let finished: bool = total.is_some_and(|t: u64| t > 0 && done >= t);
+    let elapsed_ok: bool = last_emit
+        .is_none_or(|prev: Instant| now_tick.duration_since(prev) >= Duration::from_millis(250));
+    if !stage_changed && !finished && !elapsed_ok {
+        return false;
+    }
+    *last_emit = Some(now_tick);
+    *last_stage = stage.to_string();
+    true
+}

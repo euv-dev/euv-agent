@@ -207,17 +207,17 @@ fn mount_plugin_icon_tile(
 /// # Arguments
 ///
 /// - `&str` - Human-readable plugin name for accessibility labels.
+/// - `AppLocale` - Active UI locale.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted locked core status cluster handle.
 #[must_use]
-fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
+fn mount_locked_core_toggle(plugin_name: &str, locale: AppLocale, tokens: ThemeTokens) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let badge_fg: Color = pal.get_primary();
-    let thumb_lock_fg: Color = pal.get_primary();
     let lock_icon_style: Style = style! {
         Width::Size(Length::Number(11.0))
         Height::Size(Length::Number(11.0))
@@ -233,90 +233,34 @@ fn mount_locked_core_toggle(plugin_name: &str, tokens: ThemeTokens) -> NodeId {
         Text::Size(Length::Number(11.0))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_primary())
+        Flex::Shrink(FlexFactor::None)
     };
     let badge_pill_style: Style = style! {
         Width::Size(Length::FitContent)
+        Height::Size(Length::Number(24.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(3.0, 8.0, 3.0, 7.0))
+        Space::Padding(Edges::new(0.0, 8.0, 0.0, 7.0))
         Paint::Background(pal.get_muted())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(RADIUS_PILL))
         Flex::Shrink(FlexFactor::None)
     };
-    let locked_badge: NodeId = view! {
+    let a11y_text: String = format!("{plugin_name} {PLG_LOCKED_A11Y_SUFFIX}");
+    view! {
         row {
             style: badge_pill_style
+            role: A11yRole::Switch
+            a11y_label: a11y_text
             canvas {
                 style: lock_icon_style
                 painter: paint_badge_lock
             }
             text {
                 style: badge_text_style
-                { PLG_BADGE_CORE_LOCKED }
+                { t(locale, I18N_KEY_PLUGINS_ORIGIN_CORE) }
             }
-        }
-    };
-    let thumb_icon_style: Style = style! {
-        Width::Size(Length::Number(9.0))
-        Height::Size(Length::Number(9.0))
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let paint_thumb_lock = move |bounds: Rect, dl: &mut DisplayList| {
-        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-        let fg: Color = UiThemeState::remap_color(thumb_lock_fg, tokens, live_tok);
-        draw_app_icon_glyph(AppIconGlyph::Lock, bounds, dl, fg);
-    };
-    let thumb_style: Style = style! {
-        Width::Size(Length::Number(PLG_SWITCH_THUMB_PX))
-        Height::Size(Length::Number(PLG_SWITCH_THUMB_PX))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::Center)
-        Paint::Background(pal.get_primary_foreground())
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let track_style: Style = style! {
-        Width::Size(Length::Number(PLG_SWITCH_WIDTH_PX))
-        Height::Size(Length::Number(PLG_SWITCH_HEIGHT_PX))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::End)
-        Space::Padding(Edges::all(3.0))
-        Paint::Background(pal.get_primary())
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Paint::Opacity(Opacity::Number(0.62))
-        Interact::PointerEvents(PointerEvents::None)
-        Flex::Shrink(FlexFactor::None)
-    };
-    let a11y_text: String = format!("{plugin_name} {PLG_LOCKED_A11Y_SUFFIX}");
-    let locked_track: NodeId = view! {
-        row {
-            style: track_style
-            role: A11yRole::Switch
-            a11y_label: a11y_text
-            row {
-                style: thumb_style
-                canvas {
-                    style: thumb_icon_style
-                    painter: paint_thumb_lock
-                }
-            }
-        }
-    };
-    let wrap_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_SM))
-        Flex::Shrink(FlexFactor::None)
-    };
-    view! {
-        row {
-            style: wrap_style
-            { locked_badge }
-            { locked_track }
         }
     }
 }
@@ -359,25 +303,10 @@ fn mount_optional_toggle_switch(
     } else {
         JustifyContent::Start
     };
-    let status_lbl: &str = if is_enabled {
-        PLG_STATUS_ON
-    } else {
-        PLG_STATUS_OFF
-    };
     let action_word: &str = if is_enabled {
         PLG_BTN_DISABLE
     } else {
         PLG_BTN_ENABLE
-    };
-    let status_fg: Color = if is_enabled {
-        pal.get_foreground()
-    } else {
-        pal.get_muted_foreground()
-    };
-    let status_style: Style = style! {
-        Text::Size(Length::Number(11.0))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(status_fg)
     };
     let thumb_style: Style = style! {
         Width::Size(Length::Number(PLG_SWITCH_THUMB_PX))
@@ -395,24 +324,13 @@ fn mount_optional_toggle_switch(
         Space::Padding(Edges::all(3.0))
         Paint::Background(track_bg)
         Paint::Radius(Length::Number(RADIUS_PILL))
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let pill_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
-        Space::Padding(Edges::new(3.0, 6.0, 3.0, 8.0))
-        Paint::Background(COLOR_TRANSPARENT)
-        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(geo.get_radius_md()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
     let hover_paint: PaintStyle = style! {
-        Paint::Background(pal.get_accent())
-        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(geo.get_radius_md()))
+        Paint::Background(track_bg)
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_primary()))
+        Paint::Radius(Length::Number(RADIUS_PILL))
     }
     .get_paint();
     let st_toggle: AgentClientState = state.clone();
@@ -423,19 +341,12 @@ fn mount_optional_toggle_switch(
     let a11y_label: String = format!("{action_word} {plugin_name}");
     let btn: NodeId = view! {
         row {
-            style: pill_style
+            style: track_style
             role: A11yRole::Switch
             a11y_label: a11y_label
             on_click: on_click
-            text {
-                style: status_style
-                { status_lbl }
-            }
             row {
-                style: track_style
-                row {
-                    style: thumb_style
-                }
+                style: thumb_style
             }
         }
     };
@@ -495,6 +406,7 @@ fn mount_contribution_chip(label: String, tokens: ThemeTokens) -> NodeId {
 ///
 /// # Arguments
 ///
+/// - `&AgentClientState` - Shared reactive client state.
 /// - `&[PluginStatusSnapshot]` - Current plugin registry snapshots.
 /// - `ThemeTokens` - Active design tokens.
 ///
@@ -502,7 +414,11 @@ fn mount_contribution_chip(label: String, tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted `EuvStatGrid` handle.
 #[must_use]
-fn mount_plugin_kpi_strip(snapshots: &[PluginStatusSnapshot], tokens: ThemeTokens) -> NodeId {
+fn mount_plugin_kpi_strip(
+    state: &AgentClientState,
+    snapshots: &[PluginStatusSnapshot],
+    tokens: ThemeTokens,
+) -> NodeId {
     let mut core_count: usize = 0;
     let mut optional_total: usize = 0;
     let mut optional_active: usize = 0;
@@ -526,35 +442,36 @@ fn mount_plugin_kpi_strip(snapshots: &[PluginStatusSnapshot], tokens: ThemeToken
             active_tools += m.get_tools().len();
         }
     }
+    let loc: AppLocale = state.active_locale_untracked();
     let core_card: NodeId = view! {
         EuvStatCard {
-            label: PLG_KPI_CORE_LABEL.to_string()
+            label: t(loc, I18N_KEY_PLUGINS_TAB_CORE).to_string()
             value: core_count.to_string()
-            caption: PLG_KPI_CORE_CAPTION.to_string()
+            caption: t(loc, I18N_KEY_PLUGINS_BADGE_CORE).to_string()
             tokens: tokens
         }
     };
     let opt_card: NodeId = view! {
         EuvStatCard {
-            label: PLG_KPI_OPT_LABEL.to_string()
+            label: t(loc, I18N_KEY_PLUGINS_TAB_OPTIONAL).to_string()
             value: format!("{optional_active} / {optional_total}")
-            caption: PLG_KPI_OPT_CAPTION.to_string()
+            caption: t(loc, I18N_KEY_PLUGINS_KPI_ACTIVE_CAP).to_string()
             tokens: tokens
         }
     };
     let imp_card: NodeId = view! {
         EuvStatCard {
-            label: PLG_KPI_IMP_LABEL.to_string()
+            label: t(loc, I18N_KEY_PLUGINS_KPI_IMPORTED).to_string()
             value: imported_count.to_string()
-            caption: PLG_KPI_IMP_CAPTION.to_string()
+            caption: t(loc, I18N_KEY_PLUGINS_KPI_IMPORTED_CAP).to_string()
             tokens: tokens
         }
     };
     let cap_card: NodeId = view! {
         EuvStatCard {
-            label: PLG_KPI_CAP_LABEL.to_string()
+            label: t(loc, I18N_KEY_PLUGINS_KPI_SURFACE).to_string()
             value: format!("{active_cmds} / {active_tools}")
-            caption: PLG_KPI_CAP_CAPTION.to_string()
+            caption: t(loc, I18N_KEY_PLUGINS_KPI_SURFACE_CAP).to_string()
             tokens: tokens
         }
     };
@@ -592,8 +509,8 @@ fn mount_dynamic_import_studio(
     let equal_sample_btn_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(0.0))
-        Width::Min(Length::Number(0.0))
+        Flex::Basis(Length::Number(132.0))
+        Width::Min(Length::Number(132.0))
     };
     let st_cmd: AgentClientState = state.clone();
     let on_sample_cmd = move |_: &Event| {
@@ -642,6 +559,7 @@ fn mount_dynamic_import_studio(
     let samples_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
     };
@@ -670,9 +588,10 @@ fn mount_dynamic_import_studio(
         Width::Size(Length::FitContent)
         Flex::Shrink(FlexFactor::None)
     };
+    let studio_loc: AppLocale = state.active_locale_untracked();
     let import_dir_btn: NodeId = view! {
         EuvButton {
-            label: PLG_BTN_IMPORT_FOLDER.to_string()
+            label: t(studio_loc, I18N_KEY_PLUGINS_BTN_IMPORT_FOLDER).to_string()
             tokens: tokens
             ghost()
             small()
@@ -728,7 +647,7 @@ fn mount_dynamic_import_studio(
     };
     let import_json_btn: NodeId = view! {
         EuvButton {
-            label: PLG_BTN_IMPORT_JSON.to_string()
+            label: t(studio_loc, I18N_KEY_PLUGINS_BTN_IMPORT_JSON).to_string()
             tokens: tokens
             small()
             style: compact_btn_style
@@ -743,7 +662,7 @@ fn mount_dynamic_import_studio(
     };
     let clear_json_btn: NodeId = view! {
         EuvButton {
-            label: PLG_BTN_CLEAR_JSON.to_string()
+            label: t(studio_loc, I18N_KEY_PLUGINS_BTN_CLEAR).to_string()
             tokens: tokens
             outline()
             small()
@@ -789,6 +708,7 @@ fn mount_dynamic_import_studio(
         }
     };
     let notice_sig: Signal<String> = state.get_plugin_status_notice();
+    let st_notice: AgentClientState = state.clone();
     let build_notice = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let msg: String = notice_sig.get();
@@ -800,9 +720,10 @@ fn mount_dynamic_import_studio(
         } else {
             EuvTone::Success
         };
+        let loc: AppLocale = st_notice.active_locale_untracked();
         let alert: NodeId = view! {
             EuvAlert {
-                title: PLG_STUDIO_TITLE.to_string()
+                title: t(loc, I18N_KEY_PLUGINS_STUDIO).to_string()
                 description: msg
                 tone: tone
                 tokens: cur_tok
@@ -882,11 +803,11 @@ fn mount_dynamic_import_studio(
                     style: studio_hdr_text_style
                     text {
                         style: studio_title_style
-                        { PLG_STUDIO_TITLE }
+                        { t(studio_loc, I18N_KEY_PLUGINS_STUDIO) }
                     }
                     text {
                         style: studio_sub_style
-                        { PLG_STUDIO_SUBTITLE }
+                        { t(studio_loc, I18N_KEY_PLUGINS_STUDIO_SUB) }
                     }
                 }
             }
@@ -894,7 +815,7 @@ fn mount_dynamic_import_studio(
                 style: samples_well_style
                 text {
                     style: samples_lbl_style
-                    { PLG_STUDIO_SAMPLES_LABEL }
+                    { t(studio_loc, I18N_KEY_PLUGINS_STUDIO_SAMPLES) }
                 }
                 { samples_row }
             }
@@ -949,62 +870,44 @@ fn mount_plugin_card(
     let title_size: f32 = (geo.get_font_body() * font_scale).clamp(12.5, 17.0);
     let desc_size: f32 = ((geo.get_font_body() - 1.5).max(11.0) * font_scale).clamp(11.0, 15.0);
     let title_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
         Text::Size(Length::Number(title_size))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
     };
-    let ver_chip: NodeId = mount_contribution_chip(format!("v{}", manifest.get_version()), tokens);
-    let cat_badge: NodeId = view! {
-        EuvBadge {
-            label: plugin_category_label(manifest.get_category()).to_string()
-            tone: EuvTone::Neutral
-            tokens: tokens
-        }
-    };
+    let loc: AppLocale = state.active_locale_untracked();
+    let localized_name: String = localized_plugin_name(loc, &pid, manifest.get_name());
+    let localized_desc: String = localized_plugin_desc(loc, &pid, manifest.get_description());
     let origin_label: &str = if is_locked {
-        PLG_ORIGIN_CORE
+        t(loc, I18N_KEY_PLUGINS_ORIGIN_CORE)
     } else if manifest.is_external() {
-        PLG_BADGE_IMPORTED
+        t(loc, I18N_KEY_PLUGINS_BADGE_IMPORTED)
     } else {
-        PLG_ORIGIN_BUILTIN
-    };
-    let origin_tone: EuvTone = if manifest.is_external() {
-        EuvTone::Primary
-    } else if is_enabled {
-        EuvTone::Success
-    } else {
-        EuvTone::Neutral
-    };
-    let origin_badge: NodeId = view! {
-        EuvBadge {
-            label: origin_label.to_string()
-            tone: origin_tone
-            tokens: tokens
-        }
+        t(loc, I18N_KEY_PLUGINS_ORIGIN_BUILTIN)
     };
     let control_node: NodeId = if is_locked {
-        mount_locked_core_toggle(manifest.get_name(), tokens)
+        mount_locked_core_toggle(&localized_name, loc, tokens)
     } else {
-        mount_optional_toggle_switch(pid.clone(), manifest.get_name(), is_enabled, state, tokens)
-    };
-    let name_meta_row_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
+        mount_optional_toggle_switch(pid.clone(), &localized_name, is_enabled, state, tokens)
     };
     let meta_sub_style: Style = style! {
-        Text::Size(Length::Number(11.0))
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
         Text::Color(pal.get_muted_foreground())
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
     };
-    let id_author_line: String = format!("{} · {}", manifest.get_author(), manifest.get_id());
+    let id_author_line: String = format!(
+        "v{} · {} · {}",
+        manifest.get_version(),
+        localized_plugin_category(loc, manifest.get_category()),
+        origin_label
+    );
     let title_col_style: Style = style! {
         Flex::Direction(FlexDirection::Column)
-        Space::Gap(Length::Number(3.0))
+        Space::Gap(Length::Number(2.0))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
@@ -1030,33 +933,38 @@ fn mount_plugin_card(
         Width::Size(Length::Percent(100.0))
         Text::Size(Length::Number(desc_size))
         Text::Color(pal.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
     };
     let mut chip_nodes: Vec<NodeId> = Vec::new();
     let view_cnt: usize = manifest.get_views().len();
     if view_cnt > 0 {
         chip_nodes.push(mount_contribution_chip(
-            format!("Views: {view_cnt}"),
+            t(loc, I18N_KEY_PLUGINS_CHIP_VIEWS)
+                .replace(PLG_PLACEHOLDER_COUNT, &view_cnt.to_string()),
             tokens,
         ));
     }
     let cmd_cnt: usize = manifest.get_commands().len();
     if cmd_cnt > 0 {
         chip_nodes.push(mount_contribution_chip(
-            format!("Commands: {cmd_cnt}"),
+            t(loc, I18N_KEY_PLUGINS_CHIP_COMMANDS)
+                .replace(PLG_PLACEHOLDER_COUNT, &cmd_cnt.to_string()),
             tokens,
         ));
     }
     let tool_cnt: usize = manifest.get_tools().len();
     if tool_cnt > 0 {
         chip_nodes.push(mount_contribution_chip(
-            format!("Tools: {tool_cnt}"),
+            t(loc, I18N_KEY_PLUGINS_CHIP_TOOLS)
+                .replace(PLG_PLACEHOLDER_COUNT, &tool_cnt.to_string()),
             tokens,
         ));
     }
     let skill_cnt: usize = manifest.get_skill_packs().len();
     if skill_cnt > 0 {
         chip_nodes.push(mount_contribution_chip(
-            format!("Skills: {skill_cnt}"),
+            t(loc, I18N_KEY_PLUGINS_CHIP_SKILLS)
+                .replace(PLG_PLACEHOLDER_COUNT, &skill_cnt.to_string()),
             tokens,
         ));
     }
@@ -1073,9 +981,7 @@ fn mount_plugin_card(
         ));
     }
     let chips_row_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(120.0))
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
@@ -1099,7 +1005,7 @@ fn mount_plugin_card(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(0.0))
-        Width::Min(Length::Number(68.0))
+        Width::Min(Length::Number(0.0))
     };
     let mut action_btns: Vec<NodeId> = Vec::new();
     let first_nav_view: Option<String> = manifest
@@ -1116,7 +1022,7 @@ fn mount_plugin_card(
         };
         let open_btn: NodeId = view! {
             EuvButton {
-                label: PLG_BTN_OPEN_VIEW.to_string()
+                label: t(loc, I18N_KEY_PLUGINS_BTN_OPEN).to_string()
                 tokens: tokens
                 outline()
                 small()
@@ -1134,7 +1040,7 @@ fn mount_plugin_card(
         };
         let rel_btn: NodeId = view! {
             EuvButton {
-                label: PLG_BTN_RELOAD.to_string()
+                label: t(loc, I18N_KEY_PLUGINS_BTN_RELOAD).to_string()
                 tokens: tokens
                 outline()
                 small()
@@ -1152,9 +1058,9 @@ fn mount_plugin_card(
         };
         let rm_btn: NodeId = view! {
             EuvButton {
-                label: PLG_BTN_REMOVE.to_string()
+                label: t(loc, I18N_KEY_PLUGINS_BTN_REMOVE).to_string()
                 tokens: tokens
-                destructive()
+                outline()
                 small()
                 style: card_btn_style
                 on_click: on_rm
@@ -1173,44 +1079,6 @@ fn mount_plugin_card(
         Paint::Radius(Length::Number(card_radius))
         Paint::Opacity(Opacity::Number(card_opacity))
     };
-    let footer_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::SpaceBetween)
-        Space::Gap(Length::Number(SPACE_SM))
-    };
-    let bottom_row: NodeId = if action_btns.is_empty() {
-        chips_row
-    } else {
-        let actions_cluster_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_XS))
-            Flex::Shrink(FlexFactor::None)
-        };
-        let actions_cluster: NodeId = view! {
-            row {
-                style: actions_cluster_style
-            }
-        };
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                for btn in action_btns.into_iter() {
-                    tree.append_child(actions_cluster, btn);
-                }
-            },
-            (),
-        );
-        view! {
-            row {
-                style: footer_row_style
-                { chips_row }
-                { actions_cluster }
-            }
-        }
-    };
     let card: NodeId = view! {
         column {
             style: card_style
@@ -1221,15 +1089,9 @@ fn mount_plugin_card(
                     { icon_tile }
                     column {
                         style: title_col_style
-                        row {
-                            style: name_meta_row_style
-                            text {
-                                style: title_style
-                                { manifest.get_name().clone() }
-                            }
-                            { ver_chip }
-                            { cat_badge }
-                            { origin_badge }
+                        text {
+                            style: title_style
+                            { localized_name.clone() }
                         }
                         text {
                             style: meta_sub_style
@@ -1241,11 +1103,39 @@ fn mount_plugin_card(
             }
             text {
                 style: desc_style
-                { manifest.get_description().clone() }
+                { localized_desc }
             }
-            { bottom_row }
+            { chips_row }
         }
     };
+    if !action_btns.is_empty() {
+        let footer_div: NodeId = view! {
+            EuvDivider {
+                tokens: tokens
+            }
+        };
+        let actions_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+        };
+        let actions_row: NodeId = view! {
+            row {
+                style: actions_row_style
+            }
+        };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for btn in action_btns.into_iter() {
+                    tree.append_child(actions_row, btn);
+                }
+                tree.append_child(card, footer_div);
+                tree.append_child(card, actions_row);
+            },
+            (),
+        );
+    }
     if let Some(err_text) = snap.last_error_ref() {
         let err_alert: NodeId = view! {
             EuvAlert {
@@ -1322,9 +1212,10 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         Width::Size(Length::FitContent)
         Flex::Shrink(FlexFactor::None)
     };
+    let plg_loc: AppLocale = state.active_locale_untracked();
     let refresh_btn: NodeId = view! {
         EuvButton {
-            label: PLG_BTN_REFRESH.to_string()
+            label: t(plg_loc, I18N_KEY_PLUGINS_BTN_REFRESH).to_string()
             tokens: live_tok
             outline()
             small()
@@ -1361,7 +1252,6 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let plg_loc: AppLocale = state.active_locale_untracked();
     let plg_title: &str = t(plg_loc, I18N_KEY_PLUGINS_TITLE);
     let plg_sub: &str = t(plg_loc, I18N_KEY_PLUGINS_SUBTITLE);
     let header_row: NodeId = view! {
@@ -1386,10 +1276,11 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         }
     };
     let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let st_kpi: AgentClientState = state.clone();
     let build_kpi = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let list: Vec<PluginStatusSnapshot> = snaps_sig.get();
-        vec![mount_plugin_kpi_strip(&list, cur_tok)]
+        vec![mount_plugin_kpi_strip(&st_kpi, &list, cur_tok)]
     };
     let kpi_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -1400,10 +1291,10 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
     let filter_tabs: NodeId = view! {
         EuvSegmented {
             options: vec![
-                PLG_TAB_ALL.to_string(),
-                PLG_TAB_CORE.to_string(),
-                PLG_TAB_OPTIONAL.to_string(),
-                PLG_TAB_IMPORTED.to_string(),
+                t(plg_loc, I18N_KEY_PLUGINS_TAB_ALL).to_string(),
+                t(plg_loc, I18N_KEY_PLUGINS_TAB_CORE).to_string(),
+                t(plg_loc, I18N_KEY_PLUGINS_TAB_OPTIONAL).to_string(),
+                t(plg_loc, I18N_KEY_PLUGINS_TAB_IMPORTED).to_string(),
             ]
             selected: state.get_plugin_filter_tab()
             tokens: live_tok
@@ -1474,10 +1365,11 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
             ));
         }
         if nodes.is_empty() {
+            let empty_loc: AppLocale = st_cards.active_locale_untracked();
             let empty_node: NodeId = view! {
                 EuvEmpty {
-                    title: PLG_EMPTY_TITLE.to_string()
-                    description: PLG_EMPTY_DESC.to_string()
+                    title: t(empty_loc, I18N_KEY_PLUGINS_EMPTY_TITLE).to_string()
+                    description: t(empty_loc, I18N_KEY_PLUGINS_EMPTY_DESC).to_string()
                     tokens: cur_tok
                 }
             };

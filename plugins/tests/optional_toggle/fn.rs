@@ -26,7 +26,7 @@ fn create_toggle_registry(base: &Path) -> PluginRegistry {
 fn toggling_every_optional_plugin_off_and_on_updates_views_commands_and_tools() {
     let tmp: PathBuf = make_toggle_tmp_dir("euv-plugins-toggle");
     let mut reg: PluginRegistry = create_toggle_registry(&tmp);
-    let optional_cases: [(&str, &str, &str, Option<&str>); 12] = [
+    let optional_cases: [(&str, &str, &str, Option<&str>); 10] = [
         (
             PLUGIN_ID_BUILTIN_EXPLORER,
             VIEW_ID_BUILTIN_EXPLORER_PANE,
@@ -58,12 +58,6 @@ fn toggling_every_optional_plugin_off_and_on_updates_views_commands_and_tools() 
             Some("swarm_status"),
         ),
         (
-            PLUGIN_ID_BUILTIN_PEER_BRIDGE,
-            VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS,
-            "/host",
-            None,
-        ),
-        (
             PLUGIN_ID_BUILTIN_COMMAND_PALETTE,
             VIEW_ID_BUILTIN_COMMAND_PALETTE_MODAL,
             "/palette",
@@ -86,12 +80,6 @@ fn toggling_every_optional_plugin_off_and_on_updates_views_commands_and_tools() 
             VIEW_ID_REPLAY,
             "/replay",
             Some("replay_summary"),
-        ),
-        (
-            PLUGIN_ID_BUILTIN_VOICE,
-            VIEW_ID_VOICE,
-            "/voice",
-            Some(TOOL_TEXT_TO_SPEECH),
         ),
         (
             PLUGIN_ID_BUILTIN_COMPUTER_USE,

@@ -84,8 +84,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         } else {
             false
         };
-        let voice_active: bool = state.get_voice_busy().get_untracked()
-            || state.get_voice_is_recording().get_untracked()
+        let voice_active: bool = state.get_voice_is_recording().get_untracked()
             || state.get_voice_is_speaking().get_untracked();
         let subagent_active: bool = state.subagent_scheduler().active_task_count() > 0;
         let has_bg_work: bool =

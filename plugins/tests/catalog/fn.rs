@@ -46,8 +46,8 @@ fn all_sixteen_first_party_plugins_register_with_unique_ids_and_valid_manifests(
             assert!(!snap.get_locked());
         }
     }
-    assert_eq!(core_count, 5);
-    assert_eq!(optional_count, 13);
+    assert_eq!(core_count, 7);
+    assert_eq!(optional_count, 11);
     assert_eq!(reg.next_tick_delay_ms(1_000), None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
@@ -78,6 +78,7 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             "Computer Use",
             "Skills & MCP",
             "Terminal",
+            "Peer Bridge",
             "Plugins",
         ]
     );
@@ -94,6 +95,7 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             VIEW_ID_COMPUTER_USE,
             VIEW_ID_BUILTIN_SKILLS,
             VIEW_ID_BUILTIN_TERMINAL,
+            VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS,
             VIEW_ID_CORE_PLUGINS,
         ]
     );

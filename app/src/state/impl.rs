@@ -373,7 +373,9 @@ impl AgentClientState {
             voice_engine.clone(),
         );
         registry.apply_persisted_config(initial_bundle.get_plugins());
-        let _: usize = engine.sync_registry_skill_packs(&registry);
+        if !defer_startup_scans {
+            let _: usize = engine.sync_registry_skill_packs(&registry);
+        }
         let initial_plugin_snapshots: Vec<PluginStatusSnapshot> = registry.snapshots();
         let plugin_registry: SharedPluginRegistry = Arc::new(RwLock::new(registry));
         let initial_ws_path_str: String = engine.workspace_root().to_string_lossy().into_owned();
@@ -406,7 +408,7 @@ impl AgentClientState {
             _ => SwarmSession::new_idle(DEFAULT_SWARM_MODEL.to_string()),
         };
         let initial_kanban: Vec<EuvKanbanColumn> = build_swarm_kanban_columns(&initial_swarm);
-        let mut initial_policy: PermissionPolicy = PermissionPolicy::with_mode(effective_boot_mode);
+        let initial_policy: PermissionPolicy = PermissionPolicy::with_mode(effective_boot_mode);
         let initial_peer_bind: String = initial_bundle.get_peer().get_host_bind_addr().clone();
         let initial_peer_endpoint: String = initial_bundle.get_peer().get_remote_endpoint().clone();
         let initial_peer_token: String = if initial_bundle
@@ -654,23 +656,6 @@ impl AgentClientState {
                     )
                 })
                 .unwrap_or((ChatExecutionMode::Standard, String::new()));
-        if !initial_active_thread_target.is_remote()
-            && let Some(saved_mode) = initial_threads
-                .iter()
-                .find(|t: &&AgentConversationThread| {
-                    t.get_id().as_str() == initial_active_thread_id.as_str()
-                })
-                .and_then(|t: &AgentConversationThread| t.get_permission_mode())
-            && saved_mode != initial_policy.get_mode()
-        {
-            if let AgentRpcResponse::PermissionState(restored_policy) =
-                engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode { mode: saved_mode })
-            {
-                initial_policy = restored_policy;
-            } else {
-                initial_policy = PermissionPolicy::with_mode(saved_mode);
-            }
-        }
         let initial_schedules: Vec<ScheduledAgentTask> = initial_bundle.get_schedules().clone();
         let init_sched_seq: u64 = (initial_schedules.len() as u64).saturating_add(1);
         let schedule_engine: LongRunningScheduleEngine = LongRunningScheduleEngine::default();
@@ -1012,13 +997,22 @@ impl AgentClientState {
         if !self.is_headless_isolated() {
             let ws_root: PathBuf = self.get_engine().workspace_root();
             let engine_bg: AgentRuntimeEngine = self.get_engine().clone();
-            let (analytics_bg, voice_bg): (AnalyticsStore, VoiceEngineHandle) = {
+            let (analytics_bg, voice_bg, registry_bg): (
+                AnalyticsStore,
+                VoiceEngineHandle,
+                SharedPluginRegistry,
+            ) = {
                 let Self {
                     analytics_store,
                     voice_engine,
+                    plugin_registry,
                     ..
                 } = self;
-                (analytics_store.clone(), voice_engine.clone())
+                (
+                    analytics_store.clone(),
+                    voice_engine.clone(),
+                    Arc::clone(plugin_registry),
+                )
             };
             let analytics_gran: AnalyticsGranularity =
                 self.get_analytics_granularity().get_untracked();
@@ -1035,7 +1029,11 @@ impl AgentClientState {
                 } = self;
                 *deferred_startup_rx.borrow_mut() = Some(rx);
             }
-            let _: JoinHandle<()> = spawn(move || {
+            ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
+                let reg_guard: RwLockReadGuard<'_, PluginRegistry> =
+                    AgentSafeSync::rwlock_read(&registry_bg);
+                let _: usize = engine_bg.sync_registry_skill_packs(&reg_guard);
+                drop(reg_guard);
                 let tree: FileTreeNode =
                     match engine_bg.dispatch_rpc(AgentRpcRequest::ListDirectory {
                         path: String::new(),
@@ -1369,7 +1367,7 @@ impl AgentClientState {
             session_isolations.borrow_mut().insert(active_id, iso);
     }
 
-    /// Restores every session-scoped signal and engine handle strictly for `thread_id` so YOLO, Swarm, drafts, attachments, telemetry, and inspector tabs never bleed across sessions.
+    /// Restores every session-scoped signal and engine handle strictly for `thread_id` so Swarm, drafts, attachments, telemetry, and inspector tabs never bleed across sessions while preserving the global local permission policy.
     ///
     /// # Arguments
     ///
@@ -1380,9 +1378,6 @@ impl AgentClientState {
         thread_id: &str,
         thread_opt: Option<&AgentConversationThread>,
     ) {
-        let is_remote: bool = thread_opt
-            .map(|t: &AgentConversationThread| t.get_execution_target().is_remote())
-            .unwrap_or_else(|| self.thread_execution_target(thread_id).is_remote());
         let restored: ThreadSessionIsolation = {
             let Self {
                 session_isolations, ..
@@ -1390,9 +1385,6 @@ impl AgentClientState {
             if let Some(existing) = session_isolations.borrow().get(thread_id).cloned() {
                 existing
             } else {
-                let perm_mode: PermissionMode = thread_opt
-                    .and_then(|t: &AgentConversationThread| t.get_permission_mode())
-                    .unwrap_or(self.get_default_permission_mode());
                 let exec_mode: ChatExecutionMode = thread_opt
                     .map(|t: &AgentConversationThread| t.get_chat_execution_mode().clone())
                     .unwrap_or(ChatExecutionMode::Standard);
@@ -1401,7 +1393,7 @@ impl AgentClientState {
                     .unwrap_or_default();
                 let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
                 let _: &mut ThreadSessionIsolation = fresh
-                    .set_permission_mode(perm_mode)
+                    .set_permission_mode(self.get_permission_policy().get_untracked().get_mode())
                     .set_chat_execution_mode(exec_mode)
                     .set_swarm_board_active(false)
                     .set_swarm_board_snapshot(SwarmBoardSnapshot::default())
@@ -1449,21 +1441,6 @@ impl AgentClientState {
             .set(restored.get_last_turn_elapsed_ms());
         self.get_last_context_tokens()
             .set(restored.get_last_context_tokens());
-        if !is_remote {
-            let target_mode: PermissionMode = restored.get_permission_mode();
-            let cur_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
-            if target_mode != cur_mode {
-                let policy: PermissionPolicy = match self
-                    .get_engine()
-                    .dispatch_rpc(AgentRpcRequest::SetPermissionMode { mode: target_mode })
-                {
-                    AgentRpcResponse::PermissionState(restored_policy) => restored_policy,
-                    _ => PermissionPolicy::with_mode(target_mode),
-                };
-                let _: bool = self.get_permission_policy().set(policy);
-                self.sync_shared_config_export();
-            }
-        }
     }
 
     /// Removes isolated session state and sub-agent ownership entries associated with a deleted conversation thread.
@@ -1483,7 +1460,7 @@ impl AgentClientState {
             .retain(|_: &String, owner: &mut String| owner.as_str() != thread_id);
     }
 
-    /// Resolves the authoritative isolated [`PermissionMode`] owned by `thread_id` without leaking the foreground thread's posture.
+    /// Resolves the authoritative global local workspace [`PermissionMode`] applicable to `thread_id`.
     ///
     /// # Arguments
     ///
@@ -1491,26 +1468,10 @@ impl AgentClientState {
     ///
     /// # Returns
     ///
-    /// - `PermissionMode` - Permission posture owned strictly by `thread_id`.
+    /// - `PermissionMode` - Authoritative global local workspace permission posture.
     #[must_use]
-    pub fn effective_permission_mode_for_thread(&self, thread_id: &str) -> PermissionMode {
-        if self.get_active_thread_id().get_untracked().as_str() == thread_id {
-            return self.get_permission_policy().get_untracked().get_mode();
-        }
-        {
-            let Self {
-                session_isolations, ..
-            } = self;
-            if let Some(iso) = session_isolations.borrow().get(thread_id) {
-                return iso.get_permission_mode();
-            }
-        }
-        self.get_threads()
-            .get_untracked()
-            .iter()
-            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
-            .and_then(|t: &AgentConversationThread| t.get_permission_mode())
-            .unwrap_or(self.get_default_permission_mode())
+    pub fn effective_permission_mode_for_thread(&self, _thread_id: &str) -> PermissionMode {
+        self.get_permission_policy().get_untracked().get_mode()
     }
 
     /// Resolves the authoritative isolated [`ChatExecutionMode`] owned by `thread_id`.
@@ -6698,27 +6659,6 @@ impl AgentClientState {
                         self.activate_yolo_for_thread(&active_tid, None, true);
                     } else {
                         let _: bool = self.get_permission_policy().set(policy);
-                        {
-                            let Self {
-                                session_isolations, ..
-                            } = self;
-                            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
-                                session_isolations.borrow_mut();
-                            let entry: &mut ThreadSessionIsolation =
-                                map.entry(active_tid.clone()).or_default();
-                            let _: &mut ThreadSessionIsolation = entry.set_permission_mode(mode);
-                        }
-                        let mut threads: Vec<AgentConversationThread> =
-                            self.get_threads().get_untracked();
-                        if let Some(entry) = threads
-                            .iter_mut()
-                            .find(|t: &&mut AgentConversationThread| t.get_id() == &active_tid)
-                        {
-                            let _: &mut AgentConversationThread =
-                                entry.set_permission_mode(Some(mode));
-                            let _: bool = self.get_threads().set(threads);
-                            self.persist_threads_store();
-                        }
                         self.persist_unified_client_config();
                     }
                 }
@@ -7129,53 +7069,48 @@ impl AgentClientState {
         let _: bool = self.get_threads().set(threads);
     }
 
-    /// Promotes strictly `thread_id` into persistent YOLO mode, immediately dismissing and approving all simultaneous pending approval gates owned by that session without leaking YOLO to other sessions.
+    /// Promotes the global local workspace policy into persistent YOLO mode and immediately dismisses and approves all simultaneous pending local approval gates while keeping remote PC sessions strictly isolated.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Owning conversation thread identifier.
+    /// - `&str` - Triggering local conversation thread identifier.
     /// - `Option<&str>` - Optional approval identifier currently being resolved by the caller so it is not double-dispatched.
     /// - `bool` - When `true`, dispatches remaining pending approvals asynchronously off the UI thread.
-    fn activate_yolo_for_thread(
+    pub(crate) fn activate_yolo_for_thread(
         &self,
         thread_id: &str,
         exclude_approval_id: Option<&str>,
         async_dispatch: bool,
     ) {
-        let is_foreground: bool = self.get_active_thread_id().get_untracked().as_str() == thread_id;
-        {
-            let Self {
-                session_isolations, ..
-            } = self;
-            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
-                session_isolations.borrow_mut();
-            let entry: &mut ThreadSessionIsolation = map.entry(thread_id.to_string()).or_default();
-            let _: &mut ThreadSessionIsolation = entry.set_permission_mode(PermissionMode::Yolo);
+        let yolo_resp: AgentRpcResponse =
+            self.get_engine()
+                .dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+                    mode: PermissionMode::Yolo,
+                });
+        let next_policy: PermissionPolicy = match yolo_resp {
+            AgentRpcResponse::PermissionState(policy) => policy,
+            _ => PermissionPolicy::with_mode(PermissionMode::Yolo),
+        };
+        let _: bool = self.get_permission_policy().set(next_policy);
+        let mut local_thread_ids: Vec<String> = self
+            .get_threads()
+            .get_untracked()
+            .iter()
+            .filter(|t: &&AgentConversationThread| !t.get_execution_target().is_remote())
+            .map(|t: &AgentConversationThread| t.get_id().clone())
+            .collect();
+        if !thread_id.is_empty() && !local_thread_ids.iter().any(|id: &String| id == thread_id) {
+            local_thread_ids.push(thread_id.to_string());
         }
-        if is_foreground {
-            let yolo_resp: AgentRpcResponse =
-                self.get_engine()
-                    .dispatch_rpc(AgentRpcRequest::SetPermissionMode {
-                        mode: PermissionMode::Yolo,
-                    });
-            let next_policy: PermissionPolicy = match yolo_resp {
-                AgentRpcResponse::PermissionState(policy) => policy,
-                _ => PermissionPolicy::with_mode(PermissionMode::Yolo),
-            };
-            let _: bool = self.get_permission_policy().set(next_policy);
+        let mut remaining_ids: Vec<String> = Vec::new();
+        for tid in local_thread_ids.iter() {
+            for apr_id in self.collect_pending_approval_ids_for_thread(tid, exclude_approval_id) {
+                if !remaining_ids.contains(&apr_id) {
+                    remaining_ids.push(apr_id);
+                }
+            }
+            self.prune_all_approval_gates_for_thread(tid);
         }
-        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
-        if let Some(entry) = threads
-            .iter_mut()
-            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == thread_id)
-        {
-            let _: &mut AgentConversationThread =
-                entry.set_permission_mode(Some(PermissionMode::Yolo));
-        }
-        let _: bool = self.get_threads().set(threads);
-        let remaining_ids: Vec<String> =
-            self.collect_pending_approval_ids_for_thread(thread_id, exclude_approval_id);
-        self.prune_all_approval_gates_for_thread(thread_id);
         self.persist_threads_store();
         self.persist_unified_client_config();
         self.sync_shared_config_export();
@@ -12179,8 +12114,8 @@ impl AgentClientState {
     ///
     /// - `String` - Human-readable voice status or error message.
     pub fn set_voice_notice_unified(&self, msg: String) {
-        let _: bool = self.get_voice_notice().set(msg.clone());
-        let _: bool = self.get_voice_studio_notice().set(msg);
+        let _: bool = self.get_voice_notice().set_if_changed(msg.clone());
+        let _: bool = self.get_voice_studio_notice().set_if_changed(msg);
     }
 
     /// Resolves the active LLM provider's base URL and secret-resolved API key as fallback credentials for OpenAI-compatible voice synthesis and transcription.
@@ -12979,8 +12914,20 @@ impl AgentClientState {
         self.sync_voice_call_snapshot();
         ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
             let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
+            let mut last_emit: Option<Instant> = None;
+            let mut last_stage: String = String::new();
             let outcome: Result<PathBuf, String> = engine.ensure_runner_installed_with_progress(
                 &mut |done: u64, total: Option<u64>, stage: &str| {
+                    if !should_emit_voice_download_progress(
+                        Instant::now(),
+                        &mut last_emit,
+                        &mut last_stage,
+                        done,
+                        total,
+                        stage,
+                    ) {
+                        return;
+                    }
                     let caption: String = format_download_progress_label(done, total, stage);
                     let _: Result<(), _> = tx_prog.send(VoiceAsyncEvent::DownloadProgress {
                         model_id: VOICE_RUNTIME_DOWNLOAD_KEY.to_string(),
@@ -13046,10 +12993,22 @@ impl AgentClientState {
         ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
             let model_for_cb: String = owned_id.clone();
             let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
+            let mut last_emit: Option<Instant> = None;
+            let mut last_stage: String = String::new();
             let outcome: Result<PathBuf, String> = engine.download_model_with_progress(
                 &owned_id,
                 true,
                 &mut |done: u64, total: Option<u64>, stage: &str| {
+                    if !should_emit_voice_download_progress(
+                        Instant::now(),
+                        &mut last_emit,
+                        &mut last_stage,
+                        done,
+                        total,
+                        stage,
+                    ) {
+                        return;
+                    }
                     let caption: String = format_download_progress_label(done, total, stage);
                     let _: Result<(), _> = tx_prog.send(VoiceAsyncEvent::DownloadProgress {
                         model_id: model_for_cb.clone(),
@@ -13112,22 +13071,15 @@ impl AgentClientState {
             *list = keep;
             list.len()
         };
-        let mut changed: bool = !drained.is_empty();
+        let mut structural_changed: bool = false;
+        let mut latest_progress: Option<(String, String)> = None;
         for ev in drained.into_iter() {
+            if !matches!(&ev, VoiceAsyncEvent::DownloadProgress { .. }) {
+                structural_changed = true;
+            }
             match ev {
                 VoiceAsyncEvent::DownloadProgress { model_id, message } => {
-                    let _: bool = self
-                        .get_voice_downloading_model_id()
-                        .set_if_changed(Some(model_id.clone()));
-                    let _: bool = self
-                        .get_voice_download_progress()
-                        .set_if_changed(message.clone());
-                    let label: String = if model_id.as_str() == VOICE_RUNTIME_DOWNLOAD_KEY {
-                        format!("Voice runtime: {message}")
-                    } else {
-                        format!("Downloading {model_id}: {message}")
-                    };
-                    self.set_voice_notice_unified(label);
+                    latest_progress = Some((model_id, message));
                 }
                 VoiceAsyncEvent::RuntimeInstallFinished(Ok(bin_path)) => {
                     let remaining_dl: Option<String> = {
@@ -13598,14 +13550,36 @@ impl AgentClientState {
                 }
             }
         }
+        let mut progress_changed: bool = false;
+        if let Some((model_id, message)) = latest_progress {
+            let still_active: bool = {
+                let Self {
+                    active_voice_downloads,
+                    ..
+                } = self;
+                active_voice_downloads.borrow().contains(model_id.as_str())
+            };
+            if still_active {
+                if self
+                    .get_voice_downloading_model_id()
+                    .set_if_changed(Some(model_id))
+                {
+                    progress_changed = true;
+                }
+                if self.get_voice_download_progress().set_if_changed(message) {
+                    progress_changed = true;
+                }
+            }
+        }
         if self.poll_dynamic_fetches() {
-            changed = true;
+            structural_changed = true;
         }
         let next_busy: bool = remaining_channels > 0;
         if self.get_voice_busy().set_if_changed(next_busy) {
-            changed = true;
+            structural_changed = true;
         }
-        if changed {
+        let mut changed: bool = structural_changed || progress_changed;
+        if structural_changed {
             let prev_speaking: bool = self.get_voice_is_speaking().get_untracked();
             let prev_speaking_id: Option<String> = self.get_speaking_message_id().get_untracked();
             let prev_recording: bool = self.get_voice_is_recording().get_untracked();

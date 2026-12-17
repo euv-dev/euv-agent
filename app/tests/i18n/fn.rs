@@ -258,3 +258,158 @@ fn live_ui_locale_switch_updates_shell_sidebar_and_settings_without_restart() {
         },
     }
 }
+
+#[test]
+fn all_builtin_plugins_views_categories_and_analytics_labels_localize_across_locales() {
+    let plugin_ids: [&str; 18] = [
+        PLUGIN_ID_CORE_CHAT,
+        PLUGIN_ID_CORE_MODELS,
+        PLUGIN_ID_CORE_PERMISSIONS,
+        PLUGIN_ID_CORE_PLUGINS,
+        PLUGIN_ID_CORE_THEME,
+        PLUGIN_ID_BUILTIN_VOICE,
+        PLUGIN_ID_BUILTIN_PEER_BRIDGE,
+        PLUGIN_ID_BUILTIN_SWARM,
+        PLUGIN_ID_BUILTIN_SKILLS,
+        PLUGIN_ID_BUILTIN_EXPLORER,
+        PLUGIN_ID_BUILTIN_TERMINAL,
+        PLUGIN_ID_BUILTIN_SCHEDULES,
+        PLUGIN_ID_BUILTIN_COMMAND_PALETTE,
+        PLUGIN_ID_BUILTIN_ANALYTICS,
+        PLUGIN_ID_BUILTIN_MEMORY,
+        PLUGIN_ID_BUILTIN_DEEPSEARCH,
+        PLUGIN_ID_BUILTIN_REPLAY,
+        PLUGIN_ID_BUILTIN_COMPUTER_USE,
+    ];
+    for pid in plugin_ids.into_iter() {
+        let en_name: String = localized_plugin_name(AppLocale::En, pid, "fallback");
+        let zh_name: String = localized_plugin_name(AppLocale::ZhCn, pid, "fallback");
+        let ja_name: String = localized_plugin_name(AppLocale::Ja, pid, "fallback");
+        assert_ne!(en_name, "fallback", "missing en plugin name for {pid}");
+        assert_ne!(zh_name, "fallback", "missing zh plugin name for {pid}");
+        assert_ne!(zh_name, en_name, "untranslated zh plugin name for {pid}");
+        assert_ne!(ja_name, "fallback", "missing ja plugin name for {pid}");
+        let en_desc: String = localized_plugin_desc(AppLocale::En, pid, "fallback");
+        let zh_desc: String = localized_plugin_desc(AppLocale::ZhCn, pid, "fallback");
+        assert_ne!(en_desc, "fallback", "missing en plugin desc for {pid}");
+        assert_ne!(zh_desc, en_desc, "untranslated zh plugin desc for {pid}");
+    }
+    let view_ids: [&str; 13] = [
+        VIEW_ID_CORE_CHAT,
+        VIEW_ID_BUILTIN_SCHEDULES,
+        VIEW_ID_BUILTIN_TERMINAL,
+        VIEW_ID_BUILTIN_SWARM,
+        VIEW_ID_BUILTIN_SKILLS,
+        VIEW_ID_CORE_PLUGINS,
+        VIEW_ID_ANALYTICS,
+        VIEW_ID_VOICE,
+        VIEW_ID_MEMORY,
+        VIEW_ID_DEEPSEARCH,
+        VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS,
+        VIEW_ID_REPLAY,
+        VIEW_ID_COMPUTER_USE,
+    ];
+    for vid in view_ids.into_iter() {
+        let en_v: String = localized_plugin_view_title(AppLocale::En, vid, "fallback");
+        let zh_v: String = localized_plugin_view_title(AppLocale::ZhCn, vid, "fallback");
+        assert_ne!(en_v, "fallback", "missing en view title for {vid}");
+        assert_ne!(zh_v, en_v, "untranslated zh view title for {vid}");
+    }
+    for gran in AnalyticsGranularity::all().iter() {
+        assert_ne!(
+            localized_granularity_label(AppLocale::ZhCn, *gran),
+            localized_granularity_label(AppLocale::En, *gran)
+        );
+    }
+    for day in 0..7usize {
+        assert_ne!(
+            localized_weekday_label(AppLocale::ZhCn, day),
+            localized_weekday_label(AppLocale::En, day)
+        );
+    }
+}
+
+#[test]
+fn zh_cn_multi_page_ui_sweep_renders_localized_tabs_plugins_and_workbenches() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("i18n-sweep-home");
+    let ws: PathBuf = make_app_temp_dir("i18n-sweep-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::ZhCn);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let chat_texts: Vec<String> = collect_scene_visible_texts(&app);
+    assert!(
+        chat_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_NAV_SETTINGS))
+    );
+    assert!(
+        chat_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_NAV_PEER_BRIDGE))
+    );
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let set_texts: Vec<String> = collect_scene_visible_texts(&app);
+    assert!(
+        set_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_SETTINGS_TAB_GENERAL))
+    );
+    assert!(
+        set_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_SETTINGS_TAB_MODELS))
+    );
+    assert!(
+        set_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_SETTINGS_TAB_AGENT))
+    );
+    state.close_overlay(OverlayLayer::SettingsModal);
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let plg_texts: Vec<String> = collect_scene_visible_texts(&app);
+    assert!(
+        plg_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_PLUGIN_NAME_VOICE))
+    );
+    assert!(
+        plg_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_PLUGIN_NAME_PEER_BRIDGE))
+    );
+    state.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let peer_texts: Vec<String> = collect_scene_visible_texts(&app);
+    assert!(
+        peer_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_SETTINGS_TAB_EXTENSIONS))
+    );
+    state.select_plugin_view(VIEW_ID_VOICE);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let voice_texts: Vec<String> = collect_scene_visible_texts(&app);
+    assert!(
+        voice_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_VOICE_STUDIO_TITLE))
+    );
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

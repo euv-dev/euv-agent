@@ -63,15 +63,6 @@ pub const TERM_SEC_LOGS_SUB: &str =
 /// Header title displayed on the terminal log stream.
 pub const TERM_LOG_VIEWER_TITLE: &str = "Agent Runtime Console";
 
-/// Approval tier label for always confirming actions.
-pub(crate) const TERM_TIER_ASK: &str = "Ask";
-
-/// Approval tier label for auto-approving safe workspace actions.
-pub(crate) const TERM_TIER_AUTO: &str = "Auto";
-
-/// Approval tier label for autonomous unrestricted execution.
-pub(crate) const TERM_TIER_YOLO: &str = "YOLO";
-
 /// Orthogonal workflow posture toggle label for read-only planning mode.
 pub(crate) const TERM_PLAN_READONLY_LABEL: &str = "Plan (Read-Only)";
 

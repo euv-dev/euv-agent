@@ -41,9 +41,6 @@ pub const CHAT_MODE_WORKER_PILL_HEIGHT_PX: f32 = 24.0;
 /// Maximum scrollable height in logical pixels for the inline Swarm Board message log.
 pub const CHAT_MODE_BOARD_MAX_HEIGHT_PX: f32 = 200.0;
 
-/// Read-only suffix appended to the Plan mode pill badge.
-pub(crate) const CHAT_MODE_PLAN_READ_ONLY_BADGE: &str = "Plan · Read-Only";
-
 /// Subtle surface tint alpha for the active Chat Mode Banner strip.
 pub(crate) const CHAT_MODE_STRIP_TINT_ALPHA: u8 = 18;
 

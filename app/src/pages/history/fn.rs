@@ -918,7 +918,8 @@ fn mount_sidebar_nav_item(
 /// # Arguments
 ///
 /// - `AppIconGlyph` - Leading vector icon glyph.
-/// - `&'static str` - Visible button label and accessibility label.
+/// - `&'static str` - Visible localized button label.
+/// - `&'static str` - Canonical accessibility label.
 /// - `bool` - When `true`, renders with subtle primary surface emphasis.
 /// - `ThemeTokens` - Active design tokens.
 /// - `F` - Click callback invoked when the footer button is activated.
@@ -930,6 +931,7 @@ fn mount_sidebar_nav_item(
 fn mount_sidebar_footer_btn<F>(
     glyph: AppIconGlyph,
     label: &'static str,
+    a11y_label: &'static str,
     emphasized: bool,
     live_tok: ThemeTokens,
     on_click: F,
@@ -989,7 +991,7 @@ where
         row {
             style: btn_style
             role: A11yRole::Button
-            a11y_label: label.to_string()
+            a11y_label: a11y_label.to_string()
             on_click: on_click
             canvas {
                 style: icon_style
@@ -1174,11 +1176,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 continue;
             }
             for view_spec in snap.get_manifest().get_views().iter() {
-                let vid: &str = view_spec.get_id().as_str();
-                if view_spec.get_show_in_sidebar()
-                    && vid != VIEW_ID_CORE_PLUGINS
-                    && vid != VIEW_ID_VOICE
-                {
+                if view_spec.get_show_in_sidebar() {
                     nav_views.push(view_spec.clone());
                 }
             }
@@ -1955,8 +1953,10 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         }
     };
     let st_footer: AgentClientState = state.clone();
+    let footer_loc_sig: Signal<AppLocale> = state.get_active_locale();
     let build_footer_buttons = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = footer_loc_sig.get();
         let st_settings: AgentClientState = st_footer.clone();
         let on_settings = move |_: &Event| {
             st_settings.exit_history_multi_select();
@@ -1965,6 +1965,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         };
         let settings_btn: NodeId = mount_sidebar_footer_btn(
             AppIconGlyph::Gear,
+            t(cur_loc, I18N_KEY_NAV_SETTINGS),
             HIST_BTN_SETTINGS,
             false,
             live_tok,

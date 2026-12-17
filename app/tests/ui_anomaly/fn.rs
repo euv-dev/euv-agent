@@ -1098,8 +1098,8 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
         find_text_node_center(&app, SET_TAB_GENERAL).expect("General tab must exist");
     let agent_tab: (f32, f32) =
         find_text_node_center(&app, SET_TAB_AGENT).expect("Agent & Safety tab must exist");
-    let ext_tab: (f32, f32) =
-        find_text_node_center(&app, SET_TAB_EXTENSIONS).expect("Extensions & Sync tab must exist");
+    let models_tab: (f32, f32) =
+        find_text_node_center(&app, SET_TAB_MODELS).expect("Models tab must exist");
     let header_title: (f32, f32) =
         find_text_node_center(&app, t(loc, I18N_KEY_SHELL_MODAL_SETTINGS))
             .expect("Settings modal title must exist");
@@ -1110,7 +1110,7 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
             header_title.1,
         ),
         ("tab-agent", agent_tab.0, agent_tab.1),
-        ("tab-extensions", ext_tab.0, ext_tab.1),
+        ("tab-models", models_tab.0, models_tab.1),
         ("tab-general-active", general_tab.0, general_tab.1),
         ("backdrop-outer-mask", 40.0, 400.0),
         ("tab-agent-again", agent_tab.0, agent_tab.1),

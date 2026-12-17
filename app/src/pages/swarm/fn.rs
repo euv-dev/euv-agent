@@ -1308,23 +1308,24 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
-    let init_store: SubAgentConfigStore = state.subagent_config_store_snapshot();
-    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(init_store.clone());
+    let scheduler: AsyncSubAgentScheduler = state.subagent_scheduler();
+    let init_store: SubAgentConfigStore = scheduler.config_store_snapshot();
     let active_tab: Signal<usize> = Signal::new(0);
     let profiles_sig: Signal<SubAgentConfigStore> = Signal::new(init_store);
-    let tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>> = Signal::new(Vec::new());
+    let tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>> = Signal::new(scheduler.list_tasks());
     let notice_sig: Signal<String> = Signal::new(String::new());
     let heading_style: Style = style! {
         Text::Size(Length::Number(geo.get_font_heading() + 1.0))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
     };
+    let swarm_loc: AppLocale = state.active_locale_untracked();
     let tabs_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
-                SWARM_TAB_PROFILES.to_string(),
-                SWARM_TAB_ROSTER.to_string(),
-                SWARM_TAB_BOARD.to_string(),
+                t(swarm_loc, I18N_KEY_SWARM_TAB_PROFILES).to_string(),
+                t(swarm_loc, I18N_KEY_SWARM_TAB_ROSTER).to_string(),
+                t(swarm_loc, I18N_KEY_SWARM_TAB_BOARD).to_string(),
             ]
             selected: active_tab
             tokens: live_tok
@@ -1349,7 +1350,7 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
             style: header_row_style
             text {
                 style: heading_style
-                { SWARM_PAGE_TITLE }
+                { t(swarm_loc, I18N_KEY_SWARM_TITLE) }
             }
             column {
                 style: seg_wrap_style
@@ -1478,7 +1479,13 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     };
     let ctx: Context = Context::current();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
+    let swarm_session_sig: Signal<SwarmSession> = state.get_swarm_session();
+    let sched_sync: AsyncSubAgentScheduler = scheduler.clone();
     let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let _snap: SwarmSession = swarm_session_sig.get();
+            let _: bool = tasks_sig.set(sched_sync.list_tasks());
+        });
         Effect::new(move || {
             let safe: SafeAreaInsets = safe_sig.get();
             let next_pad: Edges = Edges::new(

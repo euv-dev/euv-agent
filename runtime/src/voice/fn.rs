@@ -989,7 +989,7 @@ where
                 let cursor: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
                 let abort_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
                 let effective_workers: usize = worker_count
-                    .clamp(1, VOICE_DOWNLOAD_PARALLEL_WORKERS)
+                    .clamp(1, VOICE_DOWNLOAD_PARALLEL_WORKERS.min(2))
                     .min(pending_arc.len());
                 let (tx, rx): (
                     Sender<VoiceDownloadChunkResult>,
@@ -1049,6 +1049,8 @@ where
                 }
                 drop(tx);
                 let mut first_error: Option<String> = None;
+                let mut last_manifest_flush: Instant = Instant::now();
+                let mut last_progress_emit: Instant = Instant::now();
                 for msg in rx {
                     match msg {
                         Ok((chunk_idx, c_start, bytes)) => {
@@ -1065,14 +1067,27 @@ where
                             }
                             let _: bool = completed.insert(chunk_idx);
                             downloaded_bytes = downloaded_bytes.saturating_add(bytes.len() as u64);
-                            persist_download_resume_manifest(
-                                &manifest_path,
-                                url,
-                                total,
-                                stride,
-                                &completed,
-                            );
-                            on_progress(downloaded_bytes, Some(total), "");
+                            let now_tick: Instant = Instant::now();
+                            if now_tick.duration_since(last_manifest_flush)
+                                >= Duration::from_millis(1_000)
+                                || downloaded_bytes >= total
+                            {
+                                persist_download_resume_manifest(
+                                    &manifest_path,
+                                    url,
+                                    total,
+                                    stride,
+                                    &completed,
+                                );
+                                last_manifest_flush = now_tick;
+                            }
+                            if now_tick.duration_since(last_progress_emit)
+                                >= Duration::from_millis(250)
+                                || downloaded_bytes >= total
+                            {
+                                on_progress(downloaded_bytes, Some(total), "");
+                                last_progress_emit = now_tick;
+                            }
                         }
                         Err(err) => {
                             abort_flag.store(true, Ordering::Release);

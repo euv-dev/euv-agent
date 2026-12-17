@@ -1484,9 +1484,8 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Light
     );
-    let agent_tab: NodeId = wave9_find_visible_a11y_node(&app, SET_TAB_AGENT)
+    let _: NodeId = wave9_find_visible_a11y_node(&app, SET_TAB_AGENT)
         .expect("[wave9-interaction] agent settings tab");
-    wave9_scroll_to_node(&mut app, agent_tab);
     wave9_click_or_tap_node(&mut app, SET_TAB_AGENT, true);
     assert!(scene_visible_text_contains(&app, SET_FIELD_PERSONA_LABEL));
     let threshold_input: NodeId =
@@ -1641,9 +1640,8 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
         SHELL_MODAL_SETTINGS_TITLE,
         mobile_safe,
     );
-    let general_tab: NodeId = wave9_find_visible_a11y_node(&app, SET_TAB_GENERAL)
+    let _: NodeId = wave9_find_visible_a11y_node(&app, SET_TAB_GENERAL)
         .expect("[wave9-interaction] general settings tab");
-    wave9_scroll_to_node(&mut app, general_tab);
     wave9_click_or_tap_node(&mut app, SET_TAB_GENERAL, true);
     let dark_mode_button: NodeId = wave9_find_visible_a11y_node(&app, SET_MODE_DARK_A11Y)
         .expect("[wave9-interaction] dark mode button");

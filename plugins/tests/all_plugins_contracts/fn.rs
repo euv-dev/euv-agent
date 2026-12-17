@@ -185,9 +185,11 @@ fn explorer_terminal_skills_and_peer_bridge_commands_and_tools_fulfill_contracts
     assert!(peers_conn.get_markdown().contains("10.0.0.5:8787"));
     let disc: PluginCommandResult = dispatch_cmd(&mut registry, "/disconnect", "");
     assert!(disc.get_ok());
-    let _: () = registry
-        .set_plugin_enabled(PLUGIN_ID_BUILTIN_PEER_BRIDGE, false)
-        .unwrap();
+    assert!(
+        registry
+            .set_plugin_enabled(PLUGIN_ID_BUILTIN_PEER_BRIDGE, false)
+            .is_err()
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
 

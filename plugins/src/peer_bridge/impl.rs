@@ -2,7 +2,7 @@ use super::*;
 
 /// Construction helpers for [`PeerBridgePlugin`].
 impl PeerBridgePlugin {
-    /// Creates the optional `builtin.peer_bridge` plugin instance (disconnected by default for zero idle wakeups).
+    /// Creates the mandatory locked `builtin.peer_bridge` plugin instance (disconnected by default for zero idle wakeups).
     ///
     /// # Returns
     ///
@@ -15,20 +15,20 @@ impl PeerBridgePlugin {
             PEER_BRIDGE_DESC.to_string(),
             PluginCategory::Integration,
             PEER_BRIDGE_ICON.to_string(),
-            PluginLockPolicy::Optional,
+            PluginLockPolicy::MandatoryLocked,
             true,
         );
         let capabilities: Vec<PluginCapability> = vec![
+            PluginCapability::SidebarView,
             PluginCapability::SettingsSection,
             PluginCapability::SlashCommands,
             PluginCapability::BackgroundTick,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_slot_view(
+        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
             VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS,
             PEER_BRIDGE_SETTINGS_TITLE,
             PEER_BRIDGE_ICON,
-            PluginSlotKind::SettingsSection,
-            20,
+            SIDEBAR_ORDER_PEER_BRIDGE,
         )];
         let commands: Vec<PluginSlashCommandSpec> = vec![
             make_slash_command(CMD_HOST, CMD_HOST_USAGE, CMD_HOST_DESC, &[]),

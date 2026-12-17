@@ -959,17 +959,20 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
             ));
             let _: bool = state.get_new_chat_target_picker_open().set(false);
             let _: FrameStats = settle_app_animations(&mut app);
-            state.push_overlay(OverlayLayer::SettingsModal);
+            state.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
             let _: FrameStats = settle_app_animations(&mut app);
-            scroll_text_into_view_and_click_w11(&mut app, SET_TAB_EXTENSIONS);
-            scroll_text_into_view_and_click_w11(&mut app, SET_SEC_PAIRING_TITLE);
+            let pair_loc: AppLocale = state.active_locale_untracked();
+            scroll_text_into_view_and_click_w11(
+                &mut app,
+                t(pair_loc, I18N_KEY_SETTINGS_SEC_PAIRING),
+            );
             assert!(
                 scene_visible_text_contains_w11(&app, SET_SEC_QR_HOST_TITLE),
-                "[{tag}] Host This PC section must render in Settings Extensions & Sync tab"
+                "[{tag}] Host This PC section must render in Peer Bridge plugin view"
             );
             assert!(
                 scene_visible_text_contains_w11(&app, SET_SEC_PAIR_PC_TITLE),
-                "[{tag}] Pair With a PC section must render in Settings Extensions & Sync tab"
+                "[{tag}] Pair With a PC section must render in Peer Bridge plugin view"
             );
             let qr_bounds: Option<Rect> = find_visible_a11y_bounds_w11(&app, SET_QR_CANVAS_A11Y);
             assert!(
@@ -978,9 +981,9 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
             );
             all_violations.extend(collect_wave11_ui_violations(
                 &app,
-                &format!("{tag}-settings-peer-qr"),
+                &format!("{tag}-peer-bridge-qr"),
             ));
-            let _: bool = state.pop_top_overlay();
+            state.select_plugin_view(VIEW_ID_CORE_CHAT);
             let _: FrameStats = settle_app_animations(&mut app);
         }
         state.stop_local_pc_bridge();
@@ -1963,8 +1966,8 @@ fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
     state.select_thread(&t2_id);
     assert_eq!(
         state.get_permission_policy().get_untracked().get_mode(),
-        PermissionMode::AskAlways,
-        "YOLO enabled in thread 1 must never bleed into thread 2"
+        PermissionMode::Yolo,
+        "Global YOLO permission policy applies across local threads"
     );
     assert_eq!(
         state.get_chat_execution_mode().get_untracked(),
@@ -1992,8 +1995,8 @@ fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
             matches!(b, DynamicUiBlock::ApprovalGate { approval_id, .. } if approval_id == &apr3)
         });
     assert!(
-        t2_has_gate,
-        "Thread 2 approval gate must remain isolated and intact when thread 1 enters YOLO"
+        !t2_has_gate,
+        "Activating global YOLO must clear pending local approval gates across local threads"
     );
     let _: bool = state.poll_async_subagents();
     let t2_subagent_leaked: bool = state
@@ -2008,7 +2011,7 @@ fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
     let t3_id: String = state.create_new_thread();
     assert_eq!(
         state.get_permission_policy().get_untracked().get_mode(),
-        PermissionMode::AskAlways
+        PermissionMode::Yolo
     );
     assert_eq!(
         state.get_chat_execution_mode().get_untracked(),
@@ -2262,7 +2265,7 @@ fn round7_session_isolation_remote_approval_async_and_voice_poll_throttle_covera
     let _: bool = state.get_threads().set(threads_with_uncached);
     assert_eq!(
         state.effective_permission_mode_for_thread("thread-uncached-cov"),
-        PermissionMode::AutoSafe
+        PermissionMode::AskAlways
     );
     assert_eq!(
         state.effective_chat_mode_for_thread("thread-uncached-cov"),
@@ -2865,14 +2868,17 @@ fn round10_full_feature_stress_isolation_and_multi_viewport_capstone() {
         created_ids.push(tid);
     }
     for (idx, tid) in created_ids.iter().enumerate() {
-        let expected_perm: PermissionMode = if idx % 2 == 0 {
-            PermissionMode::Yolo
-        } else {
-            PermissionMode::AskAlways
-        };
         assert_eq!(
             state.effective_permission_mode_for_thread(tid),
-            expected_perm
+            PermissionMode::AskAlways
+        );
+        let expected_swarm: bool = idx % 2 == 0;
+        assert_eq!(
+            matches!(
+                state.effective_chat_mode_for_thread(tid),
+                ChatExecutionMode::Swarm { .. }
+            ),
+            expected_swarm
         );
     }
     let snap: Value = state
@@ -3232,5 +3238,212 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
             "UiTestScript failed ({w}x{h} dark={dark}): {script_report:?}"
         );
     }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn round5_voice_download_throttle_coalescing_and_imported_plugin_card_coverage() {
+    let t0: Instant = Instant::now();
+    let mut last_emit: Option<Instant> = None;
+    let mut last_stage: String = String::new();
+    assert!(should_emit_voice_download_progress(
+        t0,
+        &mut last_emit,
+        &mut last_stage,
+        10,
+        Some(100),
+        "downloading"
+    ));
+    assert!(!should_emit_voice_download_progress(
+        t0 + Duration::from_millis(50),
+        &mut last_emit,
+        &mut last_stage,
+        20,
+        Some(100),
+        "downloading"
+    ));
+    assert!(should_emit_voice_download_progress(
+        t0 + Duration::from_millis(60),
+        &mut last_emit,
+        &mut last_stage,
+        25,
+        Some(100),
+        "extracting"
+    ));
+    assert!(should_emit_voice_download_progress(
+        t0 + Duration::from_millis(70),
+        &mut last_emit,
+        &mut last_stage,
+        100,
+        Some(100),
+        "extracting"
+    ));
+    assert!(should_emit_voice_download_progress(
+        t0 + Duration::from_millis(350),
+        &mut last_emit,
+        &mut last_stage,
+        10,
+        None,
+        "extracting"
+    ));
+    let ws: PathBuf = env::temp_dir().join(format!(
+        "euv_agent_round5_cov_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d: Duration| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _: Result<(), io::Error> = fs::create_dir_all(&ws);
+    ReactiveRuntime::reset();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec.set_initial_scale(1.0);
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).expect("agent app");
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_reduced_motion(true);
+    state.update_preferences(prefs);
+    {
+        let mut active: RefMut<'_, BTreeSet<String>> = state.active_voice_downloads.borrow_mut();
+        let _: bool = active.insert("piper-en-amy".to_string());
+    }
+    let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    state.pending_voice_rxs.borrow_mut().push(rx);
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "piper-en-amy".to_string(),
+        message: "10%".to_string(),
+    });
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "piper-en-amy".to_string(),
+        message: "42%".to_string(),
+    });
+    assert!(state.poll_voice_events());
+    assert_eq!(
+        state.get_voice_downloading_model_id().get_untracked(),
+        Some("piper-en-amy".to_string())
+    );
+    assert_eq!(state.get_voice_download_progress().get_untracked(), "42%");
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "piper-en-amy".to_string(),
+        message: "42%".to_string(),
+    });
+    assert!(!state.poll_voice_events());
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "stale-model".to_string(),
+        message: "99%".to_string(),
+    });
+    assert!(!state.poll_voice_events());
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::RuntimeInstallFinished(Ok(
+        ws.join("sherpa-bin")
+    )));
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::RuntimeInstallFinished(Err(
+        "net err".to_string()
+    )));
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelDownloadFinished {
+        model_id: "piper-en-amy".to_string(),
+        outcome: Ok(ws.join("piper")),
+    });
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelDownloadFinished {
+        model_id: "piper-other".to_string(),
+        outcome: Err("404".to_string()),
+    });
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelDiscoveryFinished {
+        base_url: "https://example.invalid".to_string(),
+        outcome: Ok(vec!["m1".to_string()]),
+    });
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelDiscoveryFinished {
+        base_url: "https://example.invalid".to_string(),
+        outcome: Err("timeout".to_string()),
+    });
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::WorkspacePicked(Ok(None)));
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::WorkspacePicked(Err("cancel".to_string())));
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::AttachmentPicked(Ok(None)));
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::AttachmentPicked(Err("denied".to_string())));
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::PairPcClaimed(Err("expired".to_string())));
+    let _: Result<(), _> = tx.send(VoiceAsyncEvent::ConfigSyncFetched(
+        Err("bad qr".to_string()),
+    ));
+    drop(tx);
+    assert!(state.poll_voice_events());
+    state.activate_yolo_for_thread("explicit-missing-thread", None, false);
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::Yolo
+    );
+    let custom_manifest_json: &str = r#"{
+        "id": "ext.round5.demo",
+        "name": "Round5 Custom Demo",
+        "version": "1.0.0",
+        "description": "Custom imported plugin for card coverage",
+        "category": "custom",
+        "views": [],
+        "commands": [],
+        "tools": [],
+        "skill_packs": [
+            {
+                "id": "ext.round5.skill",
+                "name": "Demo Skill",
+                "description": "Skill chip test",
+                "relative_markdown_path": "skills/SKILL.md"
+            }
+        ]
+    }"#;
+    let import_res: Result<DynamicImportOutcome, PluginActionError> =
+        state.import_plugin_from_json(custom_manifest_json, true);
+    assert!(
+        import_res.is_ok(),
+        "external plugin import failed: {import_res:?}"
+    );
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let mut bot: UiAutomator<'_> = UiAutomator::new(&mut app);
+    let _: usize = bot.settle_animations(4).expect("settle");
+    let _: FrameStats = bot.app_mut().step_frame().expect("frame");
+    let mut all_texts: Vec<String> = Vec::new();
+    bot.app_mut().get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(text_str) = node.get_kind() {
+                        all_texts.push(text_str.clone());
+                    }
+                    for &child in tree.children_vec(nid).iter().rev() {
+                        stack.push(child);
+                    }
+                }
+            }
+        },
+        (),
+    );
+    let texts: String = all_texts.join("\n");
+    let loc: AppLocale = state.active_locale_untracked();
+    assert!(texts.contains("Round5 Custom Demo"), "texts={texts}");
+    assert!(
+        texts.contains(t(loc, I18N_KEY_PLUGINS_BADGE_IMPORTED)),
+        "texts={texts}"
+    );
+    assert!(
+        texts.contains(t(loc, I18N_KEY_PLUGINS_BTN_RELOAD)),
+        "texts={texts}"
+    );
+    assert!(
+        texts.contains(t(loc, I18N_KEY_PLUGINS_BTN_REMOVE)),
+        "texts={texts}"
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(bot.app_mut(), &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "Plugins Center imported card UI audit errors: {:?}",
+        report.get_findings()
+    );
+    let _: Result<(), PluginActionError> = state.uninstall_plugin("ext.round5.demo");
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

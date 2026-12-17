@@ -863,17 +863,21 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             0
         },
     );
+    let term_loc: AppLocale = state.active_locale_untracked();
     let target_seg: NodeId = view! {
         EuvSegmented {
-            options: vec![TARGET_LABEL_LOCAL.to_string(), TARGET_LABEL_REMOTE.to_string()]
+            options: vec![
+                t(term_loc, I18N_KEY_TERMINAL_TARGET_LOCAL).to_string(),
+                t(term_loc, I18N_KEY_TERMINAL_TARGET_REMOTE).to_string(),
+            ]
             selected: target_idx
             tokens: tokens
         }
     };
     let approval_options: Vec<String> = vec![
-        TERM_TIER_ASK.to_string(),
-        TERM_TIER_AUTO.to_string(),
-        TERM_TIER_YOLO.to_string(),
+        t(term_loc, I18N_KEY_APPROVAL_ASK).to_string(),
+        t(term_loc, I18N_KEY_APPROVAL_AUTO).to_string(),
+        t(term_loc, I18N_KEY_APPROVAL_YOLO).to_string(),
     ];
     let initial_approval_idx: usize = term_approval_tier_index(initial_mode);
     let approval_idx: Signal<usize> = Signal::new(initial_approval_idx);
@@ -1043,18 +1047,18 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let build_filter_pills = move || -> Vec<NodeId> {
         let active_filter: usize = level_filter.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let labels: [&str; 4] = [
-            TERM_FILTER_ALL,
-            TERM_FILTER_INFO,
-            TERM_FILTER_WARN,
-            TERM_FILTER_ERROR,
+        let labels: [(&str, &str); 4] = [
+            (t(term_loc, I18N_KEY_LOGS_FILTER_ALL), TERM_FILTER_ALL),
+            (t(term_loc, I18N_KEY_LOGS_FILTER_INFO), TERM_FILTER_INFO),
+            (t(term_loc, I18N_KEY_LOGS_FILTER_WARN), TERM_FILTER_WARN),
+            (t(term_loc, I18N_KEY_LOGS_FILTER_ERROR), TERM_FILTER_ERROR),
         ];
         let mut pills: Vec<NodeId> = Vec::with_capacity(4);
         let ctx_pills: Context = Context::current();
-        for (idx, lbl) in labels.iter().enumerate() {
+        for (idx, (lbl, a11y_lbl)) in labels.iter().enumerate() {
             let btn: NodeId = mount_term_pill_button(
                 lbl,
-                lbl,
+                a11y_lbl,
                 active_filter == idx,
                 live_tok,
                 move |_: &Event| {
