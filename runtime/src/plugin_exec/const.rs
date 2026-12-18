@@ -57,6 +57,30 @@ pub(crate) const MCP_KEY_PARAMS: &str = "params";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_TRANSPORT_SSE_TAG: &str = "sse";
 
+/// JSON root object keys containing MCP server maps inside local MCP config files.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CFG_ROOT_KEYS: [&str; 2] = ["mcpServers", "servers"];
+
+/// Alternate camel-case URL key in local MCP JSON config entries.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CFG_KEY_SERVER_URL: &str = "serverUrl";
+
+/// Alternate HTTP URL key in local MCP JSON config entries.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CFG_KEY_HTTP_URL: &str = "httpUrl";
+
+/// Transport protocol key in local MCP JSON config entries.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CFG_KEY_TRANSPORT: &str = "transport";
+
+/// Environment map key in local MCP JSON config entries (only key names are recorded).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CFG_KEY_ENV: &str = "env";
+
+/// File extension accepted when lazily reading MCP JSON configuration files on cold cache.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CFG_EXT_JSON: &str = "json";
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PLUGIN_CLI_STATUS_KEY: &str = "status";
 

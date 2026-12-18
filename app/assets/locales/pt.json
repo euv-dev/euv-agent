@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "Nenhum snapshot salvo. Use Salvar ou /snapshot antes de grandes alterações.",
   "chat.snapshots_save": "Salvar",
   "chat.snapshots_restore": "Restaurar",
-  "chat.snapshots_delete": "Excluir"
+  "chat.snapshots_delete": "Excluir",
+  "chat.prompt_refresh_pill": "Atualizações pendentes",
+  "chat.prompt_refresh_a11y": "Aplicar atualizações pendentes do prompt via /compact refresh"
 }

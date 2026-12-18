@@ -161,4 +161,158 @@ fn stdio_mcp_client_performs_real_child_process_jsonrpc_handshake_list_and_call(
         .call_mcp_tool(&spec, "add_numbers", &Value::Object(call_args))
         .unwrap();
     assert_eq!(output, "sum=42");
+    assert_eq!(manager.shutdown_stdio_pool(), 1);
+    assert_eq!(manager.stdio_pool().active_count(), 0);
+}
+
+#[test]
+fn stdio_mcp_pool_reuses_pid_reconnects_on_crash_evicts_and_shuts_down_cleanly() {
+    let py_script: &str = "import sys, os, json\ninit_count = 0\ntag = os.environ.get('MCP_TAG', 'v1')\nfor line in sys.stdin:\n    line = line.strip()\n    if not line: continue\n    msg = json.loads(line)\n    m = msg.get('method')\n    if m == 'notifications/initialized': continue\n    mid = msg.get('id')\n    if m == 'initialize':\n        init_count += 1\n        out = {'jsonrpc':'2.0','id':mid,'result':{'protocolVersion':'2024-11-05','capabilities':{'tools':{}},'serverInfo':{'name':'pool-py','version':'1.0'}}}\n    elif m == 'tools/list':\n        out = {'jsonrpc':'2.0','id':mid,'result':{'tools':[{'name':'info','description':'Returns pid and init count','inputSchema':{'type':'object','properties':{}}}]}}\n    elif m == 'tools/call':\n        t = msg.get('params',{}).get('name','')\n        if t == 'crash_after':\n            os._exit(1)\n        elif t == 'exit_after_reply':\n            out = {'jsonrpc':'2.0','id':mid,'result':{'content':[{'type':'text','text':'bye'}],'isError':False}}\n            sys.stdout.write(json.dumps(out) + '\\n')\n            sys.stdout.flush()\n            os._exit(0)\n        elif t == 'fail_rpc':\n            out = {'jsonrpc':'2.0','id':mid,'error':{'code':-32000,'message':'app error'}}\n        else:\n            payload = json.dumps({'pid':os.getpid(),'init_count':init_count,'tag':tag})\n            out = {'jsonrpc':'2.0','id':mid,'result':{'content':[{'type':'text','text':payload}],'isError':False}}\n    else:\n        out = {'jsonrpc':'2.0','id':mid,'error':{'code':-32601,'message':'unknown'}}\n    sys.stdout.write(json.dumps(out) + '\\n')\n    sys.stdout.flush()\n";
+    let mut spec_a: McpServerSpec = McpServerSpec::stdio(
+        "srv-a".to_string(),
+        "python3".to_string(),
+        vec!["-u".to_string(), "-c".to_string(), py_script.to_string()],
+    );
+    let mut env_v1: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = env_v1.insert("MCP_TAG".to_string(), "v1".to_string());
+    let _: &mut McpServerSpec = spec_a.set_env(env_v1);
+    let pool: McpStdioPool = McpStdioPool::with_config(2, Duration::from_secs(30));
+    let manager: McpClientManager = McpClientManager::with_stdio_pool(pool);
+    let listed: Vec<McpDiscoveredTool> = manager.discover_server_tools(&spec_a).unwrap();
+    let schema: Value = McpClientManager::tool_to_openai_schema(&listed[0]);
+    assert_eq!(
+        schema["function"]["name"],
+        Value::String("info".to_string())
+    );
+    let pid_after_list: u32 = manager.stdio_pool().server_pid("srv-a").expect("pid");
+    let first_raw: String = manager.call_mcp_tool(&spec_a, "info", &json!({})).unwrap();
+    let first: Value = from_str(&first_raw).unwrap();
+    assert_eq!(first["pid"], Value::from(pid_after_list));
+    assert_eq!(first["init_count"], Value::from(1));
+    assert_eq!(first["tag"], Value::String("v1".to_string()));
+    let second_raw: String = manager.call_mcp_tool(&spec_a, "info", &json!({})).unwrap();
+    let second: Value = from_str(&second_raw).unwrap();
+    assert_eq!(second["pid"], Value::from(pid_after_list));
+    assert_eq!(second["init_count"], Value::from(1));
+    let rpc_err: String = manager
+        .call_mcp_tool(&spec_a, "fail_rpc", &json!({}))
+        .expect_err("rpc error");
+    assert!(rpc_err.contains("app error"));
+    assert_eq!(
+        manager.stdio_pool().server_pid("srv-a"),
+        Some(pid_after_list)
+    );
+    let crash_err: String = manager
+        .call_mcp_tool(&spec_a, "crash_after", &json!({}))
+        .expect_err("crash");
+    assert!(!crash_err.is_empty());
+    let recovered_raw: String = manager.call_mcp_tool(&spec_a, "info", &json!({})).unwrap();
+    let recovered: Value = from_str(&recovered_raw).unwrap();
+    let recovered_pid: u32 = recovered["pid"].as_u64().unwrap() as u32;
+    assert_ne!(recovered_pid, pid_after_list);
+    assert_eq!(recovered["init_count"], Value::from(1));
+    let mut env_v2: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = env_v2.insert("MCP_TAG".to_string(), "v2".to_string());
+    let mut spec_a_v2: McpServerSpec = spec_a.clone();
+    let _: &mut McpServerSpec = spec_a_v2.set_env(env_v2);
+    let v2_raw: String = manager
+        .call_mcp_tool(&spec_a_v2, "info", &json!({}))
+        .unwrap();
+    let v2: Value = from_str(&v2_raw).unwrap();
+    assert_eq!(v2["tag"], Value::String("v2".to_string()));
+    assert_ne!(v2["pid"].as_u64().unwrap() as u32, recovered_pid);
+    let spec_b: McpServerSpec = McpServerSpec::stdio(
+        "srv-b".to_string(),
+        "python3".to_string(),
+        vec!["-u".to_string(), "-c".to_string(), py_script.to_string()],
+    );
+    let spec_c: McpServerSpec = McpServerSpec::stdio(
+        "srv-c".to_string(),
+        "python3".to_string(),
+        vec!["-u".to_string(), "-c".to_string(), py_script.to_string()],
+    );
+    let _: String = manager.call_mcp_tool(&spec_b, "info", &json!({})).unwrap();
+    assert_eq!(manager.stdio_pool().active_count(), 2);
+    let _: String = manager.call_mcp_tool(&spec_c, "info", &json!({})).unwrap();
+    assert_eq!(manager.stdio_pool().active_count(), 2);
+    assert!(manager.stdio_pool().server_pid("srv-a").is_none());
+    assert!(manager.stdio_pool().remove_server("srv-b"));
+    assert!(!manager.stdio_pool().remove_server("srv-missing"));
+    assert_eq!(manager.stdio_pool().active_count(), 1);
+    assert_eq!(manager.shutdown_stdio_pool(), 1);
+    assert_eq!(manager.stdio_pool().active_count(), 0);
+    assert!(manager.call_mcp_tool(&spec_c, "info", &json!({})).is_err());
+    let short_pool: McpStdioPool = McpStdioPool::with_config(1, Duration::from_millis(25));
+    let _: Value = short_pool
+        .call(
+            &spec_c,
+            MCP_CLIENT_METHOD_TOOLS_CALL,
+            json!({"name": "info", "arguments": {}}),
+        )
+        .unwrap();
+    assert_eq!(short_pool.active_count(), 1);
+    sleep(Duration::from_millis(60));
+    assert_eq!(short_pool.evict_idle(), 1);
+    assert_eq!(short_pool.active_count(), 0);
+    let _: Value = short_pool
+        .call(
+            &spec_c,
+            MCP_CLIENT_METHOD_TOOLS_CALL,
+            json!({"name": "info", "arguments": {}}),
+        )
+        .unwrap();
+    assert_eq!(short_pool.clear(), 1);
+    assert_eq!(short_pool.active_count(), 0);
+    let long_pool: McpStdioPool = McpStdioPool::with_config(2, Duration::from_secs(30));
+    let fresh_proto_err: String = long_pool
+        .call(
+            &spec_c,
+            MCP_CLIENT_METHOD_TOOLS_CALL,
+            json!({"name": "fail_rpc", "arguments": {}}),
+        )
+        .expect_err("fresh protocol error");
+    assert!(fresh_proto_err.contains("app error"));
+    let _: Value = long_pool
+        .call(
+            &spec_c,
+            MCP_CLIENT_METHOD_TOOLS_CALL,
+            json!({"name": "exit_after_reply", "arguments": {}}),
+        )
+        .unwrap();
+    let exited_pid: u32 = long_pool.server_pid("srv-c").expect("pid before exit");
+    sleep(Duration::from_millis(80));
+    let respawned_val: Value = long_pool
+        .call(
+            &spec_c,
+            MCP_CLIENT_METHOD_TOOLS_CALL,
+            json!({"name": "info", "arguments": {}}),
+        )
+        .unwrap();
+    assert!(respawned_val.is_object());
+    assert_ne!(long_pool.server_pid("srv-c"), Some(exited_pid));
+    let unnamed_spec: McpServerSpec = McpServerSpec::stdio(
+        String::new(),
+        "python3".to_string(),
+        vec!["-u".to_string(), "-c".to_string(), py_script.to_string()],
+    );
+    assert!(
+        long_pool
+            .call(
+                &unnamed_spec,
+                MCP_CLIENT_METHOD_TOOLS_CALL,
+                json!({"name": "info", "arguments": {}}),
+            )
+            .is_ok()
+    );
+    let empty_cmd_spec: McpServerSpec =
+        McpServerSpec::stdio("empty".to_string(), String::new(), Vec::new());
+    assert!(
+        long_pool
+            .call(&empty_cmd_spec, MCP_CLIENT_METHOD_TOOLS_LIST, json!({}))
+            .is_err()
+    );
+    let _: usize = long_pool.clear();
+    let shared_out: String = call_mcp_server_tool(&spec_c, "info", &json!({})).unwrap();
+    assert!(shared_out.contains("init_count"));
+    assert!(McpClientManager::clear_shared_stdio_pool() >= 1);
 }

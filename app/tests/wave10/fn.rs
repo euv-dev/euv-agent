@@ -423,13 +423,13 @@ fn wave10_kv_cache_live_charter_display_and_six_step_anthropic_loop() {
     let system_blocks: &[Value] = first_system.as_array().expect("system blocks");
     assert_eq!(system_blocks.len(), 2);
     assert_eq!(count_cache_control_markers(first_system), 1);
+    assert!(system_blocks[0].get("cache_control").is_none());
     assert_eq!(
-        system_blocks[0]
+        system_blocks[1]
             .pointer("/cache_control/type")
             .and_then(Value::as_str),
         Some("ephemeral")
     );
-    assert!(system_blocks[1].get("cache_control").is_none());
     assert!(
         first_tools
             .as_array()

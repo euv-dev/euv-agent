@@ -213,3 +213,21 @@ pub const SCOPE_LABEL_LOCAL: &str = "Local";
 
 /// Source path caption for MCP servers contributed by an enabled plugin bridge.
 pub const MCP_SOURCE_PLUGIN_BRIDGE: &str = "plugin-mcp-bridge";
+
+/// Persistent JSON filename stored under `~/.euv-agent/` tracking 30-day half-life skill usage scores.
+pub const SKILL_USAGE_FILE_NAME: &str = "skill-usage.json";
+
+/// Half-life duration in seconds (`30` days) for exponential skill usage decay ranking.
+pub const SKILL_USAGE_HALF_LIFE_SECS: f64 = 30.0 * 86_400.0;
+
+/// Hard upper bound in tokens for the injected Tier 0 external skill catalog.
+pub const SKILL_CATALOG_MAX_TOKENS: usize = 5_000;
+
+/// Numerator of the context-window fraction (`2%`) allocated to the Tier 0 skill catalog budget.
+pub const SKILL_CATALOG_WINDOW_PCT_NUM: u64 = 2;
+
+/// Denominator of the context-window fraction (`2%`) allocated to the Tier 0 skill catalog budget.
+pub const SKILL_CATALOG_WINDOW_PCT_DEN: u64 = 100;
+
+/// Maximum UTF-8 character length retained per external skill description in the Tier 0 catalog.
+pub const SKILL_DESC_MAX_CHARS: usize = 1_024;

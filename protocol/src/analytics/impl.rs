@@ -112,6 +112,19 @@ impl SessionUsageEvent {
         remote_pc_id.as_deref()
     }
 
+    /// Returns the optional parent thread identifier when this event originated from a delegated sub-agent.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Parent thread identifier slice when present.
+    #[must_use]
+    pub fn try_get_parent_thread_id(&self) -> Option<&str> {
+        let Self {
+            parent_thread_id, ..
+        } = self;
+        parent_thread_id.as_deref()
+    }
+
     /// Returns a normalized copy with trimmed metadata and consistent `total_tokens`.
     ///
     /// # Returns
@@ -125,17 +138,36 @@ impl SessionUsageEvent {
             .map(str::trim)
             .filter(|val: &&str| !val.is_empty())
             .map(str::to_string);
+        let trimmed_parent: Option<String> = self
+            .try_get_parent_thread_id()
+            .map(str::trim)
+            .filter(|val: &&str| !val.is_empty())
+            .map(str::to_string);
+        let raw_cost: f64 = self.get_estimated_cost();
+        let safe_cost: f64 = if raw_cost.is_finite() && raw_cost >= 0.0 {
+            raw_cost
+        } else {
+            0.0
+        };
         let _: &mut Self = next
             .set_thread_id(self.get_thread_id().trim().to_string())
             .set_thread_title(self.get_thread_title().trim().to_string())
             .set_provider_name(self.get_provider_name().trim().to_string())
             .set_model_id(self.get_model_id().trim().to_string())
-            .set_remote_pc_id(trimmed_remote);
+            .set_remote_pc_id(trimmed_remote)
+            .set_parent_thread_id(trimmed_parent)
+            .set_estimated_cost(safe_cost);
         let summed: u64 = next
             .get_prompt_tokens()
             .saturating_add(next.get_completion_tokens());
         if next.get_total_tokens() < summed {
             let _: &mut Self = next.set_total_tokens(summed);
+        }
+        if next.get_uncached_prompt_tokens() == 0 && next.get_prompt_tokens() > 0 {
+            let derived_uncached: u64 = next
+                .get_prompt_tokens()
+                .saturating_sub(next.get_cache_read_tokens());
+            let _: &mut Self = next.set_uncached_prompt_tokens(derived_uncached);
         }
         next
     }

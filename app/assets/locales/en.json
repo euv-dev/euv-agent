@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "No snapshots saved yet. Use Save or /snapshot before big changes.",
   "chat.snapshots_save": "Save",
   "chat.snapshots_restore": "Restore",
-  "chat.snapshots_delete": "Delete"
+  "chat.snapshots_delete": "Delete",
+  "chat.prompt_refresh_pill": "Updates pending",
+  "chat.prompt_refresh_a11y": "Apply pending prompt updates via /compact refresh"
 }

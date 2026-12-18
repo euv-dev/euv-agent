@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "スナップショットはまだありません。大きな変更前に保存または /snapshot を使用してください。",
   "chat.snapshots_save": "保存",
   "chat.snapshots_restore": "復元",
-  "chat.snapshots_delete": "削除"
+  "chat.snapshots_delete": "削除",
+  "chat.prompt_refresh_pill": "保留中の更新",
+  "chat.prompt_refresh_a11y": "/compact refresh で保留中のプロンプト更新を適用"
 }

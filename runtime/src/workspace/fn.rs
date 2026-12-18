@@ -216,14 +216,27 @@ pub(crate) fn read_workspace_file(
     } else {
         max_bytes
     };
-    let raw_bytes: Vec<u8> =
-        fs::read(&resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
-    let truncated: bool = raw_bytes.len() > cap;
-    let slice: &[u8] = if truncated {
-        &raw_bytes[..cap]
+    let (raw_bytes, truncated): (Vec<u8>, bool) = if meta.len() > cap as u64 {
+        let mut buf: Vec<u8> = Vec::with_capacity(cap.min(DEFAULT_MAX_PREVIEW_BYTES));
+        let file: File =
+            File::open(&resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
+        let _: usize = file
+            .take(cap as u64)
+            .read_to_end(&mut buf)
+            .map_err(|err: io::Error| format!("read error: {err}"))?;
+        (buf, true)
     } else {
-        raw_bytes.as_slice()
+        let bytes: Vec<u8> =
+            fs::read(&resolved).map_err(|err: io::Error| format!("read error: {err}"))?;
+        let is_trunc: bool = bytes.len() > cap;
+        let out: Vec<u8> = if is_trunc {
+            bytes[..cap].to_vec()
+        } else {
+            bytes
+        };
+        (out, is_trunc)
     };
+    let slice: &[u8] = raw_bytes.as_slice();
     let norm_rel: String = rel_path.trim().replace('\\', "/");
     if slice.contains(&0) {
         let placeholder: String = format!(
@@ -352,35 +365,64 @@ pub(crate) fn search_workspace_text(
     query: &str,
     max_hits: usize,
 ) -> Result<Vec<String>, String> {
-    let needle: String = query.trim().to_ascii_lowercase();
-    if needle.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut hits: Vec<String> = Vec::new();
-    let cap: usize = max_hits.max(1);
-    search_dir_recursive(workspace_root, workspace_root, &needle, cap, &mut hits);
+    let (hits, _, _): (Vec<String>, usize, bool) =
+        search_workspace_text_counted(workspace_root, query, max_hits)?;
     Ok(hits)
 }
 
-/// Recursive helper scanning source files for `needle` while skipping ignored directories.
+/// Searches workspace text files for case-insensitive occurrences of `query`, returning bounded `max_hits` lines alongside exact `total_matches` and `truncated` flag.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Non-empty substring search query.
+/// - `usize` - Maximum number of matching lines retained in the returned vector.
+///
+/// # Returns
+///
+/// - `Result<(Vec<String>, usize, bool), String>` - Tuple of `(hits, total_matches, truncated)`.
+pub(crate) fn search_workspace_text_counted(
+    workspace_root: &Path,
+    query: &str,
+    max_hits: usize,
+) -> Result<(Vec<String>, usize, bool), String> {
+    let needle: String = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return Ok((Vec::new(), 0, false));
+    }
+    let mut hits: Vec<String> = Vec::new();
+    let mut total_matches: usize = 0;
+    let cap: usize = max_hits.max(1);
+    search_dir_recursive(
+        workspace_root,
+        workspace_root,
+        &needle,
+        cap,
+        &mut hits,
+        &mut total_matches,
+    );
+    let truncated: bool = total_matches > hits.len();
+    Ok((hits, total_matches, truncated))
+}
+
+/// Recursive helper scanning source files for `needle` while skipping ignored directories, counting every matching line even after `max_hits` entries are collected.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Workspace root for relative path formatting.
 /// - `&Path` - Current directory being traversed.
 /// - `&str` - Lowercase search needle.
-/// - `usize` - Maximum hits limit.
+/// - `usize` - Maximum hits retained in `hits`.
 /// - `&mut Vec<String>` - Output accumulator for formatted hits.
+/// - `&mut usize` - Cumulative counter of all matching lines across scanned files.
 fn search_dir_recursive(
     workspace_root: &Path,
     dir: &Path,
     needle: &str,
     max_hits: usize,
     hits: &mut Vec<String>,
+    total_matches: &mut usize,
 ) {
-    if hits.len() >= max_hits {
-        return;
-    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -390,9 +432,6 @@ fn search_dir_recursive(
         .collect();
     sorted_paths.sort();
     for path in sorted_paths.into_iter() {
-        if hits.len() >= max_hits {
-            break;
-        }
         let name: String = path
             .file_name()
             .and_then(|val: &OsStr| val.to_str())
@@ -402,7 +441,7 @@ fn search_dir_recursive(
             continue;
         }
         if path.is_dir() {
-            search_dir_recursive(workspace_root, &path, needle, max_hits, hits);
+            search_dir_recursive(workspace_root, &path, needle, max_hits, hits, total_matches);
         } else if let Ok(meta) = fs::metadata(&path)
             && meta.len() <= MAX_SEARCH_FILE_BYTES
             && let Ok(text) = fs::read_to_string(&path)
@@ -414,9 +453,9 @@ fn search_dir_recursive(
                 .unwrap_or_else(|| name.clone());
             for (idx, line) in text.lines().enumerate() {
                 if line.to_ascii_lowercase().contains(needle) {
-                    hits.push(format!("{rel}:{}: {}", idx + 1, line.trim()));
-                    if hits.len() >= max_hits {
-                        break;
+                    *total_matches = total_matches.saturating_add(1);
+                    if hits.len() < max_hits {
+                        hits.push(format!("{rel}:{}: {}", idx + 1, line.trim()));
                     }
                 }
             }

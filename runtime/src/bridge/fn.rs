@@ -514,7 +514,7 @@ fn handle_chat_stream_request(stream: &mut TcpStream, body: &[u8], ctx: &BridgeR
             Ok(outcome) => outcome,
             Err(_) => Err(ERR_REMOTE_EXECUTOR_PANICKED.to_string()),
         };
-        let wire: RemoteStreamEvent = RemoteStreamEvent::Completed(terminal);
+        let wire: RemoteStreamEvent = RemoteStreamEvent::Completed(Box::new(terminal));
         let _: bool = write_sse_event_frame(stream, &wire);
     }
 }
@@ -655,7 +655,7 @@ where
     let wire: RemoteStreamEvent = from_str::<RemoteStreamEvent>(payload)
         .map_err(|err: Error| format!("decode remote SSE event failed: {err}"))?;
     match wire.into_llm_event() {
-        LlmStreamEvent::Completed(outcome) => Ok(Some(outcome)),
+        LlmStreamEvent::Completed(outcome) => Ok(Some(*outcome)),
         other => {
             on_event(other);
             Ok(None)

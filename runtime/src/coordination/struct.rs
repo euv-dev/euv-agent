@@ -77,3 +77,19 @@ pub struct ToolFailureAdvisor {
     /// Cumulative consecutive failure counts indexed by `tool_name`.
     pub(crate) tool_errors: BTreeMap<String, usize>,
 }
+
+/// Validated, authorized, and losslessly coerced invocation produced by `mcp_invoke` preparation.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct PreparedMcpInvoke {
+    /// Exact target tool name resolved from the catalog.
+    pub(crate) tool_name: String,
+    /// Server or domain group owning the target tool.
+    pub(crate) server_name: String,
+    /// Coerced JSON arguments object ready for downstream tool dispatch.
+    pub(crate) arguments: Value,
+    /// Compact serialized JSON representation of `arguments`.
+    pub(crate) arguments_json: String,
+    /// `true` when lossless schema-guided coercion transformed at least one argument value.
+    #[get(type(copy))]
+    pub(crate) was_coerced: bool,
+}

@@ -232,6 +232,10 @@ pub struct SessionSnapshotSummary {
     /// Optional memory checkpoint identifier captured alongside the snapshot.
     #[get(skip)]
     pub(crate) memory_checkpoint_id: Option<String>,
+    /// Frozen prompt epoch recorded in this snapshot (`0` when unfrozen).
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) prompt_epoch: u64,
 }
 
 /// Complete atomic point-in-time snapshot of a single conversation thread for reversible rollback.
@@ -310,6 +314,11 @@ pub struct SessionSnapshotRecord {
     #[new(skip)]
     #[get(skip)]
     pub(crate) orchestrator_checkpoint_json: Option<String>,
+    /// Optional per-session frozen prompt snapshot active when this snapshot was captured.
+    #[new(skip)]
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) prompt_snapshot: Option<FrozenPromptSnapshot>,
 }
 
 /// Versioned container holding all persisted snapshots for a single conversation thread in chronological order (oldest first).
@@ -323,4 +332,120 @@ pub struct SessionSnapshotBundle {
     pub(crate) thread_id: String,
     /// Ordered list of snapshots (oldest first, newest last).
     pub(crate) snapshots: Vec<SessionSnapshotRecord>,
+}
+
+/// Canonical 64-bit FNV-1a fingerprints across all prompt-affecting runtime sources for deferred refresh detection.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct PromptRefreshFingerprints {
+    /// Digest over discovered/active external skill definitions and Tier 0 metadata.
+    #[get(type(copy))]
+    pub(crate) skills_hash: u64,
+    /// Digest over discovered MCP server definitions and `mcp.json` entries.
+    #[get(type(copy))]
+    pub(crate) mcp_hash: u64,
+    /// Digest over active plugin-contributed tool definitions.
+    #[get(type(copy))]
+    pub(crate) plugins_hash: u64,
+    /// Digest over the user-authored custom system persona text.
+    #[get(type(copy))]
+    pub(crate) persona_hash: u64,
+    /// Digest over the static host/workspace environment block.
+    #[get(type(copy))]
+    pub(crate) environment_hash: u64,
+    /// Digest over the active session permission posture.
+    #[get(type(copy))]
+    pub(crate) permissions_hash: u64,
+    /// Digest over active live vision (screen/camera) toggle permissions.
+    #[get(type(copy))]
+    pub(crate) vision_hash: u64,
+    /// Digest over any injected long-term memory header context.
+    #[get(type(copy))]
+    pub(crate) memory_hash: u64,
+    /// Digest over configured sub-agent/coordination role descriptors.
+    #[get(type(copy))]
+    pub(crate) roles_hash: u64,
+}
+
+/// Per-session deferred runtime drift recorded while a thread's frozen prompt prefix remains pinned for KV-cache stability.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct PendingPromptRefresh {
+    /// Whether external skills changed since the active prompt epoch was frozen.
+    #[get(type(copy))]
+    pub(crate) skills_changed: bool,
+    /// Whether MCP servers or MCP configuration changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) mcp_changed: bool,
+    /// Whether plugin tool definitions changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) plugins_changed: bool,
+    /// Whether the custom system persona changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) persona_changed: bool,
+    /// Whether the static environment block changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) environment_changed: bool,
+    /// Whether the active permission posture changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) permissions_changed: bool,
+    /// Whether live vision permission toggles changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) vision_changed: bool,
+    /// Whether long-term memory header context changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) memory_changed: bool,
+    /// Whether coordination role definitions changed since the active epoch.
+    #[get(type(copy))]
+    pub(crate) roles_changed: bool,
+    /// Monotonic generation incremented whenever the pending drift digest transitions to a new state.
+    #[get(type(copy))]
+    pub(crate) change_gen: u64,
+    /// Latest `change_gen` already emitted once as a trailing `<availability_notice>` in a user message.
+    #[get(type(copy))]
+    pub(crate) last_notified_gen: u64,
+    /// Sorted tool names added in live definitions since this prompt epoch froze.
+    pub(crate) added_tools: Vec<String>,
+    /// Sorted tool names removed from live definitions since this prompt epoch froze.
+    pub(crate) removed_tools: Vec<String>,
+    /// Sorted external skill identifiers added since this prompt epoch froze.
+    pub(crate) added_skills: Vec<String>,
+    /// Sorted external skill identifiers removed since this prompt epoch froze.
+    pub(crate) removed_skills: Vec<String>,
+    /// Combined digest of the live fingerprints and name sets matching `change_gen`.
+    #[get(type(copy))]
+    pub(crate) live_digest: u64,
+}
+
+/// Immutable per-session snapshot pinning system prompts, canonical tool schemas, and source fingerprints across a compaction window.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct FrozenPromptSnapshot {
+    /// Monotonic 1-based prompt epoch for this thread (`1` on first window, incremented on compaction refresh).
+    #[get(type(copy))]
+    pub(crate) prompt_epoch: u64,
+    /// Unix epoch timestamp in milliseconds when this snapshot was built or committed.
+    #[get(type(copy))]
+    pub(crate) frozen_at_epoch_ms: u64,
+    /// Combined 64-bit FNV-1a digest over `primary_system`, `frozen_context_system`, and canonical `frozen_tool_schemas`.
+    #[get(type(copy))]
+    pub(crate) prefix_fingerprint: u64,
+    /// `true` when prepared at window start before the provider answers the first request (rebuilt from live on retry until answered).
+    #[get(type(copy))]
+    pub(crate) is_pending_freeze: bool,
+    /// Frozen immutable Block 0 primary system prompt text.
+    pub(crate) primary_system: String,
+    /// Frozen Block 1 runtime context system prompt text (permissions, vision, budgeted skill catalog).
+    pub(crate) frozen_context_system: String,
+    /// Canonically sorted OpenAI-style function tool schemas emitted in top-level `tools` for this compaction window.
+    pub(crate) frozen_tool_schemas: Vec<serde_json::Value>,
+    /// Full canonically sorted tool schema catalog (including deferred tools) frozen for `tool_search` and `mcp_invoke`.
+    #[serde(default)]
+    pub(crate) frozen_catalog_schemas: Vec<serde_json::Value>,
+    /// Sorted set of tool names present in `frozen_tool_schemas`.
+    pub(crate) frozen_tool_names: BTreeSet<String>,
+    /// Sorted set of discovered external skill identifiers present when this epoch froze.
+    pub(crate) frozen_skill_ids: BTreeSet<String>,
+    /// Source fingerprints recorded when this snapshot was captured.
+    pub(crate) fingerprints: PromptRefreshFingerprints,
 }

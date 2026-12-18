@@ -65,6 +65,16 @@ pub enum ToolDomain {
     Mcp,
     /// Agent2Agent (`A2A`) remote agent discovery and task delegation tools.
     A2a,
+    /// Desktop UI inspection and automation (`computer_use_*`).
+    ComputerUse,
+    /// Outbound network and web retrieval tools (`web_search`, `web_fetch`, `http_request_call`).
+    Network,
+    /// Mutating external or host side-effect tools and fail-closed default for unrecognized tools.
+    ExternalWrite,
+    /// Persistent cross-turn memory mutation tools (`memory_save`, `memory_delete`).
+    Memory,
+    /// Host or system integration tools outside the workspace boundary (`clipboard_read`).
+    System,
 }
 
 /// Three-tier context fiscal budget governor state controlling observation folding and charter-preserving compaction.

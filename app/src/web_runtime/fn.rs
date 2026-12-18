@@ -909,8 +909,7 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
 /// - `&str` - Resolved API key string.
 /// - `&[LlmChatMessage]` - Conversation history messages.
 /// - `&[Value]` - Client-safe tool schema declarations.
-/// - `&Rc<Cell<bool>>` - Cooperative cancellation flag.
-/// - `&AbortController` - Browser abort controller cancelling in-flight fetches.
+/// - `WebStreamControl<'_>` - Tuple of `(cancel_flag, abort_ctrl, epoch_meta)`.
 /// - `&mut ChunkFn` - Live delta callback invoked with `(is_reasoning, text)`.
 ///
 /// # Returns
@@ -922,18 +921,24 @@ async fn web_call_provider_step_streaming<ChunkFn>(
     resolved_key: &str,
     messages: &[LlmChatMessage],
     tools: &[Value],
-    cancel_flag: &Rc<Cell<bool>>,
-    abort_ctrl: &AbortController,
+    stream_ctrl: WebStreamControl<'_>,
     on_chunk: &mut ChunkFn,
 ) -> Result<ProviderStepResponse, String>
 where
     ChunkFn: FnMut(bool, &str),
 {
+    let (cancel_flag, abort_ctrl, epoch_meta): (
+        &Rc<Cell<bool>>,
+        &AbortController,
+        Option<PromptEpochCacheKeyMeta>,
+    ) = stream_ctrl;
     if cancel_flag.get() {
         return Err(ERR_WEB_STREAM_ABORTED.to_string());
     }
     let (url, payload): (String, Value) =
-        ProviderStepResponse::build_provider_request_payload(profile, messages, tools, true);
+        ProviderStepResponse::build_provider_request_payload_with_epoch(
+            profile, messages, tools, true, epoch_meta,
+        );
     let body_str: String =
         to_string(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
     let headers: Vec<(String, String)> =
@@ -1046,11 +1051,31 @@ pub(crate) fn web_spawn_direct_llm_turn(
     spawn_local(async move {
         let started_ms: u64 = current_epoch_ms();
         let resolved_key: String = ProviderStepResponse::resolve_profile_api_key(&profile);
-        let tools: Vec<Value> = ProviderStepResponse::build_web_client_safe_tool_schemas();
-        let mut convo: Vec<LlmChatMessage> = ProviderStepResponse::compose_system_context_messages(
-            state.get_engine(),
-            custom_persona.as_deref(),
-        );
+        let perm_mode: PermissionMode = state.get_permission_policy().get_untracked().get_mode();
+        let role: AgentCoordinationRole =
+            AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode);
+        let ctx_win: u64 = state.active_context_window_tokens().max(1);
+        let (mut active_snapshot, mut snapshot_committed): (FrozenPromptSnapshot, bool) =
+            match state.thread_prompt_snapshot(&thread_id) {
+                Some(snap) if !snap.get_is_pending_freeze() => (snap, true),
+                other => {
+                    let target_epoch: u64 = other.map_or(1, |snap: FrozenPromptSnapshot| {
+                        snap.get_prompt_epoch().max(1)
+                    });
+                    let candidate: FrozenPromptSnapshot =
+                        ProviderStepResponse::build_frozen_prompt_snapshot(
+                            state.get_engine(),
+                            &[],
+                            custom_persona.as_deref(),
+                            role,
+                            (ctx_win, target_epoch, true, started_ms),
+                        );
+                    (candidate, false)
+                }
+            };
+        let tools: Vec<Value> = active_snapshot.get_frozen_tool_schemas().clone();
+        let mut convo: Vec<LlmChatMessage> =
+            ProviderStepResponse::compose_system_context_from_snapshot(&active_snapshot);
         convo.extend(llm_history);
         let mut total_prompt_tokens: u32 = 0;
         let mut total_completion_tokens: u32 = 0;
@@ -1070,13 +1095,16 @@ pub(crate) fn web_spawn_direct_llm_turn(
             }
             let st_chunk: AgentClientState = state.clone();
             let tid_chunk: String = thread_id.clone();
+            let epoch_meta: Option<PromptEpochCacheKeyMeta> = Some((
+                active_snapshot.get_prompt_epoch(),
+                active_snapshot.get_prefix_fingerprint(),
+            ));
             let step_res: Result<ProviderStepResponse, String> = web_call_provider_step_streaming(
                 &profile,
                 &resolved_key,
                 &convo,
                 &tools,
-                &cancel_flag,
-                &abort_ctrl,
+                (&cancel_flag, &abort_ctrl, epoch_meta),
                 &mut |is_reasoning: bool, slice: &str| {
                     if !slice.is_empty() {
                         st_chunk.apply_web_stream_chunk(
@@ -1093,7 +1121,19 @@ pub(crate) fn web_spawn_direct_llm_turn(
                 return;
             }
             let step: ProviderStepResponse = match step_res {
-                Ok(ok_step) => ok_step,
+                Ok(ok_step) => {
+                    if !snapshot_committed {
+                        let _: &mut FrozenPromptSnapshot =
+                            active_snapshot.set_is_pending_freeze(false);
+                        snapshot_committed = true;
+                        state.apply_web_stream_event(
+                            &thread_id,
+                            generation,
+                            LlmStreamEvent::PromptEpochRefreshed(Box::new(active_snapshot.clone())),
+                        );
+                    }
+                    ok_step
+                }
                 Err(err_msg) => {
                     step_error = Some(err_msg);
                     break;

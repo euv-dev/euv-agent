@@ -678,4 +678,112 @@ impl DotAgentsSkillStore {
     ) -> Result<(), String> {
         resolve_cross_scope_duplicate(workspace_root, skill_name, keep_scope, auto_rename_other)
     }
+
+    /// Returns the default persistent JSON path (`~/.euv-agent/skill-usage.json`) for 30-day half-life skill usage tracking.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Resolved local skill usage JSON path.
+    #[must_use]
+    pub fn default_usage_path() -> PathBuf {
+        default_skill_usage_path()
+    }
+
+    /// Loads a [`SkillUsageStore`] from `path`, returning an empty store when absent or unreadable.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Source `skill-usage.json` path.
+    ///
+    /// # Returns
+    ///
+    /// - `SkillUsageStore` - Loaded usage store.
+    #[must_use]
+    pub fn load_usage_store(path: &Path) -> SkillUsageStore {
+        load_skill_usage_store(path)
+    }
+
+    /// Atomically persists `store` to `path`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination `skill-usage.json` path.
+    /// - `&SkillUsageStore` - Usage store payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on commit or error diagnostic.
+    pub fn save_usage_store(path: &Path, store: &SkillUsageStore) -> Result<(), String> {
+        save_skill_usage_store(path, store)
+    }
+
+    /// Records a single load of `skill_id` at `now_epoch_secs` and persists `skill-usage.json`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination `skill-usage.json` path.
+    /// - `&str` - Loaded external skill identifier.
+    /// - `u64` - Unix UTC timestamp in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SkillUsageStore, String>` - Updated usage store or error.
+    pub fn record_usage_at(
+        path: &Path,
+        skill_id: &str,
+        now_epoch_secs: u64,
+    ) -> Result<SkillUsageStore, String> {
+        record_skill_usage_at(path, skill_id, now_epoch_secs)
+    }
+
+    /// Truncates `raw` to at most `max_chars` Unicode scalar values on a valid UTF-8 boundary.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Input UTF-8 string.
+    /// - `usize` - Maximum character count.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Safe UTF-8 prefix.
+    #[must_use]
+    pub fn truncate_utf8_chars(raw: &str, max_chars: usize) -> String {
+        truncate_utf8_chars(raw, max_chars)
+    }
+
+    /// Computes the Tier 0 skill catalog token budget `min(2% * context_window_tokens, 5_000)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Effective model context window size in tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Allocated token budget.
+    #[must_use]
+    pub fn skill_catalog_token_budget(context_window_tokens: u64) -> usize {
+        skill_catalog_token_budget(context_window_tokens)
+    }
+
+    /// Formats ranked, budgeted Tier 0 skill catalog bullet lines preserving overflow entries as name+ID lines.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[SkillMetadata]` - Discovered external Tier 0 skill descriptors.
+    /// - `&SkillUsageStore` - 30-day half-life usage scores and pinned identifiers.
+    /// - `u64` - Reference Unix UTC timestamp in seconds.
+    /// - `u64` - Effective model context window size in tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Formatted bullet lines.
+    #[must_use]
+    pub fn format_budgeted_skill_catalog(
+        discovered: &[SkillMetadata],
+        usage: &SkillUsageStore,
+        now_epoch_secs: u64,
+        context_window_tokens: u64,
+    ) -> Vec<String> {
+        format_budgeted_skill_catalog(discovered, usage, now_epoch_secs, context_window_tokens)
+    }
 }

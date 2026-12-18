@@ -53,7 +53,6 @@ use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
-    collections::BTreeSet,
     ffi::{CStr, CString, NulError, OsString, c_char, c_float, c_void},
     fs::{OpenOptions, ReadDir},
     io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write},
@@ -75,7 +74,7 @@ use std::{
 };
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     env,
     f32::consts::PI,
     ffi::OsStr,

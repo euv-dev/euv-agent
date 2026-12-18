@@ -1,5 +1,25 @@
 use super::*;
 
+/// Optional per-million-token pricing table attached to a [`ModelProviderProfile`] for local efficiency cost telemetry.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ModelPricingPerMillion {
+    /// Price per 1,000,000 uncached input/prompt tokens (`p_u`).
+    #[get(type(copy))]
+    pub(crate) input: f64,
+    /// Price per 1,000,000 cached prompt-read tokens (`p_c`).
+    #[get(type(copy))]
+    pub(crate) cache_read: f64,
+    /// Price per 1,000,000 cached prompt-write/creation tokens.
+    #[get(type(copy))]
+    pub(crate) cache_write: f64,
+    /// Price per 1,000,000 output/completion tokens (`p_o`).
+    #[get(type(copy))]
+    pub(crate) output: f64,
+    /// ISO currency code or label (for example `"USD"`).
+    pub(crate) currency: String,
+}
+
 /// User-defined custom LLM provider and model profile persisted in local configuration.
 #[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 #[serde(default)]
@@ -45,6 +65,11 @@ pub struct ModelProviderProfile {
     #[new(skip)]
     #[serde(default)]
     pub(crate) custom_headers: BTreeMap<String, String>,
+    /// Optional per-million-token pricing used to estimate session cost telemetry (`C_cost`).
+    #[new(skip)]
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) pricing: Option<ModelPricingPerMillion>,
 }
 
 /// Persistent collection of custom model profiles and the active selection.
@@ -297,4 +322,24 @@ pub struct LlmAgentTurnResult {
     #[new(skip)]
     #[serde(default)]
     pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Total upstream model HTTP requests dispatched during this turn (`N`, including overflow retries and wrap-up).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) model_request_count: u32,
+    /// Total transient or overflow retry attempts performed during this turn.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) retry_count: u32,
+    /// Active frozen prompt epoch committed for this turn (`0` when unavailable).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) prompt_epoch: u64,
+    /// Frozen prompt snapshot committed on or refreshed during this turn (set only after the provider answered).
+    #[new(skip)]
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) committed_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
 }

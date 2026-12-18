@@ -408,6 +408,9 @@ pub const COMPACT_TRIGGER_AUTO: &str = "auto-threshold";
 /// Trigger label recorded when the user runs manual `/compact`.
 pub const COMPACT_TRIGGER_MANUAL: &str = "manual";
 
+/// Trigger label recorded when compacting strictly or additionally to flush a pending prompt epoch refresh.
+pub const COMPACT_TRIGGER_REFRESH: &str = "refresh";
+
 /// Subcommand name for setting automatic compaction occupancy threshold (`/compact threshold <30-95>`).
 pub const COMPACT_SUBCMD_THRESHOLD: &str = "threshold";
 
@@ -422,6 +425,12 @@ pub const COMPACT_SUBCMD_WINDOW: &str = "window";
 
 /// Subcommand name for inspecting current context occupancy and compaction settings (`/compact status`).
 pub const COMPACT_SUBCMD_STATUS: &str = "status";
+
+/// `/compact` subcommand that atomically flushes pending prompt/skill/MCP refreshes into a new epoch.
+pub const COMPACT_SUBCMD_REFRESH: &str = "refresh";
+
+/// Status metric card label showing the active thread's frozen prompt epoch.
+pub const METRIC_LABEL_PROMPT_EPOCH: &str = "Prompt Epoch";
 
 /// Heading marker inserted at the top of structured compacted summary messages.
 pub const COMPACT_HEADER_MARKER: &str = "[Context Compacted]";
@@ -918,6 +927,12 @@ pub const MOBILE_DOWNLOAD_FRAME_THROTTLE_MS: u64 = 200;
 /// Accessible label for the header download-progress pill shown during active release updates.
 pub const SHELL_BTN_UPDATE_PROGRESS_A11Y: &str = "Update download progress";
 
+/// Status metric value shown when the active thread has not yet frozen a prompt epoch.
+pub(crate) const PROMPT_EPOCH_VALUE_UNFROZEN: &str = "Unfrozen";
+
+/// Status metric caption shown when the active thread's frozen prompt matches live definitions.
+pub(crate) const PROMPT_EPOCH_CAPTION_CURRENT: &str = "Up to date";
+
 /// Canonical syntax-highlighting language for shell script previews.
 pub(crate) const FILE_LANG_BASH: &str = "bash";
 
@@ -1285,6 +1300,9 @@ pub(crate) const TKEY_MODEL_PROFILE_ID: &str = "model_profile_id";
 /// JSON field key `output_level` inside `threads.json`.
 pub(crate) const TKEY_OUTPUT_LEVEL: &str = "output_level";
 
+/// JSON field key `prompt_snapshot` inside `threads.json`.
+pub(crate) const TKEY_PROMPT_SNAPSHOT: &str = "prompt_snapshot";
+
 /// Markdown body prefix identifying sub-agent completion reports that must never expose Regenerate.
 pub(crate) const SUBAGENT_REPORT_BODY_PREFIX: &str = "**Sub-agent";
 
@@ -1466,6 +1484,14 @@ pub(crate) const WATCH_MCP_FILE_NAME: &str = "mcp.json";
 /// Workspace dot-directory holding project-local `.euv-agent/mcp.json` overrides.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WATCH_WORKSPACE_DOT_DIR: &str = ".euv-agent";
+
+/// Maximum directory recursion depth when fingerprinting watched skill and rule roots.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_SKILL_DIR_MAX_DEPTH: usize = 6;
+
+/// Maximum filesystem entries collected per watched skill/rule root during hot-reload polling.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_SKILL_DIR_MAX_ENTRIES: usize = 512;
 
 /// Git metadata directory name used to avoid subprocesses outside repositories.
 #[cfg(not(target_arch = "wasm32"))]

@@ -3013,6 +3013,95 @@ fn draw_context_ring_gauge(pct: u8, bounds: Rect, dl: &mut DisplayList, base_tok
     });
 }
 
+/// Mounts a compact clickable pill indicating deferred prompt/skill/MCP updates awaiting the next `/compact refresh`.
+///
+/// # Arguments
+///
+/// - `&str` - Localized concise pill label text.
+/// - `String` - Localized accessibility label explaining the refresh action.
+/// - `f32` - Target pill height in logical pixels.
+/// - `ThemeTokens` - Active resolved theme tokens.
+/// - `ClickFn` - Click callback triggering `/compact refresh`.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted prompt-refresh indicator pill handle.
+fn mount_prompt_refresh_pill<ClickFn>(
+    label: &str,
+    a11y_text: String,
+    chip_h: f32,
+    tokens: ThemeTokens,
+    on_click_fn: ClickFn,
+) -> NodeId
+where
+    ClickFn: Fn(&Event) + 'static,
+{
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let (bg_color, fg_color, border_color, hover_bg): (Color, Color, Color, Color) =
+        resolve_composer_chip_colors(ComposerChipTone::WarningActive, pal);
+    let dot_style: Style = style! {
+        Width::Size(Length::Number(6.0))
+        Height::Size(Length::Number(6.0))
+        Paint::Background(fg_color)
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let lbl_style: Style = style! {
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(fg_color)
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let chip_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Height::Size(Length::Number(chip_h))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Space::Gap(Length::Number(5.0))
+        Space::Padding(Edges::new(0.0, 9.0, 0.0, 7.0))
+        Paint::Background(bg_color)
+        Paint::Border(Border::new(geo.get_border_width(), border_color))
+        Paint::Radius(Length::Number(RADIUS_PILL))
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let label_owned: String = label.to_string();
+    let pill_node: NodeId = view! {
+        row {
+            style: chip_style
+            role: A11yRole::Button
+            a11y_label: a11y_text
+            on_click: on_click_fn
+            row {
+                style: dot_style
+            }
+            text {
+                style: lbl_style
+                { label_owned }
+            }
+        }
+    };
+    let hover_paint: PaintStyle = style! {
+        Paint::Background(hover_bg)
+        Paint::Border(Border::new(geo.get_border_width(), border_color))
+    }
+    .get_paint();
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(pill_node) {
+                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+            }
+        },
+        (),
+    );
+    pill_node
+}
+
 /// Mounts a compact clickable `RADIUS_PILL` context occupancy indicator pairing the GPU annular circular ring gauge with a concise percentage readout.
 ///
 /// # Arguments
@@ -11190,11 +11279,14 @@ pub(crate) fn render_chat_panel(
         (),
     );
     let st_context: AgentClientState = state.clone();
+    let pending_refresh_sig: Signal<PendingPromptRefresh> =
+        state.get_active_pending_prompt_refresh();
+    let locale_refresh_sig: Signal<AppLocale> = state.get_active_locale();
     let build_composer_context_chip = move || -> Vec<NodeId> {
         let prefs_now: UserPreferences = prefs_sig.get();
-        if !prefs_now.get_telemetry().get_show_composer_telemetry() {
-            return Vec::new();
-        }
+        let pending_now: PendingPromptRefresh = pending_refresh_sig.get();
+        let has_pending_refresh: bool = pending_now.any();
+        let show_tele: bool = prefs_now.get_telemetry().get_show_composer_telemetry();
         let _msg_len: usize = messages_sig
             .with(|list: &Vec<ChatMessageData>| list.len())
             .unwrap_or(0);
@@ -11202,24 +11294,55 @@ pub(crate) fn render_chat_panel(
         let _store_len: usize = store_sig
             .with(|st: &ModelConfigStore| st.get_profiles().len())
             .unwrap_or(0);
-        let ctx_pct: u8 = st_context.context_occupancy_pct();
-        if ctx_pct <= CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT {
+        let ctx_pct: u8 = if show_tele {
+            st_context.context_occupancy_pct()
+        } else {
+            0
+        };
+        let show_ring: bool = show_tele && ctx_pct > CHAT_CONTEXT_VISIBLE_THRESHOLD_PCT;
+        if !show_ring && !has_pending_refresh {
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let ctx_win: u64 = st_context.active_context_window_tokens();
-        let st_ctx_ring: AgentClientState = st_context.clone();
-        let ring_pill: NodeId =
-            mount_context_ring_pill(ctx_pct, ctx_win, tb_btn_h, live_tok, move |_: &Event| {
-                if st_ctx_ring.context_occupancy_pct() > 0 {
-                    let _: bool =
-                        st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
-                } else {
-                    st_ctx_ring.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
-                }
-            });
-        mark_chat_nodes_theme_owned(&[ring_pill]);
-        vec![ring_pill]
+        let mut pills: Vec<NodeId> = Vec::with_capacity(2);
+        if show_ring {
+            let ctx_win: u64 = st_context.active_context_window_tokens();
+            let st_ctx_ring: AgentClientState = st_context.clone();
+            let ring_pill: NodeId =
+                mount_context_ring_pill(ctx_pct, ctx_win, tb_btn_h, live_tok, move |_: &Event| {
+                    if st_ctx_ring.context_occupancy_pct() > 0 {
+                        let _: bool =
+                            st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
+                    } else {
+                        st_ctx_ring.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+                    }
+                });
+            pills.push(ring_pill);
+        }
+        if has_pending_refresh {
+            let cur_loc: AppLocale = locale_refresh_sig.get();
+            let pill_label: &str = t(cur_loc, I18N_KEY_CHAT_PROMPT_REFRESH_PILL);
+            let base_a11y: &str = t(cur_loc, I18N_KEY_CHAT_PROMPT_REFRESH_A11Y);
+            let categories: Vec<&'static str> = pending_now.summary_labels();
+            let a11y_text: String = if categories.is_empty() {
+                base_a11y.to_string()
+            } else {
+                format!("{base_a11y} ({})", categories.join(", "))
+            };
+            let st_refresh: AgentClientState = st_context.clone();
+            let refresh_pill: NodeId = mount_prompt_refresh_pill(
+                pill_label,
+                a11y_text,
+                tb_btn_h,
+                live_tok,
+                move |_: &Event| {
+                    let _: bool = st_refresh.compact_active_conversation(COMPACT_TRIGGER_REFRESH);
+                },
+            );
+            pills.push(refresh_pill);
+        }
+        mark_chat_nodes_theme_owned(&pills);
+        pills
     };
     let st_toolbar: AgentClientState = state.clone();
     let build_composer_dynamic_chips = move || -> Vec<NodeId> {

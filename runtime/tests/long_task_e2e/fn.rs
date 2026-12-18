@@ -630,18 +630,19 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
         step10_compact_msg.contains("m-1") && step10_compact_msg.contains("m-4"),
         "TaskCharter milestones must survive compaction 100%"
     );
-    let base_tools_json: String = to_string(reqs[0].get(JKEY_TOOLS).unwrap()).unwrap();
+    let base_tools: &[Value] = reqs[0]
+        .get(JKEY_TOOLS)
+        .and_then(|v: &Value| v.as_array())
+        .unwrap();
+    let base_tools_json: String = to_string(base_tools).unwrap();
     for req_payload in reqs.iter().skip(1) {
         assert_eq!(
             to_string(req_payload.get(JKEY_TOOLS).unwrap()).unwrap(),
             base_tools_json,
-            "preseeded tool schemas must remain byte-identical across the long-running trace"
+            "frozen top-level tool schemas must remain byte-identical across the long-running trace"
         );
     }
-    let base_tool_names: Vec<String> = reqs[0]
-        .get(JKEY_TOOLS)
-        .and_then(|v: &Value| v.as_array())
-        .unwrap()
+    let base_tool_names: Vec<String> = base_tools
         .iter()
         .filter_map(|t: &Value| {
             t.pointer(JPTR_FUNCTION_NAME)
@@ -649,14 +650,20 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
                 .map(str::to_string)
         })
         .collect();
-    for required_tool in [
+    for core_tool in [TOOL_TOOL_SEARCH, TOOL_MCP_INVOKE] {
+        assert!(
+            base_tool_names.iter().any(|n: &String| n == core_tool),
+            "first request must expose deferred-discovery core tool {core_tool}"
+        );
+    }
+    for deferred_tool in [
         TOOL_A2A_DISCOVER_AGENT,
         TOOL_A2A_SEND_TASK,
         TOOL_CLIENT_SCHEDULE_CREATE,
     ] {
         assert!(
-            base_tool_names.iter().any(|n: &String| n == required_tool),
-            "first request must preseed {required_tool}"
+            !base_tool_names.iter().any(|n: &String| n == deferred_tool),
+            "extended tool {deferred_tool} must remain deferred out of top-level tools"
         );
     }
     let metrics: &CoordinationMetrics = turn.get_coordination_metrics();
@@ -668,15 +675,17 @@ fn live_15_step_long_running_autonomous_agent_task_over_sse_with_compaction_a2a_
         metrics.get_compaction_tokens_saved() > 0,
         "compaction_tokens_saved must be > 0"
     );
-    assert_eq!(
-        metrics.get_schema_tokens_saved(),
-        0,
-        "fully preseeded schemas leave no deferred schema tokens to save"
+    assert!(
+        metrics.get_schema_tokens_saved() > 0,
+        "deferred extended domains must save schema tokens prior to expansion"
     );
-    assert_eq!(
-        metrics.get_active_tool_count(),
-        metrics.get_total_tool_count(),
-        "all authorized schemas must be emitted from the first request"
+    assert!(
+        metrics.get_active_tool_count() <= metrics.get_total_tool_count(),
+        "active tool count must not exceed total catalog count"
+    );
+    assert!(
+        metrics.get_prompt_refresh_count() >= 1,
+        "mid-turn compaction must flush and increment prompt_refresh_count"
     );
     assert!(
         metrics.get_folded_tokens_saved() > 0,

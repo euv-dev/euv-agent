@@ -52,6 +52,11 @@ pub struct SkillMetadata {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) activation: RuleActivationKind,
+    /// Whether this skill is explicitly pinned by the user for priority description retention in the Tier 0 catalog.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) pinned: bool,
 }
 
 /// Tier 1 active skill or rule together with any lazily loaded Tier 2 resources.
@@ -162,4 +167,29 @@ pub struct ProgressiveContextState {
     #[new(skip)]
     #[serde(default)]
     pub(crate) mcp_servers: Vec<DiscoveredMcpServer>,
+}
+
+/// Persisted 30-day half-life usage decay record for a single external skill identifier.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SkillUsageEntry {
+    /// Decayed exponential usage score recorded at `last_used_epoch_secs`.
+    #[get(type(copy))]
+    pub(crate) score: f64,
+    /// Unix UTC timestamp in seconds when this skill was most recently loaded.
+    #[get(type(copy))]
+    pub(crate) last_used_epoch_secs: u64,
+    /// Cumulative raw number of times this skill was loaded.
+    #[get(type(copy))]
+    pub(crate) use_count: u64,
+}
+
+/// Persistent store (`~/.euv-agent/skill-usage.json`) tracking per-skill 30-day half-life usage scores and pinned identifiers.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SkillUsageStore {
+    /// Per-skill decayed usage records keyed by stable skill identifier.
+    pub(crate) entries: BTreeMap<String, SkillUsageEntry>,
+    /// Explicitly pinned skill identifiers prioritized ahead of usage-ranked skills.
+    pub(crate) pinned_ids: BTreeSet<String>,
 }

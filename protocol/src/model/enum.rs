@@ -104,6 +104,8 @@ pub enum LlmStreamEvent {
     MetricsUpdated(CoordinationMetrics),
     /// Live notification emitted immediately when the agent mounts a dynamic UI component via `render_euv_ui`.
     DynamicUiMounted(DynamicUiBlock),
+    /// Live notification emitted when a thread's frozen prompt epoch is committed after the first provider response or refreshed across compaction.
+    PromptEpochRefreshed(Box<FrozenPromptSnapshot>),
     /// Terminal completion payload containing the finalized turn result or error string.
-    Completed(Result<LlmAgentTurnResult, String>),
+    Completed(Box<Result<LlmAgentTurnResult, String>>),
 }

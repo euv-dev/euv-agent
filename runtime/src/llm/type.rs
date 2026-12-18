@@ -15,3 +15,17 @@ pub type CoordinatedRuntimeContext<'a> = (
     u8,
     u8,
 );
+
+/// Snapshot of live prompt-affecting fingerprints, callable tool names, discovered skill IDs, and combined digest.
+pub type LivePromptStateTuple = (
+    PromptRefreshFingerprints,
+    BTreeSet<String>,
+    BTreeSet<String>,
+    u64,
+);
+
+/// Optional prompt window metadata `(prompt_epoch, prefix_fingerprint)` mixed into `prompt_cache_key`.
+pub type PromptEpochCacheKeyMeta = (u64, u64);
+
+/// Window options tuple `(context_window_tokens, prompt_epoch, is_pending_freeze, now_epoch_ms)` for snapshot creation.
+pub type PromptSnapshotWindowOpts = (u64, u64, bool, u64);

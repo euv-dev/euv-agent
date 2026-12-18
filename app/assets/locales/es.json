@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "Aún no hay instantáneas. Usa Guardar o /snapshot antes de cambios grandes.",
   "chat.snapshots_save": "Guardar",
   "chat.snapshots_restore": "Restaurar",
-  "chat.snapshots_delete": "Eliminar"
+  "chat.snapshots_delete": "Eliminar",
+  "chat.prompt_refresh_pill": "Cambios pendientes",
+  "chat.prompt_refresh_a11y": "Aplicar cambios pendientes del prompt con /compact refresh"
 }

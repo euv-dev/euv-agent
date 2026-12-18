@@ -711,3 +711,363 @@ fn round8_commands_updater_and_snapshot_drawer_full_coverage() {
     let _: io::Result<()> = fs::remove_dir_all(&home);
     let _: io::Result<()> = fs::remove_dir_all(&dl_dir);
 }
+
+#[test]
+fn round9_deferred_prompt_refresh_compact_rollback_notice_status_and_pill() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("r9-app-ws");
+    let home: PathBuf = make_app_temp_dir("r9-app-home");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    assert!(state.active_prompt_snapshot().is_none());
+    state.rescan_progressive_rules();
+    let _: u64 = state.flush_active_thread_prompt_epoch(COMPACT_TRIGGER_REFRESH);
+    let mut snap_e1: FrozenPromptSnapshot = state.active_prompt_snapshot().unwrap();
+    let _: &mut FrozenPromptSnapshot = snap_e1.set_is_pending_freeze(false);
+    state.commit_thread_prompt_snapshot(&tid_a, Some(snap_e1), true);
+    state.recompute_pending_prompt_refresh_for_all_threads();
+    assert_eq!(state.get_active_prompt_epoch().get_untracked(), 1);
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    let skill_dir: PathBuf = ws.join(".agents/skills/r9-hot-skill");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: r9-hot-skill\ndescription: Hot added skill\n---\nHot body",
+    )
+    .unwrap();
+    assert!(state.poll_live_config_hot_reload());
+    assert!(
+        state
+            .get_progressive_state()
+            .get_untracked()
+            .get_discovered()
+            .iter()
+            .any(|m: &SkillMetadata| m.get_id() == "r9-hot-skill")
+    );
+    assert_eq!(
+        state.active_prompt_snapshot().unwrap().get_prompt_epoch(),
+        1
+    );
+    assert!(
+        !state
+            .active_prompt_snapshot()
+            .unwrap()
+            .get_frozen_skill_ids()
+            .contains("r9-hot-skill")
+    );
+    let pending: PendingPromptRefresh = state.get_active_pending_prompt_refresh().get_untracked();
+    assert!(pending.any());
+    assert!(pending.get_skills_changed());
+    assert!(
+        pending
+            .get_added_skills()
+            .contains(&"r9-hot-skill".to_string())
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(r8_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_CHAT_PROMPT_REFRESH_PILL)
+    ));
+    state.submit_user_input("/status");
+    let status_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    let status_text: &str = status_msgs.last().unwrap().get_content().as_str();
+    assert!(status_text.contains("prompt epoch #1"));
+    assert!(status_text.contains("pending"));
+    let grid: DynamicUiBlock = state.build_status_metric_grid();
+    let has_epoch_card: bool = match grid {
+        DynamicUiBlock::MetricGrid { items, .. } => items
+            .iter()
+            .any(|item: &DynamicMetricItem| item.get_label() == METRIC_LABEL_PROMPT_EPOCH),
+        _ => false,
+    };
+    assert!(has_epoch_card);
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "first msg".to_string(),
+        Vec::new(),
+    );
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "second msg".to_string(),
+        Vec::new(),
+    );
+    let mut history: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::User, "first msg".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "second msg".to_string()),
+    ];
+    state.append_pending_availability_notice_if_due(&tid_a, &mut history);
+    assert!(
+        !history[0]
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    assert!(
+        history[1]
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    assert!(
+        state
+            .get_chat_messages()
+            .get_untracked()
+            .last()
+            .unwrap()
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    let mut history_again: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "third msg".to_string(),
+    )];
+    state.append_pending_availability_notice_if_due(&tid_a, &mut history_again);
+    assert!(
+        !history_again[0]
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    let tid_b: String = state.create_new_thread();
+    assert_eq!(state.get_active_prompt_epoch().get_untracked(), 0);
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    assert_ne!(tid_a, tid_b);
+    state.select_thread(&tid_a);
+    assert_eq!(state.get_active_prompt_epoch().get_untracked(), 1);
+    assert!(
+        state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    state.submit_user_input("/compact refresh");
+    assert_eq!(state.get_active_prompt_epoch().get_untracked(), 2);
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    assert!(
+        state
+            .active_prompt_snapshot()
+            .unwrap()
+            .get_frozen_skill_ids()
+            .contains("r9-hot-skill")
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!r8_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_CHAT_PROMPT_REFRESH_PILL)
+    ));
+    let rolled: SessionSnapshotSummary = state
+        .rollback_active_session_to_snapshot("latest")
+        .expect("rollback restores pre-compact epoch");
+    assert_eq!(rolled.get_prompt_epoch(), 1);
+    assert_eq!(state.get_active_prompt_epoch().get_untracked(), 1);
+    assert!(
+        state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    let threads_json: String =
+        fs::read_to_string(home.join(AGENT_CONFIG_DIR_NAME).join("threads.json"))
+            .unwrap_or_default();
+    assert!(threads_json.contains("prompt_snapshot"));
+    state.submit_user_input("/clear");
+    assert!(state.active_prompt_snapshot().is_none());
+    assert_eq!(state.get_active_prompt_epoch().get_untracked(), 0);
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    assert!(state.compact_active_conversation(COMPACT_TRIGGER_REFRESH));
+    assert_eq!(state.get_active_prompt_epoch().get_untracked(), 1);
+    let mut snap_frozen_again: FrozenPromptSnapshot = state.active_prompt_snapshot().unwrap();
+    let _: &mut FrozenPromptSnapshot = snap_frozen_again.set_is_pending_freeze(false);
+    state.commit_thread_prompt_snapshot(&tid_a, Some(snap_frozen_again), true);
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_custom_system_persona("New persona".to_string());
+    state.update_preferences(prefs);
+    assert!(
+        state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .get_persona_changed()
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn round9_app_prompt_refresh_background_cancel_pricing_and_edges() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("r9-app-edge-ws");
+    let home: PathBuf = make_app_temp_dir("r9-app-edge-home");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.commit_thread_prompt_snapshot("", None, false);
+    assert!(state.thread_prompt_snapshot("missing-thread-id").is_none());
+    let unfrozen_grid: DynamicUiBlock = state.build_status_metric_grid();
+    let has_unfrozen: bool = match unfrozen_grid {
+        DynamicUiBlock::MetricGrid { items, .. } => items
+            .iter()
+            .any(|item: &DynamicMetricItem| item.get_label() == METRIC_LABEL_PROMPT_EPOCH),
+        _ => false,
+    };
+    assert!(has_unfrozen);
+    state.submit_user_input("/status");
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    let _: u64 = state.flush_active_thread_prompt_epoch(COMPACT_TRIGGER_REFRESH);
+    let mut snap_e1: FrozenPromptSnapshot = state.active_prompt_snapshot().unwrap();
+    let _: &mut FrozenPromptSnapshot = snap_e1.set_is_pending_freeze(false);
+    state.commit_thread_prompt_snapshot(&tid_a, Some(snap_e1.clone()), true);
+    state.push_chat_turn(ChatRole::User, CHAT_AUTHOR_USER, String::new(), Vec::new());
+    let mut empty_hist: Vec<LlmChatMessage> = Vec::new();
+    state.append_pending_availability_notice_if_due(&tid_a, &mut empty_hist);
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_custom_system_persona("Persona A".to_string());
+    state.update_preferences(prefs.clone());
+    state.append_pending_availability_notice_if_due(&tid_a, &mut empty_hist);
+    let mut fg_empty: Vec<LlmChatMessage> =
+        vec![LlmChatMessage::new(LlmMessageRole::User, String::new())];
+    state.append_pending_availability_notice_if_due(&tid_a, &mut fg_empty);
+    assert!(
+        fg_empty[0]
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "bg hello".to_string(),
+        Vec::new(),
+    );
+    let tid_b: String = state.create_new_thread();
+    assert_ne!(tid_a, tid_b);
+    let _: &mut UserPreferences = prefs.set_custom_system_persona("Persona B".to_string());
+    state.update_preferences(prefs.clone());
+    let mut bg_nonempty: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "bg hello".to_string(),
+    )];
+    state.append_pending_availability_notice_if_due(&tid_a, &mut bg_nonempty);
+    assert!(
+        bg_nonempty[0]
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    state.select_thread(&tid_a);
+    state.push_chat_turn(ChatRole::User, CHAT_AUTHOR_USER, String::new(), Vec::new());
+    state.select_thread(&tid_b);
+    let _: &mut UserPreferences = prefs.set_custom_system_persona("Persona C".to_string());
+    state.update_preferences(prefs);
+    let mut bg_empty: Vec<LlmChatMessage> =
+        vec![LlmChatMessage::new(LlmMessageRole::User, String::new())];
+    state.append_pending_availability_notice_if_due(&tid_a, &mut bg_empty);
+    assert!(
+        bg_empty[0]
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+    );
+    state.select_thread(&tid_a);
+    assert!(state.compact_active_conversation(COMPACT_TRIGGER_AUTO));
+    assert!(!state.compact_active_conversation(COMPACT_TRIGGER_AUTO));
+    let mut priced: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r9-priced".to_string(),
+        "Priced Model".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "http://127.0.0.1:1/v1".to_string(),
+        "sk-priced".to_string(),
+        "priced-m1".to_string(),
+    );
+    let _: &mut ModelProviderProfile = priced.set_pricing(Some(ModelPricingPerMillion::new(
+        2.0,
+        0.5,
+        2.5,
+        8.0,
+        "USD".to_string(),
+    )));
+    let mut store: ModelConfigStore = state.get_model_store().get_untracked();
+    store.upsert_profile(priced, true).unwrap();
+    let _: bool = state.get_model_store().set(store);
+    let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let gen_1: u64 = state.get_active_llm_generation().get();
+    *state.pending_llm_rx.borrow_mut() = Some((gen_1, rx));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::ReasoningDelta("r1".to_string()));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::ReasoningDelta("r2".to_string()));
+    let _: bool = state.poll_pending_llm_turn();
+    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Delta("d1".to_string()));
+    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Delta("d2".to_string()));
+    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::PromptEpochRefreshed(
+        Box::new(snap_e1.clone()),
+    ));
+    assert!(state.poll_pending_llm_turn());
+    let _: bool = state.poll_pending_llm_turn();
+    let mut turn: LlmAgentTurnResult = LlmAgentTurnResult::default();
+    let _: &mut LlmAgentTurnResult = turn
+        .set_model_id("priced-m1".to_string())
+        .set_assistant_markdown("ok reply".to_string())
+        .set_prompt_tokens(1_000)
+        .set_cache_read_tokens(400)
+        .set_completion_tokens(200)
+        .set_model_request_count(2)
+        .set_retry_count(1)
+        .set_prompt_epoch(0);
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::Completed(Box::new(Ok(turn))));
+    assert!(state.poll_pending_llm_turn());
+    let events: Vec<SessionUsageEvent> = state.analytics_store().events_snapshot();
+    assert!(events.iter().any(|ev: &SessionUsageEvent| {
+        ev.get_model_id() == "priced-m1" && ev.get_estimated_cost() > 0.0
+    }));
+    let (tx2, rx2): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
+    let gen_2: u64 = state.get_active_llm_generation().get();
+    *state.pending_llm_rx.borrow_mut() = Some((gen_2, rx2));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx2.send(LlmStreamEvent::PromptEpochRefreshed(Box::new(snap_e1)));
+    state.cancel_active_llm_turn();
+    drop(tx2);
+    drop(app);
+    ReactiveRuntime::reset();
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+    let _: io::Result<()> = fs::remove_dir_all(&home);
+}

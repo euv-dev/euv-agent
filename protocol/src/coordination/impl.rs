@@ -161,6 +161,11 @@ impl ToolDomain {
             Self::SubAgent => TOOL_DOMAIN_SUBAGENT,
             Self::Mcp => TOOL_DOMAIN_MCP,
             Self::A2a => TOOL_DOMAIN_A2A,
+            Self::ComputerUse => TOOL_DOMAIN_COMPUTER_USE,
+            Self::Network => TOOL_DOMAIN_NETWORK,
+            Self::ExternalWrite => TOOL_DOMAIN_EXTERNAL_WRITE,
+            Self::Memory => TOOL_DOMAIN_MEMORY,
+            Self::System => TOOL_DOMAIN_SYSTEM,
         }
     }
 
@@ -194,18 +199,23 @@ impl ToolDomain {
             TOOL_DOMAIN_SUBAGENT | DOMAIN_ALIAS_SWARM => Some(Self::SubAgent),
             TOOL_DOMAIN_MCP => Some(Self::Mcp),
             TOOL_DOMAIN_A2A | DOMAIN_ALIAS_AGENT2AGENT => Some(Self::A2a),
+            TOOL_DOMAIN_COMPUTER_USE | DOMAIN_ALIAS_DESKTOP => Some(Self::ComputerUse),
+            TOOL_DOMAIN_NETWORK | DOMAIN_ALIAS_WEB | DOMAIN_ALIAS_HTTP => Some(Self::Network),
+            TOOL_DOMAIN_EXTERNAL_WRITE | DOMAIN_ALIAS_EXTERNAL => Some(Self::ExternalWrite),
+            TOOL_DOMAIN_MEMORY => Some(Self::Memory),
+            TOOL_DOMAIN_SYSTEM => Some(Self::System),
             _ => None,
         }
     }
 
-    /// Returns `true` when this domain is permitted for strictly read-only roles.
+    /// Returns `true` when this domain is permitted for strictly read-only roles (fail-closed allowlist).
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when the domain cannot mutate workspace files or run shell commands.
+    /// - `bool` - `true` only for strictly read-only domains (`Core`, `WorkspaceRead`, `Analytics`).
     #[must_use]
     pub fn is_read_only_safe(&self) -> bool {
-        !matches!(self, Self::WorkspaceWrite | Self::Shell)
+        matches!(self, Self::Core | Self::WorkspaceRead | Self::Analytics)
     }
 }
 

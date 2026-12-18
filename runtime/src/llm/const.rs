@@ -1212,6 +1212,43 @@ pub const DYNAMIC_UI_HTTP_MAX_BYTES: usize = 262_144;
 pub const ERR_DYNAMIC_UI_URL_SCHEME: &str =
     "dynamic UI HTTP fetch requires an http:// or https:// URL";
 
+/// JSON key specifying the optional 1-based inclusive starting line number for `read_file`.
+pub const JKEY_START_LINE: &str = "start_line";
+
+/// JSON key specifying the optional 1-based inclusive ending line number for `read_file`.
+pub const JKEY_END_LINE: &str = "end_line";
+
+/// JSON key reporting total line count in a ranged `read_file` response.
+pub const JKEY_TOTAL_LINES: &str = "total_lines";
+
+/// JSON key reporting remaining unread line count after `end_line` in a ranged `read_file` response.
+pub const JKEY_REMAINING_LINES: &str = "remaining_lines";
+
+/// JSON key reporting exact total matching line count in `search_files` responses.
+pub const JKEY_TOTAL_MATCHES: &str = "total_matches";
+
+/// JSON key reporting whether a tool payload list or slice was truncated.
+pub const JKEY_TRUNCATED: &str = "truncated";
+
+/// JSON key carrying a single skill's Tier 1 Markdown body in `load_skill` tool responses.
+pub const JKEY_BODY_MARKDOWN: &str = "body_markdown";
+
+/// JSON key carrying sorted Tier 2 auxiliary resource paths in `load_skill` tool responses.
+pub const JKEY_RESOURCE_PATHS: &str = "resource_paths";
+
+/// JSON key carrying detected source language in ranged `read_file` responses.
+pub const JKEY_LANGUAGE: &str = "language";
+
+/// JSON key carrying total file size in bytes in ranged `read_file` responses.
+pub const JKEY_BYTE_LEN: &str = "byte_len";
+
+/// Default context window token count assumed when legacy callers render the skill catalog without a profile window.
+pub const DEFAULT_SKILL_CATALOG_WINDOW_TOKENS: u64 = 128_000;
+
+/// Subdirectory inside the host temporary directory holding spilled untruncated tool outputs.
+#[cfg(not(target_arch = "wasm32"))]
+pub const TOOL_OUTPUT_SPILL_DIR_NAME: &str = "euv-agent-tool-outputs";
+
 pub(crate) const PARAM_DESC_DYN_APP_ID_OPT: &str =
     "Optional target dynamic app_id (omit to inspect all mounted dynamic apps or run headlessly).";
 pub(crate) const PARAM_DESC_DYN_EVENT_TYPE: &str = "Optional event type filter: click, scroll, input, toggle, slider, select, tab, custom, or logic_run.";
@@ -1660,3 +1697,37 @@ pub(crate) const STREAM_ERR_CANCELLED: &str = "LLM stream cancelled";
 /// Error diagnostic when an in-flight live LLM stream exceeds its idle read timeout.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const STREAM_ERR_IDLE_TIMEOUT: &str = "LLM stream idle timeout exceeded";
+
+/// Parameter description for `read_file.start_line`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_START_LINE: &str =
+    "Optional 1-based inclusive starting line number to read.";
+
+/// Parameter description for `read_file.end_line`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_END_LINE: &str =
+    "Optional 1-based inclusive ending line number to read.";
+
+/// Recovery hint emitted when `edit_file` rejects a file exceeding `MAX_EDIT_FILE_BYTES`.
+pub(crate) const HINT_EDIT_FILE_TOO_LARGE: &str = "Inspect the file using read_file with start_line/end_line or apply a targeted edit via run_command.";
+
+/// Recovery hint emitted when `load_skill` cannot load a missing or removed skill.
+pub(crate) const HINT_SKILL_UNAVAILABLE_PENDING_COMPACT: &str =
+    "Run /compact refresh to reload discovered external skills if this skill was added or removed.";
+
+/// Filename prefix for spilled oversized tool output files.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_OUTPUT_SPILL_PREFIX: &str = "tool-output-";
+
+/// Filename extension for spilled oversized tool output files.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_OUTPUT_SPILL_EXT: &str = "txt";
+
+/// Minimum `max_chars` budget required before `budget_tool_output` spills truncated payloads to disk with a recovery pointer (keeps tiny inline budgets compact).
+pub(crate) const TOOL_OUTPUT_SPILL_MIN_BUDGET_CHARS: usize = 512;
+
+/// ASCII Group Separator delimiting prompt epoch and prefix fingerprint inside `prompt_cache_key`.
+pub(crate) const CACHE_KEY_SEP_EPOCH: &[u8] = b"\x1d";
+
+/// Default binary file preview placeholder prefix produced by `read_workspace_file`.
+pub(crate) const BINARY_PREVIEW_PREFIX: &str = "[Binary file";

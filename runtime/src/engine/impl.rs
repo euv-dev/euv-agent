@@ -172,6 +172,85 @@ impl AgentRuntimeEngine {
         guard.user_home_path().map(Path::to_path_buf)
     }
 
+    /// Returns a read-only clone of the currently cached [`ProgressiveContextState`] without triggering a filesystem rescan or mutating active skills.
+    ///
+    /// # Returns
+    ///
+    /// - `ProgressiveContextState` - Cached progressive disclosure snapshot.
+    #[must_use]
+    pub fn progressive_snapshot(&self) -> ProgressiveContextState {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_progressive().clone()
+    }
+
+    /// Reads a single discovered or active external skill into a compact JSON payload (`{ ok, skill_id, name, body_markdown, resource_paths }`) without dumping the full [`ProgressiveContextState`] or mutating shared cross-thread `active_skills`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Discovered or active external skill identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, (String, String)>` - Compact single-skill JSON payload or `(error_code, message)` pair.
+    pub fn read_single_skill_for_tool(&self, skill_id: &str) -> Result<Value, (String, String)> {
+        let trimmed: &str = skill_id.trim();
+        let (cached_hit, meta_hit): (Option<LoadedSkill>, Option<SkillMetadata>) = {
+            let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+            let prog: &ProgressiveContextState = guard.get_progressive();
+            let active: Option<LoadedSkill> = prog.get_active_skills().get(trimmed).cloned();
+            let meta: Option<SkillMetadata> = prog
+                .get_discovered()
+                .iter()
+                .find(|item: &&SkillMetadata| item.get_id() == trimmed)
+                .cloned();
+            (active, meta)
+        };
+        let (meta, body_markdown): (SkillMetadata, String) = if let Some(loaded) = cached_hit {
+            (
+                loaded.get_metadata().clone(),
+                loaded.get_body_markdown().clone(),
+            )
+        } else if let Some(meta) = meta_hit {
+            let raw: String =
+                fs::read_to_string(meta.get_entry_path()).map_err(|_: io::Error| {
+                    (
+                        ERR_CODE_TOOL_UNAVAILABLE_PENDING_COMPACT.to_string(),
+                        ERR_READ_SKILL_FAILED.to_string(),
+                    )
+                })?;
+            let parsed: ParsedFrontmatter = ParsedFrontmatter::parse(&raw);
+            let body: String = if parsed.get_body().trim().is_empty() {
+                raw
+            } else {
+                parsed.get_body().clone()
+            };
+            (meta, body)
+        } else {
+            return Err((
+                ERR_CODE_TOOL_UNAVAILABLE_PENDING_COMPACT.to_string(),
+                ERR_SKILL_NOT_DISCOVERED.to_string(),
+            ));
+        };
+        let mut resources_sorted: Vec<String> = meta.get_resource_paths().clone();
+        resources_sorted.sort();
+        let resource_vals: Vec<Value> = resources_sorted.into_iter().map(Value::String).collect();
+        let mut obj: Map<String, Value> = Map::new();
+        let _: Option<Value> = obj.insert(JKEY_OK.to_string(), Value::Bool(true));
+        let _: Option<Value> = obj.insert(
+            JKEY_SKILL_ID.to_string(),
+            Value::String(meta.get_id().clone()),
+        );
+        let _: Option<Value> = obj.insert(
+            JKEY_NAME.to_string(),
+            Value::String(meta.get_name().clone()),
+        );
+        let _: Option<Value> =
+            obj.insert(JKEY_BODY_MARKDOWN.to_string(), Value::String(body_markdown));
+        let _: Option<Value> =
+            obj.insert(JKEY_RESOURCE_PATHS.to_string(), Value::Array(resource_vals));
+        Ok(Value::Object(obj))
+    }
+
     /// Updates the configured user home directory for this runtime engine and immediately rescans Tier 0 progressive rules and skills.
     ///
     /// # Arguments

@@ -183,6 +183,10 @@ pub struct CoordinationMetrics {
     #[get(type(copy))]
     #[serde(default)]
     pub(crate) total_prompt_tokens: u64,
+    /// Total compaction-boundary prompt epoch refreshes committed across this thread or turn.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) prompt_refresh_count: u64,
 }
 
 /// Immutable UI-friendly snapshot of the shared coordination blackboard (active territory leases and verified facts).

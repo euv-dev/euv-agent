@@ -9,7 +9,6 @@ use super::*;
 /// # Returns
 ///
 /// - `Value` - Constructed JSON object value.
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn mcp_json_obj(entries: Vec<(&str, Value)>) -> Value {
     let mut map: Map<String, Value> = Map::with_capacity(entries.len());
@@ -82,7 +81,6 @@ pub(crate) fn parse_mcp_sse_or_json_response(body: &str) -> Result<Value, String
 /// # Returns
 ///
 /// - `Value` - OpenAI-compatible function tool schema JSON object.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn mcp_discovered_tool_to_openai_schema(tool: &McpDiscoveredTool) -> Value {
     let params_val: Value = from_str::<Value>(tool.get_input_schema_json())
@@ -129,7 +127,7 @@ pub(crate) fn mcp_discovered_tool_to_openai_schema(tool: &McpDiscoveredTool) -> 
 /// - `Value` - Complete JSON-RPC 2.0 request object.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn build_mcp_jsonrpc_request(id: u64, method: &str, params: Value) -> Value {
+pub(crate) fn build_mcp_jsonrpc_request(id: u64, method: &str, params: Value) -> Value {
     mcp_json_obj(vec![
         (
             MCP_CLI_KEY_JSONRPC,
@@ -148,7 +146,7 @@ fn build_mcp_jsonrpc_request(id: u64, method: &str, params: Value) -> Value {
 /// - `Value` - MCP `initialize` params JSON object.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn build_mcp_initialize_params() -> Value {
+pub(crate) fn build_mcp_initialize_params() -> Value {
     mcp_json_obj(vec![
         (
             MCP_CLI_KEY_PROTOCOL_VERSION,
@@ -175,7 +173,7 @@ fn build_mcp_initialize_params() -> Value {
 /// - `Value` - JSON-RPC 2.0 notification object.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn build_mcp_initialized_notification() -> Value {
+pub(crate) fn build_mcp_initialized_notification() -> Value {
     mcp_json_obj(vec![
         (
             MCP_CLI_KEY_JSONRPC,
@@ -199,7 +197,7 @@ fn build_mcp_initialized_notification() -> Value {
 ///
 /// - `Result<Value, String>` - Unwrapped `result` value or formatted JSON-RPC error.
 #[cfg(not(target_arch = "wasm32"))]
-fn unwrap_mcp_jsonrpc_result(resp: &Value, context: &str) -> Result<Value, String> {
+pub(crate) fn unwrap_mcp_jsonrpc_result(resp: &Value, context: &str) -> Result<Value, String> {
     if let Some(err_obj) = resp.get(MCP_CLI_KEY_ERROR)
         && !err_obj.is_null()
     {
@@ -319,7 +317,10 @@ fn format_mcp_tool_call_result(context: &str, result_val: &Value) -> Result<Stri
 ///
 /// - `Result<(), String>` - `Ok(())` after flushing or write error.
 #[cfg(not(target_arch = "wasm32"))]
-fn write_stdio_jsonrpc_line(stdin: &mut ChildStdin, payload: &Value) -> Result<(), String> {
+pub(crate) fn write_stdio_jsonrpc_line(
+    stdin: &mut ChildStdin,
+    payload: &Value,
+) -> Result<(), String> {
     let encoded: String = to_string(payload)
         .map_err(|err: Error| format!("encode MCP stdio JSON-RPC failed: {err}"))?;
     stdin
@@ -344,7 +345,7 @@ fn write_stdio_jsonrpc_line(stdin: &mut ChildStdin, payload: &Value) -> Result<(
 ///
 /// - `Result<Value, String>` - Matching JSON-RPC response object or EOF/parse error.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_stdio_jsonrpc_response(
+pub(crate) fn read_stdio_jsonrpc_response(
     reader: &mut BufReader<ChildStdout>,
     expected_id: u64,
 ) -> Result<Value, String> {
@@ -375,23 +376,73 @@ fn read_stdio_jsonrpc_response(
     Err(ERR_MCP_INVALID_RESPONSE.to_string())
 }
 
-/// Executes a full `initialize` -> `notifications/initialized` -> `<method>` JSON-RPC 2.0 session against a local `stdio` MCP server child process and terminates the process cleanly.
+/// Returns the process-wide lazily initialized persistent `stdio` MCP connection pool.
+///
+/// # Returns
+///
+/// - `&'static McpStdioPool` - Shared persistent `stdio` MCP connection pool.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn shared_mcp_stdio_pool() -> &'static McpStdioPool {
+    SHARED_MCP_STDIO_POOL.get_or_init(McpStdioPool::default)
+}
+
+/// Mixes `bytes` followed by [`MCP_HASH_SEP_BYTE`] into a running FNV-1a 64-bit hash.
+///
+/// # Arguments
+///
+/// - `&mut u64` - Running FNV-1a 64-bit digest.
+/// - `&[u8]` - Input byte slice to absorb.
+#[cfg(not(target_arch = "wasm32"))]
+fn fnv1a_update_field(hash: &mut u64, bytes: &[u8]) {
+    for byte in bytes.iter() {
+        *hash ^= u64::from(*byte);
+        *hash = hash.wrapping_mul(MCP_HASH_FNV_PRIME);
+    }
+    *hash ^= u64::from(MCP_HASH_SEP_BYTE);
+    *hash = hash.wrapping_mul(MCP_HASH_FNV_PRIME);
+}
+
+/// Computes a deterministic FNV-1a 64-bit fingerprint over `spec`'s name, command, arguments, and environment.
+///
+/// # Arguments
+///
+/// - `&McpServerSpec` - Stdio MCP server specification to hash.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic configuration hash used to invalidate stale pooled sessions on spec change.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn compute_mcp_spec_hash(spec: &McpServerSpec) -> u64 {
+    let mut hash: u64 = MCP_HASH_FNV_OFFSET;
+    fnv1a_update_field(&mut hash, spec.get_name().trim().as_bytes());
+    fnv1a_update_field(&mut hash, spec.get_command_or_url().trim().as_bytes());
+    fnv1a_update_field(&mut hash, &(spec.get_args().len() as u64).to_le_bytes());
+    for arg in spec.get_args().iter() {
+        fnv1a_update_field(&mut hash, arg.as_bytes());
+    }
+    fnv1a_update_field(&mut hash, &(spec.get_env().len() as u64).to_le_bytes());
+    for (env_key, env_val) in spec.get_env().iter() {
+        fnv1a_update_field(&mut hash, env_key.as_bytes());
+        fnv1a_update_field(&mut hash, env_val.as_bytes());
+    }
+    hash
+}
+
+/// Spawns a local `stdio` MCP server child process and completes the `initialize` -> `notifications/initialized` handshake.
 ///
 /// # Arguments
 ///
 /// - `&McpServerSpec` - Stdio MCP server command, args, and environment specification.
-/// - `&str` - Post-handshake MCP method (`tools/list` or `tools/call`).
-/// - `Value` - Method parameters JSON object.
 ///
 /// # Returns
 ///
-/// - `Result<Value, String>` - Unwrapped JSON-RPC `result` object from `<method>` or transport/protocol error.
+/// - `Result<PooledStdioSession, String>` - Ready initialized session (whose `Drop` kills and reaps the child) or spawn/handshake error.
 #[cfg(not(target_arch = "wasm32"))]
-fn run_stdio_mcp_session(
+pub(crate) fn spawn_and_init_stdio_session(
     spec: &McpServerSpec,
-    method: &str,
-    params: Value,
-) -> Result<Value, String> {
+) -> Result<PooledStdioSession, String> {
     let command: &str = spec.get_command_or_url().trim();
     if command.is_empty() {
         return Err(ERR_MCP_EMPTY_TARGET.to_string());
@@ -409,35 +460,32 @@ fn run_stdio_mcp_session(
             spec.get_name()
         )
     })?;
-    let outcome: Result<Value, String> =
-        (|| -> Result<Value, String> {
-            let mut stdin: ChildStdin = child.stdin.take().ok_or_else(|| {
-                format!("MCP stdio server `{}` missing stdin pipe", spec.get_name())
-            })?;
-            let stdout: ChildStdout = child.stdout.take().ok_or_else(|| {
-                format!("MCP stdio server `{}` missing stdout pipe", spec.get_name())
-            })?;
-            let mut reader: BufReader<ChildStdout> = BufReader::new(stdout);
-            let init_req: Value = build_mcp_jsonrpc_request(
-                MCP_REQ_ID_INITIALIZE,
-                MCP_CLIENT_METHOD_INITIALIZE,
-                build_mcp_initialize_params(),
-            );
-            write_stdio_jsonrpc_line(&mut stdin, &init_req)?;
-            let init_resp: Value = read_stdio_jsonrpc_response(&mut reader, MCP_REQ_ID_INITIALIZE)?;
-            let _: Value =
-                unwrap_mcp_jsonrpc_result(&init_resp, &format!("{} initialize", spec.get_name()))?;
-            let notif: Value = build_mcp_initialized_notification();
-            write_stdio_jsonrpc_line(&mut stdin, &notif)?;
-            let op_req: Value = build_mcp_jsonrpc_request(MCP_REQ_ID_OPERATION, method, params);
-            write_stdio_jsonrpc_line(&mut stdin, &op_req)?;
-            let op_resp: Value = read_stdio_jsonrpc_response(&mut reader, MCP_REQ_ID_OPERATION)?;
-            drop(stdin);
-            unwrap_mcp_jsonrpc_result(&op_resp, &format!("{} {method}", spec.get_name()))
-        })();
-    let _: Result<(), io::Error> = child.kill();
-    let _: Result<ExitStatus, io::Error> = child.wait();
-    outcome
+    let pid: u32 = child.id();
+    let Some(stdin) = child.stdin.take() else {
+        let _: Result<(), io::Error> = child.kill();
+        let _: Result<ExitStatus, io::Error> = child.wait();
+        return Err(format!(
+            "MCP stdio server `{}` missing stdin pipe",
+            spec.get_name()
+        ));
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _: Result<(), io::Error> = child.kill();
+        let _: Result<ExitStatus, io::Error> = child.wait();
+        return Err(format!(
+            "MCP stdio server `{}` missing stdout pipe",
+            spec.get_name()
+        ));
+    };
+    let mut session: PooledStdioSession = PooledStdioSession {
+        child,
+        stdin,
+        reader: BufReader::new(stdout),
+        next_req_id: MCP_REQ_ID_OPERATION,
+        pid,
+    };
+    session.handshake(spec.get_name())?;
+    Ok(session)
 }
 
 /// Sends a single HTTP JSON-RPC 2.0 POST request to an MCP HTTP endpoint, returning `(parsed_response_opt, optional_session_id)`.
@@ -537,22 +585,24 @@ fn run_http_mcp_session(
     unwrap_mcp_jsonrpc_result(&op_resp, &format!("{} {method}", spec.get_name()))
 }
 
-/// Discovers tools exposed by an MCP server (`stdio` or `http`) via real JSON-RPC 2.0 `initialize` -> `notifications/initialized` -> `tools/list`.
+/// Discovers tools exposed by an MCP server (`stdio` via `pool` or `http`) using JSON-RPC 2.0 `tools/list`.
 ///
 /// # Arguments
 ///
 /// - `&McpServerSpec` - Target MCP server transport and connection specification.
+/// - `&McpStdioPool` - Persistent `stdio` connection pool reused across calls on native targets.
 ///
 /// # Returns
 ///
 /// - `Result<Vec<McpDiscoveredTool>, String>` - List of discovered tools or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn discover_mcp_server_tools(
+pub(crate) fn discover_mcp_server_tools_with_pool(
     spec: &McpServerSpec,
+    pool: &McpStdioPool,
 ) -> Result<Vec<McpDiscoveredTool>, String> {
     let result_val: Value = match spec.get_transport() {
         McpTransportKind::Stdio => {
-            run_stdio_mcp_session(spec, MCP_CLIENT_METHOD_TOOLS_LIST, mcp_json_obj(Vec::new()))?
+            pool.call(spec, MCP_CLIENT_METHOD_TOOLS_LIST, mcp_json_obj(Vec::new()))?
         }
         McpTransportKind::Http => {
             run_http_mcp_session(spec, MCP_CLIENT_METHOD_TOOLS_LIST, mcp_json_obj(Vec::new()))?
@@ -561,24 +611,65 @@ pub(crate) fn discover_mcp_server_tools(
     Ok(parse_mcp_tools_list_result(spec.get_name(), &result_val))
 }
 
-/// WebAssembly stub rejecting MCP tool discovery cleanly.
+/// WebAssembly stub rejecting pooled MCP tool discovery cleanly.
 ///
 /// # Arguments
 ///
 /// - `&McpServerSpec` - Ignored MCP server specification on WebAssembly.
+/// - `&McpStdioPool` - Ignored connection pool handle on WebAssembly.
 ///
 /// # Returns
 ///
 /// - `Result<Vec<McpDiscoveredTool>, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn discover_mcp_server_tools(
+pub(crate) fn discover_mcp_server_tools_with_pool(
     spec: &McpServerSpec,
+    pool: &McpStdioPool,
 ) -> Result<Vec<McpDiscoveredTool>, String> {
-    let _: &McpServerSpec = spec;
+    let _: (&McpServerSpec, &McpStdioPool) = (spec, pool);
     Err(ERR_MCP_WASM_UNSUPPORTED.to_string())
 }
 
-/// Invokes a named tool on an MCP server (`stdio` or `http`) via real JSON-RPC 2.0 `initialize` -> `notifications/initialized` -> `tools/call`.
+/// Invokes a named tool on an MCP server (`stdio` via `pool` or `http`) using JSON-RPC 2.0 `tools/call`.
+///
+/// # Arguments
+///
+/// - `&McpServerSpec` - Target MCP server transport and connection specification.
+/// - `&str` - Tool function name exposed by the MCP server.
+/// - `&Value` - JSON arguments object forwarded under `params.arguments`.
+/// - `&McpStdioPool` - Persistent `stdio` connection pool reused across calls on native targets.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Rendered tool result text/JSON or error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn call_mcp_server_tool_with_pool(
+    spec: &McpServerSpec,
+    tool_name: &str,
+    args: &Value,
+    pool: &McpStdioPool,
+) -> Result<String, String> {
+    let trimmed_tool: &str = tool_name.trim();
+    if trimmed_tool.is_empty() {
+        return Err(ERR_MCP_EMPTY_TOOL_NAME.to_string());
+    }
+    let normalized_args: Value = if args.is_object() {
+        args.clone()
+    } else {
+        mcp_json_obj(Vec::new())
+    };
+    let params: Value = mcp_json_obj(vec![
+        (MCP_CLI_KEY_NAME, Value::String(trimmed_tool.to_string())),
+        (MCP_CLI_KEY_ARGUMENTS, normalized_args),
+    ]);
+    let result_val: Value = match spec.get_transport() {
+        McpTransportKind::Stdio => pool.call(spec, MCP_CLIENT_METHOD_TOOLS_CALL, params)?,
+        McpTransportKind::Http => run_http_mcp_session(spec, MCP_CLIENT_METHOD_TOOLS_CALL, params)?,
+    };
+    format_mcp_tool_call_result(&format!("{}:{trimmed_tool}", spec.get_name()), &result_val)
+}
+
+/// Invokes a named tool on an MCP server (`stdio` via the shared pool or `http`) using JSON-RPC 2.0 `tools/call`.
 ///
 /// # Arguments
 ///
@@ -595,45 +686,28 @@ pub(crate) fn call_mcp_server_tool(
     tool_name: &str,
     args: &Value,
 ) -> Result<String, String> {
-    let trimmed_tool: &str = tool_name.trim();
-    if trimmed_tool.is_empty() {
-        return Err(ERR_MCP_EMPTY_TOOL_NAME.to_string());
-    }
-    let normalized_args: Value = if args.is_object() {
-        args.clone()
-    } else {
-        mcp_json_obj(Vec::new())
-    };
-    let params: Value = mcp_json_obj(vec![
-        (MCP_CLI_KEY_NAME, Value::String(trimmed_tool.to_string())),
-        (MCP_CLI_KEY_ARGUMENTS, normalized_args),
-    ]);
-    let result_val: Value = match spec.get_transport() {
-        McpTransportKind::Stdio => {
-            run_stdio_mcp_session(spec, MCP_CLIENT_METHOD_TOOLS_CALL, params)?
-        }
-        McpTransportKind::Http => run_http_mcp_session(spec, MCP_CLIENT_METHOD_TOOLS_CALL, params)?,
-    };
-    format_mcp_tool_call_result(&format!("{}:{trimmed_tool}", spec.get_name()), &result_val)
+    call_mcp_server_tool_with_pool(spec, tool_name, args, shared_mcp_stdio_pool())
 }
 
-/// WebAssembly stub rejecting MCP tool invocation cleanly.
+/// WebAssembly stub rejecting pooled MCP tool invocation cleanly.
 ///
 /// # Arguments
 ///
 /// - `&McpServerSpec` - Ignored MCP server specification on WebAssembly.
 /// - `&str` - Ignored tool name on WebAssembly.
 /// - `&Value` - Ignored arguments on WebAssembly.
+/// - `&McpStdioPool` - Ignored connection pool handle on WebAssembly.
 ///
 /// # Returns
 ///
 /// - `Result<String, String>` - Unsupported error diagnostic on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn call_mcp_server_tool(
+pub(crate) fn call_mcp_server_tool_with_pool(
     spec: &McpServerSpec,
     tool_name: &str,
     args: &Value,
+    pool: &McpStdioPool,
 ) -> Result<String, String> {
-    let _: (&McpServerSpec, &str, &Value) = (spec, tool_name, args);
+    let _: (&McpServerSpec, &str, &Value, &McpStdioPool) = (spec, tool_name, args, pool);
     Err(ERR_MCP_WASM_UNSUPPORTED.to_string())
 }

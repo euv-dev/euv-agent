@@ -1040,6 +1040,10 @@ impl AgentClientState {
             last_download_frame_pump: Rc::new(Cell::new(None)),
             sandbox_engine,
             active_workflow_engine: Rc::new(RefCell::new(None)),
+            active_prompt_epoch: Signal::new(0),
+            active_pending_prompt_refresh: Signal::new(PendingPromptRefresh::default()),
+            pending_thread_switch_count: Rc::new(Cell::new(0)),
+            last_followup_user_tokens: Rc::new(RefCell::new(BTreeMap::new())),
         };
         client.set_release_update_download_dir(
             client
@@ -1470,7 +1474,9 @@ impl AgentClientState {
         if let Some(prev) = existing_prev {
             let _: &mut ThreadSessionIsolation = iso
                 .set_model_profile_id(prev.try_get_model_profile_id().clone())
-                .set_output_level(prev.try_get_output_level());
+                .set_output_level(prev.try_get_output_level())
+                .set_prompt_snapshot(prev.try_get_prompt_snapshot().cloned())
+                .set_pending_prompt_refresh(prev.get_pending_prompt_refresh().clone());
         }
         let _: Option<ThreadSessionIsolation> =
             session_isolations.borrow_mut().insert(active_id, iso);
@@ -1647,6 +1653,8 @@ impl AgentClientState {
                     .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone());
                 let out_lvl_opt: Option<ChatOutputLevel> =
                     thread_opt.and_then(|t: &AgentConversationThread| t.try_get_output_level());
+                let prompt_snap_opt: Option<FrozenPromptSnapshot> = thread_opt
+                    .and_then(|t: &AgentConversationThread| t.try_get_prompt_snapshot().cloned());
                 let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
                 let _: &mut ThreadSessionIsolation = fresh
                     .set_permission_mode(self.get_permission_policy().get_untracked().get_mode())
@@ -1662,7 +1670,9 @@ impl AgentClientState {
                     .set_last_context_tokens(0)
                     .set_workspace_path(ws_opt)
                     .set_model_profile_id(model_opt)
-                    .set_output_level(out_lvl_opt);
+                    .set_output_level(out_lvl_opt)
+                    .set_prompt_snapshot(prompt_snap_opt)
+                    .set_pending_prompt_refresh(PendingPromptRefresh::default());
                 let _: Option<ThreadSessionIsolation> = session_isolations
                     .borrow_mut()
                     .insert(thread_id.to_string(), fresh.clone());
@@ -1700,6 +1710,15 @@ impl AgentClientState {
             .set(restored.get_last_turn_elapsed_ms());
         self.get_last_context_tokens()
             .set(restored.get_last_context_tokens());
+        let restored_epoch: u64 = restored
+            .try_get_prompt_snapshot()
+            .map_or(0, FrozenPromptSnapshot::get_prompt_epoch);
+        let _: bool = self
+            .get_active_prompt_epoch()
+            .set_if_changed(restored_epoch);
+        let _: bool = self
+            .get_active_pending_prompt_refresh()
+            .set_if_changed(restored.get_pending_prompt_refresh().clone());
         if let Some(model_id) = restored
             .try_get_model_profile_id()
             .clone()
@@ -1894,6 +1913,29 @@ impl AgentClientState {
             }
             entry.set_chat_execution_mode(self.get_chat_execution_mode().get_untracked());
             entry.set_composer_draft(self.get_composer_draft().get_untracked());
+            {
+                let Self {
+                    session_isolations, ..
+                } = self;
+                if let Ok(map) = session_isolations.try_borrow()
+                    && let Some(iso) = map.get(active_id.as_str())
+                {
+                    let iso_snap: Option<&FrozenPromptSnapshot> = iso.try_get_prompt_snapshot();
+                    let entry_snap: Option<&FrozenPromptSnapshot> = entry.try_get_prompt_snapshot();
+                    let same_snap: bool = match (iso_snap, entry_snap) {
+                        (None, None) => true,
+                        (Some(lhs), Some(rhs)) => {
+                            lhs.get_prompt_epoch() == rhs.get_prompt_epoch()
+                                && lhs.get_prefix_fingerprint() == rhs.get_prefix_fingerprint()
+                                && lhs.get_is_pending_freeze() == rhs.get_is_pending_freeze()
+                        }
+                        _ => false,
+                    };
+                    if !same_snap {
+                        entry.set_prompt_snapshot(iso_snap.cloned());
+                    }
+                }
+            }
             if !entry.get_execution_target().is_remote() && entry.try_get_workspace_path().is_none()
             {
                 let cur_ws: String = self.get_workspace_path().get_untracked();
@@ -2371,6 +2413,7 @@ impl AgentClientState {
     pub fn select_thread(&self, thread_id: &str) {
         self.reveal_chrome();
         self.adopt_legacy_test_llm_slot();
+        let prev_active_id: String = self.get_active_thread_id().get_untracked();
         self.sync_active_thread_snapshot_inner(false);
         let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
         if let Some(target) = threads
@@ -2378,6 +2421,14 @@ impl AgentClientState {
             .find(|item: &&AgentConversationThread| item.get_id().as_str() == thread_id)
         {
             let target_id: String = target.get_id().clone();
+            if prev_active_id != target_id {
+                let Self {
+                    pending_thread_switch_count,
+                    ..
+                } = self;
+                pending_thread_switch_count
+                    .set(pending_thread_switch_count.get().saturating_add(1));
+            }
             let prev_target: ThreadExecutionTarget =
                 self.get_active_thread_target().get_untracked();
             let next_target: ThreadExecutionTarget = target.get_execution_target().clone();
@@ -2962,6 +3013,7 @@ impl AgentClientState {
         }
         self.sync_voice_engine_fallback_credentials();
         self.sync_pc_bridge_active_model();
+        self.recompute_pending_prompt_refresh_for_all_threads();
         self.refresh_composer_telemetry();
     }
 
@@ -4226,7 +4278,8 @@ impl AgentClientState {
                         }
                         Ok(LlmStreamEvent::ToolStarted(_))
                         | Ok(LlmStreamEvent::CharterUpdated(_))
-                        | Ok(LlmStreamEvent::MetricsUpdated(_)) => {}
+                        | Ok(LlmStreamEvent::MetricsUpdated(_))
+                        | Ok(LlmStreamEvent::PromptEpochRefreshed(_)) => {}
                         Ok(LlmStreamEvent::Completed(_))
                         | Err(TryRecvError::Empty)
                         | Err(TryRecvError::Disconnected) => break,
@@ -4503,7 +4556,6 @@ impl AgentClientState {
         {
             self.adopt_legacy_test_llm_slot();
             let cc_handled: bool = self.poll_client_control_requests();
-            let active_id: String = self.get_active_thread_id().get_untracked();
             let mut live_ticks: Vec<LiveThreadTick> = Vec::new();
             let mut finished_turns: Vec<FinishedThreadTurn> = Vec::new();
             {
@@ -4512,200 +4564,206 @@ impl AgentClientState {
                 } = self;
                 let mut runs_map: RefMut<'_, BTreeMap<String, ActiveThreadRun>> =
                     active_thread_runs.borrow_mut();
-                let thread_ids: Vec<String> = runs_map.keys().cloned().collect();
-                for tid in thread_ids.into_iter() {
+                let mut finished_ids: Vec<String> = Vec::new();
+                for (tid, run) in runs_map.iter_mut() {
                     let mut delta_chunk: String = String::new();
                     let mut reasoning_chunk: String = String::new();
                     let mut tool_notice: Option<String> = None;
                     let mut call_events: Vec<(bool, AgentCallRecord)> = Vec::new();
                     let mut live_charter_update: Option<TaskCharter> = None;
                     let mut live_metrics_update: Option<CoordinationMetrics> = None;
+                    let mut live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>> = None;
                     let mut newly_mounted_blocks: Vec<DynamicUiBlock> = Vec::new();
                     let mut completed_outcome: Option<LlmTurnOutcome> = None;
-                    let mut live_tick_opt: Option<LiveThreadTick> = None;
-                    if let Some(run) = runs_map.get_mut(&tid) {
-                        loop {
-                            match run.get_rx().try_recv() {
-                                Ok(LlmStreamEvent::Delta(chunk)) => {
+                    loop {
+                        match run.get_rx().try_recv() {
+                            Ok(LlmStreamEvent::Delta(chunk)) => {
+                                run.get_mut_streaming_text().push_str(&chunk);
+                                push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
+                                if delta_chunk.is_empty() {
+                                    delta_chunk = chunk;
+                                } else {
                                     delta_chunk.push_str(&chunk);
-                                    run.get_mut_streaming_text().push_str(&chunk);
-                                    push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
+                                }
+                                if run.get_active_tool_hint().as_str() != THREAD_RUN_HINT_STREAMING
+                                {
                                     let _: &mut ActiveThreadRun = run.set_active_tool_hint(
                                         THREAD_RUN_HINT_STREAMING.to_string(),
                                     );
                                 }
-                                Ok(LlmStreamEvent::ReasoningDelta(chunk)) => {
-                                    reasoning_chunk.push_str(&chunk);
-                                    run.get_mut_streaming_reasoning().push_str(&chunk);
-                                    push_timeline_reasoning_delta(
-                                        run.get_mut_live_timeline(),
-                                        &chunk,
-                                    );
-                                    if run.get_streaming_text().is_empty() {
-                                        let _: &mut ActiveThreadRun = run.set_active_tool_hint(
-                                            THREAD_RUN_HINT_THINKING.to_string(),
-                                        );
-                                    }
-                                }
-                                Ok(LlmStreamEvent::ToolStarted(tool_name)) => {
-                                    let _: &mut ActiveThreadRun =
-                                        run.set_active_tool_hint(tool_name.clone());
-                                    tool_notice = Some(tool_name);
-                                }
-                                Ok(LlmStreamEvent::CallStarted(record)) => {
-                                    let target_label: String = record.display_target();
-                                    let _: &mut ActiveThreadRun =
-                                        run.set_active_tool_hint(target_label.clone());
-                                    tool_notice = Some(target_label);
-                                    push_timeline_call(
-                                        run.get_mut_live_timeline(),
-                                        record.get_id(),
-                                    );
-                                    upsert_call_record_in_vec(
-                                        run.get_mut_live_call_records(),
-                                        record.clone(),
-                                    );
-                                    call_events.push((false, record));
-                                }
-                                Ok(LlmStreamEvent::CallFinished(record)) => {
-                                    push_timeline_call(
-                                        run.get_mut_live_timeline(),
-                                        record.get_id(),
-                                    );
-                                    upsert_call_record_in_vec(
-                                        run.get_mut_live_call_records(),
-                                        record.clone(),
-                                    );
-                                    call_events.push((true, record));
-                                }
-                                Ok(LlmStreamEvent::CharterUpdated(updated_charter)) => {
-                                    live_charter_update = Some(updated_charter);
-                                }
-                                Ok(LlmStreamEvent::MetricsUpdated(updated_metrics)) => {
-                                    live_metrics_update = Some(updated_metrics);
-                                }
-                                Ok(LlmStreamEvent::DynamicUiMounted(block)) => {
-                                    let block_idx: usize = run.get_streaming_dynamic_blocks().len();
-                                    run.get_mut_streaming_dynamic_blocks().push(block.clone());
-                                    push_timeline_dynamic_block(
-                                        run.get_mut_live_timeline(),
-                                        block_idx,
-                                    );
-                                    newly_mounted_blocks.push(block);
-                                }
-                                Ok(LlmStreamEvent::Completed(outcome)) => {
-                                    completed_outcome = Some(outcome);
-                                    break;
-                                }
-                                Err(TryRecvError::Empty) => break,
-                                Err(TryRecvError::Disconnected) => {
-                                    completed_outcome =
-                                        Some(Err(MSG_LLM_WORKER_DISCONNECTED.to_string()));
-                                    break;
+                            }
+                            Ok(LlmStreamEvent::ReasoningDelta(chunk)) => {
+                                reasoning_chunk.push_str(&chunk);
+                                run.get_mut_streaming_reasoning().push_str(&chunk);
+                                push_timeline_reasoning_delta(run.get_mut_live_timeline(), &chunk);
+                                if run.get_streaming_text().is_empty()
+                                    && run.get_active_tool_hint().as_str()
+                                        != THREAD_RUN_HINT_THINKING
+                                {
+                                    let _: &mut ActiveThreadRun = run
+                                        .set_active_tool_hint(THREAD_RUN_HINT_THINKING.to_string());
                                 }
                             }
+                            Ok(LlmStreamEvent::ToolStarted(tool_name)) => {
+                                let _: &mut ActiveThreadRun =
+                                    run.set_active_tool_hint(tool_name.clone());
+                                tool_notice = Some(tool_name);
+                            }
+                            Ok(LlmStreamEvent::CallStarted(record)) => {
+                                let target_label: String = record.display_target();
+                                let _: &mut ActiveThreadRun =
+                                    run.set_active_tool_hint(target_label.clone());
+                                tool_notice = Some(target_label);
+                                push_timeline_call(run.get_mut_live_timeline(), record.get_id());
+                                upsert_call_record_in_vec(
+                                    run.get_mut_live_call_records(),
+                                    record.clone(),
+                                );
+                                call_events.push((false, record));
+                            }
+                            Ok(LlmStreamEvent::CallFinished(record)) => {
+                                push_timeline_call(run.get_mut_live_timeline(), record.get_id());
+                                upsert_call_record_in_vec(
+                                    run.get_mut_live_call_records(),
+                                    record.clone(),
+                                );
+                                call_events.push((true, record));
+                            }
+                            Ok(LlmStreamEvent::CharterUpdated(updated_charter)) => {
+                                live_charter_update = Some(updated_charter);
+                            }
+                            Ok(LlmStreamEvent::MetricsUpdated(updated_metrics)) => {
+                                live_metrics_update = Some(updated_metrics);
+                            }
+                            Ok(LlmStreamEvent::DynamicUiMounted(block)) => {
+                                let block_idx: usize = run.get_streaming_dynamic_blocks().len();
+                                run.get_mut_streaming_dynamic_blocks().push(block.clone());
+                                push_timeline_dynamic_block(run.get_mut_live_timeline(), block_idx);
+                                newly_mounted_blocks.push(block);
+                            }
+                            Ok(LlmStreamEvent::PromptEpochRefreshed(snapshot)) => {
+                                live_prompt_snapshot = Some(snapshot);
+                            }
+                            Ok(LlmStreamEvent::Completed(outcome)) => {
+                                completed_outcome = Some(*outcome);
+                                break;
+                            }
+                            Err(TryRecvError::Empty) => break,
+                            Err(TryRecvError::Disconnected) => {
+                                completed_outcome =
+                                    Some(Err(MSG_LLM_WORKER_DISCONNECTED.to_string()));
+                                break;
+                            }
                         }
-                        let has_delta: bool = !delta_chunk.is_empty();
-                        let has_reasoning: bool = !reasoning_chunk.is_empty();
-                        let has_calls: bool = !call_events.is_empty();
-                        let has_blocks: bool = !newly_mounted_blocks.is_empty();
-                        let timeline_changed: bool =
-                            (has_delta || has_reasoning) || (has_calls || has_blocks);
-                        let had_events: bool = timeline_changed
-                            || live_charter_update.is_some()
-                            || live_metrics_update.is_some()
-                            || tool_notice.is_some();
-                        let elapsed_secs: u64 = run.get_started_at().elapsed().as_secs();
-                        let runtime_changed: bool = self.get_thread_run_states().with_ref(
-                            |states: &BTreeMap<String, ThreadSidebarRuntime>| {
-                                states.get(&tid).is_none_or(|cur: &ThreadSidebarRuntime| {
+                    }
+                    let elapsed_secs: u64 = run.get_started_at().elapsed().as_secs();
+                    if let Some(outcome) = completed_outcome {
+                        finished_turns.push(FinishedThreadTurn {
+                            thread_id: tid.clone(),
+                            outcome,
+                            partial_stream: run.get_streaming_text().clone(),
+                            partial_reasoning: run.get_streaming_reasoning().clone(),
+                            final_delta_chunk: delta_chunk,
+                            streaming_author: run.get_streaming_author().clone(),
+                            provider_name: run.get_provider_name().clone(),
+                            model_id: run.get_model_id().clone(),
+                            elapsed_secs,
+                            queued_prompts: run.get_queued_prompts().clone(),
+                            call_events,
+                            live_charter_update,
+                            live_metrics_update,
+                            mounted_dynamic_blocks: run.get_streaming_dynamic_blocks().clone(),
+                            newly_mounted_blocks,
+                            live_timeline: run.get_live_timeline().clone(),
+                            voice_call_bound: run.get_voice_call_bound(),
+                            live_prompt_snapshot,
+                        });
+                        finished_ids.push(tid.clone());
+                        continue;
+                    }
+                    let has_delta: bool = !delta_chunk.is_empty();
+                    let has_reasoning: bool = !reasoning_chunk.is_empty();
+                    let has_calls: bool = !call_events.is_empty();
+                    let has_blocks: bool = !newly_mounted_blocks.is_empty();
+                    let timeline_changed: bool =
+                        (has_delta || has_reasoning) || (has_calls || has_blocks);
+                    let had_events: bool = timeline_changed
+                        || live_charter_update.is_some()
+                        || live_metrics_update.is_some()
+                        || live_prompt_snapshot.is_some()
+                        || tool_notice.is_some();
+                    let runtime_changed: bool = self.get_thread_run_states().with_ref(
+                        |states: &BTreeMap<String, ThreadSidebarRuntime>| {
+                            states
+                                .get(tid.as_str())
+                                .is_none_or(|cur: &ThreadSidebarRuntime| {
                                     cur.get_status() != ThreadRunStatus::Running
                                         || cur.get_elapsed_secs() != elapsed_secs
                                         || cur.get_pending_approval_count() != 0
                                         || cur.get_active_tool_hint()
                                             != run.get_active_tool_hint().as_str()
                                 })
-                            },
-                        );
-                        if completed_outcome.is_none() && !had_events && !runtime_changed {
-                            continue;
-                        }
-                        if completed_outcome.is_none() {
-                            let is_foreground: bool = tid.as_str() == active_id.as_str();
-                            let streaming_text_snap: Option<String> = if is_foreground && has_calls
-                            {
-                                Some(run.get_streaming_text().clone())
-                            } else {
-                                None
-                            };
-                            let live_calls_snap: Vec<AgentCallRecord> =
-                                if is_foreground && has_calls {
-                                    run.get_live_call_records().clone()
-                                } else {
-                                    Vec::new()
-                                };
-                            let streaming_dynamic_blocks_snap: Vec<DynamicUiBlock> =
-                                if is_foreground && has_blocks {
-                                    run.get_streaming_dynamic_blocks().clone()
-                                } else {
-                                    Vec::new()
-                                };
-                            let needs_full_timeline_snap: bool = if has_calls || has_blocks {
-                                true
-                            } else {
-                                has_delta && has_reasoning
-                            };
-                            let live_timeline_snap: Option<Vec<ChatTimelineSegment>> =
-                                if is_foreground && timeline_changed && needs_full_timeline_snap {
-                                    Some(run.get_live_timeline().clone())
-                                } else {
-                                    None
-                                };
-                            live_tick_opt = Some(LiveThreadTick {
-                                thread_id: tid.clone(),
-                                delta_chunk: take(&mut delta_chunk),
-                                reasoning_chunk: take(&mut reasoning_chunk),
-                                tool_notice: tool_notice.take(),
-                                call_events: take(&mut call_events),
-                                live_charter_update: live_charter_update.take(),
-                                live_metrics_update: live_metrics_update.take(),
-                                newly_mounted_blocks: take(&mut newly_mounted_blocks),
-                                streaming_text_snap,
-                                live_calls_snap,
-                                streaming_dynamic_blocks_snap,
-                                live_timeline_snap,
-                                active_tool_hint: run.get_active_tool_hint().clone(),
-                                elapsed_secs,
-                                voice_call_bound: run.get_voice_call_bound(),
-                            });
-                        }
+                        },
+                    );
+                    if !had_events && !runtime_changed {
+                        continue;
                     }
-                    if let Some(outcome) = completed_outcome {
-                        if let Some(run) = runs_map.remove(&tid) {
-                            let elapsed_secs: u64 = run.get_started_at().elapsed().as_secs();
-                            finished_turns.push(FinishedThreadTurn {
-                                thread_id: tid,
-                                outcome,
-                                partial_stream: run.get_streaming_text().clone(),
-                                partial_reasoning: run.get_streaming_reasoning().clone(),
-                                final_delta_chunk: delta_chunk,
-                                streaming_author: run.get_streaming_author().clone(),
-                                provider_name: run.get_provider_name().clone(),
-                                model_id: run.get_model_id().clone(),
-                                elapsed_secs,
-                                queued_prompts: run.get_queued_prompts().clone(),
-                                call_events,
-                                live_charter_update,
-                                live_metrics_update,
-                                mounted_dynamic_blocks: run.get_streaming_dynamic_blocks().clone(),
-                                newly_mounted_blocks,
-                                live_timeline: run.get_live_timeline().clone(),
-                                voice_call_bound: run.get_voice_call_bound(),
-                            });
-                        }
-                    } else if let Some(tick) = live_tick_opt {
-                        live_ticks.push(tick);
-                    }
+                    let is_foreground: bool = self
+                        .get_active_thread_id()
+                        .with_ref(|aid: &String| aid.as_str() == tid.as_str());
+                    let streaming_text_snap: Option<String> = if is_foreground && has_calls {
+                        Some(run.get_streaming_text().clone())
+                    } else {
+                        None
+                    };
+                    let live_calls_snap: Vec<AgentCallRecord> = if is_foreground && has_calls {
+                        run.get_live_call_records().clone()
+                    } else {
+                        Vec::new()
+                    };
+                    let streaming_dynamic_blocks_snap: Vec<DynamicUiBlock> =
+                        if is_foreground && has_blocks {
+                            run.get_streaming_dynamic_blocks().clone()
+                        } else {
+                            Vec::new()
+                        };
+                    let needs_full_timeline_snap: bool = if has_calls || has_blocks {
+                        true
+                    } else {
+                        has_delta && has_reasoning
+                    };
+                    let live_timeline_snap: Option<Vec<ChatTimelineSegment>> =
+                        if is_foreground && timeline_changed && needs_full_timeline_snap {
+                            Some(run.get_live_timeline().clone())
+                        } else {
+                            None
+                        };
+                    let active_tool_hint: Option<String> = if runtime_changed {
+                        Some(run.get_active_tool_hint().clone())
+                    } else {
+                        None
+                    };
+                    live_ticks.push(LiveThreadTick {
+                        thread_id: tid.clone(),
+                        delta_chunk,
+                        reasoning_chunk,
+                        tool_notice,
+                        call_events,
+                        live_charter_update,
+                        live_metrics_update,
+                        newly_mounted_blocks,
+                        streaming_text_snap,
+                        live_calls_snap,
+                        streaming_dynamic_blocks_snap,
+                        live_timeline_snap,
+                        active_tool_hint,
+                        elapsed_secs,
+                        voice_call_bound: run.get_voice_call_bound(),
+                        live_prompt_snapshot,
+                    });
+                }
+                for tid in finished_ids.into_iter() {
+                    let _: Option<ActiveThreadRun> = runs_map.remove(&tid);
                 }
             }
             let mut changed: bool = cc_handled;
@@ -4726,8 +4784,11 @@ impl AgentClientState {
                     active_tool_hint,
                     elapsed_secs,
                     voice_call_bound,
+                    live_prompt_snapshot,
                 } = tick;
-                let is_foreground: bool = thread_id.as_str() == active_id.as_str();
+                let is_foreground: bool = self
+                    .get_active_thread_id()
+                    .with_ref(|aid: &String| aid.as_str() == thread_id.as_str());
                 let has_new_dynamic_blocks: bool = !newly_mounted_blocks.is_empty();
                 let had_events: bool = !delta_chunk.is_empty()
                     || !reasoning_chunk.is_empty()
@@ -4735,6 +4796,7 @@ impl AgentClientState {
                     || has_new_dynamic_blocks
                     || live_charter_update.is_some()
                     || live_metrics_update.is_some()
+                    || live_prompt_snapshot.is_some()
                     || tool_notice.is_some();
                 if had_events {
                     changed = true;
@@ -4746,29 +4808,21 @@ impl AgentClientState {
                     let _: Vec<String> = ctrl.push_llm_delta(&delta_chunk);
                     self.sync_voice_call_snapshot();
                 }
-                self.set_thread_run_state(
-                    &thread_id,
-                    ThreadSidebarRuntime::new(
-                        ThreadRunStatus::Running,
-                        elapsed_secs,
-                        0,
-                        active_tool_hint,
-                    ),
-                );
+                if let Some(hint) = active_tool_hint {
+                    self.set_thread_run_state(
+                        &thread_id,
+                        ThreadSidebarRuntime::new(ThreadRunStatus::Running, elapsed_secs, 0, hint),
+                    );
+                }
                 let has_call_events: bool = !call_events.is_empty();
-                let refresh_prog_needed: bool =
-                    call_events
-                        .iter()
-                        .any(|(finished_call, rec): &(bool, AgentCallRecord)| {
-                            *finished_call && rec.get_category() == AgentCallCategory::SkillLoad
-                        });
                 if has_call_events
                     && self.upsert_call_records_for_thread_deferred(&thread_id, call_events)
                 {
                     self.sync_active_thread_snapshot();
                 }
-                if refresh_prog_needed {
-                    self.rescan_progressive_rules();
+                if let Some(snap) = live_prompt_snapshot {
+                    self.commit_thread_prompt_snapshot(&thread_id, Some(*snap), false);
+                    self.recompute_pending_prompt_refresh_for_all_threads();
                 }
                 if is_foreground {
                     if let Some(updated_charter) = live_charter_update {
@@ -4943,6 +4997,7 @@ impl AgentClientState {
             newly_mounted_blocks,
             live_timeline,
             voice_call_bound,
+            live_prompt_snapshot,
         } = finished;
         if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
             self.thread_execution_target(&thread_id)
@@ -5169,6 +5224,11 @@ impl AgentClientState {
                     let mut thread_metrics: CoordinationMetrics = baseline_opt
                         .unwrap_or_else(|| self.get_coordination_metrics().get_untracked());
                     thread_metrics.merge_turn_delta(turn.get_coordination_metrics());
+                    let fg_refreshes: u64 = thread_metrics
+                        .get_prompt_refresh_count()
+                        .saturating_add(turn.get_coordination_metrics().get_prompt_refresh_count());
+                    let _: &mut CoordinationMetrics =
+                        thread_metrics.set_prompt_refresh_count(fg_refreshes);
                     let _: bool = self.get_coordination_metrics().set(thread_metrics);
                     if let Some(updated_charter) = turn.try_get_updated_charter() {
                         let _: bool = self.get_task_charter().set(updated_charter.clone());
@@ -5187,6 +5247,12 @@ impl AgentClientState {
                         let mut bg_metrics: CoordinationMetrics =
                             entry.get_coordination_metrics().clone();
                         bg_metrics.merge_turn_delta(turn.get_coordination_metrics());
+                        let bg_refreshes: u64 =
+                            bg_metrics.get_prompt_refresh_count().saturating_add(
+                                turn.get_coordination_metrics().get_prompt_refresh_count(),
+                            );
+                        let _: &mut CoordinationMetrics =
+                            bg_metrics.set_prompt_refresh_count(bg_refreshes);
                         let _: &mut AgentConversationThread =
                             entry.set_coordination_metrics(bg_metrics);
                         if let Some(updated_charter) = turn.try_get_updated_charter() {
@@ -5207,6 +5273,45 @@ impl AgentClientState {
                     .pc_id_ref()
                     .map(str::to_string);
                 let is_remote_turn: bool = remote_pc_id.is_some();
+                let committed_snap: Option<FrozenPromptSnapshot> = turn
+                    .try_get_committed_prompt_snapshot()
+                    .cloned()
+                    .or_else(|| {
+                        live_prompt_snapshot.map(|boxed: Box<FrozenPromptSnapshot>| *boxed)
+                    });
+                if let Some(snap) = committed_snap {
+                    self.commit_thread_prompt_snapshot(&thread_id, Some(snap), false);
+                    self.recompute_pending_prompt_refresh_for_all_threads();
+                }
+                let uncached_prompt_tok: u64 = p_tok.saturating_sub(cache_read_tok);
+                let visible_output_tok: u64 = Self::estimate_text_tokens(body.as_str());
+                let estimated_cost: f64 = self
+                    .get_model_store()
+                    .get_untracked()
+                    .get_profiles()
+                    .iter()
+                    .find(|prof: &&ModelProviderProfile| {
+                        prof.get_model_id().as_str() == turn.get_model_id().as_str()
+                    })
+                    .and_then(ModelProviderProfile::try_get_pricing)
+                    .map_or(0.0, |pricing: &ModelPricingPerMillion| {
+                        AnalyticsStore::estimate_turn_cost(
+                            pricing,
+                            uncached_prompt_tok,
+                            cache_read_tok,
+                            cache_create_tok,
+                            c_tok,
+                        )
+                    });
+                let switch_count: u64 = self.take_pending_thread_switch_count();
+                let followup_tok: u64 = self.take_last_followup_user_tokens(&thread_id);
+                let active_epoch: u64 = if turn.get_prompt_epoch() > 0 {
+                    turn.get_prompt_epoch()
+                } else {
+                    self.thread_prompt_snapshot(&thread_id)
+                        .as_ref()
+                        .map_or(0, FrozenPromptSnapshot::get_prompt_epoch)
+                };
                 let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
                 let _: &mut SessionUsageEvent = usage_ev
                     .set_timestamp_epoch_secs(current_epoch_secs())
@@ -5223,7 +5328,15 @@ impl AgentClientState {
                     .set_elapsed_ms(turn.get_elapsed_ms())
                     .set_tool_calls(turn.get_tool_calls_executed())
                     .set_success(true)
-                    .set_source(UsageEventSource::Chat);
+                    .set_source(UsageEventSource::Chat)
+                    .set_model_request_count(turn.get_model_request_count().max(1))
+                    .set_retry_count(turn.get_retry_count())
+                    .set_prompt_epoch(active_epoch)
+                    .set_estimated_cost(estimated_cost)
+                    .set_uncached_prompt_tokens(uncached_prompt_tok)
+                    .set_visible_output_tokens(visible_output_tok)
+                    .set_followup_user_tokens(followup_tok)
+                    .set_thread_switch_count(switch_count);
                 self.record_usage_event(usage_ev);
                 if !is_remote_turn && turn.get_tool_calls_executed() > 0 {
                     let _: bool = self.poll_live_config_hot_reload();
@@ -5481,6 +5594,7 @@ impl AgentClientState {
         let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
         let clean: UserPreferences = prefs.sanitized();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.recompute_pending_prompt_refresh_for_all_threads();
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
         Context::notify_frame_needed();
@@ -5499,6 +5613,7 @@ impl AgentClientState {
         let _: &mut UserPreferences = prefs.set_theme_mode(mode_str.to_string());
         let clean: UserPreferences = prefs.sanitized();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.recompute_pending_prompt_refresh_for_all_threads();
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
         Context::notify_frame_needed();
@@ -5515,6 +5630,7 @@ impl AgentClientState {
         let _: &mut UserPreferences = prefs.set_design_scheme(scheme.as_str().to_string());
         let clean: UserPreferences = prefs.sanitized();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.recompute_pending_prompt_refresh_for_all_threads();
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
         Context::notify_frame_needed();
@@ -5912,8 +6028,18 @@ impl AgentClientState {
         let keep_recent: usize = prefs.get_auto_compact_keep_recent_turns();
         let keep_ratio_pct: u8 = prefs.get_auto_compact_keep_ratio_pct();
         let threshold: u8 = prefs.get_auto_compact_threshold_pct();
+        let has_pending_refresh: bool = self
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any();
+        let is_refresh_trigger: bool = trigger_label == COMPACT_TRIGGER_REFRESH;
         let msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
         if msgs.is_empty() {
+            if has_pending_refresh || is_refresh_trigger {
+                let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
+                self.sync_active_thread_snapshot();
+                return true;
+            }
             return false;
         }
         let cur_occ: u8 = self.context_occupancy_pct();
@@ -5950,7 +6076,12 @@ impl AgentClientState {
             .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
             .sum::<u64>();
         if msgs.len() <= effective_keep || effective_keep == 0 {
-            if !is_overflowing && trigger_label != COMPACT_TRIGGER_MANUAL {
+            if !is_overflowing && trigger_label != COMPACT_TRIGGER_MANUAL && !is_refresh_trigger {
+                if has_pending_refresh {
+                    let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
+                    self.sync_active_thread_snapshot();
+                    return true;
+                }
                 return false;
             }
             let mut trimmed_msgs: Vec<ChatMessageData> = msgs.clone();
@@ -5964,6 +6095,16 @@ impl AgentClientState {
                 }
             }
             if !trimmed_any {
+                if has_pending_refresh || is_refresh_trigger {
+                    let _: Option<SessionSnapshotSummary> = self.capture_active_session_snapshot(
+                        "",
+                        SessionSnapshotTrigger::AutoBeforeCompact,
+                    );
+                    let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
+                    self.refresh_composer_telemetry();
+                    self.sync_active_thread_snapshot();
+                    return true;
+                }
                 return false;
             }
             let _: Option<SessionSnapshotSummary> =
@@ -5987,6 +6128,7 @@ impl AgentClientState {
             }
             let _: bool = self.get_chat_messages().set(trimmed_msgs);
             self.get_last_context_tokens().set(compacted_tokens);
+            let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
             self.refresh_composer_telemetry();
             self.sync_active_thread_snapshot();
             let new_pct: u8 = self.context_occupancy_pct();
@@ -6115,6 +6257,7 @@ impl AgentClientState {
         }
         let _: bool = self.get_chat_messages().set(compacted);
         self.get_last_context_tokens().set(compacted_tokens);
+        let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
         self.refresh_composer_telemetry();
         self.sync_active_thread_snapshot();
         let new_pct: u8 = self.context_occupancy_pct();
@@ -7124,6 +7267,7 @@ impl AgentClientState {
                 }
                 let msg: String = format!("Permission mode: {}", mode.display_label());
                 let _: bool = self.get_status_banner().set_if_changed(msg.clone());
+                self.recompute_pending_prompt_refresh_for_all_threads();
                 self.push_log(LogLevel::Warn, LOG_SRC_POLICY, msg);
             }
             AgentRpcResponse::Error { message, .. } => {
@@ -8613,6 +8757,7 @@ impl AgentClientState {
             AgentRpcResponse::ProgressiveState(state) => {
                 let count: usize = state.get_discovered().len();
                 let _: bool = self.get_progressive_state().set(state);
+                self.recompute_pending_prompt_refresh_for_all_threads();
                 self.push_log(
                     LogLevel::Info,
                     LOG_SRC_PROGRESSIVE,
@@ -8675,6 +8820,7 @@ impl AgentClientState {
         match resp {
             AgentRpcResponse::ProgressiveState(state) => {
                 let _: bool = self.get_progressive_state().set(state);
+                self.recompute_pending_prompt_refresh_for_all_threads();
                 self.push_log(
                     LogLevel::Info,
                     LOG_SRC_PROGRESSIVE,
@@ -10279,6 +10425,7 @@ impl AgentClientState {
                 let _: bool = self.get_streaming_call_records().set(Vec::new());
                 let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
                 let _: bool = self.get_streaming_timeline().set(Vec::new());
+                self.commit_thread_prompt_snapshot(&active_id, None, true);
                 self.sync_active_thread_snapshot();
             }
             AgentCommand::NewSession => {
@@ -10294,8 +10441,9 @@ impl AgentClientState {
                     Some(wf) => format!(" · {}", wf.format_summary()),
                     None => String::new(),
                 };
+                let epoch_suffix: String = self.format_prompt_epoch_status_suffix();
                 let summary: String = format!(
-                    "{STATUS_READY} · {snap_count} snapshot(s) · {}{wf_suffix}",
+                    "{STATUS_READY} · {snap_count} snapshot(s) · {} · {epoch_suffix}{wf_suffix}",
                     self.sandbox_status_brief()
                 );
                 self.push_chat_turn(
@@ -10815,6 +10963,21 @@ impl AgentClientState {
                 }
             }
         }
+        let user_turn_count: usize = llm_history
+            .iter()
+            .filter(|msg: &&LlmChatMessage| msg.get_role() == LlmMessageRole::User)
+            .count();
+        if user_turn_count >= 2 {
+            let followup_est: u64 = Self::estimate_text_tokens(fallback_prompt);
+            let Self {
+                last_followup_user_tokens,
+                ..
+            } = self;
+            let _: Option<u64> = last_followup_user_tokens
+                .borrow_mut()
+                .insert(thread_id.to_string(), followup_est);
+        }
+        self.append_pending_availability_notice_if_due(thread_id, &mut llm_history);
         self.spawn_llm_turn_for_thread_with_exact_history(
             thread_id,
             llm_history,
@@ -10996,10 +11159,12 @@ impl AgentClientState {
             );
             let bg_occupancy: u8 = self.context_occupancy_pct();
             let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
+            let bg_prompt_snapshot: Option<FrozenPromptSnapshot> =
+                self.thread_prompt_snapshot(thread_id);
             let _: JoinHandle<()> = spawn(move || {
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
                 let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
-                    ProviderStepResponse::run_agent_turn_streaming_coordinated(
+                    ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
                         &bg_engine,
                         &profile,
                         &llm_history,
@@ -11015,6 +11180,7 @@ impl AgentClientState {
                             bg_occupancy,
                             bg_threshold,
                         ),
+                        bg_prompt_snapshot.as_ref(),
                         (
                             &cancel_flag,
                             move |ev: LlmStreamEvent| {
@@ -11030,7 +11196,7 @@ impl AgentClientState {
                     )
                 });
                 let _: Result<(), SendError<LlmStreamEvent>> =
-                    tx.send(LlmStreamEvent::Completed(res));
+                    tx.send(LlmStreamEvent::Completed(Box::new(res)));
                 Context::notify_frame_needed();
             });
         }
@@ -11314,7 +11480,7 @@ impl AgentClientState {
                     )
                 });
                 let _: Result<(), SendError<LlmStreamEvent>> =
-                    tx.send(LlmStreamEvent::Completed(res));
+                    tx.send(LlmStreamEvent::Completed(Box::new(res)));
             });
         }
         #[cfg(target_arch = "wasm32")]
@@ -11506,6 +11672,7 @@ impl AgentClientState {
         let mut charter_update: Option<TaskCharter> = None;
         let mut metrics_update: Option<CoordinationMetrics> = None;
         let mut mounted_block: Option<DynamicUiBlock> = None;
+        let mut prompt_snapshot_update: Option<Box<FrozenPromptSnapshot>> = None;
         let snap: Option<WebStreamTickSnapshot> = {
             let Self {
                 web_active_thread_runs,
@@ -11565,6 +11732,9 @@ impl AgentClientState {
                     push_timeline_dynamic_block(run.get_mut_live_timeline(), blk_idx);
                     mounted_block = Some(block);
                 }
+                LlmStreamEvent::PromptEpochRefreshed(snapshot) => {
+                    prompt_snapshot_update = Some(snapshot);
+                }
                 LlmStreamEvent::Completed(_) => return,
             }
             let elapsed_secs: u64 =
@@ -11591,6 +11761,10 @@ impl AgentClientState {
         else {
             return;
         };
+        if let Some(prompt_snap) = prompt_snapshot_update {
+            self.commit_thread_prompt_snapshot(thread_id, Some(*prompt_snap), false);
+            self.recompute_pending_prompt_refresh_for_all_threads();
+        }
         self.set_thread_run_state(
             thread_id,
             ThreadSidebarRuntime::new(ThreadRunStatus::Running, elapsed_secs, 0, tool_hint),
@@ -11694,6 +11868,7 @@ impl AgentClientState {
             newly_mounted_blocks: Vec::new(),
             live_timeline: run.get_live_timeline().clone(),
             voice_call_bound: run.get_voice_call_bound(),
+            live_prompt_snapshot: None,
         };
         self.finalize_thread_llm_turn(finished);
     }
@@ -11920,6 +12095,7 @@ impl AgentClientState {
                         DynamicTone::Neutral
                     },
                 ),
+                self.build_prompt_epoch_metric_item(),
             ],
         }
     }
@@ -12464,6 +12640,7 @@ impl AgentClientState {
         {
             let _: bool = self.get_progressive_state().set(prog);
         }
+        self.recompute_pending_prompt_refresh_for_all_threads();
     }
 
     /// Returns `true` when `plugin_id` is currently registered and enabled in the microkernel.
@@ -12855,6 +13032,7 @@ impl AgentClientState {
         if !auto_hide_enabled {
             self.reveal_chrome();
         }
+        self.recompute_pending_prompt_refresh_for_all_threads();
         self.refresh_composer_telemetry();
         self.persist_unified_client_config();
         Context::notify_frame_needed();
@@ -16313,6 +16491,19 @@ impl AgentClientState {
                 format!(
                     "Model **{model_name}** context window set to **{} tok** (saved to `config.json`).",
                     Self::format_compact_tokens(effective)
+                ),
+                Vec::new(),
+            );
+            return;
+        }
+        if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_REFRESH) {
+            let _: bool = self.compact_active_conversation(COMPACT_TRIGGER_REFRESH);
+            let epoch: u64 = self.get_active_prompt_epoch().get_untracked();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Prompt epoch refreshed to **#{epoch}** (skills, MCP, tools, and system context reloaded)."
                 ),
                 Vec::new(),
             );
@@ -19796,6 +19987,7 @@ impl AgentClientState {
                 .and_then(|g: Ref<'_, Option<String>>| g.clone());
             (oid, ojson)
         };
+        let snap_prompt: Option<FrozenPromptSnapshot> = self.thread_prompt_snapshot(&active_id);
         let mut record: SessionSnapshotRecord = SessionSnapshotRecord::new(
             SESSION_SNAPSHOT_SCHEMA_VERSION,
             snap_id,
@@ -19822,7 +20014,8 @@ impl AgentClientState {
             .set_dynamic_ui_state(dynamic_ui_state)
             .set_memory_checkpoint_id(memory_checkpoint_id)
             .set_orchestrator_checkpoint_id(orch_id)
-            .set_orchestrator_checkpoint_json(orch_json);
+            .set_orchestrator_checkpoint_json(orch_json)
+            .set_prompt_snapshot(snap_prompt);
         let summary: SessionSnapshotSummary = record.to_summary();
         bundle.get_mut_snapshots().push(record);
         if let Err(err_msg) = self.commit_thread_snapshot_bundle(bundle.clone()) {
@@ -19992,6 +20185,11 @@ impl AgentClientState {
             target.orchestrator_checkpoint_id_str(),
             target.orchestrator_checkpoint_json_str(),
         );
+        let restored_prompt_snap: Option<FrozenPromptSnapshot> =
+            target.try_get_prompt_snapshot().cloned();
+        let restored_prompt_epoch: u64 = restored_prompt_snap
+            .as_ref()
+            .map_or(0, FrozenPromptSnapshot::get_prompt_epoch);
         {
             let Self {
                 session_isolations, ..
@@ -20001,9 +20199,18 @@ impl AgentClientState {
             {
                 let _: &mut ThreadSessionIsolation = iso
                     .set_model_profile_id(cfg.model_profile_id_str().map(str::to_string))
-                    .set_output_level(cfg.try_get_output_level());
+                    .set_output_level(cfg.try_get_output_level())
+                    .set_prompt_snapshot(restored_prompt_snap)
+                    .set_pending_prompt_refresh(PendingPromptRefresh::default());
             }
         }
+        let _: bool = self
+            .get_active_prompt_epoch()
+            .set_if_changed(restored_prompt_epoch);
+        let _: bool = self
+            .get_active_pending_prompt_refresh()
+            .set_if_changed(PendingPromptRefresh::default());
+        self.recompute_pending_prompt_refresh_for_all_threads();
         self.sync_active_thread_snapshot_inner(true);
         self.refresh_active_thread_snapshots();
         self.refresh_composer_telemetry();
@@ -23854,6 +24061,7 @@ impl AgentClientState {
             .get_engine()
             .sync_registry_skill_packs(&self.read_plugin_registry());
         self.sync_pc_bridge_active_model();
+        self.recompute_pending_prompt_refresh_for_all_threads();
         self.refresh_composer_telemetry();
     }
 
@@ -23910,6 +24118,41 @@ impl AgentClientState {
         for path in paths.into_iter() {
             if let Some(fp) = Self::stat_file_fingerprint(&path) {
                 let _: Option<(u128, u64)> = map.insert(path, fp);
+            }
+        }
+        for (rel_file, _) in WORKSPACE_RULE_FILES.iter() {
+            let rule_path: PathBuf = ws_root.join(rel_file);
+            if let Some(fp) = Self::stat_file_fingerprint(&rule_path) {
+                let _: Option<(u128, u64)> = map.insert(rule_path, fp);
+            }
+        }
+        for rel_extra in [COPILOT_INSTRUCTIONS_FILE, CLINE_RULES_FILE] {
+            let extra_path: PathBuf = ws_root.join(rel_extra);
+            if let Some(fp) = Self::stat_file_fingerprint(&extra_path) {
+                let _: Option<(u128, u64)> = map.insert(extra_path, fp);
+            }
+        }
+        for (rel_dir, _) in WORKSPACE_RULE_DIRS
+            .iter()
+            .chain(WORKSPACE_SKILL_DIRS.iter())
+        {
+            let mut seen_count: usize = 0;
+            Self::collect_dir_fingerprints_recursive(
+                &ws_root.join(rel_dir),
+                &mut map,
+                0,
+                &mut seen_count,
+            );
+        }
+        if let Some(home_dir) = self.get_engine().user_home() {
+            for (rel_dir, _) in USER_RULE_DIRS.iter().chain(USER_SKILL_DIRS.iter()) {
+                let mut seen_count: usize = 0;
+                Self::collect_dir_fingerprints_recursive(
+                    &home_dir.join(rel_dir),
+                    &mut map,
+                    0,
+                    &mut seen_count,
+                );
             }
         }
         map
@@ -24021,26 +24264,46 @@ impl AgentClientState {
                 self.apply_reloaded_client_config_bundle(&reloaded_bundle);
                 reloaded_any = true;
             }
-            if let Some(data_dir) = cfg_path.parent() {
-                let mcp_data_path: PathBuf = data_dir.join(WATCH_MCP_FILE_NAME);
-                let ws_mcp_path: PathBuf = self
-                    .get_engine()
-                    .workspace_root()
-                    .join(WATCH_WORKSPACE_DOT_DIR)
-                    .join(WATCH_MCP_FILE_NAME);
-                if current_fps.get(&mcp_data_path) != prev_fps.get(&mcp_data_path)
-                    || current_fps.get(&ws_mcp_path) != prev_fps.get(&ws_mcp_path)
-                {
-                    if let AgentRpcResponse::ProgressiveState(prog) = self
-                        .get_engine()
+            let mut prog_rescanned: bool = false;
+            let mcp_data_path_opt: Option<PathBuf> = cfg_path
+                .parent()
+                .map(|dir: &Path| dir.join(WATCH_MCP_FILE_NAME));
+            let ws_mcp_path: PathBuf = self
+                .get_engine()
+                .workspace_root()
+                .join(WATCH_WORKSPACE_DOT_DIR)
+                .join(WATCH_MCP_FILE_NAME);
+            let mcp_changed: bool = mcp_data_path_opt
+                .as_ref()
+                .is_some_and(|p: &PathBuf| current_fps.get(p) != prev_fps.get(p))
+                || current_fps.get(&ws_mcp_path) != prev_fps.get(&ws_mcp_path);
+            let skills_or_rules_changed: bool =
+                current_fps
+                    .keys()
+                    .chain(prev_fps.keys())
+                    .any(|path: &PathBuf| {
+                        let is_known_non_skill: bool = path == &cfg_path
+                            || path == &secrets_path
+                            || path == &paired_path
+                            || path == &analytics_path
+                            || path == &a2a_path
+                            || path == &ws_mcp_path
+                            || mcp_data_path_opt.as_ref() == Some(path);
+                        !is_known_non_skill && current_fps.get(path) != prev_fps.get(path)
+                    });
+            if (mcp_changed || skills_or_rules_changed)
+                && let AgentRpcResponse::ProgressiveState(prog) =
+                    self.get_engine()
                         .dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
                             workspace_root: None,
                         })
-                    {
-                        let _: bool = self.get_progressive_state().set(prog);
-                    }
-                    reloaded_any = true;
-                }
+            {
+                let _: bool = self.get_progressive_state().set(prog);
+                prog_rescanned = true;
+                reloaded_any = true;
+            }
+            if !prog_rescanned && skills_or_rules_changed {
+                reloaded_any = true;
             }
             if current_fps.get(&paired_path) != prev_fps.get(&paired_path) {
                 let reloaded_store: PairedPcStore = QrCodeMatrix::load_paired_pcs(&paired_path);
@@ -24060,6 +24323,7 @@ impl AgentClientState {
                 reloaded_any = true;
             }
             if reloaded_any {
+                self.recompute_pending_prompt_refresh_for_all_threads();
                 self.sync_shared_config_export();
                 Context::notify_frame_needed();
             }
@@ -24341,5 +24605,497 @@ impl AgentClientState {
         workspace_root: PathBuf,
     ) -> Result<FrameStats, PlatformError> {
         run_headless_agent_smoke(mode, workspace_root)
+    }
+
+    /// Recursively collects bounded `(mtime_nanos, len_bytes)` fingerprints for files under a watched skill or rule root.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Directory path to inspect.
+    /// - `&mut LiveConfigFingerprintMap` - Destination fingerprint map.
+    /// - `usize` - Current recursion depth (`0` at root).
+    /// - `&mut usize` - Mutable count of collected file entries capped at `WATCH_SKILL_DIR_MAX_ENTRIES`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn collect_dir_fingerprints_recursive(
+        dir: &Path,
+        map: &mut LiveConfigFingerprintMap,
+        depth: usize,
+        seen_count: &mut usize,
+    ) {
+        if depth > WATCH_SKILL_DIR_MAX_DEPTH || *seen_count >= WATCH_SKILL_DIR_MAX_ENTRIES {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut sorted: Vec<PathBuf> = entries
+            .filter_map(|item: Result<DirEntry, io::Error>| item.ok())
+            .map(|item: DirEntry| item.path())
+            .collect();
+        sorted.sort();
+        for path in sorted.into_iter() {
+            if *seen_count >= WATCH_SKILL_DIR_MAX_ENTRIES {
+                break;
+            }
+            if path.is_dir() {
+                Self::collect_dir_fingerprints_recursive(&path, map, depth + 1, seen_count);
+            } else if let Some(fp) = Self::stat_file_fingerprint(&path) {
+                let _: Option<(u128, u64)> = map.insert(path, fp);
+                *seen_count = seen_count.saturating_add(1);
+            }
+        }
+    }
+
+    /// Returns the stored [`FrozenPromptSnapshot`] for `thread_id`, reading `session_isolations` first and falling back to persisted `threads`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FrozenPromptSnapshot>` - Cloned prompt snapshot when present.
+    #[must_use]
+    pub fn thread_prompt_snapshot(&self, thread_id: &str) -> Option<FrozenPromptSnapshot> {
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Ok(map) = session_isolations.try_borrow()
+                && let Some(iso) = map.get(thread_id)
+                && let Some(snap) = iso.try_get_prompt_snapshot()
+            {
+                return Some(snap.clone());
+            }
+        }
+        self.get_threads()
+            .with_ref(|threads: &Vec<AgentConversationThread>| {
+                threads
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+                    .and_then(|t: &AgentConversationThread| t.try_get_prompt_snapshot().cloned())
+            })
+    }
+
+    /// Returns the stored [`FrozenPromptSnapshot`] for the currently active conversation thread.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FrozenPromptSnapshot>` - Cloned active prompt snapshot when present.
+    #[must_use]
+    pub fn active_prompt_snapshot(&self) -> Option<FrozenPromptSnapshot> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.thread_prompt_snapshot(&active_id)
+    }
+
+    /// Returns the current [`PendingPromptRefresh`] drift record for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `PendingPromptRefresh` - Pending drift record (empty default when none exists).
+    #[must_use]
+    pub fn thread_pending_prompt_refresh(&self, thread_id: &str) -> PendingPromptRefresh {
+        let Self {
+            session_isolations, ..
+        } = self;
+        session_isolations
+            .try_borrow()
+            .ok()
+            .and_then(|map: Ref<'_, BTreeMap<String, ThreadSessionIsolation>>| {
+                map.get(thread_id)
+                    .map(|iso: &ThreadSessionIsolation| iso.get_pending_prompt_refresh().clone())
+            })
+            .unwrap_or_default()
+    }
+
+    /// Commits or clears the frozen [`FrozenPromptSnapshot`] on `thread_id` across `session_isolations`, `threads`, and active reactive signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target conversation thread identifier.
+    /// - `Option<FrozenPromptSnapshot>` - Snapshot to store (`None` clears to unfrozen state).
+    /// - `bool` - When `true`, resets `pending_prompt_refresh` to its empty default.
+    pub fn commit_thread_prompt_snapshot(
+        &self,
+        thread_id: &str,
+        snapshot: Option<FrozenPromptSnapshot>,
+        clear_pending: bool,
+    ) {
+        if thread_id.is_empty() {
+            return;
+        }
+        let next_epoch: u64 = snapshot
+            .as_ref()
+            .map_or(0, FrozenPromptSnapshot::get_prompt_epoch);
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Ok(mut map) = session_isolations.try_borrow_mut() {
+                let iso: &mut ThreadSessionIsolation =
+                    map.entry(thread_id.to_string()).or_default();
+                let _: &mut ThreadSessionIsolation = iso.set_prompt_snapshot(snapshot.clone());
+                if clear_pending {
+                    let _: &mut ThreadSessionIsolation =
+                        iso.set_pending_prompt_refresh(PendingPromptRefresh::default());
+                }
+            }
+        }
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(entry) = threads
+            .iter_mut()
+            .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+        {
+            let _: &mut AgentConversationThread = entry.set_prompt_snapshot(snapshot);
+            let _: bool = self.get_threads().set(threads);
+        }
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if active_id.as_str() == thread_id {
+            let _: bool = self.get_active_prompt_epoch().set_if_changed(next_epoch);
+            if clear_pending {
+                let _: bool = self
+                    .get_active_pending_prompt_refresh()
+                    .set_if_changed(PendingPromptRefresh::default());
+            }
+        }
+    }
+
+    /// Recomputes [`PendingPromptRefresh`] across all tracked threads against live global state without mutating any thread's frozen prompt snapshot.
+    pub fn recompute_pending_prompt_refresh_for_all_threads(&self) {
+        let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
+        let active_plugin_tools: Vec<PluginToolSpec> = self
+            .read_plugin_registry()
+            .active_tools()
+            .into_iter()
+            .map(|(_, spec): (String, PluginToolSpec)| spec)
+            .collect();
+        let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
+        let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
+        let persona_opt: Option<&str> = if persona_trimmed.is_empty() {
+            None
+        } else {
+            Some(persona_trimmed.as_str())
+        };
+        let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+        let role: AgentCoordinationRole =
+            AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode);
+        let (live_fp, live_tools, live_skills, live_digest): LivePromptStateTuple =
+            ProviderStepResponse::snapshot_live_prompt_state(
+                self.get_engine(),
+                &prog,
+                &active_plugin_tools,
+                persona_opt,
+                role,
+            );
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let mut active_pending_next: PendingPromptRefresh = PendingPromptRefresh::default();
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Ok(mut map) = session_isolations.try_borrow_mut() {
+                for (tid, iso) in map.iter_mut() {
+                    let next_pending: PendingPromptRefresh = match iso.try_get_prompt_snapshot() {
+                        Some(frozen) if !frozen.get_is_pending_freeze() => {
+                            PendingPromptRefresh::diff_against(
+                                iso.get_pending_prompt_refresh(),
+                                frozen,
+                                &live_fp,
+                                &live_tools,
+                                &live_skills,
+                                live_digest,
+                            )
+                        }
+                        _ => PendingPromptRefresh::default(),
+                    };
+                    let _: &mut ThreadSessionIsolation =
+                        iso.set_pending_prompt_refresh(next_pending.clone());
+                    if tid.as_str() == active_id.as_str() {
+                        active_pending_next = next_pending;
+                    }
+                }
+            }
+        }
+        let _: bool = self
+            .get_active_pending_prompt_refresh()
+            .set_if_changed(active_pending_next);
+    }
+
+    /// Atomically rebuilds the active thread's [`FrozenPromptSnapshot`] with an incremented `prompt_epoch` (pending freeze until the provider responds to the first request of the new window), clearing pending drift and bumping `prompt_refresh_count`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Compaction or refresh trigger label for logs.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Newly assigned 1-based `prompt_epoch`.
+    pub fn flush_active_thread_prompt_epoch(&self, trigger_label: &str) -> u64 {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let prev_epoch: u64 = self
+            .thread_prompt_snapshot(&active_id)
+            .as_ref()
+            .map_or(0, FrozenPromptSnapshot::get_prompt_epoch);
+        let next_epoch: u64 = prev_epoch.saturating_add(1);
+        let active_plugin_tools: Vec<PluginToolSpec> = self
+            .read_plugin_registry()
+            .active_tools()
+            .into_iter()
+            .map(|(_, spec): (String, PluginToolSpec)| spec)
+            .collect();
+        let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
+        let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
+        let persona_opt: Option<&str> = if persona_trimmed.is_empty() {
+            None
+        } else {
+            Some(persona_trimmed.as_str())
+        };
+        let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+        let role: AgentCoordinationRole =
+            AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode);
+        let ctx_win: u64 = self.active_context_window_tokens().max(1);
+        let next_snap: FrozenPromptSnapshot = ProviderStepResponse::build_frozen_prompt_snapshot(
+            self.get_engine(),
+            &active_plugin_tools,
+            persona_opt,
+            role,
+            (ctx_win, next_epoch, true, current_epoch_ms()),
+        );
+        let _: bool = self
+            .get_progressive_state()
+            .set(self.get_engine().progressive_snapshot());
+        self.commit_thread_prompt_snapshot(&active_id, Some(next_snap), true);
+        let mut metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+        let next_count: u64 = metrics.get_prompt_refresh_count().saturating_add(1);
+        let _: &mut CoordinationMetrics = metrics.set_prompt_refresh_count(next_count);
+        let _: bool = self.get_coordination_metrics().set(metrics);
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_MODEL,
+            format!("Flushed prompt epoch #{next_epoch} ({trigger_label})."),
+        );
+        next_epoch
+    }
+
+    /// Appends a one-shot `<availability_notice>` once per `change_gen` onto the trailing `User` turn of `llm_history` and persists it verbatim on the matching chat message without modifying any earlier user turn.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `&mut [LlmChatMessage]` - Outgoing protocol conversation history.
+    pub fn append_pending_availability_notice_if_due(
+        &self,
+        thread_id: &str,
+        llm_history: &mut [LlmChatMessage],
+    ) {
+        let mut pending: PendingPromptRefresh = self.thread_pending_prompt_refresh(thread_id);
+        if !pending.needs_notice() {
+            return;
+        }
+        let Some(notice) = pending.format_availability_notice() else {
+            return;
+        };
+        let Some(last_user) = llm_history
+            .iter_mut()
+            .rev()
+            .find(|msg: &&mut LlmChatMessage| msg.get_role() == LlmMessageRole::User)
+        else {
+            return;
+        };
+        if !last_user
+            .get_content()
+            .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+        {
+            let updated: String = if last_user.get_content().trim().is_empty() {
+                notice.clone()
+            } else {
+                format!("{}\n\n{notice}", last_user.get_content())
+            };
+            let _: &mut LlmChatMessage = last_user.set_content(updated);
+        }
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if thread_id == active_id.as_str() {
+            let mut msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+            if let Some(chat_user) = msgs
+                .iter_mut()
+                .rev()
+                .find(|msg: &&mut ChatMessageData| msg.get_role() == ChatRole::User)
+                && !chat_user
+                    .get_content()
+                    .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+            {
+                let updated: String = if chat_user.get_content().trim().is_empty() {
+                    notice
+                } else {
+                    format!("{}\n\n{notice}", chat_user.get_content())
+                };
+                let _: &mut ChatMessageData = chat_user.set_content(updated);
+                let _: bool = self.get_chat_messages().set(msgs);
+            }
+        } else {
+            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            if let Some(entry) = threads
+                .iter_mut()
+                .find(|item: &&mut AgentConversationThread| item.get_id().as_str() == thread_id)
+                && let Some(chat_user) = entry
+                    .get_mut_messages()
+                    .iter_mut()
+                    .rev()
+                    .find(|msg: &&mut ChatMessageData| msg.get_role() == ChatRole::User)
+                && !chat_user
+                    .get_content()
+                    .contains(PROMPT_AVAILABILITY_NOTICE_OPEN)
+            {
+                let updated: String = if chat_user.get_content().trim().is_empty() {
+                    notice
+                } else {
+                    format!("{}\n\n{notice}", chat_user.get_content())
+                };
+                let _: &mut ChatMessageData = chat_user.set_content(updated);
+                let _: bool = self.get_threads().set(threads);
+            }
+        }
+        pending.mark_notified();
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Ok(mut map) = session_isolations.try_borrow_mut()
+                && let Some(iso) = map.get_mut(thread_id)
+            {
+                let _: &mut ThreadSessionIsolation =
+                    iso.set_pending_prompt_refresh(pending.clone());
+            }
+        }
+        if thread_id == active_id.as_str() {
+            let _: bool = self
+                .get_active_pending_prompt_refresh()
+                .set_if_changed(pending);
+        }
+        self.schedule_persist_threads_store();
+    }
+
+    /// Formats the concise `prompt epoch #N` (plus optional pending refresh categories) suffix for `/status`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted status summary segment.
+    #[must_use]
+    fn format_prompt_epoch_status_suffix(&self) -> String {
+        let epoch: u64 = self.get_active_prompt_epoch().get_untracked();
+        let pending: PendingPromptRefresh =
+            self.get_active_pending_prompt_refresh().get_untracked();
+        let base: String = format!("prompt epoch #{epoch}");
+        if pending.any() {
+            let labels: Vec<&'static str> = pending.summary_labels();
+            if labels.is_empty() {
+                format!("{base} (pending refresh)")
+            } else {
+                format!("{base} (pending: {})", labels.join(", "))
+            }
+        } else {
+            base
+        }
+    }
+
+    /// Builds the `Prompt Epoch` metric card rendered by `/status`.
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicMetricItem` - Metric item showing the active epoch and pending refresh status.
+    #[must_use]
+    fn build_prompt_epoch_metric_item(&self) -> DynamicMetricItem {
+        let epoch: u64 = self.get_active_prompt_epoch().get_untracked();
+        let pending: PendingPromptRefresh =
+            self.get_active_pending_prompt_refresh().get_untracked();
+        let value: String = if epoch == 0 {
+            PROMPT_EPOCH_VALUE_UNFROZEN.to_string()
+        } else {
+            format!("#{epoch}")
+        };
+        let (caption, tone): (String, DynamicTone) = if pending.any() {
+            let labels: Vec<&'static str> = pending.summary_labels();
+            (
+                format!("Pending: {}", labels.join(", ")),
+                DynamicTone::Warning,
+            )
+        } else {
+            (
+                PROMPT_EPOCH_CAPTION_CURRENT.to_string(),
+                DynamicTone::Success,
+            )
+        };
+        DynamicMetricItem::new(METRIC_LABEL_PROMPT_EPOCH.to_string(), value, caption, tone)
+    }
+
+    /// Drains and resets the accumulated manual thread-switch counter (`n_sw`) since the last recorded turn event.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Accumulated switch count.
+    #[must_use]
+    fn take_pending_thread_switch_count(&self) -> u64 {
+        let Self {
+            pending_thread_switch_count,
+            ..
+        } = self;
+        pending_thread_switch_count.replace(0)
+    }
+
+    /// Drains the cached follow-up user steering token estimate (`mu_i`) for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Follow-up token estimate (`0` when absent or initial turn).
+    #[must_use]
+    fn take_last_followup_user_tokens(&self, thread_id: &str) -> u64 {
+        let Self {
+            last_followup_user_tokens,
+            ..
+        } = self;
+        last_followup_user_tokens
+            .borrow_mut()
+            .remove(thread_id)
+            .unwrap_or(0)
+    }
+}
+
+/// Optional prompt snapshot reader for [`AgentConversationThread`].
+impl AgentConversationThread {
+    /// Returns the persisted [`FrozenPromptSnapshot`] associated with this thread, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&FrozenPromptSnapshot>` - Prompt snapshot reference when present.
+    #[must_use]
+    pub fn try_get_prompt_snapshot(&self) -> Option<&FrozenPromptSnapshot> {
+        let Self {
+            prompt_snapshot, ..
+        } = self;
+        prompt_snapshot.as_ref()
+    }
+}
+
+/// Optional prompt snapshot reader for [`ThreadSessionIsolation`].
+impl ThreadSessionIsolation {
+    /// Returns the isolated [`FrozenPromptSnapshot`] associated with this session, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&FrozenPromptSnapshot>` - Prompt snapshot reference when present.
+    #[must_use]
+    pub fn try_get_prompt_snapshot(&self) -> Option<&FrozenPromptSnapshot> {
+        let Self {
+            prompt_snapshot, ..
+        } = self;
+        prompt_snapshot.as_ref()
     }
 }

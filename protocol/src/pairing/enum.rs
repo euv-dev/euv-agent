@@ -36,8 +36,10 @@ pub enum RemoteStreamEvent {
     MetricsUpdated(CoordinationMetrics),
     /// Live notification emitted when the remote PC mounts a dynamic UI block.
     DynamicUiMounted(DynamicUiBlock),
+    /// Live notification emitted when the remote PC commits or refreshes a frozen prompt epoch.
+    PromptEpochRefreshed(Box<FrozenPromptSnapshot>),
     /// Terminal completion payload carrying either the finalized [`LlmAgentTurnResult`] or an error string.
-    Completed(Result<LlmAgentTurnResult, String>),
+    Completed(Box<Result<LlmAgentTurnResult, String>>),
 }
 
 /// Discriminated QR payload protocol parsed by the unified single-scanner entry point.
