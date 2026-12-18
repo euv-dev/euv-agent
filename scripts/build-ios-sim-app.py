@@ -314,7 +314,7 @@ def generate_ios_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "        ShowcaseState::create_app_for_platform(platform, host_config::HOST_RENDER_MODE)",
-        "        ({ install_ios_native_voice_hooks(); let pair = AgentClientState::create_app_for_mobile_host(platform, host_config::HOST_RENDER_MODE); pair.1.register_android_qr_scanner_callback(|| { unsafe { let _: i32 = euv_agent_ios_launch_qr_scanner(); } }); pair })",
+        "        ({ install_ios_native_voice_hooks(); let res = AgentClientState::create_app_for_mobile_host(platform, host_config::HOST_RENDER_MODE); if let Ok((_, ref state)) = res { state.register_android_qr_scanner_callback(|| { unsafe { let _: i32 = euv_agent_ios_launch_qr_scanner(); } }); } res })",
         "ios host_lib create call",
     )
     host_lib_rs = replace_exact(
