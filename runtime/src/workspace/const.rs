@@ -37,6 +37,16 @@ pub const MAX_TREE_ENTRIES: usize = 2000;
 /// Maximum text file byte size searched by workspace grep (1 MiB).
 pub const MAX_SEARCH_FILE_BYTES: u64 = 1024 * 1024;
 
+/// Maximum text file byte size accepted by `edit_file` and ranged `read_file` (16 MiB).
+pub const MAX_EDIT_FILE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Default maximum number of matching lines returned by `search_files` while still counting all matches.
+pub const WORKSPACE_MAX_SEARCH_HITS_DEFAULT: usize = 40;
+
+/// Error returned when `edit_file` targets a file larger than `MAX_EDIT_FILE_BYTES` to prevent silent truncation.
+pub const ERR_EDIT_FILE_TOO_LARGE: &str =
+    "file exceeds maximum safe edit_file byte limit (16 MiB); refusing to truncate";
+
 /// Language identifier for Rust source files.
 pub const LANG_RUST: &str = "rust";
 

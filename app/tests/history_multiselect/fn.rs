@@ -657,7 +657,7 @@ fn half_sheet_and_inspector_popover_close_animations_and_multistep_context_occup
         .set_last_step_completion_tokens(400)
         .set_cache_read_tokens(76_800);
     let _: Result<(), SendError<LlmStreamEvent>> =
-        tx.send(LlmStreamEvent::Completed(Ok(multi_step_turn)));
+        tx.send(LlmStreamEvent::Completed(Box::new(Ok(multi_step_turn))));
     assert!(state.poll_pending_llm_turn());
     assert_eq!(state.get_last_context_tokens().get(), 12_400);
     assert!(!state.maybe_auto_compact_context());

@@ -416,6 +416,13 @@ pub(crate) fn aggregate_session_usage(
     let mut total_tools: u64 = 0;
     let mut total_latency_sum: u64 = 0;
     let mut total_success: u64 = 0;
+    let mut total_model_requests: u64 = 0;
+    let mut total_retries: u64 = 0;
+    let mut total_estimated_cost: f64 = 0.0;
+    let mut total_uncached_prompt: u64 = 0;
+    let mut total_visible_output: u64 = 0;
+    let mut total_followup_user: u64 = 0;
+    let mut total_thread_switches: u64 = 0;
     for raw_ev in events.iter() {
         let ev: SessionUsageEvent = raw_ev.sanitized();
         if ev.try_get_remote_pc_id().is_some() {
@@ -455,6 +462,15 @@ pub(crate) fn aggregate_session_usage(
         if ev.get_success() {
             total_success = total_success.saturating_add(1);
         }
+        total_model_requests =
+            total_model_requests.saturating_add(u64::from(ev.get_model_request_count()));
+        total_retries = total_retries.saturating_add(u64::from(ev.get_retry_count()));
+        total_estimated_cost += ev.get_estimated_cost();
+        total_uncached_prompt =
+            total_uncached_prompt.saturating_add(ev.get_uncached_prompt_tokens());
+        total_visible_output = total_visible_output.saturating_add(ev.get_visible_output_tokens());
+        total_followup_user = total_followup_user.saturating_add(ev.get_followup_user_tokens());
+        total_thread_switches = total_thread_switches.saturating_add(ev.get_thread_switch_count());
         let b_key: i64 = event_bucket_key(granularity, ev_ts, tz_offset_secs);
         if let Some(&idx) = key_to_idx.get(&b_key) {
             let bucket: &mut AnalyticsTimeBucket = &mut series[idx];
@@ -633,6 +649,19 @@ pub(crate) fn aggregate_session_usage(
         0.0
     };
     let active_threads: usize = threads.len();
+    let weighted_tau: f64 =
+        compute_weighted_tau(total_uncached_prompt, total_cache_read, total_completion);
+    let (tokens_per_success, requests_per_success, retries_per_success): (f64, f64, f64) =
+        if total_success > 0 {
+            let denom: f64 = total_success as f64;
+            (
+                (total_tokens as f64) / denom,
+                (total_model_requests as f64) / denom,
+                (total_retries as f64) / denom,
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
     let mut snapshot: AnalyticsDashboardSnapshot = AnalyticsDashboardSnapshot::empty(granularity);
     let _: &mut AnalyticsDashboardSnapshot = snapshot
         .set_total_prompt_tokens(total_prompt)
@@ -650,6 +679,76 @@ pub(crate) fn aggregate_session_usage(
         .set_series(series)
         .set_models(models)
         .set_heatmap_7x24(heatmap_7x24)
-        .set_threads(threads);
+        .set_threads(threads)
+        .set_succeeded_tasks(total_success)
+        .set_total_model_requests(total_model_requests)
+        .set_total_retries(total_retries)
+        .set_total_estimated_cost(total_estimated_cost)
+        .set_weighted_tau(weighted_tau)
+        .set_tokens_per_success(tokens_per_success)
+        .set_requests_per_success(requests_per_success)
+        .set_retries_per_success(retries_per_success)
+        .set_total_uncached_prompt_tokens(total_uncached_prompt)
+        .set_total_visible_output_tokens(total_visible_output)
+        .set_total_followup_user_tokens(total_followup_user)
+        .set_total_thread_switches(total_thread_switches);
     snapshot
+}
+
+/// Computes estimated monetary cost (`C_cost`) from configured per-million-token pricing and server-authoritative token counts.
+///
+/// # Arguments
+///
+/// - `&ModelPricingPerMillion` - Per-million-token pricing rates.
+/// - `u64` - Uncached input/prompt tokens (`prompt_tokens - cache_read_tokens`).
+/// - `u64` - Cached prompt-read tokens.
+/// - `u64` - Cached prompt-write/creation tokens.
+/// - `u64` - Output/completion tokens.
+///
+/// # Returns
+///
+/// - `f64` - Finite non-negative estimated cost in the pricing table's currency.
+#[must_use]
+pub(crate) fn estimate_turn_cost(
+    pricing: &ModelPricingPerMillion,
+    uncached_prompt: u64,
+    cache_read: u64,
+    cache_write: u64,
+    output: u64,
+) -> f64 {
+    let safe_rate: fn(f64) -> f64 = |rate: f64| -> f64 {
+        if rate.is_finite() && rate > 0.0 {
+            rate
+        } else {
+            0.0
+        }
+    };
+    let raw: f64 = ((uncached_prompt as f64) * safe_rate(pricing.get_input())
+        + (cache_read as f64) * safe_rate(pricing.get_cache_read())
+        + (cache_write as f64) * safe_rate(pricing.get_cache_write())
+        + (output as f64) * safe_rate(pricing.get_output()))
+        / ANALYTICS_TOKENS_PER_MILLION;
+    if raw.is_finite() && raw > 0.0 {
+        raw
+    } else {
+        0.0
+    }
+}
+
+/// Computes weighted effective token cost `tau = 1.0 * uncached + 0.2 * cache_read + 4.0 * output`.
+///
+/// # Arguments
+///
+/// - `u64` - Uncached input/prompt tokens.
+/// - `u64` - Cached prompt-read tokens.
+/// - `u64` - Output/completion tokens.
+///
+/// # Returns
+///
+/// - `f64` - Weighted effective token count.
+#[must_use]
+pub(crate) fn compute_weighted_tau(uncached_prompt: u64, cache_read: u64, output: u64) -> f64 {
+    (uncached_prompt as f64) * ANALYTICS_TAU_WEIGHT_UNCACHED
+        + (cache_read as f64) * ANALYTICS_TAU_WEIGHT_CACHED
+        + (output as f64) * ANALYTICS_TAU_WEIGHT_OUTPUT
 }

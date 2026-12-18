@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "Noch keine Snapshots gespeichert. Nutze Speichern oder /snapshot vor größeren Änderungen.",
   "chat.snapshots_save": "Speichern",
   "chat.snapshots_restore": "Wiederherstellen",
-  "chat.snapshots_delete": "Löschen"
+  "chat.snapshots_delete": "Löschen",
+  "chat.prompt_refresh_pill": "Änderungen ausstehend",
+  "chat.prompt_refresh_a11y": "Ausstehende Prompt-Updates mit /compact refresh anwenden"
 }

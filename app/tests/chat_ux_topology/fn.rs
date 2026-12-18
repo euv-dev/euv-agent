@@ -2351,7 +2351,8 @@ fn mounted_topology_tracks_real_subagent_streams_swarm_a2a_and_trailing_calls() 
     let _: &mut LlmAgentTurnResult = turn
         .set_call_records(vec![a2a_finished, swarm_live])
         .set_elapsed_ms(40);
-    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(Ok(turn)));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::Completed(Box::new(Ok(turn))));
     assert!(state.poll_pending_llm_turn());
     assert!(!state.get_composer_streaming().get_untracked());
     assert!(
@@ -2495,7 +2496,8 @@ fn background_stream_call_batches_stay_isolated_and_composer_focus_nonce_advance
         30,
     );
     let _: &mut LlmAgentTurnResult = turn.set_call_records(vec![finished, second]);
-    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(Ok(turn)));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::Completed(Box::new(Ok(turn))));
     assert!(state.poll_pending_llm_turn());
     assert!(!state.is_thread_running(&background_id));
     assert_eq!(state.get_active_thread_id().get_untracked(), foreground_id);

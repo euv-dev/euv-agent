@@ -115,6 +115,21 @@ pub const TOOL_DOMAIN_MCP: &str = "mcp";
 /// Canonical token for `ToolDomain::A2a`.
 pub const TOOL_DOMAIN_A2A: &str = "a2a";
 
+/// Canonical token for `ToolDomain::ComputerUse`.
+pub const TOOL_DOMAIN_COMPUTER_USE: &str = "computer_use";
+
+/// Canonical token for `ToolDomain::Network`.
+pub const TOOL_DOMAIN_NETWORK: &str = "network";
+
+/// Canonical token for `ToolDomain::ExternalWrite`.
+pub const TOOL_DOMAIN_EXTERNAL_WRITE: &str = "external_write";
+
+/// Canonical token for `ToolDomain::Memory`.
+pub const TOOL_DOMAIN_MEMORY: &str = "memory";
+
+/// Canonical token for `ToolDomain::System`.
+pub const TOOL_DOMAIN_SYSTEM: &str = "system";
+
 /// Canonical label for `BudgetTier::Normal`.
 pub const BUDGET_TIER_NORMAL: &str = "Normal (<60%)";
 
@@ -225,6 +240,18 @@ pub(crate) const DOMAIN_ALIAS_SWARM: &str = "swarm";
 
 /// Alternate token alias for `ToolDomain::A2a` (`agent2agent`).
 pub(crate) const DOMAIN_ALIAS_AGENT2AGENT: &str = "agent2agent";
+
+/// Alternate token alias for `ToolDomain::ComputerUse` (`desktop`).
+pub(crate) const DOMAIN_ALIAS_DESKTOP: &str = "desktop";
+
+/// Alternate token alias for `ToolDomain::Network` (`web`).
+pub(crate) const DOMAIN_ALIAS_WEB: &str = "web";
+
+/// Alternate token alias for `ToolDomain::Network` (`http`).
+pub(crate) const DOMAIN_ALIAS_HTTP: &str = "http";
+
+/// Alternate token alias for `ToolDomain::ExternalWrite` (`external`).
+pub(crate) const DOMAIN_ALIAS_EXTERNAL: &str = "external";
 
 /// Alternate token alias for `HandoverStatus::Completed` (`done`).
 pub(crate) const HANDOVER_ALIAS_DONE: &str = "done";

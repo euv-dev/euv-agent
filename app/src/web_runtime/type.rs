@@ -21,3 +21,11 @@ pub(crate) type WebStreamTickSnapshot = (
     String,
     u64,
 );
+
+/// Control tuple `(cancel_flag, abort_ctrl, epoch_meta)` passed into one WebAssembly streaming LLM request.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type WebStreamControl<'a> = (
+    &'a Rc<Cell<bool>>,
+    &'a AbortController,
+    Option<PromptEpochCacheKeyMeta>,
+);

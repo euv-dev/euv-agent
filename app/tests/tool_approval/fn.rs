@@ -357,7 +357,8 @@ fn panicked_worker_surfaces_panic_message_and_preserves_partial_stream() {
                 tx_stream.send(LlmStreamEvent::Delta("已生成的部分回复内容".to_string()));
             panic!("synthetic worker crash");
         });
-        let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(outcome));
+        let _: Result<(), SendError<LlmStreamEvent>> =
+            tx.send(LlmStreamEvent::Completed(Box::new(outcome)));
     });
     wait_for_llm_turn_idle(&state);
     worker.join().unwrap();

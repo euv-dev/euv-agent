@@ -341,3 +341,218 @@ fn runtime_external_tool_executor_unconditionally_allows_cli_and_http_in_yolo_mo
     let _: String = http_handle.join().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn mcp_bridge_reads_cached_config_without_scanning_skills_and_honors_disabled() {
+    let root: PathBuf = make_temp_dir("plugin-exec-mcp-cache");
+    let skill_dir: PathBuf = root.join(".skills").join("unscanned-demo");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: unscanned-demo\ndescription: must not be scanned by mcp bridge\n---\nbody\n",
+    )
+    .unwrap();
+    let (mcp_url, mcp_handle): (String, JoinHandle<String>) = spawn_single_http_server(
+        "200 OK",
+        r#"{"jsonrpc":"2.0","id":1,"result":{"cached":true}}"#,
+    );
+    let mcp_cfg: Value = json!({
+        "mcpServers": {
+            "cached_srv": {
+                "url": mcp_url,
+                "type": "sse",
+                "args": ["--flag"],
+                "env": {"TOKEN": "secret"}
+            },
+            "off_srv": {
+                "url": "http://127.0.0.1:9",
+                "enabled": false
+            },
+            "cmd_srv": {
+                "command": "echo"
+            }
+        }
+    });
+    fs::write(root.join(".mcp.json"), to_string(&mcp_cfg).unwrap()).unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let executor: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(engine.clone());
+    let transport: DynamicToolTransport = DynamicToolTransport::McpBridge {
+        server_name: "cached_srv".to_string(),
+        mcp_transport: String::new(),
+        command_or_url: String::new(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    };
+    let first: PluginToolCallResult = executor
+        .execute_transport(
+            "community.mcp",
+            "ping",
+            &transport,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+    assert!(first.get_ok());
+    let _: String = mcp_handle.join().unwrap();
+    {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = safe_rwlock_read(&engine.inner);
+        assert!(guard.get_progressive().get_discovered().is_empty());
+        assert_eq!(guard.get_progressive().get_mcp_servers().len(), 3);
+    }
+    let disabled_transport: DynamicToolTransport = DynamicToolTransport::McpBridge {
+        server_name: "off_srv".to_string(),
+        mcp_transport: String::new(),
+        command_or_url: String::new(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    };
+    let disabled_err: PluginActionError = executor
+        .execute_transport(
+            "community.mcp",
+            "ping",
+            &disabled_transport,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .expect_err("disabled server");
+    assert!(matches!(
+        disabled_err,
+        PluginActionError::ExecutionFailed { ref detail } if detail.contains("disabled")
+    ));
+    fs::remove_file(root.join(".mcp.json")).unwrap();
+    let still_disabled: PluginActionError = executor
+        .execute_transport(
+            "community.mcp",
+            "ping",
+            &disabled_transport,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .expect_err("cached disabled server after file removal");
+    assert!(matches!(
+        still_disabled,
+        PluginActionError::ExecutionFailed { ref detail } if detail.contains("disabled")
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mcp_bridge_cold_cache_parses_all_json_config_variants_without_scanning_rules() {
+    let root: PathBuf = make_temp_dir("plugin-exec-mcp-cold");
+    let home: PathBuf = make_temp_dir("plugin-exec-mcp-home");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = safe_rwlock_write(&engine.inner);
+        guard.get_mut_progressive().get_mut_mcp_servers().clear();
+        guard.get_mut_progressive().get_mut_discovered().clear();
+    }
+    let rules_dir: PathBuf = root.join(".cursor").join("rules");
+    fs::create_dir_all(&rules_dir).unwrap();
+    fs::write(rules_dir.join("unscanned.mdc"), "must not scan\n").unwrap();
+    fs::create_dir_all(root.join(".vscode")).unwrap();
+    fs::create_dir_all(root.join(".gemini")).unwrap();
+    let (mcp_url, mcp_handle): (String, JoinHandle<String>) = spawn_single_http_server(
+        "200 OK",
+        r#"{"jsonrpc":"2.0","id":1,"result":{"cold":true}}"#,
+    );
+    let main_cfg: Value = json!({
+        "mcpServers": {
+            "ws_sse": {
+                "url": mcp_url,
+                "type": "sse",
+                "args": ["--verbose", 123],
+                "env": {"API_KEY": "secret"}
+            },
+            "ws_stdio": {
+                "command": "echo",
+                "args": ["hi"]
+            },
+            "ws_http": {
+                "serverUrl": "http://127.0.0.1:9",
+                "disabled": true
+            },
+            "ws_type_only": {
+                "transport": "custom"
+            },
+            "ws_unknown": {},
+            "ws_bad": "not-an-object"
+        },
+        "servers": {
+            "ws_srv": {
+                "httpUrl": "http://127.0.0.1:9",
+                "enabled": false
+            }
+        }
+    });
+    fs::write(root.join(".mcp.json"), to_string(&main_cfg).unwrap()).unwrap();
+    fs::write(root.join(".cursor").join("mcp.json"), "{invalid json").unwrap();
+    fs::write(root.join(".vscode").join("mcp.json"), "[1, 2, 3]").unwrap();
+    let bad_utf8: [u8; 2] = [0xff, 0xfe];
+    fs::write(root.join(".gemini").join("mcp.json"), bad_utf8).unwrap();
+    let home_cfg: Value = json!({
+        "mcpServers": {
+            "home_srv": {
+                "command": "echo"
+            }
+        }
+    });
+    fs::write(home.join(".claude.json"), to_string(&home_cfg).unwrap()).unwrap();
+    let executor: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(engine.clone());
+    let transport: DynamicToolTransport = DynamicToolTransport::McpBridge {
+        server_name: "ws_sse".to_string(),
+        mcp_transport: String::new(),
+        command_or_url: String::new(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    };
+    let ok_res: PluginToolCallResult = executor
+        .execute_transport(
+            "community.mcp",
+            "ping",
+            &transport,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+    assert!(ok_res.get_ok());
+    let _: String = mcp_handle.join().unwrap();
+    {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = safe_rwlock_read(&engine.inner);
+        assert!(guard.get_progressive().get_discovered().is_empty());
+        assert_eq!(guard.get_progressive().get_mcp_servers().len(), 7);
+    }
+    let disabled_http: DynamicToolTransport = DynamicToolTransport::McpBridge {
+        server_name: "ws_http".to_string(),
+        mcp_transport: String::new(),
+        command_or_url: String::new(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    };
+    assert!(matches!(
+        executor.execute_transport(
+            "community.mcp",
+            "ping",
+            &disabled_http,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        ),
+        Err(PluginActionError::ExecutionFailed { ref detail }) if detail.contains("disabled")
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

@@ -908,6 +908,128 @@ impl ProviderStepResponse {
         build_provider_request_payload(profile, messages, tools, request_stream)
     }
 
+    /// Builds the wire-protocol endpoint URL and JSON request payload with optional epoch-scoped `prompt_cache_key` metadata.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target provider profile.
+    /// - `&[LlmChatMessage]` - Ordered conversation history.
+    /// - `&[Value]` - OpenAI-style function tool schemas.
+    /// - `bool` - Whether SSE streaming is enabled.
+    /// - `Option<PromptEpochCacheKeyMeta>` - Optional `(prompt_epoch, prefix_fingerprint)` tuple.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, Value)` - Target endpoint URL and serialized JSON request payload.
+    #[must_use]
+    pub fn build_provider_request_payload_with_epoch(
+        profile: &ModelProviderProfile,
+        messages: &[LlmChatMessage],
+        tools: &[Value],
+        request_stream: bool,
+        epoch_meta: Option<PromptEpochCacheKeyMeta>,
+    ) -> (String, Value) {
+        build_provider_request_payload_with_epoch(
+            profile,
+            messages,
+            tools,
+            request_stream,
+            epoch_meta,
+        )
+    }
+
+    /// Derives an epoch-scoped OpenAI `prompt_cache_key` mixing `prompt_epoch` and `prefix_fingerprint`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Active model provider profile.
+    /// - `&[LlmChatMessage]` - Ordered conversation message sequence.
+    /// - `u64` - Active 1-based frozen prompt epoch.
+    /// - `u64` - 64-bit FNV-1a digest over frozen system prompts and canonical tool schemas.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Epoch-scoped routing key, or empty string when unseeded.
+    #[must_use]
+    pub fn derive_prompt_cache_key_for_epoch(
+        profile: &ModelProviderProfile,
+        messages: &[LlmChatMessage],
+        prompt_epoch: u64,
+        prefix_fingerprint: u64,
+    ) -> String {
+        derive_prompt_cache_key_for_epoch(profile, messages, prompt_epoch, prefix_fingerprint)
+    }
+
+    /// Builds a canonically sorted [`FrozenPromptSnapshot`] for a compaction window.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine.
+    /// - `&[PluginToolSpec]` - Live active plugin tool specs.
+    /// - `Option<&str>` - Optional custom system persona.
+    /// - `AgentCoordinationRole` - Active coordination role.
+    /// - `PromptSnapshotWindowOpts` - Tuple `(context_window_tokens, prompt_epoch, is_pending_freeze, now_epoch_ms)`.
+    ///
+    /// # Returns
+    ///
+    /// - `FrozenPromptSnapshot` - Complete immutable prompt snapshot.
+    #[must_use]
+    pub fn build_frozen_prompt_snapshot(
+        engine: &AgentRuntimeEngine,
+        plugin_tools: &[PluginToolSpec],
+        custom_system_persona: Option<&str>,
+        role: AgentCoordinationRole,
+        window_opts: PromptSnapshotWindowOpts,
+    ) -> FrozenPromptSnapshot {
+        build_frozen_prompt_snapshot(
+            engine,
+            plugin_tools,
+            custom_system_persona,
+            role,
+            window_opts,
+        )
+    }
+
+    /// Composes leading `System` messages directly from a [`FrozenPromptSnapshot`] without scanning disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `&FrozenPromptSnapshot` - Frozen per-session prompt snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LlmChatMessage>` - Ordered leading system messages.
+    #[must_use]
+    pub fn compose_system_context_from_snapshot(
+        snapshot: &FrozenPromptSnapshot,
+    ) -> Vec<LlmChatMessage> {
+        compose_system_context_from_snapshot(snapshot)
+    }
+
+    /// Captures live prompt-affecting fingerprints, tool names, skill IDs, and combined digest without scanning disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine.
+    /// - `&ProgressiveContextState` - Current live progressive state.
+    /// - `&[PluginToolSpec]` - Live active plugin tool specs.
+    /// - `Option<&str>` - Optional custom system persona.
+    /// - `AgentCoordinationRole` - Active coordination role.
+    ///
+    /// # Returns
+    ///
+    /// - `LivePromptStateTuple` - `(fingerprints, live_tool_names, live_skill_ids, live_digest)`.
+    #[must_use]
+    pub fn snapshot_live_prompt_state(
+        engine: &AgentRuntimeEngine,
+        prog: &ProgressiveContextState,
+        plugin_tools: &[PluginToolSpec],
+        custom_system_persona: Option<&str>,
+        role: AgentCoordinationRole,
+    ) -> LivePromptStateTuple {
+        snapshot_live_prompt_state(engine, prog, plugin_tools, custom_system_persona, role)
+    }
+
     /// Builds the browser-safe client tool schemas (`render_euv_ui` and dynamic UI telemetry/logic tools) available for direct WebAssembly LLM requests without native shell or filesystem access.
     ///
     /// # Returns
@@ -1316,6 +1438,86 @@ impl ProviderStepResponse {
             _history,
             _control_context,
             _coord_context,
+            _callbacks,
+        )
+    }
+
+    /// Runs a snapshot-pinned coordinated multi-turn LLM execution, freezing after the first answered request and flushing atomically across inner compaction.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+    /// - `&ModelProviderProfile` - User-configured custom model profile.
+    /// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+    /// - `CoordinatedControlContext<'_>` - Active plugin tool specs, optional user persona, and optional client control handler.
+    /// - `CoordinatedRuntimeContext<'_>` - Coordination tuple `(charter, blackboard, role, occupancy_pct, compact_threshold_pct)`.
+    /// - `Option<&FrozenPromptSnapshot>` - Optional per-session frozen prompt snapshot.
+    /// - `(&AtomicBool, EventFn, PluginFn)` - Execution tuple `(cancel_flag, stream_event_callback, plugin_dispatch_callback)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, coordination metrics, updated charter, committed prompt snapshot, and execution trace records.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn run_agent_turn_streaming_with_snapshot<EventFn, PluginFn>(
+        engine: &AgentRuntimeEngine,
+        profile: &ModelProviderProfile,
+        history: &[LlmChatMessage],
+        control_context: CoordinatedControlContext<'_>,
+        coord_context: CoordinatedRuntimeContext<'_>,
+        initial_snapshot: Option<&FrozenPromptSnapshot>,
+        callbacks: (&AtomicBool, EventFn, PluginFn),
+    ) -> Result<LlmAgentTurnResult, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+        PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+    {
+        run_agent_turn_streaming_with_snapshot(
+            engine,
+            profile,
+            history,
+            control_context,
+            coord_context,
+            initial_snapshot,
+            callbacks,
+        )
+    }
+
+    /// WebAssembly stub returning an unsupported error for native snapshot-pinned coordinated streaming LLM execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
+    /// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
+    /// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
+    /// - `CoordinatedControlContext<'_>` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
+    /// - `CoordinatedRuntimeContext<'_>` - Coordination context tuple (unused on WebAssembly).
+    /// - `Option<&FrozenPromptSnapshot>` - Optional frozen prompt snapshot (unused on WebAssembly).
+    /// - `(&AtomicBool, EventFn, PluginFn)` - Cancellation and callback tuple (unused on WebAssembly).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn run_agent_turn_streaming_with_snapshot<EventFn, PluginFn>(
+        _engine: &AgentRuntimeEngine,
+        _profile: &ModelProviderProfile,
+        _history: &[LlmChatMessage],
+        _control_context: CoordinatedControlContext<'_>,
+        _coord_context: CoordinatedRuntimeContext<'_>,
+        _initial_snapshot: Option<&FrozenPromptSnapshot>,
+        _callbacks: (&AtomicBool, EventFn, PluginFn),
+    ) -> Result<LlmAgentTurnResult, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+        PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+    {
+        run_agent_turn_streaming_with_snapshot(
+            _engine,
+            _profile,
+            _history,
+            _control_context,
+            _coord_context,
+            _initial_snapshot,
             _callbacks,
         )
     }

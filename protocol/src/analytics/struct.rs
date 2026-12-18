@@ -1,7 +1,7 @@
 use super::*;
 
 /// Single persisted LLM turn usage record captured locally for analytics and chart reporting.
-#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct SessionUsageEvent {
     /// Unix UTC timestamp in seconds when the turn finished.
@@ -45,6 +45,33 @@ pub struct SessionUsageEvent {
     /// Origin category (`Chat`, `Scheduled`, `SubAgent`).
     #[get(type(copy))]
     pub(crate) source: UsageEventSource,
+    /// Number of upstream model requests issued for this turn (`N`).
+    #[get(type(copy))]
+    pub(crate) model_request_count: u32,
+    /// Number of transient or overflow retries executed during this turn.
+    #[get(type(copy))]
+    pub(crate) retry_count: u32,
+    /// Active frozen prompt epoch when this turn ran (`0` when unset).
+    #[get(type(copy))]
+    pub(crate) prompt_epoch: u64,
+    /// Estimated monetary cost (`C_cost`) computed from configured per-million-token pricing.
+    #[get(type(copy))]
+    pub(crate) estimated_cost: f64,
+    /// Prompt tokens not served from provider KV cache (`prompt_tokens - cache_read_tokens`).
+    #[get(type(copy))]
+    pub(crate) uncached_prompt_tokens: u64,
+    /// Estimated visible assistant output tokens rendered to the user (`O_vis`).
+    #[get(type(copy))]
+    pub(crate) visible_output_tokens: u64,
+    /// Estimated follow-up user steering tokens entered on this turn (`mu_i`).
+    #[get(type(copy))]
+    pub(crate) followup_user_tokens: u64,
+    /// Number of manual thread switches observed since the prior recorded turn (`n_sw`).
+    #[get(type(copy))]
+    pub(crate) thread_switch_count: u64,
+    /// Optional parent conversation thread identifier when emitted by a delegated sub-agent.
+    #[get(skip)]
+    pub(crate) parent_thread_id: Option<String>,
 }
 
 /// Aggregated token, turn, and latency metrics for a single time-series bucket.
@@ -212,4 +239,40 @@ pub struct AnalyticsDashboardSnapshot {
     pub(crate) heatmap_7x24: Vec<AnalyticsHeatmapCell>,
     /// Local session thread summaries sorted descending by `total_tokens`.
     pub(crate) threads: Vec<AnalyticsThreadBreakdown>,
+    /// Total count of matching turns where `success == true`.
+    #[get(type(copy))]
+    pub(crate) succeeded_tasks: u64,
+    /// Summed upstream model request count (`N`) across matching events.
+    #[get(type(copy))]
+    pub(crate) total_model_requests: u64,
+    /// Summed retry count across matching events.
+    #[get(type(copy))]
+    pub(crate) total_retries: u64,
+    /// Summed estimated monetary cost (`C_cost`) across matching events.
+    #[get(type(copy))]
+    pub(crate) total_estimated_cost: f64,
+    /// Weighted effective token cost `tau = 1.0 * uncached + 0.2 * cache_read + 4.0 * completion`.
+    #[get(type(copy))]
+    pub(crate) weighted_tau: f64,
+    /// Ratio-of-totals total tokens per succeeded task (`TPS`, `0.0` when `succeeded_tasks == 0`).
+    #[get(type(copy))]
+    pub(crate) tokens_per_success: f64,
+    /// Ratio-of-totals model requests per succeeded task (`RPS`, `0.0` when `succeeded_tasks == 0`).
+    #[get(type(copy))]
+    pub(crate) requests_per_success: f64,
+    /// Ratio-of-totals retries per succeeded task (`RtPS`, `0.0` when `succeeded_tasks == 0`).
+    #[get(type(copy))]
+    pub(crate) retries_per_success: f64,
+    /// Summed uncached prompt tokens across matching events.
+    #[get(type(copy))]
+    pub(crate) total_uncached_prompt_tokens: u64,
+    /// Summed visible assistant output tokens (`O_vis`) across matching events.
+    #[get(type(copy))]
+    pub(crate) total_visible_output_tokens: u64,
+    /// Summed follow-up user tokens (`mu_i`) across matching events.
+    #[get(type(copy))]
+    pub(crate) total_followup_user_tokens: u64,
+    /// Summed thread switch events (`n_sw`) across matching events.
+    #[get(type(copy))]
+    pub(crate) total_thread_switches: u64,
 }

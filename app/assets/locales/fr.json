@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "Aucun instantané enregistré. Utilisez Enregistrer ou /snapshot avant un changement majeur.",
   "chat.snapshots_save": "Enregistrer",
   "chat.snapshots_restore": "Restaurer",
-  "chat.snapshots_delete": "Supprimer"
+  "chat.snapshots_delete": "Supprimer",
+  "chat.prompt_refresh_pill": "Mises à jour en attente",
+  "chat.prompt_refresh_a11y": "Appliquer les mises à jour de prompt via /compact refresh"
 }

@@ -251,4 +251,44 @@ impl AnalyticsStore {
     pub fn default_path() -> PathBuf {
         default_analytics_path()
     }
+
+    /// Computes estimated monetary cost (`C_cost`) from per-million-token pricing and server-authoritative token counts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelPricingPerMillion` - Per-million-token pricing rates.
+    /// - `u64` - Uncached input/prompt tokens.
+    /// - `u64` - Cached prompt-read tokens.
+    /// - `u64` - Cached prompt-write/creation tokens.
+    /// - `u64` - Output/completion tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Finite non-negative estimated cost.
+    #[must_use]
+    pub fn estimate_turn_cost(
+        pricing: &ModelPricingPerMillion,
+        uncached_prompt: u64,
+        cache_read: u64,
+        cache_write: u64,
+        output: u64,
+    ) -> f64 {
+        estimate_turn_cost(pricing, uncached_prompt, cache_read, cache_write, output)
+    }
+
+    /// Computes weighted effective token cost `tau = 1.0 * uncached + 0.2 * cache_read + 4.0 * output`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Uncached input/prompt tokens.
+    /// - `u64` - Cached prompt-read tokens.
+    /// - `u64` - Output/completion tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Weighted effective token count.
+    #[must_use]
+    pub fn compute_weighted_tau(uncached_prompt: u64, cache_read: u64, output: u64) -> f64 {
+        compute_weighted_tau(uncached_prompt, cache_read, output)
+    }
 }

@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "لا توجد لقطات محفوظة بعد. استخدم حفظ أو /snapshot قبل التغييرات الكبيرة.",
   "chat.snapshots_save": "حفظ",
   "chat.snapshots_restore": "استعادة",
-  "chat.snapshots_delete": "حذف"
+  "chat.snapshots_delete": "حذف",
+  "chat.prompt_refresh_pill": "تحديثات معلّقة",
+  "chat.prompt_refresh_a11y": "تطبيق تحديثات المطالبة المعلّقة عبر /compact refresh"
 }

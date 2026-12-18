@@ -297,7 +297,8 @@ fn interleaved_multistep_timeline_preserves_monotonic_y_live_persisted_and_reloa
     let _: &mut LlmAgentTurnResult = turn_res
         .set_reasoning_content("First thought\n\nSecond thought".to_string())
         .set_call_records(vec![call_1_done, call_2_done]);
-    let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(Ok(turn_res)));
+    let _: Result<(), SendError<LlmStreamEvent>> =
+        tx.send(LlmStreamEvent::Completed(Box::new(Ok(turn_res))));
     wait_until_idle(&state);
     let final_msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
     let last_msg: &ChatMessageData = final_msgs.last().unwrap();
@@ -816,8 +817,9 @@ fn stop_button_cancels_blocked_llm_turn_immediately_and_preserves_partial_output
         let _: Result<(), RecvTimeoutError> = unblock_rx.recv_timeout(Duration::from_secs(5));
         let _: Result<(), SendError<LlmStreamEvent>> =
             tx.send(LlmStreamEvent::Delta("LATE_STRAY_DELTA".to_string()));
-        let _: Result<(), SendError<LlmStreamEvent>> =
-            tx.send(LlmStreamEvent::Completed(Ok(LlmAgentTurnResult::default())));
+        let _: Result<(), SendError<LlmStreamEvent>> = tx.send(LlmStreamEvent::Completed(
+            Box::new(Ok(LlmAgentTurnResult::default())),
+        ));
     });
     assert!(state.poll_pending_llm_turn());
     let _: FrameStats = settle_app_animations(&mut app);

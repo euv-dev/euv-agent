@@ -13,6 +13,12 @@ pub const MCP_CLIENT_METHOD_TOOLS_LIST: &str = "tools/list";
 /// JSON-RPC method name for invoking a specific MCP server tool.
 pub const MCP_CLIENT_METHOD_TOOLS_CALL: &str = "tools/call";
 
+/// Default maximum number of concurrent persistent `stdio` MCP server processes retained by [`McpStdioPool`].
+pub const MCP_STDIO_POOL_DEFAULT_MAX_CONNS: usize = 16;
+
+/// Default idle time-to-live in seconds before [`McpStdioPool`] evicts and reaps an unused `stdio` MCP server.
+pub const MCP_STDIO_POOL_DEFAULT_IDLE_TTL_SECS: u64 = 300;
+
 /// JSON-RPC request ID used for `initialize`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_REQ_ID_INITIALIZE: u64 = 1;
@@ -98,11 +104,9 @@ pub(crate) const MCP_CLI_KEY_VERSION: &str = "version";
 pub(crate) const MCP_CLI_KEY_TOOLS: &str = "tools";
 
 /// MCP tool key `"name"`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_CLI_KEY_NAME: &str = "name";
 
 /// MCP tool key `"description"`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_CLI_KEY_DESCRIPTION: &str = "description";
 
 /// MCP tool schema key `"inputSchema"`.
@@ -126,27 +130,21 @@ pub(crate) const MCP_CLI_KEY_TEXT: &str = "text";
 pub(crate) const MCP_CLI_KEY_IS_ERROR: &str = "isError";
 
 /// OpenAI tool schema key `"type"`.
-#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_TYPE: &str = "type";
 
 /// OpenAI tool schema key `"function"`.
-#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_FUNCTION: &str = "function";
 
 /// OpenAI tool schema key `"parameters"`.
-#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_PARAMETERS: &str = "parameters";
 
 /// OpenAI tool schema key `"properties"`.
-#[cfg(test)]
 pub(crate) const MCP_SCHEMA_KEY_PROPERTIES: &str = "properties";
 
 /// OpenAI tool schema value `"function"`.
-#[cfg(test)]
 pub(crate) const MCP_SCHEMA_VAL_FUNCTION: &str = "function";
 
 /// OpenAI tool schema value `"object"`.
-#[cfg(test)]
 pub(crate) const MCP_SCHEMA_VAL_OBJECT: &str = "object";
 
 /// Default empty JSON Schema object string when an MCP tool omits `inputSchema`.
@@ -171,6 +169,22 @@ pub(crate) const ERR_MCP_INVALID_RESPONSE: &str =
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_MCP_STDIO_EOF: &str =
     "MCP stdio server closed stdout before returning response";
+
+/// Diagnostic error returned when attempting to invoke a server on a shut-down [`McpStdioPool`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_MCP_POOL_SHUTDOWN: &str = "MCP stdio connection pool has been shut down";
+
+/// FNV-1a 64-bit offset basis used to hash [`McpServerSpec`] transport configuration.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_HASH_FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// FNV-1a 64-bit prime multiplier used to hash [`McpServerSpec`] transport configuration.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_HASH_FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// Field separator byte injected between hashed [`McpServerSpec`] components.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_HASH_SEP_BYTE: u8 = 0xff;
 
 /// Diagnostic error returned on WebAssembly for unsupported native MCP client transports.
 #[cfg(target_arch = "wasm32")]

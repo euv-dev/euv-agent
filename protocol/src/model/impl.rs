@@ -416,7 +416,21 @@ impl LlmMediaAttachment {
     }
 }
 
-/// Optional charter accessor for [`LlmAgentTurnResult`].
+/// Optional pricing accessor for [`ModelProviderProfile`].
+impl ModelProviderProfile {
+    /// Returns the optional per-million-token pricing configured on this provider profile.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ModelPricingPerMillion>` - Pricing table reference when configured.
+    #[must_use]
+    pub fn try_get_pricing(&self) -> Option<&ModelPricingPerMillion> {
+        let Self { pricing, .. } = self;
+        pricing.as_ref()
+    }
+}
+
+/// Optional charter and prompt snapshot accessors for [`LlmAgentTurnResult`].
 impl LlmAgentTurnResult {
     /// Returns the updated [`TaskCharter`] snapshot when mutated during this agent turn.
     ///
@@ -429,6 +443,20 @@ impl LlmAgentTurnResult {
             updated_charter, ..
         } = self;
         updated_charter.as_deref()
+    }
+
+    /// Returns the frozen prompt snapshot committed or refreshed after the provider responded during this turn.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&FrozenPromptSnapshot>` - Committed prompt snapshot reference when present.
+    #[must_use]
+    pub fn try_get_committed_prompt_snapshot(&self) -> Option<&FrozenPromptSnapshot> {
+        let Self {
+            committed_prompt_snapshot,
+            ..
+        } = self;
+        committed_prompt_snapshot.as_deref()
     }
 }
 

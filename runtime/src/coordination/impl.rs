@@ -380,3 +380,95 @@ impl CoordinationBlackboard {
         )
     }
 }
+
+/// Static associated helpers on [`ToolFilterOutcome`] for deferred tool loading and depth-scoped discovery.
+#[cfg(not(target_arch = "wasm32"))]
+impl ToolFilterOutcome {
+    /// Returns `true` when extended tool schemas exceed the inline count (`64`) or token (`min(27_500, 15% * window)`) threshold.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Value]` - Extended (MCP and plugin) tool schemas.
+    /// - `u64` - Effective model context window size in tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when extended tools should be deferred behind a frozen server-grouped catalog.
+    #[must_use]
+    pub fn should_defer_extended_tools(extended_tools: &[Value], effective_window: u64) -> bool {
+        should_defer_extended_tools(extended_tools, effective_window)
+    }
+
+    /// Builds a canonically sorted, all-or-count server-grouped frozen catalog capped at `max_tokens`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Value]` - Deferred tool schema definitions.
+    /// - `&[PluginToolSpec]` - Active plugin tool specs for MCP bridge server lookup.
+    /// - `usize` - Maximum estimated token budget for the rendered catalog.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Deterministic frozen catalog text with all-or-count server lines.
+    #[must_use]
+    pub fn build_frozen_tool_catalog(
+        deferred_tools: &[Value],
+        plugin_tools: &[PluginToolSpec],
+        max_tokens: usize,
+    ) -> String {
+        build_frozen_tool_catalog(deferred_tools, plugin_tools, max_tokens)
+    }
+
+    /// Executes `tool_search`, returning ranked matching tool metadata and JSON schemas strictly inside the JSON result string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Value]` - Full catalog of OpenAI-compatible tool schemas.
+    /// - `AgentCoordinationRole` - Active agent role governing domain authorization.
+    /// - `u8` - Current sub-agent delegation depth (`0` for root).
+    /// - `&Value` - Parsed `tool_search` arguments object.
+    /// - `&[PluginToolSpec]` - Active plugin tool specs for server grouping and classification.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact JSON tool result payload containing matching schemas without altering top-level `tools`.
+    #[must_use]
+    pub fn execute_tool_search(
+        all_tools: &[Value],
+        role: AgentCoordinationRole,
+        depth: u8,
+        args: &Value,
+        plugin_tools: &[PluginToolSpec],
+    ) -> String {
+        execute_tool_search_tool(all_tools, role, depth, args, plugin_tools)
+    }
+}
+
+/// Static associated preparation helpers on [`PreparedMcpInvoke`].
+#[cfg(not(target_arch = "wasm32"))]
+impl PreparedMcpInvoke {
+    /// Validates, authorizes, checks live availability, and losslessly coerces arguments for an `mcp_invoke` call.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Value]` - Frozen session catalog of OpenAI-compatible tool schemas.
+    /// - `Option<&HashSet<String>>` - Optional live tool name set detecting frozen-but-removed tools.
+    /// - `AgentCoordinationRole` - Active agent role governing domain authorization.
+    /// - `u8` - Current sub-agent delegation depth (`0` for root).
+    /// - `&Value` - Parsed `mcp_invoke` arguments object.
+    /// - `&[PluginToolSpec]` - Active plugin tool specs for server grouping and classification.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Prepared invocation payload or structured JSON error payload.
+    pub fn prepare(
+        all_tools: &[Value],
+        live_tool_names: Option<&HashSet<String>>,
+        role: AgentCoordinationRole,
+        depth: u8,
+        args: &Value,
+        plugin_tools: &[PluginToolSpec],
+    ) -> Result<Self, String> {
+        prepare_mcp_invoke_call(all_tools, live_tool_names, role, depth, args, plugin_tools)
+    }
+}

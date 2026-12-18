@@ -376,7 +376,28 @@ pub(crate) fn parse_cline_json_providers(raw: &str) -> Vec<ModelProviderProfile>
     out
 }
 
-/// Builds the optional progressive external system context message; returns `None` when zero external rules or skills are active (strictly zero built-in prompts).
+/// Returns the current Unix epoch timestamp in milliseconds using `chrono::Local` across native and WebAssembly targets.
+///
+/// # Returns
+///
+/// - `u64` - Current Unix UTC timestamp in milliseconds (`0` if clock precedes 1970).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn current_llm_epoch_ms() -> u64 {
+    Local::now().timestamp_millis().max(0) as u64
+}
+
+/// Returns the current Unix epoch timestamp in seconds using `chrono::Local` across native and WebAssembly targets.
+///
+/// # Returns
+///
+/// - `u64` - Current Unix UTC timestamp in seconds (`0` if clock precedes 1970).
+#[must_use]
+fn current_llm_epoch_secs() -> u64 {
+    Local::now().timestamp().max(0) as u64
+}
+
+/// Loads the persisted [`SkillUsageStore`] scoped to `engine.user_home()`, returning an empty store when `user_home` is absent so hermetic sessions never read host state.
 ///
 /// # Arguments
 ///
@@ -384,38 +405,49 @@ pub(crate) fn parse_cline_json_providers(raw: &str) -> Vec<ModelProviderProfile>
 ///
 /// # Returns
 ///
-/// - `Option<String>` - External progressive context string or `None` when empty.
+/// - `SkillUsageStore` - Loaded usage store or clean default.
 #[must_use]
-pub(crate) fn build_progressive_system_context(engine: &AgentRuntimeEngine) -> Option<String> {
-    let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
-        workspace_root: None,
-    });
-    let AgentRpcResponse::ProgressiveState(prog) = resp else {
-        return None;
+fn load_engine_skill_usage(engine: &AgentRuntimeEngine) -> SkillUsageStore {
+    let Some(home) = engine.user_home() else {
+        return SkillUsageStore::default();
     };
+    let path: PathBuf = home.join(AGENT_CONFIG_DIR_NAME).join(SKILL_USAGE_FILE_NAME);
+    load_skill_usage_store(&path)
+}
+
+/// Formats external progressive Tier 0/1/2 context from a supplied [`ProgressiveContextState`] using ranked, budgeted Tier 0 skill catalog formatting (`min(2% * window, 5_000)` tokens, `<= 1,024`-char descriptions).
+///
+/// # Arguments
+///
+/// - `&ProgressiveContextState` - Progressive context state to render.
+/// - `&SkillUsageStore` - 30-day half-life usage scores and pinned skill identifiers.
+/// - `u64` - Reference Unix UTC timestamp in seconds.
+/// - `u64` - Effective model context window size in tokens.
+///
+/// # Returns
+///
+/// - `Option<String>` - Formatted external progressive context string or `None` when empty.
+#[must_use]
+pub(crate) fn build_progressive_system_context_from_state(
+    prog: &ProgressiveContextState,
+    usage: &SkillUsageStore,
+    now_epoch_secs: u64,
+    context_window_tokens: u64,
+) -> Option<String> {
     if prog.get_discovered().is_empty() && prog.get_active_skills().is_empty() {
         return None;
     }
     let mut sections: Vec<String> = Vec::new();
     if !prog.get_discovered().is_empty() {
-        let mut discovered_sorted: Vec<&SkillMetadata> = prog.get_discovered().iter().collect();
-        discovered_sorted.sort_by(|lhs: &&SkillMetadata, rhs: &&SkillMetadata| {
-            lhs.get_id().cmp(rhs.get_id()).then_with(|| {
-                lhs.get_vendor()
-                    .display_name()
-                    .cmp(rhs.get_vendor().display_name())
-            })
-        });
-        let mut lines: Vec<String> = Vec::with_capacity(discovered_sorted.len() + 1);
+        let catalog_lines: Vec<String> = format_budgeted_skill_catalog(
+            prog.get_discovered(),
+            usage,
+            now_epoch_secs,
+            context_window_tokens,
+        );
+        let mut lines: Vec<String> = Vec::with_capacity(catalog_lines.len() + 1);
         lines.push(PROG_TIER0_CONTEXT_HEADING.to_string());
-        for meta in discovered_sorted.into_iter() {
-            lines.push(format!(
-                "- {} [{}]: {}",
-                meta.get_id(),
-                meta.get_vendor().display_name(),
-                meta.get_description()
-            ));
-        }
+        lines.extend(catalog_lines);
         sections.push(lines.join("\n"));
     }
     let mut active_sorted: Vec<(&String, &LoadedSkill)> = prog.get_active_skills().iter().collect();
@@ -488,7 +520,6 @@ pub(crate) fn build_plugin_tool_schema(spec: &PluginToolSpec) -> Value {
 /// # Arguments
 ///
 /// - `&mut [Value]` - Tool schema array to sort in place.
-#[cfg(not(target_arch = "wasm32"))]
 fn sort_tool_schemas_canonical(schemas: &mut [Value]) {
     schemas.sort_by(|lhs: &Value, rhs: &Value| {
         let lhs_name: &str = lhs
@@ -619,21 +650,25 @@ pub(crate) fn build_static_system_environment_block(engine: &AgentRuntimeEngine)
     )
 }
 
-/// Composes the immutable static Block 0 execution system prompt (execution contract, deterministic runtime environment, workspace root, optional user persona) and a separate trailing volatile `System` block for runtime permission mode, live vision toggles, and progressive Tier 0/1 skills.
+/// Composes `(primary_system, context_system, env_block)` from `engine` and an explicit [`ProgressiveContextState`] without performing a redundant filesystem scan.
 ///
 /// # Arguments
 ///
-/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, device platform, permission mode, live vision permissions, and progressive skill metadata.
-/// - `Option<&str>` - Optional user-authored custom system persona (`UserPreferences::custom_system_persona`).
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&ProgressiveContextState` - Progressive context state to render into Block 1.
+/// - `Option<&str>` - Optional custom system persona.
+/// - `u64` - Effective model context window size in tokens.
 ///
 /// # Returns
 ///
-/// - `Vec<LlmChatMessage>` - Leading immutable Block 0 `System` message followed by a trailing volatile runtime `System` message so Block 0 KV cache is never invalidated by runtime state toggles.
+/// - `(String, String, String)` - `(primary_system, frozen_context_system, env_block)`.
 #[must_use]
-pub(crate) fn compose_system_context_messages(
+fn compose_system_prompt_parts(
     engine: &AgentRuntimeEngine,
+    prog: &ProgressiveContextState,
     custom_system_persona: Option<&str>,
-) -> Vec<LlmChatMessage> {
+    context_window_tokens: u64,
+) -> (String, String, String) {
     let env_block: String = build_static_system_environment_block(engine);
     let mut primary_system: String = format!("{BUILTIN_AGENT_EXECUTION_PROMPT}\n\n{env_block}");
     if let Some(persona) = custom_system_persona {
@@ -668,16 +703,480 @@ pub(crate) fn compose_system_context_messages(
         }
         volatile_parts.push(vision_block);
     }
-    if let Some(ext_ctx) = build_progressive_system_context(engine) {
+    let usage: SkillUsageStore = load_engine_skill_usage(engine);
+    if let Some(ext_ctx) = build_progressive_system_context_from_state(
+        prog,
+        &usage,
+        current_llm_epoch_secs(),
+        context_window_tokens,
+    ) {
         volatile_parts.push(ext_ctx);
     }
-    let mut messages: Vec<LlmChatMessage> =
-        vec![LlmChatMessage::new(LlmMessageRole::System, primary_system)];
-    if !volatile_parts.is_empty() {
+    (primary_system, volatile_parts.join("\n\n"), env_block)
+}
+
+/// Composes leading `System` messages directly from an already-frozen [`FrozenPromptSnapshot`] with zero filesystem scans or mutation.
+///
+/// # Arguments
+///
+/// - `&FrozenPromptSnapshot` - Frozen per-session prompt snapshot.
+///
+/// # Returns
+///
+/// - `Vec<LlmChatMessage>` - Ordered leading `System` messages (`Block 0`, plus `Block 1` when non-empty).
+#[must_use]
+pub(crate) fn compose_system_context_from_snapshot(
+    snapshot: &FrozenPromptSnapshot,
+) -> Vec<LlmChatMessage> {
+    let mut messages: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::System,
+        snapshot.get_primary_system().clone(),
+    )];
+    if !snapshot.get_frozen_context_system().trim().is_empty() {
         messages.push(LlmChatMessage::new(
             LlmMessageRole::System,
-            volatile_parts.join("\n\n"),
+            snapshot.get_frozen_context_system().clone(),
         ));
+    }
+    messages
+}
+
+/// Returns the default expanded tool domains passed into `filter_tools_for_turn_at_depth` (empty so extended domains defer via `tool_search` and `mcp_invoke`).
+///
+/// # Returns
+///
+/// - `Vec<ToolDomain>` - Empty default expanded domain list.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn default_expanded_tool_domains() -> Vec<ToolDomain> {
+    Vec::new()
+}
+
+/// Selects tool schemas for `role` at depth `0`, partitioning `(emitted_schemas, deferred_schemas, full_catalog_schemas, saved_schema_tokens)`.
+///
+/// # Arguments
+///
+/// - `&[PluginToolSpec]` - Active plugin tool specifications.
+/// - `AgentCoordinationRole` - Active coordination role governing tool filtering.
+/// - `&[ToolDomain]` - Expanded tool domains.
+///
+/// # Returns
+///
+/// - `(Vec<Value>, Vec<Value>, Vec<Value>, u64)` - Emitted schemas, deferred schemas, full canonical catalog, and estimated saved schema tokens.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn select_canonical_tool_schemas(
+    plugin_tools: &[PluginToolSpec],
+    role: AgentCoordinationRole,
+    expanded_domains: &[ToolDomain],
+) -> (Vec<Value>, Vec<Value>, Vec<Value>, u64) {
+    let full_tools: Vec<Value> = build_agent_tool_schemas_with_coordination(plugin_tools);
+    let filter_out: ToolFilterOutcome =
+        filter_tools_for_turn_at_depth(&full_tools, role, 0, "", expanded_domains, plugin_tools);
+    let mut emitted: Vec<Value> = filter_out.get_tools().clone();
+    if expanded_domains.is_empty() {
+        sort_tool_schemas_canonical(&mut emitted);
+    }
+    let emitted_names: HashSet<String> = emitted
+        .iter()
+        .filter_map(|schema: &Value| {
+            schema
+                .pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    let deferred: Vec<Value> = full_tools
+        .iter()
+        .filter(|schema: &&Value| {
+            schema
+                .pointer(JPTR_FUNCTION_NAME)
+                .and_then(|v: &Value| v.as_str())
+                .is_none_or(|name: &str| !emitted_names.contains(name))
+        })
+        .cloned()
+        .collect();
+    (
+        emitted,
+        deferred,
+        full_tools,
+        filter_out.get_saved_schema_tokens(),
+    )
+}
+
+/// Computes deterministic 64-bit FNV-1a [`PromptRefreshFingerprints`] across all prompt-affecting runtime sources.
+///
+/// # Arguments
+///
+/// - `&ProgressiveContextState` - Live progressive skills and MCP server state.
+/// - `&[PluginToolSpec]` - Live active plugin tool specs.
+/// - `Option<&str>` - Optional custom system persona.
+/// - `&str` - Static runtime environment block.
+/// - `PermissionMode` - Active permission mode.
+/// - `&VisionSessionPermissions` - Active live vision permission flags.
+/// - `(&str, &str)` - Optional `(memory_header, roles_digest)` extra context slices.
+///
+/// # Returns
+///
+/// - `PromptRefreshFingerprints` - Per-category FNV-1a digests.
+#[must_use]
+pub(crate) fn compute_prompt_refresh_fingerprints(
+    prog: &ProgressiveContextState,
+    plugin_tools: &[PluginToolSpec],
+    custom_system_persona: Option<&str>,
+    env_block: &str,
+    perm_mode: PermissionMode,
+    vision_perms: &VisionSessionPermissions,
+    extras: (&str, &str),
+) -> PromptRefreshFingerprints {
+    let (memory_header, roles_digest): (&str, &str) = extras;
+    let mut skills_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut discovered_sorted: Vec<&SkillMetadata> = prog.get_discovered().iter().collect();
+    discovered_sorted
+        .sort_by(|lhs: &&SkillMetadata, rhs: &&SkillMetadata| lhs.get_id().cmp(rhs.get_id()));
+    for meta in discovered_sorted.into_iter() {
+        skills_hash = fnv1a_update(skills_hash, meta.get_id().as_bytes());
+        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_UNIT);
+        skills_hash = fnv1a_update(skills_hash, meta.get_vendor().display_name().as_bytes());
+        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_UNIT);
+        skills_hash = fnv1a_update(skills_hash, meta.get_description().as_bytes());
+        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_UNIT);
+        skills_hash = fnv1a_update(skills_hash, meta.get_entry_path().as_bytes());
+        skills_hash = fnv1a_update(skills_hash, &[u8::from(meta.get_pinned())]);
+        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_RECORD);
+    }
+    for (skill_id, loaded) in prog.get_active_skills().iter() {
+        skills_hash = fnv1a_update(skills_hash, skill_id.as_bytes());
+        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_UNIT);
+        skills_hash = fnv1a_update(skills_hash, loaded.get_body_markdown().as_bytes());
+        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_RECORD);
+    }
+    let mut mcp_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mcp_sorted: Vec<&DiscoveredMcpServer> = prog.get_mcp_servers().iter().collect();
+    mcp_sorted.sort_by(|lhs: &&DiscoveredMcpServer, rhs: &&DiscoveredMcpServer| {
+        lhs.get_name().cmp(rhs.get_name())
+    });
+    for srv in mcp_sorted.into_iter() {
+        mcp_hash = fnv1a_update(mcp_hash, srv.get_name().as_bytes());
+        mcp_hash = fnv1a_update(mcp_hash, CACHE_KEY_SEP_UNIT);
+        mcp_hash = fnv1a_update(mcp_hash, srv.get_transport().as_bytes());
+        mcp_hash = fnv1a_update(mcp_hash, CACHE_KEY_SEP_UNIT);
+        mcp_hash = fnv1a_update(mcp_hash, srv.get_command_or_url().as_bytes());
+        mcp_hash = fnv1a_update(mcp_hash, &[u8::from(srv.get_disabled())]);
+        for arg in srv.get_args().iter() {
+            mcp_hash = fnv1a_update(mcp_hash, CACHE_KEY_SEP_UNIT);
+            mcp_hash = fnv1a_update(mcp_hash, arg.as_bytes());
+        }
+        mcp_hash = fnv1a_update(mcp_hash, CACHE_KEY_SEP_RECORD);
+    }
+    let mut plugins_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut tools_sorted: Vec<&PluginToolSpec> = plugin_tools.iter().collect();
+    tools_sorted
+        .sort_by(|lhs: &&PluginToolSpec, rhs: &&PluginToolSpec| lhs.get_name().cmp(rhs.get_name()));
+    for spec in tools_sorted.into_iter() {
+        plugins_hash = fnv1a_update(plugins_hash, spec.get_name().trim().as_bytes());
+        plugins_hash = fnv1a_update(plugins_hash, CACHE_KEY_SEP_UNIT);
+        plugins_hash = fnv1a_update(plugins_hash, spec.get_description().as_bytes());
+        plugins_hash = fnv1a_update(plugins_hash, CACHE_KEY_SEP_UNIT);
+        plugins_hash = fnv1a_update(plugins_hash, spec.get_parameters_schema_json().as_bytes());
+        plugins_hash = fnv1a_update(plugins_hash, CACHE_KEY_SEP_RECORD);
+    }
+    let persona_hash: u64 = fnv1a_update(
+        0xcbf2_9ce4_8422_2325,
+        custom_system_persona.unwrap_or("").trim().as_bytes(),
+    );
+    let environment_hash: u64 = fnv1a_update(0xcbf2_9ce4_8422_2325, env_block.as_bytes());
+    let permissions_hash: u64 =
+        fnv1a_update(0xcbf2_9ce4_8422_2325, perm_mode.display_label().as_bytes());
+    let mut vision_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let facing_byte: u8 = match vision_perms.get_camera_facing() {
+        CameraFacing::Front => 1,
+        CameraFacing::Back => 2,
+    };
+    vision_hash = fnv1a_update(
+        vision_hash,
+        &[
+            u8::from(vision_perms.get_screen_share_enabled()),
+            u8::from(vision_perms.get_camera_enabled()),
+            facing_byte,
+        ],
+    );
+    let memory_hash: u64 = fnv1a_update(0xcbf2_9ce4_8422_2325, memory_header.as_bytes());
+    let roles_hash: u64 = fnv1a_update(0xcbf2_9ce4_8422_2325, roles_digest.as_bytes());
+    let mut fp: PromptRefreshFingerprints = PromptRefreshFingerprints::default();
+    let _: &mut PromptRefreshFingerprints = fp
+        .set_skills_hash(skills_hash)
+        .set_mcp_hash(mcp_hash)
+        .set_plugins_hash(plugins_hash)
+        .set_persona_hash(persona_hash)
+        .set_environment_hash(environment_hash)
+        .set_permissions_hash(permissions_hash)
+        .set_vision_hash(vision_hash)
+        .set_memory_hash(memory_hash)
+        .set_roles_hash(roles_hash);
+    fp
+}
+
+/// Computes a combined 64-bit FNV-1a digest over `fp`, `tool_names`, and `skill_ids`.
+///
+/// # Arguments
+///
+/// - `&PromptRefreshFingerprints` - Per-category fingerprints.
+/// - `&BTreeSet<String>` - Sorted live callable tool names.
+/// - `&BTreeSet<String>` - Sorted live discovered external skill IDs.
+///
+/// # Returns
+///
+/// - `u64` - Combined digest identifying the live prompt state.
+#[must_use]
+fn compute_live_prompt_digest(
+    fp: &PromptRefreshFingerprints,
+    tool_names: &BTreeSet<String>,
+    skill_ids: &BTreeSet<String>,
+) -> u64 {
+    let mut hash: u64 = fnv1a_update(0xcbf2_9ce4_8422_2325, &fp.digest().to_le_bytes());
+    hash = fnv1a_update(hash, CACHE_KEY_SEP_RECORD);
+    for name in tool_names.iter() {
+        hash = fnv1a_update(hash, name.as_bytes());
+        hash = fnv1a_update(hash, CACHE_KEY_SEP_UNIT);
+    }
+    hash = fnv1a_update(hash, CACHE_KEY_SEP_RECORD);
+    for sid in skill_ids.iter() {
+        hash = fnv1a_update(hash, sid.as_bytes());
+        hash = fnv1a_update(hash, CACHE_KEY_SEP_UNIT);
+    }
+    hash
+}
+
+/// Collects sorted canonical tool names from emitted tool schemas and active plugin specs.
+///
+/// # Arguments
+///
+/// - `&[Value]` - Emitted OpenAI-style function tool schemas.
+/// - `&[PluginToolSpec]` - Active plugin tool specs.
+///
+/// # Returns
+///
+/// - `BTreeSet<String>` - Sorted unique tool name set.
+#[must_use]
+fn collect_tool_name_set(schemas: &[Value], plugin_tools: &[PluginToolSpec]) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for schema in schemas.iter() {
+        if let Some(name) = schema
+            .pointer(JPTR_FUNCTION_NAME)
+            .and_then(|v: &Value| v.as_str())
+        {
+            let trimmed: &str = name.trim();
+            if !trimmed.is_empty() {
+                let _: bool = names.insert(trimmed.to_string());
+            }
+        }
+    }
+    for spec in plugin_tools.iter() {
+        let trimmed: &str = spec.get_name().trim();
+        if !trimmed.is_empty() {
+            let _: bool = names.insert(trimmed.to_string());
+        }
+    }
+    names
+}
+
+/// Captures live prompt-affecting fingerprints, tool names, skill IDs, and combined digest without performing a filesystem scan.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&ProgressiveContextState` - Current live progressive disclosure snapshot.
+/// - `&[PluginToolSpec]` - Live active plugin tool specs.
+/// - `Option<&str>` - Optional custom system persona.
+/// - `AgentCoordinationRole` - Active coordination role.
+///
+/// # Returns
+///
+/// - `LivePromptStateTuple` - `(fingerprints, live_tool_names, live_skill_ids, live_digest)`.
+#[must_use]
+pub(crate) fn snapshot_live_prompt_state(
+    engine: &AgentRuntimeEngine,
+    prog: &ProgressiveContextState,
+    plugin_tools: &[PluginToolSpec],
+    custom_system_persona: Option<&str>,
+    role: AgentCoordinationRole,
+) -> LivePromptStateTuple {
+    let env_block: String = build_static_system_environment_block(engine);
+    let perm_mode: PermissionMode = engine.device_info().get_permission_mode();
+    let vision_perms: VisionSessionPermissions = engine.vision_permissions();
+    let role_tag: &str = perm_mode.display_label();
+    let fp: PromptRefreshFingerprints = compute_prompt_refresh_fingerprints(
+        prog,
+        plugin_tools,
+        custom_system_persona,
+        &env_block,
+        perm_mode,
+        &vision_perms,
+        ("", role_tag),
+    );
+    let _: AgentCoordinationRole = role;
+    #[cfg(not(target_arch = "wasm32"))]
+    let catalog_schemas: Vec<Value> = build_agent_tool_schemas_with_coordination(plugin_tools);
+    #[cfg(target_arch = "wasm32")]
+    let catalog_schemas: Vec<Value> = {
+        let mut schemas: Vec<Value> = build_web_client_safe_tool_schemas();
+        sort_tool_schemas_canonical(&mut schemas);
+        schemas
+    };
+    let tool_names: BTreeSet<String> = collect_tool_name_set(&catalog_schemas, plugin_tools);
+    let skill_ids: BTreeSet<String> = prog
+        .get_discovered()
+        .iter()
+        .map(|meta: &SkillMetadata| meta.get_id().clone())
+        .collect();
+    let digest: u64 = compute_live_prompt_digest(&fp, &tool_names, &skill_ids);
+    (fp, tool_names, skill_ids, digest)
+}
+
+/// Builds a canonically sorted [`FrozenPromptSnapshot`] for a compaction window, scanning fresh progressive rules/skills from `engine`.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine.
+/// - `&[PluginToolSpec]` - Live active plugin tool specs.
+/// - `Option<&str>` - Optional custom system persona.
+/// - `AgentCoordinationRole` - Active coordination role.
+/// - `(u64, u64, bool, u64)` - Tuple `(context_window_tokens, prompt_epoch, is_pending_freeze, now_epoch_ms)`.
+///
+/// # Returns
+///
+/// - `FrozenPromptSnapshot` - Complete immutable prompt snapshot with FNV-1a prefix fingerprint.
+#[must_use]
+pub(crate) fn build_frozen_prompt_snapshot(
+    engine: &AgentRuntimeEngine,
+    plugin_tools: &[PluginToolSpec],
+    custom_system_persona: Option<&str>,
+    role: AgentCoordinationRole,
+    window_opts: (u64, u64, bool, u64),
+) -> FrozenPromptSnapshot {
+    let (context_window_tokens, prompt_epoch, is_pending_freeze, now_epoch_ms): (
+        u64,
+        u64,
+        bool,
+        u64,
+    ) = window_opts;
+    let prog: ProgressiveContextState =
+        match engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+            workspace_root: None,
+        }) {
+            AgentRpcResponse::ProgressiveState(state) => state,
+            _ => engine.progressive_snapshot(),
+        };
+    let (primary_system, frozen_context_system, env_block): (String, String, String) =
+        compose_system_prompt_parts(engine, &prog, custom_system_persona, context_window_tokens);
+    let perm_mode: PermissionMode = engine.device_info().get_permission_mode();
+    let vision_perms: VisionSessionPermissions = engine.vision_permissions();
+    let role_tag: &str = perm_mode.display_label();
+    let fingerprints: PromptRefreshFingerprints = compute_prompt_refresh_fingerprints(
+        &prog,
+        plugin_tools,
+        custom_system_persona,
+        &env_block,
+        perm_mode,
+        &vision_perms,
+        ("", role_tag),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let (frozen_context_system, frozen_tool_schemas, frozen_catalog_schemas): (
+        String,
+        Vec<Value>,
+        Vec<Value>,
+    ) = {
+        let mut frozen_context_system: String = frozen_context_system;
+        let expanded: Vec<ToolDomain> = default_expanded_tool_domains();
+        let (emitted, deferred, full_catalog, _): (Vec<Value>, Vec<Value>, Vec<Value>, u64) =
+            select_canonical_tool_schemas(plugin_tools, role, &expanded);
+        if should_defer_extended_tools(&deferred, context_window_tokens) {
+            let catalog_block: String =
+                build_frozen_tool_catalog(&deferred, plugin_tools, DEFERRED_CATALOG_MAX_TOKENS);
+            if !catalog_block.trim().is_empty() {
+                if !frozen_context_system.is_empty() {
+                    frozen_context_system.push_str("\n\n");
+                }
+                frozen_context_system.push_str(&catalog_block);
+            }
+        }
+        (frozen_context_system, emitted, full_catalog)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let (frozen_tool_schemas, frozen_catalog_schemas): (Vec<Value>, Vec<Value>) = {
+        let _: AgentCoordinationRole = role;
+        let mut schemas: Vec<Value> = build_web_client_safe_tool_schemas();
+        sort_tool_schemas_canonical(&mut schemas);
+        let full: Vec<Value> = schemas.clone();
+        (schemas, full)
+    };
+    let frozen_tool_names: BTreeSet<String> =
+        collect_tool_name_set(&frozen_catalog_schemas, plugin_tools);
+    let frozen_skill_ids: BTreeSet<String> = prog
+        .get_discovered()
+        .iter()
+        .map(|meta: &SkillMetadata| meta.get_id().clone())
+        .collect();
+    let mut prefix_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    prefix_hash = fnv1a_update(prefix_hash, primary_system.as_bytes());
+    prefix_hash = fnv1a_update(prefix_hash, CACHE_KEY_SEP_RECORD);
+    prefix_hash = fnv1a_update(prefix_hash, frozen_context_system.as_bytes());
+    prefix_hash = fnv1a_update(prefix_hash, CACHE_KEY_SEP_RECORD);
+    for schema in frozen_tool_schemas.iter() {
+        let encoded: String = to_string(schema).unwrap_or_default();
+        prefix_hash = fnv1a_update(prefix_hash, encoded.as_bytes());
+        prefix_hash = fnv1a_update(prefix_hash, CACHE_KEY_SEP_UNIT);
+    }
+    let mut snap: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+    let _: &mut FrozenPromptSnapshot = snap
+        .set_prompt_epoch(prompt_epoch.max(1))
+        .set_frozen_at_epoch_ms(now_epoch_ms)
+        .set_prefix_fingerprint(prefix_hash)
+        .set_is_pending_freeze(is_pending_freeze)
+        .set_primary_system(primary_system)
+        .set_frozen_context_system(frozen_context_system)
+        .set_frozen_tool_schemas(frozen_tool_schemas)
+        .set_frozen_catalog_schemas(frozen_catalog_schemas)
+        .set_frozen_tool_names(frozen_tool_names)
+        .set_frozen_skill_ids(frozen_skill_ids)
+        .set_fingerprints(fingerprints);
+    snap
+}
+
+/// Composes the immutable static Block 0 execution system prompt (execution contract, deterministic runtime environment, workspace root, optional user persona) and a separate trailing volatile `System` block for runtime permission mode, live vision toggles, and progressive Tier 0/1 skills.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine supplying workspace root, device platform, permission mode, live vision permissions, and progressive skill metadata.
+/// - `Option<&str>` - Optional user-authored custom system persona (`UserPreferences::custom_system_persona`).
+///
+/// # Returns
+///
+/// - `Vec<LlmChatMessage>` - Leading immutable Block 0 `System` message followed by a trailing volatile runtime `System` message so Block 0 KV cache is never invalidated by runtime state toggles.
+#[must_use]
+pub(crate) fn compose_system_context_messages(
+    engine: &AgentRuntimeEngine,
+    custom_system_persona: Option<&str>,
+) -> Vec<LlmChatMessage> {
+    let prog: ProgressiveContextState =
+        match engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+            workspace_root: None,
+        }) {
+            AgentRpcResponse::ProgressiveState(state) => state,
+            _ => ProgressiveContextState::default(),
+        };
+    let (primary_system, context_system, _): (String, String, String) = compose_system_prompt_parts(
+        engine,
+        &prog,
+        custom_system_persona,
+        DEFAULT_SKILL_CATALOG_WINDOW_TOKENS,
+    );
+    let mut messages: Vec<LlmChatMessage> =
+        vec![LlmChatMessage::new(LlmMessageRole::System, primary_system)];
+    if !context_system.is_empty() {
+        messages.push(LlmChatMessage::new(LlmMessageRole::System, context_system));
     }
     messages
 }
@@ -1640,7 +2139,11 @@ pub(crate) fn build_agent_tool_schemas() -> Vec<Value> {
         build_tool_schema(
             TOOL_READ_FILE,
             TOOL_DESC_READ_FILE,
-            vec![(JKEY_PATH, JVAL_STRING, PARAM_DESC_FILE_PATH)],
+            vec![
+                (JKEY_PATH, JVAL_STRING, PARAM_DESC_FILE_PATH),
+                (JKEY_START_LINE, JVAL_INTEGER, PARAM_DESC_START_LINE),
+                (JKEY_END_LINE, JVAL_INTEGER, PARAM_DESC_END_LINE),
+            ],
             &[JKEY_PATH],
         ),
         build_tool_schema(
@@ -1907,7 +2410,44 @@ pub(crate) fn format_tool_error_with_hint(
     to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
 }
 
-/// Caps oversized tool output using a 60% head + 40% tail budget so summaries, exit codes, and stack traces survive.
+/// Spills an oversized raw tool output to a unique temporary recovery file on native hosts so models can inspect dropped sections via `read_file` or `search_files`.
+///
+/// # Arguments
+///
+/// - `&str` - Complete untruncated tool result text.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Written recovery file path on success, or `None` if filesystem write fails.
+#[cfg(not(target_arch = "wasm32"))]
+fn spill_oversized_tool_output(raw: &str) -> Option<PathBuf> {
+    let spill_dir: PathBuf = env::temp_dir().join(TOOL_OUTPUT_SPILL_DIR_NAME);
+    fs::create_dir_all(&spill_dir).ok()?;
+    let seq: u64 = TOOL_OUTPUT_SPILL_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid: u32 = process::id();
+    let ts_ms: u64 = current_llm_epoch_ms();
+    let file_path: PathBuf = spill_dir.join(format!(
+        "{TOOL_OUTPUT_SPILL_PREFIX}{pid}-{ts_ms}-{seq}.{TOOL_OUTPUT_SPILL_EXT}"
+    ));
+    fs::write(&file_path, raw.as_bytes()).ok()?;
+    Some(file_path)
+}
+
+/// WebAssembly stub returning `None` for tool output spill-to-disk writes.
+///
+/// # Arguments
+///
+/// - `&str` - Ignored raw tool output on WebAssembly.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Always `None` on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+fn spill_oversized_tool_output(_raw: &str) -> Option<PathBuf> {
+    None
+}
+
+/// Caps oversized tool output using a 60% head + 40% tail budget, spilling the full payload to disk on native hosts with a recovery pointer when `max_chars` meets `TOOL_OUTPUT_SPILL_MIN_BUDGET_CHARS`.
 ///
 /// # Arguments
 ///
@@ -1916,7 +2456,7 @@ pub(crate) fn format_tool_error_with_hint(
 ///
 /// # Returns
 ///
-/// - `String` - Original string if within budget, or UTF-8-safe head+tail truncated string.
+/// - `String` - Original string if within budget, or UTF-8-safe head+tail truncated string with optional spill file recovery pointer.
 #[must_use]
 pub(crate) fn budget_tool_output(raw: &str, max_chars: usize) -> String {
     let total_chars: usize = raw.chars().count();
@@ -1941,7 +2481,15 @@ pub(crate) fn budget_tool_output(raw: &str, max_chars: usize) -> String {
     };
     let head_slice: &str = &raw[..head_end];
     let tail_slice: &str = &raw[tail_start..];
-    format!("{head_slice}\n... [truncated {dropped} chars] ...\n{tail_slice}")
+    let should_spill: bool = max_chars >= TOOL_OUTPUT_SPILL_MIN_BUDGET_CHARS;
+    if should_spill && let Some(spill_path) = spill_oversized_tool_output(raw) {
+        let path_display: String = spill_path.to_string_lossy().replace('\\', "/");
+        format!(
+            "{head_slice}\n... [truncated {dropped} chars; full_output_path={path_display}; inspect with read_file start_line/end_line or search_files] ...\n{tail_slice}"
+        )
+    } else {
+        format!("{head_slice}\n... [truncated {dropped} chars] ...\n{tail_slice}")
+    }
 }
 
 /// Strips accidental surrounding Markdown code fences (` ```json ... ``` `) from raw LLM tool argument text.
@@ -2332,10 +2880,24 @@ fn execute_edit_file_tool(
         .unwrap_or(false);
     let read_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ReadFile {
         path: path.clone(),
-        max_bytes: DEFAULT_MAX_PREVIEW_BYTES,
+        max_bytes: MAX_EDIT_FILE_BYTES,
     });
     let current_text: String = match read_resp {
-        AgentRpcResponse::FilePreview(preview) => preview.get_content().clone(),
+        AgentRpcResponse::FilePreview(preview) => {
+            if preview.get_truncated() {
+                return (
+                    format_tool_error_with_hint(
+                        TOOL_EDIT_FILE,
+                        RPC_ERR_BAD_REQUEST,
+                        ERR_EDIT_FILE_TOO_LARGE,
+                        HINT_EDIT_FILE_TOO_LARGE,
+                    ),
+                    false,
+                    None,
+                );
+            }
+            preview.get_content().clone()
+        }
         AgentRpcResponse::Error { code, message } => {
             return (
                 format_tool_error_with_hint(TOOL_EDIT_FILE, &code, &message, HINT_EDIT_READ_FIRST),
@@ -2843,6 +3405,26 @@ pub(crate) fn execute_agent_tool_call(
                 .and_then(|v: &Value| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let start_line_opt: Option<usize> = args
+                .get(JKEY_START_LINE)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize);
+            let end_line_opt: Option<usize> = args
+                .get(JKEY_END_LINE)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize);
+            if start_line_opt.is_some() || end_line_opt.is_some() {
+                let ranged_resp: AgentRpcResponse =
+                    engine.dispatch_rpc(AgentRpcRequest::ReadFile {
+                        path,
+                        max_bytes: MAX_EDIT_FILE_BYTES,
+                    });
+                return (
+                    format_ranged_read_file_response(ranged_resp, start_line_opt, end_line_opt),
+                    false,
+                    None,
+                );
+            }
             engine.dispatch_rpc(AgentRpcRequest::ReadFile {
                 path,
                 max_bytes: DEFAULT_MAX_PREVIEW_BYTES,
@@ -2878,10 +3460,19 @@ pub(crate) fn execute_agent_tool_call(
                 .unwrap_or("")
                 .to_string();
             let ws_root: String = engine.device_info().get_workspace_root().clone();
-            let hits: Vec<String> =
-                search_workspace_text(Path::new(&ws_root), &query, 40).unwrap_or_default();
+            let (hits, total_matches, truncated): (Vec<String>, usize, bool) =
+                search_workspace_text_counted(
+                    Path::new(&ws_root),
+                    &query,
+                    WORKSPACE_MAX_SEARCH_HITS_DEFAULT,
+                )
+                .unwrap_or_else(|_| (Vec::new(), 0, false));
             let match_vals: Vec<Value> = hits.into_iter().map(Value::String).collect();
-            let payload: Value = json_obj(vec![(JKEY_MATCHES, Value::Array(match_vals))]);
+            let payload: Value = json_obj(vec![
+                (JKEY_MATCHES, Value::Array(match_vals)),
+                (JKEY_TOTAL_MATCHES, Value::from(total_matches)),
+                (JKEY_TRUNCATED, Value::Bool(truncated)),
+            ]);
             return (
                 to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
                 false,
@@ -2931,7 +3522,24 @@ pub(crate) fn execute_agent_tool_call(
                 .and_then(|v: &Value| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            engine.dispatch_rpc(AgentRpcRequest::LoadProgressiveSkill { skill_id })
+            let out_json: String = match engine.read_single_skill_for_tool(&skill_id) {
+                Ok(payload) => {
+                    if let Some(home) = engine.user_home() {
+                        let usage_path: PathBuf =
+                            home.join(AGENT_CONFIG_DIR_NAME).join(SKILL_USAGE_FILE_NAME);
+                        let _: Result<SkillUsageStore, String> =
+                            record_skill_usage_at(&usage_path, &skill_id, current_llm_epoch_secs());
+                    }
+                    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+                }
+                Err((code, message)) => format_tool_error_with_hint(
+                    TOOL_LOAD_SKILL,
+                    &code,
+                    &message,
+                    HINT_SKILL_UNAVAILABLE_PENDING_COMPACT,
+                ),
+            };
+            return (out_json, false, None);
         }
         other => {
             return (
@@ -2994,6 +3602,79 @@ pub(crate) fn execute_agent_tool_call(
         _ => to_string(&resp).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
     };
     (serialized, mutated, pending_approval)
+}
+
+/// Formats a ranged `read_file` response slicing 1-based inclusive `[start_line..=end_line]` with `total_lines` and `remaining_lines` metadata.
+///
+/// # Arguments
+///
+/// - `AgentRpcResponse` - Underlying `ReadFile` RPC response.
+/// - `Option<usize>` - Optional 1-based inclusive starting line number.
+/// - `Option<usize>` - Optional 1-based inclusive ending line number.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON payload containing the requested line slice and metadata, or a structured tool error.
+#[must_use]
+fn format_ranged_read_file_response(
+    resp: AgentRpcResponse,
+    start_line_opt: Option<usize>,
+    end_line_opt: Option<usize>,
+) -> String {
+    let preview: FilePreviewPayload = match resp {
+        AgentRpcResponse::FilePreview(item) => item,
+        AgentRpcResponse::Error { code, message } => {
+            return format_tool_error_with_hint(
+                TOOL_READ_FILE,
+                &code,
+                &message,
+                HINT_RUNTIME_RPC_ERROR,
+            );
+        }
+        other => return to_string(&other).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+    };
+    let raw_content: &str = preview.get_content().as_str();
+    if raw_content.starts_with(BINARY_PREVIEW_PREFIX) {
+        let payload: Value = json_obj(vec![
+            (JKEY_REL_PATH, jstr(preview.get_rel_path())),
+            (JKEY_LANGUAGE, jstr(preview.get_language())),
+            (JKEY_CONTENT, jstr(raw_content)),
+            (JKEY_BYTE_LEN, Value::from(preview.get_size_bytes())),
+            (JKEY_TRUNCATED, Value::Bool(preview.get_truncated())),
+            (JKEY_TOTAL_LINES, Value::from(preview.get_line_count())),
+            (JKEY_REMAINING_LINES, Value::from(0usize)),
+        ]);
+        return to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+    }
+    let all_lines: Vec<&str> = raw_content.lines().collect();
+    let total_lines: usize = all_lines.len();
+    let start_1: usize = start_line_opt.unwrap_or(1).max(1);
+    let end_1_raw: usize = end_line_opt.unwrap_or(total_lines);
+    let (sliced_text, actual_end_1, remaining_lines): (String, usize, usize) =
+        if total_lines == 0 || start_1 > total_lines {
+            (String::new(), 0, 0)
+        } else {
+            let end_1: usize = end_1_raw.clamp(start_1, total_lines);
+            let start_idx: usize = start_1.saturating_sub(1);
+            let slice_str: String = all_lines[start_idx..end_1].join("\n");
+            let rem: usize = total_lines.saturating_sub(end_1);
+            (slice_str, end_1, rem)
+        };
+    let payload: Value = json_obj(vec![
+        (JKEY_REL_PATH, jstr(preview.get_rel_path())),
+        (JKEY_LANGUAGE, jstr(preview.get_language())),
+        (JKEY_START_LINE, Value::from(start_1)),
+        (JKEY_END_LINE, Value::from(actual_end_1)),
+        (JKEY_TOTAL_LINES, Value::from(total_lines)),
+        (JKEY_REMAINING_LINES, Value::from(remaining_lines)),
+        (JKEY_BYTE_LEN, Value::from(preview.get_size_bytes())),
+        (
+            JKEY_TRUNCATED,
+            Value::Bool(preview.get_truncated() || remaining_lines > 0),
+        ),
+        (JKEY_CONTENT, jstr(&sliced_text)),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
 }
 
 /// Builds a configured native `http-request` [`HttpClient`] for LLM requests with connect/read timeouts, compression decoding, keep-alive pooling, and bounded redirects.
@@ -4099,6 +4780,45 @@ fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Computes the base 64-bit FNV-1a prompt cache seed digest from the model ID and leading static system (or first user) message.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Active model provider profile.
+/// - `&[LlmChatMessage]` - Ordered conversation message sequence.
+///
+/// # Returns
+///
+/// - `Option<u64>` - Base digest, or `None` when `messages` has neither system nor user content.
+#[must_use]
+fn derive_prompt_cache_key_seed(
+    profile: &ModelProviderProfile,
+    messages: &[LlmChatMessage],
+) -> Option<u64> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    hash = fnv1a_update(hash, profile.get_model_id().as_bytes());
+    hash = fnv1a_update(hash, CACHE_KEY_SEP_UNIT);
+    if let Some(first_sys) = messages
+        .first()
+        .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::System)
+    {
+        hash = fnv1a_update(hash, first_sys.get_content().as_bytes());
+        hash = fnv1a_update(hash, CACHE_KEY_SEP_RECORD);
+        Some(hash)
+    } else if let Some(first_user) = messages
+        .iter()
+        .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
+    {
+        let normalized_user: String = first_user
+            .get_content()
+            .replace(LIVE_SCREEN_SHARE_USER_HINT, "")
+            .replace(LIVE_CAMERA_USER_HINT, "");
+        Some(fnv1a_update(hash, normalized_user.trim().as_bytes()))
+    } else {
+        None
+    }
+}
+
 /// Derives a deterministic, thread-stable OpenAI `prompt_cache_key` from the model ID, static leading system prefix, and initial user turn.
 ///
 /// # Arguments
@@ -4114,31 +4834,38 @@ pub(crate) fn derive_prompt_cache_key(
     profile: &ModelProviderProfile,
     messages: &[LlmChatMessage],
 ) -> String {
-    let mut has_seed: bool = false;
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    hash = fnv1a_update(hash, profile.get_model_id().as_bytes());
-    hash = fnv1a_update(hash, CACHE_KEY_SEP_UNIT);
-    if let Some(first_sys) = messages
-        .first()
-        .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::System)
-    {
-        has_seed = true;
-        hash = fnv1a_update(hash, first_sys.get_content().as_bytes());
-        hash = fnv1a_update(hash, CACHE_KEY_SEP_RECORD);
-    } else if let Some(first_user) = messages
-        .iter()
-        .find(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::User)
-    {
-        has_seed = true;
-        let normalized_user: String = first_user
-            .get_content()
-            .replace(LIVE_SCREEN_SHARE_USER_HINT, "")
-            .replace(LIVE_CAMERA_USER_HINT, "");
-        hash = fnv1a_update(hash, normalized_user.trim().as_bytes());
+    match derive_prompt_cache_key_seed(profile, messages) {
+        Some(hash) => format!("{PROMPT_CACHE_KEY_PREFIX}{hash:016x}"),
+        None => String::new(),
     }
-    if !has_seed {
+}
+
+/// Derives an epoch-scoped OpenAI `prompt_cache_key` mixing `prompt_epoch` and `prefix_fingerprint` into the base seed digest so compaction-boundary refreshes rotate cleanly into a new routing key while turns inside one window stay identical.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Active model provider profile.
+/// - `&[LlmChatMessage]` - Ordered conversation message sequence.
+/// - `u64` - Active 1-based frozen prompt epoch.
+/// - `u64` - 64-bit FNV-1a digest over the frozen system prompt and canonical tool schemas.
+///
+/// # Returns
+///
+/// - `String` - Epoch-scoped `euv-agent-<hex>` routing key, or empty string when `messages` has no seed content.
+#[must_use]
+pub(crate) fn derive_prompt_cache_key_for_epoch(
+    profile: &ModelProviderProfile,
+    messages: &[LlmChatMessage],
+    prompt_epoch: u64,
+    prefix_fingerprint: u64,
+) -> String {
+    let Some(base_hash) = derive_prompt_cache_key_seed(profile, messages) else {
         return String::new();
-    }
+    };
+    let mut hash: u64 = fnv1a_update(base_hash, CACHE_KEY_SEP_EPOCH);
+    hash = fnv1a_update(hash, &prompt_epoch.to_le_bytes());
+    hash = fnv1a_update(hash, CACHE_KEY_SEP_UNIT);
+    hash = fnv1a_update(hash, &prefix_fingerprint.to_le_bytes());
     format!("{PROMPT_CACHE_KEY_PREFIX}{hash:016x}")
 }
 
@@ -4433,13 +5160,42 @@ pub(crate) fn build_provider_request_payload(
     tools: &[Value],
     request_stream: bool,
 ) -> (String, Value) {
+    build_provider_request_payload_with_epoch(profile, messages, tools, request_stream, None)
+}
+
+/// Builds the wire-protocol endpoint URL and JSON request payload for a single LLM completion step, optionally scoping `prompt_cache_key` to `(prompt_epoch, prefix_fingerprint)`.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Target provider profile specifying wire protocol, endpoint base URL, and generation parameters.
+/// - `&[LlmChatMessage]` - Ordered conversation history including system instructions, user turns, assistant tool calls, and tool outputs.
+/// - `&[Value]` - OpenAI-style function tool schemas available to the model.
+/// - `bool` - Whether SSE streaming fields or endpoint variants should be enabled.
+/// - `Option<PromptEpochCacheKeyMeta>` - Optional `(prompt_epoch, prefix_fingerprint)` mixed into `prompt_cache_key`.
+///
+/// # Returns
+///
+/// - `(String, Value)` - Target HTTP endpoint URL and serialized JSON request payload.
+#[must_use]
+pub(crate) fn build_provider_request_payload_with_epoch(
+    profile: &ModelProviderProfile,
+    messages: &[LlmChatMessage],
+    tools: &[Value],
+    request_stream: bool,
+    epoch_meta: Option<PromptEpochCacheKeyMeta>,
+) -> (String, Value) {
     let base: String = profile.normalized_base_url();
     let max_tokens: u32 = if profile.get_max_tokens() == 0 {
         DEFAULT_MODEL_MAX_TOKENS
     } else {
         profile.get_max_tokens()
     };
-    let cache_key: String = derive_prompt_cache_key(profile, messages);
+    let cache_key: String = match epoch_meta {
+        Some((epoch, fingerprint)) if epoch > 0 => {
+            derive_prompt_cache_key_for_epoch(profile, messages, epoch, fingerprint)
+        }
+        _ => derive_prompt_cache_key(profile, messages),
+    };
     let (url, mut payload): (String, Value) = match profile.get_wire_api() {
         ProviderWireApi::OpenAiChat => {
             let mut wire_msgs: Vec<Value> = Vec::with_capacity(messages.len());
@@ -4839,7 +5595,6 @@ pub(crate) fn build_provider_request_payload(
                 let mut sys_blocks: Vec<Value> = vec![json_obj(vec![
                     (JKEY_TYPE, jstr(JVAL_TEXT)),
                     (JKEY_TEXT, jstr(&sys_parts[0])),
-                    (JKEY_CACHE_CONTROL, ephemeral_cache_control()),
                 ])];
                 if sys_parts.len() > 1 {
                     let extra_sys_text: String = sys_parts[1..].join("\n\n");
@@ -4849,6 +5604,12 @@ pub(crate) fn build_provider_request_payload(
                             (JKEY_TEXT, jstr(&extra_sys_text)),
                         ]));
                     }
+                }
+                if let Some(last_sys) = sys_blocks.last_mut()
+                    && let Some(obj) = last_sys.as_object_mut()
+                {
+                    let _: Option<Value> =
+                        obj.insert(JKEY_CACHE_CONTROL.to_string(), ephemeral_cache_control());
                 }
                 body_entries.push((JKEY_SYSTEM, Value::Array(sys_blocks)));
             }
@@ -5593,7 +6354,7 @@ where
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Result of the operation; an `Err` variant on failure.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn call_provider_once_streaming_dispatch<ChunkFn>(
     client: &HttpClient,
     profile: &ModelProviderProfile,
@@ -5606,9 +6367,57 @@ pub(crate) fn call_provider_once_streaming_dispatch<ChunkFn>(
 where
     ChunkFn: FnMut(bool, &str),
 {
-    let (request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
-    let (url, payload): (String, Value) =
-        build_provider_request_payload(profile, messages, tools, request_stream);
+    call_provider_once_streaming_dispatch_with_epoch(
+        client,
+        profile,
+        resolved_key,
+        messages,
+        tools,
+        (stream_ctrl.0, stream_ctrl.1, None),
+        on_chunk,
+    )
+}
+
+/// Executes a single streaming or buffered provider request with optional epoch-scoped `prompt_cache_key` metadata.
+///
+/// # Arguments
+///
+/// - `&HttpClient` - Reusable HTTP client handle.
+/// - `&ModelProviderProfile` - Target custom model profile.
+/// - `&str` - Resolved runtime API key string.
+/// - `&[LlmChatMessage]` - Ordered conversation history.
+/// - `&[Value]` - Function tool schema array.
+/// - `(bool, &AtomicBool, Option<PromptEpochCacheKeyMeta>)` - Tuple `(request_stream, cancel_flag, epoch_meta)`.
+/// - `&mut ChunkFn` - Unified live callback invoked with `(is_reasoning, slice)`.
+///
+/// # Returns
+///
+/// - `Result<ProviderStepResponse, String>` - Decoded provider step response or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+fn call_provider_once_streaming_dispatch_with_epoch<ChunkFn>(
+    client: &HttpClient,
+    profile: &ModelProviderProfile,
+    resolved_key: &str,
+    messages: &[LlmChatMessage],
+    tools: &[Value],
+    stream_ctrl: (bool, &AtomicBool, Option<PromptEpochCacheKeyMeta>),
+    on_chunk: &mut ChunkFn,
+) -> Result<ProviderStepResponse, String>
+where
+    ChunkFn: FnMut(bool, &str),
+{
+    let (request_stream, cancel_flag, epoch_meta): (
+        bool,
+        &AtomicBool,
+        Option<PromptEpochCacheKeyMeta>,
+    ) = stream_ctrl;
+    let (url, payload): (String, Value) = build_provider_request_payload_with_epoch(
+        profile,
+        messages,
+        tools,
+        request_stream,
+        epoch_meta,
+    );
     let req_bytes: Vec<u8> =
         to_vec(&payload).map_err(|err: Error| format!("encode LLM payload failed: {err}"))?;
     if request_stream && !has_http_proxy_env() {
@@ -5712,7 +6521,7 @@ fn sleep_backoff_with_cancel(total_ms: u64, cancel_flag: &AtomicBool) -> bool {
     cancel_flag.load(Ordering::Acquire)
 }
 
-/// Invokes `call_provider_once_streaming_dispatch` with automatic exponential backoff retries for transient 429/5xx/transport errors.
+/// Invokes `call_provider_once_streaming_dispatch_with_epoch` with automatic exponential backoff retries for transient 429/5xx/transport errors, returning `(result, transient_retries_performed)`.
 ///
 /// # Arguments
 ///
@@ -5721,50 +6530,55 @@ fn sleep_backoff_with_cancel(total_ms: u64, cancel_flag: &AtomicBool) -> bool {
 /// - `&str` - Resolved runtime API key string.
 /// - `&[LlmChatMessage]` - Ordered conversation history.
 /// - `&[Value]` - Function tool schema array.
-/// - `(bool, &AtomicBool)` - Tuple of `(request_stream, cancel_flag)`.
+/// - `(bool, &AtomicBool, Option<PromptEpochCacheKeyMeta>)` - Tuple of `(request_stream, cancel_flag, epoch_meta)`.
 /// - `&mut ChunkFn` - Unified live callback invoked with `(false, visible_chunk)` or `(true, reasoning_chunk)`.
 ///
 /// # Returns
 ///
-/// - `Result<ProviderStepResponse, String>` - Detailed assistant text, reasoning text, thinking blocks, tool calls, token counts, and truncation flags or final error.
+/// - `(Result<ProviderStepResponse, String>, u32)` - Step outcome alongside the count of transient retries performed.
 #[cfg(not(target_arch = "wasm32"))]
-fn call_provider_with_retry_dispatch<ChunkFn>(
+fn call_provider_with_retry_dispatch_counted<ChunkFn>(
     client: &HttpClient,
     profile: &ModelProviderProfile,
     resolved_key: &str,
     messages: &[LlmChatMessage],
     tools: &[Value],
-    stream_ctrl: (bool, &AtomicBool),
+    stream_ctrl: (bool, &AtomicBool, Option<PromptEpochCacheKeyMeta>),
     on_chunk: &mut ChunkFn,
-) -> Result<ProviderStepResponse, String>
+) -> (Result<ProviderStepResponse, String>, u32)
 where
     ChunkFn: FnMut(bool, &str),
 {
-    let (_request_stream, cancel_flag): (bool, &AtomicBool) = stream_ctrl;
+    let (_request_stream, cancel_flag, _epoch_meta): (
+        bool,
+        &AtomicBool,
+        Option<PromptEpochCacheKeyMeta>,
+    ) = stream_ctrl;
     let mut attempt: usize = 0;
     loop {
         let mut emitted_any: bool = false;
-        let res: Result<ProviderStepResponse, String> = call_provider_once_streaming_dispatch(
-            client,
-            profile,
-            resolved_key,
-            messages,
-            tools,
-            stream_ctrl,
-            &mut |is_reasoning: bool, slice: &str| {
-                emitted_any = true;
-                on_chunk(is_reasoning, slice);
-            },
-        );
+        let res: Result<ProviderStepResponse, String> =
+            call_provider_once_streaming_dispatch_with_epoch(
+                client,
+                profile,
+                resolved_key,
+                messages,
+                tools,
+                stream_ctrl,
+                &mut |is_reasoning: bool, slice: &str| {
+                    emitted_any = true;
+                    on_chunk(is_reasoning, slice);
+                },
+            );
         match res {
-            Ok(ok_val) => return Ok(ok_val),
+            Ok(ok_val) => return (Ok(ok_val), attempt as u32),
             Err(err_msg) => {
                 if emitted_any
                     || attempt >= MAX_PROVIDER_TRANSIENT_RETRIES
                     || cancel_flag.load(Ordering::Acquire)
                     || !is_retryable_provider_error(&err_msg)
                 {
-                    return Err(err_msg);
+                    return (Err(err_msg), attempt as u32);
                 }
                 let backoff_ms: u64 = PROVIDER_RETRY_BACKOFF_MS
                     .get(attempt)
@@ -5772,7 +6586,7 @@ where
                     .unwrap_or(1_000);
                 attempt += 1;
                 if sleep_backoff_with_cancel(backoff_ms, cancel_flag) {
-                    return Err(err_msg);
+                    return (Err(err_msg), attempt as u32);
                 }
             }
         }
@@ -6112,7 +6926,103 @@ fn compact_convo_to_budget(
     compacted_any
 }
 
-/// Runs a complete societal-rule coordinated multi-turn LLM execution with dual-anchor attention lock, dynamic role/intent tool filtering, progressive observation folding, pre-flight tool validation, and circuit-breaking failure coaching.
+/// Replaces the contiguous leading `LlmMessageRole::System` slice of `convo` with `new_sys` while preserving every subsequent message verbatim.
+///
+/// # Arguments
+///
+/// - `&mut Vec<LlmChatMessage>` - Mutable conversation buffer.
+/// - `Vec<LlmChatMessage>` - Replacement leading system messages.
+#[cfg(not(target_arch = "wasm32"))]
+fn replace_leading_system_messages(convo: &mut Vec<LlmChatMessage>, new_sys: Vec<LlmChatMessage>) {
+    let sys_end: usize = convo
+        .iter()
+        .take_while(|msg: &&LlmChatMessage| msg.get_role() == LlmMessageRole::System)
+        .count();
+    let _: Vec<LlmChatMessage> = convo.splice(..sys_end, new_sys).collect();
+}
+
+/// Shared inner mid-turn compaction and epoch-flush helper used identically by both budget/hard-overflow compaction and HTTP-400 context-overflow retries.
+///
+/// Runs `compact_convo_to_budget`, re-injects the recency mission anchor, rebuilds the candidate [`FrozenPromptSnapshot`] with an incremented `prompt_epoch` (marked pending freeze until the next provider response), updates leading system messages and `all_tools`, and increments `prompt_refresh_count`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<LlmChatMessage>` - Mutable conversation buffer.
+/// - `&mut Vec<Value>` - Mutable active tool schema array.
+/// - `&mut FrozenPromptSnapshot` - Mutable active prompt snapshot.
+/// - `&mut bool` - Mutable `snapshot_committed` flag reset to `false` until the next provider response arrives.
+/// - `(&mut TaskCharter, &mut CoordinationMetrics, usize, u64, u8, bool)` - Tuple `(charter, metrics, step_idx, effective_window, compact_threshold_pct, force_overflow)`.
+/// - `(&AgentRuntimeEngine, &[PluginToolSpec], Option<&str>, AgentCoordinationRole)` - Live rebuild context.
+///
+/// # Returns
+///
+/// - `bool` - `true` when compaction and epoch flush ran.
+#[cfg(not(target_arch = "wasm32"))]
+fn flush_inner_compaction_epoch(
+    convo: &mut Vec<LlmChatMessage>,
+    all_tools: &mut Vec<Value>,
+    active_snapshot: &mut FrozenPromptSnapshot,
+    snapshot_committed: &mut bool,
+    coord: (
+        &mut TaskCharter,
+        &mut CoordinationMetrics,
+        usize,
+        u64,
+        u8,
+        bool,
+    ),
+    rebuild_ctx: (
+        &AgentRuntimeEngine,
+        &[PluginToolSpec],
+        Option<&str>,
+        AgentCoordinationRole,
+    ),
+) -> bool {
+    let (charter, metrics, step_idx, effective_window, compact_threshold_pct, force_overflow): (
+        &mut TaskCharter,
+        &mut CoordinationMetrics,
+        usize,
+        u64,
+        u8,
+        bool,
+    ) = coord;
+    let compacted: bool = compact_convo_to_budget(
+        convo,
+        charter,
+        metrics,
+        effective_window,
+        compact_threshold_pct,
+        force_overflow,
+    );
+    if !compacted && !force_overflow {
+        return false;
+    }
+    *convo = inject_recency_mission_anchor(convo, charter, step_idx);
+    let (engine, plugin_tools, custom_system_persona, role): (
+        &AgentRuntimeEngine,
+        &[PluginToolSpec],
+        Option<&str>,
+        AgentCoordinationRole,
+    ) = rebuild_ctx;
+    let next_epoch: u64 = active_snapshot.get_prompt_epoch().saturating_add(1);
+    let refreshed: FrozenPromptSnapshot = build_frozen_prompt_snapshot(
+        engine,
+        plugin_tools,
+        custom_system_persona,
+        role,
+        (effective_window, next_epoch, true, current_llm_epoch_ms()),
+    );
+    let new_sys: Vec<LlmChatMessage> = compose_system_context_from_snapshot(&refreshed);
+    replace_leading_system_messages(convo, new_sys);
+    *all_tools = refreshed.get_frozen_tool_schemas().clone();
+    let next_refresh: u64 = metrics.get_prompt_refresh_count().saturating_add(1);
+    let _: &mut CoordinationMetrics = metrics.set_prompt_refresh_count(next_refresh);
+    *active_snapshot = refreshed;
+    *snapshot_committed = false;
+    true
+}
+
+/// Runs a complete societal-rule coordinated multi-turn LLM execution without a pre-existing frozen prompt snapshot (delegates to `run_agent_turn_streaming_with_snapshot`).
 ///
 /// # Arguments
 ///
@@ -6149,6 +7059,56 @@ where
     EventFn: FnMut(LlmStreamEvent),
     PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
 {
+    run_agent_turn_streaming_with_snapshot(
+        engine,
+        profile,
+        history,
+        control_context,
+        coord_context,
+        None,
+        callbacks,
+    )
+}
+
+/// Runs a complete societal-rule coordinated multi-turn LLM execution pinned to `initial_snapshot` (freezing after the first answered request of each window and flushing atomically across inner compaction).
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+/// - `&ModelProviderProfile` - User-configured custom model profile.
+/// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Active plugin tool specs, optional user persona, and optional client control handler.
+/// - `(&mut TaskCharter, &CoordinationBlackboard, AgentCoordinationRole, u8, u8)` - Coordination tuple `(charter, blackboard, role, occupancy_pct, compact_threshold_pct)`.
+/// - `Option<&FrozenPromptSnapshot>` - Optional per-session frozen prompt snapshot from the current compaction window.
+/// - `(&AtomicBool, EventFn, PluginFn)` - Execution tuple `(cancel_flag, stream_event_callback, plugin_dispatch_callback)`.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, coordination metrics, updated charter, committed prompt snapshot, and execution trace records.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn run_agent_turn_streaming_with_snapshot<EventFn, PluginFn>(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    history: &[LlmChatMessage],
+    control_context: (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ),
+    coord_context: (
+        &mut TaskCharter,
+        &CoordinationBlackboard,
+        AgentCoordinationRole,
+        u8,
+        u8,
+    ),
+    initial_snapshot: Option<&FrozenPromptSnapshot>,
+    callbacks: (&AtomicBool, EventFn, PluginFn),
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
     let (plugin_tools, custom_system_persona, client_control): (
         &[PluginToolSpec],
         Option<&str>,
@@ -6166,7 +7126,37 @@ where
     profile.validate()?;
     let resolved_key: String = resolve_profile_api_key(profile);
     let client: HttpClient = build_llm_http_client(LLM_HTTP_TIMEOUT_SECS);
-    let all_tools: Vec<Value> = build_agent_tool_schemas_with_coordination(plugin_tools);
+    let effective_window: u64 = effective_context_window(profile, 0).max(1);
+    let (mut active_snapshot, mut snapshot_committed): (FrozenPromptSnapshot, bool) =
+        match initial_snapshot {
+            Some(snap) if !snap.get_is_pending_freeze() => (snap.clone(), true),
+            other => {
+                let target_epoch: u64 = other.map_or(1, |snap: &FrozenPromptSnapshot| {
+                    snap.get_prompt_epoch().max(1)
+                });
+                let candidate: FrozenPromptSnapshot = build_frozen_prompt_snapshot(
+                    engine,
+                    plugin_tools,
+                    custom_system_persona,
+                    role,
+                    (effective_window, target_epoch, true, current_llm_epoch_ms()),
+                );
+                (candidate, false)
+            }
+        };
+    let mut all_tools: Vec<Value> = active_snapshot.get_frozen_tool_schemas().clone();
+    let mut full_catalog_tools: Vec<Value> =
+        if active_snapshot.get_frozen_catalog_schemas().is_empty() {
+            all_tools.clone()
+        } else {
+            active_snapshot.get_frozen_catalog_schemas().clone()
+        };
+    let live_tool_names: HashSet<String> = collect_tool_name_set(
+        &build_agent_tool_schemas_with_coordination(plugin_tools),
+        plugin_tools,
+    )
+    .into_iter()
+    .collect();
     let latest_prompt: String = history
         .iter()
         .rev()
@@ -6174,22 +7164,14 @@ where
         .map(|m: &LlmChatMessage| m.get_content().clone())
         .unwrap_or_default();
     let _: bool = charter.init_goal_if_empty(&latest_prompt);
-    let mut expanded_domains: Vec<ToolDomain> = vec![
-        ToolDomain::ClientControl,
-        ToolDomain::Schedule,
-        ToolDomain::Voice,
-        ToolDomain::Analytics,
-        ToolDomain::SubAgent,
-        ToolDomain::Mcp,
-        ToolDomain::A2a,
-    ];
+    let mut expanded_domains: Vec<ToolDomain> = default_expanded_tool_domains();
     let mut convo: Vec<LlmChatMessage> = Vec::with_capacity(history.len() + 8);
-    let sys_msgs: Vec<LlmChatMessage> =
-        compose_system_context_messages(engine, custom_system_persona);
+    let sys_msgs: Vec<LlmChatMessage> = compose_system_context_from_snapshot(&active_snapshot);
     convo.extend(sys_msgs);
     convo.extend(history.iter().cloned());
     let _: usize = attach_active_live_vision_frames_to_convo(engine, &mut convo, true);
-    let effective_window: u64 = effective_context_window(profile, 0).max(1);
+    let mut model_request_count: u32 = 0;
+    let mut retry_count: u32 = 0;
     let mut budget_tier: BudgetTier = evaluate_budget_tier(occupancy_pct, compact_threshold_pct);
     let mut metrics: CoordinationMetrics = CoordinationMetrics::default();
     let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
@@ -6233,75 +7215,134 @@ where
         if (budget_tier == BudgetTier::CompactRequired || is_hard_overflow)
             && convo.len() > 3
             && cooldown_ok
-            && compact_convo_to_budget(
+            && flush_inner_compaction_epoch(
                 &mut convo,
-                charter,
-                &mut metrics,
-                effective_window,
-                compact_threshold_pct,
-                is_hard_overflow,
+                &mut all_tools,
+                &mut active_snapshot,
+                &mut snapshot_committed,
+                (
+                    charter,
+                    &mut metrics,
+                    step_idx,
+                    effective_window,
+                    compact_threshold_pct,
+                    is_hard_overflow,
+                ),
+                (engine, plugin_tools, custom_system_persona, role),
             )
         {
-            convo = inject_recency_mission_anchor(&convo, charter, step_idx);
+            full_catalog_tools = if active_snapshot.get_frozen_catalog_schemas().is_empty() {
+                all_tools.clone()
+            } else {
+                active_snapshot.get_frozen_catalog_schemas().clone()
+            };
             last_compacted_step = Some(step_idx);
             on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
         }
-        let filter_out: ToolFilterOutcome =
-            filter_tools_for_turn(&all_tools, role, "", &expanded_domains, plugin_tools);
-        if wrapup_tools.len() != filter_out.get_tools().len() {
-            wrapup_tools = filter_out.get_tools().clone();
+        let total_tool_count: usize = full_catalog_tools.len().max(all_tools.len());
+        let saved_schema_tokens: u64 = if total_tool_count > all_tools.len() {
+            let full_bytes: usize = full_catalog_tools
+                .iter()
+                .map(|s: &Value| to_string(s).map_or(0, |raw: String| raw.len()))
+                .sum();
+            let active_bytes: usize = all_tools
+                .iter()
+                .map(|s: &Value| to_string(s).map_or(0, |raw: String| raw.len()))
+                .sum();
+            (full_bytes.saturating_sub(active_bytes) / 4) as u64
+        } else {
+            0
+        };
+        let mut step_tools: Vec<Value> = all_tools.clone();
+        if wrapup_tools.len() != step_tools.len() {
+            wrapup_tools = step_tools.clone();
         }
         let schema_saved_next: u64 = metrics
             .get_schema_tokens_saved()
-            .saturating_add(filter_out.get_saved_schema_tokens());
+            .saturating_add(saved_schema_tokens);
         let _: &mut CoordinationMetrics = metrics
             .set_schema_tokens_saved(schema_saved_next)
-            .set_active_tool_count(filter_out.get_emitted_tool_count())
-            .set_total_tool_count(filter_out.get_total_tool_count());
+            .set_active_tool_count(step_tools.len())
+            .set_total_tool_count(total_tool_count);
         on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
         let step_start: Instant = Instant::now();
         let mut step_emitted: bool = false;
         let mut step_reasoning_emitted: bool = false;
         let mut overflow_retries: usize = 0;
         let step_resp: ProviderStepResponse = loop {
-            match call_provider_with_retry_dispatch(
-                &client,
-                profile,
-                &resolved_key,
-                &convo,
-                filter_out.get_tools(),
-                (true, cancel_flag),
-                &mut |is_reasoning: bool, chunk: &str| {
-                    if is_reasoning {
-                        if !step_reasoning_emitted && !full_reasoning.is_empty() {
-                            on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+            let epoch_meta: Option<PromptEpochCacheKeyMeta> = Some((
+                active_snapshot.get_prompt_epoch(),
+                active_snapshot.get_prefix_fingerprint(),
+            ));
+            let (call_res, transient_retries): (Result<ProviderStepResponse, String>, u32) =
+                call_provider_with_retry_dispatch_counted(
+                    &client,
+                    profile,
+                    &resolved_key,
+                    &convo,
+                    &step_tools,
+                    (true, cancel_flag, epoch_meta),
+                    &mut |is_reasoning: bool, chunk: &str| {
+                        if is_reasoning {
+                            if !step_reasoning_emitted && !full_reasoning.is_empty() {
+                                on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                            }
+                            step_reasoning_emitted = true;
+                            on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
+                        } else {
+                            if !step_emitted && step_idx > 0 && !final_text.is_empty() {
+                                on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                            }
+                            step_emitted = true;
+                            on_event(LlmStreamEvent::Delta(chunk.to_string()));
                         }
-                        step_reasoning_emitted = true;
-                        on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
-                    } else {
-                        if !step_emitted && step_idx > 0 && !final_text.is_empty() {
-                            on_event(LlmStreamEvent::Delta("\n\n".to_string()));
-                        }
-                        step_emitted = true;
-                        on_event(LlmStreamEvent::Delta(chunk.to_string()));
+                    },
+                );
+            model_request_count =
+                model_request_count.saturating_add(1u32.saturating_add(transient_retries));
+            retry_count = retry_count.saturating_add(transient_retries);
+            match call_res {
+                Ok(resp) => {
+                    if !snapshot_committed {
+                        let _: &mut FrozenPromptSnapshot =
+                            active_snapshot.set_is_pending_freeze(false);
+                        snapshot_committed = true;
+                        on_event(LlmStreamEvent::PromptEpochRefreshed(Box::new(
+                            active_snapshot.clone(),
+                        )));
                     }
-                },
-            ) {
-                Ok(resp) => break resp,
+                    break resp;
+                }
                 Err(err_msg)
                     if overflow_retries < COMPACT_MAX_OVERFLOW_RETRIES
                         && !cancel_flag.load(Ordering::Acquire)
                         && is_context_overflow_error(&err_msg) =>
                 {
                     overflow_retries = overflow_retries.saturating_add(1);
-                    let _: bool = compact_convo_to_budget(
+                    retry_count = retry_count.saturating_add(1);
+                    let _: bool = flush_inner_compaction_epoch(
                         &mut convo,
-                        charter,
-                        &mut metrics,
-                        effective_window,
-                        compact_threshold_pct,
-                        true,
+                        &mut all_tools,
+                        &mut active_snapshot,
+                        &mut snapshot_committed,
+                        (
+                            charter,
+                            &mut metrics,
+                            step_idx,
+                            effective_window,
+                            compact_threshold_pct,
+                            true,
+                        ),
+                        (engine, plugin_tools, custom_system_persona, role),
                     );
+                    full_catalog_tools = if active_snapshot.get_frozen_catalog_schemas().is_empty()
+                    {
+                        all_tools.clone()
+                    } else {
+                        active_snapshot.get_frozen_catalog_schemas().clone()
+                    };
+                    step_tools = all_tools.clone();
+                    wrapup_tools = step_tools.clone();
                     last_compacted_step = Some(step_idx);
                     budget_tier = BudgetTier::CompactRequired;
                     let _: &mut CoordinationMetrics = metrics.set_budget_tier(budget_tier);
@@ -6489,9 +7530,64 @@ where
                 charter_dirty = true;
                 on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
                 (out_json, false, None)
-            } else if call.get_name().as_str() == TOOL_EXPAND_TOOLSET {
-                let out_json: String = execute_expand_toolset_tool(
+            } else if call.get_name().as_str() == TOOL_TOOL_SEARCH {
+                let out_json: String = execute_tool_search_tool(
+                    &full_catalog_tools,
                     role,
+                    0,
+                    preflight.get_repaired_args(),
+                    plugin_tools,
+                );
+                (out_json, false, None)
+            } else if call.get_name().as_str() == TOOL_MCP_INVOKE {
+                match prepare_mcp_invoke_call(
+                    &full_catalog_tools,
+                    Some(&live_tool_names),
+                    role,
+                    0,
+                    preflight.get_repaired_args(),
+                    plugin_tools,
+                ) {
+                    Ok(prep) => {
+                        let mut invoked_call: LlmToolCall = LlmToolCall::new(
+                            call.get_call_id().clone(),
+                            prep.get_tool_name().clone(),
+                            prep.get_arguments_json().clone(),
+                        );
+                        if !call.get_thought_signature().is_empty() {
+                            invoked_call
+                                .set_thought_signature(call.get_thought_signature().clone());
+                        }
+                        let (raw_out, was_mut, apr): (String, bool, Option<LlmPendingApproval>) =
+                            execute_agent_tool_call_with_client_control(
+                                engine,
+                                &invoked_call,
+                                &mut plugin_dispatch,
+                                client_control,
+                            );
+                        if active_snapshot
+                            .get_frozen_tool_names()
+                            .contains(prep.get_tool_name())
+                            && raw_out.contains(HINT_UNKNOWN_TOOL)
+                        {
+                            (
+                                format_tool_unavailable_pending_compact(
+                                    prep.get_tool_name(),
+                                    prep.get_server_name(),
+                                ),
+                                false,
+                                None,
+                            )
+                        } else {
+                            (raw_out, was_mut, apr)
+                        }
+                    }
+                    Err(err_json) => (err_json, false, None),
+                }
+            } else if call.get_name().as_str() == TOOL_EXPAND_TOOLSET {
+                let out_json: String = execute_expand_toolset_tool_at_depth(
+                    role,
+                    0,
                     preflight.get_repaired_args(),
                     &mut expanded_domains,
                 );
@@ -6542,12 +7638,26 @@ where
                 if !call.get_thought_signature().is_empty() {
                     normalized_call.set_thought_signature(call.get_thought_signature().clone());
                 }
-                execute_agent_tool_call_with_client_control(
-                    engine,
-                    &normalized_call,
-                    &mut plugin_dispatch,
-                    client_control,
-                )
+                let (raw_out, was_mut, apr): (String, bool, Option<LlmPendingApproval>) =
+                    execute_agent_tool_call_with_client_control(
+                        engine,
+                        &normalized_call,
+                        &mut plugin_dispatch,
+                        client_control,
+                    );
+                if active_snapshot
+                    .get_frozen_tool_names()
+                    .contains(call.get_name())
+                    && raw_out.contains(HINT_UNKNOWN_TOOL)
+                {
+                    (
+                        format_tool_unavailable_pending_compact(call.get_name(), ""),
+                        false,
+                        None,
+                    )
+                } else {
+                    (raw_out, was_mut, apr)
+                }
             };
             let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
             let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
@@ -6648,29 +7758,38 @@ where
         let wrapup_start: Instant = Instant::now();
         let mut wrapup_emitted: bool = false;
         let mut wrapup_reasoning_emitted: bool = false;
-        if let Ok(wrapup_resp) = call_provider_with_retry_dispatch(
-            &client,
-            profile,
-            &resolved_key,
-            &wrapup_msgs,
-            &wrapup_tools,
-            (true, cancel_flag),
-            &mut |is_reasoning: bool, chunk: &str| {
-                if is_reasoning {
-                    if !wrapup_reasoning_emitted && !full_reasoning.is_empty() {
-                        on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+        let wrapup_epoch_meta: Option<PromptEpochCacheKeyMeta> = Some((
+            active_snapshot.get_prompt_epoch(),
+            active_snapshot.get_prefix_fingerprint(),
+        ));
+        let (wrapup_res, wrapup_retries): (Result<ProviderStepResponse, String>, u32) =
+            call_provider_with_retry_dispatch_counted(
+                &client,
+                profile,
+                &resolved_key,
+                &wrapup_msgs,
+                &wrapup_tools,
+                (true, cancel_flag, wrapup_epoch_meta),
+                &mut |is_reasoning: bool, chunk: &str| {
+                    if is_reasoning {
+                        if !wrapup_reasoning_emitted && !full_reasoning.is_empty() {
+                            on_event(LlmStreamEvent::ReasoningDelta("\n\n".to_string()));
+                        }
+                        wrapup_reasoning_emitted = true;
+                        on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
+                    } else {
+                        if !wrapup_emitted && !final_text.is_empty() {
+                            on_event(LlmStreamEvent::Delta("\n\n".to_string()));
+                        }
+                        wrapup_emitted = true;
+                        on_event(LlmStreamEvent::Delta(chunk.to_string()));
                     }
-                    wrapup_reasoning_emitted = true;
-                    on_event(LlmStreamEvent::ReasoningDelta(chunk.to_string()));
-                } else {
-                    if !wrapup_emitted && !final_text.is_empty() {
-                        on_event(LlmStreamEvent::Delta("\n\n".to_string()));
-                    }
-                    wrapup_emitted = true;
-                    on_event(LlmStreamEvent::Delta(chunk.to_string()));
-                }
-            },
-        ) {
+                },
+            );
+        model_request_count =
+            model_request_count.saturating_add(1u32.saturating_add(wrapup_retries));
+        retry_count = retry_count.saturating_add(wrapup_retries);
+        if let Ok(wrapup_resp) = wrapup_res {
             if !wrapup_resp.get_reasoning_text().is_empty() {
                 if !full_reasoning.is_empty() {
                     full_reasoning.push_str("\n\n");
@@ -6732,6 +7851,12 @@ where
     result.set_coordination_metrics(metrics);
     result.set_reasoning_content(full_reasoning);
     result.set_dynamic_blocks(dynamic_blocks);
+    result.set_model_request_count(model_request_count);
+    result.set_retry_count(retry_count);
+    result.set_prompt_epoch(active_snapshot.get_prompt_epoch());
+    if snapshot_committed {
+        result.set_committed_prompt_snapshot(Some(Box::new(active_snapshot)));
+    }
     if charter_dirty || charter.has_active_content() {
         result.set_updated_charter(Some(Box::new(charter.clone())));
     }
@@ -6769,6 +7894,48 @@ pub(crate) fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
         u8,
         u8,
     ),
+    _callbacks: (&AtomicBool, EventFn, PluginFn),
+) -> Result<LlmAgentTurnResult, String>
+where
+    EventFn: FnMut(LlmStreamEvent),
+    PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+{
+    Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
+}
+
+/// WebAssembly stub returning an unsupported error for native snapshot-pinned coordinated streaming LLM execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
+/// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
+/// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
+/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
+/// - `(&mut TaskCharter, &CoordinationBlackboard, AgentCoordinationRole, u8, u8)` - Coordination context tuple (unused on WebAssembly).
+/// - `Option<&FrozenPromptSnapshot>` - Optional frozen prompt snapshot (unused on WebAssembly).
+/// - `(&AtomicBool, EventFn, PluginFn)` - Cancellation and callback tuple (unused on WebAssembly).
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Always returns `Err(ERR_WASM_LLM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn run_agent_turn_streaming_with_snapshot<EventFn, PluginFn>(
+    _engine: &AgentRuntimeEngine,
+    _profile: &ModelProviderProfile,
+    _history: &[LlmChatMessage],
+    _control_context: (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ),
+    _coord_context: (
+        &mut TaskCharter,
+        &CoordinationBlackboard,
+        AgentCoordinationRole,
+        u8,
+        u8,
+    ),
+    _initial_snapshot: Option<&FrozenPromptSnapshot>,
     _callbacks: (&AtomicBool, EventFn, PluginFn),
 ) -> Result<LlmAgentTurnResult, String>
 where

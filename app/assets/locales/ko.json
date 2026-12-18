@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "저장된 스냅샷이 없습니다. 큰 변경 전에 저장하거나 /snapshot 을 실행하세요.",
   "chat.snapshots_save": "저장",
   "chat.snapshots_restore": "복원",
-  "chat.snapshots_delete": "삭제"
+  "chat.snapshots_delete": "삭제",
+  "chat.prompt_refresh_pill": "대기 중인 업데이트",
+  "chat.prompt_refresh_a11y": "/compact refresh로 대기 중인 프롬프트 업데이트 적용"
 }

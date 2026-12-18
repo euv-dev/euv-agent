@@ -1291,7 +1291,7 @@ fn send_dispatch_queue_interrupt_and_regenerate_message_work_deterministically()
         12,
     );
     let _: Result<(), SendError<LlmStreamEvent>> =
-        tx_q.send(LlmStreamEvent::Completed(Ok(done_turn)));
+        tx_q.send(LlmStreamEvent::Completed(Box::new(Ok(done_turn))));
     assert!(state.poll_pending_llm_turn());
     let after_drain: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
     assert!(after_drain.iter().any(|msg: &ChatMessageData| {

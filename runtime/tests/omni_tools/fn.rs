@@ -474,3 +474,34 @@ fn glob_files_http_request_call_and_speak_text_omni_tools_work_with_guards() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn bm25_tokenizer_emits_cjk_unigrams_bigrams_and_ranks_mixed_queries() {
+    let tokens: Vec<String> = tokenize_for_bm25("查询GitHub仓库_list");
+    assert!(tokens.iter().any(|t: &String| t == "查"));
+    assert!(tokens.iter().any(|t: &String| t == "询"));
+    assert!(tokens.iter().any(|t: &String| t == "查询"));
+    assert!(tokens.iter().any(|t: &String| t == "github"));
+    assert!(tokens.iter().any(|t: &String| t == "仓"));
+    assert!(tokens.iter().any(|t: &String| t == "库"));
+    assert!(tokens.iter().any(|t: &String| t == "仓库"));
+    assert!(tokens.iter().any(|t: &String| t == "list"));
+    let single_cjk: Vec<String> = tokenize_for_bm25("读");
+    assert_eq!(single_cjk, vec!["读".to_string()]);
+    assert!(tokenize_for_bm25("   ___   ").is_empty());
+    assert!(score_weighted_texts_bm25(&[], "github").is_empty());
+    let docs: Vec<Vec<(&str, f64)>> = vec![
+        vec![("查询GitHub代码仓库列表", 2.0), ("ignored", 0.0)],
+        vec![("发送桌面通知提醒", 2.0), ("notification", 1.0)],
+        vec![("天气预报查询", 1.0), ("weather", 1.0)],
+    ];
+    assert!(score_weighted_texts_bm25(&docs, "   ").is_empty());
+    let mut hits: Vec<(usize, f64)> = score_weighted_texts_bm25(&docs, "查询GitHub仓库");
+    hits.sort_by(|a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1));
+    assert!(!hits.is_empty());
+    assert_eq!(hits[0].0, 0);
+    let mut cn_hits: Vec<(usize, f64)> = score_weighted_texts_bm25(&docs, "桌面通知");
+    cn_hits.sort_by(|a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1));
+    assert!(!cn_hits.is_empty());
+    assert_eq!(cn_hits[0].0, 1);
+}

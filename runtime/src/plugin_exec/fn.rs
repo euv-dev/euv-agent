@@ -589,6 +589,164 @@ pub(crate) fn execute_http_tool(
     })
 }
 
+/// Parses `mcpServers` or `servers` entries from a single JSON MCP configuration file without retaining secret env values.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to the MCP JSON configuration file on disk.
+/// - `RuleScope` - Scope where the configuration file was discovered.
+/// - `&mut Vec<DiscoveredMcpServer>` - Output collection receiving parsed MCP server entries.
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_local_mcp_json_file(path: &Path, scope: RuleScope, out: &mut Vec<DiscoveredMcpServer>) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(root) = from_str::<Value>(&raw) else {
+        return;
+    };
+    let Some(obj) = root.as_object() else {
+        return;
+    };
+    let source_path: String = path.to_string_lossy().to_string();
+    for key in MCP_CFG_ROOT_KEYS.iter() {
+        let Some(map) = obj.get(*key).and_then(|val: &Value| val.as_object()) else {
+            continue;
+        };
+        let mut names: Vec<&String> = map.keys().collect();
+        names.sort();
+        for name in names.into_iter() {
+            let Some(entry) = map.get(name).and_then(|val: &Value| val.as_object()) else {
+                continue;
+            };
+            let command: String = entry
+                .get(MCP_CONFIG_KEY_COMMAND)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let url: String = entry
+                .get(JKEY_URL)
+                .or_else(|| entry.get(MCP_CFG_KEY_SERVER_URL))
+                .or_else(|| entry.get(MCP_CFG_KEY_HTTP_URL))
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let explicit_type: String = entry
+                .get(JKEY_TYPE)
+                .or_else(|| entry.get(MCP_CFG_KEY_TRANSPORT))
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let (transport, command_or_url): (String, String) = if !command.is_empty() {
+                (MCP_TRANSPORT_STDIO.to_string(), command)
+            } else if !url.is_empty() {
+                let tr: &str = if explicit_type == MCP_TRANSPORT_SSE {
+                    MCP_TRANSPORT_SSE
+                } else {
+                    MCP_TRANSPORT_HTTP
+                };
+                (tr.to_string(), url)
+            } else if !explicit_type.is_empty() {
+                (explicit_type, String::new())
+            } else {
+                (MCP_TRANSPORT_UNKNOWN.to_string(), String::new())
+            };
+            let args: Vec<String> = entry
+                .get(MCP_CONFIG_KEY_ARGS)
+                .and_then(|v: &Value| v.as_array())
+                .map(|arr: &Vec<Value>| {
+                    arr.iter()
+                        .filter_map(|item: &Value| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut env_keys: Vec<String> = entry
+                .get(MCP_CFG_KEY_ENV)
+                .and_then(|v: &Value| v.as_object())
+                .map(|env_map: &Map<String, Value>| env_map.keys().cloned().collect())
+                .unwrap_or_default();
+            env_keys.sort();
+            let is_disabled_flag: bool = entry
+                .get(MCP_CONFIG_KEY_DISABLED)
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false);
+            let is_enabled_false: bool = entry
+                .get(MCP_CONFIG_KEY_ENABLED)
+                .and_then(|v: &Value| v.as_bool())
+                .is_some_and(|en: bool| !en);
+            let mut server: DiscoveredMcpServer = DiscoveredMcpServer::new(
+                name.clone(),
+                scope,
+                transport,
+                command_or_url,
+                source_path.clone(),
+            );
+            let _: &mut DiscoveredMcpServer = server
+                .set_args(args)
+                .set_env_keys(env_keys)
+                .set_disabled(is_disabled_flag || is_enabled_false);
+            out.push(server);
+        }
+    }
+}
+
+/// Resolves `server_name` from `engine`'s cached `progressive.mcp_servers` without invoking `ScanProgressiveRules`; on a completely empty cold cache, lazily reads only local MCP JSON config files and caches them.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Backing runtime engine holding cached progressive MCP state.
+/// - `&str` - Logical MCP server identifier to resolve.
+///
+/// # Returns
+///
+/// - `Option<DiscoveredMcpServer>` - Matching cached or lazily loaded MCP server metadata.
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_cached_mcp_server(
+    engine: &AgentRuntimeEngine,
+    server_name: &str,
+) -> Option<DiscoveredMcpServer> {
+    let (ws_root, user_home): (PathBuf, Option<PathBuf>) = {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = safe_rwlock_read(&engine.inner);
+        let cached: &[DiscoveredMcpServer] = guard.get_progressive().get_mcp_servers();
+        if !cached.is_empty() {
+            return cached
+                .iter()
+                .find(|srv: &&DiscoveredMcpServer| srv.get_name() == server_name)
+                .cloned();
+        }
+        (guard.get_workspace_root().clone(), guard.user_home.clone())
+    };
+    let mut seen_files: HashSet<PathBuf> = HashSet::new();
+    let mut discovered: Vec<DiscoveredMcpServer> = Vec::new();
+    let mut candidates: Vec<(PathBuf, RuleScope)> = Vec::new();
+    for rel_file in WORKSPACE_MCP_CONFIG_FILES.iter() {
+        candidates.push((ws_root.join(rel_file), RuleScope::WorkspaceRoot));
+    }
+    if let Some(home_dir) = user_home {
+        for rel_file in USER_MCP_CONFIG_FILES.iter() {
+            candidates.push((home_dir.join(rel_file), RuleScope::GlobalUser));
+        }
+    }
+    for (full, scope) in candidates.into_iter() {
+        let is_json: bool = full
+            .extension()
+            .and_then(|ext: &OsStr| ext.to_str())
+            .is_some_and(|ext: &str| ext.eq_ignore_ascii_case(MCP_CFG_EXT_JSON));
+        if is_json && full.is_file() && seen_files.insert(canonical_or_lexical_path(&full)) {
+            parse_local_mcp_json_file(&full, scope, &mut discovered);
+        }
+    }
+    if !discovered.is_empty() {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = safe_rwlock_write(&engine.inner);
+        let prog: &mut ProgressiveContextState = guard.get_mut_progressive();
+        for srv in discovered.iter().cloned() {
+            prog.register_mcp_server(srv);
+        }
+    }
+    discovered
+        .into_iter()
+        .find(|srv: &DiscoveredMcpServer| srv.get_name() == server_name)
+}
+
 /// Resolves workspace MCP server configuration and dispatches a JSON-RPC `tools/call` or returns a clear diagnostic.
 ///
 /// # Arguments
@@ -623,15 +781,7 @@ pub(crate) fn execute_mcp_bridge_tool(
     let mut effective_transport: String = mcp_transport.trim().to_ascii_lowercase();
     let mut effective_target: String = command_or_url.trim().to_string();
     let mut effective_args: Vec<String> = args.clone();
-    let scan_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
-        workspace_root: None,
-    });
-    if let AgentRpcResponse::ProgressiveState(prog) = scan_resp
-        && let Some(configured) = prog
-            .get_mcp_servers()
-            .iter()
-            .find(|srv: &&DiscoveredMcpServer| srv.get_name() == server_name)
-    {
+    if let Some(configured) = resolve_cached_mcp_server(engine, server_name) {
         if configured.get_disabled() {
             return Err(PluginActionError::ExecutionFailed {
                 detail: format!("MCP server '{server_name}' is disabled in workspace config"),

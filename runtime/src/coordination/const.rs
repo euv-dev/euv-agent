@@ -7,11 +7,25 @@ pub const TOOL_UPDATE_TASK_CHARTER: &str = "update_task_charter";
 /// Built-in escape-hatch tool name requesting deferred authorized tool domains on demand.
 pub const TOOL_EXPAND_TOOLSET: &str = "expand_toolset";
 
+/// Built-in discovery tool name searching deferred authorized tools and returning schemas inside the tool result.
+pub const TOOL_TOOL_SEARCH: &str = "tool_search";
+
+/// Built-in proxy tool name invoking a deferred authorized MCP or extended tool without mutating top-level `tools`.
+pub const TOOL_MCP_INVOKE: &str = "mcp_invoke";
+
 /// Description emitted in the JSON schema for `update_task_charter`.
 pub const TOOL_DESC_UPDATE_TASK_CHARTER: &str = "Pin or update the active TaskCharter goal, hard constraints, milestones, settled decisions, verified facts, or immediate focus so attention survives context compaction.";
 
 /// Description emitted in the JSON schema for `expand_toolset`.
-pub const TOOL_DESC_EXPAND_TOOLSET: &str = "Unlock additional authorized tool domains (workspace_write, shell, client_control, schedule, voice, analytics, subagent, mcp, a2a) for the remainder of this turn.";
+pub const TOOL_DESC_EXPAND_TOOLSET: &str =
+    "Unlock additional authorized tool domains for the remainder of this turn.";
+
+/// Description emitted in the JSON schema for `tool_search`.
+pub const TOOL_DESC_TOOL_SEARCH: &str = "Search deferred authorized tools by keyword or server and return schemas inside this tool result without altering top-level tools.";
+
+/// Description emitted in the JSON schema for `mcp_invoke`.
+pub const TOOL_DESC_MCP_INVOKE: &str =
+    "Invoke a deferred authorized MCP or extended tool by exact name with JSON arguments.";
 
 /// Default number of most recent tool-calling rounds retained at full fidelity during observation folding.
 pub const DEFAULT_OBSERVATION_KEEP_ROUNDS: usize = 8;
@@ -114,6 +128,66 @@ pub const COMPACT_MAX_OVERFLOW_RETRIES: usize = 2;
 
 /// Character budget applied when trimming an individually oversized message during emergency compaction.
 pub const COMPACT_SINGLE_MSG_MAX_CHARS: usize = 16_000;
+
+/// Maximum delegation depth allowing `Coordinator` sub-agent spawning (depth 0 only; depth >= 1 is denied).
+pub const MAX_DELEGATION_DEPTH: u8 = 1;
+
+/// Extended tool count threshold above which tools are deferred behind a frozen server-grouped catalog.
+pub const DEFERRED_TOOLS_COUNT_THRESHOLD: usize = 64;
+
+/// Absolute maximum estimated schema token budget before deferring extended tools.
+pub const DEFERRED_TOOLS_MAX_TOKENS: u64 = 27_500;
+
+/// Percentage of `effective_window` allowed for inline extended tool schemas before deferral (`15%`).
+pub const DEFERRED_TOOLS_WINDOW_PCT: u64 = 15;
+
+/// Default maximum estimated token budget for the frozen server-grouped deferred tool catalog.
+pub const DEFERRED_CATALOG_MAX_TOKENS: usize = 2_000;
+
+/// Default page size returned by `tool_search`.
+pub const DEFAULT_TOOL_SEARCH_LIMIT: usize = 10;
+
+/// Upper bound on page size returned by `tool_search`.
+pub const MAX_TOOL_SEARCH_LIMIT: usize = 25;
+
+/// Structured error code emitted when a frozen catalog tool was removed from the live server before compaction.
+pub const TOOL_ERR_UNAVAILABLE_PENDING_COMPACT: &str = "tool_unavailable_pending_compact";
+
+/// Structured error code emitted when `mcp_invoke` targets an unknown tool name.
+pub const TOOL_ERR_NOT_FOUND: &str = "tool_not_found";
+
+/// Structured error code emitted when `mcp_invoke` targets a domain disallowed for the active role or depth.
+pub const TOOL_ERR_UNAUTHORIZED: &str = "tool_unauthorized";
+
+/// Structured error code emitted when `mcp_invoke` receives malformed arguments.
+pub const TOOL_ERR_INVALID_ARGS: &str = "invalid_arguments";
+
+/// JSON key `server` for `tool_search` and `mcp_invoke` error payloads.
+pub const CKEY_SERVER: &str = "server";
+
+/// JSON key `prefix` filtering tool names inside `tool_search`.
+pub const CKEY_PREFIX: &str = "prefix";
+
+/// JSON key `offset` paginating `tool_search` matches.
+pub const CKEY_OFFSET: &str = "offset";
+
+/// JSON key `include_schemas` toggling inline schema inclusion inside `tool_search` responses.
+pub const CKEY_INCLUDE_SCHEMAS: &str = "include_schemas";
+
+/// JSON key `total_matches` returned by `tool_search`.
+pub const CKEY_TOTAL_MATCHES: &str = "total_matches";
+
+/// JSON key `returned` returned by `tool_search`.
+pub const CKEY_RETURNED: &str = "returned";
+
+/// JSON key `domain` returned per hit in `tool_search`.
+pub const CKEY_DOMAIN: &str = "domain";
+
+/// JSON key `schema` returned per hit in `tool_search`.
+pub const CKEY_SCHEMA: &str = "schema";
+
+/// JSON Schema key `items` describing array element schemas during lossless argument coercion.
+pub const CKEY_ITEMS: &str = "items";
 
 /// Tool prefix identifying client schedule tools.
 #[cfg(not(target_arch = "wasm32"))]
@@ -312,11 +386,18 @@ pub(crate) const COMPACT_WINDOW_FALLBACK_CLAUDE: u64 = 200_000;
 
 /// Built-in read-only workspace inspection tools belonging to [`ToolDomain::WorkspaceRead`].
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const WORKSPACE_READ_TOOLS: [&str; 4] = [
+pub(crate) const WORKSPACE_READ_TOOLS: [&str; 11] = [
     TOOL_LIST_DIRECTORY,
     TOOL_READ_FILE,
     TOOL_SEARCH_FILES,
     TOOL_CLIENT_OPEN_FILE_NAME,
+    TOOL_GLOB_FILES,
+    TOOL_GIT_STATUS,
+    TOOL_GIT_DIFF,
+    TOOL_GIT_LOG,
+    TOOL_INSPECT_IMAGE,
+    TOOL_MEMORY_SEARCH,
+    TOOL_ALIAS_MEMORY_RECALL,
 ];
 
 /// Built-in mutating workspace tools belonging to [`ToolDomain::WorkspaceWrite`].
@@ -328,3 +409,137 @@ pub(crate) const WORKSPACE_WRITE_TOOLS: [&str; 5] = [
     TOOL_DELETE_FILE,
     TOOL_MOVE_FILE,
 ];
+
+/// Tool prefix identifying desktop UI inspection and automation tools (`ToolDomain::ComputerUse`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PREFIX_COMPUTER_USE: &str = "computer_use_";
+
+/// Built-in outbound network and web retrieval tools belonging to [`ToolDomain::Network`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const NETWORK_TOOLS: [&str; 3] =
+    [TOOL_WEB_SEARCH, TOOL_WEB_FETCH, TOOL_HTTP_REQUEST_CALL];
+
+/// Built-in mutating memory tools belonging to [`ToolDomain::Memory`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MEMORY_WRITE_TOOLS: [&str; 4] = [
+    TOOL_MEMORY_SAVE,
+    TOOL_MEMORY_DELETE,
+    TOOL_ALIAS_MEMORY_REMEMBER,
+    TOOL_ALIAS_MEMORY_FORGET,
+];
+
+/// Built-in external host side-effect tools belonging to [`ToolDomain::ExternalWrite`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXTERNAL_WRITE_TOOLS: [&str; 3] = [
+    TOOL_CLIPBOARD_WRITE,
+    TOOL_SEND_NOTIFICATION,
+    TOOL_SPEAK_TEXT,
+];
+
+/// Built-in host/system tools outside the workspace belonging to [`ToolDomain::System`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SYSTEM_TOOLS: [&str; 1] = [TOOL_CLIPBOARD_READ];
+
+/// Parameter description for `tool_search.query`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_SEARCH_QUERY: &str =
+    "Optional keyword or exact tool name (supports English and CJK).";
+
+/// Parameter description for `tool_search.server`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_SEARCH_SERVER: &str = "Optional exact server or domain group filter.";
+
+/// Parameter description for `tool_search.prefix`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_SEARCH_PREFIX: &str =
+    "Optional tool name prefix filter (for example mcp__github).";
+
+/// Parameter description for `tool_search.limit`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_SEARCH_LIMIT: &str = "Maximum matches to return (1-25, default 10).";
+
+/// Parameter description for `tool_search.offset`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_SEARCH_OFFSET: &str = "Zero-based pagination offset (default 0).";
+
+/// Parameter description for `tool_search.include_schemas`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_SEARCH_INCLUDE_SCHEMAS: &str =
+    "Include full JSON parameter schemas per match (default true).";
+
+/// Parameter description for `mcp_invoke.tool`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_INVOKE_TOOL: &str = "Exact deferred tool function name to invoke.";
+
+/// Parameter description for `mcp_invoke.arguments`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_INVOKE_ARGUMENTS: &str =
+    "JSON arguments object (or JSON-encoded object string) matching the tool schema.";
+
+/// Heading line introducing the frozen server-grouped deferred tool catalog.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEFERRED_CATALOG_HEADER: &str =
+    "[Deferred Tools Catalog] Call tool_search for schemas and mcp_invoke to run:";
+
+/// Hint returned alongside [`TOOL_ERR_UNAVAILABLE_PENDING_COMPACT`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HINT_TOOL_UNAVAILABLE_PENDING_COMPACT: &str = "Run /compact or /compact refresh to reload updated MCP tools without invalidating the active prompt cache prefix.";
+
+/// Message returned alongside [`TOOL_ERR_NOT_FOUND`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MSG_TOOL_NOT_FOUND: &str =
+    "tool is not in the catalog; call tool_search to inspect available tools";
+
+/// Message returned alongside [`TOOL_ERR_UNAUTHORIZED`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MSG_TOOL_UNAUTHORIZED: &str =
+    "tool domain is not authorized for the active role or delegation depth";
+
+/// Message returned when `mcp_invoke` omits a non-empty `tool` identifier.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_INVOKE_MISSING_TOOL: &str = "missing required non-empty `tool` parameter";
+
+/// Message returned when `mcp_invoke` attempts to call itself recursively.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_INVOKE_RECURSIVE: &str = "mcp_invoke cannot invoke itself recursively";
+
+/// Message returned when `mcp_invoke` receives a non-object `arguments` payload.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_INVOKE_BAD_ARGUMENTS: &str =
+    "`arguments` must be a JSON object or JSON-encoded object string";
+
+/// Literal string `"true"` accepted during lossless boolean coercion.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const COERCE_BOOL_TRUE: &str = "true";
+
+/// Literal string `"false"` accepted during lossless boolean coercion.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const COERCE_BOOL_FALSE: &str = "false";
+
+/// Double-underscore separator splitting `mcp__<server>__<tool>` identifiers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_DOUBLE_UNDERSCORE_SEP: &str = "__";
+
+/// Exact tool-name relevance boost applied during `tool_search`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_EXACT_BOOST: f64 = 1000.0;
+
+/// Substring tool-name relevance boost applied during `tool_search`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_SUBSTR_BOOST: f64 = 5.0;
+
+/// BM25 field weight for tool names during `tool_search`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_WEIGHT_NAME: f64 = 3.0;
+
+/// BM25 field weight for server/group names during `tool_search`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_WEIGHT_SERVER: f64 = 2.0;
+
+/// BM25 field weight for tool descriptions during `tool_search`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_WEIGHT_DESC: f64 = 1.5;
+
+/// BM25 field weight for tool parameter names during `tool_search`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_WEIGHT_PARAMS: f64 = 1.0;

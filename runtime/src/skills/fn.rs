@@ -37,6 +37,224 @@ pub(crate) fn default_skill_sources_path() -> PathBuf {
     PathBuf::from(AGENT_CONFIG_DIR_NAME).join(SKILL_SOURCES_FILE_NAME)
 }
 
+/// Returns the default persistent JSON path (`~/.euv-agent/skill-usage.json`) tracking 30-day half-life skill usage decay scores.
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved local skill usage JSON path.
+#[must_use]
+pub(crate) fn default_skill_usage_path() -> PathBuf {
+    if let Some(home) = default_skill_user_home() {
+        return home.join(AGENT_CONFIG_DIR_NAME).join(SKILL_USAGE_FILE_NAME);
+    }
+    PathBuf::from(AGENT_CONFIG_DIR_NAME).join(SKILL_USAGE_FILE_NAME)
+}
+
+/// Loads the persisted [`SkillUsageStore`] from `path`, returning an empty default store when absent or unreadable.
+///
+/// # Arguments
+///
+/// - `&Path` - Source `skill-usage.json` path.
+///
+/// # Returns
+///
+/// - `SkillUsageStore` - Loaded usage store or empty default.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn load_skill_usage_store(path: &Path) -> SkillUsageStore {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return SkillUsageStore::default();
+    };
+    from_str::<SkillUsageStore>(&raw).unwrap_or_default()
+}
+
+/// WebAssembly stub returning an empty [`SkillUsageStore`].
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored path on WebAssembly.
+///
+/// # Returns
+///
+/// - `SkillUsageStore` - Empty default store.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn load_skill_usage_store(path: &Path) -> SkillUsageStore {
+    let _: &Path = path;
+    SkillUsageStore::default()
+}
+
+/// Atomically persists `store` to `path` using a sibling `.tmp` file and rename.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `skill-usage.json` path.
+/// - `&SkillUsageStore` - Usage store to serialize.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on durable commit or error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_skill_usage_store(path: &Path, store: &SkillUsageStore) -> Result<(), String> {
+    let json_text: String = to_string_pretty(store)
+        .map_err(|err: Error| format!("serialize skill usage store failed: {err}"))?;
+    atomic_write_text_file(path, &json_text)
+}
+
+/// WebAssembly stub skipping disk persistence for [`SkillUsageStore`].
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored destination path on WebAssembly.
+/// - `&SkillUsageStore` - Ignored usage store on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - Always returns `Ok(())`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn save_skill_usage_store(path: &Path, store: &SkillUsageStore) -> Result<(), String> {
+    let _: (&Path, &SkillUsageStore) = (path, store);
+    Ok(())
+}
+
+/// Loads `path`, records a single usage of `skill_id` at `now_epoch_secs` with 30-day half-life decay, and atomically saves the updated store.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `skill-usage.json` path.
+/// - `&str` - Loaded external skill identifier.
+/// - `u64` - Unix UTC timestamp in seconds.
+///
+/// # Returns
+///
+/// - `Result<SkillUsageStore, String>` - Updated store on success or filesystem error.
+pub(crate) fn record_skill_usage_at(
+    path: &Path,
+    skill_id: &str,
+    now_epoch_secs: u64,
+) -> Result<SkillUsageStore, String> {
+    let mut store: SkillUsageStore = load_skill_usage_store(path);
+    store.record_use(skill_id, now_epoch_secs);
+    save_skill_usage_store(path, &store)?;
+    Ok(store)
+}
+
+/// Truncates `raw` to at most `max_chars` Unicode scalar values on a valid UTF-8 boundary.
+///
+/// # Arguments
+///
+/// - `&str` - Input UTF-8 string.
+/// - `usize` - Maximum scalar value count permitted.
+///
+/// # Returns
+///
+/// - `String` - Original string if within `max_chars`, otherwise its exact UTF-8-safe prefix.
+#[must_use]
+pub(crate) fn truncate_utf8_chars(raw: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    match raw.char_indices().nth(max_chars) {
+        Some((byte_idx, _)) => raw[..byte_idx].to_string(),
+        None => raw.to_string(),
+    }
+}
+
+/// Computes the Tier 0 external skill catalog token budget `min(2% * context_window_tokens, 5_000)`.
+///
+/// # Arguments
+///
+/// - `u64` - Effective model context window size in tokens.
+///
+/// # Returns
+///
+/// - `usize` - Maximum token budget allocated to the skill catalog.
+#[must_use]
+pub(crate) fn skill_catalog_token_budget(context_window_tokens: u64) -> usize {
+    let pct_tokens: u64 = context_window_tokens.saturating_mul(SKILL_CATALOG_WINDOW_PCT_NUM)
+        / SKILL_CATALOG_WINDOW_PCT_DEN;
+    pct_tokens.min(SKILL_CATALOG_MAX_TOKENS as u64) as usize
+}
+
+/// Ranks discovered external skills (`AlwaysOn`/pinned first, then descending 30-day decayed usage score, then canonical ID) and formats Tier 0 catalog lines within `min(2% * window, 5_000)` tokens and `<= 1,024`-char descriptions, keeping overflow entries as name+ID lines for discoverability.
+///
+/// # Arguments
+///
+/// - `&[SkillMetadata]` - Discovered external Tier 0 skill descriptors.
+/// - `&SkillUsageStore` - 30-day half-life usage scores and pinned skill identifiers.
+/// - `u64` - Reference Unix UTC timestamp in seconds.
+/// - `u64` - Effective model context window size in tokens.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Formatted bullet lines ready to append under `PROG_TIER0_CONTEXT_HEADING`.
+#[must_use]
+pub(crate) fn format_budgeted_skill_catalog(
+    discovered: &[SkillMetadata],
+    usage: &SkillUsageStore,
+    now_epoch_secs: u64,
+    context_window_tokens: u64,
+) -> Vec<String> {
+    if discovered.is_empty() {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(&SkillMetadata, bool, f64)> = discovered
+        .iter()
+        .map(|meta: &SkillMetadata| {
+            let is_priority: bool = meta.get_activation() == RuleActivationKind::AlwaysOn
+                || meta.get_pinned()
+                || usage.is_pinned(meta.get_id());
+            let score: f64 = usage.score_for(meta.get_id(), now_epoch_secs);
+            (meta, is_priority, score)
+        })
+        .collect();
+    ranked.sort_by(
+        |lhs: &(&SkillMetadata, bool, f64), rhs: &(&SkillMetadata, bool, f64)| {
+            rhs.1
+                .cmp(&lhs.1)
+                .then_with(|| rhs.2.total_cmp(&lhs.2))
+                .then_with(|| lhs.0.get_id().cmp(rhs.0.get_id()))
+                .then_with(|| {
+                    lhs.0
+                        .get_vendor()
+                        .display_name()
+                        .cmp(rhs.0.get_vendor().display_name())
+                })
+        },
+    );
+    let budget_tokens: usize = skill_catalog_token_budget(context_window_tokens);
+    let mut bare_lines: Vec<String> = Vec::with_capacity(ranked.len());
+    let mut bare_tokens: Vec<usize> = Vec::with_capacity(ranked.len());
+    let mut used_tokens: usize = TaskCharter::estimate_tokens(PROG_TIER0_CONTEXT_HEADING) as usize;
+    for (meta, _, _) in ranked.iter() {
+        let bare: String = format!("- {} [{}]", meta.get_id(), meta.get_vendor().display_name());
+        let bare_tok: usize = TaskCharter::estimate_tokens(&bare) as usize;
+        used_tokens = used_tokens.saturating_add(bare_tok);
+        bare_lines.push(bare);
+        bare_tokens.push(bare_tok);
+    }
+    let mut out_lines: Vec<String> = Vec::with_capacity(ranked.len());
+    for (idx, (meta, _, _)) in ranked.into_iter().enumerate() {
+        let bare: &str = bare_lines[idx].as_str();
+        let trimmed_desc: &str = meta.get_description().trim();
+        if trimmed_desc.is_empty() {
+            out_lines.push(bare.to_string());
+            continue;
+        }
+        let capped_desc: String = truncate_utf8_chars(trimmed_desc, SKILL_DESC_MAX_CHARS);
+        let full_line: String = format!("{bare}: {capped_desc}");
+        let full_tok: usize = TaskCharter::estimate_tokens(&full_line) as usize;
+        let extra_tok: usize = full_tok.saturating_sub(bare_tokens[idx]);
+        if used_tokens.saturating_add(extra_tok) <= budget_tokens {
+            used_tokens = used_tokens.saturating_add(extra_tok);
+            out_lines.push(full_line);
+        } else {
+            out_lines.push(bare.to_string());
+        }
+    }
+    out_lines
+}
+
 /// Loads the persisted [`SkillSourceRegistry`] from `path`, returning an empty default registry when absent or unreadable.
 ///
 /// # Arguments

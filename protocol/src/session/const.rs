@@ -43,6 +43,36 @@ pub const SESSION_SNAPSHOT_LABEL_MAX_CHARS: usize = 96;
 /// Selector keyword resolving to the most recently captured session snapshot.
 pub const SNAPSHOT_SELECTOR_LATEST: &str = "latest";
 
+/// Opening delimiter tag wrapping one-shot deferred runtime availability notices appended to trailing user turns.
+pub const PROMPT_AVAILABILITY_NOTICE_OPEN: &str = "<availability_notice>";
+
+/// Closing delimiter tag wrapping one-shot deferred runtime availability notices appended to trailing user turns.
+pub const PROMPT_AVAILABILITY_NOTICE_CLOSE: &str = "</availability_notice>";
+
+/// Maximum number of individual added or removed tool or skill names listed inside one availability notice.
+pub const PROMPT_NOTICE_MAX_ITEMS: usize = 12;
+
+/// Structured error code emitted when a tool present in the frozen prompt snapshot was removed before compaction.
+pub const ERR_CODE_TOOL_UNAVAILABLE_PENDING_COMPACT: &str = "tool_unavailable_pending_compact";
+
+pub(crate) const PROMPT_REFRESH_LABEL_SKILLS: &str = "skills";
+pub(crate) const PROMPT_REFRESH_LABEL_MCP: &str = "MCP";
+pub(crate) const PROMPT_REFRESH_LABEL_PLUGINS: &str = "plugins";
+pub(crate) const PROMPT_REFRESH_LABEL_PERSONA: &str = "persona";
+pub(crate) const PROMPT_REFRESH_LABEL_ENV: &str = "environment";
+pub(crate) const PROMPT_REFRESH_LABEL_PERMISSIONS: &str = "permissions";
+pub(crate) const PROMPT_REFRESH_LABEL_VISION: &str = "vision";
+pub(crate) const PROMPT_REFRESH_LABEL_MEMORY: &str = "memory";
+pub(crate) const PROMPT_REFRESH_LABEL_ROLES: &str = "roles";
+pub(crate) const PROMPT_REFRESH_NOTICE_INTRO: &str =
+    "Deferred runtime changes are pending until the next /compact or /new session:";
+pub(crate) const PROMPT_REFRESH_NOTICE_HINT: &str = "Run /compact refresh to apply them now.";
+pub(crate) const PROMPT_REFRESH_LIST_SEP: &str = ", ";
+pub(crate) const PROMPT_REFRESH_GROUP_ADDED_TOOLS: &str = "added tools";
+pub(crate) const PROMPT_REFRESH_GROUP_REMOVED_TOOLS: &str = "removed tools";
+pub(crate) const PROMPT_REFRESH_GROUP_ADDED_SKILLS: &str = "added skills";
+pub(crate) const PROMPT_REFRESH_GROUP_REMOVED_SKILLS: &str = "removed skills";
+
 pub(crate) const OVERLAP_LABEL_SKIP: &str = "Skip";
 pub(crate) const OVERLAP_LABEL_QUEUE: &str = "Queue";
 pub(crate) const RUN_STATE_LABEL_FAILED: &str = "Failed";

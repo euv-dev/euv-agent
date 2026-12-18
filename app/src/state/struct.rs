@@ -85,6 +85,10 @@ pub struct AgentConversationThread {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) output_level: Option<ChatOutputLevel>,
+    /// Optional persisted per-session frozen prompt snapshot pinning the active compaction window prefix.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) prompt_snapshot: Option<FrozenPromptSnapshot>,
 }
 
 /// Authoritative per-session isolated runtime and UI state owned exclusively by one conversation thread (`thread_id`).
@@ -127,6 +131,11 @@ pub struct ThreadSessionIsolation {
     /// Isolated optional per-session output verbosity override preserved across thread switches.
     #[get(type(copy))]
     pub(crate) output_level: Option<ChatOutputLevel>,
+    /// Isolated per-session frozen prompt snapshot pinning the active compaction window prefix.
+    #[get(skip)]
+    pub(crate) prompt_snapshot: Option<FrozenPromptSnapshot>,
+    /// Isolated deferred prompt/skill/MCP drift awaiting the next compaction boundary or `/new`.
+    pub(crate) pending_prompt_refresh: PendingPromptRefresh,
 }
 
 /// Deterministic 3-tier resolved effective session configuration (`Tier 3 Per-Session > Tier 2 New-Session Defaults > Tier 1 Global Fallback`).
@@ -231,12 +240,14 @@ pub(crate) struct LiveThreadTick {
     pub(crate) streaming_dynamic_blocks_snap: Vec<DynamicUiBlock>,
     /// Full accumulated chronological timeline snapshot populated only on structural or mixed-delta ticks.
     pub(crate) live_timeline_snap: Option<Vec<ChatTimelineSegment>>,
-    /// Concise live stage or active tool hint for the sidebar badge.
-    pub(crate) active_tool_hint: String,
+    /// Concise live stage or active tool hint for the sidebar badge, populated only when sidebar runtime metadata changed.
+    pub(crate) active_tool_hint: Option<String>,
     /// Live elapsed wall-clock seconds since this thread turn began.
     pub(crate) elapsed_secs: u64,
     /// Whether this thread's turn is bound to an active Voice Call overlay.
     pub(crate) voice_call_bound: bool,
+    /// Latest frozen prompt snapshot committed or refreshed during this poll cycle, if any.
+    pub(crate) live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
 }
 
 /// Completed or disconnected per-thread background LLM run detached from `active_thread_runs` for finalization.
@@ -276,6 +287,8 @@ pub(crate) struct FinishedThreadTurn {
     pub(crate) live_timeline: Vec<ChatTimelineSegment>,
     /// Whether this thread's turn is bound to an active Voice Call overlay.
     pub(crate) voice_call_bound: bool,
+    /// Latest frozen prompt snapshot drained immediately before completion, if any.
+    pub(crate) live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
 }
 
 /// Suspended LLM tool-calling turn awaiting one or more interactive permission approvals before resuming.
@@ -1170,6 +1183,20 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) active_workflow_engine: WorkflowEngineSlot,
+    /// Reactive frozen prompt epoch for the active conversation thread (`0` when unfrozen).
+    #[get(type(copy))]
+    pub(crate) active_prompt_epoch: Signal<u64>,
+    /// Reactive deferred prompt/skill/MCP drift for the active conversation thread.
+    #[get(type(copy))]
+    pub(crate) active_pending_prompt_refresh: Signal<PendingPromptRefresh>,
+    /// Count of manual thread switches observed since the prior recorded usage telemetry event (`n_sw`).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_thread_switch_count: Rc<Cell<u64>>,
+    /// Per-thread estimated follow-up user steering tokens (`mu_i`) waiting to attach to the next recorded turn event.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) last_followup_user_tokens: Rc<RefCell<BTreeMap<String, u64>>>,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.

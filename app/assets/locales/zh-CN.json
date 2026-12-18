@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "暂无快照。进行重要修改前可点击保存或运行 /snapshot。",
   "chat.snapshots_save": "保存",
   "chat.snapshots_restore": "恢复",
-  "chat.snapshots_delete": "删除"
+  "chat.snapshots_delete": "删除",
+  "chat.prompt_refresh_pill": "有待应用的更新",
+  "chat.prompt_refresh_a11y": "通过 /compact refresh 应用待生效的提示词更新"
 }

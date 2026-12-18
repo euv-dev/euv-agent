@@ -70,4 +70,23 @@ impl WorkspaceTools {
     ) -> Result<Vec<String>, String> {
         search_workspace_text(workspace_root, query, max_hits)
     }
+
+    /// Searches workspace text files for case-insensitive occurrences of `query`, returning bounded `max_hits` lines alongside exact `total_matches` and `truncated` flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Workspace root directory.
+    /// - `&str` - Non-empty substring search query.
+    /// - `usize` - Maximum number of matching lines retained.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(Vec<String>, usize, bool), String>` - Tuple of `(hits, total_matches, truncated)`.
+    pub fn search_text_counted(
+        workspace_root: &Path,
+        query: &str,
+        max_hits: usize,
+    ) -> Result<(Vec<String>, usize, bool), String> {
+        search_workspace_text_counted(workspace_root, query, max_hits)
+    }
 }

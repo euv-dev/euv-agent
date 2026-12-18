@@ -217,3 +217,186 @@ fn thread_run_status_sidebar_runtime_and_message_reasoning_roundtrip_backward_co
     .unwrap();
     assert!(legacy_rec.get_reasoning_content().is_empty());
 }
+
+#[test]
+fn round9_prompt_snapshot_pending_refresh_usage_and_telemetry_contracts() {
+    let mut fp_a: PromptRefreshFingerprints = PromptRefreshFingerprints::default();
+    let _: &mut PromptRefreshFingerprints = fp_a
+        .set_skills_hash(1)
+        .set_mcp_hash(2)
+        .set_plugins_hash(3)
+        .set_persona_hash(4)
+        .set_environment_hash(5)
+        .set_permissions_hash(6)
+        .set_vision_hash(7)
+        .set_memory_hash(8)
+        .set_roles_hash(9);
+    let mut fp_b: PromptRefreshFingerprints = fp_a;
+    assert_eq!(fp_a.digest(), fp_b.digest());
+    let _: &mut PromptRefreshFingerprints = fp_b.set_skills_hash(100).set_persona_hash(200);
+    assert_ne!(fp_a.digest(), fp_b.digest());
+    let mut frozen_tools: BTreeSet<String> = BTreeSet::new();
+    let _: bool = frozen_tools.insert("removed_tool".to_string());
+    let mut frozen_skills: BTreeSet<String> = BTreeSet::new();
+    let _: bool = frozen_skills.insert("old-skill".to_string());
+    let mut snap: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+    let _: &mut FrozenPromptSnapshot = snap
+        .set_prompt_epoch(3)
+        .set_frozen_at_epoch_ms(1_700_000_000_000)
+        .set_prefix_fingerprint(42)
+        .set_primary_system("sys0".to_string())
+        .set_frozen_context_system("sys1".to_string())
+        .set_frozen_tool_names(frozen_tools.clone())
+        .set_frozen_skill_ids(frozen_skills.clone())
+        .set_fingerprints(fp_a);
+    let empty_prev: PendingPromptRefresh = PendingPromptRefresh::default();
+    assert!(!empty_prev.any());
+    assert!(!empty_prev.needs_notice());
+    assert!(empty_prev.format_availability_notice().is_none());
+    let clean_diff: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+        &empty_prev,
+        &snap,
+        &fp_a,
+        &frozen_tools,
+        &frozen_skills,
+        111,
+    );
+    assert!(!clean_diff.any());
+    assert_eq!(clean_diff.get_change_gen(), 0);
+    let mut live_tools: BTreeSet<String> = BTreeSet::new();
+    for idx in 0..14_usize {
+        let _: bool = live_tools.insert(format!("added_tool_{idx:02}"));
+    }
+    let mut live_skills: BTreeSet<String> = BTreeSet::new();
+    let _: bool = live_skills.insert("new-skill".to_string());
+    let mut drifted: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+        &clean_diff,
+        &snap,
+        &fp_b,
+        &live_tools,
+        &live_skills,
+        222,
+    );
+    assert!(drifted.any());
+    assert!(drifted.needs_notice());
+    assert_eq!(drifted.get_change_gen(), 1);
+    assert!(drifted.get_skills_changed());
+    assert!(drifted.get_persona_changed());
+    assert!(drifted.get_plugins_changed());
+    let labels: Vec<&'static str> = drifted.summary_labels();
+    assert!(labels.contains(&"skills"));
+    assert!(labels.contains(&"plugins"));
+    assert!(labels.contains(&"persona"));
+    let notice: String = drifted
+        .format_availability_notice()
+        .expect("availability notice");
+    assert!(notice.starts_with(PROMPT_AVAILABILITY_NOTICE_OPEN));
+    assert!(notice.ends_with(PROMPT_AVAILABILITY_NOTICE_CLOSE));
+    assert!(notice.contains("(+2 more)"));
+    assert!(notice.contains("removed_tool"));
+    assert!(notice.contains("new-skill"));
+    assert!(notice.contains("old-skill"));
+    drifted.mark_notified();
+    assert!(!drifted.needs_notice());
+    let same_diff: PendingPromptRefresh =
+        PendingPromptRefresh::diff_against(&drifted, &snap, &fp_b, &live_tools, &live_skills, 222);
+    assert_eq!(same_diff.get_change_gen(), 1);
+    assert!(!same_diff.needs_notice());
+    let next_diff: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+        &same_diff,
+        &snap,
+        &fp_b,
+        &live_tools,
+        &live_skills,
+        333,
+    );
+    assert_eq!(next_diff.get_change_gen(), 2);
+    assert!(next_diff.needs_notice());
+    let reverted: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+        &next_diff,
+        &snap,
+        &fp_a,
+        &frozen_tools,
+        &frozen_skills,
+        111,
+    );
+    assert!(!reverted.any());
+    assert!(!reverted.needs_notice());
+    let mut srec: SessionSnapshotRecord = SessionSnapshotRecord::new(
+        SESSION_SNAPSHOT_SCHEMA_VERSION,
+        "snap-r9".to_string(),
+        "thread-1".to_string(),
+        "Title".to_string(),
+        "Before compact".to_string(),
+        SessionSnapshotTrigger::AutoBeforeCompact,
+    );
+    assert_eq!(srec.to_summary().get_prompt_epoch(), 0);
+    assert!(srec.try_get_prompt_snapshot().is_none());
+    let _: &mut SessionSnapshotRecord = srec.set_prompt_snapshot(Some(snap.clone()));
+    assert_eq!(srec.to_summary().get_prompt_epoch(), 3);
+    assert_eq!(srec.try_get_prompt_snapshot(), Some(&snap));
+    let wire_ev: RemoteStreamEvent = RemoteStreamEvent::from_llm_event(
+        LlmStreamEvent::PromptEpochRefreshed(Box::new(snap.clone())),
+    );
+    let wire_json: String = serde_json::to_string(&wire_ev).unwrap();
+    let wire_back: RemoteStreamEvent = serde_json::from_str(&wire_json).unwrap();
+    assert_eq!(
+        wire_back.into_llm_event(),
+        LlmStreamEvent::PromptEpochRefreshed(Box::new(snap.clone()))
+    );
+    let mut profile: ModelProviderProfile = ModelProviderProfile::default();
+    assert!(profile.try_get_pricing().is_none());
+    let pricing: ModelPricingPerMillion =
+        ModelPricingPerMillion::new(3.0, 0.3, 3.75, 15.0, "USD".to_string());
+    let _: &mut ModelProviderProfile = profile.set_pricing(Some(pricing.clone()));
+    assert_eq!(profile.try_get_pricing(), Some(&pricing));
+    let mut turn_res: LlmAgentTurnResult = LlmAgentTurnResult::default();
+    assert!(turn_res.try_get_committed_prompt_snapshot().is_none());
+    let _: &mut LlmAgentTurnResult = turn_res.set_committed_prompt_snapshot(Some(Box::new(snap)));
+    assert_eq!(
+        turn_res
+            .try_get_committed_prompt_snapshot()
+            .map(FrozenPromptSnapshot::get_prompt_epoch),
+        Some(3)
+    );
+    let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = usage_ev
+        .set_prompt_tokens(1_000)
+        .set_cache_read_tokens(700)
+        .set_completion_tokens(200)
+        .set_estimated_cost(f64::NAN)
+        .set_parent_thread_id(Some("  parent-1  ".to_string()));
+    let clean_ev: SessionUsageEvent = usage_ev.sanitized();
+    assert_eq!(clean_ev.get_estimated_cost(), 0.0);
+    assert_eq!(clean_ev.get_uncached_prompt_tokens(), 300);
+    assert_eq!(clean_ev.try_get_parent_thread_id(), Some("parent-1"));
+    let mut neg_ev: SessionUsageEvent = SessionUsageEvent::default();
+    let _: &mut SessionUsageEvent = neg_ev
+        .set_estimated_cost(-5.0)
+        .set_parent_thread_id(Some("   ".to_string()));
+    let clean_neg: SessionUsageEvent = neg_ev.sanitized();
+    assert_eq!(clean_neg.get_estimated_cost(), 0.0);
+    assert!(clean_neg.try_get_parent_thread_id().is_none());
+    let mut store: SkillUsageStore = SkillUsageStore::default();
+    store.record_use("   ", 1_000);
+    assert!(store.get_entries().is_empty());
+    store.record_use("alpha", 1_000);
+    assert!((store.score_for("alpha", 1_000) - 1.0).abs() < 1e-9);
+    let half_life_secs: u64 = 30 * 86_400;
+    assert!((store.score_for("alpha", 1_000 + half_life_secs) - 0.5).abs() < 1e-9);
+    store.record_use("alpha", 1_000 + half_life_secs);
+    assert!((store.score_for("alpha", 1_000 + half_life_secs) - 1.5).abs() < 1e-9);
+    assert!((store.score_for("alpha", 500) - 1.5).abs() < 1e-9);
+    let mut bad_entry: SkillUsageEntry = SkillUsageEntry::default();
+    let _: &mut SkillUsageEntry = bad_entry.set_score(f64::NAN);
+    assert_eq!(bad_entry.decayed_score(1_000), 0.0);
+    store.set_pinned("  ", true);
+    assert!(store.get_pinned_ids().is_empty());
+    store.set_pinned("alpha", true);
+    assert!(store.is_pinned("alpha"));
+    store.set_pinned("alpha", false);
+    assert!(!store.is_pinned("alpha"));
+    let mut metrics: CoordinationMetrics = CoordinationMetrics::default();
+    let _: &mut CoordinationMetrics = metrics.set_prompt_refresh_count(4);
+    assert_eq!(metrics.get_prompt_refresh_count(), 4);
+}

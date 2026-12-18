@@ -445,3 +445,111 @@ impl ParsedFrontmatter {
         vendor_from_tag(tag)
     }
 }
+
+/// Exponential 30-day half-life decay calculation for [`SkillUsageEntry`].
+impl SkillUsageEntry {
+    /// Returns the decayed usage score evaluated at `now_epoch_secs` (`score * 2^(-dt / 30d)`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Reference Unix UTC timestamp in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Non-negative finite decayed usage score.
+    #[must_use]
+    pub fn decayed_score(&self, now_epoch_secs: u64) -> f64 {
+        let base: f64 = self.get_score();
+        if !base.is_finite() || base <= 0.0 {
+            return 0.0;
+        }
+        let elapsed_secs: f64 =
+            now_epoch_secs.saturating_sub(self.get_last_used_epoch_secs()) as f64;
+        let factor: f64 = (-elapsed_secs / SKILL_USAGE_HALF_LIFE_SECS).exp2();
+        let decayed: f64 = base * factor;
+        if decayed.is_finite() && decayed > 0.0 {
+            decayed
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Usage recording, ranking lookup, and pin helpers for [`SkillUsageStore`].
+impl SkillUsageStore {
+    /// Returns the current 30-day half-life decayed usage score for `skill_id` (`0.0` when unseen).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - External skill identifier.
+    /// - `u64` - Reference Unix UTC timestamp in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `f64` - Decayed usage score.
+    #[must_use]
+    pub fn score_for(&self, skill_id: &str, now_epoch_secs: u64) -> f64 {
+        self.get_entries()
+            .get(skill_id)
+            .map_or(0.0, |entry: &SkillUsageEntry| {
+                entry.decayed_score(now_epoch_secs)
+            })
+    }
+
+    /// Returns `true` when `skill_id` is explicitly pinned for priority description retention.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - External skill identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when pinned.
+    #[must_use]
+    pub fn is_pinned(&self, skill_id: &str) -> bool {
+        self.get_pinned_ids().contains(skill_id)
+    }
+
+    /// Records a single load of `skill_id` at `now_epoch_secs` using `s <- s * 2^(-dt / 30d) + 1`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - External skill identifier.
+    /// - `u64` - Unix UTC timestamp in seconds when the skill was loaded.
+    pub fn record_use(&mut self, skill_id: &str, now_epoch_secs: u64) {
+        let trimmed: &str = skill_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let prev_decayed: f64 = self.score_for(trimmed, now_epoch_secs);
+        let prev_count: u64 = self
+            .get_entries()
+            .get(trimmed)
+            .map_or(0, SkillUsageEntry::get_use_count);
+        let mut updated: SkillUsageEntry = SkillUsageEntry::default();
+        let _: &mut SkillUsageEntry = updated
+            .set_score(prev_decayed + 1.0)
+            .set_last_used_epoch_secs(now_epoch_secs)
+            .set_use_count(prev_count.saturating_add(1));
+        let _: Option<SkillUsageEntry> =
+            self.get_mut_entries().insert(trimmed.to_string(), updated);
+    }
+
+    /// Adds or removes `skill_id` from the explicitly pinned skill identifier set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - External skill identifier.
+    /// - `bool` - `true` to pin, `false` to unpin.
+    pub fn set_pinned(&mut self, skill_id: &str, pinned: bool) {
+        let trimmed: &str = skill_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if pinned {
+            let _: bool = self.get_mut_pinned_ids().insert(trimmed.to_string());
+        } else {
+            let _: bool = self.get_mut_pinned_ids().remove(trimmed);
+        }
+    }
+}

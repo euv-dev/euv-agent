@@ -733,5 +733,7 @@
   "chat.snapshots_empty": "Снимков пока нет. Нажмите «Сохранить» или введите /snapshot перед изменениями.",
   "chat.snapshots_save": "Сохранить",
   "chat.snapshots_restore": "Восстановить",
-  "chat.snapshots_delete": "Удалить"
+  "chat.snapshots_delete": "Удалить",
+  "chat.prompt_refresh_pill": "Есть обновления",
+  "chat.prompt_refresh_a11y": "Применить отложенные обновления через /compact refresh"
 }

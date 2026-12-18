@@ -2251,6 +2251,12 @@ pub const I18N_KEY_CHAT_SNAPSHOTS_RESTORE: &str = "chat.snapshots_restore";
 /// Translation key for `chat.snapshots_delete`.
 pub const I18N_KEY_CHAT_SNAPSHOTS_DELETE: &str = "chat.snapshots_delete";
 
+/// Translation key for `chat.prompt_refresh_pill`.
+pub const I18N_KEY_CHAT_PROMPT_REFRESH_PILL: &str = "chat.prompt_refresh_pill";
+
+/// Translation key for `chat.prompt_refresh_a11y`.
+pub const I18N_KEY_CHAT_PROMPT_REFRESH_A11Y: &str = "chat.prompt_refresh_a11y";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 pub(crate) const I18N_LANG_EN: &str = "en";
 pub(crate) const I18N_LANG_ZH: &str = "zh";

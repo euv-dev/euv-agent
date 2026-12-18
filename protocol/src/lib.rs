@@ -41,7 +41,7 @@ pub use {
 use std::{
     borrow::Cow,
     cmp::Ordering,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::{self, Debug, Formatter},
     io::{self, Read, Write},
     num::ParseFloatError,
