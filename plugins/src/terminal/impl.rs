@@ -23,7 +23,7 @@ impl TerminalPlugin {
             PluginCapability::SlashCommands,
             PluginCapability::AgentTools,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_BUILTIN_TERMINAL,
             TERMINAL_VIEW_TITLE,
             TERMINAL_ICON,

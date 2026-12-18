@@ -64,24 +64,12 @@ pub(crate) fn save_memory_store(
     path: &Path,
     store: &MemoryStoreFile,
 ) -> Result<(), PluginActionError> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|err: io::Error| PluginActionError::IoFailure {
-            detail: err.to_string(),
-        })?;
-    }
     let payload: String =
         to_string_pretty(store).map_err(|err: Error| PluginActionError::IoFailure {
             detail: err.to_string(),
         })?;
-    let tmp_path: PathBuf = PathBuf::from(format!("{}{TMP_FILE_SUFFIX}", path.display()));
-    fs::write(&tmp_path, payload).map_err(|err: io::Error| PluginActionError::IoFailure {
-        detail: err.to_string(),
-    })?;
-    fs::rename(&tmp_path, path).map_err(|err: io::Error| PluginActionError::IoFailure {
-        detail: err.to_string(),
-    })?;
+    AgentConfigStore::write_file_atomically(path, payload.as_bytes(), None, true)
+        .map_err(|detail: String| PluginActionError::IoFailure { detail })?;
     Ok(())
 }
 

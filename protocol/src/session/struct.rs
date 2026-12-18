@@ -63,6 +63,7 @@ pub struct WorkspaceSessionSnapshot {
 
 /// Immutable history record describing a single background execution attempt of a [`ScheduledAgentTask`].
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
 pub struct ScheduledTaskRunRecord {
     /// Unique identifier for this execution attempt.
     pub(crate) run_id: String,
@@ -96,6 +97,7 @@ pub struct ScheduledTaskRunRecord {
 
 /// Persisted recurring scheduled task that periodically wakes up the agent with a configured prompt.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
 pub struct ScheduledAgentTask {
     /// Stable unique scheduled task identifier.
     pub(crate) id: String,

@@ -216,6 +216,12 @@ pub(crate) const PUI_VOICE_ERR_UNSUPPORTED: &str = "unsupported";
 pub(crate) const PUI_VOICE_ERR_INVALID: &str = "invalid";
 pub(crate) const PUI_MAX_WIDTH_DEFAULT_PX: f32 = 960.0;
 pub(crate) const PUI_FALLBACK_VP_HEIGHT_PX: f32 = 720.0;
+/// Error boundary identifier isolating center [`PluginView`] subtrees.
+pub(crate) const EB_NAME_PLUGIN_VIEW: &str = "plugin-view";
+/// Error boundary identifier isolating imported [`DynamicPluginView`] subtrees.
+pub(crate) const EB_NAME_DYNAMIC_PLUGIN_VIEW: &str = "dynamic-plugin-view";
+/// Error boundary identifier isolating the Voice Studio workbench subtree.
+pub(crate) const EB_NAME_VOICE_STUDIO: &str = "voice-studio";
 #[cfg(target_os = "macos")]
 pub(crate) const PUI_CU_BTN_A11Y_SETTINGS: &str = "Accessibility Settings";
 #[cfg(target_os = "macos")]

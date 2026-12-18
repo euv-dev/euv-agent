@@ -21,9 +21,6 @@ pub const SHELL_BADGE_YOLO_ACTIVE: &str = "YOLO";
 /// Overlay stack registration name for the Settings modal.
 pub const SHELL_OVERLAY_SETTINGS: &str = "SettingsModal";
 
-/// Overlay stack registration name for the Models configuration modal.
-pub const SHELL_OVERLAY_MODELS: &str = "ModelsModal";
-
 /// Overlay stack registration name for the Export Conversation sheet/modal.
 pub const SHELL_OVERLAY_EXPORT: &str = "ExportModal";
 
@@ -356,6 +353,12 @@ pub(crate) const SHELL_OVERFLOW_MENU_Z_INDEX: i32 = 940;
 
 /// Accessibility label for the top header overflow actions popover container.
 pub(crate) const SHELL_OVERFLOW_MENU_A11Y: &str = "Header Actions Menu";
+
+/// Error boundary identifier isolating the fullscreen voice call overlay.
+pub(crate) const EB_NAME_VOICE_CALL_OVERLAY: &str = "voice-call-overlay";
+
+/// Error boundary identifier isolating the floating minimized voice call pill.
+pub(crate) const EB_NAME_VOICE_CALL_MINI_PILL: &str = "voice-call-mini-pill";
 
 var! {
     pub(crate) const SHELL_WORKSPACE_BORDER_PX: f32 = 1.0;

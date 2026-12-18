@@ -260,6 +260,7 @@ impl VoicePhraseAudioCache {
         };
         Self {
             inner: Arc::new(RwLock::new(inner)),
+            hits_atomic: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -296,6 +297,8 @@ impl VoicePhraseAudioCache {
             }
             guard.lru_order.push_back(key);
             guard.hits = guard.hits.saturating_add(1);
+            let Self { hits_atomic, .. } = self;
+            let _: u64 = hits_atomic.fetch_add(1, Ordering::Relaxed);
             Some(found)
         } else {
             guard.misses = guard.misses.saturating_add(1);
@@ -368,8 +371,8 @@ impl VoicePhraseAudioCache {
     /// - `u64` - Total phrase cache hits.
     #[must_use]
     pub fn hits(&self) -> u64 {
-        let guard: RwLockReadGuard<'_, VoicePhraseCacheInner> = self.read_inner();
-        guard.hits
+        let Self { hits_atomic, .. } = self;
+        hits_atomic.load(Ordering::Relaxed)
     }
 
     /// Clears all cached entries without resetting lifetime hit telemetry.
@@ -385,7 +388,7 @@ impl VoicePhraseAudioCache {
     ///
     /// - `RwLockReadGuard<'_, VoicePhraseCacheInner>` - Shared read guard.
     fn read_inner(&self) -> RwLockReadGuard<'_, VoicePhraseCacheInner> {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         safe_rwlock_read(inner)
     }
 
@@ -395,7 +398,7 @@ impl VoicePhraseAudioCache {
     ///
     /// - `RwLockWriteGuard<'_, VoicePhraseCacheInner>` - Exclusive write guard.
     fn write_inner(&self) -> RwLockWriteGuard<'_, VoicePhraseCacheInner> {
-        let Self { inner } = self;
+        let Self { inner, .. } = self;
         safe_rwlock_write(inner)
     }
 }
@@ -1140,9 +1143,13 @@ impl VoiceEngineInner {
         false
     }
 
-    /// Terminates any tracked playback child immediately and removes transient audio files.
+    /// Detaches any tracked playback child and temp file under the lock so blocking `kill`/`wait`/JNI/unlink execute outside `VoiceEngineInner`.
+    ///
+    /// # Returns
+    ///
+    /// - `VoicePlaybackCleanup` - Detached playback resources to clean up after dropping the lock.
     #[cfg(not(target_arch = "wasm32"))]
-    fn stop_playback_locked(&mut self) {
+    fn take_playback_cleanup_locked(&mut self) -> VoicePlaybackCleanup {
         let Self {
             playback_child,
             playback_temp_file,
@@ -1155,21 +1162,45 @@ impl VoiceEngineInner {
         speaking_async_active.store(false, Ordering::Release);
         meter_cancel.store(true, Ordering::Release);
         *meter_cancel = Arc::new(AtomicBool::new(false));
-        invoke_native_tts_stop_hook();
-        if let Some(mut child) = playback_child.take() {
-            let _: Result<(), io::Error> = child.kill();
-            let _: Result<ExitStatus, io::Error> = child.wait();
+        VoicePlaybackCleanup {
+            child: playback_child.take(),
+            temp_file: playback_temp_file.take(),
+            pcm_player: pcm_player.clone(),
+            piper_daemon: piper_daemon.clone(),
         }
-        if let Some(tmp) = playback_temp_file.take() {
+    }
+
+    /// WebAssembly playback stop no-op.
+    #[cfg(target_arch = "wasm32")]
+    fn take_playback_cleanup_locked(&mut self) {}
+}
+
+/// Runs detached playback cleanup (`kill`, `wait`, temp unlink, JNI stop, persistent sink reset) outside [`VoiceEngineInner`].
+#[cfg(not(target_arch = "wasm32"))]
+impl VoicePlaybackCleanup {
+    /// Executes all detached playback teardown steps without holding the engine lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Detached playback resources.
+    pub(crate) fn run(self) {
+        let Self {
+            child,
+            temp_file,
+            pcm_player,
+            piper_daemon,
+        } = self;
+        invoke_native_tts_stop_hook();
+        if let Some(mut proc_child) = child {
+            let _: Result<(), io::Error> = proc_child.kill();
+            let _: Result<ExitStatus, io::Error> = proc_child.wait();
+        }
+        if let Some(tmp) = temp_file {
             let _: Result<(), io::Error> = fs::remove_file(tmp);
         }
         pcm_player.kill_and_reset();
         piper_daemon.kill_and_reset();
     }
-
-    /// WebAssembly playback stop no-op.
-    #[cfg(target_arch = "wasm32")]
-    fn stop_playback_locked(&mut self) {}
 }
 
 /// Inherent implementation of [`VoiceEngineHandle`].
@@ -1186,9 +1217,13 @@ impl VoiceEngineHandle {
     /// - `Self` - Thread-safe handle ready for UI and background worker calls.
     #[must_use]
     pub fn new(config: VoiceConfig, models_dir: PathBuf) -> Self {
+        let sanitized_cfg: VoiceConfig = config.sanitized();
+        let initial_ready: bool = Self::compute_active_models_ready(&sanitized_cfg, &[]);
+        let phrase_cache: VoicePhraseAudioCache = VoicePhraseAudioCache::default();
+        let phrase_cache_hits: Arc<AtomicU64> = Arc::clone(&phrase_cache.hits_atomic);
         let audio_meter: Arc<VoiceAudioMeterAtomic> = Arc::new(VoiceAudioMeterAtomic::new());
         let inner: VoiceEngineInner = VoiceEngineInner {
-            config: config.sanitized(),
+            config: sanitized_cfg,
             models_dir,
             fallback_api_base_url: String::new(),
             fallback_api_key: String::new(),
@@ -1214,7 +1249,7 @@ impl VoiceEngineHandle {
             speaking_async_active: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             meter_cancel: Arc::new(AtomicBool::new(false)),
-            phrase_cache: VoicePhraseAudioCache::default(),
+            phrase_cache,
             pcm_player: PersistentRawPcmPlayer::new(),
             piper_daemon: PersistentPiperDaemon::new(),
         };
@@ -1222,6 +1257,8 @@ impl VoiceEngineHandle {
             inner: Arc::new(RwLock::new(inner)),
             audio_meter,
             playback_generation: Arc::new(AtomicU64::new(0)),
+            cached_active_models_ready: Arc::new(AtomicBool::new(initial_ready)),
+            phrase_cache_hits,
             #[cfg(not(target_arch = "wasm32"))]
             active_downloads: Arc::new(RwLock::new(BTreeSet::new())),
         }
@@ -1584,22 +1621,39 @@ impl VoiceEngineHandle {
     pub fn update_config(&self, config: VoiceConfig) {
         let sanitized: VoiceConfig = config.sanitized();
         #[cfg(not(target_arch = "wasm32"))]
-        let should_prewarm: bool = {
+        let (model_changed, models_dir, ready_now): (bool, PathBuf, bool) = {
             let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
-            let model_changed: bool =
+            let changed: bool =
                 guard.config.get_active_tts_model_id() != sanitized.get_active_tts_model_id();
-            let models_dir: PathBuf = guard.models_dir.clone();
+            let dir: PathBuf = guard.models_dir.clone();
             guard.config = sanitized.clone();
-            model_changed && build_warm_sherpa_model_spec(&sanitized, &models_dir).is_some()
+            let ready: bool =
+                Self::compute_active_models_ready(&guard.config, &guard.cached_installed_models);
+            (changed, dir, ready)
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                cached_active_models_ready,
+                ..
+            } = self;
+            cached_active_models_ready.store(ready_now, Ordering::Release);
+            if model_changed && build_warm_sherpa_model_spec(&sanitized, &models_dir).is_some() {
+                self.warmup_tts_engine();
+            }
+        }
         #[cfg(target_arch = "wasm32")]
         {
             let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
             guard.config = sanitized;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if should_prewarm {
-            self.warmup_tts_engine();
+            let ready: bool =
+                Self::compute_active_models_ready(&guard.config, &guard.cached_installed_models);
+            drop(guard);
+            let Self {
+                cached_active_models_ready,
+                ..
+            } = self;
+            cached_active_models_ready.store(ready, Ordering::Release);
         }
     }
 
@@ -1631,6 +1685,13 @@ impl VoiceEngineHandle {
         {
             guard.runners_loaded = false;
         }
+        let ready: bool = Self::compute_active_models_ready(&guard.config, &[]);
+        drop(guard);
+        let Self {
+            cached_active_models_ready,
+            ..
+        } = self;
+        cached_active_models_ready.store(ready, Ordering::Release);
     }
 
     /// Checks active speaking state without blocking the UI thread if a background voice operation holds the write lock.
@@ -1679,67 +1740,173 @@ impl VoiceEngineHandle {
         guard.refresh_recording_state()
     }
 
-    /// Captures a live `VoiceEngineStatus` snapshot without blocking the UI thread.
+    /// Evaluates whether both active STT and TTS model IDs are satisfied by API/system-native or `installed`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceConfig` - Active voice configuration.
+    /// - `&[String]` - Cached list of installed local model IDs.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when both active models are ready.
+    #[must_use]
+    pub(crate) fn compute_active_models_ready(cfg: &VoiceConfig, installed: &[String]) -> bool {
+        let tts_id: &str = cfg.get_active_tts_model_id().as_str();
+        let stt_id: &str = cfg.get_active_stt_model_id().as_str();
+        let tts_installed: bool = installed.iter().any(|id: &String| id.as_str() == tts_id);
+        let stt_installed: bool = installed.iter().any(|id: &String| id.as_str() == stt_id);
+        let tts_ready: bool = tts_id == VOICE_MODEL_ID_API_TTS
+            || tts_id == VOICE_MODEL_ID_SYSTEM_NATIVE
+            || tts_installed;
+        let stt_ready: bool = stt_id == VOICE_MODEL_ID_API_STT || stt_installed;
+        tts_ready && stt_ready
+    }
+
+    /// Returns the lock-free cached readiness bit for active STT/TTS models (zero filesystem I/O and zero locks).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Voice engine handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Latest cached active-model readiness state.
+    #[must_use]
+    pub(crate) fn are_active_models_ready_nonblocking(&self) -> bool {
+        let Self {
+            cached_active_models_ready,
+            ..
+        } = self;
+        cached_active_models_ready.load(Ordering::Acquire)
+    }
+
+    /// Captures a live `VoiceEngineStatus` snapshot while keeping filesystem/runner scans outside the engine write lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Voice engine handle.
     ///
     /// # Returns
     ///
     /// - `VoiceEngineStatus` - Current speaking/recording state, active models, runners, and installed models.
     #[must_use]
     pub fn status(&self) -> VoiceEngineStatus {
+        let (need_runners, need_models, models_dir): (bool, bool, PathBuf) = {
+            let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+            #[cfg(not(target_arch = "wasm32"))]
+            let nr: bool = !guard.runners_loaded;
+            #[cfg(target_arch = "wasm32")]
+            let nr: bool = false;
+            (nr, !guard.installed_models_loaded, guard.models_dir.clone())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let scanned_runners: Option<Vec<String>> = if need_runners {
+            Some(list_open_source_voice_runners())
+        } else {
+            None
+        };
+        let scanned_models: Option<Vec<String>> = if need_models {
+            Some(list_installed_voice_models(&models_dir))
+        } else {
+            None
+        };
         let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         let is_speaking: bool = guard.refresh_playback_state();
         let is_recording: bool = guard.refresh_recording_state();
         #[cfg(not(target_arch = "wasm32"))]
-        if !guard.runners_loaded {
-            guard.cached_runners = list_open_source_voice_runners();
+        if let Some(runners) = scanned_runners {
+            guard.cached_runners = runners;
             guard.runners_loaded = true;
         }
-        if !guard.installed_models_loaded {
-            guard.cached_installed_models = list_installed_voice_models(&guard.models_dir);
+        #[cfg(target_arch = "wasm32")]
+        let _: bool = need_runners;
+        if let Some(models) = scanned_models {
+            guard.cached_installed_models = models;
             guard.installed_models_loaded = true;
         }
-        let installed: Vec<String> = guard.cached_installed_models.clone();
-        VoiceEngineStatus::new(
+        let ready: bool =
+            Self::compute_active_models_ready(&guard.config, &guard.cached_installed_models);
+        let status_out: VoiceEngineStatus = VoiceEngineStatus::new(
             is_speaking,
             is_recording,
             guard.config.get_active_tts_model_id().clone(),
             guard.config.get_active_stt_model_id().clone(),
             guard.cached_runners.clone(),
-            installed,
+            guard.cached_installed_models.clone(),
             guard.last_error.clone(),
-        )
+        );
+        drop(guard);
+        let Self {
+            cached_active_models_ready,
+            ..
+        } = self;
+        cached_active_models_ready.store(ready, Ordering::Release);
+        status_out
     }
 
-    /// Returns `true` when both the active STT and TTS models have local weights (or API keys for OpenAI-compatible endpoints) ready.
+    /// Returns `true` when both active STT and TTS models have local weights (or API keys for OpenAI-compatible endpoints) ready, reusing the cached installed-model index to avoid repeated filesystem walks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Voice engine handle.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` when active voice call models are ready offline or via configured API.
     #[must_use]
     pub fn are_active_models_ready(&self) -> bool {
-        let (cfg, models_dir): (VoiceConfig, PathBuf) = {
+        let models_dir: PathBuf = {
             let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
-            (guard.config.clone(), guard.models_dir.clone())
+            if guard.installed_models_loaded {
+                let ready: bool = Self::compute_active_models_ready(
+                    &guard.config,
+                    &guard.cached_installed_models,
+                );
+                let Self {
+                    cached_active_models_ready,
+                    ..
+                } = self;
+                cached_active_models_ready.store(ready, Ordering::Release);
+                return ready;
+            }
+            guard.models_dir.clone()
         };
         let installed: Vec<String> = list_installed_voice_models(&models_dir);
-        let tts_ready: bool = cfg.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_API_TTS
-            || cfg.get_active_tts_model_id().as_str() == VOICE_MODEL_ID_SYSTEM_NATIVE
-            || installed
-                .iter()
-                .any(|id: &String| id.as_str() == cfg.get_active_tts_model_id().as_str());
-        let stt_ready: bool = cfg.get_active_stt_model_id().as_str() == VOICE_MODEL_ID_API_STT
-            || installed
-                .iter()
-                .any(|id: &String| id.as_str() == cfg.get_active_stt_model_id().as_str());
-        tts_ready && stt_ready
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+        guard.cached_installed_models = installed;
+        guard.installed_models_loaded = true;
+        let ready: bool =
+            Self::compute_active_models_ready(&guard.config, &guard.cached_installed_models);
+        drop(guard);
+        let Self {
+            cached_active_models_ready,
+            ..
+        } = self;
+        cached_active_models_ready.store(ready, Ordering::Release);
+        ready
     }
 
-    /// Immediately stops any in-progress TTS playback child, persistent raw-PCM sink, Piper daemon, and audio meter publisher.
+    /// Immediately stops any in-progress TTS playback child, persistent raw-PCM sink, Piper daemon, and audio meter publisher without holding the engine lock across blocking teardown.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Voice engine handle.
     pub fn stop_speaking(&self) {
         let _: u64 = self.advance_playback_generation();
         self.reset_audio_meter();
-        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
-        guard.stop_playback_locked();
+        #[cfg(not(target_arch = "wasm32"))]
+        let cleanup: VoicePlaybackCleanup = {
+            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+            guard.take_playback_cleanup_locked()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        cleanup.run();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+            guard.take_playback_cleanup_locked();
+        }
     }
 
     /// Speaks `text` using the active TTS backend (local neural ONNX with automatic OS-native speech fallback, OpenAI-compatible API inheriting active LLM credentials when blank, or instant OS-native speech).
@@ -1780,7 +1947,8 @@ impl VoiceEngineHandle {
         }
         let my_gen: u64 = self.advance_playback_generation();
         let started: Instant = Instant::now();
-        let (config, models_dir, stored_url, stored_key, meter_cancel): (
+        let (cleanup, config, models_dir, stored_url, stored_key, meter_cancel): (
+            VoicePlaybackCleanup,
             VoiceConfig,
             PathBuf,
             String,
@@ -1788,9 +1956,10 @@ impl VoiceEngineHandle {
             Arc<AtomicBool>,
         ) = {
             let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
-            guard.stop_playback_locked();
+            let detached: VoicePlaybackCleanup = guard.take_playback_cleanup_locked();
             guard.last_error = None;
             (
+                detached,
                 guard.config.clone(),
                 guard.models_dir.clone(),
                 guard.fallback_api_base_url.clone(),
@@ -1798,6 +1967,7 @@ impl VoiceEngineHandle {
                 Arc::clone(&guard.meter_cancel),
             )
         };
+        cleanup.run();
         let stored_url_opt: Option<&str> = if stored_url.is_empty() {
             None
         } else {
@@ -2069,12 +2239,18 @@ impl VoiceEngineHandle {
         if spoken.is_empty() {
             return Err(ERR_VOICE_EMPTY_TEXT.to_string());
         }
-        let (model_id, voice_name, async_flag): (String, String, Arc<AtomicBool>) = {
+        let (cleanup, model_id, voice_name, async_flag): (
+            VoicePlaybackCleanup,
+            String,
+            String,
+            Arc<AtomicBool>,
+        ) = {
             let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
-            guard.stop_playback_locked();
+            let detached: VoicePlaybackCleanup = guard.take_playback_cleanup_locked();
             guard.last_error = None;
             guard.speaking_async_active.store(true, Ordering::Release);
             (
+                detached,
                 guard.config.get_active_tts_model_id().clone(),
                 guard.config.get_tts_voice_name().clone(),
                 Arc::clone(&guard.speaking_async_active),
@@ -2083,6 +2259,7 @@ impl VoiceEngineHandle {
         let engine_bg: Self = self.clone();
         let spoken_bg: String = spoken;
         let _: JoinHandle<()> = spawn(move || {
+            cleanup.run();
             let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
                 let _: Result<VoiceSynthesisResult, String> = engine_bg.speak_text(&spoken_bg);
             }));
@@ -2157,22 +2334,36 @@ impl VoiceEngineHandle {
     /// - `Result<PathBuf, String>` - Temporary `.wav` path currently being recorded.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_mic_recording(&self) -> Result<PathBuf, String> {
-        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
-        if guard.refresh_recording_state() {
-            return Err(ERR_VOICE_ALREADY_RECORDING.to_string());
-        }
-        guard.stop_playback_locked();
-        let out_wav: PathBuf = make_voice_temp_path(VOICE_STEM_MIC, VOICE_WAV_EXT);
-        let cfg_clone: VoiceConfig = guard.config.clone();
-        let models_dir_clone: PathBuf = guard.models_dir.clone();
+        let (cleanup, out_wav, cfg_clone, models_dir_clone): (
+            VoicePlaybackCleanup,
+            PathBuf,
+            VoiceConfig,
+            PathBuf,
+        ) = {
+            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+            if guard.refresh_recording_state() {
+                return Err(ERR_VOICE_ALREADY_RECORDING.to_string());
+            }
+            let detached: VoicePlaybackCleanup = guard.take_playback_cleanup_locked();
+            let wav: PathBuf = make_voice_temp_path(VOICE_STEM_MIC, VOICE_WAV_EXT);
+            (
+                detached,
+                wav,
+                guard.config.clone(),
+                guard.models_dir.clone(),
+            )
+        };
+        cleanup.run();
         let (child, rec_kind): (Child, u8) =
             match spawn_mic_recorder(&out_wav, &cfg_clone, &models_dir_clone) {
                 Ok(proc_pair) => proc_pair,
                 Err(err) => {
+                    let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
                     guard.last_error = Some(err.clone());
                     return Err(err);
                 }
             };
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         guard.record_child = Some(child);
         guard.record_audio_path = Some(out_wav.clone());
         guard.record_started_at = Some(Instant::now());
@@ -2327,21 +2518,20 @@ impl VoiceEngineHandle {
 
     /// Aborts any active microphone recording immediately and deletes its temporary `.wav` file.
     pub fn cancel_mic_recording(&self) {
-        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(mut child) = guard.record_child.take() {
+            let (child_opt, path_opt): (Option<Child>, Option<PathBuf>) = {
+                let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
+                guard.record_started_at = None;
+                (guard.record_child.take(), guard.record_audio_path.take())
+            };
+            if let Some(mut child) = child_opt {
                 let _: Result<(), io::Error> = child.kill();
                 let _: Result<ExitStatus, io::Error> = child.wait();
             }
-            if let Some(path) = guard.record_audio_path.take() {
+            if let Some(path) = path_opt {
                 let _: Result<(), io::Error> = fs::remove_file(path);
             }
-            guard.record_started_at = None;
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _: &mut VoiceEngineInner = &mut guard;
         }
     }
 
@@ -2451,15 +2641,28 @@ impl VoiceEngineHandle {
         }
     }
 
-    /// Refreshes the cached list of installed cross-platform open-source voice runner binaries on disk.
+    /// Refreshes the cached lists of installed voice runner binaries and downloaded model weights outside the engine write lock.
     pub fn refresh_runners(&self) {
+        let models_dir: PathBuf = self.models_dir();
+        #[cfg(not(target_arch = "wasm32"))]
+        let found: Vec<String> = list_open_source_voice_runners();
+        let installed: Vec<String> = list_installed_voice_models(&models_dir);
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let found: Vec<String> = list_open_source_voice_runners();
-            let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
             guard.cached_runners = found;
             guard.runners_loaded = true;
         }
+        guard.cached_installed_models = installed;
+        guard.installed_models_loaded = true;
+        let ready: bool =
+            Self::compute_active_models_ready(&guard.config, &guard.cached_installed_models);
+        drop(guard);
+        let Self {
+            cached_active_models_ready,
+            ..
+        } = self;
+        cached_active_models_ready.store(ready, Ordering::Release);
     }
 
     /// Returns `true` when the active TTS model is ready to synthesize locally (weights + runner installed) or configured for OpenAI-compatible API.
@@ -2469,20 +2672,40 @@ impl VoiceEngineHandle {
     /// - `bool` - `true` when active TTS can execute immediately without downloading assets.
     #[must_use]
     pub fn is_active_tts_ready(&self) -> bool {
-        let (cfg, models_dir): (VoiceConfig, PathBuf) = {
+        let (cfg, installed_opt, runners_opt, models_dir): (
+            VoiceConfig,
+            Option<Vec<String>>,
+            Option<Vec<String>>,
+            PathBuf,
+        ) = {
             let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
-            (guard.config.clone(), guard.models_dir.clone())
+            let inst: Option<Vec<String>> = guard
+                .installed_models_loaded
+                .then(|| guard.cached_installed_models.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            let run: Option<Vec<String>> =
+                guard.runners_loaded.then(|| guard.cached_runners.clone());
+            #[cfg(target_arch = "wasm32")]
+            let run: Option<Vec<String>> = Some(Vec::new());
+            (guard.config.clone(), inst, run, guard.models_dir.clone())
         };
         let active_id: &str = cfg.get_active_tts_model_id().as_str();
         if active_id == VOICE_MODEL_ID_API_TTS || active_id == VOICE_MODEL_ID_SYSTEM_NATIVE {
             return true;
         }
-        let installed: Vec<String> = list_installed_voice_models(&models_dir);
+        let installed: Vec<String> =
+            installed_opt.unwrap_or_else(|| list_installed_voice_models(&models_dir));
         if !installed.iter().any(|id: &String| id.as_str() == active_id) {
             return false;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if let Some(runners) = runners_opt {
+                return runners.iter().any(|r: &String| {
+                    let s: &str = r.as_str();
+                    s == VOICE_CMD_SHERPA_TTS || s == VOICE_CMD_PIPER || s == VOICE_CMD_KOKORO_TTS
+                });
+            }
             resolve_voice_runner_binary(&[
                 VOICE_CMD_SHERPA_TTS,
                 VOICE_CMD_PIPER,
@@ -2492,6 +2715,7 @@ impl VoiceEngineHandle {
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let _: Option<Vec<String>> = runners_opt;
             false
         }
     }
@@ -3450,6 +3674,7 @@ impl VoiceCallController {
             inner: Arc::new(RwLock::new(inner)),
             tts_notify: Arc::new(Notify::new()),
             playback_notify: Arc::new(Notify::new()),
+            barge_in_pending: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             worker_running: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -3468,18 +3693,25 @@ impl VoiceCallController {
         engine.audio_meter_snapshot()
     }
 
-    /// Captures a live [`VoiceCallSnapshot`] including real-time latency telemetry, pipeline mode, endpointing profile, barge-in toggle, earcon toggle, and interim transcript.
+    /// Builds a [`VoiceCallSnapshot`] from an already-acquired call-state guard and pre-read engine metadata.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceCallInner` - Borrowed voice call state.
+    /// - `&VoiceConfig` - Active voice configuration.
+    /// - `bool` - Whether active STT/TTS models are ready.
+    /// - `u64` - Cumulative phrase cache hits.
     ///
     /// # Returns
     ///
-    /// - `VoiceCallSnapshot` - Current reactive call telemetry snapshot.
+    /// - `VoiceCallSnapshot` - Assembled reactive call telemetry snapshot.
     #[must_use]
-    pub fn snapshot(&self) -> VoiceCallSnapshot {
-        let Self { engine, .. } = self;
-        let cfg: VoiceConfig = engine.config();
-        let models_ready: bool = engine.are_active_models_ready();
-        let cache_hits: u64 = engine.phrase_cache().hits();
-        let guard: RwLockReadGuard<'_, VoiceCallInner> = self.read_call_inner();
+    fn build_snapshot_from_guard(
+        guard: &VoiceCallInner,
+        cfg: &VoiceConfig,
+        models_ready: bool,
+        cache_hits: u64,
+    ) -> VoiceCallSnapshot {
         #[cfg(not(target_arch = "wasm32"))]
         let elapsed_secs: u64 = guard
             .started_at
@@ -3525,6 +3757,44 @@ impl VoiceCallController {
         snap
     }
 
+    /// Captures a live [`VoiceCallSnapshot`] without blocking the UI thread or performing filesystem I/O; returns `None` when a worker temporarily holds the write lock.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VoiceCallSnapshot>` - Snapshot when locks were immediately readable, else `None`.
+    #[must_use]
+    pub fn try_snapshot(&self) -> Option<VoiceCallSnapshot> {
+        let Self { engine, inner, .. } = self;
+        let cfg: VoiceConfig = {
+            let eng_guard: RwLockReadGuard<'_, VoiceEngineInner> = engine.inner.try_read().ok()?;
+            eng_guard.config.clone()
+        };
+        let models_ready: bool = engine.are_active_models_ready_nonblocking();
+        let cache_hits: u64 = engine.phrase_cache_hits.load(Ordering::Relaxed);
+        let guard: RwLockReadGuard<'_, VoiceCallInner> = inner.try_read().ok()?;
+        Some(Self::build_snapshot_from_guard(
+            &guard,
+            &cfg,
+            models_ready,
+            cache_hits,
+        ))
+    }
+
+    /// Captures a live [`VoiceCallSnapshot`] including real-time latency telemetry, pipeline mode, endpointing profile, barge-in toggle, earcon toggle, and interim transcript.
+    ///
+    /// # Returns
+    ///
+    /// - `VoiceCallSnapshot` - Current reactive call telemetry snapshot.
+    #[must_use]
+    pub fn snapshot(&self) -> VoiceCallSnapshot {
+        let Self { engine, .. } = self;
+        let cfg: VoiceConfig = engine.config();
+        let models_ready: bool = engine.are_active_models_ready();
+        let cache_hits: u64 = engine.phrase_cache_hits.load(Ordering::Relaxed);
+        let guard: RwLockReadGuard<'_, VoiceCallInner> = self.read_call_inner();
+        Self::build_snapshot_from_guard(&guard, &cfg, models_ready, cache_hits)
+    }
+
     /// Starts a live voice call session, asynchronously pre-warming local STT/TTS runners, OS page cache, persistent audio sink, and parallel synthesis workers.
     ///
     /// # Returns
@@ -3562,6 +3832,7 @@ impl VoiceCallController {
             guard.next_tts_seq = 0;
             guard.playback_queue.reset(next_gen);
             guard.barge_in_pending = false;
+            self.set_barge_in_atomic(false);
             guard.pipeline_mode_label = pipeline_label;
             guard.turn_first_chunk_queued = false;
             guard.llm_stream_open = false;
@@ -3708,11 +3979,25 @@ impl VoiceCallController {
             guard.next_tts_seq = 0;
             guard.playback_queue.reset(next_gen);
             guard.barge_in_pending = false;
+            self.set_barge_in_atomic(false);
             guard.llm_stream_open = false;
             guard.status_hint.clear();
         }
-        engine.stop_speaking();
-        engine.cancel_mic_recording();
+        let _: u64 = engine.advance_playback_generation();
+        engine.reset_audio_meter();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let engine_bg: VoiceEngineHandle = engine.clone();
+            let _: JoinHandle<()> = spawn(move || {
+                engine_bg.stop_speaking();
+                engine_bg.cancel_mic_recording();
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            engine.stop_speaking();
+            engine.cancel_mic_recording();
+        }
         tts_notify.notify_waiters();
         playback_notify.notify_waiters();
         self.snapshot()
@@ -3787,16 +4072,29 @@ impl VoiceCallController {
         guard.turn_first_chunk_queued = false;
     }
 
-    /// Consumes and returns `true` when automatic full-duplex voice barge-in has fired and requests immediate cancellation of any active LLM stream.
+    /// Updates the lock-free barge-in flag read by [`Self::take_barge_in_signal`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Controller handle.
+    /// - `bool` - New barge-in pending flag.
+    fn set_barge_in_atomic(&self, value: bool) {
+        let Self {
+            barge_in_pending, ..
+        } = self;
+        barge_in_pending.store(value, Ordering::Release);
+    }
+
+    /// Consumes and returns `true` when automatic full-duplex voice barge-in has fired without blocking on any lock.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` once per automatic barge-in trigger.
     pub fn take_barge_in_signal(&self) -> bool {
-        let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
-        let fired: bool = guard.barge_in_pending;
-        guard.barge_in_pending = false;
-        fired
+        let Self {
+            barge_in_pending, ..
+        } = self;
+        barge_in_pending.swap(false, Ordering::AcqRel)
     }
 
     /// Drains the 200ms pre-roll PCM samples buffered by the adaptive VAD immediately prior to speech onset.
@@ -3893,6 +4191,7 @@ impl VoiceCallController {
                     guard.splitter.clear();
                     guard.interim_transcript.clear();
                     guard.barge_in_pending = true;
+                    self.set_barge_in_atomic(true);
                     guard.llm_stream_open = false;
                     guard.state = VoiceCallState::Listening;
                     guard.status_hint = VOICE_CALL_HINT_BARGE_IN.to_string();
@@ -4098,6 +4397,7 @@ impl VoiceCallController {
         let Self {
             engine, tts_notify, ..
         } = self;
+        let engine_speaking: bool = engine.is_speaking();
         let tail: Option<String> = {
             let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
             if guard.state == VoiceCallState::Inactive {
@@ -4127,7 +4427,7 @@ impl VoiceCallController {
                 guard.status_hint = VOICE_CALL_HINT_SPEAKING.to_string();
             } else if guard.tts_queue.is_empty()
                 && guard.playback_queue.pending_count() == 0
-                && !engine.is_speaking()
+                && !engine_speaking
             {
                 guard.state = if guard.muted {
                     VoiceCallState::Muted
@@ -4169,6 +4469,7 @@ impl VoiceCallController {
             guard.playback_queue.reset(next_gen);
             guard.splitter.clear();
             guard.barge_in_pending = true;
+            self.set_barge_in_atomic(true);
             guard.llm_stream_open = false;
             guard.state = if guard.muted {
                 VoiceCallState::Muted
@@ -4612,16 +4913,18 @@ impl VoiceCallController {
                                     }
                                     continue;
                                 }
-                                let should_finish_speaking: bool = {
+                                let eng_speaking_before: bool = controller.engine.is_speaking();
+                                let should_finish_speaking: bool = if eng_speaking_before {
+                                    false
+                                } else {
                                     let guard: RwLockReadGuard<'_, VoiceCallInner> =
                                         controller.inner.read().await;
                                     guard.state == VoiceCallState::Speaking
                                         && !guard.llm_stream_open
                                         && guard.tts_queue.is_empty()
                                         && guard.playback_queue.pending_count() == 0
-                                        && !controller.engine.is_speaking()
                                 };
-                                if should_finish_speaking {
+                                if should_finish_speaking && !controller.engine.is_speaking() {
                                     controller
                                         .engine
                                         .audio_meter
@@ -4632,7 +4935,6 @@ impl VoiceCallController {
                                         && !guard.llm_stream_open
                                         && guard.tts_queue.is_empty()
                                         && guard.playback_queue.pending_count() == 0
-                                        && !controller.engine.is_speaking()
                                     {
                                         guard.state = if guard.muted {
                                             VoiceCallState::Muted

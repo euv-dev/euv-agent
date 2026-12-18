@@ -1187,11 +1187,15 @@ impl OpenUiCompileCtx {
                             .clamp(MIN_DYNAMIC_WEBVIEW_HEIGHT_PX, MAX_DYNAMIC_WEBVIEW_HEIGHT_PX)
                     })
                     .unwrap_or(DEFAULT_DYNAMIC_WEBVIEW_HEIGHT_PX);
+                let auto_open_sheet: bool = args
+                    .get(3)
+                    .and_then(|a: &OpenUiExpr| self.resolve_bool(a, depth))
+                    .unwrap_or(false);
                 Some(EuvDynamicNode::WebView {
                     title,
                     url,
                     height_px,
-                    auto_open_sheet: false,
+                    auto_open_sheet,
                 })
             }
             OPENUI_KW_GAME_CANVAS | OPENUI_KW_CANVAS2D | OPENUI_KW_CANVAS => {

@@ -1,17 +1,20 @@
 use super::*;
 
 #[test]
-fn parses_dynamic_euv_ui_blocks_and_handles_streaming_placeholders() {
-    let payload: &str = "Here is the live build status:\n\n```euv-ui\n{\"component\":\"metric_grid\",\"title\":\"Build Telemetry\",\"items\":[{\"label\":\"FPS\",\"value\":\"120\",\"delta\":\"+0%\",\"tone\":\"success\"}]}\n```\n\nNext step:\n\n```ui-component\n{\"component\":\"action_panel\",\"title\":\"Quick Actions\",\"subtitle\":\"Execute directly\",\"actions\":[{\"label\":\"Run Tests\",\"command\":\"/exec cargo test\",\"variant\":\"primary\"},{\"label\":\"Enable YOLO\",\"command\":\"/yolo on\",\"variant\":\"outline\"}]}\n```\n";
+fn parses_dynamic_openui_blocks_and_rejects_legacy_json_fences() {
+    let payload: &str = "Here is the live build status:\n\n```openui\nroot = Metric(\"FPS\", \"120\", \"success\")\n```\n\nNext step:\n\n```openui-lang\nroot = Button(\"Run Tests\", @ToAssistant(\"/exec cargo test\"), \"primary\")\n```\n\n```euv-ui\n{\"component\":\"callout\",\"title\":\"Legacy\"}\n```\n";
     let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(payload);
     assert_eq!(parsed.get_ui_block_count(), 2);
     assert!(!parsed.get_has_pending_ui_stream());
-    assert_eq!(parsed.get_segments().len(), 4);
-    let partial: &str =
-        "Streaming widget...\n```euv-ui\n{\"component\":\"chart\",\"title\":\"Latency\"";
+    assert_eq!(parsed.get_segments().len(), 5);
+    let partial: &str = "Streaming widget...\n```openui\nroot = Heading(\"Latency\", 2";
     let partial_parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(partial);
     assert!(partial_parsed.get_has_pending_ui_stream());
-    assert_eq!(partial_parsed.get_ui_block_count(), 0);
+    let partial_empty: &str = "Streaming widget...\n```openui\n";
+    let partial_empty_parsed: ParsedAiResponse =
+        DynamicUiBlock::parse_ai_response_segments(partial_empty);
+    assert!(partial_empty_parsed.get_has_pending_ui_stream());
+    assert_eq!(partial_empty_parsed.get_ui_block_count(), 0);
 }
 
 #[test]
@@ -53,24 +56,22 @@ fn approval_gate_validates_and_parses_even_with_empty_or_omitted_risk_summary() 
         allow_yolo_shortcut: true,
     };
     assert!(DynamicUiBlock::validate_block(&gate).is_ok());
-    let markdown: &str = "```euv-ui\n{\"component\":\"approval_gate\",\"approval_id\":\"apr-100\",\"title\":\"Run Command\",\"command_or_path\":\"cargo test\",\"allow_yolo_shortcut\":true}\n```";
-    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(markdown);
-    assert_eq!(parsed.get_ui_block_count(), 1);
+    let encoded_gate: String = to_string(&gate).expect("serialize approval gate");
+    let decoded_gate: DynamicUiBlock = from_str(&encoded_gate).expect("deserialize approval gate");
     assert!(matches!(
-        parsed.get_segments().first(),
-        Some(ParsedResponseSegment::UiBlock(DynamicUiBlock::ApprovalGate { approval_id, .. }))
-            if approval_id == "apr-100"
+        decoded_gate,
+        DynamicUiBlock::ApprovalGate { approval_id, .. } if approval_id == "apr-99"
     ));
 }
 
 #[test]
 fn parses_webview_surface_payloads_and_rejects_unsafe_urls() {
-    let raw_val: Value = from_str(
-        "{\"type\":\"webview\",\"title\":\"Example Docs\",\"url\":\"https://example.com\",\"height_px\":480,\"auto_open_sheet\":true}",
+    let block: DynamicUiBlock = OpenUiLangParser::compile_to_block(
+        "root = WebView(\"https://example.com\", \"Example Docs\", 480, true)",
+        false,
     )
-    .expect("valid json");
-    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(&raw_val).expect("parses webview");
-    assert_eq!(block.component_kind(), "webview_surface");
+    .expect("parses openui webview");
+    assert_eq!(block.component_kind(), "live_euv_app");
     assert_eq!(
         DynamicUiBlock::find_auto_open_webview(&block),
         Some((
@@ -81,23 +82,14 @@ fn parses_webview_surface_payloads_and_rejects_unsafe_urls() {
     let encoded: String = to_string(&block).expect("serialize webview");
     let decoded: DynamicUiBlock = from_str(&encoded).expect("deserialize webview");
     assert_eq!(decoded, block);
-    let wrapped_val: Value =
-        from_str("{\"spec\":{\"type\":\"webview\",\"url\":\"https://rust-lang.org\"}}")
-            .expect("wrapped json");
-    let wrapped_block: DynamicUiBlock =
-        DynamicUiBlock::parse_payload(&wrapped_val).expect("parses wrapped webview");
-    assert!(matches!(
-        wrapped_block,
-        DynamicUiBlock::WebViewSurface {
-            ref url,
-            auto_open_sheet: true,
-            ..
-        } if url == "https://rust-lang.org"
-    ));
-    let bad_val: Value =
-        from_str("{\"type\":\"webview\",\"url\":\"javascript:alert(1)\"}").expect("bad json");
-    assert!(DynamicUiBlock::parse_payload(&bad_val).is_err());
-    let fenced: &str = "Opening live page:\n```euv-ui\n{\"type\":\"webview\",\"title\":\"Rust\",\"url\":\"https://www.rust-lang.org\"}\n```";
+    let bad_block: DynamicUiBlock = DynamicUiBlock::WebViewSurface {
+        title: "Bad".to_string(),
+        url: "javascript:alert(1)".to_string(),
+        height_px: 420.0,
+        auto_open_sheet: false,
+    };
+    assert!(DynamicUiBlock::validate_block(&bad_block).is_err());
+    let fenced: &str = "Opening live page:\n```openui\nroot = WebView(\"https://www.rust-lang.org\", \"Rust\", 420, true)\n```";
     let segs: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(fenced);
     assert_eq!(segs.get_ui_block_count(), 1);
 }
@@ -105,10 +97,10 @@ fn parses_webview_surface_payloads_and_rejects_unsafe_urls() {
 #[test]
 fn parses_and_roundtrips_live_euv_app_with_components_and_logic() {
     let spec_json: &str = r#"{
-        "type": "live_euv_app",
+        "component": "live_euv_app",
         "app_id": "calc-browser",
         "title": "Interactive Calculator & Browser",
-        "state": {
+        "initial_state": {
             "count": 2,
             "target_url": "https://example.com",
             "enabled": true,
@@ -157,7 +149,7 @@ fn parses_and_roundtrips_live_euv_app_with_components_and_logic() {
                 }
             ]
         },
-        "logic": {
+        "handlers": {
             "inc": [
                 { "op": "increment", "key": "count", "delta": 1 },
                 { "op": "eval_expr", "target_key": "doubled", "expr": "state.count * 2" },
@@ -173,8 +165,8 @@ fn parses_and_roundtrips_live_euv_app_with_components_and_logic() {
             ]
         }
     }"#;
-    let raw_val: Value = from_str(spec_json).expect("valid app json");
-    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(&raw_val).expect("parses live app");
+    let block: DynamicUiBlock = from_str(spec_json).expect("parses live app");
+    assert!(DynamicUiBlock::validate_block(&block).is_ok());
     assert_eq!(block.component_kind(), "live_euv_app");
     let encoded: String = to_string(&block).expect("serialize live app");
     let decoded: DynamicUiBlock = from_str(&encoded).expect("deserialize live app");
@@ -271,12 +263,11 @@ fn rejects_live_euv_app_exceeding_nesting_depth_limit() {
 
 #[test]
 fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
-    let fenced_payload: String = format!(
-        "```json\n{}\n```",
-        r##"{
-            "type": "live_app",
+    let fenced_payload: &str = r##"{
+            "component": "live_euv_app",
+            "app_id": "enriched-studio",
             "title": "Enriched Euv Studio",
-            "state": {
+            "initial_state": {
                 "show_details": true,
                 "step": 1,
                 "tasks": [
@@ -285,21 +276,21 @@ fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
                 ]
             },
             "root": {
-                "type": "vstack",
+                "type": "column",
                 "gap": 10,
                 "children": [
                     {
-                        "type": "hstack",
+                        "type": "row",
                         "wrap": true,
                         "children": [
                             { "type": "stat", "label": "Tasks", "value": "{{len(state.tasks)}}", "delta": "+2", "tone": "primary" },
-                            { "type": "btn", "label": "Add Task", "variant": "primary", "action_id": "add" },
-                            { "type": "btn", "label": "Reset", "variant": "outline", "action_id": "reset" }
+                            { "type": "button", "label": "Add Task", "variant": "primary", "action_id": "add" },
+                            { "type": "button", "label": "Reset", "variant": "outline", "action_id": "reset" }
                         ]
                     },
                     { "type": "steps", "items": ["Design", "Build", "Verify"], "active_expr": "state.step" },
                     {
-                        "type": "if",
+                        "type": "conditional",
                         "when_expr": "state.show_details",
                         "then_nodes": [
                             {
@@ -342,18 +333,18 @@ fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
                         ]
                     },
                     {
-                        "type": "list",
+                        "type": "repeat",
                         "items_key": "tasks",
                         "item_var": "task",
                         "index_var": "idx",
                         "empty_text": "No tasks yet",
                         "template": {
-                            "type": "hstack",
+                            "type": "row",
                             "children": [
                                 { "type": "text", "text": "{{idx}}: {{task.title}} ({{task.done}})" },
-                                { "type": "btn", "label": "Toggle", "action_id": "toggle_task" },
-                                { "type": "btn", "label": "Rename", "action_id": "rename_task" },
-                                { "type": "btn", "label": "Delete", "variant": "destructive", "action_id": "remove_task" }
+                                { "type": "button", "label": "Toggle", "action_id": "toggle_task" },
+                                { "type": "button", "label": "Rename", "action_id": "rename_task" },
+                                { "type": "button", "label": "Delete", "variant": "destructive", "action_id": "remove_task" }
                             ]
                         }
                     }
@@ -376,11 +367,9 @@ fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
                     { "op": "reset_state" }
                 ]
             }
-        }"##
-    );
-    let string_wrapped: Value = Value::String(fenced_payload);
-    let block: DynamicUiBlock =
-        DynamicUiBlock::parse_payload(&string_wrapped).expect("parses fenced enriched app");
+        }"##;
+    let block: DynamicUiBlock = from_str(fenced_payload).expect("parses canonical enriched app");
+    assert!(DynamicUiBlock::validate_block(&block).is_ok());
     assert_eq!(block.component_kind(), "live_euv_app");
     let DynamicUiBlock::LiveEuvApp { root, handlers, .. } = &block else {
         panic!("expected LiveEuvApp");
@@ -425,11 +414,10 @@ fn parses_enriched_control_flow_gpu_nodes_array_ops_fences_and_aliases() {
     ));
     let shapes: [&str; 5] = ["cube", "octahedron", "sphere", "torus", "pyramid"];
     for shape_name in shapes {
-        let shape_json: Value = from_str(&format!(
-            "{{\"type\":\"live_euv_app\",\"root\":{{\"type\":\"viewport3d\",\"title\":\"Shape\",\"shape\":\"{shape_name}\",\"accent_hex\":\"#10b981\",\"auto_rotate\":false}}}}"
-        ))
-        .unwrap();
-        let parsed_shape: DynamicUiBlock = DynamicUiBlock::parse_payload(&shape_json).unwrap();
+        let shape_json: String = format!(
+            "{{\"component\":\"live_euv_app\",\"app_id\":\"shape-{shape_name}\",\"title\":\"Shape\",\"root\":{{\"type\":\"viewport3d\",\"title\":\"Shape\",\"shape\":\"{shape_name}\",\"accent_hex\":\"#10b981\",\"auto_rotate\":false}}}}"
+        );
+        let parsed_shape: DynamicUiBlock = from_str(&shape_json).unwrap();
         assert!(DynamicUiBlock::validate_block(&parsed_shape).is_ok());
     }
     let encoded: String = to_string(&block).unwrap();
@@ -512,7 +500,7 @@ fn executes_complex_dynamic_logic_pipeline_with_loops_transforms_handlers_and_ev
             value_expr: "state.profile.meta.clicks + 1".to_string(),
         }],
     );
-    let ops: Vec<DynamicLogicOp> = parse_dynamic_logic_ops_json(&from_str(r#"[
+    let ops: Vec<DynamicLogicOp> = from_str(r#"[
         {"op":"filter_items","source_key":"items","target_key":"top_items","item_var":"it","predicate_expr":"it.score >= 10"},
         {"op":"sort_items","key":"top_items","by_field":"score","descending":true},
         {"op":"map_items","source_key":"top_items","target_key":"labels","item_var":"it","value_expr":"it.title + ':' + it.score"},
@@ -522,7 +510,7 @@ fn executes_complex_dynamic_logic_pipeline_with_loops_transforms_handlers_and_ev
         {"op":"call_handler","handler_id":"bump"},
         {"op":"emit_event","event_type":"custom","target_id":"list-1","payload_expr":"$event.clicked_label"},
         {"op":"return","value_expr":"state.total"}
-    ]"#).unwrap()).expect("valid ops");
+    ]"#).expect("valid ops");
     let mut locals: BTreeMap<String, Value> = BTreeMap::new();
     let ev: Value = from_str("{\"clicked_label\":\"A\"}").unwrap();
     let _: Option<Value> = locals.insert(DYNAMIC_EVENT_VAR.to_string(), ev.clone());

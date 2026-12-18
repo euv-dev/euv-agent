@@ -437,7 +437,6 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
     let mut broken_views: Vec<String> = Vec::new();
     for (layer, dialog_label) in [
         (OverlayLayer::SettingsModal, SHELL_MODAL_SETTINGS_TITLE),
-        (OverlayLayer::ModelsModal, MOD_MODAL_TITLE),
         (OverlayLayer::CommandPalette, PAL_MODAL_TITLE),
         (OverlayLayer::ExportModal, export_title),
         (OverlayLayer::AttachModal, attach_title),
@@ -447,9 +446,6 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
         ),
         (OverlayLayer::MobileFilesDrawer, EXP_MOBILE_FILES_A11Y),
     ] {
-        if layer == OverlayLayer::ModelsModal {
-            state.open_empty_model_form();
-        }
         state.push_overlay(layer);
         let _: FrameStats = settle_app_animations(&mut app);
         let scrolls: Vec<(NodeId, Rect, Size, Point)> =

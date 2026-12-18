@@ -3126,3 +3126,62 @@ fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() 
     let pcm_macos: Vec<&'static str> = build_ffmpeg_capture_prefix_args(false, false);
     assert_eq!(pcm_macos.len(), 2);
 }
+
+#[test]
+fn voice_call_barge_in_and_try_snapshot_are_nonblocking_under_write_lock() {
+    let dir: PathBuf = make_temp_dir("voice-nonblocking-call");
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
+    let controller: VoiceCallController = VoiceCallController::new(engine.clone());
+    assert!(!controller.take_barge_in_signal());
+    controller.barge_in_pending.store(true, Ordering::Release);
+    let call_guard: RwLockWriteGuard<'_, VoiceCallInner> = safe_rwlock_write(&controller.inner);
+    assert!(controller.take_barge_in_signal());
+    assert!(!controller.take_barge_in_signal());
+    assert!(controller.try_snapshot().is_none());
+    drop(call_guard);
+    assert!(controller.try_snapshot().is_some());
+    let eng_guard: RwLockWriteGuard<'_, VoiceEngineInner> = safe_rwlock_write(&engine.inner);
+    assert!(controller.try_snapshot().is_none());
+    drop(eng_guard);
+    engine.refresh_runners();
+    let ready_cached: bool = engine.are_active_models_ready();
+    assert_eq!(ready_cached, engine.are_active_models_ready_nonblocking());
+    let cache: VoicePhraseAudioCache = engine.phrase_cache();
+    let sample: CachedPcmAudio =
+        CachedPcmAudio::new(24_000, Arc::new(vec![1_u8, 2_u8, 3_u8, 4_u8]));
+    assert!(cache.insert("piper-en", 1.0, "hello", sample));
+    assert!(cache.get("piper-en", 1.0, "hello").is_some());
+    assert_eq!(cache.hits(), 1);
+    assert_eq!(cache.stats().0, 1);
+    assert_eq!(engine.phrase_cache_hits.load(Ordering::Relaxed), 1);
+    let mut cfg_local: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig =
+        cfg_local.set_active_tts_model_id(VOICE_MODEL_ID_PIPER_EN.to_string());
+    {
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = safe_rwlock_write(&engine.inner);
+        guard.config = cfg_local;
+        guard.installed_models_loaded = true;
+        guard.cached_installed_models = vec![VOICE_MODEL_ID_PIPER_EN.to_string()];
+        guard.runners_loaded = true;
+        guard.cached_runners = Vec::new();
+    }
+    assert!(!engine.is_active_tts_ready());
+    {
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = safe_rwlock_write(&engine.inner);
+        guard.cached_runners = vec![VOICE_CMD_PIPER.to_string()];
+    }
+    assert!(engine.is_active_tts_ready());
+    {
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = safe_rwlock_write(&engine.inner);
+        guard.cached_runners = vec![VOICE_CMD_KOKORO_TTS.to_string()];
+    }
+    assert!(engine.is_active_tts_ready());
+    {
+        let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = safe_rwlock_write(&engine.inner);
+        let _: &mut VoiceConfig = guard
+            .config
+            .set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string());
+    }
+    assert!(engine.is_active_tts_ready());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

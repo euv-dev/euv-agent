@@ -1298,7 +1298,7 @@ fn mount_quick_connect_card(
     ];
     let st_cfg: AgentClientState = state.clone();
     let on_cfg = move |_: &Event| {
-        st_cfg.push_overlay(OverlayLayer::ModelsModal);
+        st_cfg.open_models_settings();
     };
     let qc_loc: AppLocale = state.active_locale_untracked();
     let configure_btn: NodeId = view! {
@@ -1319,7 +1319,7 @@ fn mount_quick_connect_card(
             let st_pick: AgentClientState = state.clone();
             let on_preset = move |_: &Event| {
                 st_pick.apply_provider_preset(&preset_clone);
-                st_pick.push_overlay(OverlayLayer::ModelsModal);
+                st_pick.open_models_settings();
             };
             let btn: NodeId = view! {
                 EuvButton {
@@ -5060,7 +5060,9 @@ fn mount_timeline_continuation_bubble_reactive(
             on_copy: move |raw: &str| handle_chat_copy_snippet(&st_copy, raw, CHAT_LOG_COPIED)
         }
     };
+    let init_has_prose: bool = !prose_sig.get_untracked().trim().is_empty();
     let bubble_style: Style = style! {
+        Layout::Display(if init_has_prose { Display::Flex } else { Display::None })
         Width::Size(Length::FitContent)
         Width::Max(Length::Percent(100.0))
         Width::Min(Length::Number(44.0))
@@ -5081,16 +5083,49 @@ fn mount_timeline_continuation_bubble_reactive(
         Flex::Shrink(FlexFactor::None)
         Paint::Background(COLOR_TRANSPARENT)
     };
+    let mut bubble_node: NodeId = NodeId::default();
     let wrapper: NodeId = view! {
         column {
             style: outer_style
             column {
+                node_ref: bubble_node
                 style: bubble_style
                 { md_node }
             }
             { openui_host }
         }
     };
+    let prose_scene: SceneHandle = Context::current().get_scene().clone();
+    let (prose_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let has_prose: bool = prose_sig
+                .try_with_ref(|txt: &String| !txt.trim().is_empty())
+                .unwrap_or(false);
+            let want_disp: Display = if has_prose {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            prose_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(bubble_node)
+                        && node.style_ref().get_layout().get_display() != want_disp
+                    {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_display(want_disp);
+                        tree.mark_dirty(bubble_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(wrapper, prose_scope);
+        },
+        (),
+    );
     adapt_ultra_narrow_chat_bubble(wrapper);
     wrapper
 }
@@ -8269,7 +8304,7 @@ fn mount_remote_pc_strip_badge(
     let badge_a11y: String = format!("{CHAT_REMOTE_PC_A11Y_PREFIX}{pc_name}");
     let st_open: AgentClientState = state.clone();
     let on_open_settings = move |_: &Event| {
-        st_open.push_overlay(OverlayLayer::SettingsModal);
+        st_open.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
     };
     let pill_node: NodeId = view! {
         row {
@@ -10241,6 +10276,11 @@ pub(crate) fn render_chat_panel(
         nodes
     };
     let streaming_host_style: Style = style! {
+        Layout::Display(if streaming_sig.get_untracked() {
+            Display::Flex
+        } else {
+            Display::None
+        })
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_XS))
@@ -10252,9 +10292,29 @@ pub(crate) fn render_chat_panel(
             bind_children: build_streaming_slot
         }
     };
+    let stream_vis_scene: SceneHandle = Context::current().get_scene().clone();
+    let (stream_vis_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let active: bool = streaming_sig.get();
+            let want_disp: Display = if active { Display::Flex } else { Display::None };
+            stream_vis_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(streaming_host)
+                        && node.style_ref().get_layout().get_display() != want_disp
+                    {
+                        let _: &mut LayoutStyle =
+                            node.get_mut_style().get_mut_layout().set_display(want_disp);
+                        tree.mark_dirty(streaming_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
     Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(streaming_host, streaming_sync_scope);
+            tree.attach_scope(streaming_host, stream_vis_scope);
         },
         (),
     );
@@ -11157,7 +11217,7 @@ pub(crate) fn render_chat_panel(
                 let live_store: ModelConfigStore = st_pill.get_model_store().get_untracked();
                 let count: usize = live_store.get_profiles().len();
                 if count <= 1 {
-                    st_pill.push_overlay(OverlayLayer::ModelsModal);
+                    st_pill.open_models_settings();
                 } else {
                     let next_idx: usize =
                         (st_pill.get_selected_model_idx().get_untracked() + 1) % count;

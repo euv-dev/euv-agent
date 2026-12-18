@@ -23,7 +23,7 @@ impl SkillsPlugin {
             PluginCapability::SlashCommands,
             PluginCapability::SkillPack,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_BUILTIN_SKILLS,
             SKILLS_VIEW_TITLE,
             SKILLS_ICON,

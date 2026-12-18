@@ -311,7 +311,8 @@ fn interleaved_multistep_timeline_preserves_monotonic_y_live_persisted_and_reloa
         state.get_threads().get_untracked(),
     );
     save_threads_bundle(&threads_path, &bundle).unwrap();
-    let reloaded_bundle: PersistedThreadsBundle = load_threads_bundle(&threads_path).unwrap();
+    let reloaded_bundle: PersistedThreadsBundle =
+        try_load_threads_bundle(&threads_path).unwrap().unwrap();
     let reloaded_thread: &AgentConversationThread = &reloaded_bundle.get_threads()[0];
     assert_eq!(
         reloaded_thread

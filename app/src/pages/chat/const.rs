@@ -209,7 +209,7 @@ pub const CHAT_SEC_DYNAMIC_TITLE: &str = "Dynamic AI UI Components";
 
 /// Section subtitle for dynamic AI UI cards.
 pub const CHAT_SEC_DYNAMIC_SUB: &str =
-    "Every AI-emitted ```euv-ui block renders as interactive euv-ui native controls";
+    "Every AI-emitted ```openui block renders as interactive euv-ui native controls";
 
 /// Quick button label running `/status`.
 pub const CHAT_BTN_STATUS: &str = "/status";
@@ -230,7 +230,7 @@ pub const CHAT_BTN_CLEAR: &str = "Clear";
 pub const CHAT_DYNAMIC_EMPTY_TITLE: &str = "Awaiting Dynamic UI Blocks";
 
 /// Empty description for dynamic UI canvas.
-pub const CHAT_DYNAMIC_EMPTY_DESC: &str = "Run /status, /help, /permissions, /diff, or emit an ```euv-ui JSON block to render live native components here.";
+pub const CHAT_DYNAMIC_EMPTY_DESC: &str = "Run /status, /help, /permissions, /diff, or emit an ```openui block to render live native components here.";
 
 /// Idle mic dictation pill label in the chat voice control strip.
 pub const CHAT_VOICE_BTN_DICTATE: &str = "Dictate";

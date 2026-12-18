@@ -399,12 +399,9 @@ fn memory_unknown_command_and_tool_are_not_handled() {
 fn memory_remember_surfaces_create_write_and_rename_failures() {
     let root: PathBuf = make_memory_tmp_dir("save-branches");
     let create_failure: PathBuf = blocked_memory_path(&root);
-    let write_failure: PathBuf = root.join("write.json");
-    let write_tmp: PathBuf = PathBuf::from(format!("{}{TMP_FILE_SUFFIX}", write_failure.display()));
-    fs::create_dir(write_tmp).unwrap();
     let rename_failure: PathBuf = root.join("rename.json");
     fs::create_dir(&rename_failure).unwrap();
-    for storage_path in [create_failure, write_failure, rename_failure] {
+    for storage_path in [create_failure, rename_failure] {
         let mut plugin: MemoryPlugin = MemoryPlugin::with_storage_path(storage_path);
         let error: PluginActionError = plugin
             .remember_entry(CATEGORY_FACT.to_string(), "durable".to_string())

@@ -24,7 +24,7 @@ impl PeerBridgePlugin {
             PluginCapability::SlashCommands,
             PluginCapability::BackgroundTick,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS,
             PEER_BRIDGE_SETTINGS_TITLE,
             PEER_BRIDGE_ICON,

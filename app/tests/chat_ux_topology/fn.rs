@@ -4433,7 +4433,7 @@ fn round6_interactive_game_canvas_settings_roles_and_tier_coverage() {
         "Agent",
         "Researcher",
         "Edit",
-        "Save Role",
+        "Save Profile",
         "OFF",
         "ON",
         "Delete",

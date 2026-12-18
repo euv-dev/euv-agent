@@ -267,6 +267,85 @@ impl AgentConfigStore {
         save_secret_vault(path, vault)
     }
 
+    /// Strictly loads the unified `config.json` and its vault, falling back to `config.json.bak` and quarantining corrupt files without overwriting `config.json`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Path to `config.json`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<(ClientConfigBundle, SecretVaultStore)>, String>` - `Ok(None)` when absent, `Ok(Some(..))` when parsed cleanly, or `Err` when unreadable/corrupt.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn try_load_bundle_strict(
+        config_path: &Path,
+    ) -> Result<Option<(ClientConfigBundle, SecretVaultStore)>, String> {
+        try_load_client_config_bundle_strict(config_path)
+    }
+
+    /// Returns the canonical persistent data directory (`<persistent_home>/.euv-agent`) on native targets.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Resolved `.euv-agent` data directory path.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn default_persistent_data_dir() -> PathBuf {
+        default_persistent_data_dir()
+    }
+
+    /// Writes `bytes` durably using a collision-free sibling temp file, `sync_all`, optional Unix mode, and optional `.bak` backup rotation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination file path.
+    /// - `&[u8]` - Complete raw bytes to persist.
+    /// - `Option<u32>` - Optional Unix permission mode applied on Unix platforms.
+    /// - `bool` - When `true`, rotates existing non-empty destination data to `<file>.bak`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on commit or descriptive I/O error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_file_atomically(
+        path: &Path,
+        bytes: &[u8],
+        unix_mode: Option<u32>,
+        keep_backup: bool,
+    ) -> Result<(), String> {
+        write_file_atomically(path, bytes, unix_mode, keep_backup)
+    }
+
+    /// Returns the sibling `.bak` backup path for `path`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Primary persisted file path.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Sibling backup path.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn backup_path_for(path: &Path) -> PathBuf {
+        backup_path_for(path)
+    }
+
+    /// Copies a non-empty unreadable or corrupt file once to `<file>.corrupt.<epoch_ms>`, reusing any identical existing quarantine copy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Corrupt source file path.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Quarantine copy path when created or reused.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
+        quarantine_corrupt_file(path)
+    }
+
     /// No-op secrets vault persistence stub on WebAssembly targets.
     ///
     /// # Arguments

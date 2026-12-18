@@ -320,7 +320,7 @@ def generate_ios_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    drop(boxed);",
-        "    boxed.state.stop_local_peer_host();\n    drop(boxed);",
+        "    boxed.state.sync_active_thread_snapshot();\n    boxed.state.persist_threads_store();\n    boxed.state.stop_local_peer_host();\n    drop(boxed);",
         "ios host_lib destroy peer cleanup",
     )
     host_lib_rs = replace_exact(
@@ -332,6 +332,9 @@ def generate_ios_host_project(
             "        if tag == 3 {\n"
             "            h.pending_foreground_sync = true;\n"
             "            euv::Context::notify_frame_needed();\n"
+            "        } else if tag == 5 {\n"
+            "            h.state.sync_active_thread_snapshot();\n"
+            "            h.state.persist_threads_store();\n"
             "        }\n"
             "    }));"
         ),
@@ -1343,7 +1346,7 @@ def generate_ios_host_project(
         "incremental = false\n\n"
         "[profile.release]\n"
         "incremental = false\n"
-        "opt-level = 3\n"
+        'opt-level = "s"\n'
         'lto = "thin"\n'
         "codegen-units = 1\n"
         'panic = "abort"\n'
@@ -1493,6 +1496,7 @@ def main() -> int:
         sdk_path,
         MIN_IOS_SIM_FLAG,
         "-fobjc-arc",
+        "-Wl,-dead_strip",
         str(build_dir / "main.m"),
         str(static_lib),
     ]

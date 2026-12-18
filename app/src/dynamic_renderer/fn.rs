@@ -376,25 +376,43 @@ pub(crate) fn render_dynamic_ui_block(
             side_by_side,
         } => {
             let diff_mode: DiffViewMode = if *side_by_side {
-                DiffViewMode::SideBySide
+                DiffViewMode::Auto
             } else {
                 DiffViewMode::Unified
             };
-            let diff_node: NodeId = view! {
-                EuvDiffViewer {
-                    old_text: old_text.clone()
-                    new_text: new_text.clone()
-                    tokens: live_tok
-                    old_title: old_title.clone()
-                    new_title: new_title.clone()
-                    mode: diff_mode
-                }
+            let resolved_new_title: String = if title.trim().is_empty()
+                || title.trim() == new_title.trim()
+                || title.trim() == old_title.trim()
+            {
+                new_title.clone()
+            } else if new_title.trim().is_empty() {
+                title.clone()
+            } else {
+                format!("{title} · {new_title}")
+            };
+            let diff_scroll_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Max(Length::Number(420.0))
+                Flex::Direction(FlexDirection::Column)
+                Flex::Shrink(FlexFactor::None)
+                Layout::Overflow(Overflow::Scroll)
+            };
+            let diff_node_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::None)
             };
             view! {
-                EuvCard {
-                    title: title.clone()
-                    tokens: live_tok
-                    { diff_node }
+                scroll {
+                    style: diff_scroll_style
+                    EuvDiffViewer {
+                        old_text: old_text.clone()
+                        new_text: new_text.clone()
+                        tokens: live_tok
+                        old_title: old_title.clone()
+                        new_title: resolved_new_title
+                        mode: diff_mode
+                        style: diff_node_style
+                    }
                 }
             }
         }

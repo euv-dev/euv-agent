@@ -65,27 +65,19 @@ fn sidebar_views_appear_in_exact_canonical_order() {
         .iter()
         .map(|(_, view): &(String, PluginViewSpec)| view.get_id().as_str())
         .collect();
+    assert_eq!(titles, vec!["Chat", "Plugins"]);
+    assert_eq!(view_ids, vec![VIEW_ID_CORE_CHAT, VIEW_ID_CORE_PLUGINS]);
+    assert!(!view_ids.contains(&VIEW_ID_BUILTIN_SWARM));
+    let center: Vec<(String, PluginViewSpec)> =
+        reg.enabled_views_for_slot(PluginSlotKind::CenterView);
+    let hidden_center_ids: Vec<&str> = center
+        .iter()
+        .filter(|(_, view): &&(String, PluginViewSpec)| !view.get_show_in_sidebar())
+        .map(|(_, view): &(String, PluginViewSpec)| view.get_id().as_str())
+        .collect();
     assert_eq!(
-        titles,
+        hidden_center_ids,
         vec![
-            "Chat",
-            "Scheduled Tasks",
-            "Memory",
-            "DeepSearch",
-            "Replay",
-            "Analytics",
-            "Voice",
-            "Computer Use",
-            "Skills & MCP",
-            "Terminal",
-            "Peer Bridge",
-            "Plugins",
-        ]
-    );
-    assert_eq!(
-        view_ids,
-        vec![
-            VIEW_ID_CORE_CHAT,
             VIEW_ID_BUILTIN_SCHEDULES,
             VIEW_ID_MEMORY,
             VIEW_ID_DEEPSEARCH,
@@ -96,9 +88,8 @@ fn sidebar_views_appear_in_exact_canonical_order() {
             VIEW_ID_BUILTIN_SKILLS,
             VIEW_ID_BUILTIN_TERMINAL,
             VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS,
-            VIEW_ID_CORE_PLUGINS,
         ]
     );
-    assert!(!view_ids.contains(&VIEW_ID_BUILTIN_SWARM));
+    assert!(!hidden_center_ids.contains(&VIEW_ID_BUILTIN_SWARM));
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }

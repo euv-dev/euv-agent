@@ -394,16 +394,17 @@ pub(crate) fn list_accessible_apps() -> ComputerUseReport {
     let backend: String = computer_use_backend_label().to_string();
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
-        let res: Result<Vec<ComputerUseAppInfo>, String> = xa11y::App::list()
-            .map(|apps: Vec<xa11y::App>| {
+        let res: Result<Vec<ComputerUseAppInfo>, String> = map_xa11y_result(
+            CU_ERR_CTX_LIST_APPS,
+            xa11y::App::list().map(|apps: Vec<xa11y::App>| {
                 apps.iter()
                     .map(|app: &xa11y::App| {
                         let wins: usize = app.windows().map(|w: Vec<Element>| w.len()).unwrap_or(0);
                         ComputerUseAppInfo::new(truncate_cu_field(app.name.as_str()), app.pid, wins)
                     })
                     .collect()
-            })
-            .map_err(|err: xa11y::Error| err.to_string());
+            }),
+        );
         finalize_apps_list_result(backend, res)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -468,7 +469,7 @@ pub(crate) fn inspect_accessibility_tree(
                     .collect();
                 Ok((nodes, trunc))
             }
-            Err(err) => Err(err.to_string()),
+            Err(err) => Err(format_xa11y_error(CU_ERR_CTX_CAPTURE_TREE, &err)),
         };
         finalize_capture_result(backend, target_name, clamped_depth, res)
     }
@@ -525,19 +526,20 @@ pub(crate) fn find_accessibility_elements(
             }
         };
         let target_name: String = truncate_cu_field(app.name.as_str());
-        let res: Result<(usize, Vec<ComputerUseNodeInfo>), String> = app
-            .locator(trimmed_sel)
-            .elements()
-            .map(|els: Vec<Element>| {
-                let total: usize = els.len();
-                let nodes: Vec<ComputerUseNodeInfo> = els
-                    .iter()
-                    .take(clamped_limit)
-                    .map(|el: &Element| summarize_xa11y_element(0, el))
-                    .collect();
-                (total, nodes)
-            })
-            .map_err(|err: xa11y::Error| err.to_string());
+        let res: Result<(usize, Vec<ComputerUseNodeInfo>), String> = map_xa11y_result(
+            CU_ERR_CTX_FIND_ELEMENTS,
+            app.locator(trimmed_sel)
+                .elements()
+                .map(|els: Vec<Element>| {
+                    let total: usize = els.len();
+                    let nodes: Vec<ComputerUseNodeInfo> = els
+                        .iter()
+                        .take(clamped_limit)
+                        .map(|el: &Element| summarize_xa11y_element(0, el))
+                        .collect();
+                    (total, nodes)
+                }),
+        );
         finalize_find_result(backend, target_name, trimmed_sel, clamped_limit, res)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -608,8 +610,10 @@ pub(crate) fn execute_accessibility_action(
             action,
             value,
             |kind: ComputerUseActionKind, txt: Option<&str>| {
-                dispatch_xa11y_locator_action(&locator, kind, txt)
-                    .map_err(|err: xa11y::Error| err.to_string())
+                map_xa11y_result(
+                    CU_ERR_CTX_ACTION,
+                    dispatch_xa11y_locator_action(&locator, kind, txt),
+                )
             },
         );
         format_action_report(backend, target_name, trimmed_sel, action, outcome)
@@ -801,31 +805,57 @@ pub(crate) fn build_computer_use_blocks(report: &ComputerUseReport) -> Vec<Dynam
     blocks
 }
 
-/// Normalizes OS accessibility lookup results so macOS displays the exact `Privacy & Security -> Accessibility` remediation including stale TCC code-signature refresh guidance.
+/// Formats a typed [`xa11y::Error`] into an actionable diagnostic, distinguishing macOS Screen Recording from Accessibility trust and disabled app bridges.
+///
+/// # Arguments
+///
+/// - `&str` - Context prefix describing the accessibility operation.
+/// - `&xa11y::Error` - Typed error returned by `xa11y`.
+///
+/// # Returns
+///
+/// - `String` - Actionable diagnostic message.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[must_use]
+pub(crate) fn format_xa11y_error(context: &str, err: &xa11y::Error) -> String {
+    match err {
+        xa11y::Error::PermissionDenied { instructions } => {
+            #[cfg(target_os = "macos")]
+            {
+                let lower: String = instructions.to_ascii_lowercase();
+                if lower.contains(CU_ERR_MARKER_SCREEN_REC) {
+                    return format!("{context}: {CU_MACOS_SCREEN_REC_HINT}");
+                }
+                let _: &str = instructions.as_str();
+                format!("{context}: {CU_MACOS_PERM_HINT}")
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                format!("{context}: Permission denied: {instructions}")
+            }
+        }
+        xa11y::Error::AccessibilityNotEnabled { app, instructions } => {
+            format!(
+                "{context}: Accessibility tree is disabled for `{app}` (enable `AXManualAccessibility` or the app's accessibility bridge). {instructions}"
+            )
+        }
+        other => format!("{context}: {other}"),
+    }
+}
+
+/// Normalizes OS accessibility lookup results via [`format_xa11y_error`].
 ///
 /// # Arguments
 ///
 /// - `&str` - Context prefix describing the lookup operation.
-/// - `Result<T, E>` - Raw accessibility lookup result returned by `xa11y`.
+/// - `Result<T, xa11y::Error>` - Raw accessibility lookup result returned by `xa11y`.
 ///
 /// # Returns
 ///
 /// - `Result<T, String>` - Unwrapped accessibility handle or actionable diagnostic message.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-fn map_xa11y_result<T, E>(context: &str, res: Result<T, E>) -> Result<T, String>
-where
-    E: Display,
-{
-    res.map_err(|err: E| {
-        let raw: String = err.to_string();
-        #[cfg(target_os = "macos")]
-        {
-            if raw.contains(CU_ERR_MARKER_PERM) || raw.contains(CU_ERR_MARKER_DEVICE_ACCESS) {
-                return format!("{context}: {CU_MACOS_PERM_HINT}");
-            }
-        }
-        format!("{context}: {raw}")
-    })
+fn map_xa11y_result<T>(context: &str, res: Result<T, xa11y::Error>) -> Result<T, String> {
+    res.map_err(|err: xa11y::Error| format_xa11y_error(context, &err))
 }
 
 /// Resolves the target desktop application by PID, exact name, or current foreground focus.
@@ -857,7 +887,7 @@ fn resolve_target_app(app_name: Option<&str>, pid: Option<u32>) -> Result<xa11y:
         }
     }
     map_xa11y_result(
-        "Could not resolve foreground app",
+        CU_ERR_CTX_FOREGROUND,
         xa11y::App::foreground(Duration::ZERO),
     )
 }

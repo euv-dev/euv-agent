@@ -416,3 +416,46 @@ fn drain_events_history_cap_checkpoints_panic_guard_and_idle_wakeup_none() {
     engine.sync_tasks(vec![paused_again]);
     assert_eq!(engine.next_wakeup_delay_ms(9_000), None);
 }
+
+#[test]
+fn idle_scheduler_skips_exec_and_secret_vault_cache_tracks_saves() {
+    let engine: LongRunningScheduleEngine = LongRunningScheduleEngine::default();
+    assert!(!engine.has_due_task(1_000));
+    assert!(!engine.has_pending_events());
+    let ran: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let ran_cb: Arc<AtomicBool> = Arc::clone(&ran);
+    let ids: Vec<String> = engine.poll_due_tasks(1_000, move |_: ScheduleRunContext| {
+        ran_cb.store(true, Ordering::SeqCst);
+        Ok(ScheduleRunOutput::from_text("unexpected".to_string()))
+    });
+    assert!(ids.is_empty());
+    assert!(!ran.load(Ordering::SeqCst));
+    let mut future_task: ScheduledAgentTask = ScheduledAgentTask::new(
+        "sched-future".to_string(),
+        "Future".to_string(),
+        "check status".to_string(),
+        60,
+        true,
+    );
+    let _: &mut ScheduledAgentTask = future_task.set_next_run_epoch_secs(9_999);
+    engine.sync_tasks(vec![future_task]);
+    assert!(!engine.has_due_task(1_000));
+    assert!(engine.has_due_task(9_999));
+    let dir: PathBuf = make_temp_dir("secret-vault-cache");
+    let vault_path: PathBuf = dir.join("secrets.json");
+    let missing: SecretVaultStore = AgentConfigStore::load_secret_vault(&vault_path);
+    assert!(missing.get_secrets().is_empty());
+    let mut vault: SecretVaultStore = SecretVaultStore::default();
+    vault.set_secret("api_key_1".to_string(), "sk-first".to_string());
+    AgentConfigStore::save_secret_vault(&vault_path, &vault).unwrap();
+    let hit1: SecretVaultStore = AgentConfigStore::load_secret_vault(&vault_path);
+    assert_eq!(hit1.get_secret("api_key_1"), Some("sk-first"));
+    vault.set_secret("api_key_1".to_string(), "sk-second".to_string());
+    AgentConfigStore::save_secret_vault(&vault_path, &vault).unwrap();
+    let hit2: SecretVaultStore = AgentConfigStore::load_secret_vault(&vault_path);
+    assert_eq!(hit2.get_secret("api_key_1"), Some("sk-second"));
+    fs::remove_file(&vault_path).unwrap();
+    let removed: SecretVaultStore = AgentConfigStore::load_secret_vault(&vault_path);
+    assert!(removed.get_secrets().is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

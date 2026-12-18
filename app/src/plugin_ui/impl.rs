@@ -32,13 +32,26 @@ impl PluginView {
         let Some(state) = self.try_get_state() else {
             return view! { fragment {} };
         };
-        render_plugin_view(
-            self.get_view_id(),
-            state,
-            self.get_tokens(),
-            self.get_is_compact(),
-            self.get_vp_height(),
-        )
+        let view_id: String = self.get_view_id().clone();
+        let state_owned: AgentClientState = state.clone();
+        let tokens: ThemeTokens = self.get_tokens();
+        let is_compact: bool = self.get_is_compact();
+        let vp_height: f32 = self.get_vp_height();
+        let host_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Height::Min(Length::Number(0.0))
+        };
+        let content_fn = move || -> NodeId {
+            render_plugin_view(&view_id, &state_owned, tokens, is_compact, vp_height)
+        };
+        let mut boundary: EuvErrorBoundary =
+            EuvErrorBoundary::new(EB_NAME_PLUGIN_VIEW.to_string(), tokens).content(content_fn);
+        let _: &mut EuvErrorBoundary = boundary.set_style(Some(host_style));
+        boundary.mount()
     }
 }
 
@@ -74,6 +87,22 @@ impl DynamicPluginView {
         let Some(state) = self.try_get_state() else {
             return view! { fragment {} };
         };
-        render_dynamic_plugin_view(state, self.get_view_id(), self.get_tokens())
+        let state_owned: AgentClientState = state.clone();
+        let view_id: String = self.get_view_id().clone();
+        let tokens: ThemeTokens = self.get_tokens();
+        let host_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Height::Min(Length::Number(0.0))
+        };
+        let content_fn = move || render_dynamic_plugin_view(&state_owned, &view_id, tokens);
+        let mut boundary: EuvErrorBoundary =
+            EuvErrorBoundary::new(EB_NAME_DYNAMIC_PLUGIN_VIEW.to_string(), tokens)
+                .content(content_fn);
+        let _: &mut EuvErrorBoundary = boundary.set_style(Some(host_style));
+        boundary.mount()
     }
 }

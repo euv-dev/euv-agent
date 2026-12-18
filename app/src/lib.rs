@@ -30,8 +30,6 @@ pub use {euv_agent_kernel::*, euv_agent_plugins::*, euv_agent_runtime::VoiceEngi
 use euv_automation::VerifyProtocolReportV1;
 #[cfg(target_arch = "wasm32")]
 use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array};
-#[cfg(target_arch = "wasm32")]
-use serde_json::to_string;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use std::fs::Metadata;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -45,7 +43,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{DirEntry, File},
-    io::{self, BufReader, Write},
+    io::{self, BufReader, ErrorKind, Write},
     panic::{AssertUnwindSafe, catch_unwind},
     process::{self, Child, ChildStdout, ExitStatus},
     sync::{
@@ -101,6 +99,6 @@ use {
     euv_ui::*,
     flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, New},
-    serde_json::{Error, Map, Value, from_str, json, to_string_pretty},
+    serde_json::{Error, Map, Value, from_str, json, to_string, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

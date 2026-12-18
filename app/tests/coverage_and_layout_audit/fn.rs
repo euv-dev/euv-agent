@@ -217,7 +217,7 @@ fn live_euv_app_renders_all_widget_nodes_and_logic_ops_with_zero_anomalies() {
     );
     assert!(toast_sig.get_untracked().contains("count=4"));
     let live_spec_json: &str = r##"{
-        "type": "live_euv_app",
+        "component": "live_euv_app",
         "app_id": "showcase-full",
         "title": "Full Widget Showcase",
         "initial_state": {
@@ -308,8 +308,7 @@ fn live_euv_app_renders_all_widget_nodes_and_logic_ops_with_zero_anomalies() {
             ]
         }
     }"##;
-    let payload_val: Value = from_str::<Value>(live_spec_json).unwrap();
-    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(&payload_val).unwrap();
+    let block: DynamicUiBlock = from_str::<DynamicUiBlock>(live_spec_json).unwrap();
     let msg_id: String = "msg-live-euv-all".to_string();
     let mut msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
         state.get_message_blocks().get_untracked();

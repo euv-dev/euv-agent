@@ -1937,7 +1937,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let on_settings = move |_: &Event| {
             st_settings.exit_history_multi_select();
             st_settings.close_overlay(OverlayLayer::TabletHistoryDrawer);
-            st_settings.push_overlay(OverlayLayer::SettingsModal);
+            st_settings.open_settings_tab(0);
         };
         let settings_btn: NodeId = mount_sidebar_footer_btn(
             AppIconGlyph::Gear,

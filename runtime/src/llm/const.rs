@@ -1225,28 +1225,17 @@ pub(crate) const PARAM_DESC_DYN_STATE_OVERLAY: &str =
 pub(crate) const PARAM_DESC_DYN_LOCALS: &str = "Optional JSON object of scoped local bindings (for example event payload) visible during execution.";
 pub(crate) const PARAM_DESC_DYN_PERSIST: &str = "When true (default) and app_id is set, persists mutated state and emitted events back into the runtime registry.";
 pub(crate) const HINT_RUN_DYNAMIC_LOGIC: &str = "Pass `ops` as an array of valid DynamicLogicOp objects and/or `handler_id` referencing a mounted `app_id`.";
-pub(crate) const PARAM_DESC_UI_TYPE: &str = "Dynamic UI type: 'webview' / 'webview_surface' (live WebView), 'live_euv_app' (interactive reactive app), or any DynamicUiBlock component name.";
-pub(crate) const PARAM_DESC_UI_TITLE: &str =
-    "Optional heading title for the live UI surface or app.";
-pub(crate) const PARAM_DESC_UI_URL: &str =
-    "Target HTTP(S) URL when rendering a live WebView surface.";
-pub(crate) const PARAM_DESC_UI_HEIGHT_PX: &str =
-    "Optional preview height in logical pixels for WebView surfaces (default 420).";
-pub(crate) const PARAM_DESC_UI_AUTO_OPEN: &str =
-    "When true (default), opens the live native EuvWebViewSheet overlay immediately.";
-pub(crate) const PARAM_DESC_UI_APP_ID: &str =
-    "Optional stable identifier for a live_euv_app instance.";
-pub(crate) const PARAM_DESC_UI_STATE: &str =
-    "Initial reactive key-value JSON state map for live_euv_app.";
-pub(crate) const PARAM_DESC_UI_ROOT: &str = "Root declarative EuvDynamicNode JSON tree (column, row, card, conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, webview, chart, table, markdown, code_block, button, input, switch, slider, select, tabs).";
-pub(crate) const PARAM_DESC_UI_HANDLERS: &str = "Map of action_id -> array of sandboxed DynamicLogicOp steps (set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, reset_state, open_webview, close_webview, http_fetch, send_prompt, copy_text, if, toast).";
+pub(crate) const JKEY_OPENUI: &str = "openui";
+pub(crate) const JKEY_OPENUI_LANG: &str = "openui_lang";
+pub(crate) const PARAM_DESC_UI_OPENUI: &str = "Zero-JSON line-oriented OpenUI-Lang program defining `root = ...` (supports Column, Row, Grid, Card, Heading, Text, Badge, Alert, Progress, Divider, Button, Input, Switch, Slider, Select, CodeBlock, Markdown, Mermaid, Chart, Table, KeyValues, WebView(url, title, height, auto_open_sheet), GameCanvas, Scroll, state = {...}, and sandboxed Script(...) handlers).";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_LOCALE: &str =
     "Target UI locale tag: auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, or ar.";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_EXPORT_FORMAT: &str =
     "Transcript export format: 'md' (default) or 'json'.";
-pub(crate) const HINT_RENDER_EUV_UI: &str = "Pass a valid JSON object with `type: \"webview\"` and `url`, or `type: \"live_euv_app\"` with `root`, `initial_state`, and `handlers`.";
+pub(crate) const HINT_RENDER_EUV_UI: &str =
+    "Pass `openui` as a non-empty zero-JSON OpenUI-Lang program string defining `root = ...`.";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PARAM_DESC_THREAD_ID: &str = "Target conversation thread identifier.";
 #[cfg(not(target_arch = "wasm32"))]

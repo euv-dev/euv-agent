@@ -1,3 +1,5 @@
+use super::*;
+
 /// Top uppercase VS Code sidebar title for the Code Explorer pane.
 pub const EXP_TREE_PANE_TITLE: &str = "EXPLORER";
 
@@ -78,8 +80,7 @@ pub const EXP_WS_RECENT_LABEL: &str = "Recent";
 pub const EXP_WS_PARENT_PATH: &str = "..";
 
 /// Compiled-in zlib-compressed complete official `vscode-icons` 13.0.0 bundle (`vsicons-icon-theme.json`, VS Code language mappings, and all 1,664 `.svg` icons).
-pub const AGENT_VSCODE_ICONS_BUNDLE_BYTES: &[u8] =
-    include_bytes!("../../../assets/vscode_icons_bundle.bin");
+pub const AGENT_VSCODE_ICONS_BUNDLE_BYTES: &[u8] = VSCODE_ICONS_BUNDLE_BYTES;
 
 /// Expected 4-byte magic header prefix (`"EVIC"`) of the embedded `vscode-icons` binary bundle.
 pub const AGENT_VSCODE_ICONS_BUNDLE_MAGIC: [u8; 4] = *b"EVIC";

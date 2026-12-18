@@ -150,8 +150,18 @@ pub(crate) const CU_ACTION_JOIN_SEP: &str = ", ";
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) const CU_ELLIPSIS: &str = "...";
 #[cfg(target_os = "macos")]
-pub(crate) const CU_MACOS_PERM_HINT: &str = "Permission denied: macOS Accessibility trust is not active for this binary. Open System Settings -> Privacy & Security -> Accessibility and enable Euv Agent. If it is already toggled ON after reinstalling or updating the app, remove the stale entry with '-' and re-add Euv Agent with '+', then retry.";
+pub(crate) const CU_MACOS_PERM_HINT: &str = "Permission denied: macOS Accessibility trust is not active for this process. Open System Settings -> Privacy & Security -> Accessibility and enable Euv Agent (or the terminal/launcher hosting it). If it is already toggled ON after reinstalling or updating, remove the stale entry with '-' and re-add it with '+', then retry.";
 #[cfg(target_os = "macos")]
-pub(crate) const CU_ERR_MARKER_PERM: &str = "Permission denied";
+pub(crate) const CU_MACOS_SCREEN_REC_HINT: &str = "Permission denied: macOS Screen Recording trust is required by this action. Open System Settings -> Privacy & Security -> Screen Recording and enable Euv Agent (or the terminal/launcher hosting it), then restart and retry.";
 #[cfg(target_os = "macos")]
-pub(crate) const CU_ERR_MARKER_DEVICE_ACCESS: &str = "Device Control";
+pub(crate) const CU_ERR_MARKER_SCREEN_REC: &str = "screen recording";
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) const CU_ERR_CTX_LIST_APPS: &str = "Could not list accessible apps";
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) const CU_ERR_CTX_CAPTURE_TREE: &str = "Could not capture accessibility tree";
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) const CU_ERR_CTX_FIND_ELEMENTS: &str = "Could not query accessibility elements";
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) const CU_ERR_CTX_ACTION: &str = "Could not execute accessibility action";
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) const CU_ERR_CTX_FOREGROUND: &str = "Could not resolve foreground app";

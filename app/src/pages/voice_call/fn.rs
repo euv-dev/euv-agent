@@ -1994,16 +1994,23 @@ pub(crate) fn render_voice_call_overlay(
                     f32,
                     [f32; VCALL_ORB_BAND_COUNT],
                     OrbAudioSource,
-                ) = snapshot_sig.with_ref(|snap_now: &VoiceCallSnapshot| {
-                    let (rms, bands, src): (f32, [f32; VCALL_ORB_BAND_COUNT], OrbAudioSource) =
-                        resolve_orb_audio_telemetry(
-                            snap_now,
-                            orb_rms_sig.get_untracked(),
-                            orb_bands_sig.get_untracked(),
-                            orb_src_sig.get_untracked(),
-                        );
-                    (snap_now.get_state(), rms, bands, src)
-                });
+                ) = snapshot_sig
+                    .try_with_ref_untracked(|snap_now: &VoiceCallSnapshot| {
+                        let (rms, bands, src): (f32, [f32; VCALL_ORB_BAND_COUNT], OrbAudioSource) =
+                            resolve_orb_audio_telemetry(
+                                snap_now,
+                                orb_rms_sig.get_untracked(),
+                                orb_bands_sig.get_untracked(),
+                                orb_src_sig.get_untracked(),
+                            );
+                        (snap_now.get_state(), rms, bands, src)
+                    })
+                    .unwrap_or((
+                        VoiceCallState::Inactive,
+                        0.0,
+                        [0.0; VCALL_ORB_BAND_COUNT],
+                        OrbAudioSource::Silent,
+                    ));
                 let mut cur_phys: VoiceOrbPhysicsState = orb_phys_tick.get();
                 cur_phys.step(
                     dt_secs,

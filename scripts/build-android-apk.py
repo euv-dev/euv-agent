@@ -667,7 +667,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {",
-        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.stop_local_peer_host();",
+        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.sync_active_thread_snapshot();\n        self.state.persist_threads_store();\n        self.state.stop_local_peer_host();",
         "host_lib drop hook",
     )
     host_lib_rs = replace_exact(
@@ -696,6 +696,9 @@ def generate_host_project(
             "    h.app.dispatch_system_event(ev);\n"
             "    if tag == 3 {\n"
             "        let _: bool = AgentClientState::on_mobile_foreground_resume(&h.state);\n"
+            "    } else if tag == 5 {\n"
+            "        h.state.sync_active_thread_snapshot();\n"
+            "        h.state.persist_threads_store();\n"
             "    }"
         ),
         "host_lib foreground lifecycle flush",
@@ -3741,7 +3744,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         "incremental = false\n\n"
         "[profile.release]\n"
         "incremental = false\n"
-        "opt-level = 3\n"
+        'opt-level = "s"\n'
         'lto = "thin"\n'
         "codegen-units = 1\n"
         'panic = "abort"\n'
@@ -3931,6 +3934,21 @@ def load_android_sherpa_capi_libs(abi: str, offline: bool) -> list[tuple[str, by
                 entry = f"jni/{abi}/{so_name}"
                 if entry in zf.namelist():
                     data = zf.read(entry)
+                    llvm_strip = shutil.which("llvm-strip")
+                    if llvm_strip and data:
+                        stripped_tmp = cache_dir / f"{abi}-{so_name}.strip.tmp"
+                        try:
+                            stripped_tmp.write_bytes(data)
+                            res = subprocess.run(
+                                [llvm_strip, "--strip-unneeded", str(stripped_tmp)],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                check=False,
+                            )
+                            if res.returncode == 0 and stripped_tmp.is_file():
+                                data = stripped_tmp.read_bytes()
+                        finally:
+                            stripped_tmp.unlink(missing_ok=True)
                     bundled.append((f"lib/{abi}/{so_name}", data))
                     print(f"      Bundled Android native voice library lib/{abi}/{so_name} ({len(data):,} bytes)")
     except Exception as exc:

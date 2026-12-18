@@ -548,10 +548,8 @@ pub(crate) fn save_recent_workspaces(client_config_path: &Path, recent: &[String
         let _: Result<(), io::Error> = fs::create_dir_all(parent);
     }
     if let Ok(json_text) = to_string_pretty(&recent) {
-        let tmp_path: PathBuf = path.with_extension("tmp");
-        if fs::write(&tmp_path, json_text.as_bytes()).is_ok() {
-            let _: Result<(), io::Error> = fs::rename(&tmp_path, &path);
-        }
+        let _: Result<(), String> =
+            AgentConfigStore::write_file_atomically(&path, json_text.as_bytes(), None, true);
     }
 }
 
@@ -1342,7 +1340,7 @@ pub(crate) fn serialize_threads_bundle_json(
         TKEY_ACTIVE_THREAD_ID: bundle.get_active_thread_id(),
         TKEY_THREADS: encoded_threads,
     });
-    to_string_pretty(&payload).map_err(|err: Error| err.to_string())
+    to_string(&payload).map_err(|err: Error| err.to_string())
 }
 
 /// Deserializes a [`PersistedThreadsBundle`] from raw JSON text with safe defaults for missing fields.
@@ -1390,12 +1388,32 @@ pub(crate) fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThre
     ))
 }
 
-/// Atomically persists `bundle` to `path` via write-to-`.tmp` followed by rename so partial writes never corrupt conversation history.
+/// Returns the process-wide serialization lock protecting `threads.json` commits.
+///
+/// # Returns
+///
+/// - `&'static RwLock<()>` - Shared I/O serialization lock.
+#[cfg(not(target_arch = "wasm32"))]
+fn threads_io_lock() -> &'static RwLock<()> {
+    THREADS_IO_LOCK.get_or_init(|| RwLock::new(()))
+}
+
+/// Returns the latest-wins pending write slot drained by the single background `threads.json` writer.
+///
+/// # Returns
+///
+/// - `&'static RwLock<Option<(PathBuf, PersistedThreadsBundle)>>` - Shared pending snapshot slot.
+#[cfg(not(target_arch = "wasm32"))]
+fn threads_pending_write_slot() -> &'static RwLock<Option<(PathBuf, PersistedThreadsBundle)>> {
+    THREADS_PENDING_WRITE.get_or_init(|| RwLock::new(None))
+}
+
+/// Atomically persists `bundle` to `path` under the serialized `threads.json` I/O lock using a unique temp file and `.bak` rotation.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Destination `threads.json` path.
-/// - `&PersistedThreadsBundle` - Versioned thread bundle to persist.
+/// - `&PersistedThreadsBundle` - Thread bundle to serialize and commit.
 ///
 /// # Returns
 ///
@@ -1406,15 +1424,9 @@ pub(crate) fn save_threads_bundle(
 ) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|err: io::Error| err.to_string())?;
-        }
         let json_text: String = serialize_threads_bundle_json(bundle)?;
-        let tmp_path: PathBuf = path.with_extension(THREADS_TMP_EXT);
-        fs::write(&tmp_path, json_text.as_bytes()).map_err(|err: io::Error| err.to_string())?;
-        fs::rename(&tmp_path, path).map_err(|err: io::Error| err.to_string())
+        let _io_guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(threads_io_lock());
+        AgentConfigStore::write_file_atomically(path, json_text.as_bytes(), None, true)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -1423,7 +1435,81 @@ pub(crate) fn save_threads_bundle(
     }
 }
 
-/// Loads and normalizes a persisted [`PersistedThreadsBundle`] from `path`, returning `None` cleanly if absent, empty, or unreadable.
+/// Enqueues `bundle` onto a single coalescing background writer so rapid edits never spawn overlapping temp-file races or block the UI thread.
+///
+/// # Arguments
+///
+/// - `PathBuf` - Destination `threads.json` path.
+/// - `PersistedThreadsBundle` - Latest thread bundle snapshot.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn enqueue_threads_bundle_write(path: PathBuf, bundle: PersistedThreadsBundle) {
+    {
+        let mut slot: RwLockWriteGuard<'_, Option<(PathBuf, PersistedThreadsBundle)>> =
+            AgentSafeSync::rwlock_write(threads_pending_write_slot());
+        *slot = Some((path, bundle));
+    }
+    if THREADS_WRITER_ACTIVE
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let writer_loop = move || loop {
+        let next_job: Option<(PathBuf, PersistedThreadsBundle)> = {
+            let mut slot: RwLockWriteGuard<'_, Option<(PathBuf, PersistedThreadsBundle)>> =
+                AgentSafeSync::rwlock_write(threads_pending_write_slot());
+            slot.take()
+        };
+        if let Some((dst, snap)) = next_job {
+            let _: Result<(), String> = save_threads_bundle(&dst, &snap);
+            continue;
+        }
+        THREADS_WRITER_ACTIVE.store(false, Ordering::Release);
+        let has_more: bool = AgentSafeSync::rwlock_read(threads_pending_write_slot()).is_some();
+        if !has_more {
+            break;
+        }
+        if THREADS_WRITER_ACTIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            break;
+        }
+    };
+    let _: JoinHandle<()> = spawn(writer_loop);
+}
+
+/// Discards any older queued snapshot for `path`, waits for any in-flight background write to finish, and commits `bundle` synchronously.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `threads.json` path.
+/// - `&PersistedThreadsBundle` - Authoritative latest thread bundle snapshot.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` on durable commit or diagnostic error.
+pub(crate) fn drain_and_save_threads_bundle(
+    path: &Path,
+    bundle: &PersistedThreadsBundle,
+) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut slot: RwLockWriteGuard<'_, Option<(PathBuf, PersistedThreadsBundle)>> =
+            AgentSafeSync::rwlock_write(threads_pending_write_slot());
+        if slot
+            .as_ref()
+            .is_some_and(|(queued_path, _): &(PathBuf, PersistedThreadsBundle)| {
+                queued_path.as_path() == path
+            })
+        {
+            let _: Option<(PathBuf, PersistedThreadsBundle)> = slot.take();
+        }
+    }
+    save_threads_bundle(path, bundle)
+}
+
+/// Strictly loads a persisted [`PersistedThreadsBundle`] from `path`, falling back to `threads.json.bak` and quarantining corrupt files without overwriting `path`.
 ///
 /// # Arguments
 ///
@@ -1431,23 +1517,61 @@ pub(crate) fn save_threads_bundle(
 ///
 /// # Returns
 ///
-/// - `Option<PersistedThreadsBundle>` - Restored bundle containing at least one valid thread, or `None`.
-#[must_use]
-pub(crate) fn load_threads_bundle(path: &Path) -> Option<PersistedThreadsBundle> {
+/// - `Result<Option<PersistedThreadsBundle>, String>` - `Ok(None)` when absent or empty valid bundle, `Ok(Some(bundle))` when parsed cleanly, or `Err` on unreadable/corrupt data.
+pub(crate) fn try_load_threads_bundle(
+    path: &Path,
+) -> Result<Option<PersistedThreadsBundle>, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let raw: String = fs::read_to_string(path).ok()?;
-        let bundle: PersistedThreadsBundle = deserialize_threads_bundle_json(&raw).ok()?;
-        if bundle.get_threads().is_empty() {
-            None
-        } else {
-            Some(bundle)
+        let raw: String = match fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(format!(
+                    "read threads store '{}' failed: {err}",
+                    path.display()
+                ));
+            }
+        };
+        if raw.trim().is_empty() {
+            let bak_path: PathBuf = AgentConfigStore::backup_path_for(path);
+            if let Ok(bak_raw) = fs::read_to_string(&bak_path)
+                && let Ok(bak_bundle) = deserialize_threads_bundle_json(&bak_raw)
+                && !bak_bundle.get_threads().is_empty()
+            {
+                return Ok(Some(bak_bundle));
+            }
+            return Err(format!("threads store '{}' is empty", path.display()));
+        }
+        match deserialize_threads_bundle_json(&raw) {
+            Ok(bundle) => {
+                if bundle.get_threads().is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(bundle))
+                }
+            }
+            Err(err_msg) => {
+                let bak_path: PathBuf = AgentConfigStore::backup_path_for(path);
+                if let Ok(bak_raw) = fs::read_to_string(&bak_path)
+                    && let Ok(bak_bundle) = deserialize_threads_bundle_json(&bak_raw)
+                    && !bak_bundle.get_threads().is_empty()
+                {
+                    let _: Option<PathBuf> = AgentConfigStore::quarantine_corrupt_file(path);
+                    return Ok(Some(bak_bundle));
+                }
+                let _: Option<PathBuf> = AgentConfigStore::quarantine_corrupt_file(path);
+                Err(format!(
+                    "parse threads store '{}' failed: {err_msg}",
+                    path.display()
+                ))
+            }
         }
     }
     #[cfg(target_arch = "wasm32")]
     {
         let _: &Path = path;
-        web_load_threads_bundle()
+        Ok(web_load_threads_bundle())
     }
 }
 

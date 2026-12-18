@@ -71,6 +71,7 @@ pub(crate) struct VoicePhraseCacheInner {
 #[derive(Clone)]
 pub struct VoicePhraseAudioCache {
     pub(crate) inner: Arc<RwLock<VoicePhraseCacheInner>>,
+    pub(crate) hits_atomic: Arc<AtomicU64>,
 }
 
 /// Internal state for the persistent gapless `ffplay` raw-PCM audio sink.
@@ -190,12 +191,23 @@ pub(crate) struct VoiceEngineInner {
     pub(crate) piper_daemon: PersistentPiperDaemon,
 }
 
+/// Detached playback handles drained outside the [`VoiceEngineInner`] lock so `kill`/`wait`/JNI/unlink never stall readers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct VoicePlaybackCleanup {
+    pub(crate) child: Option<Child>,
+    pub(crate) temp_file: Option<PathBuf>,
+    pub(crate) pcm_player: PersistentRawPcmPlayer,
+    pub(crate) piper_daemon: PersistentPiperDaemon,
+}
+
 /// Thread-safe handle to the cross-platform open-source local TTS and STT voice runtime engine.
 #[derive(Clone)]
 pub struct VoiceEngineHandle {
     pub(crate) inner: Arc<RwLock<VoiceEngineInner>>,
     pub(crate) audio_meter: Arc<VoiceAudioMeterAtomic>,
     pub(crate) playback_generation: Arc<AtomicU64>,
+    pub(crate) cached_active_models_ready: Arc<AtomicBool>,
+    pub(crate) phrase_cache_hits: Arc<AtomicU64>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) active_downloads: Arc<RwLock<BTreeSet<String>>>,
 }
@@ -300,6 +312,7 @@ pub struct VoiceCallController {
     pub(crate) inner: Arc<RwLock<VoiceCallInner>>,
     pub(crate) tts_notify: Arc<Notify>,
     pub(crate) playback_notify: Arc<Notify>,
+    pub(crate) barge_in_pending: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) worker_running: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]

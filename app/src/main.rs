@@ -5,7 +5,6 @@ mod tests;
 use std::{
     env,
     path::PathBuf,
-    thread::sleep,
     time::{Duration, Instant},
 };
 
@@ -155,6 +154,12 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                     None => sched_ms,
                 });
             }
+            if let Some(loop_ms) = state.next_chat_loop_delay_ms() {
+                timeout_ms = Some(match timeout_ms {
+                    Some(cur) => cur.min(loop_ms),
+                    None => loop_ms,
+                });
+            }
             if let Some(plug_ms) = plugin_delay_ms {
                 timeout_ms = Some(match timeout_ms {
                     Some(cur) => cur.min(plug_ms),
@@ -201,7 +206,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             }
             let wait_res: Result<bool, PlatformError> = match timeout_ms {
                 Some(effective_ms) => {
-                    app.wait_idle_events_timeout(effective_ms.min(u32::MAX as u64) as u32)
+                    app.wait_idle_events_timeout(effective_ms.clamp(1, u32::MAX as u64) as u32)
                 }
                 None => app.wait_idle_events(),
             };
@@ -264,7 +269,11 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
                     next_deadline = now;
                 }
             } else {
-                sleep(next_deadline.duration_since(now));
+                let remaining_ms: u32 = next_deadline
+                    .duration_since(now)
+                    .as_millis()
+                    .clamp(1, u32::MAX as u128) as u32;
+                let _: Result<bool, PlatformError> = app.wait_idle_events_timeout(remaining_ms);
             }
         } else {
             next_deadline = frame_start;

@@ -742,14 +742,14 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
         );
         let _: bool = state.pop_top_overlay();
         let _: FrameStats = settle_app_animations(&mut app);
-        state.push_overlay(OverlayLayer::ModelsModal);
+        state.open_models_settings();
         let _: FrameStats = settle_app_animations(&mut app);
         let models_rep: UiAnomalyReport =
             UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
         assert_eq!(
             models_rep.get_error_count(),
             0,
-            "Wave 9 Models modal errors on {}x{}: {:?}",
+            "Wave 9 Models tab errors on {}x{}: {:?}",
             vw,
             vh,
             models_rep.get_findings()
@@ -1126,7 +1126,7 @@ fn wave9_all_viewports_all_screens_light_dark_ui_consistency_audit() {
             }
             let _: bool = state.pop_top_overlay();
             let _: FrameStats = settle_app_animations(&mut app);
-            state.push_overlay(OverlayLayer::ModelsModal);
+            state.open_models_settings();
             let _: FrameStats = settle_app_animations(&mut app);
             all_violations.extend(collect_strict_ui_consistency_violations(
                 &app,
@@ -1462,10 +1462,12 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     wave9_assert_audit(&app, "mobile-320x640-dark-theme-tap");
     wave9_click_or_tap_node(&mut app, SHELL_BTN_HISTORY, true);
     assert!(state.get_tablet_history_drawer_open().get_untracked());
-    wave9_click_or_tap_node(&mut app, HIST_NAV_SCHEDULES, true);
+    assert!(wave9_find_visible_a11y_node(&app, HIST_NAV_SCHEDULES).is_none());
+    let plugins_nav_label: &str = t(AppLocale::En, I18N_KEY_NAV_PLUGINS);
+    wave9_click_or_tap_node(&mut app, plugins_nav_label, true);
     assert_eq!(
         state.get_active_plugin_view_id().get_untracked(),
-        VIEW_ID_BUILTIN_SCHEDULES
+        VIEW_ID_CORE_PLUGINS
     );
     assert!(!state.get_tablet_history_drawer_open().get_untracked());
     wave9_assert_audit(&app, "mobile-history-tap-navigation");
@@ -1564,9 +1566,12 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
         .get_model_form_model_id()
         .set("wave9-smoke".to_string());
     state.save_model_form_and_activate().unwrap();
-    state.push_overlay(OverlayLayer::ModelsModal);
+    state.open_models_settings();
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(state.get_models_modal_open().get_untracked());
+    assert!(
+        state.get_settings_modal_open().get_untracked()
+            && state.get_settings_active_tab().get_untracked() == 1
+    );
     wave9_click_or_tap_node(&mut app, MOD_BTN_ADD, false);
     assert!(state.get_model_form_open().get_untracked());
     assert!(state.get_model_form_base_url().get_untracked().is_empty());
@@ -1617,20 +1622,20 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     );
     wave9_assert_audit(&app, "desktop-models-edit-save");
     wave9_press_key(&mut app, KeyCode::Escape, Modifiers::default());
-    assert!(!state.get_models_modal_open().get_untracked());
-    state.push_overlay(OverlayLayer::ModelsModal);
+    assert!(!state.get_settings_modal_open().get_untracked());
+    state.open_models_settings();
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(state.get_models_modal_open().get_untracked());
+    assert!(state.get_settings_modal_open().get_untracked());
     assert!(scene_visible_text_contains(&app, "Wave9 Renamed"));
-    let dialog: NodeId = wave9_find_visible_a11y_node(&app, MOD_MODAL_TITLE)
-        .expect("[wave9-interaction] models dialog");
+    let dialog: NodeId = wave9_find_visible_a11y_node(&app, SHELL_MODAL_SETTINGS_TITLE)
+        .expect("[wave9-interaction] settings dialog");
     let dialog_bounds: Rect =
-        wave9_node_bounds(&app, dialog).expect("[wave9-interaction] models dialog bounds");
+        wave9_node_bounds(&app, dialog).expect("[wave9-interaction] settings dialog bounds");
     click_at(&mut app, (dialog_bounds.get_x() - 8.0).max(2.0), 410.0);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
-        !state.get_models_modal_open().get_untracked(),
-        "[wave9-interaction] backdrop click did not dismiss models"
+        !state.get_settings_modal_open().get_untracked(),
+        "[wave9-interaction] backdrop click did not dismiss settings"
     );
     wave9_click_or_tap_node(&mut app, HIST_BTN_SETTINGS, false);
     wave9_resize(&mut app, 320, 640, mobile_safe);

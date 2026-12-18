@@ -100,7 +100,7 @@ fn mount_template_button(
 /// # Returns
 ///
 /// - `NodeId` - Mounted Profiles tab container.
-fn mount_profiles_tab(
+pub(crate) fn mount_profiles_tab(
     state: &AgentClientState,
     profiles_sig: Signal<SubAgentConfigStore>,
     scheduler: AsyncSubAgentScheduler,
@@ -220,6 +220,21 @@ fn mount_profiles_tab(
                     tokens: cur_tok
                 }
             };
+            let enabled_badge: NodeId = view! {
+                EuvBadge {
+                    label: if prof.get_enabled() {
+                        SWARM_BADGE_ROLE_ON.to_string()
+                    } else {
+                        SWARM_BADGE_ROLE_OFF.to_string()
+                    }
+                    tone: if prof.get_enabled() {
+                        EuvTone::Success
+                    } else {
+                        EuvTone::Neutral
+                    }
+                    tokens: cur_tok
+                }
+            };
             let prof_for_spawn: SubAgentProfile = prof.clone();
             let st_spawn: AgentClientState = st_cards.clone();
             let sched_spawn: AsyncSubAgentScheduler = sched_cards.clone();
@@ -290,6 +305,38 @@ fn mount_profiles_tab(
                     on_click: on_edit_prof
                 }
             };
+            let tog_name: String = prof.get_name().clone();
+            let sched_tog: AsyncSubAgentScheduler = sched_cards.clone();
+            let st_tog: AgentClientState = st_cards.clone();
+            let on_toggle_prof = move |_: &Event| {
+                let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+                if let Some(target) = next
+                    .get_mut_profiles()
+                    .iter_mut()
+                    .find(|p: &&mut SubAgentProfile| p.get_name().as_str() == tog_name.as_str())
+                {
+                    let flipped: bool = !target.get_enabled();
+                    let _: &mut SubAgentProfile = target.set_enabled(flipped);
+                    sched_tog.define_dynamic_profile(target.clone());
+                }
+                let clean: SubAgentConfigStore = next.sanitized();
+                st_tog.save_subagent_config_store(clean.clone());
+                let _: bool = profiles_sig.set(clean);
+            };
+            let toggle_btn: NodeId = view! {
+                EuvButton {
+                    label: if prof.get_enabled() {
+                        SWARM_BADGE_ROLE_OFF.to_string()
+                    } else {
+                        SWARM_BADGE_ROLE_ON.to_string()
+                    }
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    fill(true)
+                    on_click: on_toggle_prof
+                }
+            };
             let del_name: String = prof.get_name().clone();
             let sched_del: AsyncSubAgentScheduler = sched_cards.clone();
             let st_del: AgentClientState = st_cards.clone();
@@ -319,19 +366,15 @@ fn mount_profiles_tab(
                 Space::Gap(Length::Number(SPACE_XS))
                 Flex::Shrink(FlexFactor::None)
             };
-            let card_action_cell_style: Style = style! {
-                Flex::Grow(FlexFactor::One)
-                Flex::Shrink(FlexFactor::One)
-                Flex::Basis(Length::Number(0.0))
-                Width::Min(Length::Number(0.0))
-                Flex::Direction(FlexDirection::Column)
-            };
-            let header_right_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Center)
-                Space::Gap(Length::Number(SPACE_XS))
-                Flex::Shrink(FlexFactor::None)
+            let actions_grid: NodeId = view! {
+                EuvResponsiveGrid {
+                    tokens: cur_tok
+                    cols_compact: 2
+                    cols_medium: 4
+                    cols_expanded: 4
+                    gap: SPACE_XS
+                    children: vec![spawn_btn, edit_btn, toggle_btn, del_btn]
+                }
             };
             let card_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -365,26 +408,13 @@ fn mount_profiles_tab(
                         { role_badge }
                         { ws_badge }
                         { ro_badge }
+                        { enabled_badge }
                     }
                     text {
                         style: meta_style
                         { summary_line }
                     }
-                    row {
-                        style: header_right_style
-                        column {
-                            style: card_action_cell_style
-                            { spawn_btn }
-                        }
-                        column {
-                            style: card_action_cell_style
-                            { edit_btn }
-                        }
-                        column {
-                            style: card_action_cell_style
-                            { del_btn }
-                        }
-                    }
+                    { actions_grid }
                 }
             };
             nodes.push(card);
@@ -532,14 +562,22 @@ fn mount_profiles_tab(
             workspace_mode_from_idx(prof_ws_idx.get_untracked()),
             prof_read_only.get_untracked(),
         );
+        let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+        let preserved_enabled: bool = next
+            .get_profiles()
+            .iter()
+            .find(|existing: &&SubAgentProfile| {
+                existing.get_name().as_str() == prof.get_name().trim()
+            })
+            .map(|existing: &SubAgentProfile| existing.get_enabled())
+            .unwrap_or(true);
         let _: &mut SubAgentProfile = prof
             .set_description(prompt_text.clone())
             .set_model_profile_id(prof_model.get_untracked())
             .set_system_prompt(prompt_text)
-            .set_enabled(true)
+            .set_enabled(preserved_enabled)
             .set_can_delegate(true);
         let clean_prof: SubAgentProfile = prof.sanitized();
-        let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
         next.upsert_profile(clean_prof.clone());
         let clean_store: SubAgentConfigStore = next.sanitized();
         scheduler.define_dynamic_profile(clean_prof.clone());

@@ -59,8 +59,6 @@ pub enum OverlayLayer {
     MobileFilesDrawer,
     /// Settings & Peer Interop configuration modal.
     SettingsModal,
-    /// Atomic Custom Model configuration modal.
-    ModelsModal,
     /// Read-only Code & Git Diff viewer (wide modal on Desktop/Tablet, fullscreen page on Mobile).
     CodeViewer,
     /// Unified `Cmd+K` Command Palette fuzzy-searching enabled plugin commands, views, models, and files.

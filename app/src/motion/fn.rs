@@ -294,7 +294,8 @@ pub(crate) fn animate_modal_enter(
     } else {
         MOTION_OVERLAY_FROM_OPACITY
     };
-    tree.cancel_subtree_transitions(backdrop);
+    tree.cancel_node_transitions(backdrop);
+    tree.cancel_node_transitions(dialog);
     if let Some(node) = tree.get_node_mut(backdrop) {
         let style_mut: &mut Style = node.get_mut_style();
         let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);

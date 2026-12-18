@@ -992,12 +992,12 @@ where
                     .clamp(1, VOICE_DOWNLOAD_PARALLEL_WORKERS.min(2))
                     .min(pending_arc.len());
                 let (tx, rx): (
-                    Sender<VoiceDownloadChunkResult>,
+                    SyncSender<VoiceDownloadChunkResult>,
                     Receiver<VoiceDownloadChunkResult>,
-                ) = channel();
+                ) = sync_channel(effective_workers);
                 let mut workers: Vec<JoinHandle<()>> = Vec::with_capacity(effective_workers);
                 for _ in 0..effective_workers {
-                    let tx_w: Sender<VoiceDownloadChunkResult> = tx.clone();
+                    let tx_w: SyncSender<VoiceDownloadChunkResult> = tx.clone();
                     let pending_w: Arc<Vec<usize>> = Arc::clone(&pending_arc);
                     let cursor_w: Arc<AtomicUsize> = Arc::clone(&cursor);
                     let abort_w: Arc<AtomicBool> = Arc::clone(&abort_flag);
