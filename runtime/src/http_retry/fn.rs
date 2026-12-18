@@ -384,3 +384,276 @@ where
         }
     }
 }
+
+/// Copies an HTTP response body from `reader` directly to `dest_file` (or into an in-memory buffer) while reporting byte progress.
+///
+/// # Arguments
+///
+/// - `&mut R` - Body stream reader (raw or chunk-decoded).
+/// - `Option<u64>` - Optional exact `Content-Length` limit (`None` reads until EOF).
+/// - `Option<&mut File>` - Optional open temporary destination file receiving streamed bytes.
+/// - `&dyn Fn(u64, u64)` - Progress callback invoked with `(downloaded_bytes, total_bytes)`.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Empty vector when written to disk, or accumulated response bytes when in memory.
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_stream_body<R>(
+    reader: &mut R,
+    expected_len: Option<u64>,
+    mut dest_file: Option<&mut File>,
+    on_progress: &dyn Fn(u64, u64),
+    cancel_flag: &AtomicBool,
+) -> Result<Vec<u8>, String>
+where
+    R: Read,
+{
+    let total_hint: u64 = expected_len.unwrap_or(0);
+    let mut mem_buf: Vec<u8> = Vec::new();
+    let mut chunk: [u8; STREAM_GET_BUF_BYTES] = [0u8; STREAM_GET_BUF_BYTES];
+    let mut downloaded: u64 = 0;
+    loop {
+        if let Some(limit) = expected_len
+            && downloaded >= limit
+        {
+            break;
+        }
+        let max_read: usize = match expected_len {
+            Some(limit) => usize::try_from(limit.saturating_sub(downloaded))
+                .unwrap_or(STREAM_GET_BUF_BYTES)
+                .min(STREAM_GET_BUF_BYTES),
+            None => STREAM_GET_BUF_BYTES,
+        };
+        if max_read == 0 {
+            break;
+        }
+        if cancel_flag.load(Ordering::Acquire) {
+            return Err(HTTP_ERR_CANCELLED.to_string());
+        }
+        let n: usize = reader
+            .read(&mut chunk[..max_read])
+            .map_err(|err: io::Error| {
+                if err.kind() == ErrorKind::TimedOut {
+                    HTTP_ERR_STREAM_STALLED.to_string()
+                } else {
+                    format!("read streaming HTTP body failed: {err}")
+                }
+            })?;
+        if cancel_flag.load(Ordering::Acquire) {
+            return Err(HTTP_ERR_CANCELLED.to_string());
+        }
+        if n == 0 {
+            break;
+        }
+        let slice_bytes: &[u8] = &chunk[..n];
+        if let Some(file) = dest_file.as_deref_mut() {
+            file.write_all(slice_bytes)
+                .map_err(|err: io::Error| format!("write streamed download failed: {err}"))?;
+        } else {
+            mem_buf.extend_from_slice(slice_bytes);
+        }
+        downloaded = downloaded.saturating_add(n as u64);
+        on_progress(downloaded, total_hint);
+    }
+    if let Some(limit) = expected_len
+        && downloaded < limit
+    {
+        return Err(HTTP_ERR_CONTENT_LENGTH_MISMATCH.to_string());
+    }
+    if let Some(file) = dest_file {
+        file.flush()
+            .map_err(|err: io::Error| format!("flush streamed download failed: {err}"))?;
+    }
+    Ok(mem_buf)
+}
+
+/// Streams an HTTP/HTTPS `GET` request directly to `dest_path` (atomically via a sibling `.part` file) or into memory, reusing the crate's TLS/socket stack and following redirects.
+///
+/// Falls back cleanly to [`HttpClient`] when outbound proxy environment variables are configured.
+///
+/// # Arguments
+///
+/// - `&str` - Absolute `http://` or `https://` URL to fetch.
+/// - `Option<&Path>` - Optional destination file path; when `Some`, bytes stream straight to disk and `Ok(Vec::new())` is returned.
+/// - `&dyn Fn(u64, u64)` - Progress callback invoked with `(downloaded_bytes, total_bytes)`.
+/// - `&AtomicBool` - Cooperative cancellation flag aborting stalled or in-flight transfers.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Empty vector when written to `dest_path`, or response bytes when `None`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn stream_http_get(
+    url: &str,
+    dest_path: Option<&Path>,
+    on_progress: &dyn Fn(u64, u64),
+    cancel_flag: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    if cancel_flag.load(Ordering::Acquire) {
+        return Err(HTTP_ERR_CANCELLED.to_string());
+    }
+    let accept_val: &str = if dest_path.is_none() && url.contains(STREAM_GET_GITHUB_API_MARKER) {
+        HTTP_ACCEPT_GITHUB_JSON
+    } else {
+        HTTP_ACCEPT_ANY
+    };
+    if has_http_proxy_env() {
+        let client: HttpClient = HttpClient::builder()
+            .timeout(STREAM_GET_PROXY_TIMEOUT_SECS.saturating_mul(1_000))
+            .connect_timeout(STREAM_GET_CONNECT_TIMEOUT_SECS.saturating_mul(1_000))
+            .redirect(STREAM_GET_MAX_REDIRECTS)
+            .decode(false)
+            .build();
+        let policy: HttpRetryPolicy = HttpRetryPolicy::default_download();
+        let resp: HttpResponse = send_http_with_retry(&policy, cancel_flag, url, || {
+            let mut req: RequestBuilder = client.get(url);
+            let _: &mut RequestBuilder = req.header(HTTP_HEADER_USER_AGENT, STREAM_GET_USER_AGENT);
+            let _: &mut RequestBuilder = req.header(HTTP_HEADER_ACCEPT, accept_val);
+            req.send()
+        })?;
+        let status: u16 = u16::try_from(resp.get_status_code()).unwrap_or(500);
+        if !(200..300).contains(&status) {
+            return Err(format_http_status_error(url, status, &resp.text()));
+        }
+        let body: &[u8] = resp.bytes();
+        let total: u64 = body.len() as u64;
+        if let Some(target) = dest_path {
+            AgentConfigStore::write_file_atomically(target, body, None, false)?;
+            on_progress(total, total);
+            return Ok(Vec::new());
+        }
+        on_progress(total, total);
+        return Ok(body.to_vec());
+    }
+    let mut current_url: String = url.trim().to_string();
+    for _ in 0..=STREAM_GET_MAX_REDIRECTS {
+        if cancel_flag.load(Ordering::Acquire) {
+            return Err(HTTP_ERR_CANCELLED.to_string());
+        }
+        let parsed: ParsedStreamUrl = parse_stream_http_url(&current_url)?;
+        let mut stream: LiveHttpStream = connect_live_http_stream(
+            &parsed,
+            Duration::from_secs(STREAM_GET_CONNECT_TIMEOUT_SECS),
+        )?;
+        let req_head: String = format!(
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {STREAM_GET_USER_AGENT}\r\nAccept: {accept_val}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+            parsed.path_and_query, parsed.host_header
+        );
+        stream
+            .write_all(req_head.as_bytes())
+            .map_err(|err: io::Error| format!("write HTTP GET request failed: {err}"))?;
+        stream
+            .flush()
+            .map_err(|err: io::Error| format!("flush HTTP GET request failed: {err}"))?;
+        let idle_timeout: Duration =
+            Duration::from_millis((STREAM_GET_MAX_IDLE_TIMEOUTS as u64).saturating_mul(250));
+        let cancel_reader: CancelAwareStreamReader<'_, LiveHttpStream> = CancelAwareStreamReader {
+            inner: stream,
+            cancel_flag,
+            idle_timeout,
+        };
+        let mut reader: BufReader<CancelAwareStreamReader<'_, LiveHttpStream>> =
+            BufReader::new(cancel_reader);
+        let (status, headers): (u16, HashMap<String, String>) =
+            match read_http_response_head(&mut reader) {
+                Ok(pair) => {
+                    if cancel_flag.load(Ordering::Acquire) {
+                        return Err(HTTP_ERR_CANCELLED.to_string());
+                    }
+                    pair
+                }
+                Err(err) => {
+                    if cancel_flag.load(Ordering::Acquire) {
+                        return Err(HTTP_ERR_CANCELLED.to_string());
+                    }
+                    return Err(err);
+                }
+            };
+        let is_redirect: bool = (301..=303).contains(&status) || status == 307 || status == 308;
+        if is_redirect {
+            let Some(location) = headers.get(HTTP_HEADER_LOCATION) else {
+                return Err(HTTP_ERR_MISSING_REDIRECT_LOCATION.to_string());
+            };
+            current_url = resolve_stream_redirect_url(&parsed, location);
+            continue;
+        }
+        let is_chunked: bool = headers
+            .get(HTTP_HEADER_TRANSFER_ENCODING)
+            .is_some_and(|v: &String| v.to_ascii_lowercase().contains(HTTP_ENCODING_CHUNKED));
+        let expected_len: Option<u64> = if is_chunked {
+            None
+        } else {
+            headers
+                .get(HTTP_HEADER_CONTENT_LENGTH)
+                .and_then(|v: &String| v.trim().parse::<u64>().ok())
+        };
+        if !(200..300).contains(&status) {
+            let mut err_buf: Vec<u8> = vec![0u8; HTTP_ERROR_SNIPPET_MAX_CHARS.saturating_mul(2)];
+            let read_n: usize = reader.read(&mut err_buf).unwrap_or(0);
+            let err_text: String = String::from_utf8_lossy(&err_buf[..read_n]).into_owned();
+            return Err(format_http_status_error(&current_url, status, &err_text));
+        }
+        if let Some(target) = dest_path {
+            if let Some(parent) = target.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent).map_err(|err: io::Error| {
+                    format!("create download parent dir failed: {err}")
+                })?;
+            }
+            let pid: u32 = process::id();
+            let part_name: String = format!(
+                "{}.{pid}.{STREAM_GET_PART_SUFFIX}",
+                target
+                    .file_name()
+                    .and_then(|n: &OsStr| n.to_str())
+                    .unwrap_or(STREAM_GET_PART_SUFFIX)
+            );
+            let part_path: PathBuf = target
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(part_name);
+            let mut file: File = File::create(&part_path)
+                .map_err(|err: io::Error| format!("create temp download file failed: {err}"))?;
+            let copy_res: Result<Vec<u8>, String> = if is_chunked {
+                let mut chunked: HttpChunkedReader<
+                    BufReader<CancelAwareStreamReader<'_, LiveHttpStream>>,
+                > = HttpChunkedReader::new(reader);
+                copy_stream_body(
+                    &mut chunked,
+                    None,
+                    Some(&mut file),
+                    on_progress,
+                    cancel_flag,
+                )
+            } else {
+                copy_stream_body(
+                    &mut reader,
+                    expected_len,
+                    Some(&mut file),
+                    on_progress,
+                    cancel_flag,
+                )
+            };
+            drop(file);
+            if let Err(err) = copy_res {
+                let _: io::Result<()> = fs::remove_file(&part_path);
+                return Err(err);
+            }
+            fs::rename(&part_path, target).map_err(|err: io::Error| {
+                let _: io::Result<()> = fs::remove_file(&part_path);
+                format!("commit streamed download failed: {err}")
+            })?;
+            return Ok(Vec::new());
+        }
+        return if is_chunked {
+            let mut chunked: HttpChunkedReader<
+                BufReader<CancelAwareStreamReader<'_, LiveHttpStream>>,
+            > = HttpChunkedReader::new(reader);
+            copy_stream_body(&mut chunked, None, None, on_progress, cancel_flag)
+        } else {
+            copy_stream_body(&mut reader, expected_len, None, on_progress, cancel_flag)
+        };
+    }
+    Err(HTTP_ERR_TOO_MANY_REDIRECTS.to_string())
+}

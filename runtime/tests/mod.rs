@@ -13,18 +13,23 @@ mod long_task_e2e;
 mod mcp_client;
 mod omni_and_llm_contracts;
 mod omni_tools;
+mod orchestrator;
 mod pairing;
 mod plugin_exec;
 mod preferences_store;
 mod privacy_export;
 mod progressive_loader;
 mod recovery;
+mod sandbox;
 mod scheduler;
 mod skills;
+mod snapshot_store;
 mod swarm_runner;
 mod sync_lock;
 mod vision_capture;
 mod voice;
+mod voice_backends_cov;
+mod voice_installer_cov;
 mod web_wire_parity;
 mod workspace;
 
@@ -36,6 +41,8 @@ use std::{
 };
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use super::{scheduler::shared_scheduler_runtime, swarm_runner::shared_subagent_runtime};
 use common::r#fn::{init_sample_git_repo, make_temp_dir};
 use euv_agent_kernel::{DynamicImportOutcome, SamplePluginKind};
 use serde_json::json;

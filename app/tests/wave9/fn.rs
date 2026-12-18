@@ -1462,7 +1462,7 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     wave9_assert_audit(&app, "mobile-320x640-dark-theme-tap");
     wave9_click_or_tap_node(&mut app, SHELL_BTN_HISTORY, true);
     assert!(state.get_tablet_history_drawer_open().get_untracked());
-    assert!(wave9_find_visible_a11y_node(&app, HIST_NAV_SCHEDULES).is_none());
+    assert!(wave9_find_visible_a11y_node(&app, "Scheduled Tasks").is_none());
     let plugins_nav_label: &str = t(AppLocale::En, I18N_KEY_NAV_PLUGINS);
     wave9_click_or_tap_node(&mut app, plugins_nav_label, true);
     assert_eq!(

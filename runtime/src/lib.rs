@@ -17,14 +17,17 @@ mod http_retry;
 mod llm;
 mod mcp_client;
 mod omni_tools;
+mod orchestrator;
 mod pairing;
 mod plugin_exec;
 mod preferences_store;
 mod privacy_export;
 mod progressive_loader;
 mod recovery;
+mod sandbox;
 mod scheduler;
 mod skills;
+mod snapshot_store;
 mod swarm_runner;
 mod sync_lock;
 mod vision_capture;
@@ -37,16 +40,16 @@ mod tests;
 
 pub use {
     a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
-    coordination::*, engine::*, http_retry::*, llm::*, mcp_client::*, omni_tools::*, pairing::*,
-    plugin_exec::*, preferences_store::*, privacy_export::*, progressive_loader::*, recovery::*,
-    scheduler::*, skills::*, swarm_runner::*, sync_lock::*, vision_capture::*, voice::*,
-    workspace::*,
+    coordination::*, engine::*, http_retry::*, llm::*, mcp_client::*, omni_tools::*,
+    orchestrator::*, pairing::*, plugin_exec::*, preferences_store::*, privacy_export::*,
+    progressive_loader::*, recovery::*, sandbox::*, scheduler::*, skills::*, snapshot_store::*,
+    swarm_runner::*, sync_lock::*, vision_capture::*, voice::*, workspace::*,
 };
 
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 use std::ffi::c_int;
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
@@ -58,7 +61,6 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     num::{NonZeroUsize, ParseIntError},
     panic::{AssertUnwindSafe, catch_unwind},
-    pin::Pin,
     process::{
         self, Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
     },
@@ -83,9 +85,10 @@ use std::{
     mem::take,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Component, Path, PathBuf},
+    pin::Pin,
     str::SplitWhitespace,
     sync::{
-        Arc, OnceLock,
+        Arc, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::Duration,
@@ -122,7 +125,7 @@ use {
             futures::Notified,
             mpsc::{UnboundedReceiver, UnboundedSender, error::SendError, unbounded_channel},
         },
-        task::block_in_place,
-        time::timeout,
+        task::{AbortHandle, block_in_place},
+        time::{self, timeout},
     },
 };

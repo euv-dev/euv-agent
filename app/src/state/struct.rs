@@ -1127,6 +1127,49 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) workspace_tree_refresh_rx: Rc<RefCell<Option<Receiver<AsyncWorkspaceTreeRefresh>>>>,
+    /// Reactive newest-first metadata list of persisted snapshots for the active conversation thread.
+    #[get(type(copy))]
+    pub(crate) active_thread_snapshots: Signal<Vec<SessionSnapshotSummary>>,
+    /// In-memory per-thread snapshot cache mirroring `<data_dir>/snapshots/<thread>.json` (and acting as primary store in headless/`wasm32` mode).
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) thread_snapshot_cache: ThreadSnapshotCache,
+    /// Monotonic sequence counter guaranteeing unique snapshot IDs within the same millisecond.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) snapshot_seq: Rc<Cell<u64>>,
+    /// Optional latest orchestrator workflow checkpoint identifier attached to new session snapshots.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) active_orchestrator_checkpoint_id: Rc<RefCell<Option<String>>>,
+    /// Optional serialized orchestrator workflow checkpoint JSON attached to new session snapshots.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) active_orchestrator_checkpoint_json: Rc<RefCell<Option<String>>>,
+    /// Non-blocking GitHub Release updater managing checks, streaming downloads, SHA-256 verification, and installer launch.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) release_updater: ReleaseUpdaterSlot,
+    /// Latest immutable UI-facing snapshot of the GitHub Release updater driving Settings and the header progress pill.
+    #[get(type(copy))]
+    pub(crate) release_update_snapshot: Signal<ReleaseUpdateSnapshot>,
+    /// Optional `WasmDynamicManager` bound to the active `App`'s `DynamicUpdateHub` for `.wasm` hot updates.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) wasm_dynamic_manager: WasmDynamicManagerSlot,
+    /// Timestamp of the last mobile frame wakeup emitted solely for an active voice/release download (throttles `needs_frame`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) last_download_frame_pump: Rc<Cell<Option<Instant>>>,
+    /// Cross-platform fail-closed execution sandbox policy evaluator, planner, and audit log.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) sandbox_engine: SandboxEngine,
+    /// Optional active or checkpoint-restored DAG workflow orchestrator for `/plan`, `/run workflow`, and `/cancel`.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) active_workflow_engine: WorkflowEngineSlot,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.

@@ -1165,3 +1165,46 @@ pub(crate) enum DynamicExprToken {
     /// Dot `.` for postfix property access on indexed expressions.
     Dot,
 }
+
+/// Host UI side effect emitted synchronously during [`DynamicUiBlock::execute_logic_pipeline_with_effects`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum DynamicLogicSideEffect {
+    /// Opens an embedded web view sheet targeting `url` with display `title`.
+    OpenWebView {
+        /// Resolved target URL string.
+        url: String,
+        /// Resolved sheet title string.
+        title: String,
+    },
+    /// Closes any currently open embedded dynamic web view sheet.
+    CloseWebView,
+    /// Copies `text` to the host clipboard.
+    CopyText {
+        /// Resolved text payload to copy.
+        text: String,
+    },
+    /// Submits a resolved prompt or slash command back to the active session.
+    SendPrompt {
+        /// Resolved prompt text.
+        prompt: String,
+    },
+    /// Requests an asynchronous HTTP GET fetch whose parsed body is stored under `target_key`.
+    HttpFetch {
+        /// Resolved target URL string.
+        url: String,
+        /// State key updated when the fetch completes.
+        target_key: String,
+    },
+    /// Clears the active per-app toast banner (emitted on `ResetState`).
+    ClearToast,
+    /// Displays a transient toast notification string.
+    Toast {
+        /// Resolved toast message text.
+        message: String,
+    },
+    /// Records a structured custom UI telemetry event.
+    EmitEvent {
+        /// Emitted dynamic UI event record.
+        record: DynamicUiEventRecord,
+    },
+}

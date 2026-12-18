@@ -239,8 +239,6 @@ def generate_ios_host_project(
         host_lib_rs,
         "use euv_example::ShowcaseState;",
         (
-            "use std::path::Path;\n"
-            "use std::sync::Arc;\n"
             "use euv_agent_app::{AgentClientState, VoiceEngineHandle};\n"
             "unsafe extern \"C\" {\n"
             "    fn euv_agent_ios_take_picked_attachment_path(out_buf: *mut u8, out_cap: usize) -> i32;\n"
@@ -301,13 +299,13 @@ def generate_ios_host_project(
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "    _state: ShowcaseState,",
+        "    state: ShowcaseState," if "    state: ShowcaseState," in host_lib_rs else "    _state: ShowcaseState,",
         "    state: AgentClientState,\n    pending_foreground_sync: bool,",
         "ios host_lib state field",
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "        _state: state,",
+        "        _state: state," if "        _state: state," in host_lib_rs else "        state,",
         "        state,\n        pending_foreground_sync: false,",
         "ios host_lib state init",
     )
@@ -340,20 +338,30 @@ def generate_ios_host_project(
         ),
         "ios host_lib panic-safe lifecycle dispatch",
     )
+    ios_needs_old = (
+        "    if h.width == 0\n"
+        "        || h.height == 0\n"
+        "        || h.app.has_pending_work()\n"
+        "        || h.state.has_pending_async_work()\n"
+        "    {"
+        if "|| h.state.has_pending_async_work()" in host_lib_rs
+        else "    if h.width == 0 || h.height == 0 || h.app.has_pending_work() {"
+    )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "    if h.width == 0 || h.height == 0 || h.app.has_pending_work() {",
+        ios_needs_old,
         (
             "    if h.width == 0\n"
             "        || h.height == 0\n"
             "        || h.pending_foreground_sync\n"
             "        || h.app.has_pending_work()\n"
-            "        || AgentClientState::has_mobile_background_work(&h.state)\n"
-            "        || h.state.has_pending_mobile_runtime_work()\n"
+            "        || h.state.should_pump_mobile_frame()\n"
             "    {"
         ),
         "ios host_lib needs_frame poll",
     )
+    if "h.state.poll_async_loads()" in host_lib_rs:
+        host_lib_rs = host_lib_rs.replace("h.state.poll_async_loads()", "h.state.poll_mobile_runtime()")
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {\n        return 0;\n    };",
@@ -1303,6 +1311,52 @@ def generate_ios_host_project(
         ),
         "ios main.m startup locale export",
     )
+    if '@"notify_progress"' not in main_m:
+        main_m = replace_exact(
+            main_m,
+            '        } else if ([k isEqualToString:@"clipboard"]) {',
+            (
+                '        } else if ([k isEqualToString:@"notify_progress"]) {\n'
+                "            UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];\n"
+                '            NSArray<NSString *> *parts = [a1 componentsSeparatedByString:@"|"];\n'
+                '            NSString *rawId = (parts.count > 0 && parts[0].length > 0) ? parts[0] : @"euv-update";\n'
+                '            NSString *state = (parts.count > 2) ? parts[2] : @"active";\n'
+                '            NSString *title = (parts.count > 3) ? [[parts subarrayWithRange:NSMakeRange(3, parts.count - 3)] componentsJoinedByString:@"|"] : @"Updating";\n'
+                '            NSString *ident = [@"euv-progress-" stringByAppendingString:rawId];\n'
+                '            if ([state isEqualToString:@"cancel"]) {\n'
+                "                [center removeDeliveredNotificationsWithIdentifiers:@[ident]];\n"
+                "                [center removePendingNotificationRequestsWithIdentifiers:@[ident]];\n"
+                "            } else {\n"
+                '                BOOL ongoing = [state isEqualToString:@"active"];\n'
+                "                [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)\n"
+                "                                      completionHandler:^(BOOL granted, NSError * _Nullable err) {\n"
+                "                    if (granted) {\n"
+                "                        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];\n"
+                '                        content.title = title.length > 0 ? title : @"Updating";\n'
+                "                        content.body = a2;\n"
+                "                        content.sound = ongoing ? nil : [UNNotificationSound defaultSound];\n"
+                "                        UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident content:content trigger:nil];\n"
+                "                        [center addNotificationRequest:req withCompletionHandler:nil];\n"
+                "                    }\n"
+                "                }];\n"
+                "            }\n"
+                '        } else if ([k isEqualToString:@"install_package"]) {\n'
+                "            NSURL *targetUrl = [NSURL URLWithString:a1];\n"
+                "            NSString *scheme = targetUrl.scheme.lowercaseString;\n"
+                '            if (targetUrl && ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {\n'
+                "                [[UIApplication sharedApplication] openURL:targetUrl options:@{} completionHandler:nil];\n"
+                "            } else {\n"
+                "                UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];\n"
+                "                UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];\n"
+                '                content.title = @"Update Downloaded";\n'
+                '                content.body = @"iOS restricts unsigned local installs. Open the GitHub release or TestFlight to install.";\n'
+                '                UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:@"euv-ios-install-note" content:content trigger:nil];\n'
+                "                [center addNotificationRequest:req withCompletionHandler:nil];\n"
+                "            }\n"
+                '        } else if ([k isEqualToString:@"clipboard"]) {'
+            ),
+            "ios main.m notify_progress/install_package fallback",
+        )
 
     src_dir = build_dir / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
@@ -1349,7 +1403,7 @@ def generate_ios_host_project(
         'opt-level = "s"\n'
         'lto = "thin"\n'
         "codegen-units = 1\n"
-        'panic = "abort"\n'
+        'panic = "unwind"\n'
         f"{patch_block}"
     )
 

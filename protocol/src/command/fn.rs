@@ -14,6 +14,9 @@ pub(crate) fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
     if trimmed.is_empty() {
         return Ok(AgentCommand::Prompt(String::new()));
     }
+    if let Some(escaped) = unescape_command_prefix(trimmed) {
+        return Ok(AgentCommand::Prompt(escaped));
+    }
     if let Some(shell_cmd) = trimmed.strip_prefix('!') {
         let cmd_clean: &str = shell_cmd.trim();
         if cmd_clean.is_empty() {
@@ -55,7 +58,7 @@ pub(crate) fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
         }
         CMD_ASK => Ok(AgentCommand::Permissions(Some(PermissionMode::AskAlways))),
         CMD_AUTO => Ok(AgentCommand::Permissions(Some(PermissionMode::AutoSafe))),
-        CMD_PLAN => Ok(AgentCommand::Plan),
+        CMD_PLAN => Ok(AgentCommand::Plan(opt_non_empty(rest))),
         CMD_MODEL => {
             if rest.is_empty() {
                 return Ok(AgentCommand::Model(None));
@@ -117,7 +120,8 @@ pub(crate) fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
         } else {
             Some(rest.to_string())
         })),
-        CMD_CLEAR | CMD_RESET | CMD_NEW => Ok(AgentCommand::Clear),
+        CMD_CLEAR | CMD_RESET => Ok(AgentCommand::Clear),
+        CMD_NEW => Ok(AgentCommand::NewSession),
         CMD_STATUS | CMD_CONTEXT | CMD_COST | CMD_USAGE => Ok(AgentCommand::Status),
         CMD_DIFF => Ok(AgentCommand::Diff(if rest.is_empty() {
             None
@@ -155,9 +159,21 @@ pub(crate) fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
                 content: content_part.to_string(),
             })
         }
-        CMD_EXEC | CMD_RUN => {
+        CMD_EXEC => {
             if rest.is_empty() {
                 return Err(ERR_CMD_MISSING_ARG.to_string());
+            }
+            Ok(AgentCommand::ExecShell(rest.to_string()))
+        }
+        CMD_RUN => {
+            if rest.is_empty() {
+                return Ok(AgentCommand::RunWorkflow(None));
+            }
+            let mut r_tokens: SplitWhitespace<'_> = rest.split_whitespace();
+            let first: &str = r_tokens.next().unwrap_or("");
+            if first.eq_ignore_ascii_case(SUBCMD_WORKFLOW) {
+                let tail: &str = rest.get(first.len()..).unwrap_or("").trim();
+                return Ok(AgentCommand::RunWorkflow(opt_non_empty(tail)));
             }
             Ok(AgentCommand::ExecShell(rest.to_string()))
         }
@@ -173,7 +189,8 @@ pub(crate) fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
             }
             Ok(AgentCommand::Search(rest.to_string()))
         }
-        CMD_RULES | CMD_MEMORY => Ok(AgentCommand::Rules),
+        CMD_RULES => Ok(AgentCommand::Rules),
+        CMD_MEMORY => Ok(AgentCommand::Memory(opt_non_empty(rest))),
         CMD_SKILLS => Ok(AgentCommand::Skills),
         CMD_MCP => Ok(AgentCommand::Mcp),
         CMD_SKILL => {
@@ -215,13 +232,405 @@ pub(crate) fn parse_agent_command(raw: &str) -> Result<AgentCommand, String> {
         }
         CMD_PEERS | CMD_SYNC => Ok(AgentCommand::Peers),
         CMD_SETTINGS => Ok(AgentCommand::Settings),
-        CMD_THEME => Ok(AgentCommand::Theme(if rest.is_empty() {
-            None
-        } else {
-            Some(rest.to_string())
-        })),
+        CMD_THEME => Ok(AgentCommand::Theme(opt_non_empty(rest))),
+        CMD_LANG | CMD_LANGUAGE => Ok(AgentCommand::Lang(opt_non_empty(rest))),
+        CMD_WORKSPACE | CMD_CD => Ok(AgentCommand::Workspace(opt_non_empty(rest))),
+        CMD_SNAPSHOT => Ok(AgentCommand::Snapshot(opt_non_empty(rest))),
+        CMD_SNAPSHOTS => Ok(AgentCommand::Snapshots),
+        CMD_ROLLBACK => Ok(AgentCommand::Rollback(opt_non_empty(rest))),
+        CMD_SANDBOX => Ok(AgentCommand::Sandbox(opt_non_empty(rest))),
+        CMD_CANCEL | CMD_STOP => Ok(AgentCommand::Cancel(opt_non_empty(rest))),
+        CMD_RETRY => Ok(AgentCommand::Retry(opt_non_empty(rest))),
+        CMD_EXPORT => Ok(AgentCommand::Export(opt_non_empty(rest))),
+        CMD_PLUGINS => Ok(AgentCommand::Plugins(opt_non_empty(rest))),
+        CMD_UPDATE => Ok(AgentCommand::Update(opt_non_empty(rest))),
         CMD_HELP => Ok(AgentCommand::Help),
-        _ => Err(ERR_CMD_UNKNOWN.to_string()),
+        _ => Err(format_unknown_command_error(&head, &[])),
+    }
+}
+
+/// Converts a string slice into `Some(String)` when non-empty, or `None` otherwise.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed argument slice.
+///
+/// # Returns
+///
+/// - `Option<String>` - Owned slice when non-empty.
+#[must_use]
+fn opt_non_empty(raw: &str) -> Option<String> {
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw.to_string())
+    }
+}
+
+/// Unescapes leading literal-prompt escape sequences (`//...`, `\/...`, `\!...`) into a plain prompt string.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed input text.
+///
+/// # Returns
+///
+/// - `Option<String>` - Unescaped plain prompt text when escaped, or `None` for normal input.
+#[must_use]
+pub(crate) fn unescape_command_prefix(trimmed: &str) -> Option<String> {
+    if let Some(rest) = trimmed.strip_prefix("//") {
+        return Some(format!("/{rest}"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("\\/") {
+        return Some(format!("/{rest}"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("\\!") {
+        return Some(format!("!{rest}"));
+    }
+    None
+}
+
+/// Computes bounded Damerau-Levenshtein edit distance between two ASCII-lowercased command tokens.
+///
+/// # Arguments
+///
+/// - `&str` - First lowercase token.
+/// - `&str` - Second lowercase token.
+///
+/// # Returns
+///
+/// - `usize` - Edit distance including adjacent transpositions.
+#[must_use]
+fn damerau_levenshtein(a: &str, b: &str) -> usize {
+    let a_bytes: &[u8] = a.as_bytes();
+    let b_bytes: &[u8] = b.as_bytes();
+    let m: usize = a_bytes.len();
+    let n: usize = b_bytes.len();
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let cols: usize = n + 1;
+    let mut dp: Vec<usize> = vec![0usize; (m + 1) * cols];
+    for i in 0..=m {
+        dp[i * cols] = i;
+    }
+    for (j, cell) in dp.iter_mut().enumerate().take(n + 1) {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost: usize = usize::from(a_bytes[i - 1] != b_bytes[j - 1]);
+            let del: usize = dp[(i - 1) * cols + j] + 1;
+            let ins: usize = dp[i * cols + (j - 1)] + 1;
+            let sub: usize = dp[(i - 1) * cols + (j - 1)] + cost;
+            let mut best: usize = del.min(ins).min(sub);
+            if i > 1
+                && j > 1
+                && a_bytes[i - 1] == b_bytes[j - 2]
+                && a_bytes[i - 2] == b_bytes[j - 1]
+            {
+                let trans: usize = dp[(i - 2) * cols + (j - 2)] + 1;
+                best = best.min(trans);
+            }
+            dp[i * cols + j] = best;
+        }
+    }
+    dp[m * cols + n]
+}
+
+/// Returns up to three closest known slash command suggestions for an unrecognized trigger.
+///
+/// # Arguments
+///
+/// - `&str` - Unknown slash command head (with or without leading `/`).
+/// - `&[String]` - Optional additional runtime/plugin slash command triggers.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Closest matching command triggers sorted by edit distance then length.
+#[must_use]
+pub(crate) fn suggest_similar_commands(unknown: &str, extra_triggers: &[String]) -> Vec<String> {
+    let needle: String = unknown.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let needle_body: &str = needle.trim_start_matches('/');
+    let max_dist: usize = MAX_CMD_SUGGESTION_DISTANCE.min(needle_body.len().max(1));
+    let mut scored: Vec<(usize, usize, String)> = Vec::new();
+    let mut candidates: Vec<&str> =
+        Vec::with_capacity(ALL_KNOWN_SLASH_COMMANDS.len() + extra_triggers.len());
+    candidates.extend_from_slice(ALL_KNOWN_SLASH_COMMANDS);
+    for extra in extra_triggers.iter() {
+        candidates.push(extra.as_str());
+    }
+    for cand in candidates {
+        let cand_lc: String = cand.trim().to_ascii_lowercase();
+        let cand_body: &str = cand_lc.trim_start_matches('/');
+        if cand_body.is_empty() || cand_lc == needle {
+            continue;
+        }
+        let dist: usize = damerau_levenshtein(needle_body, cand_body);
+        let prefix_hit: bool = !needle_body.is_empty()
+            && cand_body.starts_with(needle_body)
+            && cand_body.len() <= needle_body.len() + 6;
+        if (dist <= max_dist || prefix_hit)
+            && !scored
+                .iter()
+                .any(|(_, _, existing): &(usize, usize, String)| existing == cand)
+        {
+            let rank_dist: usize = if prefix_hit { dist.min(1) } else { dist };
+            scored.push((rank_dist, cand.len(), cand.to_string()));
+        }
+    }
+    scored.sort_by(
+        |lhs: &(usize, usize, String), rhs: &(usize, usize, String)| {
+            lhs.0
+                .cmp(&rhs.0)
+                .then(lhs.1.cmp(&rhs.1))
+                .then(lhs.2.cmp(&rhs.2))
+        },
+    );
+    scored.truncate(3);
+    scored
+        .into_iter()
+        .map(|(_, _, cmd): (usize, usize, String)| cmd)
+        .collect()
+}
+
+/// Formats an actionable unknown-command error incorporating closest fuzzy suggestions when found.
+///
+/// # Arguments
+///
+/// - `&str` - Unrecognized slash command trigger.
+/// - `&[String]` - Optional additional runtime/plugin slash command triggers.
+///
+/// # Returns
+///
+/// - `String` - Actionable error diagnostic containing suggested commands if any.
+#[must_use]
+pub(crate) fn format_unknown_command_error(unknown: &str, extra_triggers: &[String]) -> String {
+    let suggestions: Vec<String> = suggest_similar_commands(unknown, extra_triggers);
+    if suggestions.is_empty() {
+        return ERR_CMD_UNKNOWN.to_string();
+    }
+    let formatted: String = suggestions
+        .iter()
+        .map(|s: &String| format!("`{s}`"))
+        .collect::<Vec<String>>()
+        .join(", ");
+    format!(
+        "unknown slash command `{unknown}`. Did you mean {formatted}? Run /help to view supported commands"
+    )
+}
+
+/// Splits a single line of chained slash commands separated by `&&` or `;` outside quotes and escapes when the next segment starts with `/`.
+///
+/// Shell-forwarding commands (`/exec`, `/run`, `/git`, `/edit`, `/search`) and `!<cmd>` are returned intact so shell operators are never altered.
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed single input line starting with `/`.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered unescaped command segments.
+fn split_chained_slash_line(line: &str) -> Vec<String> {
+    let head: String = line
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if RAW_SHELL_CHAIN_PREFIXES.contains(&head.as_str()) {
+        return vec![line.to_string()];
+    }
+    let bytes: &[u8] = line.as_bytes();
+    let len: usize = bytes.len();
+    let mut out: Vec<String> = Vec::new();
+    let mut current: String = String::new();
+    let mut quote: Option<u8> = None;
+    let mut i: usize = 0;
+    while i < len {
+        let ch: u8 = bytes[i];
+        if quote.is_none() && ch == b'\\' && i + 1 < len {
+            let next_ch: u8 = bytes[i + 1];
+            if next_ch == b';' || next_ch == b'&' {
+                current.push(next_ch as char);
+                i += 2;
+                continue;
+            }
+        }
+        if let Some(q) = quote {
+            if ch == b'\\' && i + 1 < len {
+                if let Some(slice_str) = line.get(i..i + 2) {
+                    current.push_str(slice_str);
+                }
+                i += 2;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            let ch_len: usize = line
+                .get(i..)
+                .and_then(|s: &str| s.chars().next())
+                .map(|c: char| c.len_utf8())
+                .unwrap_or(1);
+            if let Some(slice_str) = line.get(i..i + ch_len) {
+                current.push_str(slice_str);
+            }
+            i += ch_len;
+            continue;
+        }
+        if ch == b'"' || ch == b'\'' {
+            quote = Some(ch);
+            current.push(ch as char);
+            i += 1;
+            continue;
+        }
+        let sep_len: usize = if ch == b';' {
+            1
+        } else if line
+            .get(i..)
+            .is_some_and(|s: &str| s.starts_with(CMD_CHAIN_AND))
+        {
+            CMD_CHAIN_AND.len()
+        } else {
+            0
+        };
+        if sep_len > 0 {
+            let rest_after: &str = line.get(i + sep_len..).unwrap_or("").trim_start();
+            let cur_trim: &str = current.trim();
+            if !cur_trim.is_empty() && rest_after.starts_with('/') && !rest_after.starts_with("//")
+            {
+                let seg_head: String = cur_trim
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if !RAW_SHELL_CHAIN_PREFIXES.contains(&seg_head.as_str()) {
+                    out.push(cur_trim.to_string());
+                    current.clear();
+                    i += sep_len;
+                    while i < len && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    let tail_remaining: &str = line.get(i..).unwrap_or("");
+                    let tail_head: String = tail_remaining
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if RAW_SHELL_CHAIN_PREFIXES.contains(&tail_head.as_str()) {
+                        out.push(tail_remaining.trim().to_string());
+                        return out;
+                    }
+                    continue;
+                }
+            }
+        }
+        let ch_len: usize = line
+            .get(i..)
+            .and_then(|s: &str| s.chars().next())
+            .map(|c: char| c.len_utf8())
+            .unwrap_or(1);
+        if let Some(slice_str) = line.get(i..i + ch_len) {
+            current.push_str(slice_str);
+        }
+        i += ch_len;
+    }
+    let tail: &str = current.trim();
+    if !tail.is_empty() {
+        out.push(tail.to_string());
+    }
+    out
+}
+
+/// Splits raw composer input into an ordered sequence of individual slash commands and/or plain prompts, supporting escaping, multi-line command batches, and `&&`/`;` chaining.
+///
+/// Escaped inputs (`//...`, `\/...`, `\!...`) remain a single literal prompt without splitting.
+/// Plain multi-line prompts (including Markdown code fences) are never split.
+///
+/// # Arguments
+///
+/// - `&str` - Raw composer input string.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered entries to dispatch sequentially inside one session.
+#[must_use]
+pub(crate) fn split_command_batch(raw: &str) -> Vec<String> {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    if unescape_command_prefix(trimmed).is_some() {
+        return vec![trimmed.to_string()];
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    if lines.len() == 1 {
+        if trimmed.starts_with('/') {
+            return split_chained_slash_line(trimmed);
+        }
+        return vec![trimmed.to_string()];
+    }
+    let first_trim: &str = lines.first().copied().unwrap_or("").trim();
+    let starts_with_cmd: bool = (first_trim.starts_with('/')
+        && unescape_command_prefix(first_trim).is_none())
+        || first_trim.starts_with('!');
+    if !starts_with_cmd {
+        return vec![trimmed.to_string()];
+    }
+    let first_head: String = first_trim
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if first_head == CMD_EDIT {
+        return vec![trimmed.to_string()];
+    }
+    let mut entries: Vec<String> = Vec::new();
+    let mut prompt_buf: Vec<&str> = Vec::new();
+    let mut in_fence: bool = false;
+    for raw_line in lines {
+        let lt: &str = raw_line.trim();
+        if lt.starts_with(CMD_FENCE_MARKER) {
+            in_fence = !in_fence;
+            prompt_buf.push(raw_line);
+            continue;
+        }
+        if in_fence {
+            prompt_buf.push(raw_line);
+            continue;
+        }
+        if lt.is_empty() {
+            if !prompt_buf.is_empty() {
+                prompt_buf.push(raw_line);
+            }
+            continue;
+        }
+        let is_cmd_line: bool =
+            (lt.starts_with('/') && unescape_command_prefix(lt).is_none()) || lt.starts_with('!');
+        if is_cmd_line && prompt_buf.is_empty() {
+            if lt.starts_with('/') {
+                entries.extend(split_chained_slash_line(lt));
+            } else {
+                entries.push(lt.to_string());
+            }
+        } else {
+            prompt_buf.push(raw_line);
+        }
+    }
+    let trailing_prompt: String = prompt_buf.join("\n").trim().to_string();
+    if !trailing_prompt.is_empty() {
+        entries.push(trailing_prompt);
+    }
+    if entries.is_empty() {
+        vec![trimmed.to_string()]
+    } else {
+        entries
     }
 }
 
@@ -484,9 +893,15 @@ pub(crate) fn default_command_catalog() -> Vec<CommandCatalogItem> {
                 CMD_CONTEXT.to_string(),
                 CMD_COMPACT.to_string(),
                 CMD_CLEAR.to_string(),
+                CMD_NEW.to_string(),
+                CMD_CANCEL.to_string(),
+                CMD_RETRY.to_string(),
+                CMD_EXPORT.to_string(),
                 CMD_HELP.to_string(),
             ],
-            CMD_STATUS.to_string(),
+            format!(
+                "{CMD_STATUS} | {CMD_NEW} | {CMD_CLEAR} | {CMD_COMPACT} | {CMD_CANCEL} | {CMD_RETRY} | {CMD_EXPORT}"
+            ),
             CAT_SESSION.to_string(),
             CAT_SESSION.to_string(),
             vec![
@@ -494,6 +909,40 @@ pub(crate) fn default_command_catalog() -> Vec<CommandCatalogItem> {
                 HARNESS_LABEL_CODEX.to_string(),
                 HARNESS_LABEL_AGY.to_string(),
             ],
+        ),
+        CommandCatalogItem::new(
+            CMD_SNAPSHOT.to_string(),
+            vec![CMD_SNAPSHOTS.to_string(), CMD_ROLLBACK.to_string()],
+            format!("{CMD_SNAPSHOT} [label|list|delete <id>] | {CMD_ROLLBACK} [id|latest|N]"),
+            CAT_SESSION.to_string(),
+            CAT_SESSION.to_string(),
+            vec![HARNESS_LABEL_NATIVE.to_string()],
+        ),
+        CommandCatalogItem::new(
+            CMD_SANDBOX.to_string(),
+            vec![CMD_PLAN.to_string(), CMD_RUN.to_string()],
+            format!(
+                "{CMD_SANDBOX} [status|mode|audit|check] | {CMD_PLAN} [spec] | {CMD_RUN} [workflow|<cmd>]"
+            ),
+            CAT_EXECUTION.to_string(),
+            CAT_EXECUTION.to_string(),
+            vec![HARNESS_LABEL_NATIVE.to_string()],
+        ),
+        CommandCatalogItem::new(
+            CMD_THEME.to_string(),
+            vec![
+                CMD_LANG.to_string(),
+                CMD_WORKSPACE.to_string(),
+                CMD_PLUGINS.to_string(),
+                CMD_SETTINGS.to_string(),
+                CMD_UPDATE.to_string(),
+            ],
+            format!(
+                "{CMD_THEME} [light|dark|system] | {CMD_LANG} [tag] | {CMD_WORKSPACE} [path] | {CMD_PLUGINS} | {CMD_UPDATE} [check]"
+            ),
+            CAT_SESSION.to_string(),
+            CAT_SESSION.to_string(),
+            vec![HARNESS_LABEL_NATIVE.to_string()],
         ),
     ]
 }

@@ -151,7 +151,10 @@ fn parse_agent_command_covers_all_slash_branches_and_validation_errors() {
         AgentCommand::parse("/auto").unwrap(),
         AgentCommand::Permissions(Some(PermissionMode::AutoSafe))
     );
-    assert_eq!(AgentCommand::parse("/plan").unwrap(), AgentCommand::Plan);
+    assert_eq!(
+        AgentCommand::parse("/plan").unwrap(),
+        AgentCommand::Plan(None)
+    );
     assert_eq!(
         AgentCommand::parse("/model").unwrap(),
         AgentCommand::Model(None)

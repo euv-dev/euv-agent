@@ -256,6 +256,7 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
     <uses-sdk android:minSdkVersion="{MIN_SDK_LEVEL}" android:targetSdkVersion="{api_level}" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -648,16 +649,17 @@ def generate_host_project(
     )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "    _state: ShowcaseState,",
+        "    state: ShowcaseState," if "    state: ShowcaseState," in host_lib_rs else "    _state: ShowcaseState,",
         "    state: AgentClientState,",
         "host_lib state field",
     )
-    host_lib_rs = replace_exact(
-        host_lib_rs,
-        "        _state: state,",
-        "        state,",
-        "host_lib state init",
-    )
+    if "        _state: state," in host_lib_rs:
+        host_lib_rs = replace_exact(
+            host_lib_rs,
+            "        _state: state,",
+            "        state,",
+            "host_lib state init",
+        )
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    let Ok((mut app, state)) = ShowcaseState::create_app_for_platform(",
@@ -670,24 +672,32 @@ def generate_host_project(
         "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.sync_active_thread_snapshot();\n        self.state.persist_threads_store();\n        self.state.stop_local_peer_host();",
         "host_lib drop hook",
     )
+    needs_frame_old = (
+        "        || h.app.has_pending_work()\n        || h.state.has_pending_async_work()\n        || Context::is_frame_needed()"
+        if "|| h.state.has_pending_async_work()" in host_lib_rs
+        else "        || h.app.has_pending_work()\n        || Context::is_frame_needed()"
+    )
     host_lib_rs = replace_exact(
         host_lib_rs,
-        "        || h.app.has_pending_work()\n        || Context::is_frame_needed()",
-        "        || h.app.has_pending_work()\n        || AgentClientState::has_mobile_background_work(&h.state)\n        || h.state.has_pending_mobile_runtime_work()\n        || Context::is_frame_needed()",
+        needs_frame_old,
+        "        || h.app.has_pending_work()\n        || h.state.should_pump_mobile_frame()\n        || Context::is_frame_needed()",
         "host_lib needs_frame poll",
     )
-    host_lib_rs = replace_exact(
-        host_lib_rs,
-        "    let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));",
-        "    let _: bool = h.state.poll_mobile_runtime();\n    let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));",
-        "host_lib surface step poll",
-    )
-    host_lib_rs = replace_exact(
-        host_lib_rs,
-        "        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);\n        h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))",
-        "        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);\n        let _: bool = h.state.poll_mobile_runtime();\n        h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))",
-        "host_lib direct/int step poll",
-    )
+    if "h.state.poll_async_loads()" in host_lib_rs:
+        host_lib_rs = host_lib_rs.replace("h.state.poll_async_loads()", "h.state.poll_mobile_runtime()")
+    else:
+        host_lib_rs = replace_exact(
+            host_lib_rs,
+            "    let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));",
+            "    let _: bool = h.state.poll_mobile_runtime();\n    let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));",
+            "host_lib surface step poll",
+        )
+        host_lib_rs = replace_exact(
+            host_lib_rs,
+            "        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);\n        h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))",
+            "        let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);\n        let _: bool = h.state.poll_mobile_runtime();\n        h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))",
+            "host_lib direct/int step poll",
+        )
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };\n    h.app.dispatch_system_event(ev);",
@@ -1396,6 +1406,112 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         ),
         "bridge background/resume/picker native declarations",
     )
+    for imp in (
+        "import android.app.PendingIntent;",
+        "import android.content.pm.PackageInstaller;",
+        "import java.io.FileInputStream;",
+        "import java.io.InputStream;",
+        "import java.io.OutputStream;",
+    ):
+        if imp not in bridge_java:
+            bridge_java = replace_exact(
+                bridge_java,
+                "import java.io.File;",
+                f"{imp}\nimport java.io.File;",
+                f"bridge import {imp}",
+            )
+    if "DOWNLOAD_CHANNEL_ID" not in bridge_java:
+        bridge_java = replace_exact(
+            bridge_java,
+            '    private static final String CHANNEL_ID = "euv_native_alerts";',
+            '    private static final String CHANNEL_ID = "euv_native_alerts";\n    private static final String DOWNLOAD_CHANNEL_ID = "euv_downloads";',
+            "bridge download channel id",
+        )
+    if 'case "notify_progress":' not in bridge_java:
+        bridge_java = replace_exact(
+            bridge_java,
+            '                    case "permission": {',
+            (
+                '                    case "notify_progress": {\n'
+                "                        NotificationManager nm = (NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);\n"
+                "                        if (nm == null) { break; }\n"
+                '                        String[] parts = a1.split("\\\\|", 4);\n'
+                '                        String rawId = (parts.length > 0 && !parts[0].isEmpty()) ? parts[0] : "euv-update";\n'
+                "                        int pct = -1;\n"
+                "                        if (parts.length > 1) {\n"
+                "                            try { pct = Integer.parseInt(parts[1]); } catch (NumberFormatException ignored) { pct = -1; }\n"
+                "                        }\n"
+                '                        String state = (parts.length > 2) ? parts[2] : "active";\n'
+                '                        String title = (parts.length > 3 && !parts[3].isEmpty()) ? parts[3] : "Updating";\n'
+                "                        int nid = 40000 + (rawId.hashCode() & 0x0FFF);\n"
+                '                        if ("cancel".equals(state)) { nm.cancel(nid); break; }\n'
+                '                        NotificationChannel ch = new NotificationChannel(DOWNLOAD_CHANNEL_ID, "Downloads & Updates", NotificationManager.IMPORTANCE_LOW);\n'
+                "                        ch.setSound(null, null);\n"
+                "                        ch.enableVibration(false);\n"
+                "                        nm.createNotificationChannel(ch);\n"
+                '                        boolean ongoing = "active".equals(state);\n'
+                "                        int icon = ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done;\n"
+                "                        Notification.Builder b = new Notification.Builder(act, DOWNLOAD_CHANNEL_ID)\n"
+                "                            .setSmallIcon(icon).setContentTitle(title).setContentText(a2)\n"
+                "                            .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing);\n"
+                "                        if (ongoing) { b.setProgress(100, pct >= 0 ? Math.min(100, pct) : 0, pct < 0); }\n"
+                "                        nm.notify(nid, b.build());\n"
+                "                        break;\n"
+                "                    }\n"
+                '                    case "permission": {'
+            ),
+            "bridge notify_progress fallback",
+        )
+    if 'case "install_package":' not in bridge_java:
+        bridge_java = replace_exact(
+            bridge_java,
+            '                    case "permission": {',
+            (
+                '                    case "install_package": {\n'
+                '                        if (!a1.toLowerCase().endsWith(".apk")) { break; }\n'
+                "                        File apkFile = new File(a1);\n"
+                "                        if (!apkFile.isFile()) { break; }\n"
+                "                        if (Build.VERSION.SDK_INT >= 26 && !act.getPackageManager().canRequestPackageInstalls()) {\n"
+                '                            Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + act.getPackageName()));\n'
+                "                            permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);\n"
+                "                            act.startActivity(permIntent);\n"
+                '                            Toast.makeText(act, "Allow app installs, then tap Install Now", Toast.LENGTH_LONG).show();\n'
+                "                            break;\n"
+                "                        }\n"
+                "                        final Activity installAct = act;\n"
+                "                        final File sourceApk = apkFile;\n"
+                "                        Thread installerThread = new Thread(() -> {\n"
+                "                            PackageInstaller.Session session = null;\n"
+                "                            try {\n"
+                "                                PackageInstaller pi = installAct.getPackageManager().getPackageInstaller();\n"
+                "                                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);\n"
+                "                                params.setSize(sourceApk.length());\n"
+                "                                session = pi.openSession(pi.createSession(params));\n"
+                "                                try (InputStream in = new FileInputStream(sourceApk);\n"
+                '                                     OutputStream out = session.openWrite("base.apk", 0, sourceApk.length())) {\n'
+                "                                    byte[] buf = new byte[32768];\n"
+                "                                    int n;\n"
+                "                                    while ((n = in.read(buf)) >= 0) { out.write(buf, 0, n); }\n"
+                "                                    session.fsync(out);\n"
+                "                                }\n"
+                "                                Intent cb = new Intent(installAct, installAct.getClass());\n"
+                '                                cb.setAction(installAct.getPackageName() + ".INSTALL_RESULT");\n'
+                "                                cb.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);\n"
+                "                                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);\n"
+                "                                session.commit(PendingIntent.getActivity(installAct, 4099, cb, flags).getIntentSender());\n"
+                "                            } catch (Throwable err) {\n"
+                '                                Log.w("euv-native", "APK install failed: " + err.getMessage());\n'
+                "                                if (session != null) { try { session.abandon(); } catch (Throwable ignored) {} }\n"
+                "                            }\n"
+                '                        }, "euv-apk-installer");\n'
+                "                        installerThread.setDaemon(true);\n"
+                "                        installerThread.start();\n"
+                "                        break;\n"
+                "                    }\n"
+                '                    case "permission": {'
+            ),
+            "bridge install_package fallback",
+        )
 
     activity_java = activity_java_tmpl
     activity_java = replace_exact(activity_java, "package dev.euv.showcase;", f"package {PACKAGE_ID};", "activity package")
@@ -1543,6 +1659,28 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            return false;\n"
             "        }\n"
             "    }\n\n"
+            "    private void copyFileAtomic(File src, File dst, byte[] buf) throws java.io.IOException {\n"
+            '        File tmp = new File(dst.getParentFile(), dst.getName() + ".migrate.tmp");\n'
+            "        try (FileInputStream in = new FileInputStream(src);\n"
+            "             FileOutputStream out = new FileOutputStream(tmp)) {\n"
+            "            int read;\n"
+            "            while ((read = in.read(buf)) > 0) {\n"
+            "                out.write(buf, 0, read);\n"
+            "            }\n"
+            "            out.getFD().sync();\n"
+            "        } catch (java.io.IOException ioe) {\n"
+            "            tmp.delete();\n"
+            "            throw ioe;\n"
+            "        }\n"
+            "        long srcMtime = src.lastModified();\n"
+            "        if (srcMtime > 0L) {\n"
+            "            tmp.setLastModified(srcMtime);\n"
+            "        }\n"
+            "        if (!tmp.renameTo(dst)) {\n"
+            "            tmp.delete();\n"
+            '            throw new java.io.IOException("rename failed for " + dst.getName());\n'
+            "        }\n"
+            "    }\n\n"
             "    private void migrateDirectoryNonDestructive(File src, File dst) {\n"
             "        if (src == null || dst == null || !src.exists() || !src.isDirectory()) {\n"
             "            return;\n"
@@ -1567,18 +1705,29 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            if (child.isDirectory()) {\n"
             "                migrateDirectoryNonDestructive(child, target);\n"
             "            } else if (child.isFile()) {\n"
-            '                if (name.endsWith(".tmp") || name.endsWith(".part") || target.exists()) {\n'
+            '                if (name.endsWith(".tmp") || name.endsWith(".part") || name.endsWith(".bak")) {\n'
             "                    continue;\n"
             "                }\n"
-            "                try (FileInputStream in = new FileInputStream(child);\n"
-            "                     FileOutputStream out = new FileOutputStream(target)) {\n"
-            "                    int read;\n"
-            "                    while ((read = in.read(buf)) > 0) {\n"
-            "                        out.write(buf, 0, read);\n"
+            "                boolean replacing = target.exists() && target.isFile();\n"
+            "                if (replacing) {\n"
+            "                    long srcLen = child.length();\n"
+            "                    long dstLen = target.length();\n"
+            "                    if (srcLen == 0L && dstLen > 0L) {\n"
+            "                        continue;\n"
             "                    }\n"
-            "                    out.flush();\n"
+            "                    long srcMod = child.lastModified();\n"
+            "                    long dstMod = target.lastModified();\n"
+            "                    if (srcMod < dstMod || (srcMod == dstMod && dstLen > 0L)) {\n"
+            "                        continue;\n"
+            "                    }\n"
+            "                    try {\n"
+            '                        copyFileAtomic(target, new File(dst, name + ".bak"), buf);\n'
+            "                    } catch (Throwable ignored) {}\n"
+            "                }\n"
+            "                try {\n"
+            "                    copyFileAtomic(child, target, buf);\n"
             "                } catch (Throwable t) {\n"
-            '                    Log.w("euv-storage", "Migration copy skipped for " + name + ": " + t.getMessage());\n'
+            '                    Log.w("euv-storage", "Migration merge skipped for " + name + ": " + t.getMessage());\n'
             "                }\n"
             "            }\n"
             "        }\n"
@@ -1617,6 +1766,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '                android.system.Os.setenv("EUV_AGENT_NATIVE_LIB_DIR", nativeLibDir, true);\n'
             "            }\n"
             "        } catch (Throwable ignored) {}\n"
+            "        SharedPreferences storagePrefs = getSharedPreferences(\"euv_agent_storage_prefs\", MODE_PRIVATE);\n"
+            "        String lastRoot = storagePrefs.getString(\"last_storage_root_v1\", null);\n"
             "        File persistentRoot = canonicalPersistentRoot();\n"
             '        File dataDir = new File(persistentRoot, ".euv-agent");\n'
             '        File workspaceDir = new File(persistentRoot, "workspace");\n'
@@ -1629,6 +1780,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '                    migrateDirectoryNonDestructive(new File(appFiles, ".euv-agent"), dataDir);\n'
             '                    migrateDirectoryNonDestructive(new File(appFiles, ".agents"), agentsDir);\n'
             "                    String rootPath = persistentRoot.getAbsolutePath();\n"
+            "                    if (lastRoot != null && !lastRoot.isEmpty() && !lastRoot.equals(rootPath) && !lastRoot.equals(appFilesDir)) {\n"
+            "                        File prevRoot = new File(lastRoot);\n"
+            '                        migrateDirectoryNonDestructive(new File(prevRoot, ".euv-agent"), dataDir);\n'
+            '                        migrateDirectoryNonDestructive(new File(prevRoot, ".agents"), agentsDir);\n'
+            "                    }\n"
+            '                    storagePrefs.edit().putString("last_storage_root_v1", rootPath).apply();\n'
             '                    android.system.Os.setenv("EUV_AGENT_HOME", rootPath, true);\n'
             '                    android.system.Os.setenv("HOME", rootPath, true);\n'
             '                    android.system.Os.setenv("EUV_AGENT_WORKSPACE", workspaceDir.getAbsolutePath(), true);\n'
@@ -1638,6 +1795,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            } catch (Throwable t) {\n"
             '                Log.w("euv-storage", "Persistent shared storage init fell back to app sandbox: " + t.getMessage());\n'
             "            }\n"
+            "        }\n"
+            "        boolean prevReadable = true;\n"
+            "        if (lastRoot != null && !lastRoot.isEmpty() && !lastRoot.equals(appFilesDir)) {\n"
+            "            File prevData = new File(lastRoot, \".euv-agent\");\n"
+            "            prevReadable = prevData.isDirectory() && prevData.canRead();\n"
+            "            if (prevReadable) {\n"
+            '                migrateDirectoryNonDestructive(prevData, new File(appFiles, ".euv-agent"));\n'
+            '                migrateDirectoryNonDestructive(new File(lastRoot, ".agents"), new File(appFiles, ".agents"));\n'
+            "            } else {\n"
+            '                Log.w("euv-storage", "Previous storage root unreadable on cold start; preserving root guard: " + lastRoot);\n'
+            "            }\n"
+            "        }\n"
+            "        if (lastRoot == null || lastRoot.isEmpty() || prevReadable) {\n"
+            '            storagePrefs.edit().putString("last_storage_root_v1", appFilesDir).apply();\n'
             "        }\n"
             "        try {\n"
             '            android.system.Os.setenv("EUV_AGENT_HOME", appFilesDir, true);\n'
@@ -3747,7 +3918,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         'opt-level = "s"\n'
         'lto = "thin"\n'
         "codegen-units = 1\n"
-        'panic = "abort"\n'
+        'panic = "unwind"\n'
         'strip = "symbols"\n'
         f"{sibling_euv_patch}"
     )
@@ -3762,6 +3933,35 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
     (java_pkg_dir / "EuvNativeBridge.java").write_text(bridge_java, encoding="utf-8")
     (java_pkg_dir / "EuvBackgroundWorkService.java").write_text(render_background_work_service_java(), encoding="utf-8")
     (java_pkg_dir / "EuvScreenCaptureService.java").write_text(render_screen_capture_service_java(), encoding="utf-8")
+    if ".INSTALL_RESULT" not in activity_java:
+        if "import android.content.pm.PackageInstaller;" not in activity_java:
+            activity_java = replace_exact(
+                activity_java,
+                "import android.content.pm.PackageManager;",
+                "import android.content.pm.PackageInstaller;\nimport android.content.pm.PackageManager;",
+                "activity PackageInstaller import",
+            )
+        activity_java = replace_exact(
+            activity_java,
+            "        forwardIntentDeepLink(intent);",
+            (
+                '        if (intent != null && (getPackageName() + ".INSTALL_RESULT").equals(intent.getAction())) {\n'
+                "            int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);\n"
+                "            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {\n"
+                "                Intent confirm = (Build.VERSION.SDK_INT >= 33)\n"
+                "                    ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)\n"
+                "                    : intent.getParcelableExtra(Intent.EXTRA_INTENT);\n"
+                "                if (confirm != null) {\n"
+                "                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);\n"
+                "                    startActivity(confirm);\n"
+                "                }\n"
+                "            }\n"
+                "            return;\n"
+                "        }\n"
+                "        forwardIntentDeepLink(intent);"
+            ),
+            "activity INSTALL_RESULT handler fallback",
+        )
     (java_pkg_dir / "EuvActivity.java").write_text(activity_java, encoding="utf-8")
     (build_dir / "AndroidManifest.xml").write_text(render_manifest_xml(version, version_code, api_level), encoding="utf-8")
     write_resources(res_dir, euv_root)

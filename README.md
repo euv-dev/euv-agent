@@ -20,7 +20,7 @@ _Microkernel plugins · Multi-provider LLM tool calling · OS Accessibility Comp
 
 ## Overview
 
-`euv-agent` is a native cross-platform AI agent workbench built with Rust, `euv`, and `euv-ui` targeting macOS, Windows, Linux, iOS, Android, and WebAssembly. Its microkernel architecture cleanly separates zero-OS protocol contracts (including zero-JSON progressive streaming OpenUI-Lang and a fuel-bounded sandboxed `DynamicScriptVm` for interactive `GameCanvas` widgets), 3-tier global/new-session/per-session workspace isolation, permission-gated workspace and voice runtimes, 18 first-party toggleable plugins (including screenshot-free OS Accessibility Computer Use via `xa11y`, multi-role Swarm orchestration, DeepSearch, Long-Term Memory, Replay/Evals, Analytics, and Voice Studio), native mobile camera QR pairing, and an adaptive multi-pane native UI across 11 locales.
+`euv-agent` is a native cross-platform AI agent workbench built with Rust `2024`, `euv`, and `euv-ui` targeting macOS, Windows, Linux, iOS, Android, and WebAssembly. Its microkernel architecture cleanly separates zero-OS protocol contracts (including session snapshot/rollback records, multi-command slash batching and fuzzy suggestions, zero-JSON progressive streaming OpenUI-Lang, and a unified fuel-bounded `DynamicScriptVm` for interactive `GameCanvas` widgets), 3-tier global/new-session/per-session workspace isolation, cross-platform execution sandboxing (`SandboxEngine`), DAG workflow orchestration (`WorkflowEngine`), atomic snapshot persistence (`SessionSnapshotStore`), modular local neural voice runtimes with lazily shared Tokio runtimes, 18 first-party toggleable plugins (including screenshot-free OS Accessibility Computer Use via `xa11y`, multi-role Swarm orchestration, DeepSearch, Long-Term Memory, Replay/Evals, Analytics, and Voice Studio), native mobile camera QR pairing, a built-in GitHub Release updater (supporting `.wasm` dynamic hot updates and matched native installers), and an `EuvErrorBoundary`-guarded adaptive single-entry-point UI with inline input trailing actions across 11 locales.
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,7 @@ cargo run --manifest-path ../euv/Cargo.toml -p euv-cli -- build \
   --target macos --release --installer --app-name "Euv Agent" --bundle-id dev.euv.agent
 ```
 
-Run workspace checks, cold-start non-blank first-frame gate, and 16-rule headless UI verification:
+Run workspace checks, cold-start non-blank first-frame gate, and 19-rule headless UI verification:
 
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
@@ -67,11 +67,11 @@ All five crates inherit their version and Rust 2024 edition from the [workspace 
 
 | Crate                                        | Path        | Responsibility                                                                                             |
 | -------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
-| [`euv-agent-protocol`](./protocol/README.md) | `protocol/` | Zero-OS domain schemas, model/provider configs, permission modes, dynamic UI blocks, Swarm and RPC types   |
-| [`euv-agent-kernel`](./kernel/README.md)     | `kernel/`   | Microkernel plugin registry, capability indexing, lifecycle hooks, command dispatch and external plugin IO |
-| [`euv-agent-runtime`](./runtime/README.md)   | `runtime/`  | Workspace tools, multi-protocol LLM client, local/remote STT/TTS voice engine, Swarm runner and peer RPC   |
-| [`euv-agent-plugins`](./plugins/README.md)   | `plugins/`  | 18 first-party plugins (7 mandatory core + 11 optional including OS Accessibility Computer Use)            |
-| [`euv-agent-app`](./app/README.md)           | `app/`      | Native `euv` + `euv-ui` adaptive desktop/mobile/web client, plugin views and headless UI test suites       |
+| [`euv-agent-protocol`](./protocol/README.md) | `protocol/` | Zero-OS domain schemas, session snapshots, slash-command batching, permissions, dynamic UI, Swarm and RPC types |
+| [`euv-agent-kernel`](./kernel/README.md)     | `kernel/`   | Microkernel plugin registry, capability indexing, lifecycle hooks, command dispatch and external plugin IO      |
+| [`euv-agent-runtime`](./runtime/README.md)   | `runtime/`  | Workspace tools, sandbox, DAG orchestrator, snapshot store, LLM HTTP, modular voice engine, Swarm and peer RPC  |
+| [`euv-agent-plugins`](./plugins/README.md)   | `plugins/`  | 18 first-party plugins (7 mandatory core + 11 optional including OS Accessibility Computer Use)                 |
+| [`euv-agent-app`](./app/README.md)           | `app/`      | Native `euv` + `euv-ui` adaptive workbench, release updater, snapshot inspector, error boundary and UI tests    |
 
 ---
 

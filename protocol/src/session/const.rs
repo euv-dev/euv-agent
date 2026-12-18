@@ -34,6 +34,15 @@ pub const SCHEDULE_RETRY_BACKOFF_MIN_SECS: u64 = 5;
 /// Default base retry backoff delay in seconds (`30s`).
 pub const SCHEDULE_RETRY_BACKOFF_DEFAULT_SECS: u64 = 30;
 
+/// Schema version number persisted inside per-thread session snapshot bundles.
+pub const SESSION_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+
+/// Maximum UTF-8 character count preserved in a user-supplied session snapshot label.
+pub const SESSION_SNAPSHOT_LABEL_MAX_CHARS: usize = 96;
+
+/// Selector keyword resolving to the most recently captured session snapshot.
+pub const SNAPSHOT_SELECTOR_LATEST: &str = "latest";
+
 pub(crate) const OVERLAP_LABEL_SKIP: &str = "Skip";
 pub(crate) const OVERLAP_LABEL_QUEUE: &str = "Queue";
 pub(crate) const RUN_STATE_LABEL_FAILED: &str = "Failed";
@@ -48,3 +57,7 @@ pub(crate) const THREAD_STATUS_LABEL_RUNNING: &str = "Running";
 pub(crate) const THREAD_STATUS_LABEL_AWAITING_APPROVAL: &str = "Approval";
 pub(crate) const THREAD_STATUS_LABEL_COMPLETED: &str = "Done";
 pub(crate) const THREAD_STATUS_LABEL_FAILED: &str = "Failed";
+pub(crate) const SNAPSHOT_TRIGGER_LABEL_MANUAL: &str = "Manual";
+pub(crate) const SNAPSHOT_TRIGGER_LABEL_CLEAR: &str = "Before Clear";
+pub(crate) const SNAPSHOT_TRIGGER_LABEL_COMPACT: &str = "Before Compact";
+pub(crate) const SNAPSHOT_TRIGGER_LABEL_ROLLBACK: &str = "Before Rollback";

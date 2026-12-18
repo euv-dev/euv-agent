@@ -638,25 +638,6 @@ pub const SET_VOICE_ROW_AUTO_READ: &str = "Auto-read replies";
 /// Field label for the speech-to-text recognition language selector.
 pub const SET_VOICE_FIELD_STT_LANG: &str = "STT Language";
 
-/// Section title for live TTS speech testing and error diagnostics.
-pub const SET_SEC_VOICE_TEST_TITLE: &str = "Test Speech";
-
-/// Placeholder for the quick TTS test input inside Settings.
-pub const SET_VOICE_TEST_PLACEHOLDER: &str = "Type text to test speech output...";
-
-/// Primary action button triggering live TTS synthesis playback from Settings.
-pub const SET_VOICE_BTN_TEST_SPEAK: &str = "Test Speak";
-
-/// Action button halting active TTS playback from Settings.
-pub const SET_VOICE_BTN_STOP_SPEAK: &str = "Stop";
-
-/// Default bilingual test phrase spoken when clicking Test Speak with an empty input box.
-pub const SET_VOICE_TEST_SAMPLE: &str =
-    "Hello, text-to-speech playback is ready. 你好，文字转语音播报正常。";
-
-/// Alert heading displayed for live Voice & Audio progress or diagnostic errors.
-pub const SET_VOICE_STATUS_TITLE: &str = "Voice Status";
-
 /// Section title for toggling registered optional plugins inside Extensions & Sync.
 pub const SET_SEC_PLUGINS_TITLE: &str = "Plugins";
 

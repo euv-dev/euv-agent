@@ -127,6 +127,19 @@ pub(crate) fn compute_deadline_ms(timeout_secs: u64, timeout_cap_ms: Option<u64>
     }
 }
 
+/// Returns the lazily initialized process-wide Tokio runtime shared across [`LongRunningScheduleEngine`] instances.
+///
+/// # Returns
+///
+/// - `Option<Arc<Runtime>>` - Shared native Tokio runtime handle when supported by the host OS.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn shared_scheduler_runtime() -> Option<Arc<Runtime>> {
+    SHARED_SCHEDULER_RUNTIME
+        .get_or_init(build_scheduler_runtime)
+        .clone()
+}
+
 /// Builds the dedicated multi-threaded Tokio background runtime for long-running scheduled tasks.
 ///
 /// # Returns
@@ -134,7 +147,7 @@ pub(crate) fn compute_deadline_ms(timeout_secs: u64, timeout_cap_ms: Option<u64>
 /// - `Option<Arc<Runtime>>` - Initialized Tokio runtime handle when supported by the host OS.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub(crate) fn build_scheduler_runtime() -> Option<Arc<Runtime>> {
+fn build_scheduler_runtime() -> Option<Arc<Runtime>> {
     let multi: Result<Runtime, io::Error> = Builder::new_multi_thread()
         .worker_threads(LONG_SCHED_WORKER_THREADS)
         .thread_name(LONG_SCHED_THREAD_NAME)

@@ -27,7 +27,11 @@ pub struct AsyncSubAgentScheduler {
     /// Dynamic semaphore holder capping simultaneous running sub-agents to `max_concurrent_agents`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) concurrency_sem: Arc<RwLock<Arc<Semaphore>>>,
-    /// Dedicated multi-threaded Tokio runtime driving native background sub-agent tasks and `timeout` waits.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) runtime: Option<Arc<Runtime>>,
+}
+
+/// Weakly held profile lookup handle derived from [`AsyncSubAgentScheduler`] without retaining the scheduler or its registered work executor.
+#[derive(Clone, Debug)]
+pub struct SubAgentProfileLookup {
+    /// Weak reference to the owning scheduler's synchronized profile store.
+    pub(crate) inner: Weak<RwLock<AsyncSubAgentSchedulerInner>>,
 }

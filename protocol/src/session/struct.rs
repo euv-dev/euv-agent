@@ -173,3 +173,154 @@ pub struct ScheduledAgentTask {
     #[serde(default)]
     pub(crate) run_history: Vec<ScheduledTaskRunRecord>,
 }
+
+/// Session-scoped configuration values preserved inside a point-in-time [`SessionSnapshotRecord`].
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SessionSnapshotConfig {
+    /// Optional per-session local workspace root directory path.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) workspace_path: Option<String>,
+    /// Optional per-session permission posture override.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) permission_mode: Option<PermissionMode>,
+    /// Optional per-session model provider profile identifier override.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) model_profile_id: Option<String>,
+    /// Optional per-session chat output verbosity override.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) output_level: Option<ChatOutputLevel>,
+    /// Active inline chat execution mode (`Standard`, `Swarm`, `Goal`, `Loop`, `Plan`).
+    #[new(skip)]
+    pub(crate) chat_execution_mode: ChatExecutionMode,
+    /// Execution target binding (`Local` or paired `RemotePc`).
+    #[new(skip)]
+    pub(crate) execution_target: ThreadExecutionTarget,
+}
+
+/// Lightweight metadata view of a persisted [`SessionSnapshotRecord`] for UI lists and `/snapshots`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SessionSnapshotSummary {
+    /// Stable unique snapshot identifier within the owning thread.
+    pub(crate) id: String,
+    /// Identifier of the conversation thread this snapshot belongs to.
+    pub(crate) thread_id: String,
+    /// Optional user-provided or auto-generated human-readable label.
+    pub(crate) label: String,
+    /// Trigger classifying whether the snapshot was manual or automatic before a destructive action.
+    #[get(type(copy))]
+    pub(crate) trigger: SessionSnapshotTrigger,
+    /// Human-readable creation timestamp string.
+    pub(crate) created_at: String,
+    /// Unix epoch creation timestamp in milliseconds for deterministic ordering.
+    #[get(type(copy))]
+    pub(crate) created_epoch_ms: u64,
+    /// Total number of conversation messages captured in the snapshot.
+    #[get(type(copy))]
+    pub(crate) message_count: usize,
+    /// Total number of tool, MCP, command, and skill call records captured.
+    #[get(type(copy))]
+    pub(crate) call_count: usize,
+    /// Whether this snapshot carries an orchestrator workflow checkpoint pointer.
+    #[get(type(copy))]
+    pub(crate) has_orchestrator_checkpoint: bool,
+    /// Optional memory checkpoint identifier captured alongside the snapshot.
+    #[get(skip)]
+    pub(crate) memory_checkpoint_id: Option<String>,
+}
+
+/// Complete atomic point-in-time snapshot of a single conversation thread for reversible rollback.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SessionSnapshotRecord {
+    /// Serialization schema version (`SESSION_SNAPSHOT_SCHEMA_VERSION`).
+    #[get(type(copy))]
+    pub(crate) schema_version: u32,
+    /// Stable unique snapshot identifier.
+    pub(crate) id: String,
+    /// Owning conversation thread identifier.
+    pub(crate) thread_id: String,
+    /// Thread title captured at snapshot time.
+    pub(crate) thread_title: String,
+    /// Human-readable label supplied by the user or generated automatically.
+    pub(crate) label: String,
+    /// Trigger classifying why the snapshot was recorded.
+    #[get(type(copy))]
+    pub(crate) trigger: SessionSnapshotTrigger,
+    /// Formatted creation timestamp string.
+    #[new(skip)]
+    pub(crate) created_at: String,
+    /// Unix epoch creation timestamp in milliseconds.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) created_epoch_ms: u64,
+    /// Ordered conversation messages in canonical protocol form.
+    #[new(skip)]
+    pub(crate) messages: Vec<AgentMessageRecord>,
+    /// Lossless JSON-encoded client message records preserving UI metadata (citations, attachments, token usage, tool calls).
+    #[new(skip)]
+    pub(crate) raw_messages_json: Vec<serde_json::Value>,
+    /// Dynamic AI UI blocks associated with the thread.
+    #[new(skip)]
+    pub(crate) dynamic_blocks: Vec<DynamicUiBlock>,
+    /// Dynamic AI UI blocks indexed by originating message ID.
+    #[new(skip)]
+    pub(crate) message_blocks: BTreeMap<String, Vec<DynamicUiBlock>>,
+    /// Persisted reasoning traces indexed by originating assistant message ID.
+    #[new(skip)]
+    pub(crate) message_reasonings: BTreeMap<String, String>,
+    /// Chronological segment timelines indexed by originating message ID.
+    #[new(skip)]
+    pub(crate) message_timelines: BTreeMap<String, Vec<ChatTimelineSegment>>,
+    /// Persisted tool, shell, MCP, client-control, and skill call history.
+    #[new(skip)]
+    pub(crate) call_records: Vec<AgentCallRecord>,
+    /// Compaction-proof Mission Charter snapshot.
+    #[new(skip)]
+    pub(crate) task_charter: TaskCharter,
+    /// Cumulative coordination metrics snapshot.
+    #[new(skip)]
+    pub(crate) coordination_metrics: CoordinationMetrics,
+    /// Queued follow-up prompts pending at snapshot time.
+    #[new(skip)]
+    pub(crate) queued_prompts: Vec<String>,
+    /// Unsent composer draft text preserved in the snapshot.
+    #[new(skip)]
+    pub(crate) composer_draft: String,
+    /// Session-scoped workspace, permission, model, output-level, mode, and target configuration.
+    #[new(skip)]
+    pub(crate) config: SessionSnapshotConfig,
+    /// Mounted live dynamic UI app states keyed by `app_id`.
+    #[new(skip)]
+    pub(crate) dynamic_ui_state: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    /// Optional memory checkpoint identifier associated with this snapshot.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) memory_checkpoint_id: Option<String>,
+    /// Optional orchestrator workflow checkpoint identifier or workflow ID.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) orchestrator_checkpoint_id: Option<String>,
+    /// Optional serialized orchestrator workflow checkpoint payload.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) orchestrator_checkpoint_json: Option<String>,
+}
+
+/// Versioned container holding all persisted snapshots for a single conversation thread in chronological order (oldest first).
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SessionSnapshotBundle {
+    /// Serialization schema version.
+    #[get(type(copy))]
+    pub(crate) version: u32,
+    /// Owning conversation thread identifier.
+    pub(crate) thread_id: String,
+    /// Ordered list of snapshots (oldest first, newest last).
+    pub(crate) snapshots: Vec<SessionSnapshotRecord>,
+}

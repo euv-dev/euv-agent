@@ -189,39 +189,45 @@ fn eval_dynamic_value_expr_covers_templates_json_expressions_and_fallbacks() {
         ("count".to_string(), Value::from(3)),
         ("payload".to_string(), json!({"ok": true})),
     ]);
-    assert_eq!(eval_dynamic_value_expr(" \t\n ", &state), Value::Null);
     assert_eq!(
-        eval_dynamic_value_expr("Hello {{name}}", &state),
+        DynamicUiBlock::eval_value_expr(" \t\n ", &state),
+        Value::Null
+    );
+    assert_eq!(
+        DynamicUiBlock::eval_value_expr("Hello {{name}}", &state),
         Value::from("Hello Ada".to_string())
     );
     assert_eq!(
-        eval_dynamic_value_expr(r#"{"ok":true}"#, &state),
+        DynamicUiBlock::eval_value_expr(r#"{"ok":true}"#, &state),
         json!({"ok": true})
     );
     assert_eq!(
-        eval_dynamic_value_expr("[1,2]", &state),
+        DynamicUiBlock::eval_value_expr("[1,2]", &state),
         Value::from(vec![Value::from(1), Value::from(2)])
     );
     assert_eq!(
-        eval_dynamic_value_expr("{{payload}}", &state),
+        DynamicUiBlock::eval_value_expr("{{payload}}", &state),
         json!({"ok": true})
     );
     assert_eq!(
-        eval_dynamic_value_expr("state.count + 2", &state),
+        DynamicUiBlock::eval_value_expr("state.count + 2", &state),
         Value::from(5)
     );
-    assert_eq!(eval_dynamic_value_expr("true", &state), Value::Bool(true));
-    assert_eq!(eval_dynamic_value_expr("null", &state), Value::Null);
     assert_eq!(
-        eval_dynamic_value_expr("'hi'", &state),
+        DynamicUiBlock::eval_value_expr("true", &state),
+        Value::Bool(true)
+    );
+    assert_eq!(DynamicUiBlock::eval_value_expr("null", &state), Value::Null);
+    assert_eq!(
+        DynamicUiBlock::eval_value_expr("'hi'", &state),
         Value::from("hi".to_string())
     );
     assert_eq!(
-        eval_dynamic_value_expr("{broken}", &state),
+        DynamicUiBlock::eval_value_expr("{broken}", &state),
         Value::from("{broken}".to_string())
     );
     assert_eq!(
-        eval_dynamic_value_expr("literal", &state),
+        DynamicUiBlock::eval_value_expr("literal", &state),
         Value::from("literal".to_string())
     );
 }
@@ -622,5 +628,46 @@ fn dynamic_logic_ops_full_executes_loops_transforms_handlers_and_syncs_telemetry
             .query_dynamic_ui_events(Some("perf_app"), Some("custom"), 5);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].get_payload(), &json!(155));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn execute_dynamic_logic_ops_full_covers_side_effect_variants() {
+    let dir: PathBuf = env::temp_dir().join("euv-agent-dyn-logic-effects");
+    let _: Result<(), io::Error> = fs::create_dir_all(&dir);
+    let state: AgentClientState = AgentClientState::initialize(
+        dir.clone(),
+        Some(dir.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::default(),
+    );
+    let init_map: BTreeMap<String, Value> = BTreeMap::new();
+    let handlers: BTreeMap<String, Vec<DynamicLogicOp>> = BTreeMap::new();
+    let app_state_sig: Signal<BTreeMap<String, Value>> = Signal::new(init_map.clone());
+    let toast_sig: Signal<String> = Signal::new(String::new());
+    let ops: Vec<DynamicLogicOp> = vec![
+        DynamicLogicOp::CloseWebView,
+        DynamicLogicOp::SendPrompt {
+            prompt_expr: "'   '".to_string(),
+        },
+        DynamicLogicOp::SendPrompt {
+            prompt_expr: "'/lang en'".to_string(),
+        },
+    ];
+    execute_dynamic_logic_ops_full(
+        &ops,
+        app_state_sig,
+        toast_sig,
+        &state,
+        0,
+        (
+            &handlers,
+            &init_map,
+            &BTreeMap::new(),
+            "eff_app",
+            "Effects App",
+        ),
+    );
+    assert_eq!(state.active_locale_untracked(), AppLocale::En);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }

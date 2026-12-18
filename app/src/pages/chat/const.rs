@@ -313,6 +313,9 @@ pub const CHAT_RUN_DETAILS_TOPOLOGY: &str = "Topology";
 /// Concise active Charter summary used by the Run Details toggle.
 pub const CHAT_RUN_DETAILS_CHARTER: &str = "Charter";
 
+/// Concise active Snapshots summary used by the Run Details toggle.
+pub const CHAT_RUN_DETAILS_SNAPSHOTS: &str = "Snapshots";
+
 /// Visible label for the composer advanced-actions toggle.
 pub const CHAT_MORE_LABEL: &str = "More";
 
@@ -468,6 +471,9 @@ pub const CHAT_CALLS_EMPTY_CHIP: &str = "Calls 0";
 
 /// Accessibility label for the Mission Charter & Coordination chip in the Chat Inspector Strip.
 pub const CHAT_INSPECTOR_A11Y_CHARTER: &str = "Toggle Mission Charter and coordination inspector";
+
+/// Accessibility label for toggling the session snapshots and rollback inspector.
+pub const CHAT_INSPECTOR_A11Y_SNAPSHOTS: &str = "Toggle session snapshots and rollback inspector";
 
 /// Drawer title for the Mission Charter & Coordination view.
 pub const CHAT_INSPECTOR_TITLE_CHARTER: &str = "Mission Charter & Coordination";

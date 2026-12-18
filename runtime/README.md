@@ -18,7 +18,7 @@
 
 ## Overview
 
-`euv-agent-runtime` executes permission-gated local and remote workspace operations, streams OpenAI/Anthropic/Gemini LLM requests with automatic retries and prompt-cache accounting, runs cross-platform local neural (`sherpa-onnx`) and cloud STT/TTS pipelines, schedules Swarm sub-agents, persists analytics, and hosts the authenticated PC/Mobile peer RPC server.
+`euv-agent-runtime` executes permission-gated local and remote workspace operations, enforces cross-platform OS and policy sandboxing (`SandboxEngine`), runs checkpointable DAG workflows (`WorkflowEngine`), persists atomic per-thread session snapshots with backup recovery (`SessionSnapshotStore`), streams OpenAI/Anthropic/Gemini LLM requests and direct HTTP `GET` downloads (`HttpRetryPolicy::stream_get`) with automatic retries and prompt-cache accounting, runs modular cross-platform local neural (`sherpa-onnx`) and cloud STT/TTS pipelines, schedules Swarm sub-agents and long-running tasks on lazily shared native Tokio runtimes with weak profile lookup handles (`SubAgentProfileLookup`), persists analytics, and hosts the authenticated PC/Mobile peer RPC server.
 
 ## Installation
 
@@ -32,10 +32,13 @@ euv-agent-runtime = { path = "../runtime" }
 ## Usage
 
 ```rust
-use euv_agent_runtime::{AgentConfigStore, VoiceEngineHandle};
+use std::path::PathBuf;
+use euv_agent_runtime::{AgentConfigStore, SandboxEngine, SandboxPolicy, VoiceEngineHandle};
 
 fn main() {
+    let sandbox: SandboxEngine = SandboxEngine::new(SandboxPolicy::workspace_write(PathBuf::from(".")));
     println!("Persistent home: {:?}", AgentConfigStore::resolve_persistent_home_dir());
+    println!("Sandbox backend: {}", sandbox.capabilities().get_backend().as_str());
     println!("Voice catalog entries: {}", VoiceEngineHandle::builtin_model_catalog().len());
 }
 ```

@@ -159,6 +159,7 @@ pub(crate) fn chat_run_details_label(
             ChatInspectorTab::Calls => CHAT_RUN_DETAILS_CALLS,
             ChatInspectorTab::Topology => CHAT_RUN_DETAILS_TOPOLOGY,
             ChatInspectorTab::Charter => CHAT_RUN_DETAILS_CHARTER,
+            ChatInspectorTab::Snapshots => CHAT_RUN_DETAILS_SNAPSHOTS,
         });
     }
     label
@@ -1174,6 +1175,7 @@ where
         Flex::Basis(basis_len)
         Width::Min(min_w)
         Height::Min(min_h)
+        Flex::AlignSelf(AlignSelf::Stretch)
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Start)
         Space::Gap(Length::Number(SPACE_SM))
@@ -4872,7 +4874,7 @@ fn mount_primary_chat_message_bubble(
             },
             (),
         );
-    } else if is_compact && msg.get_role() == ChatRole::User {
+    } else if msg.get_role() == ChatRole::User {
         let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -7448,6 +7450,7 @@ fn mount_chat_inspector_drawer_inner(
         ChatInspectorTab::Calls => t(loc, I18N_KEY_INSPECTOR_TITLE_CALLS),
         ChatInspectorTab::Charter => t(loc, I18N_KEY_CHAT_CHARTER_TITLE),
         ChatInspectorTab::Topology => t(loc, I18N_KEY_CHAT_INSPECTOR_TOPOLOGY_TITLE),
+        ChatInspectorTab::Snapshots => t(loc, I18N_KEY_CHAT_SNAPSHOTS_TITLE),
     };
     let title_style: Style = style! {
         Text::Size(Length::Number(12.5))
@@ -8077,6 +8080,137 @@ fn mount_chat_inspector_drawer_inner(
                     tokens: tokens
                 }
             });
+        }
+        ChatInspectorTab::Snapshots => {
+            let st_save: AgentClientState = state.clone();
+            let save_btn: NodeId = view! {
+                EuvButton {
+                    label: t(loc, I18N_KEY_CHAT_SNAPSHOTS_SAVE).to_string()
+                    tokens: tokens
+                    small()
+                    on_click: move |_: &Event| {
+                        let _: Option<SessionSnapshotSummary> = st_save
+                            .capture_active_session_snapshot("", SessionSnapshotTrigger::Manual);
+                    }
+                }
+            };
+            let save_bar_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::End)
+                Flex::Shrink(FlexFactor::None)
+            };
+            body_items.push(view! {
+                row {
+                    style: save_bar_style
+                    { save_btn }
+                }
+            });
+            let snaps: Vec<SessionSnapshotSummary> =
+                state.get_active_thread_snapshots().get_untracked();
+            if snaps.is_empty() {
+                body_items.push(view! {
+                    text {
+                        style: empty_style
+                        { t(loc, I18N_KEY_CHAT_SNAPSHOTS_EMPTY) }
+                    }
+                });
+            } else {
+                for snap in snaps.into_iter() {
+                    let snap_id: String = snap.get_id().clone();
+                    let meta_line: String = format!(
+                        "{} · {} · {}",
+                        snap.get_trigger().display_label(),
+                        snap.get_message_count(),
+                        snap.get_created_at()
+                    );
+                    let st_res: AgentClientState = state.clone();
+                    let res_id: String = snap_id.clone();
+                    let restore_btn: NodeId = view! {
+                        EuvButton {
+                            label: t(loc, I18N_KEY_CHAT_SNAPSHOTS_RESTORE).to_string()
+                            tokens: tokens
+                            secondary()
+                            small()
+                            on_click: move |_: &Event| {
+                                let _: Result<SessionSnapshotSummary, String> =
+                                    st_res.rollback_active_session_to_snapshot(&res_id);
+                            }
+                        }
+                    };
+                    let st_del: AgentClientState = state.clone();
+                    let del_id: String = snap_id;
+                    let delete_btn: NodeId = view! {
+                        EuvButton {
+                            label: t(loc, I18N_KEY_CHAT_SNAPSHOTS_DELETE).to_string()
+                            tokens: tokens
+                            ghost()
+                            small()
+                            on_click: move |_: &Event| {
+                                let _: Result<SessionSnapshotSummary, String> =
+                                    st_del.delete_active_session_snapshot(&del_id);
+                            }
+                        }
+                    };
+                    let row_card_style: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Flex::Direction(FlexDirection::Row)
+                        Flex::AlignItems(AlignItems::Center)
+                        Flex::JustifyContent(JustifyContent::SpaceBetween)
+                        Space::Gap(Length::Number(SPACE_XS))
+                        Space::Padding(Edges::all(SPACE_XS))
+                        Paint::Background(pal.get_muted())
+                        Paint::Radius(Length::Number(geo.get_radius_sm()))
+                        Flex::Shrink(FlexFactor::None)
+                    };
+                    let info_col_style: Style = style! {
+                        Flex::Grow(FlexFactor::One)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Flex::Direction(FlexDirection::Column)
+                        Space::Gap(Length::Number(2.0))
+                    };
+                    let lbl_style: Style = style! {
+                        Text::Size(Length::Number(12.0))
+                        Text::Weight(FontWeight::Medium)
+                        Text::Color(pal.get_foreground())
+                        Text::Overflow(TextOverflow::Ellipsis)
+                    };
+                    let meta_style: Style = style! {
+                        Text::Size(Length::Number(10.5))
+                        Text::Color(pal.get_muted_foreground())
+                        Text::Overflow(TextOverflow::Ellipsis)
+                    };
+                    let btns_style: Style = style! {
+                        Flex::Direction(FlexDirection::Row)
+                        Flex::AlignItems(AlignItems::Center)
+                        Space::Gap(Length::Number(4.0))
+                        Flex::Shrink(FlexFactor::None)
+                    };
+                    body_items.push(view! {
+                        row {
+                            style: row_card_style
+                            column {
+                                style: info_col_style
+                                text {
+                                    style: lbl_style
+                                    { snap.get_label().clone() }
+                                }
+                                text {
+                                    style: meta_style
+                                    { meta_line }
+                                }
+                            }
+                            row {
+                                style: btns_style
+                                { restore_btn }
+                                { delete_btn }
+                            }
+                        }
+                    });
+                }
+            }
         }
     }
     let filter_row_opt: Option<NodeId> = if tab == ChatInspectorTab::Calls {
@@ -9608,6 +9742,8 @@ pub(crate) fn render_chat_panel(
         );
     let rendered_inspector_tab_sig: Signal<Option<ChatInspectorTab>> =
         Signal::new(inspector_tab_sig.get_untracked());
+    let inspector_snaps_sig: Signal<Vec<SessionSnapshotSummary>> =
+        state.get_active_thread_snapshots();
     let st_popover: AgentClientState = state.clone();
     let build_detached_inspector_popover = move || -> Vec<NodeId> {
         let Some(tab) = rendered_inspector_tab_sig.get() else {
@@ -9660,6 +9796,12 @@ pub(crate) fn render_chat_panel(
                     build_session_call_topology_for_state(&st_popover)
                 });
                 (Vec::new(), Vec::new(), init_graph)
+            }
+            ChatInspectorTab::Snapshots => {
+                let _snap_len: usize = inspector_snaps_sig
+                    .with(|items: &Vec<SessionSnapshotSummary>| items.len())
+                    .unwrap_or(0);
+                (Vec::new(), Vec::new(), AgentCallTopologyGraph::default())
             }
         };
         let drawer: NodeId = mount_chat_inspector_drawer_inner(

@@ -1,14 +1,16 @@
-mod r#const;
-mod r#enum;
-mod r#fn;
-mod r#impl;
-mod r#static;
-mod r#struct;
-mod r#type;
+mod backends;
+mod installer;
+mod pipeline;
+#[cfg(not(target_arch = "wasm32"))]
+mod sherpa_ffi;
+mod types;
 
-pub use {r#const::*, r#enum::*, r#struct::*, r#type::*};
+#[cfg(not(target_arch = "wasm32"))]
+pub use sherpa_ffi::*;
+pub use {installer::*, types::*};
 
-pub(crate) use r#fn::*;
-pub(crate) use r#static::*;
+pub(crate) use backends::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use pipeline::*;
 
 use super::*;

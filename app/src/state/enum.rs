@@ -101,6 +101,8 @@ pub enum ChatInspectorTab {
     Charter,
     /// Real-time GPU-vector directed call graph across Coordinator, Swarm workers, A2A peers, MCP servers, and tool domains.
     Topology,
+    /// Point-in-time session snapshots and one-click reversible rollback controls.
+    Snapshots,
 }
 
 /// Quick category filter applied inside the Chat Execution Trace Drawer.

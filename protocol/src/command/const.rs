@@ -250,3 +250,143 @@ pub const ERR_CMD_INVALID_SKILL_OP: &str = "expected `/skill load <id>` or `/ski
 
 /// Error returned when `/yolo` receives an unrecognized toggle argument.
 pub const ERR_CMD_INVALID_YOLO_ARG: &str = "expected `/yolo`, `/yolo on`, or `/yolo off`";
+
+/// Slash command trigger switching or displaying the active UI locale (`/lang [auto|en|zh-cn|...]`).
+pub const CMD_LANG: &str = "/lang";
+
+/// Alias for `/lang`.
+pub const CMD_LANGUAGE: &str = "/language";
+
+/// Slash command trigger inspecting or switching the active workspace directory (`/workspace [path]`).
+pub const CMD_WORKSPACE: &str = "/workspace";
+
+/// Short alias for `/workspace`.
+pub const CMD_CD: &str = "/cd";
+
+/// Slash command trigger creating, listing, or deleting session snapshots (`/snapshot [label|save|list|delete <id>]`).
+pub const CMD_SNAPSHOT: &str = "/snapshot";
+
+/// Slash command trigger listing persisted session snapshots with restore actions.
+pub const CMD_SNAPSHOTS: &str = "/snapshots";
+
+/// Slash command trigger rolling back the active session to a captured snapshot (`/rollback [id|latest|N]`).
+pub const CMD_ROLLBACK: &str = "/rollback";
+
+/// Slash command trigger inspecting or configuring the cross-platform execution sandbox (`/sandbox [status|mode|audit|check]`).
+pub const CMD_SANDBOX: &str = "/sandbox";
+
+/// Slash command trigger cancelling the active LLM turn or orchestrator workflow (`/cancel [node_id]`).
+pub const CMD_CANCEL: &str = "/cancel";
+
+/// Alias for `/cancel`.
+pub const CMD_STOP: &str = "/stop";
+
+/// Slash command trigger retrying the most recent failed user turn (`/retry [prompt]`).
+pub const CMD_RETRY: &str = "/retry";
+
+/// Slash command trigger exporting the current conversation or opening the export modal (`/export [format]`).
+pub const CMD_EXPORT: &str = "/export";
+
+/// Slash command trigger listing, enabling, disabling, or opening plugins (`/plugins [list|enable <id>|disable <id>]`).
+pub const CMD_PLUGINS: &str = "/plugins";
+
+/// Slash command trigger checking, downloading, or applying GitHub Release updates (`/update [check|status|wasm|installer|install|cancel|restore]`).
+pub const CMD_UPDATE: &str = "/update";
+
+/// Subcommand verb saving a new session snapshot.
+pub const SUBCMD_SAVE: &str = "save";
+
+/// Subcommand verb listing items in `/snapshot` or `/plugins`.
+pub const SUBCMD_LIST: &str = "list";
+
+/// Subcommand verb deleting an item in `/snapshot`.
+pub const SUBCMD_DELETE: &str = "delete";
+
+/// Short alias for `delete` in `/snapshot`.
+pub const SUBCMD_RM: &str = "rm";
+
+/// Subcommand verb inspecting or executing an orchestrator workflow via `/run workflow`.
+pub const SUBCMD_WORKFLOW: &str = "workflow";
+
+/// Ordered list of all canonical slash commands and primary aliases used for fuzzy unknown-command suggestions.
+pub(crate) const ALL_KNOWN_SLASH_COMMANDS: &[&str] = &[
+    CMD_ASK,
+    CMD_AUTO,
+    CMD_CANCEL,
+    CMD_CD,
+    CMD_CHARTER,
+    CMD_CLEAR,
+    CMD_CLONE,
+    CMD_COMPACT,
+    CMD_CONNECT,
+    CMD_CONTEXT,
+    CMD_COORD,
+    CMD_COST,
+    CMD_DIFF,
+    CMD_DISCONNECT,
+    CMD_EDIT,
+    CMD_EFFORT,
+    CMD_EXEC,
+    CMD_EXPORT,
+    CMD_GIT,
+    CMD_HARNESS,
+    CMD_HELP,
+    CMD_HOST,
+    CMD_LANG,
+    CMD_LANGUAGE,
+    CMD_LOAD_HINT,
+    CMD_LS,
+    CMD_MCP,
+    CMD_MEMORY,
+    CMD_MODE,
+    CMD_MODEL,
+    CMD_MODELS,
+    CMD_NEW,
+    CMD_OPEN,
+    CMD_PEERS,
+    CMD_PERMISSION,
+    CMD_PERMISSIONS,
+    CMD_PLAN,
+    CMD_PLUGINS,
+    CMD_PREVIEW,
+    CMD_READ,
+    CMD_RELOAD,
+    CMD_RESET,
+    CMD_RETRY,
+    CMD_ROLLBACK,
+    CMD_RULES,
+    CMD_RUN,
+    CMD_SANDBOX,
+    CMD_SEARCH,
+    CMD_SETTINGS,
+    CMD_SKILL,
+    CMD_SKILLS,
+    CMD_SNAPSHOT,
+    CMD_SNAPSHOTS,
+    CMD_STATUS,
+    CMD_STOP,
+    CMD_SWARM,
+    CMD_SYNC,
+    CMD_THEME,
+    CMD_TREE,
+    CMD_UPDATE,
+    CMD_USAGE,
+    CMD_WORKSPACE,
+    CMD_YOLO,
+];
+
+/// Supplemental plugin trigger included in fuzzy suggestions.
+pub(crate) const CMD_LOAD_HINT: &str = "/plugin";
+
+/// Prefix tokens whose remainder may legitimately contain raw shell `&&` or `;` operators.
+pub(crate) const RAW_SHELL_CHAIN_PREFIXES: &[&str] =
+    &[CMD_EXEC, CMD_RUN, CMD_GIT, CMD_EDIT, CMD_SEARCH];
+
+/// Maximum edit distance accepted when proposing a "Did you mean" slash command suggestion.
+pub(crate) const MAX_CMD_SUGGESTION_DISTANCE: usize = 3;
+
+/// Markdown code fence delimiter preventing multi-line prompt blocks inside fences from splitting as commands.
+pub(crate) const CMD_FENCE_MARKER: &str = "```";
+
+/// Chained command logical-AND separator outside quotes.
+pub(crate) const CMD_CHAIN_AND: &str = "&&";

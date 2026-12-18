@@ -52,22 +52,12 @@ impl AsyncSubAgentScheduler {
             completed_inbox: VecDeque::new(),
             next_task_seq: 1,
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let runtime: Option<Arc<Runtime>> = Builder::new_multi_thread()
-            .worker_threads(SCHEDULER_WORKER_THREADS)
-            .thread_name(SCHEDULER_THREAD_NAME)
-            .enable_all()
-            .build()
-            .ok()
-            .map(Arc::new);
         Self {
             inner: Arc::new(RwLock::new(inner_state)),
             state_notify: Arc::new(Notify::new()),
             work_executor: Arc::new(RwLock::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             concurrency_sem: Arc::new(RwLock::new(Arc::new(Semaphore::new(max_conc)))),
-            #[cfg(not(target_arch = "wasm32"))]
-            runtime,
         }
     }
 
@@ -101,6 +91,19 @@ impl AsyncSubAgentScheduler {
         }
     }
 
+    /// Returns a weak [`SubAgentProfileLookup`] handle that queries registered profiles without preventing this scheduler or its executor from dropping.
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentProfileLookup` - Weakly linked profile lookup handle.
+    #[must_use]
+    pub fn profile_lookup(&self) -> SubAgentProfileLookup {
+        let Self { inner, .. } = self;
+        SubAgentProfileLookup {
+            inner: Arc::downgrade(inner),
+        }
+    }
+
     /// Executes an async future synchronously without panicking when invoked inside an active Tokio runtime.
     ///
     /// # Arguments
@@ -116,7 +119,25 @@ impl AsyncSubAgentScheduler {
         T: Send,
         F: Future<Output = T> + Send,
     {
-        let Self { runtime, .. } = self;
+        Self::run_blocking_shared(fut)
+    }
+
+    /// Executes an async future synchronously using the shared process-wide sub-agent Tokio runtime without borrowing a scheduler instance.
+    ///
+    /// # Arguments
+    ///
+    /// - `F` - Future to drive to completion.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<T>` - Resolved future output when the runtime is available.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn run_blocking_shared<T, F>(fut: F) -> Option<T>
+    where
+        T: Send,
+        F: Future<Output = T> + Send,
+    {
+        let runtime: Option<Arc<Runtime>> = shared_subagent_runtime();
         if let Ok(handle) = Handle::try_current() {
             if handle.runtime_flavor() == RuntimeFlavor::MultiThread {
                 return Some(block_in_place(|| handle.block_on(fut)));
@@ -261,22 +282,7 @@ impl AsyncSubAgentScheduler {
     #[must_use]
     pub fn find_profile(&self, id_or_name: &str) -> Option<SubAgentProfile> {
         let Self { inner, .. } = self;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.run_blocking(async {
-                let guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
-                guard.store.find_profile(id_or_name).cloned()
-            })
-            .flatten()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            inner.try_read().ok().and_then(
-                |guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner>| {
-                    guard.store.find_profile(id_or_name).cloned()
-                },
-            )
-        }
+        find_profile_in_inner(inner, id_or_name)
     }
 
     /// Spawns an asynchronous sub-agent task respecting `max_concurrent_agents`, auto-queuing overflow tasks, and wrapping execution in `catch_unwind` with cooperative cancellation.
@@ -304,7 +310,6 @@ impl AsyncSubAgentScheduler {
             inner,
             state_notify,
             concurrency_sem,
-            runtime,
             ..
         } = self;
         let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
@@ -352,7 +357,7 @@ impl AsyncSubAgentScheduler {
                     .set_finished_at(created_ts);
                 failed
             });
-        let Some(rt) = runtime.as_ref() else {
+        let Some(rt) = shared_subagent_runtime() else {
             return initial_record;
         };
         let task_id_owned: String = initial_record.get_task_id().clone();
@@ -1001,5 +1006,24 @@ impl AsyncSubAgentScheduler {
     #[cfg(target_arch = "wasm32")]
     pub fn save_config_store(path: &Path, store: &SubAgentConfigStore) -> Result<(), String> {
         save_subagent_config_store(path, store)
+    }
+}
+
+/// Weak profile lookup operations for [`SubAgentProfileLookup`].
+impl SubAgentProfileLookup {
+    /// Looks up a registered [`SubAgentProfile`] by `id` or `name`, returning `None` once the owning scheduler has been dropped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Profile identifier or roster name.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SubAgentProfile>` - Cloned matching profile while the scheduler is still alive.
+    #[must_use]
+    pub fn find_profile(&self, id_or_name: &str) -> Option<SubAgentProfile> {
+        let Self { inner } = self;
+        let strong: Arc<RwLock<AsyncSubAgentSchedulerInner>> = inner.upgrade()?;
+        find_profile_in_inner(&strong, id_or_name)
     }
 }

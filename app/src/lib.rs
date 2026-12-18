@@ -48,7 +48,6 @@ use std::{
     process::{self, Child, ChildStdout, ExitStatus},
     sync::{
         Mutex, PoisonError,
-        atomic::AtomicBool,
         mpsc::{Receiver, RecvTimeoutError, SendError, Sender, TryRecvError, channel},
     },
     thread::{JoinHandle, sleep, spawn},
@@ -57,7 +56,6 @@ use std::{
 use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
-    cmp,
     collections::{BTreeMap, BTreeSet, HashMap, hash_map::DefaultHasher},
     f32::consts::{PI, TAU},
     ffi::OsStr,
@@ -72,7 +70,7 @@ use std::{
     str::{Chars, SplitWhitespace},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
 };
 #[cfg(target_arch = "wasm32")]

@@ -165,27 +165,6 @@ pub const SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX: f32 = 1180.0;
 /// Minimum viewport width in logical pixels where Desktop may mount persistent sidebars (`1280px`).
 pub const SHELL_DESKTOP_DOCKED_MIN_PX: f32 = 1280.0;
 
-/// Content height in logical pixels for the responsive Mobile bottom navigation dock (`64px`).
-pub const SHELL_MOBILE_NAV_HEIGHT_PX: f32 = 64.0;
-
-/// Accessibility label for the responsive Mobile primary navigation dock.
-pub const SHELL_MOBILE_NAV_A11Y: &str = "Primary navigation";
-
-/// Mobile bottom navigation destination label for Chat.
-pub const SHELL_MOBILE_NAV_CHAT: &str = "Chat";
-
-/// Mobile bottom navigation destination label for Workspace files.
-pub const SHELL_MOBILE_NAV_WORKSPACE: &str = "Workspace";
-
-/// Mobile bottom navigation destination label for scheduled tasks and swarm work.
-pub const SHELL_MOBILE_NAV_TASKS: &str = "Tasks";
-
-/// Mobile bottom navigation destination label for skills, memory, and voice tools.
-pub const SHELL_MOBILE_NAV_TOOLS: &str = "Tools";
-
-/// Mobile bottom navigation destination label for secondary app actions.
-pub const SHELL_MOBILE_NAV_MORE: &str = "More";
-
 /// Mobile navigation route key for the Workspace files destination.
 pub const SHELL_MOBILE_ROUTE_WORKSPACE: &str = "workspace";
 
@@ -359,6 +338,12 @@ pub(crate) const EB_NAME_VOICE_CALL_OVERLAY: &str = "voice-call-overlay";
 
 /// Error boundary identifier isolating the floating minimized voice call pill.
 pub(crate) const EB_NAME_VOICE_CALL_MINI_PILL: &str = "voice-call-mini-pill";
+
+/// Error boundary identifier isolating the top-level responsive workspace shell.
+pub(crate) const EB_NAME_WORKSPACE_SHELL: &str = "workspace-shell";
+
+/// Accessibility label for interactive split-pane resize gutters.
+pub(crate) const SHELL_GUTTER_RESIZE_A11Y: &str = "Resize workspace pane";
 
 var! {
     pub(crate) const SHELL_WORKSPACE_BORDER_PX: f32 = 1.0;

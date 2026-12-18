@@ -597,15 +597,11 @@ pub(crate) fn mount_profiles_tab(
             on_click: on_save_profile
         }
     };
-    let save_actions: NodeId = view! {
-        EuvActionRow {
-            { save_btn }
-        }
-    };
     let editor_section: NodeId = view! {
         EuvSection {
             title: SWARM_SEC_NEW_PROFILE_TITLE.to_string()
             subtitle: SWARM_SEC_NEW_PROFILE_SUB
+            trailing_actions: vec![save_btn]
             tokens: live_tok
             { name_field }
             { role_field }
@@ -613,7 +609,6 @@ pub(crate) fn mount_profiles_tab(
             { ws_field }
             { ro_row }
             { prompt_field }
-            { save_actions }
         }
     };
     let tab_col_style: Style = style! {
@@ -788,19 +783,14 @@ fn mount_roster_kanban_tab(
             on_click: on_collaborate
         }
     };
-    let collab_actions: NodeId = view! {
-        EuvActionRow {
-            { collab_btn }
-        }
-    };
     let collab_section: NodeId = view! {
         EuvSection {
             title: SWARM_SEC_COLLAB_TITLE.to_string()
             subtitle: SWARM_SEC_COLLAB_SUB
+            trailing_actions: vec![collab_btn]
             tokens: live_tok
             { targets_field }
             { goal_field }
-            { collab_actions }
         }
     };
     let sched_refresh: AsyncSubAgentScheduler = scheduler.clone();
@@ -1102,21 +1092,16 @@ fn mount_roster_kanban_tab(
             on_click: on_spawn
         }
     };
-    let spawn_actions: NodeId = view! {
-        EuvActionRow {
-            { spawn_btn }
-        }
-    };
     let spawn_section: NodeId = view! {
         EuvSection {
             title: SWARM_SEC_SPAWN_TITLE.to_string()
             subtitle: SWARM_SEC_SPAWN_SUB
+            trailing_actions: vec![spawn_btn]
             tokens: live_tok
             { name_field }
             { brief_field }
             { tasks_field }
             { ws_row }
-            { spawn_actions }
         }
     };
     let kanban: NodeId = view! {

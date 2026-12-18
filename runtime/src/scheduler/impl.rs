@@ -187,8 +187,6 @@ impl LongRunningScheduleEngine {
             timeout_cap_ms,
             state_notify: Arc::new(Notify::new()),
             #[cfg(not(target_arch = "wasm32"))]
-            runtime: build_scheduler_runtime(),
-            #[cfg(not(target_arch = "wasm32"))]
             semaphore: Arc::new(Semaphore::new(clamped)),
         }
     }
@@ -724,11 +722,10 @@ impl LongRunningScheduleEngine {
             let Self {
                 inner,
                 state_notify,
-                runtime,
                 semaphore,
                 ..
             } = self;
-            if let Some(rt) = runtime {
+            if let Some(rt) = shared_scheduler_runtime() {
                 let rt_handle: Handle = rt.handle().clone();
                 let sem_clone: Arc<Semaphore> = semaphore.clone();
                 let inner_clone: Arc<RwLock<ScheduleEngineInner>> = inner.clone();

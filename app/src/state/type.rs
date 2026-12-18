@@ -208,3 +208,15 @@ pub(crate) type RestoredThreadsBootState = (
     Vec<String>,
     ThreadExecutionTarget,
 );
+
+/// UI-thread shared cache of per-thread session snapshot bundles backing instant listing and `wasm32`/headless isolation.
+pub(crate) type ThreadSnapshotCache = Rc<RefCell<BTreeMap<String, SessionSnapshotBundle>>>;
+
+/// UI-thread shared reference to the active GitHub Release update controller.
+pub(crate) type ReleaseUpdaterSlot = Rc<RefCell<ReleaseUpdateController>>;
+
+/// UI-thread shared optional `WasmDynamicManager` bound to the live `App`'s `DynamicUpdateHub`.
+pub(crate) type WasmDynamicManagerSlot = Rc<RefCell<Option<WasmDynamicManager>>>;
+
+/// UI-thread shared optional [`WorkflowEngine`] for `/plan`, `/run workflow`, `/cancel`, and snapshot checkpoints.
+pub(crate) type WorkflowEngineSlot = Rc<RefCell<Option<WorkflowEngine>>>;

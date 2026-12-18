@@ -1639,31 +1639,22 @@ pub(crate) fn render_code_editor_surface(
                     };
                     return vec![diff_hdr, diff_div, empty];
                 };
-                let diff_scroll_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Percent(100.0))
-                    Flex::Grow(FlexFactor::One)
-                    Flex::Shrink(FlexFactor::One)
-                    Height::Min(Length::Number(0.0))
-                    Flex::Direction(FlexDirection::Column)
-                    Layout::Overflow(Overflow::Scroll)
-                };
                 let diff_item_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
-                    Flex::Shrink(FlexFactor::None)
+                    Height::Min(Length::Number(0.0))
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
                 };
                 let viewer: NodeId = view! {
-                    scroll {
-                        style: diff_scroll_style
-                        EuvDiffViewer {
-                            old_text: diff.get_old_text().clone()
-                            new_text: diff.get_new_text().clone()
-                            tokens: live_tok
-                            old_title: format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path())
-                            new_title: format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path())
-                            mode: DiffViewMode::Unified
-                            style: diff_item_style
-                        }
+                    EuvDiffViewer {
+                        old_text: diff.get_old_text().clone()
+                        new_text: diff.get_new_text().clone()
+                        tokens: live_tok
+                        old_title: format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path())
+                        new_title: format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path())
+                        mode: DiffViewMode::Unified
+                        fill_height: true
+                        style: diff_item_style
                     }
                 };
                 vec![diff_hdr, diff_div, viewer]

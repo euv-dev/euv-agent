@@ -35,7 +35,7 @@ euv-agent-plugins = { path = "../plugins" }
 use std::{path::PathBuf, sync::Arc};
 use euv_agent_kernel::{NoopExternalToolExecutor, PluginRegistry, SharedToolExecutor};
 use euv_agent_plugins::FirstPartyPlugins;
-use euv_agent_protocol::{PermissionMode, SubAgentStore, VoiceConfig};
+use euv_agent_protocol::{PermissionMode, SubAgentConfigStore, VoiceConfig};
 use euv_agent_runtime::{AnalyticsStore, AsyncSubAgentScheduler, VoiceEngineHandle};
 
 fn main() {
@@ -47,7 +47,7 @@ fn main() {
         PathBuf::from("plugins"),
         exec,
     );
-    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(SubAgentStore::default());
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(SubAgentConfigStore::default());
     let analytics: AnalyticsStore = AnalyticsStore::open(PathBuf::from("analytics.json"));
     let voice: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), PathBuf::from("voice"));
     FirstPartyPlugins::register_all_with_voice(&mut registry, scheduler, analytics, voice);

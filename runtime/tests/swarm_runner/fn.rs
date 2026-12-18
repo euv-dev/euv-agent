@@ -432,3 +432,44 @@ fn static_runtime_wrappers_cover_subagent_and_dynamic_ui_entry_points() {
     assert!(models_err.is_err());
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp_ws);
 }
+
+#[test]
+fn async_subagent_scheduler_drops_with_weak_lookup_and_shares_runtime() {
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::default();
+    let other: AsyncSubAgentScheduler = AsyncSubAgentScheduler::default();
+    let profile: SubAgentProfile = SubAgentProfile::new(
+        "scout".to_string(),
+        "Scout".to_string(),
+        "Explorer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+    );
+    scheduler.define_dynamic_profile(profile);
+    let lookup: SubAgentProfileLookup = scheduler.profile_lookup();
+    let lookup_in_exec: SubAgentProfileLookup = lookup.clone();
+    let probe: Arc<()> = Arc::new(());
+    let probe_weak: Weak<()> = Arc::downgrade(&probe);
+    scheduler.set_work_executor(
+        move |req: SubAgentDispatchRequest, _: Arc<AtomicBool>| -> Result<String, String> {
+            let _keep: &Arc<()> = &probe;
+            Ok(lookup_in_exec
+                .find_profile(req.get_agent_name())
+                .map(|p: SubAgentProfile| p.get_name().clone())
+                .unwrap_or_default())
+        },
+    );
+    assert!(scheduler.find_profile("scout").is_some());
+    assert!(lookup.find_profile("scout").is_some());
+    assert!(lookup.find_profile("missing").is_none());
+    assert!(other.find_profile("scout").is_none());
+    assert_eq!(probe_weak.strong_count(), 1);
+    drop(scheduler);
+    assert_eq!(probe_weak.strong_count(), 0);
+    assert!(lookup.find_profile("scout").is_none());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let rt_a: Arc<Runtime> = shared_subagent_runtime().expect("shared subagent runtime");
+        let rt_b: Arc<Runtime> = shared_subagent_runtime().expect("shared subagent runtime");
+        assert!(Arc::ptr_eq(&rt_a, &rt_b));
+    }
+}
