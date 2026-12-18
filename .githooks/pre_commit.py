@@ -274,6 +274,7 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     print(f"pre-commit (euv-agent): [ci coverage] running crate coverage (base: {base}) ...", flush=True)
     coverage_env = dict(env)
     coverage_env["RUSTUP_TOOLCHAIN"] = "nightly"
+    coverage_env["RUST_MIN_STACK"] = "8388608"
     run_gate(
         "ci coverage",
         [

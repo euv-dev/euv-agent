@@ -239,8 +239,6 @@ def generate_ios_host_project(
         host_lib_rs,
         "use euv_example::ShowcaseState;",
         (
-            "use std::path::Path;\n"
-            "use std::sync::Arc;\n"
             "use euv_agent_app::{AgentClientState, VoiceEngineHandle};\n"
             "unsafe extern \"C\" {\n"
             "    fn euv_agent_ios_take_picked_attachment_path(out_buf: *mut u8, out_cap: usize) -> i32;\n"
