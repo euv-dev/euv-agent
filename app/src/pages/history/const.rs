@@ -7,21 +7,6 @@ pub const HIST_SEC_WORKSPACE: &str = "WORKSPACE";
 /// Section heading for conversation history threads inside the left Codex sidebar.
 pub const HIST_SEC_THREADS: &str = "THREADS";
 
-/// Sidebar navigation row label for Agent Chat.
-pub const HIST_NAV_CHAT: &str = "Chat";
-
-/// Sidebar navigation row label for Scheduled Tasks directly under Chat.
-pub const HIST_NAV_SCHEDULES: &str = "Scheduled Tasks";
-
-/// Sidebar navigation row label for Terminal & YOLO Policy console.
-pub const HIST_NAV_TERMINAL: &str = "Terminal";
-
-/// Sidebar navigation row label for Antigravity Swarm orchestration.
-pub const HIST_NAV_SWARM: &str = "Swarm";
-
-/// Sidebar navigation row label for read-only Local Skills & MCP inspector.
-pub const HIST_NAV_RULES: &str = "Skills & MCP";
-
 /// Footer button label opening the Custom Models & Providers modal.
 pub const HIST_BTN_MODELS: &str = "Models";
 

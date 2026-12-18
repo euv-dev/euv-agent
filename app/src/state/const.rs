@@ -903,6 +903,21 @@ pub const DEFAULT_TERMINAL_SESSION_TITLE: &str = "Terminal";
 /// Log source label recorded when restoring cold-start terminal session output lines.
 pub const LOG_SRC_RECOVERY: &str = "recovery";
 
+/// Log source label recorded for session snapshot and rollback operations.
+pub const LOG_SRC_SNAPSHOT: &str = "snapshot";
+
+/// Log source label recorded for GitHub Release updater operations.
+pub const LOG_SRC_UPDATER: &str = "updater";
+
+/// GitHub repository slug queried by the built-in `ReleaseUpdateController`.
+pub const AGENT_RELEASE_REPO_SLUG: &str = "vshengbro/euv-agent";
+
+/// Minimum interval in milliseconds between mobile `needs_frame` wakeups driven solely by an active download.
+pub const MOBILE_DOWNLOAD_FRAME_THROTTLE_MS: u64 = 200;
+
+/// Accessible label for the header download-progress pill shown during active release updates.
+pub const SHELL_BTN_UPDATE_PROGRESS_A11Y: &str = "Update download progress";
+
 /// Canonical syntax-highlighting language for shell script previews.
 pub(crate) const FILE_LANG_BASH: &str = "bash";
 
@@ -1560,3 +1575,87 @@ pub(crate) const CC_CHAT_MODE_GOAL: &str = "goal";
 pub(crate) const CC_CHAT_MODE_LOOP: &str = "loop";
 pub(crate) const CC_CHAT_MODE_PLAN: &str = "plan";
 pub(crate) const CC_CHAT_SWARM_DEFAULT_TITLE: &str = "Swarm";
+pub(crate) const SNAPSHOT_ID_PREFIX: &str = "snap-";
+pub(crate) const SNAPSHOT_LABEL_BEFORE_ROLLBACK_PREFIX: &str = "Before rollback to";
+pub(crate) const SNAPSHOT_ROLE_USER: &str = "user";
+pub(crate) const SNAPSHOT_ROLE_ASSISTANT: &str = "assistant";
+pub(crate) const SNAPSHOT_ROLE_SYSTEM: &str = "system";
+pub(crate) const UPD_SUBCMD_CHECK: &str = "check";
+pub(crate) const UPD_SUBCMD_STATUS: &str = "status";
+pub(crate) const UPD_SUBCMD_WASM: &str = "wasm";
+pub(crate) const UPD_SUBCMD_INSTALLER: &str = "installer";
+pub(crate) const UPD_SUBCMD_INSTALL: &str = "install";
+pub(crate) const UPD_SUBCMD_CANCEL: &str = "cancel";
+pub(crate) const UPD_SUBCMD_RESTORE: &str = "restore";
+pub(crate) const PLUG_SUBCMD_LIST: &str = "list";
+pub(crate) const PLUG_SUBCMD_ENABLE: &str = "enable";
+pub(crate) const PLUG_SUBCMD_DISABLE: &str = "disable";
+pub(crate) const LANG_WORD_AUTO: &str = "auto";
+pub(crate) const DYN_TITLE_SNAPSHOTS: &str = "Session Snapshots";
+pub(crate) const DYN_TITLE_SANDBOX: &str = "Execution Sandbox";
+pub(crate) const DYN_TITLE_ORCHESTRATOR: &str = "Workflow Orchestrator";
+pub(crate) const DYN_TITLE_UPDATES: &str = "App Updates";
+pub(crate) const DYN_TITLE_PLUGINS: &str = "Plugins";
+pub(crate) const BTN_SNAPSHOT_SAVE: &str = "Save Snapshot";
+pub(crate) const BTN_SNAPSHOT_RESTORE: &str = "Restore";
+pub(crate) const COL_SNAP_ID: &str = "ID";
+pub(crate) const COL_SNAP_LABEL: &str = "Label";
+pub(crate) const COL_SNAP_TRIGGER: &str = "Trigger";
+pub(crate) const COL_SNAP_MSGS: &str = "Messages";
+pub(crate) const COL_SNAP_TIME: &str = "Created";
+pub(crate) const COL_PLUGIN_ID: &str = "Plugin";
+pub(crate) const COL_PLUGIN_STATUS: &str = "Status";
+pub(crate) const COL_PLUGIN_VERSION: &str = "Version";
+pub(crate) const PLUGIN_STATUS_ENABLED: &str = "Enabled";
+pub(crate) const PLUGIN_STATUS_DISABLED: &str = "Disabled";
+pub(crate) const UPDATER_DOWNLOAD_SUBDIR: &str = "updates";
+pub(crate) const SNAP_ERR_MISSING_DELETE_ID: &str = "expected `/snapshot delete <id|latest|N>`";
+pub(crate) const SNAP_ERR_EMPTY_LIST: &str = "no snapshots saved for this session yet";
+pub(crate) const SNAP_ERR_NO_ACTIVE_THREAD: &str = "no active conversation thread";
+pub(crate) const SB_SUBCMD_STATUS: &str = "status";
+pub(crate) const SB_SUBCMD_MODE: &str = "mode";
+pub(crate) const SB_SUBCMD_AUDIT: &str = "audit";
+pub(crate) const SB_SUBCMD_CHECK: &str = "check";
+pub(crate) const SB_SUBCMD_CLEAR: &str = "clear";
+pub(crate) const SB_USAGE_ERR: &str = "expected `/sandbox [status|mode <read-only|workspace-write|restricted|full-access|disabled>|audit|check <cmd>|clear]`";
+pub(crate) const SB_AUDIT_EMPTY: &str = "No sandbox audit entries recorded yet.";
+pub(crate) const SB_AUDIT_CLEARED: &str = "Cleared sandbox audit log.";
+pub(crate) const SB_CHECK_MISSING_CMD: &str = "expected `/sandbox check <command>`";
+pub(crate) const SB_MODE_MISSING_ARG: &str =
+    "expected `/sandbox mode <read-only|workspace-write|restricted|full-access|disabled>`";
+pub(crate) const SB_AUDIT_LIMIT: usize = 20;
+pub(crate) const ORCH_ID_PREFIX: &str = "wf-";
+pub(crate) const ORCH_NODE_PREFIX: &str = "step-";
+pub(crate) const ORCH_DEFAULT_TITLE: &str = "Session Workflow";
+pub(crate) const ORCH_NO_ACTIVE_WORKFLOW: &str =
+    "No active workflow plan. Run `/plan <step 1 -> step 2>` or `/plan <goal>` first.";
+pub(crate) const ORCH_DEFAULT_STEP_ONE: &str = "Inspect workspace";
+pub(crate) const ORCH_DEFAULT_STEP_TWO: &str = "Execute plan";
+pub(crate) const ORCH_DEFAULT_STEP_THREE: &str = "Verify results";
+pub(crate) const ORCH_CMD_PREFIX_SHELL: &str = "cmd:";
+pub(crate) const ORCH_PAYLOAD_KEY_COMMAND: &str = "command";
+pub(crate) const ORCH_PAYLOAD_KEY_TEXT: &str = "text";
+pub(crate) const ORCH_NODE_ARROW: &str = "->";
+pub(crate) const ORCH_SUBCMD_STATUS: &str = "status";
+pub(crate) const ORCH_SUBCMD_PAUSE: &str = "pause";
+pub(crate) const ORCH_SUBCMD_RESUME: &str = "resume";
+pub(crate) const ORCH_SUBCMD_RESET: &str = "reset";
+pub(crate) const ORCH_MSG_PAUSED: &str = "Paused active workflow orchestrator.";
+pub(crate) const ORCH_MSG_RESUMED: &str = "Resumed active workflow orchestrator.";
+pub(crate) const ORCH_MSG_RESET: &str = "Cleared active workflow plan and checkpoint.";
+pub(crate) const COL_SB_SEQ: &str = "#";
+pub(crate) const COL_SB_ACTION: &str = "Action";
+pub(crate) const COL_SB_VERDICT: &str = "Verdict";
+pub(crate) const COL_SB_TARGET: &str = "Target";
+pub(crate) const COL_SB_RULE: &str = "Rule";
+pub(crate) const COL_WF_NODE: &str = "Node";
+pub(crate) const COL_WF_STATE: &str = "State";
+pub(crate) const COL_WF_DETAIL: &str = "Detail";
+pub(crate) const LOG_SRC_SANDBOX: &str = "sandbox";
+pub(crate) const LOG_SRC_ORCHESTRATOR: &str = "orchestrator";
+pub(crate) const MEM_CMD_FALLBACK_PREFIX: &str = "/memory";
+pub(crate) const LANG_SUPPORTED_LIST: &str =
+    "auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, ar";
+pub(crate) const PLUG_USAGE_ERR: &str = "expected `/plugins [list|enable <id>|disable <id>]`";
+pub(crate) const UPD_USAGE_ERR: &str =
+    "expected `/update [check|status|wasm|installer|install|cancel|restore]`";

@@ -1610,11 +1610,7 @@ fn analytics_square_heatmap_no_bottom_cache_badge_and_fullscreen_all_four_charts
         4,
         "All 4 analytics chart cards must provide a Fullscreen button"
     );
-    fs_btns.sort_by(|a: &(NodeId, Rect), b: &(NodeId, Rect)| {
-        a.1.get_y()
-            .partial_cmp(&b.1.get_y())
-            .unwrap_or(cmp::Ordering::Equal)
-    });
+    fs_btns.sort_by(|a: &(NodeId, Rect), b: &(NodeId, Rect)| a.1.get_y().total_cmp(&b.1.get_y()));
     assert_zero_ui_anomaly_errors(&mut app, "analytics-dashboard-square-heatmap");
     let wid: WindowId = app.get_window_state().get_id();
     let vp_h: f32 = app.get_window_state().get_logical_height();

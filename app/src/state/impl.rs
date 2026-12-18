@@ -750,6 +750,15 @@ impl AgentClientState {
             })
             .map(|t: &AgentConversationThread| t.get_title().clone())
             .unwrap_or_else(|| DEFAULT_THREAD_TITLE.to_string());
+        let sandbox_engine: SandboxEngine = SandboxEngine::new(SandboxPolicy::workspace_write(
+            initial_boot_workspace.clone(),
+        ));
+        let release_ctrl: ReleaseUpdateController = ReleaseUpdateController::new(
+            AGENT_RELEASE_REPO_SLUG.to_string(),
+            env!("CARGO_PKG_VERSION").to_string(),
+        );
+        let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
+            Signal::new(release_ctrl.snapshot());
         #[cfg(not(target_arch = "wasm32"))]
         let (remote_mirror_tx, remote_mirror_rx_raw): RemoteMirrorChannel = channel();
         let client: Self = Self {
@@ -1019,7 +1028,25 @@ impl AgentClientState {
             default_boot_workspace: initial_boot_workspace,
             #[cfg(not(target_arch = "wasm32"))]
             workspace_tree_refresh_rx: Rc::new(RefCell::new(None)),
+            active_thread_snapshots: Signal::new(Vec::new()),
+            thread_snapshot_cache: Rc::new(RefCell::new(BTreeMap::new())),
+            snapshot_seq: Rc::new(Cell::new(0)),
+            active_orchestrator_checkpoint_id: Rc::new(RefCell::new(None)),
+            active_orchestrator_checkpoint_json: Rc::new(RefCell::new(None)),
+            release_updater: Rc::new(RefCell::new(release_ctrl)),
+            release_update_snapshot,
+            wasm_dynamic_manager: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_download_frame_pump: Rc::new(Cell::new(None)),
+            sandbox_engine,
+            active_workflow_engine: Rc::new(RefCell::new(None)),
         };
+        client.set_release_update_download_dir(
+            client
+                .active_persistent_data_dir()
+                .join(UPDATER_DOWNLOAD_SUBDIR),
+        );
+        client.refresh_active_thread_snapshots();
         client.capture_active_session_isolation();
         client.sync_voice_engine_fallback_credentials();
         client.sync_pc_bridge_active_model();
@@ -1168,6 +1195,7 @@ impl AgentClientState {
         let _: bool = self.poll_live_vision_capture();
         let _: bool = self.poll_async_workspace_tree_refresh();
         let _: bool = self.poll_remote_mirrored_turns();
+        let _: bool = self.poll_release_updater();
     }
 
     /// Drains the off-thread post-Frame-1 startup scan result non-blockingly and applies it to reactive UI signals.
@@ -1992,6 +2020,7 @@ impl AgentClientState {
         let _: bool = self.get_streaming_timeline().set(Vec::new());
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
         self.restore_session_isolation(&next_id, Some(&new_thread));
+        self.refresh_active_thread_snapshots();
         self.refresh_composer_telemetry();
         let _: bool = self
             .get_center_view()
@@ -2391,6 +2420,7 @@ impl AgentClientState {
                 let _: bool = self.get_queued_user_prompts().set(persisted_queued);
             }
             self.restore_session_isolation(&target_id, Some(target));
+            self.refresh_active_thread_snapshots();
             self.refresh_composer_telemetry();
             let _: bool = self
                 .get_center_view()
@@ -2409,7 +2439,8 @@ impl AgentClientState {
                 let target_ws: PathBuf = self.resolve_thread_local_workspace(Some(target));
                 if self.get_engine().workspace_root() != target_ws {
                     let target_ws_str: String = target_ws.to_string_lossy().into_owned();
-                    self.get_engine().set_workspace_root(target_ws);
+                    self.get_engine().set_workspace_root(target_ws.clone());
+                    self.sync_sandbox_workspace_root(&target_ws);
                     let _: bool = self.get_workspace_path().set_if_changed(target_ws_str);
                     let _: bool = self.get_selected_file_path().set(None);
                     let _: bool = self.get_file_preview().set(None);
@@ -3256,6 +3287,7 @@ impl AgentClientState {
             || self.schedule_engine().running_count() > 0
             || self.subagent_scheduler().active_task_count() > 0
             || self.get_peer_connection().get_untracked().get_connected()
+            || self.get_release_update_snapshot().get_untracked().is_busy()
     }
 
     /// Returns milliseconds remaining until the next `/loop` execution tick when scheduled in the future, or `None` when not waiting on a loop timer.
@@ -5934,6 +5966,8 @@ impl AgentClientState {
             if !trimmed_any {
                 return false;
             }
+            let _: Option<SessionSnapshotSummary> =
+                self.capture_active_session_snapshot("", SessionSnapshotTrigger::AutoBeforeCompact);
             let mut charter: TaskCharter = self.get_task_charter().get_untracked();
             charter.record_compaction();
             let _: bool = self.get_task_charter().set(charter);
@@ -5985,6 +6019,8 @@ impl AgentClientState {
             recent = msgs[split_idx..].to_vec();
         }
         let older: &[ChatMessageData] = &msgs[..split_idx];
+        let _: Option<SessionSnapshotSummary> =
+            self.capture_active_session_snapshot("", SessionSnapshotTrigger::AutoBeforeCompact);
         let mut charter: TaskCharter = self.get_task_charter().get_untracked();
         if charter.get_goal().trim().is_empty()
             && let Some(first_user) = msgs
@@ -8175,6 +8211,7 @@ impl AgentClientState {
             let canonical: PathBuf = fs::canonicalize(&candidate).unwrap_or(candidate);
             let canonical_str: String = canonical.to_string_lossy().into_owned();
             self.get_engine().set_workspace_root(canonical.clone());
+            self.sync_sandbox_workspace_root(&canonical);
             let _: bool = self
                 .get_workspace_path()
                 .set_if_changed(canonical_str.clone());
@@ -9561,9 +9598,30 @@ impl AgentClientState {
             return;
         }
         let _: bool = self.get_composer_draft().set(String::new());
+        let batch: Vec<String> = AgentCommand::split_batch(trimmed);
+        for item in batch {
+            self.submit_single_input_item(item.as_str());
+        }
+    }
+
+    /// Dispatches a single already-split composer command or prompt entry inside the active session without wedging active streams or polluting pre-action snapshots.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed single command or prompt entry.
+    fn submit_single_input_item(&self, raw_item: &str) {
+        let trimmed: &str = raw_item.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(unescaped) = AgentCommand::unescape_prefix(trimmed) {
+            self.dispatch_plain_or_queued_prompt(unescaped.as_str());
+            return;
+        }
         if trimmed.starts_with('/') {
             let parts: Vec<&str> = trimmed.split_whitespace().collect();
             let head: &str = parts.first().copied().unwrap_or("");
+            let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
             if head.eq_ignore_ascii_case(CMD_SENDMODE_TRIGGER) {
                 self.handle_send_mode_command(trimmed, parts.get(1).copied());
                 return;
@@ -9575,24 +9633,67 @@ impl AgentClientState {
             if head.eq_ignore_ascii_case(CMD_WORKSPACE_TRIGGER)
                 || head.eq_ignore_ascii_case(CMD_CD_TRIGGER)
             {
-                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
                 self.handle_workspace_command(trimmed, rest);
                 return;
             }
             if head.eq_ignore_ascii_case(CMD_A2A_TRIGGER) {
-                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
                 self.handle_a2a_command(trimmed, rest);
                 return;
             }
             if head.eq_ignore_ascii_case(CMD_ATTACH_TRIGGER) {
-                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
                 self.handle_attach_command(trimmed, rest);
                 return;
             }
             if head.eq_ignore_ascii_case(CMD_EXPORT_TRIGGER) {
-                let rest: &str = trimmed.strip_prefix(head).unwrap_or("").trim();
                 self.handle_export_command(trimmed, rest);
                 return;
+            }
+            if head.eq_ignore_ascii_case(CMD_SNAPSHOT) {
+                let first_sub: &str = parts.get(1).copied().unwrap_or("");
+                let is_list_or_del: bool = first_sub.eq_ignore_ascii_case(SUBCMD_LIST)
+                    || first_sub.eq_ignore_ascii_case(SUBCMD_DELETE)
+                    || first_sub.eq_ignore_ascii_case(SUBCMD_RM);
+                if !is_list_or_del {
+                    self.handle_snapshot_command(trimmed, rest, true);
+                    return;
+                }
+                self.push_chat_turn(
+                    ChatRole::User,
+                    CHAT_AUTHOR_USER,
+                    trimmed.to_string(),
+                    Vec::new(),
+                );
+                self.handle_snapshot_command(trimmed, rest, false);
+                return;
+            }
+            if head.eq_ignore_ascii_case(CMD_ROLLBACK) {
+                self.handle_rollback_command(rest);
+                return;
+            }
+            if head.eq_ignore_ascii_case(CMD_CLEAR) || head.eq_ignore_ascii_case(CMD_RESET) {
+                self.execute_parsed_command(AgentCommand::Clear);
+                return;
+            }
+            if head.eq_ignore_ascii_case(CMD_NEW) {
+                self.execute_parsed_command(AgentCommand::NewSession);
+                return;
+            }
+            if head.eq_ignore_ascii_case(CMD_COMPACT) {
+                let first_sub: &str = parts.get(1).copied().unwrap_or("");
+                let is_config_sub: bool = first_sub.eq_ignore_ascii_case(COMPACT_SUBCMD_THRESHOLD)
+                    || first_sub.eq_ignore_ascii_case(COMPACT_SUBCMD_AUTO)
+                    || first_sub.eq_ignore_ascii_case(COMPACT_SUBCMD_KEEP)
+                    || first_sub.eq_ignore_ascii_case(COMPACT_SUBCMD_WINDOW);
+                let active_id: String = self.get_active_thread_id().get_untracked();
+                if !is_config_sub && self.is_thread_running(&active_id) {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Wait for the active turn to finish or run `{CMD_CANCEL}` before compacting."),
+                        Vec::new(),
+                    );
+                    return;
+                }
             }
             let is_legacy_swarm_rpc: bool = head.eq_ignore_ascii_case(CHAT_MODE_CMD_SWARM)
                 && parts.get(1).copied().is_some_and(|sub: &str| {
@@ -9618,21 +9719,51 @@ impl AgentClientState {
             match AgentCommand::parse(trimmed) {
                 Ok(cmd) => self.execute_parsed_command(cmd),
                 Err(err_msg) => {
+                    let enriched: String = if err_msg == ERR_CMD_UNKNOWN
+                        || err_msg.starts_with(ERR_CMD_UNKNOWN)
+                    {
+                        let plugin_triggers: Vec<String> = self.collect_plugin_command_triggers();
+                        AgentCommand::format_unknown_error(head, &plugin_triggers)
+                    } else {
+                        err_msg
+                    };
                     let block: DynamicUiBlock = DynamicUiBlock::Callout {
                         title: CAT_EXECUTION.to_string(),
-                        description: err_msg.clone(),
+                        description: enriched.clone(),
                         tone: DynamicTone::Warning,
                     };
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        err_msg,
+                        enriched,
                         vec![block],
                     );
                 }
             }
             return;
         }
+        if let Some(shell_cmd) = trimmed.strip_prefix('!') {
+            let clean_cmd: &str = shell_cmd.trim();
+            if !clean_cmd.is_empty() {
+                self.push_chat_turn(
+                    ChatRole::User,
+                    CHAT_AUTHOR_USER,
+                    trimmed.to_string(),
+                    Vec::new(),
+                );
+                self.run_command(clean_cmd);
+                return;
+            }
+        }
+        self.dispatch_plain_or_queued_prompt(trimmed);
+    }
+
+    /// Dispatches a plain user prompt immediately or queues/interrupts it when the active thread already has an LLM turn in flight.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed non-empty plain user prompt text.
+    fn dispatch_plain_or_queued_prompt(&self, trimmed: &str) {
         self.adopt_legacy_test_llm_slot();
         let active_id: String = self.get_active_thread_id().get_untracked();
         if self.is_thread_running(&active_id) || self.get_composer_streaming().get_untracked() {
@@ -9885,7 +10016,7 @@ impl AgentClientState {
     /// # Arguments
     ///
     /// - `AgentCommand` - Parsed command variant.
-    fn execute_parsed_command(&self, command: AgentCommand) {
+    pub(crate) fn execute_parsed_command(&self, command: AgentCommand) {
         match command {
             AgentCommand::Yolo(explicit) => {
                 self.toggle_yolo(explicit);
@@ -9948,14 +10079,18 @@ impl AgentClientState {
                     vec![block],
                 );
             }
-            AgentCommand::Plan => {
-                self.set_permission_mode(PermissionMode::PlanReadOnly);
-                self.push_chat_turn(
-                    ChatRole::Assistant,
-                    CHAT_AUTHOR_CLIENT,
-                    format!("Switched to **{}**.", PERM_LABEL_PLAN_READ_ONLY),
-                    Vec::new(),
-                );
+            AgentCommand::Plan(maybe_spec) => {
+                if let Some(spec_text) = maybe_spec {
+                    self.handle_plan_orchestrator_command(&spec_text);
+                } else {
+                    self.set_permission_mode(PermissionMode::PlanReadOnly);
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Switched to **{}**.", PERM_LABEL_PLAN_READ_ONLY),
+                        Vec::new(),
+                    );
+                }
             }
             AgentCommand::Model(maybe_model) => {
                 if let Some(model_arg) = maybe_model
@@ -10107,6 +10242,12 @@ impl AgentClientState {
             }
             AgentCommand::Clear => {
                 let active_id: String = self.get_active_thread_id().get_untracked();
+                if self.active_thread_has_snapshot_content() {
+                    let _: Option<SessionSnapshotSummary> = self.capture_active_session_snapshot(
+                        "",
+                        SessionSnapshotTrigger::AutoBeforeClear,
+                    );
+                }
                 let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
                 self.clear_queued_user_prompts();
                 self.clear_pending_tool_resume_for_thread(&active_id);
@@ -10140,12 +10281,27 @@ impl AgentClientState {
                 let _: bool = self.get_streaming_timeline().set(Vec::new());
                 self.sync_active_thread_snapshot();
             }
+            AgentCommand::NewSession => {
+                let new_id: String = self.create_new_thread();
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(format!("Started fresh session `{new_id}`."));
+            }
             AgentCommand::Status => {
                 let block: DynamicUiBlock = self.build_status_metric_grid();
+                let snap_count: usize = self.get_active_thread_snapshots().get_untracked().len();
+                let wf_suffix: String = match self.active_workflow_snapshot() {
+                    Some(wf) => format!(" · {}", wf.format_summary()),
+                    None => String::new(),
+                };
+                let summary: String = format!(
+                    "{STATUS_READY} · {snap_count} snapshot(s) · {}{wf_suffix}",
+                    self.sandbox_status_brief()
+                );
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    STATUS_READY.to_string(),
+                    summary,
                     vec![block],
                 );
             }
@@ -10228,6 +10384,9 @@ impl AgentClientState {
             }
             AgentCommand::ExecShell(cmd) => {
                 self.run_command(&cmd);
+            }
+            AgentCommand::RunWorkflow(maybe_spec) => {
+                self.handle_run_workflow_command(maybe_spec.as_deref());
             }
             AgentCommand::Git(args) => {
                 self.run_command(&format!("{GIT_BIN} {args}"));
@@ -10465,6 +10624,71 @@ impl AgentClientState {
                     format!("Switched UI theme to **{next_mode:?}** ({next_pref:?}, persisted)."),
                     Vec::new(),
                 );
+            }
+            AgentCommand::Memory(maybe_arg) => {
+                let raw_arg: &str = maybe_arg.as_deref().unwrap_or("").trim();
+                let full_cmd: String = if raw_arg.is_empty() {
+                    MEM_CMD_FALLBACK_PREFIX.to_string()
+                } else {
+                    format!("{MEM_CMD_FALLBACK_PREFIX} {raw_arg}")
+                };
+                if !self.dispatch_plugin_command(&full_cmd) {
+                    if self.is_plugin_enabled(PLUGIN_ID_BUILTIN_MEMORY) {
+                        self.select_plugin_view(VIEW_ID_MEMORY);
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            format!("Opened Memory workspace (`{VIEW_ID_MEMORY}`)."),
+                            Vec::new(),
+                        );
+                    } else {
+                        self.push_chat_turn(
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            format!(
+                                "Memory plugin (`{PLUGIN_ID_BUILTIN_MEMORY}`) is disabled. Run `{CMD_PLUGINS} {PLUG_SUBCMD_ENABLE} {PLUGIN_ID_BUILTIN_MEMORY}` to enable it."
+                            ),
+                            Vec::new(),
+                        );
+                    }
+                }
+            }
+            AgentCommand::Lang(maybe_tag) => {
+                self.handle_lang_command(maybe_tag.as_deref());
+            }
+            AgentCommand::Workspace(maybe_path) => {
+                self.handle_workspace_command(CMD_WORKSPACE, maybe_path.as_deref().unwrap_or(""));
+            }
+            AgentCommand::Snapshot(maybe_arg) => {
+                self.handle_snapshot_command(
+                    CMD_SNAPSHOT,
+                    maybe_arg.as_deref().unwrap_or(""),
+                    false,
+                );
+            }
+            AgentCommand::Snapshots => {
+                self.emit_snapshots_list_turn();
+            }
+            AgentCommand::Rollback(maybe_sel) => {
+                self.handle_rollback_command(maybe_sel.as_deref().unwrap_or(""));
+            }
+            AgentCommand::Sandbox(maybe_arg) => {
+                self.handle_sandbox_command(maybe_arg.as_deref());
+            }
+            AgentCommand::Cancel(maybe_node) => {
+                self.handle_cancel_command(maybe_node.as_deref());
+            }
+            AgentCommand::Retry(maybe_id) => {
+                let _: bool = self.retry_failed_turn(maybe_id.as_deref());
+            }
+            AgentCommand::Export(maybe_fmt) => {
+                self.handle_export_command(CMD_EXPORT, maybe_fmt.as_deref().unwrap_or(""));
+            }
+            AgentCommand::Plugins(maybe_arg) => {
+                self.handle_plugins_command(maybe_arg.as_deref());
+            }
+            AgentCommand::Update(maybe_arg) => {
+                self.handle_update_command(maybe_arg.as_deref());
             }
             AgentCommand::Help => {
                 let catalog: Vec<CommandCatalogItem> = AgentCommand::default_catalog();
@@ -12753,7 +12977,7 @@ impl AgentClientState {
             } = self;
             let cfg_export_arc: Arc<RwLock<FullConfigTransferEnvelope>> =
                 Arc::clone(shared_config_export);
-            let sched_for_lookup: AsyncSubAgentScheduler = bg_scheduler.clone();
+            let sched_for_lookup: SubAgentProfileLookup = bg_scheduler.profile_lookup();
             bg_scheduler.set_work_executor(
                 move |dispatch_req: SubAgentDispatchRequest,
                       cancel_flag: Arc<AtomicBool>|
@@ -15801,6 +16025,17 @@ impl AgentClientState {
         let _: bool = self
             .get_persistent_storage_status_note()
             .set_if_changed(status_note);
+        {
+            let Self {
+                thread_snapshot_cache,
+                ..
+            } = self;
+            if let Ok(mut cache) = thread_snapshot_cache.try_borrow_mut() {
+                cache.clear();
+            }
+        }
+        self.set_release_update_download_dir(target_data_dir.join(UPDATER_DOWNLOAD_SUBDIR));
+        self.refresh_active_thread_snapshots();
         self.refresh_live_config_fingerprints();
         self.sync_pc_bridge_active_model();
         self.refresh_composer_telemetry();
@@ -18928,6 +19163,7 @@ impl AgentClientState {
         let call_changed: bool = self.poll_voice_call();
         let subagent_changed: bool = self.poll_async_subagents();
         let vision_changed: bool = self.poll_live_vision_capture();
+        let updater_changed: bool = self.poll_release_updater();
         deferred_changed
             || control_changed
             || llm_changed
@@ -18938,6 +19174,7 @@ impl AgentClientState {
             || call_changed
             || subagent_changed
             || vision_changed
+            || updater_changed
     }
 
     /// Returns whether any asynchronous mobile runtime task requires continued frame polling before entering zero-CPU idle sleep.
@@ -18949,7 +19186,11 @@ impl AgentClientState {
     pub fn has_pending_mobile_runtime_work(&self) -> bool {
         let llm_busy: bool = self.has_any_running_thread();
         let voice_call_active: bool = self.get_voice_call_open().get_untracked();
-        let voice_active: bool = self.get_voice_busy().get_untracked()
+        let voice_downloading: bool = self
+            .get_voice_downloading_model_id()
+            .get_untracked()
+            .is_some();
+        let voice_active: bool = (self.get_voice_busy().get_untracked() && !voice_downloading)
             || self.get_voice_is_recording().get_untracked()
             || self.get_voice_is_speaking().get_untracked();
         let loop_active: bool = self.next_chat_loop_delay_ms() == Some(0);
@@ -18957,6 +19198,7 @@ impl AgentClientState {
         let subagent_active: bool = self.subagent_scheduler().active_task_count() > 0;
         let vision_active: bool = self.get_camera_active().get_untracked()
             || self.get_screen_share_active().get_untracked();
+        let download_pump_due: bool = self.is_download_frame_pump_due();
         llm_busy
             || voice_call_active
             || voice_active
@@ -18964,6 +19206,1841 @@ impl AgentClientState {
             || sched_active
             || subagent_active
             || vision_active
+            || download_pump_due
+    }
+
+    /// Returns whether the mobile host display loop should render the next frame, throttling pure download progress to [`MOBILE_DOWNLOAD_FRAME_THROTTLE_MS`] while keeping `has_active_background_work` true for foreground-service retention.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when realtime work requires immediate redraw or a throttled download progress tick is due.
+    #[must_use]
+    pub fn should_pump_mobile_frame(&self) -> bool {
+        let voice_downloading: bool = self
+            .get_voice_downloading_model_id()
+            .get_untracked()
+            .is_some();
+        let has_dynamic_fetches: bool = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self {
+                    pending_dynamic_fetches,
+                    ..
+                } = self;
+                pending_dynamic_fetches
+                    .try_borrow()
+                    .map(|g: Ref<'_, Vec<DynamicFetchEntry>>| !g.is_empty())
+                    .unwrap_or(false)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        };
+        let has_pending_io: bool = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self {
+                    workspace_tree_refresh_rx,
+                    remote_events_poll_rx,
+                    pending_computer_use_rx,
+                    ..
+                } = self;
+                let ws_rx: bool = workspace_tree_refresh_rx
+                    .try_borrow()
+                    .map(|g: Ref<'_, Option<Receiver<AsyncWorkspaceTreeRefresh>>>| g.is_some())
+                    .unwrap_or(false);
+                let rem_rx: bool = remote_events_poll_rx
+                    .try_borrow()
+                    .map(|g: Ref<'_, Option<Receiver<Vec<PeerSyncEvent>>>>| g.is_some())
+                    .unwrap_or(false);
+                let cu_rx: bool = pending_computer_use_rx
+                    .try_borrow()
+                    .map(|g: Ref<'_, Option<Receiver<PendingComputerUseOutcome>>>| g.is_some())
+                    .unwrap_or(false);
+                ws_rx || (rem_rx || cu_rx)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        };
+        let has_threads_dirty: bool = {
+            let Self {
+                threads_persist_dirty,
+                ..
+            } = self;
+            threads_persist_dirty.get()
+        };
+        let realtime_voice: bool = self.get_voice_call_open().get_untracked()
+            || self.has_any_voice_call()
+            || self.get_voice_is_recording().get_untracked()
+            || self.get_voice_is_speaking().get_untracked()
+            || (self.get_voice_busy().get_untracked() && !voice_downloading)
+            || (self.has_pending_voice_async_channels() && !voice_downloading);
+        let realtime_work: bool = self.has_any_running_thread()
+            || realtime_voice
+            || has_dynamic_fetches
+            || has_pending_io
+            || has_threads_dirty
+            || self.get_camera_active().get_untracked()
+            || self.get_screen_share_active().get_untracked()
+            || self.next_chat_loop_delay_ms() == Some(0)
+            || self.schedule_engine().running_count() > 0
+            || self.subagent_scheduler().active_task_count() > 0
+            || self.get_peer_connection().get_untracked().get_connected();
+        if realtime_work {
+            return true;
+        }
+        self.is_download_frame_pump_due()
+    }
+
+    /// Returns whether an active voice model or release download is due for a throttled UI frame refresh.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a download is active and at least [`MOBILE_DOWNLOAD_FRAME_THROTTLE_MS`] elapsed since the previous pump.
+    #[must_use]
+    pub fn is_download_frame_pump_due(&self) -> bool {
+        let downloading: bool = self
+            .get_voice_downloading_model_id()
+            .get_untracked()
+            .is_some()
+            || self.get_release_update_snapshot().get_untracked().is_busy();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                last_download_frame_pump,
+                ..
+            } = self;
+            if !downloading {
+                last_download_frame_pump.set(None);
+                return false;
+            }
+            let now: Instant = Instant::now();
+            let interval: Duration = Duration::from_millis(MOBILE_DOWNLOAD_FRAME_THROTTLE_MS);
+            let due: bool = match last_download_frame_pump.get() {
+                None => true,
+                Some(prev) => now.saturating_duration_since(prev) >= interval,
+            };
+            if due {
+                last_download_frame_pump.set(Some(now));
+            }
+            due
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            downloading
+        }
+    }
+
+    /// Binds a live `DynamicUpdateHub` so verified `.wasm` release patches mount directly into `RELEASE_HOT_UPDATE_SLOT`.
+    ///
+    /// # Arguments
+    ///
+    /// - `DynamicUpdateHub` - Hub owned by the active `App`.
+    pub fn bind_dynamic_hub(&self, hub: DynamicUpdateHub) {
+        let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
+        let manager: WasmDynamicManager =
+            WasmDynamicManager::new(hub, Rc::new(registry), WasmSandboxConfig::default());
+        let Self {
+            wasm_dynamic_manager,
+            ..
+        } = self;
+        if let Ok(mut slot) = wasm_dynamic_manager.try_borrow_mut() {
+            *slot = Some(manager);
+        }
+    }
+
+    /// Configures the local staging directory used by the built-in GitHub Release updater.
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - Destination directory for downloaded installers and `.wasm` updates.
+    pub fn set_release_update_download_dir(&self, dir: PathBuf) {
+        let Self {
+            release_updater, ..
+        } = self;
+        if let Ok(mut ctrl) = release_updater.try_borrow_mut() {
+            ctrl.set_download_dir(dir);
+        }
+    }
+
+    /// Overrides the GitHub Releases API base URL on the built-in updater (primarily for local/test servers).
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Base URL without trailing slash.
+    pub fn set_release_update_api_base_url(&self, base_url: String) {
+        let Self {
+            release_updater, ..
+        } = self;
+        if let Ok(mut ctrl) = release_updater.try_borrow_mut() {
+            ctrl.set_api_base_url(base_url);
+        }
+    }
+
+    /// Overrides whether verified native installers launch automatically after download completion.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to auto-install after verification.
+    pub fn set_release_update_auto_install(&self, enabled: bool) {
+        let Self {
+            release_updater, ..
+        } = self;
+        if let Ok(mut ctrl) = release_updater.try_borrow_mut() {
+            ctrl.set_auto_install(enabled);
+        }
+    }
+
+    /// Drains background GitHub Release updater events onto the reactive snapshot signal without blocking.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the snapshot changed during this poll cycle.
+    pub fn poll_release_updater(&self) -> bool {
+        let Self {
+            release_updater,
+            wasm_dynamic_manager,
+            ..
+        } = self;
+        let mgr_guard: Option<Ref<'_, Option<WasmDynamicManager>>> =
+            wasm_dynamic_manager.try_borrow().ok();
+        let mgr_ref: Option<&WasmDynamicManager> = mgr_guard
+            .as_deref()
+            .and_then(|opt: &Option<WasmDynamicManager>| opt.as_ref());
+        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                ctrl.poll(mgr_ref, RELEASE_HOT_UPDATE_SLOT)
+            });
+        drop(mgr_guard);
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+            return true;
+        }
+        false
+    }
+
+    /// Starts an asynchronous GitHub Releases check for a newer application version.
+    pub fn start_release_update_check(&self) {
+        Self::install_release_update_http_handler();
+        let Self {
+            release_updater, ..
+        } = self;
+        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
+            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                let _: bool = ctrl.start_check();
+                ctrl.snapshot()
+            },
+        );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+        }
+    }
+
+    /// Starts downloading the matched dynamic `.wasm` module or native installer for the latest release.
+    ///
+    /// # Arguments
+    ///
+    /// - `ReleaseUpdateKind` - Artifact kind to download.
+    pub fn start_release_download(&self, kind: ReleaseUpdateKind) {
+        Self::install_release_update_http_handler();
+        let Self {
+            release_updater, ..
+        } = self;
+        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
+            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                let _: bool = ctrl.start_download(kind);
+                ctrl.snapshot()
+            },
+        );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+        }
+    }
+
+    /// Cancels any active release check or download and clears its OS progress notification.
+    pub fn cancel_release_download(&self) {
+        let Self {
+            release_updater, ..
+        } = self;
+        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
+            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                let _: bool = ctrl.cancel();
+                ctrl.snapshot()
+            },
+        );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+        }
+    }
+
+    /// Launches the OS installer for a downloaded and verified `ReadyToInstall` package.
+    pub fn install_ready_release(&self) {
+        let Self {
+            release_updater, ..
+        } = self;
+        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
+            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                let _: bool = ctrl.install_ready_package();
+                ctrl.snapshot()
+            },
+        );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+        }
+    }
+
+    /// Unmounts any applied release `.wasm` dynamic patch and restores the built-in slot content.
+    pub fn restore_release_wasm(&self) {
+        let Self {
+            release_updater,
+            wasm_dynamic_manager,
+            ..
+        } = self;
+        if let Ok(slot) = wasm_dynamic_manager.try_borrow()
+            && let Some(mgr) = slot.as_ref()
+        {
+            mgr.unmount_partial(RELEASE_HOT_UPDATE_SLOT);
+        }
+        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
+            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                ctrl.clear_wasm_update();
+                ctrl.snapshot()
+            },
+        );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+        }
+    }
+
+    /// Returns a cloned handle to the shared cross-platform [`SandboxEngine`].
+    ///
+    /// # Returns
+    ///
+    /// - `SandboxEngine` - Thread-safe sandbox engine handle.
+    #[must_use]
+    pub fn sandbox_engine(&self) -> SandboxEngine {
+        let Self { sandbox_engine, .. } = self;
+        sandbox_engine.clone()
+    }
+
+    /// Updates the active sandbox policy's workspace root to `root` without altering mode or custom rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Canonicalized active workspace directory.
+    pub fn sync_sandbox_workspace_root(&self, root: &Path) {
+        let engine: SandboxEngine = self.sandbox_engine();
+        let mut policy: SandboxPolicy = engine.policy();
+        let _: &mut SandboxPolicy = policy.set_workspace_root(root.to_path_buf());
+        engine.set_policy(policy);
+    }
+
+    /// Returns whether the active conversation thread contains any non-empty content worth snapshotting.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when messages, dynamic blocks, call records, queued prompts, or draft text are present.
+    #[must_use]
+    pub fn active_thread_has_snapshot_content(&self) -> bool {
+        !self.get_chat_messages().get_untracked().is_empty()
+            || !self.get_dynamic_blocks().get_untracked().is_empty()
+            || !self.get_thread_call_records().get_untracked().is_empty()
+            || !self.get_queued_user_prompts().get_untracked().is_empty()
+            || !self.get_composer_draft().get_untracked().trim().is_empty()
+    }
+
+    /// Loads the [`SessionSnapshotBundle`] for `thread_id` from the in-memory cache or atomic disk store.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `SessionSnapshotBundle` - Cached or persisted snapshot bundle (empty when absent).
+    fn load_thread_snapshot_bundle_cached(&self, thread_id: &str) -> SessionSnapshotBundle {
+        let Self {
+            thread_snapshot_cache,
+            ..
+        } = self;
+        if let Ok(cache) = thread_snapshot_cache.try_borrow()
+            && let Some(existing) = cache.get(thread_id)
+        {
+            return existing.clone();
+        }
+        let loaded: SessionSnapshotBundle = if self.is_headless_isolated() {
+            SessionSnapshotBundle::new(
+                SESSION_SNAPSHOT_SCHEMA_VERSION,
+                thread_id.to_string(),
+                Vec::new(),
+            )
+        } else {
+            SessionSnapshotStore::load_bundle(&self.active_persistent_data_dir(), thread_id)
+        };
+        if let Ok(mut cache) = thread_snapshot_cache.try_borrow_mut() {
+            let _: Option<SessionSnapshotBundle> =
+                cache.insert(thread_id.to_string(), loaded.clone());
+        }
+        loaded
+    }
+
+    /// Writes `bundle` into the in-memory cache and (outside isolated headless mode) atomically to disk.
+    ///
+    /// # Arguments
+    ///
+    /// - `SessionSnapshotBundle` - Updated snapshot bundle to retain and commit.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on success or descriptive filesystem error.
+    fn commit_thread_snapshot_bundle(
+        &self,
+        mut bundle: SessionSnapshotBundle,
+    ) -> Result<(), String> {
+        let len: usize = bundle.get_snapshots().len();
+        if len > MAX_SESSION_SNAPSHOTS_PER_THREAD {
+            let drop_n: usize = len.saturating_sub(MAX_SESSION_SNAPSHOTS_PER_THREAD);
+            let snaps: &mut Vec<SessionSnapshotRecord> = bundle.get_mut_snapshots();
+            snaps.rotate_left(drop_n);
+            snaps.truncate(MAX_SESSION_SNAPSHOTS_PER_THREAD);
+        }
+        if !self.is_headless_isolated() {
+            SessionSnapshotStore::save_bundle(
+                &self.active_persistent_data_dir(),
+                &bundle,
+                MAX_SESSION_SNAPSHOTS_PER_THREAD,
+            )?;
+        }
+        let thread_id: String = bundle.get_thread_id().clone();
+        let Self {
+            thread_snapshot_cache,
+            ..
+        } = self;
+        if let Ok(mut cache) = thread_snapshot_cache.try_borrow_mut() {
+            let _: Option<SessionSnapshotBundle> = cache.insert(thread_id, bundle);
+        }
+        Ok(())
+    }
+
+    /// Projects `bundle` into newest-first summaries and updates `active_thread_snapshots` when `bundle` matches the active thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SessionSnapshotBundle` - Source snapshot bundle.
+    fn publish_snapshot_summaries(&self, bundle: &SessionSnapshotBundle) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if bundle.get_thread_id().as_str() != active_id.as_str() {
+            return;
+        }
+        let summaries: Vec<SessionSnapshotSummary> = bundle
+            .get_snapshots()
+            .iter()
+            .rev()
+            .map(|rec: &SessionSnapshotRecord| rec.to_summary())
+            .collect();
+        let _: bool = self.get_active_thread_snapshots().set(summaries);
+    }
+
+    /// Reloads the reactive newest-first snapshot summary list for the currently active thread.
+    pub fn refresh_active_thread_snapshots(&self) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if active_id.is_empty() {
+            let _: bool = self.get_active_thread_snapshots().set(Vec::new());
+            return;
+        }
+        let bundle: SessionSnapshotBundle = self.load_thread_snapshot_bundle_cached(&active_id);
+        self.publish_snapshot_summaries(&bundle);
+    }
+
+    /// Returns the newest-first list of snapshot summaries for the currently active thread.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<SessionSnapshotSummary>` - Snapshot metadata descriptors ordered newest first.
+    #[must_use]
+    pub fn list_active_session_snapshots(&self) -> Vec<SessionSnapshotSummary> {
+        self.refresh_active_thread_snapshots();
+        self.get_active_thread_snapshots().get_untracked()
+    }
+
+    /// Captures and atomically persists a point-in-time snapshot of the currently active conversation session.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Optional user-supplied label (empty triggers a descriptive automatic label).
+    /// - `SessionSnapshotTrigger` - Trigger classifying manual vs automatic pre-destructive capture.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SessionSnapshotSummary>` - Summary of the committed snapshot, or `None` when no thread is active or persistence failed.
+    pub fn capture_active_session_snapshot(
+        &self,
+        raw_label: &str,
+        trigger: SessionSnapshotTrigger,
+    ) -> Option<SessionSnapshotSummary> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if active_id.is_empty() {
+            return None;
+        }
+        self.sync_active_workflow_checkpoint();
+        let mut bundle: SessionSnapshotBundle = self.load_thread_snapshot_bundle_cached(&active_id);
+        let epoch_ms: u64 = current_epoch_ms();
+        let seq_val: u64 = {
+            let Self { snapshot_seq, .. } = self;
+            let next: u64 = snapshot_seq.get().saturating_add(1);
+            snapshot_seq.set(next);
+            next
+        };
+        let snap_id: String = format!("{SNAPSHOT_ID_PREFIX}{epoch_ms}-{seq_val}");
+        let label: String = SessionSnapshotStore::normalize_label(
+            raw_label,
+            trigger,
+            bundle.get_snapshots().len().saturating_add(1),
+        );
+        let created_at: String = AgentRuntimeEngine::current_timestamp();
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let thread_opt: Option<&AgentConversationThread> = threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str());
+        let thread_title: String = thread_opt
+            .map(|t: &AgentConversationThread| t.get_title().clone())
+            .unwrap_or_else(|| self.get_active_thread_title().get_untracked());
+        let chat_msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        let msg_blocks: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        let msg_reasonings: BTreeMap<String, String> =
+            self.get_message_reasonings().get_untracked();
+        let origin_dev: String = self.get_engine().device_info().get_device_id().clone();
+        let mut raw_messages_json: Vec<Value> = Vec::with_capacity(chat_msgs.len());
+        let mut proto_messages: Vec<AgentMessageRecord> = Vec::with_capacity(chat_msgs.len());
+        for msg in chat_msgs.iter() {
+            raw_messages_json.push(chat_message_to_json_value(msg));
+            let role_str: &str = match msg.get_role() {
+                ChatRole::User => SNAPSHOT_ROLE_USER,
+                ChatRole::Assistant => SNAPSHOT_ROLE_ASSISTANT,
+                ChatRole::System => SNAPSHOT_ROLE_SYSTEM,
+            };
+            let blocks_for_msg: Vec<DynamicUiBlock> =
+                msg_blocks.get(msg.get_id()).cloned().unwrap_or_default();
+            let mut rec_msg: AgentMessageRecord = AgentMessageRecord::new(
+                msg.get_id().clone(),
+                role_str.to_string(),
+                msg.get_author().clone(),
+                msg.get_timestamp().clone(),
+                msg.get_content().clone(),
+                blocks_for_msg,
+                origin_dev.clone(),
+            );
+            if let Some(reason) = msg_reasonings.get(msg.get_id()) {
+                let _: &mut AgentMessageRecord = rec_msg.set_reasoning_content(reason.clone());
+            }
+            proto_messages.push(rec_msg);
+        }
+        let effective_cfg: ResolvedSessionConfig = self.resolve_thread_effective_config(&active_id);
+        let mut snap_cfg: SessionSnapshotConfig = SessionSnapshotConfig::default();
+        let _: &mut SessionSnapshotConfig = snap_cfg
+            .set_workspace_path(Some(self.get_workspace_path().get_untracked()))
+            .set_permission_mode(Some(
+                self.get_permission_policy().get_untracked().get_mode(),
+            ))
+            .set_model_profile_id(if effective_cfg.get_model_profile_id().is_empty() {
+                None
+            } else {
+                Some(effective_cfg.get_model_profile_id().clone())
+            })
+            .set_output_level(Some(effective_cfg.get_output_level()))
+            .set_chat_execution_mode(self.get_chat_execution_mode().get_untracked())
+            .set_execution_target(self.get_active_thread_target().get_untracked());
+        let mut dynamic_ui_state: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+        for app_snap in self.get_engine().list_dynamic_apps() {
+            let _: Option<BTreeMap<String, Value>> = dynamic_ui_state
+                .insert(app_snap.get_app_id().clone(), app_snap.get_state().clone());
+        }
+        let memory_checkpoint_id: Option<String> = self
+            .get_task_charter()
+            .get_untracked()
+            .get_compaction_count()
+            .gt(&0)
+            .then(|| {
+                format!(
+                    "mem-c{}",
+                    self.get_task_charter()
+                        .get_untracked()
+                        .get_compaction_count()
+                )
+            });
+        let (orch_id, orch_json): (Option<String>, Option<String>) = {
+            let Self {
+                active_orchestrator_checkpoint_id,
+                active_orchestrator_checkpoint_json,
+                ..
+            } = self;
+            let oid: Option<String> = active_orchestrator_checkpoint_id
+                .try_borrow()
+                .ok()
+                .and_then(|g: Ref<'_, Option<String>>| g.clone());
+            let ojson: Option<String> = active_orchestrator_checkpoint_json
+                .try_borrow()
+                .ok()
+                .and_then(|g: Ref<'_, Option<String>>| g.clone());
+            (oid, ojson)
+        };
+        let mut record: SessionSnapshotRecord = SessionSnapshotRecord::new(
+            SESSION_SNAPSHOT_SCHEMA_VERSION,
+            snap_id,
+            active_id,
+            thread_title,
+            label,
+            trigger,
+        );
+        let _: &mut SessionSnapshotRecord = record
+            .set_created_at(created_at)
+            .set_created_epoch_ms(epoch_ms)
+            .set_messages(proto_messages)
+            .set_raw_messages_json(raw_messages_json)
+            .set_dynamic_blocks(self.get_dynamic_blocks().get_untracked())
+            .set_message_blocks(msg_blocks)
+            .set_message_reasonings(msg_reasonings)
+            .set_message_timelines(self.get_message_timelines().get_untracked())
+            .set_call_records(self.get_thread_call_records().get_untracked())
+            .set_task_charter(self.get_task_charter().get_untracked())
+            .set_coordination_metrics(self.get_coordination_metrics().get_untracked())
+            .set_queued_prompts(self.get_queued_user_prompts().get_untracked())
+            .set_composer_draft(self.get_composer_draft().get_untracked())
+            .set_config(snap_cfg)
+            .set_dynamic_ui_state(dynamic_ui_state)
+            .set_memory_checkpoint_id(memory_checkpoint_id)
+            .set_orchestrator_checkpoint_id(orch_id)
+            .set_orchestrator_checkpoint_json(orch_json);
+        let summary: SessionSnapshotSummary = record.to_summary();
+        bundle.get_mut_snapshots().push(record);
+        if let Err(err_msg) = self.commit_thread_snapshot_bundle(bundle.clone()) {
+            self.push_log(
+                LogLevel::Error,
+                LOG_SRC_SNAPSHOT,
+                format!(
+                    "Failed to persist snapshot `{}`: {err_msg}",
+                    summary.get_id()
+                ),
+            );
+            return None;
+        }
+        self.publish_snapshot_summaries(&bundle);
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_SNAPSHOT,
+            format!(
+                "Captured snapshot `{}` ({}, {} msg(s)).",
+                summary.get_id(),
+                summary.get_label(),
+                summary.get_message_count()
+            ),
+        );
+        Some(summary)
+    }
+
+    /// Safely rolls back the active session to the snapshot matching `selector` (`"latest"`, exact ID, unique prefix, or 1-based newest-first index).
+    ///
+    /// Cancels and isolates any in-flight LLM turn or workflow, captures an automatic safety snapshot so rollback is reversible, restores exact state, and persists atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Snapshot selector (`""` defaults to `"latest"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SessionSnapshotSummary, String>` - Restored snapshot summary or descriptive error.
+    pub fn rollback_active_session_to_snapshot(
+        &self,
+        selector: &str,
+    ) -> Result<SessionSnapshotSummary, String> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if active_id.is_empty() {
+            return Err(SNAP_ERR_NO_ACTIVE_THREAD.to_string());
+        }
+        let bundle: SessionSnapshotBundle = self.load_thread_snapshot_bundle_cached(&active_id);
+        let clean_sel: &str = selector.trim();
+        let resolved_sel: &str = if clean_sel.is_empty() {
+            SNAPSHOT_SELECTOR_LATEST
+        } else {
+            clean_sel
+        };
+        let idx: usize = SessionSnapshotStore::resolve_index(bundle.get_snapshots(), resolved_sel)?;
+        let Some(target) = bundle.get_snapshots().get(idx).cloned() else {
+            return Err(format!("snapshot `{resolved_sel}` not found"));
+        };
+        let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
+        let _: bool = self.cancel_orchestrator_target(None);
+        self.clear_pending_tool_resume_for_thread(&active_id);
+        self.set_thread_run_state(&active_id, ThreadSidebarRuntime::default());
+        let _: bool = self.get_composer_streaming().set_if_changed(false);
+        let _: bool = self
+            .get_streaming_msg_content()
+            .set_if_changed(String::new());
+        let _: bool = self
+            .get_streaming_reasoning_content()
+            .set_if_changed(String::new());
+        let _: bool = self.get_streaming_call_records().set(Vec::new());
+        let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+        let _: bool = self.get_streaming_timeline().set(Vec::new());
+        if self.active_thread_has_snapshot_content() {
+            let guard_label: String = format!(
+                "{SNAPSHOT_LABEL_BEFORE_ROLLBACK_PREFIX} {}",
+                target.get_label()
+            );
+            let _: Option<SessionSnapshotSummary> = self.capture_active_session_snapshot(
+                &guard_label,
+                SessionSnapshotTrigger::AutoBeforeRollback,
+            );
+        }
+        let restored_messages: Vec<ChatMessageData> = if !target.get_raw_messages_json().is_empty()
+        {
+            target
+                .get_raw_messages_json()
+                .iter()
+                .filter_map(chat_message_from_json_value)
+                .collect()
+        } else {
+            target
+                .get_messages()
+                .iter()
+                .filter_map(|m: &AgentMessageRecord| {
+                    let val: Value = json!({
+                        JKEY_ID: m.get_id(),
+                        JKEY_ROLE: m.get_role(),
+                        TKEY_AUTHOR: m.get_author(),
+                        TKEY_TIMESTAMP: m.get_timestamp(),
+                        TKEY_CONTENT: m.get_markdown(),
+                    });
+                    chat_message_from_json_value(&val)
+                })
+                .collect()
+        };
+        let cfg: &SessionSnapshotConfig = target.get_config();
+        let _: bool = self.get_chat_messages().set(restored_messages);
+        let _: bool = self
+            .get_dynamic_blocks()
+            .set(target.get_dynamic_blocks().clone());
+        let _: bool = self
+            .get_message_blocks()
+            .set(target.get_message_blocks().clone());
+        let _: bool = self
+            .get_message_reasonings()
+            .set(target.get_message_reasonings().clone());
+        let _: bool = self
+            .get_message_timelines()
+            .set(target.get_message_timelines().clone());
+        let _: bool = self
+            .get_thread_call_records()
+            .set(target.get_call_records().clone());
+        let _: bool = self.get_expanded_call_ids().set(BTreeSet::new());
+        let _: bool = self.get_expanded_call_group_ids().set(BTreeSet::new());
+        let _: bool = self.get_selected_topology_node_id().set_if_changed(None);
+        let _: bool = self
+            .get_task_charter()
+            .set(target.get_task_charter().clone());
+        let _: bool = self
+            .get_coordination_metrics()
+            .set(target.get_coordination_metrics().clone());
+        let _: bool = self
+            .get_queued_user_prompts()
+            .set(target.get_queued_prompts().clone());
+        let _: bool = self
+            .get_composer_draft()
+            .set_if_changed(target.get_composer_draft().clone());
+        let _: bool = self
+            .get_active_thread_target()
+            .set_if_changed(cfg.get_execution_target().clone());
+        let _: bool = self
+            .get_chat_execution_mode()
+            .set(cfg.get_chat_execution_mode().clone());
+        if let Some(perm) = cfg.try_get_permission_mode() {
+            self.set_permission_mode(perm);
+        }
+        if let Some(model_id) = cfg.model_profile_id_str() {
+            let _: bool = self.select_model_profile(model_id);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(ws_raw) = cfg.workspace_path_str() {
+            let ws_path: PathBuf = PathBuf::from(ws_raw);
+            if ws_path.is_dir() && self.get_engine().workspace_root() != ws_path {
+                self.get_engine().set_workspace_root(ws_path.clone());
+                self.sync_sandbox_workspace_root(&ws_path);
+                let _: bool = self.get_workspace_path().set_if_changed(ws_raw.to_string());
+                self.refresh_workspace_tree();
+            }
+        }
+        if !target.get_thread_title().trim().is_empty() {
+            self.sync_active_thread_title(target.get_thread_title());
+        }
+        for (app_id, app_state) in target.get_dynamic_ui_state().iter() {
+            self.get_engine()
+                .upsert_dynamic_app_state(app_id, app_id, app_state.clone());
+        }
+        self.restore_orchestrator_checkpoint_from_snapshot(
+            target.orchestrator_checkpoint_id_str(),
+            target.orchestrator_checkpoint_json_str(),
+        );
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            if let Ok(mut map) = session_isolations.try_borrow_mut()
+                && let Some(iso) = map.get_mut(&active_id)
+            {
+                let _: &mut ThreadSessionIsolation = iso
+                    .set_model_profile_id(cfg.model_profile_id_str().map(str::to_string))
+                    .set_output_level(cfg.try_get_output_level());
+            }
+        }
+        self.sync_active_thread_snapshot_inner(true);
+        self.refresh_active_thread_snapshots();
+        self.refresh_composer_telemetry();
+        let summary: SessionSnapshotSummary = target.to_summary();
+        let banner: String = format!(
+            "Rolled back session to `{}` ({}).",
+            summary.get_id(),
+            summary.get_label()
+        );
+        let _: bool = self.get_status_banner().set_if_changed(banner.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_SNAPSHOT, banner);
+        Context::notify_frame_needed();
+        Ok(summary)
+    }
+
+    /// Deletes a persisted snapshot from the active conversation thread matching `selector`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Snapshot ID, unique prefix, `"latest"`, or 1-based newest-first index.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SessionSnapshotSummary, String>` - Removed snapshot summary or descriptive error.
+    pub fn delete_active_session_snapshot(
+        &self,
+        selector: &str,
+    ) -> Result<SessionSnapshotSummary, String> {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if active_id.is_empty() {
+            return Err(SNAP_ERR_NO_ACTIVE_THREAD.to_string());
+        }
+        let mut bundle: SessionSnapshotBundle = self.load_thread_snapshot_bundle_cached(&active_id);
+        let idx: usize = SessionSnapshotStore::resolve_index(bundle.get_snapshots(), selector)?;
+        let removed: SessionSnapshotRecord = bundle.get_mut_snapshots().remove(idx);
+        let summary: SessionSnapshotSummary = removed.to_summary();
+        self.commit_thread_snapshot_bundle(bundle.clone())?;
+        self.publish_snapshot_summaries(&bundle);
+        Ok(summary)
+    }
+
+    /// Collects all currently active plugin slash-command triggers and aliases for unknown-command fuzzy suggestions.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - List of active slash-command triggers.
+    fn collect_plugin_command_triggers(&self) -> Vec<String> {
+        let mut triggers: Vec<String> = Vec::new();
+        for (_, spec) in self.read_plugin_registry().active_commands() {
+            triggers.push(spec.get_trigger().clone());
+            for alias in spec.get_aliases().iter() {
+                triggers.push(alias.clone());
+            }
+        }
+        triggers
+    }
+
+    /// Handles `/snapshot [save|list|delete <id>|<label>]` without polluting the captured message list with the `/snapshot` command itself.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw trimmed command text.
+    /// - `&str` - Trimmed argument tail after `/snapshot`.
+    /// - `bool` - Whether to echo the user command turn after capturing (used when saving from composer).
+    fn handle_snapshot_command(&self, raw_cmd: &str, arg: &str, echo_user_after_save: bool) {
+        let trimmed_arg: &str = arg.trim();
+        let mut parts: SplitWhitespace<'_> = trimmed_arg.split_whitespace();
+        let first: &str = parts.next().unwrap_or("");
+        if first.eq_ignore_ascii_case(SUBCMD_LIST) {
+            self.emit_snapshots_list_turn();
+            return;
+        }
+        if first.eq_ignore_ascii_case(SUBCMD_DELETE) || first.eq_ignore_ascii_case(SUBCMD_RM) {
+            let selector: &str = trimmed_arg.strip_prefix(first).unwrap_or("").trim();
+            if selector.is_empty() {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    SNAP_ERR_MISSING_DELETE_ID.to_string(),
+                    Vec::new(),
+                );
+                return;
+            }
+            let reply: String = match self.delete_active_session_snapshot(selector) {
+                Ok(removed) => format!(
+                    "Deleted snapshot `{}` ({}).",
+                    removed.get_id(),
+                    removed.get_label()
+                ),
+                Err(err_msg) => format!("Could not delete snapshot: {err_msg}"),
+            };
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            return;
+        }
+        let label_raw: &str = if first.eq_ignore_ascii_case(SUBCMD_SAVE) {
+            trimmed_arg.strip_prefix(first).unwrap_or("").trim()
+        } else {
+            trimmed_arg
+        };
+        let captured: Option<SessionSnapshotSummary> =
+            self.capture_active_session_snapshot(label_raw, SessionSnapshotTrigger::Manual);
+        if echo_user_after_save {
+            self.push_chat_turn(
+                ChatRole::User,
+                CHAT_AUTHOR_USER,
+                raw_cmd.to_string(),
+                Vec::new(),
+            );
+        }
+        match captured {
+            Some(summary) => {
+                let panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
+                    title: DYN_TITLE_SNAPSHOTS.to_string(),
+                    subtitle: format!(
+                        "`{}` · {} · {} msg(s)",
+                        summary.get_id(),
+                        summary.get_label(),
+                        summary.get_message_count()
+                    ),
+                    actions: vec![DynamicActionItem::new(
+                        BTN_SNAPSHOT_RESTORE.to_string(),
+                        format!("{CMD_ROLLBACK} {}", summary.get_id()),
+                        DynamicButtonVariant::Primary,
+                    )],
+                };
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!(
+                        "Saved snapshot `{}` (**{}**, {} msg(s)).",
+                        summary.get_id(),
+                        summary.get_label(),
+                        summary.get_message_count()
+                    ),
+                    vec![panel],
+                );
+            }
+            None => {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    SNAP_ERR_NO_ACTIVE_THREAD.to_string(),
+                    Vec::new(),
+                );
+            }
+        }
+    }
+
+    /// Emits a chat turn listing all persisted snapshots for the active thread with quick restore actions.
+    fn emit_snapshots_list_turn(&self) {
+        let items: Vec<SessionSnapshotSummary> = self.list_active_session_snapshots();
+        if items.is_empty() {
+            let panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
+                title: DYN_TITLE_SNAPSHOTS.to_string(),
+                subtitle: SNAP_ERR_EMPTY_LIST.to_string(),
+                actions: vec![DynamicActionItem::new(
+                    BTN_SNAPSHOT_SAVE.to_string(),
+                    CMD_SNAPSHOT.to_string(),
+                    DynamicButtonVariant::Primary,
+                )],
+            };
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                SNAP_ERR_EMPTY_LIST.to_string(),
+                vec![panel],
+            );
+            return;
+        }
+        let rows: Vec<Vec<String>> = items
+            .iter()
+            .enumerate()
+            .map(|(idx, s): (usize, &SessionSnapshotSummary)| {
+                vec![
+                    format!("{} ({})", s.get_id(), idx.saturating_add(1)),
+                    s.get_label().clone(),
+                    s.get_trigger().display_label().to_string(),
+                    s.get_message_count().to_string(),
+                    s.get_created_at().clone(),
+                ]
+            })
+            .collect();
+        let table: DynamicUiBlock = DynamicUiBlock::DataTable {
+            title: DYN_TITLE_SNAPSHOTS.to_string(),
+            columns: vec![
+                COL_SNAP_ID.to_string(),
+                COL_SNAP_LABEL.to_string(),
+                COL_SNAP_TRIGGER.to_string(),
+                COL_SNAP_MSGS.to_string(),
+                COL_SNAP_TIME.to_string(),
+            ],
+            rows,
+        };
+        let mut actions: Vec<DynamicActionItem> = Vec::new();
+        for (idx, snap) in items.iter().take(4).enumerate() {
+            let variant: DynamicButtonVariant = if idx == 0 {
+                DynamicButtonVariant::Primary
+            } else {
+                DynamicButtonVariant::Outline
+            };
+            actions.push(DynamicActionItem::new(
+                format!("{BTN_SNAPSHOT_RESTORE} #{}", idx.saturating_add(1)),
+                format!("{CMD_ROLLBACK} {}", snap.get_id()),
+                variant,
+            ));
+        }
+        let panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
+            title: DYN_TITLE_SNAPSHOTS.to_string(),
+            subtitle: format!("{} snapshot(s) saved for this session.", items.len()),
+            actions,
+        };
+        self.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            format!(
+                "Found **{}** snapshot(s). Run `{CMD_ROLLBACK} <id|latest|1>` to restore.",
+                items.len()
+            ),
+            vec![table, panel],
+        );
+    }
+
+    /// Handles `/rollback [id|latest|N]` directly without leaving a trailing command message inside the restored history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Optional snapshot selector (defaults to `"latest"`).
+    fn handle_rollback_command(&self, selector: &str) {
+        if let Err(err_msg) = self.rollback_active_session_to_snapshot(selector) {
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!("Rollback failed: {err_msg}"),
+                Vec::new(),
+            );
+        }
+    }
+
+    /// Handles `/lang [auto|en|zh-CN|...]` to inspect or switch the active UI locale.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional locale tag argument.
+    fn handle_lang_command(&self, maybe_tag: Option<&str>) {
+        let raw: &str = maybe_tag.unwrap_or("").trim();
+        if raw.is_empty() {
+            let cur: AppLocale = self.active_locale_untracked();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Active language: **{}** (`{cur:?}`). Supported: `{LANG_SUPPORTED_LIST}`.",
+                    locale_native_label(cur)
+                ),
+                Vec::new(),
+            );
+            return;
+        }
+        let next_opt: Option<AppLocale> = if raw.eq_ignore_ascii_case(LANG_WORD_AUTO) {
+            Some(AppLocale::Auto)
+        } else {
+            parse_locale_tag(raw)
+        };
+        match next_opt {
+            Some(locale) => {
+                self.set_ui_locale(locale);
+                let resolved: AppLocale = self.active_locale_untracked();
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!(
+                        "Switched UI language to **{}**.",
+                        locale_native_label(resolved)
+                    ),
+                    Vec::new(),
+                );
+            }
+            None => {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!("Unknown locale `{raw}`. Supported: `{LANG_SUPPORTED_LIST}`."),
+                    Vec::new(),
+                );
+            }
+        }
+    }
+
+    /// Handles `/plugins [list|enable <id>|disable <id>]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional subcommand argument string.
+    fn handle_plugins_command(&self, maybe_arg: Option<&str>) {
+        let raw: &str = maybe_arg.unwrap_or("").trim();
+        let mut parts: SplitWhitespace<'_> = raw.split_whitespace();
+        let sub: &str = parts.next().unwrap_or(PLUG_SUBCMD_LIST);
+        if sub.eq_ignore_ascii_case(PLUG_SUBCMD_ENABLE)
+            || sub.eq_ignore_ascii_case(PLUG_SUBCMD_DISABLE)
+        {
+            let enable: bool = sub.eq_ignore_ascii_case(PLUG_SUBCMD_ENABLE);
+            let Some(pid) = parts.next() else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    PLUG_USAGE_ERR.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let reply: String = match self.toggle_plugin(pid, enable) {
+                Ok(()) => format!(
+                    "Plugin `{pid}` is now **{}**.",
+                    if enable {
+                        PLUGIN_STATUS_ENABLED
+                    } else {
+                        PLUGIN_STATUS_DISABLED
+                    }
+                ),
+                Err(err) => format!("Failed to update plugin `{pid}`: {err:?}"),
+            };
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            return;
+        }
+        if !sub.eq_ignore_ascii_case(PLUG_SUBCMD_LIST) {
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                PLUG_USAGE_ERR.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        let snaps: Vec<PluginStatusSnapshot> = self.get_plugin_snapshots().get_untracked();
+        let rows: Vec<Vec<String>> = snaps
+            .iter()
+            .map(|s: &PluginStatusSnapshot| {
+                let m: &PluginManifest = s.get_manifest();
+                let st: &str = if s.get_enabled() {
+                    PLUGIN_STATUS_ENABLED
+                } else {
+                    PLUGIN_STATUS_DISABLED
+                };
+                vec![m.get_id().clone(), st.to_string(), m.get_version().clone()]
+            })
+            .collect();
+        let table: DynamicUiBlock = DynamicUiBlock::DataTable {
+            title: DYN_TITLE_PLUGINS.to_string(),
+            columns: vec![
+                COL_PLUGIN_ID.to_string(),
+                COL_PLUGIN_STATUS.to_string(),
+                COL_PLUGIN_VERSION.to_string(),
+            ],
+            rows,
+        };
+        let enabled_n: usize = snaps
+            .iter()
+            .filter(|s: &&PluginStatusSnapshot| s.get_enabled())
+            .count();
+        self.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            format!("**{enabled_n}** / **{}** plugin(s) enabled.", snaps.len()),
+            vec![table],
+        );
+    }
+
+    /// Handles `/update [check|status|wasm|installer|install|cancel|restore]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional subcommand keyword (defaults to `check`).
+    fn handle_update_command(&self, maybe_arg: Option<&str>) {
+        let sub: &str = maybe_arg.unwrap_or(UPD_SUBCMD_CHECK).trim();
+        let word: &str = if sub.is_empty() {
+            UPD_SUBCMD_CHECK
+        } else {
+            sub
+        };
+        if word.eq_ignore_ascii_case(UPD_SUBCMD_CHECK) {
+            self.start_release_update_check();
+        } else if word.eq_ignore_ascii_case(UPD_SUBCMD_WASM) {
+            self.start_release_download(ReleaseUpdateKind::WasmDynamic);
+        } else if word.eq_ignore_ascii_case(UPD_SUBCMD_INSTALLER) {
+            self.start_release_download(ReleaseUpdateKind::Installer);
+        } else if word.eq_ignore_ascii_case(UPD_SUBCMD_INSTALL) {
+            self.install_ready_release();
+        } else if word.eq_ignore_ascii_case(UPD_SUBCMD_CANCEL) {
+            self.cancel_release_download();
+        } else if word.eq_ignore_ascii_case(UPD_SUBCMD_RESTORE) {
+            self.restore_release_wasm();
+        } else if !word.eq_ignore_ascii_case(UPD_SUBCMD_STATUS) {
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                UPD_USAGE_ERR.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get_untracked();
+        let latest_str: &str = if snap.get_latest_version().is_empty() {
+            "-"
+        } else {
+            snap.get_latest_version().as_str()
+        };
+        let detail: String = if !snap.get_error().is_empty() {
+            snap.get_error().clone()
+        } else if !snap.get_detail().is_empty() {
+            snap.get_detail().clone()
+        } else {
+            format!("{:?}", snap.get_phase())
+        };
+        let block: DynamicUiBlock = DynamicUiBlock::Callout {
+            title: DYN_TITLE_UPDATES.to_string(),
+            description: format!(
+                "v{} -> {latest_str} · {:?} · {detail}",
+                snap.get_current_version(),
+                snap.get_phase()
+            ),
+            tone: match snap.get_phase() {
+                ReleaseUpdatePhase::Failed => DynamicTone::Warning,
+                ReleaseUpdatePhase::UpToDate
+                | ReleaseUpdatePhase::ReadyToInstall
+                | ReleaseUpdatePhase::AppliedWasm => DynamicTone::Success,
+                _ => DynamicTone::Neutral,
+            },
+        };
+        self.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            format!(
+                "Updater (`{AGENT_RELEASE_REPO_SLUG}`): **{:?}** ({detail}).",
+                snap.get_phase()
+            ),
+            vec![block],
+        );
+    }
+
+    /// Handles `/cancel [node_id]` by cancelling either a targeted workflow node or the active turn and workflow.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional workflow node identifier.
+    fn handle_cancel_command(&self, maybe_node: Option<&str>) {
+        let node_opt: Option<&str> = maybe_node.map(str::trim).filter(|s: &&str| !s.is_empty());
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let cancelled_wf: bool = self.cancel_orchestrator_target(node_opt);
+        let cancelled_llm: bool = if node_opt.is_none() {
+            self.cancel_llm_turn_for_thread(&active_id)
+        } else {
+            false
+        };
+        let reply: String = match (node_opt, cancelled_llm, cancelled_wf) {
+            (Some(nid), _, true) => format!("Cancelled workflow node `{nid}`."),
+            (Some(nid), _, false) => format!("No active workflow node `{nid}` to cancel."),
+            (None, true, true) => {
+                format!("Cancelled active LLM turn and workflow for `{active_id}`.")
+            }
+            (None, true, false) => format!("Cancelled active LLM turn for `{active_id}`."),
+            (None, false, true) => format!("Cancelled active workflow for `{active_id}`."),
+            (None, false, false) => format!("No active turn or workflow running in `{active_id}`."),
+        };
+        self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+    }
+
+    /// Returns a concise one-line summary of the active execution sandbox policy and backend.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact sandbox summary string for `/status`.
+    #[must_use]
+    pub fn sandbox_status_brief(&self) -> String {
+        let eng: SandboxEngine = self.sandbox_engine();
+        let pol: SandboxPolicy = eng.policy();
+        let caps: SandboxCapabilities = eng.capabilities();
+        format!(
+            "sandbox {} ({}/{})",
+            pol.get_mode().as_str(),
+            caps.get_backend().as_str(),
+            caps.get_isolation_level().as_str()
+        )
+    }
+
+    /// Handles `/sandbox [status|mode <m>|audit|check <cmd>|clear]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional subcommand argument string.
+    fn handle_sandbox_command(&self, maybe_arg: Option<&str>) {
+        let eng: SandboxEngine = self.sandbox_engine();
+        let raw: &str = maybe_arg.unwrap_or("").trim();
+        let mut parts: SplitWhitespace<'_> = raw.split_whitespace();
+        let sub: &str = parts.next().unwrap_or(SB_SUBCMD_STATUS);
+        if sub.eq_ignore_ascii_case(SB_SUBCMD_STATUS) {
+            let summary: String = eng.format_status_summary();
+            let block: DynamicUiBlock = DynamicUiBlock::Callout {
+                title: DYN_TITLE_SANDBOX.to_string(),
+                description: summary.clone(),
+                tone: if eng.capabilities().get_isolation_level().is_os_enforced() {
+                    DynamicTone::Success
+                } else {
+                    DynamicTone::Warning
+                },
+            };
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                summary,
+                vec![block],
+            );
+            return;
+        }
+        if sub.eq_ignore_ascii_case(SB_SUBCMD_MODE) {
+            let Some(mode_tok) = parts.next() else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    SB_MODE_MISSING_ARG.to_string(),
+                    Vec::new(),
+                );
+                return;
+            };
+            let Some(mode) = SandboxMode::parse(mode_tok) else {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!("Unknown sandbox mode `{mode_tok}`. {SB_MODE_MISSING_ARG}"),
+                    Vec::new(),
+                );
+                return;
+            };
+            let ws_root: PathBuf = self.get_engine().workspace_root();
+            let next_policy: SandboxPolicy = match mode {
+                SandboxMode::ReadOnly => SandboxPolicy::read_only(ws_root),
+                SandboxMode::WorkspaceWrite => SandboxPolicy::workspace_write(ws_root),
+                SandboxMode::Restricted => SandboxPolicy::restricted(ws_root, Vec::new()),
+                SandboxMode::FullAccess => SandboxPolicy::full_access_confirmed(ws_root),
+                SandboxMode::Disabled => SandboxPolicy::disabled_with_override(ws_root),
+            };
+            eng.set_policy(next_policy);
+            let msg: String = format!("Switched sandbox mode to **{}**.", mode.as_str());
+            self.push_log(LogLevel::Info, LOG_SRC_SANDBOX, msg.clone());
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
+            return;
+        }
+        if sub.eq_ignore_ascii_case(SB_SUBCMD_AUDIT) {
+            let entries: Vec<SandboxAuditEntry> = eng.recent_audit(SB_AUDIT_LIMIT);
+            if entries.is_empty() {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    SB_AUDIT_EMPTY.to_string(),
+                    Vec::new(),
+                );
+                return;
+            }
+            let rows: Vec<Vec<String>> = entries
+                .iter()
+                .map(|e: &SandboxAuditEntry| {
+                    vec![
+                        e.get_seq().to_string(),
+                        e.get_action().clone(),
+                        e.get_verdict().as_str().to_string(),
+                        e.get_target().clone(),
+                        e.get_rule().clone(),
+                    ]
+                })
+                .collect();
+            let table: DynamicUiBlock = DynamicUiBlock::DataTable {
+                title: DYN_TITLE_SANDBOX.to_string(),
+                columns: vec![
+                    COL_SB_SEQ.to_string(),
+                    COL_SB_ACTION.to_string(),
+                    COL_SB_VERDICT.to_string(),
+                    COL_SB_TARGET.to_string(),
+                    COL_SB_RULE.to_string(),
+                ],
+                rows,
+            };
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Showing **{}** recent sandbox audit entry/entries.",
+                    entries.len()
+                ),
+                vec![table],
+            );
+            return;
+        }
+        if sub.eq_ignore_ascii_case(SB_SUBCMD_CHECK) {
+            let cmd_str: &str = raw.strip_prefix(sub).unwrap_or("").trim();
+            if cmd_str.is_empty() {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    SB_CHECK_MISSING_CMD.to_string(),
+                    Vec::new(),
+                );
+                return;
+            }
+            let req: SandboxCommandRequest = SandboxCommandRequest::shell(cmd_str.to_string());
+            let dec: SandboxDecision = eng.evaluate_command(&req);
+            let block: DynamicUiBlock = DynamicUiBlock::Callout {
+                title: DYN_TITLE_SANDBOX.to_string(),
+                description: format!(
+                    "{} ({}) — {}",
+                    dec.get_verdict().as_str(),
+                    dec.get_rule(),
+                    dec.get_reason()
+                ),
+                tone: if dec.is_allowed() {
+                    DynamicTone::Success
+                } else {
+                    DynamicTone::Warning
+                },
+            };
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                format!(
+                    "Sandbox check for `{cmd_str}`: **{}** ({}).",
+                    dec.get_verdict().as_str(),
+                    dec.get_reason()
+                ),
+                vec![block],
+            );
+            return;
+        }
+        if sub.eq_ignore_ascii_case(SB_SUBCMD_CLEAR) {
+            eng.clear_audit();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                SB_AUDIT_CLEARED.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        self.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            SB_USAGE_ERR.to_string(),
+            Vec::new(),
+        );
+    }
+
+    /// Returns a cloned snapshot of the active [`WorkflowEngine`], if a plan has been created or restored.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WorkflowSnapshot>` - Current workflow snapshot or `None`.
+    #[must_use]
+    pub fn active_workflow_snapshot(&self) -> Option<WorkflowSnapshot> {
+        let Self {
+            active_workflow_engine,
+            ..
+        } = self;
+        active_workflow_engine.try_borrow().ok().and_then(
+            |slot: Ref<'_, Option<WorkflowEngine>>| {
+                slot.as_ref().map(|eng: &WorkflowEngine| eng.snapshot())
+            },
+        )
+    }
+
+    /// Serializes the active [`WorkflowEngine`] checkpoint into the snapshot checkpoint pointer slots.
+    fn sync_active_workflow_checkpoint(&self) {
+        let Self {
+            active_workflow_engine,
+            active_orchestrator_checkpoint_id,
+            active_orchestrator_checkpoint_json,
+            ..
+        } = self;
+        let encoded: Option<(String, String)> = active_workflow_engine.try_borrow().ok().and_then(
+            |slot: Ref<'_, Option<WorkflowEngine>>| {
+                let eng: &WorkflowEngine = slot.as_ref()?;
+                let ckpt: WorkflowCheckpoint = eng.checkpoint();
+                let wf_id: String = ckpt.get_graph().get_id().clone();
+                let json_str: String = ckpt.to_json().ok()?;
+                Some((wf_id, json_str))
+            },
+        );
+        if let Ok(mut id_slot) = active_orchestrator_checkpoint_id.try_borrow_mut() {
+            *id_slot = encoded
+                .as_ref()
+                .map(|(id, _): &(String, String)| id.clone());
+        }
+        if let Ok(mut json_slot) = active_orchestrator_checkpoint_json.try_borrow_mut() {
+            *json_slot = encoded.map(|(_, body): (String, String)| body);
+        }
+    }
+
+    /// Handles `/plan <spec>` by constructing and validating a [`WorkflowEngine`] DAG (supporting `status`, `reset`, `a -> b -> c`, `cmd:<shell>`, or a single goal).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed specification text supplied after `/plan`.
+    fn handle_plan_orchestrator_command(&self, spec: &str) {
+        let trimmed: &str = spec.trim();
+        if trimmed.eq_ignore_ascii_case(ORCH_SUBCMD_STATUS) {
+            let reply: String = match self.active_workflow_snapshot() {
+                Some(snap) => snap.format_summary(),
+                None => ORCH_NO_ACTIVE_WORKFLOW.to_string(),
+            };
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
+            return;
+        }
+        if trimmed.eq_ignore_ascii_case(ORCH_SUBCMD_RESET) {
+            let Self {
+                active_workflow_engine,
+                ..
+            } = self;
+            if let Ok(mut slot) = active_workflow_engine.try_borrow_mut() {
+                *slot = None;
+            }
+            self.sync_active_workflow_checkpoint();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                ORCH_MSG_RESET.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        let raw_steps: Vec<String> = if trimmed.contains(ORCH_NODE_ARROW) {
+            trimmed
+                .split(ORCH_NODE_ARROW)
+                .map(|s: &str| s.trim().to_string())
+                .filter(|s: &String| !s.is_empty())
+                .collect()
+        } else if trimmed.contains(';') {
+            trimmed
+                .split(';')
+                .map(|s: &str| s.trim().to_string())
+                .filter(|s: &String| !s.is_empty())
+                .collect()
+        } else {
+            vec![
+                format!("{ORCH_DEFAULT_STEP_ONE}: {trimmed}"),
+                format!("{ORCH_DEFAULT_STEP_TWO}: {trimmed}"),
+                ORCH_DEFAULT_STEP_THREE.to_string(),
+            ]
+        };
+        let wf_id: String = format!("{ORCH_ID_PREFIX}{}", current_epoch_ms());
+        let title: String = if trimmed.is_empty() {
+            ORCH_DEFAULT_TITLE.to_string()
+        } else {
+            trimmed.chars().take(64).collect()
+        };
+        let mut graph: WorkflowGraph = WorkflowGraph::new(wf_id.clone(), title);
+        let mut prev_id: Option<String> = None;
+        for (idx, step) in raw_steps.iter().enumerate() {
+            let nid: String = format!("{ORCH_NODE_PREFIX}{}", idx.saturating_add(1));
+            let (kind, payload): (WorkflowNodeKind, Value) =
+                if let Some(shell_tail) = step.strip_prefix(ORCH_CMD_PREFIX_SHELL) {
+                    (
+                        WorkflowNodeKind::SandboxTool,
+                        json!({ ORCH_PAYLOAD_KEY_COMMAND: shell_tail.trim() }),
+                    )
+                } else {
+                    (
+                        WorkflowNodeKind::LlmTurn,
+                        json!({ ORCH_PAYLOAD_KEY_TEXT: step }),
+                    )
+                };
+            let node: WorkflowNode = WorkflowNode::new(nid.clone(), kind, step.clone(), payload);
+            let _: &mut WorkflowGraph = graph.add_node(node);
+            if let Some(prev) = prev_id.as_ref()
+                && let Err(err) = graph.add_edge(prev.clone(), nid.clone())
+            {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    format!("Invalid workflow plan: {err}"),
+                    Vec::new(),
+                );
+                return;
+            }
+            prev_id = Some(nid);
+        }
+        let engine: WorkflowEngine =
+            match WorkflowEngine::new(graph, WorkflowSchedulerConfig::default()) {
+                Ok(eng) => eng,
+                Err(err) => {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Workflow validation failed: {err}"),
+                        Vec::new(),
+                    );
+                    return;
+                }
+            };
+        let snap: WorkflowSnapshot = engine.snapshot();
+        {
+            let Self {
+                active_workflow_engine,
+                ..
+            } = self;
+            if let Ok(mut slot) = active_workflow_engine.try_borrow_mut() {
+                *slot = Some(engine);
+            }
+        }
+        self.sync_active_workflow_checkpoint();
+        let rows: Vec<Vec<String>> = raw_steps
+            .iter()
+            .enumerate()
+            .map(|(idx, step): (usize, &String)| {
+                vec![
+                    format!("{ORCH_NODE_PREFIX}{}", idx.saturating_add(1)),
+                    format!("{:?}", WorkflowNodeState::Pending),
+                    step.clone(),
+                ]
+            })
+            .collect();
+        let table: DynamicUiBlock = DynamicUiBlock::DataTable {
+            title: DYN_TITLE_ORCHESTRATOR.to_string(),
+            columns: vec![
+                COL_WF_NODE.to_string(),
+                COL_WF_STATE.to_string(),
+                COL_WF_DETAIL.to_string(),
+            ],
+            rows,
+        };
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_ORCHESTRATOR,
+            format!(
+                "Planned workflow `{wf_id}` with {} node(s).",
+                raw_steps.len()
+            ),
+        );
+        self.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            format!(
+                "Created workflow plan `{wf_id}` ({}). Run `{CMD_RUN} {SUBCMD_WORKFLOW}` to execute.",
+                snap.format_summary()
+            ),
+            vec![table],
+        );
+    }
+
+    /// Handles `/run workflow [status|pause|resume]` by controlling or executing the active [`WorkflowEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional subcommand argument after `/run workflow`.
+    fn handle_run_workflow_command(&self, maybe_arg: Option<&str>) {
+        let engine_opt: Option<WorkflowEngine> = {
+            let Self {
+                active_workflow_engine,
+                ..
+            } = self;
+            active_workflow_engine
+                .try_borrow()
+                .ok()
+                .and_then(|slot: Ref<'_, Option<WorkflowEngine>>| slot.clone())
+        };
+        let Some(engine) = engine_opt else {
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                ORCH_NO_ACTIVE_WORKFLOW.to_string(),
+                Vec::new(),
+            );
+            return;
+        };
+        let sub: &str = maybe_arg.unwrap_or("").trim();
+        if sub.eq_ignore_ascii_case(ORCH_SUBCMD_STATUS) {
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                engine.snapshot().format_summary(),
+                Vec::new(),
+            );
+            return;
+        }
+        if sub.eq_ignore_ascii_case(ORCH_SUBCMD_PAUSE) {
+            engine.pause();
+            self.sync_active_workflow_checkpoint();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                ORCH_MSG_PAUSED.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        if sub.eq_ignore_ascii_case(ORCH_SUBCMD_RESUME) {
+            engine.resume();
+            self.sync_active_workflow_checkpoint();
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                ORCH_MSG_RESUMED.to_string(),
+                Vec::new(),
+            );
+            return;
+        }
+        let sandbox_exec: SandboxEngine = self.sandbox_engine();
+        let executor: SharedWorkflowExecutor =
+            WorkflowSyncFnExecutor::shared(move |ctx: WorkflowExecutionContext| {
+                let node: &WorkflowNode = ctx.get_node();
+                if node.get_kind() == WorkflowNodeKind::SandboxTool {
+                    let cmd_str: &str = node
+                        .get_payload()
+                        .get(ORCH_PAYLOAD_KEY_COMMAND)
+                        .and_then(|v: &Value| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let req: SandboxCommandRequest =
+                        SandboxCommandRequest::shell(cmd_str.to_string());
+                    let token: Arc<AtomicBool> = ctx.cancel_token();
+                    match sandbox_exec.execute_blocking_cancellable(&req, token.as_ref()) {
+                        Ok(out) => {
+                            if out.get_exit_code() == 0 {
+                                Ok(WorkflowNodeOutput::text(
+                                    out.get_stdout().trim().to_string(),
+                                ))
+                            } else {
+                                Err(format!(
+                                    "exit {}: {}",
+                                    out.get_exit_code(),
+                                    out.get_stderr().trim()
+                                ))
+                            }
+                        }
+                        Err(deny) => Err(format!(
+                            "sandbox denied ({}): {}",
+                            deny.get_rule(),
+                            deny.get_reason()
+                        )),
+                    }
+                } else {
+                    Ok(WorkflowNodeOutput::text(node.get_label().clone()))
+                }
+            });
+        let snap: WorkflowSnapshot = engine.run_blocking(executor);
+        self.sync_active_workflow_checkpoint();
+        let rows: Vec<Vec<String>> = snap
+            .get_nodes()
+            .iter()
+            .map(|r: &WorkflowNodeRecord| {
+                let detail: String = r
+                    .try_get_error()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| r.get_output_text().clone());
+                vec![
+                    r.get_node_id().clone(),
+                    format!("{:?}", r.get_state()),
+                    detail,
+                ]
+            })
+            .collect();
+        let table: DynamicUiBlock = DynamicUiBlock::DataTable {
+            title: DYN_TITLE_ORCHESTRATOR.to_string(),
+            columns: vec![
+                COL_WF_NODE.to_string(),
+                COL_WF_STATE.to_string(),
+                COL_WF_DETAIL.to_string(),
+            ],
+            rows,
+        };
+        self.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            format!("Workflow finished: {}", snap.format_summary()),
+            vec![table],
+        );
+    }
+
+    /// Cancels either a single workflow node or the entire active workflow orchestrator.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional node identifier; `None` cancels the full workflow.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active workflow or node was cancelled.
+    pub fn cancel_orchestrator_target(&self, node_id: Option<&str>) -> bool {
+        let engine_opt: Option<WorkflowEngine> = {
+            let Self {
+                active_workflow_engine,
+                ..
+            } = self;
+            active_workflow_engine
+                .try_borrow()
+                .ok()
+                .and_then(|slot: Ref<'_, Option<WorkflowEngine>>| slot.clone())
+        };
+        let Some(engine) = engine_opt else {
+            return false;
+        };
+        let cancelled: bool = match node_id {
+            Some(nid) => engine.cancel_node(nid),
+            None => {
+                engine.cancel();
+                true
+            }
+        };
+        self.sync_active_workflow_checkpoint();
+        cancelled
+    }
+
+    /// Restores the active orchestrator workflow engine and checkpoint pointers from a snapshot record.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional saved workflow checkpoint identifier.
+    /// - `Option<&str>` - Optional serialized [`WorkflowCheckpoint`] JSON payload.
+    fn restore_orchestrator_checkpoint_from_snapshot(
+        &self,
+        checkpoint_id: Option<&str>,
+        checkpoint_json: Option<&str>,
+    ) {
+        let restored_engine: Option<WorkflowEngine> = checkpoint_json.and_then(|raw: &str| {
+            let ckpt: WorkflowCheckpoint = WorkflowCheckpoint::from_json(raw).ok()?;
+            WorkflowEngine::from_checkpoint(ckpt).ok()
+        });
+        let Self {
+            active_workflow_engine,
+            active_orchestrator_checkpoint_id,
+            active_orchestrator_checkpoint_json,
+            ..
+        } = self;
+        if let Ok(mut slot) = active_workflow_engine.try_borrow_mut() {
+            *slot = restored_engine;
+        }
+        if let Ok(mut id_slot) = active_orchestrator_checkpoint_id.try_borrow_mut() {
+            *id_slot = checkpoint_id.map(str::to_string);
+        }
+        if let Ok(mut json_slot) = active_orchestrator_checkpoint_json.try_borrow_mut() {
+            *json_slot = checkpoint_json.map(str::to_string);
+        }
     }
 
     /// Returns a cloned handle to the persistent [`A2aPeerRegistry`].
@@ -20600,6 +22677,16 @@ impl AgentClientState {
                 );
             }
             ParsedChatModeCommand::PlanStart(objective) => {
+                let obj_trimmed: &str = objective.trim();
+                let is_orch_sub: bool = obj_trimmed.eq_ignore_ascii_case(ORCH_SUBCMD_STATUS)
+                    || obj_trimmed.eq_ignore_ascii_case(ORCH_SUBCMD_RESET);
+                let is_orch_graph: bool = obj_trimmed.contains(ORCH_NODE_ARROW)
+                    || (obj_trimmed.contains(';')
+                        || obj_trimmed.starts_with(ORCH_CMD_PREFIX_SHELL));
+                if is_orch_sub || is_orch_graph {
+                    self.handle_plan_orchestrator_command(obj_trimmed);
+                    return;
+                }
                 self.set_permission_mode(PermissionMode::PlanReadOnly);
                 let _: bool = self.get_chat_execution_mode().set(ChatExecutionMode::Plan {
                     objective: objective.clone(),
@@ -22226,6 +24313,16 @@ impl AgentClientState {
     #[must_use]
     pub fn on_mobile_persistent_storage_ready(state: &AgentClientState, path: &str) -> bool {
         on_mobile_persistent_storage_ready(state, path)
+    }
+
+    /// Registers `euv-agent`'s `http-request` streaming GET transport on `ReleaseUpdateController` once per native process.
+    pub fn install_release_update_http_handler() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _: &() = RELEASE_HTTP_HANDLER_INIT.get_or_init(|| {
+            ReleaseUpdateController::register_http_handler(Some(Arc::new(
+                HttpRetryPolicy::stream_get,
+            )));
+        });
     }
 
     /// Runs a deterministic single-frame headless render smoke check of the agent client.

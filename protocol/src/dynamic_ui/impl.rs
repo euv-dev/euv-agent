@@ -494,6 +494,44 @@ impl DynamicUiBlock {
         execute_dynamic_logic_pipeline(ops, start_state, handlers, initial_state, locals, app_id)
     }
 
+    /// Executes a sandboxed [`DynamicLogicOp`] pipeline while forwarding resolved host UI side effects to `on_effect`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+    /// - `&BTreeMap<String, serde_json::Value>` - Starting reactive state map.
+    /// - `&BTreeMap<String, Vec<DynamicLogicOp>>` - Named subroutine handlers callable via `CallHandler`.
+    /// - `&BTreeMap<String, serde_json::Value>` - Initial state snapshot used by `ResetState`.
+    /// - `&BTreeMap<String, serde_json::Value>` - Scoped local bindings (`event`, `$event`, `item`, `index`).
+    /// - `(&str, usize)` - Owning `app_id` and starting recursion depth.
+    /// - `&mut F` - Callback invoked for each host UI side effect emitted during execution.
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicLogicExecutionReport` - Final state, emitted events, toasts, step count, return value, and optional error.
+    #[must_use]
+    pub fn execute_logic_pipeline_with_effects<F>(
+        ops: &[DynamicLogicOp],
+        start_state: &BTreeMap<String, serde_json::Value>,
+        handlers: &BTreeMap<String, Vec<DynamicLogicOp>>,
+        initial_state: &BTreeMap<String, serde_json::Value>,
+        locals: &BTreeMap<String, serde_json::Value>,
+        scope: (&str, usize),
+        on_effect: &mut F,
+    ) -> DynamicLogicExecutionReport
+    where
+        F: FnMut(DynamicLogicSideEffect),
+    {
+        let (app_id, start_depth): (&str, usize) = scope;
+        execute_dynamic_logic_pipeline_with_effects(
+            ops,
+            start_state,
+            (handlers, initial_state, locals, app_id),
+            start_depth,
+            on_effect,
+        )
+    }
+
     /// Returns `(url, title)` when `block` requests immediate native `EuvWebViewSheet` auto-opening on fresh AI mount.
     ///
     /// # Arguments
@@ -602,6 +640,24 @@ impl DynamicUiBlock {
         state: &BTreeMap<String, serde_json::Value>,
     ) -> String {
         resolve_dynamic_string_expr(raw_expr, state)
+    }
+
+    /// Evaluates a template, JSON literal, or sandboxed dynamic expression against `state`, falling back to a string literal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw template, JSON literal, or sandboxed expression.
+    /// - `&BTreeMap<String, serde_json::Value>` - Active reactive state map.
+    ///
+    /// # Returns
+    ///
+    /// - `serde_json::Value` - Evaluated JSON value.
+    #[must_use]
+    pub fn eval_value_expr(
+        raw_expr: &str,
+        state: &BTreeMap<String, serde_json::Value>,
+    ) -> serde_json::Value {
+        eval_dynamic_value_expr_with_state(raw_expr, state)
     }
 
     /// Updates a nested dotted or indexed state path (for example `user.profile.score` or `items.0.done`) in place.

@@ -1659,7 +1659,9 @@ pub(crate) fn eval_dynamic_value_expr_with_state(
         if let Ok(parsed) = from_str::<serde_json::Value>(expanded.trim()) {
             return parsed;
         }
-        if let Ok(val) = evaluate_dynamic_expr(trimmed, state) {
+        if let Ok(val) = evaluate_dynamic_expr(trimmed, state)
+            && !val.is_null()
+        {
             return val;
         }
         return serde_json::Value::String(expanded);
@@ -1667,8 +1669,10 @@ pub(crate) fn eval_dynamic_value_expr_with_state(
     if let Ok(parsed) = from_str::<serde_json::Value>(trimmed) {
         return parsed;
     }
-    evaluate_dynamic_expr(trimmed, state)
-        .unwrap_or_else(|_: String| serde_json::Value::String(trimmed.to_string()))
+    match evaluate_dynamic_expr(trimmed, state) {
+        Ok(val) if !val.is_null() => val,
+        _ => serde_json::Value::String(trimmed.to_string()),
+    }
 }
 
 /// Resolves a template or expression into a display string against `state`.
@@ -1772,38 +1776,77 @@ pub(crate) fn execute_dynamic_logic_pipeline(
     locals: &BTreeMap<String, serde_json::Value>,
     app_id: &str,
 ) -> DynamicLogicExecutionReport {
+    execute_dynamic_logic_pipeline_with_effects(
+        ops,
+        start_state,
+        (handlers, initial_state, locals, app_id),
+        0,
+        &mut |_: DynamicLogicSideEffect| {},
+    )
+}
+
+/// Executes a sandboxed [`DynamicLogicOp`] pipeline while forwarding host UI side effects to `on_effect`.
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
+/// - `&BTreeMap<String, serde_json::Value>` - Starting reactive state map.
+/// - `DynamicLogicExecutionContext<'_>` - Handler registry, initial state, scoped locals, and owning `app_id`.
+/// - `usize` - Starting recursion depth (`0` for top-level invocation).
+/// - `&mut dyn FnMut(DynamicLogicSideEffect)` - Callback receiving resolved host UI side effects in execution order.
+///
+/// # Returns
+///
+/// - `DynamicLogicExecutionReport` - Final state, emitted events, toasts, step count, return value, and optional error.
+#[must_use]
+pub(crate) fn execute_dynamic_logic_pipeline_with_effects(
+    ops: &[DynamicLogicOp],
+    start_state: &BTreeMap<String, serde_json::Value>,
+    context: DynamicLogicExecutionContext<'_>,
+    start_depth: usize,
+    on_effect: &mut dyn FnMut(DynamicLogicSideEffect),
+) -> DynamicLogicExecutionReport {
     let mut state: BTreeMap<String, serde_json::Value> = start_state.clone();
     let mut report: DynamicLogicExecutionReport = DynamicLogicExecutionReport::default();
     let mut steps: usize = 0;
+    let mut returned: bool = false;
     let err: Option<String> = execute_dynamic_logic_slice(
         ops,
         &mut state,
-        (handlers, initial_state, locals, app_id),
-        0,
-        &mut steps,
+        context,
+        start_depth,
+        (&mut steps, &mut returned),
         &mut report,
+        on_effect,
     )
     .err();
     report.set_state(state);
     report.set_steps_executed(steps);
-    report.set_error(err);
+    if let Some(exec_err) = err {
+        report.set_error(Some(exec_err));
+    }
     report
 }
 
-/// Internal recursive bounded executor for [`execute_dynamic_logic_pipeline`].
+/// Internal recursive bounded executor for [`execute_dynamic_logic_pipeline_with_effects`].
 fn execute_dynamic_logic_slice(
     ops: &[DynamicLogicOp],
     state: &mut BTreeMap<String, serde_json::Value>,
     context: DynamicLogicExecutionContext<'_>,
     depth: usize,
-    steps: &mut usize,
+    counters: (&mut usize, &mut bool),
     report: &mut DynamicLogicExecutionReport,
+    on_effect: &mut dyn FnMut(DynamicLogicSideEffect),
 ) -> Result<(), String> {
     let (handlers, initial_state, locals, app_id): DynamicLogicExecutionContext<'_> = context;
+    let (steps, returned): (&mut usize, &mut bool) = counters;
     if depth > 12 {
         return Err(ERR_DYNAMIC_EXPR_DEPTH.to_string());
     }
     for op in ops.iter() {
+        if *returned {
+            break;
+        }
         *steps += 1;
         if *steps > MAX_DYNAMIC_LOGIC_STEPS {
             return Err(ERR_DYNAMIC_LOGIC_STEP_LIMIT.to_string());
@@ -1854,8 +1897,9 @@ fn execute_dynamic_logic_slice(
                     state,
                     (handlers, initial_state, locals, app_id),
                     depth + 1,
-                    steps,
+                    (steps, returned),
                     report,
+                    on_effect,
                 )?;
             }
             DynamicLogicOp::ForEach {
@@ -1891,8 +1935,9 @@ fn execute_dynamic_logic_slice(
                         state,
                         (handlers, initial_state, &child_locals, app_id),
                         depth + 1,
-                        steps,
+                        (steps, returned),
                         report,
+                        on_effect,
                     )?;
                 }
             }
@@ -1919,8 +1964,9 @@ fn execute_dynamic_logic_slice(
                         state,
                         (handlers, initial_state, locals, app_id),
                         depth + 1,
-                        steps,
+                        (steps, returned),
                         report,
+                        on_effect,
                     )?;
                 }
             }
@@ -2111,8 +2157,9 @@ fn execute_dynamic_logic_slice(
                         state,
                         (handlers, initial_state, &sub_locals, app_id),
                         depth + 1,
-                        steps,
+                        (steps, returned),
                         report,
+                        on_effect,
                     )?;
                 }
             }
@@ -2130,32 +2177,35 @@ fn execute_dynamic_logic_slice(
                 let payload: serde_json::Value =
                     eval_dynamic_value_expr_with_state(payload_expr, &eval_map);
                 drop(eval_map);
-                report
-                    .get_mut_emitted_events()
-                    .push(DynamicUiEventRecord::new(
-                        0,
-                        app_id.to_string(),
-                        ev_type,
-                        target,
-                        String::new(),
-                        payload,
-                        0,
-                    ));
+                let record: DynamicUiEventRecord = DynamicUiEventRecord::new(
+                    0,
+                    app_id.to_string(),
+                    ev_type,
+                    target,
+                    String::new(),
+                    payload,
+                    0,
+                );
+                report.get_mut_emitted_events().push(record.clone());
+                on_effect(DynamicLogicSideEffect::EmitEvent { record });
             }
             DynamicLogicOp::Return { value_expr } => {
                 let ret: serde_json::Value =
                     eval_dynamic_value_expr_with_state(value_expr, &eval_map);
                 drop(eval_map);
                 report.set_result(ret);
+                *returned = true;
             }
             DynamicLogicOp::Toast { message_expr } => {
                 let msg: String = resolve_dynamic_string_expr_with_state(message_expr, &eval_map);
                 drop(eval_map);
-                report.get_mut_toasts().push(msg);
+                report.get_mut_toasts().push(msg.clone());
+                on_effect(DynamicLogicSideEffect::Toast { message: msg });
             }
             DynamicLogicOp::ResetState => {
                 drop(eval_map);
                 *state = initial_state.clone();
+                on_effect(DynamicLogicSideEffect::ClearToast);
             }
             DynamicLogicOp::RunScript { code } => {
                 let mut event_map: BTreeMap<String, serde_json::Value> = BTreeMap::new();
@@ -2164,24 +2214,69 @@ fn execute_dynamic_logic_slice(
                         let _: Option<serde_json::Value> = event_map.insert(k.clone(), v.clone());
                     }
                 }
+                let cw: f32 = event_map
+                    .get(DYNAMIC_EVENT_WIDTH_KEY)
+                    .and_then(|v: &serde_json::Value| v.as_f64())
+                    .map(|n: f64| n as f32)
+                    .unwrap_or(400.0);
+                let ch: f32 = event_map
+                    .get(DYNAMIC_EVENT_HEIGHT_KEY)
+                    .and_then(|v: &serde_json::Value| v.as_f64())
+                    .map(|n: f64| n as f32)
+                    .unwrap_or(280.0);
                 drop(eval_map);
-                if let Ok(exec_res) =
-                    DynamicScriptVm::execute(code, state, &event_map, (400.0, 280.0))
-                {
-                    *state = exec_res.get_next_state().clone();
-                    if let Some(toast) = exec_res.try_get_toast_message() {
-                        report.get_mut_toasts().push(toast.clone());
+                match DynamicScriptVm::execute(code, state, &event_map, (cw, ch)) {
+                    Ok(exec_res) => {
+                        *state = exec_res.get_next_state().clone();
+                        if let Some(toast) = exec_res.try_get_toast_message() {
+                            report.get_mut_toasts().push(toast.clone());
+                            on_effect(DynamicLogicSideEffect::Toast {
+                                message: toast.clone(),
+                            });
+                        }
+                        if let Some(ret) = exec_res.try_get_return_value() {
+                            report.set_result(ret.clone());
+                        }
                     }
-                    if let Some(ret) = exec_res.try_get_return_value() {
-                        report.set_result(ret.clone());
+                    Err(err) => {
+                        report.set_error(Some(err));
                     }
                 }
             }
-            DynamicLogicOp::OpenWebView { .. }
-            | DynamicLogicOp::CloseWebView
-            | DynamicLogicOp::CopyText { .. }
-            | DynamicLogicOp::SendPrompt { .. }
-            | DynamicLogicOp::HttpFetch { .. } => {}
+            DynamicLogicOp::OpenWebView {
+                url_expr,
+                title_expr,
+            } => {
+                let url: String = resolve_dynamic_string_expr_with_state(url_expr, &eval_map);
+                let title: String = resolve_dynamic_string_expr_with_state(title_expr, &eval_map);
+                drop(eval_map);
+                on_effect(DynamicLogicSideEffect::OpenWebView { url, title });
+            }
+            DynamicLogicOp::CloseWebView => {
+                drop(eval_map);
+                on_effect(DynamicLogicSideEffect::CloseWebView);
+            }
+            DynamicLogicOp::CopyText { text_expr } => {
+                let text: String = resolve_dynamic_string_expr_with_state(text_expr, &eval_map);
+                drop(eval_map);
+                on_effect(DynamicLogicSideEffect::CopyText { text });
+            }
+            DynamicLogicOp::SendPrompt { prompt_expr } => {
+                let prompt: String = resolve_dynamic_string_expr_with_state(prompt_expr, &eval_map);
+                drop(eval_map);
+                on_effect(DynamicLogicSideEffect::SendPrompt { prompt });
+            }
+            DynamicLogicOp::HttpFetch {
+                url_expr,
+                target_key,
+            } => {
+                let url: String = resolve_dynamic_string_expr_with_state(url_expr, &eval_map);
+                drop(eval_map);
+                on_effect(DynamicLogicSideEffect::HttpFetch {
+                    url,
+                    target_key: target_key.clone(),
+                });
+            }
         }
     }
     Ok(())

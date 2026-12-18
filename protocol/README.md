@@ -18,7 +18,7 @@
 
 ## Overview
 
-`euv-agent-protocol` defines all serializable, OS-independent data contracts shared across `euv-agent`, including multi-provider LLM configurations, 3-tier session preferences and per-session workspace defaults, permission policies, progressive skill tiers, Swarm and multi-role sub-agent state machines, plugin manifests, zero-JSON progressive streaming OpenUI-Lang and fuel-bounded `DynamicScriptVm` / `GameCanvas` contracts, voice profiles, and peer RPC payloads.
+`euv-agent-protocol` defines all serializable, OS-independent data contracts shared across `euv-agent`, including multi-provider LLM configurations, 3-tier session preferences and per-session workspace defaults, atomic session snapshot/rollback schemas, multi-command slash batching/escaping and typo suggestions (`AgentCommand`), permission policies, progressive skill tiers, Swarm and multi-role sub-agent state machines, plugin manifests, zero-JSON progressive streaming OpenUI-Lang and unified fuel-bounded `DynamicScriptVm` / `GameCanvas` contracts (`DynamicUiBlock::eval_value_expr`), voice profiles, and peer RPC payloads.
 
 ## Installation
 
@@ -32,12 +32,13 @@ euv-agent-protocol = { path = "../protocol" }
 ## Usage
 
 ```rust
-use euv_agent_protocol::{PermissionMode, PluginCategory, PluginLockPolicy};
+use euv_agent_protocol::{AgentCommand, PermissionMode, PluginCategory, PluginLockPolicy};
 
 fn main() {
     let mode: PermissionMode = PermissionMode::default();
     let policy: PluginLockPolicy = PluginLockPolicy::Optional;
-    println!("{mode:?} / {policy:?} / {:?}", PluginCategory::Automation);
+    let batch: Vec<String> = AgentCommand::split_batch("/snapshot pre-edit && /status");
+    println!("{mode:?} / {policy:?} / {:?} / {batch:?}", PluginCategory::Automation);
 }
 ```
 

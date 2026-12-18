@@ -139,3 +139,76 @@ pub(crate) const EXT_SUFFIX_ONNX: &str = ".onnx";
 /// Lowercase file suffix matching `.wav` PCM audio assets.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_WAV: &str = ".wav";
+
+/// Default connect and proxy-fallback timeout in seconds for streaming HTTP GET transfers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_CONNECT_TIMEOUT_SECS: u64 = 30;
+
+/// Default total timeout in seconds for buffered proxy-fallback HTTP GET transfers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_PROXY_TIMEOUT_SECS: u64 = 180;
+
+/// Maximum number of HTTP 3xx redirects followed by streaming GET downloads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_MAX_REDIRECTS: usize = 8;
+
+/// Chunk size in bytes used when streaming HTTP GET responses directly to disk.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_BUF_BYTES: usize = 16_384;
+
+/// Maximum consecutive socket read idle timeouts (`~250ms` each) before aborting a stalled stream.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_MAX_IDLE_TIMEOUTS: usize = 240;
+
+/// Default `User-Agent` header sent by streaming HTTP GET requests (required by GitHub Releases API).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_USER_AGENT: &str = "euv-agent/0.6";
+
+/// Lowercase header name indicating `chunked` transfer encoding.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_HEADER_TRANSFER_ENCODING: &str = "transfer-encoding";
+
+/// Lowercase header name carrying HTTP redirect destinations.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_HEADER_LOCATION: &str = "location";
+
+/// Header name for client `User-Agent` identification.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_HEADER_USER_AGENT: &str = "User-Agent";
+
+/// Header name for HTTP `Accept` negotiation.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_HEADER_ACCEPT: &str = "Accept";
+
+/// Lowercase token matching `Transfer-Encoding: chunked`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ENCODING_CHUNKED: &str = "chunked";
+
+/// Default wildcard `Accept` value for streaming binary downloads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ACCEPT_ANY: &str = "*/*";
+
+/// GitHub REST API JSON `Accept` header value.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ACCEPT_GITHUB_JSON: &str = "application/vnd.github+json";
+
+/// URL path marker identifying GitHub REST API endpoints.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_GITHUB_API_MARKER: &str = "/repos/";
+
+/// Suffix appended to temporary partial files during atomic streaming downloads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_PART_SUFFIX: &str = "part";
+
+/// Lowercase header name matching `Connection: close`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ERR_TOO_MANY_REDIRECTS: &str = "HTTP GET exceeded maximum redirect depth";
+
+/// Diagnostic returned when an HTTP 3xx response omits a `Location` header.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ERR_MISSING_REDIRECT_LOCATION: &str =
+    "HTTP redirect response missing Location header";
+
+/// Diagnostic returned when a streaming HTTP GET stalls without bytes arriving.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ERR_STREAM_STALLED: &str = "streaming HTTP GET timed out waiting for data";

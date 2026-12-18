@@ -579,7 +579,7 @@ fn cfg_find_nth_visible_node(app: &App, label: &str, nth: usize) -> Option<NodeI
     app.get_scene().with_read(
         |tree: &SceneTree| {
             let dialog_opt: Option<NodeId> = cfg_find_settings_dialog(tree);
-            let mut a11y_seen: usize = 0;
+            let mut a11y_hits: Vec<(f32, f32, usize, NodeId)> = Vec::new();
             let mut text_fallback: Option<NodeId> = None;
             for (idx, node) in tree.get_nodes().iter().enumerate() {
                 if !node.get_alive() {
@@ -594,20 +594,29 @@ fn cfg_find_nth_visible_node(app: &App, label: &str, nth: usize) -> Option<NodeI
                 if !cfg_node_visible(tree, nid) {
                     continue;
                 }
-                let has_bounds: bool = tree
-                    .node_screen_bounds(nid)
-                    .is_some_and(|b: Rect| b.get_width() > 0.0 && b.get_height() > 0.0);
-                if !has_bounds {
+                let Some(bounds) = tree.node_screen_bounds(nid) else {
+                    continue;
+                };
+                if bounds.get_width() <= 0.0 || bounds.get_height() <= 0.0 {
                     continue;
                 }
-                if node
-                    .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == label)
+                let is_label_group_wrapper: bool =
+                    node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Group
+                            && tree.children_iter(nid).any(|cid: NodeId| {
+                                tree.get_node(cid).is_some_and(|child: &SceneNode| {
+                                    child
+                                        .a11y_props_ref()
+                                        .is_some_and(|ca: &A11yProps| ca.get_label() == label)
+                                })
+                            })
+                    });
+                if !is_label_group_wrapper
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == label)
                 {
-                    if a11y_seen == nth {
-                        return Some(nid);
-                    }
-                    a11y_seen = a11y_seen.saturating_add(1);
+                    a11y_hits.push((bounds.get_y(), bounds.get_x(), idx, nid));
                     continue;
                 }
                 if nth == 0
@@ -618,7 +627,17 @@ fn cfg_find_nth_visible_node(app: &App, label: &str, nth: usize) -> Option<NodeI
                     text_fallback = Some(node.parent_id().unwrap_or(nid));
                 }
             }
-            text_fallback
+            a11y_hits.sort_by(
+                |a: &(f32, f32, usize, NodeId), b: &(f32, f32, usize, NodeId)| {
+                    a.0.total_cmp(&b.0)
+                        .then_with(|| a.1.total_cmp(&b.1))
+                        .then_with(|| a.2.cmp(&b.2))
+                },
+            );
+            a11y_hits
+                .get(nth)
+                .map(|entry: &(f32, f32, usize, NodeId)| entry.3)
+                .or(text_fallback)
         },
         None,
     )
@@ -854,6 +873,7 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
         .expect("voice API base URL input");
     let key_nid: NodeId = cfg_find_nth_visible_node(&app, SET_VOICE_PLACEHOLDER_API_KEY, 1)
         .expect("voice API key input");
+    assert_ne!(url_nid, key_nid);
     cfg_type_into_node_id(&mut app, url_nid, "https://voice.example/v1");
     cfg_type_into_node_id(&mut app, key_nid, "sk-typed-key-999");
     cfg_type_into_label(&mut app, SET_VOICE_PLACEHOLDER_TTS_MODEL, "tts-1-hd");
@@ -864,7 +884,12 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
     );
     cfg_click_label(&mut app, t(loc, I18N_KEY_SETTINGS_VOICE_BTN_SAVE_API));
     let saved_voice: VoiceConfig = state.get_voice_config().get_untracked();
-    assert_eq!(saved_voice.get_api_base_url(), "https://voice.example/v1");
+    assert_eq!(
+        saved_voice.get_api_base_url(),
+        "https://voice.example/v1",
+        "url_nid={url_nid:?} key_nid={key_nid:?} api_key={:?}",
+        saved_voice.get_api_key()
+    );
     assert_eq!(saved_voice.get_api_key(), "{secret:voice.api_key}");
     assert_eq!(saved_voice.get_api_tts_model(), "tts-1-hd");
     assert_eq!(saved_voice.get_tts_voice_name(), "nova voice");
@@ -912,12 +937,12 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
     let _: FrameStats = app.step_frame().unwrap();
     let _: bool = state.get_voice_is_speaking().set(true);
     let _: FrameStats = app.step_frame().unwrap();
-    cfg_click_label(&mut app, SET_VOICE_BTN_STOP_SPEAK);
+    cfg_click_label(&mut app, PUI_VOICE_BTN_STOP_SPEAK);
     assert!(!state.get_voice_is_speaking().get_untracked());
-    cfg_type_into_label(&mut app, SET_VOICE_TEST_PLACEHOLDER, "Test voice sentence");
-    cfg_click_label(&mut app, SET_VOICE_BTN_TEST_SPEAK);
-    cfg_type_into_label(&mut app, SET_VOICE_TEST_PLACEHOLDER, "");
-    cfg_click_label(&mut app, SET_VOICE_BTN_TEST_SPEAK);
+    cfg_type_into_label(&mut app, PUI_VOICE_TTS_PLACEHOLDER, "Test voice sentence");
+    cfg_click_label(&mut app, PUI_VOICE_BTN_SPEAK);
+    cfg_type_into_label(&mut app, PUI_VOICE_TTS_PLACEHOLDER, "");
+    cfg_click_label(&mut app, PUI_VOICE_BTN_SPEAK);
     state.stop_speaking();
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);

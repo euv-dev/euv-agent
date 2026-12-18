@@ -15,6 +15,7 @@ mod overlay_layering;
 mod perf;
 mod plugins_e2e;
 mod privacy_export;
+mod round8_features;
 mod storage_persistence;
 mod theme_parity;
 mod tool_approval;

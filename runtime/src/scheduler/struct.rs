@@ -105,9 +105,6 @@ pub struct LongRunningScheduleEngine {
     pub(crate) timeout_cap_ms: Option<u64>,
     /// Asynchronous wakeup notifier signaled whenever tasks change or a run finishes.
     pub(crate) state_notify: Arc<Notify>,
-    /// Dedicated background Tokio runtime isolating long-running executions from foreground UI and chat.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) runtime: Option<Arc<Runtime>>,
     /// Tokio concurrency semaphore capping simultaneous background task executions.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) semaphore: Arc<Semaphore>,

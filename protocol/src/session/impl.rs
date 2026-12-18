@@ -329,3 +329,165 @@ impl ScheduledAgentTask {
         compute_schedule_retry_backoff_secs(base_backoff_secs, failed_attempt)
     }
 }
+
+/// Display labels and classification helpers for [`SessionSnapshotTrigger`].
+impl SessionSnapshotTrigger {
+    /// Returns a concise human-readable English display label for this snapshot trigger.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Compact display badge label.
+    #[must_use]
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Manual => SNAPSHOT_TRIGGER_LABEL_MANUAL,
+            Self::AutoBeforeClear => SNAPSHOT_TRIGGER_LABEL_CLEAR,
+            Self::AutoBeforeCompact => SNAPSHOT_TRIGGER_LABEL_COMPACT,
+            Self::AutoBeforeRollback => SNAPSHOT_TRIGGER_LABEL_ROLLBACK,
+        }
+    }
+
+    /// Returns `true` when this snapshot was captured automatically before a destructive session operation.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for automatic safety snapshots.
+    #[must_use]
+    pub const fn is_automatic(self) -> bool {
+        !matches!(self, Self::Manual)
+    }
+}
+
+/// Non-panicking optional field readers for [`SessionSnapshotConfig`].
+impl SessionSnapshotConfig {
+    /// Returns the optional workspace path slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Workspace path when recorded.
+    #[must_use]
+    pub fn workspace_path_str(&self) -> Option<&str> {
+        let Self { workspace_path, .. } = self;
+        workspace_path.as_deref()
+    }
+
+    /// Returns the optional model provider profile identifier slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Model profile identifier when recorded.
+    #[must_use]
+    pub fn model_profile_id_str(&self) -> Option<&str> {
+        let Self {
+            model_profile_id, ..
+        } = self;
+        model_profile_id.as_deref()
+    }
+}
+
+/// Non-panicking optional field reader for [`SessionSnapshotSummary`].
+impl SessionSnapshotSummary {
+    /// Returns the optional memory checkpoint identifier slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Memory checkpoint pointer when present.
+    #[must_use]
+    pub fn memory_checkpoint_id_str(&self) -> Option<&str> {
+        let Self {
+            memory_checkpoint_id,
+            ..
+        } = self;
+        memory_checkpoint_id.as_deref()
+    }
+}
+
+/// Summary projection and optional checkpoint readers for [`SessionSnapshotRecord`].
+impl SessionSnapshotRecord {
+    /// Projects this full snapshot record into a lightweight [`SessionSnapshotSummary`].
+    ///
+    /// # Returns
+    ///
+    /// - `SessionSnapshotSummary` - Compact metadata descriptor without message or block payloads.
+    #[must_use]
+    pub fn to_summary(&self) -> SessionSnapshotSummary {
+        let Self {
+            id,
+            thread_id,
+            label,
+            trigger,
+            created_at,
+            created_epoch_ms,
+            messages,
+            raw_messages_json,
+            call_records,
+            memory_checkpoint_id,
+            orchestrator_checkpoint_id,
+            orchestrator_checkpoint_json,
+            ..
+        } = self;
+        let msg_count: usize = if !raw_messages_json.is_empty() {
+            raw_messages_json.len()
+        } else {
+            messages.len()
+        };
+        let has_orch: bool = orchestrator_checkpoint_id.is_some()
+            || orchestrator_checkpoint_json
+                .as_deref()
+                .is_some_and(|raw: &str| !raw.trim().is_empty());
+        SessionSnapshotSummary {
+            id: id.clone(),
+            thread_id: thread_id.clone(),
+            label: label.clone(),
+            trigger: *trigger,
+            created_at: created_at.clone(),
+            created_epoch_ms: *created_epoch_ms,
+            message_count: msg_count,
+            call_count: call_records.len(),
+            has_orchestrator_checkpoint: has_orch,
+            memory_checkpoint_id: memory_checkpoint_id.clone(),
+        }
+    }
+
+    /// Returns the optional memory checkpoint identifier slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Memory checkpoint pointer when recorded.
+    #[must_use]
+    pub fn memory_checkpoint_id_str(&self) -> Option<&str> {
+        let Self {
+            memory_checkpoint_id,
+            ..
+        } = self;
+        memory_checkpoint_id.as_deref()
+    }
+
+    /// Returns the optional orchestrator checkpoint identifier slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Orchestrator checkpoint pointer when recorded.
+    #[must_use]
+    pub fn orchestrator_checkpoint_id_str(&self) -> Option<&str> {
+        let Self {
+            orchestrator_checkpoint_id,
+            ..
+        } = self;
+        orchestrator_checkpoint_id.as_deref()
+    }
+
+    /// Returns the optional serialized orchestrator checkpoint JSON slice.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Serialized checkpoint JSON when recorded.
+    #[must_use]
+    pub fn orchestrator_checkpoint_json_str(&self) -> Option<&str> {
+        let Self {
+            orchestrator_checkpoint_json,
+            ..
+        } = self;
+        orchestrator_checkpoint_json.as_deref()
+    }
+}

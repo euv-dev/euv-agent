@@ -233,3 +233,5 @@ pub(crate) const EXPR_FN_JSON_PARSE: &str = "json_parse";
 pub(crate) const EXPR_FN_PLUCK: &str = "pluck";
 pub(crate) const EXPR_FN_COUNT_WHERE: &str = "count_where";
 pub(crate) const EXPR_FN_FILTER_EQ: &str = "filter_eq";
+pub(crate) const DYNAMIC_EVENT_WIDTH_KEY: &str = "width";
+pub(crate) const DYNAMIC_EVENT_HEIGHT_KEY: &str = "height";

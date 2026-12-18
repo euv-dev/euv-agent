@@ -497,12 +497,12 @@ fn benchmark_mounted_terminal_filtered_log_render_allocations() {
         let mut texts: Vec<String> = Vec::new();
         app.get_scene().with_read(
             |tree: &SceneTree| {
-                for (idx, node) in tree.get_nodes().iter().enumerate() {
-                    if !node.get_alive() {
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    let Some(node) = tree.get_node(nid) else {
                         continue;
-                    }
-                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if !tree.is_node_visible(nid) {
+                    };
+                    if !node.get_alive() || !tree.is_node_visible(nid) {
                         continue;
                     }
                     if let Some(a11y) = node.a11y_props_ref()
@@ -514,6 +514,10 @@ fn benchmark_mounted_terminal_filtered_log_render_allocations() {
                         && text.starts_with("visible-warning-")
                     {
                         texts.push(text.clone());
+                    }
+                    let children: Vec<NodeId> = tree.children_iter(nid).collect();
+                    for child in children.into_iter().rev() {
+                        stack.push(child);
                     }
                 }
             },
@@ -580,21 +584,24 @@ fn find_terminal_a11y_bounds(app: &App, label: &str) -> Option<(NodeId, Rect)> {
 fn find_terminal_a11y_prefix_bounds(app: &App, prefix: &str) -> Option<(NodeId, Rect)> {
     app.get_scene().with_read(
         |tree: &SceneTree| -> Option<(NodeId, Rect)> {
-            for (idx, node) in tree.get_nodes().iter().enumerate() {
-                if !node.get_alive() {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                let Some(node) = tree.get_node(nid) else {
                     continue;
-                }
-                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                if !tree.is_node_visible(nid) {
+                };
+                if !node.get_alive() || !tree.is_node_visible(nid) {
                     continue;
                 }
                 if node
                     .a11y_props_ref()
                     .is_some_and(|a: &A11yProps| a.get_label().starts_with(prefix))
+                    && let Some(bounds) = tree.node_screen_bounds(nid)
                 {
-                    return tree
-                        .node_screen_bounds(nid)
-                        .map(|bounds: Rect| (nid, bounds));
+                    return Some((nid, bounds));
+                }
+                let children: Vec<NodeId> = tree.children_iter(nid).collect();
+                for child in children.into_iter().rev() {
+                    stack.push(child);
                 }
             }
             None

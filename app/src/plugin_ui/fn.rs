@@ -1730,13 +1730,6 @@ fn mount_minimal_replay_view(
                 tokens: cur_tok
             }
         };
-        let score_input: NodeId = view! {
-            EuvInput {
-                value: score_sig
-                placeholder: PUI_RPL_SCORE_PLACEHOLDER.to_string()
-                tokens: cur_tok
-            }
-        };
         let st_save: AgentClientState = st_rec.clone();
         let on_save = move |_: &Event| {
             let suite: String = suite_sig.get_untracked();
@@ -1759,29 +1752,36 @@ fn mount_minimal_replay_view(
             EuvButton {
                 label: PUI_RPL_BTN_SAVE_EVAL.to_string()
                 tokens: cur_tok
+                small()
                 on_click: on_save
+            }
+        };
+        let score_input: NodeId = view! {
+            EuvInput {
+                value: score_sig
+                placeholder: PUI_RPL_SCORE_PLACEHOLDER.to_string()
+                trailing: save_btn
+                tokens: cur_tok
             }
         };
         let suite_wrap_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(180.0))
             Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Column)
         };
         let score_wrap_style: Style = style! {
-            Width::Size(Length::Number(84.0))
-            Flex::Shrink(FlexFactor::None)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(170.0))
+            Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Column)
-        };
-        let save_wrap_style: Style = style! {
-            Width::Size(Length::FitContent)
-            Flex::Shrink(FlexFactor::None)
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
         };
         let drawer_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(card_pad))
@@ -1799,10 +1799,6 @@ fn mount_minimal_replay_view(
                 column {
                     style: score_wrap_style
                     { score_input }
-                }
-                row {
-                    style: save_wrap_style
-                    { save_btn }
                 }
             }
         };

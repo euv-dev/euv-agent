@@ -915,9 +915,15 @@ fn topbar_icon_buttons_and_theme_toggle_zero_remount_parity() {
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT).is_none(),
+        "topbar New Chat button must hide while desktop sidebar is open"
+    );
+    let _: bool = state.get_left_pane_open().set_if_changed(false);
+    let _: FrameStats = settle_app_animations(&mut app);
     let (new_chat_id_0, _): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT)
-            .expect("topbar New Chat button must be mounted");
+            .expect("topbar New Chat button must be mounted when sidebar is collapsed");
     let (more_id_0, more_rect): (NodeId, Rect) =
         find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_MORE_ACTIONS)
             .expect("topbar More Actions button must be mounted");
@@ -1564,7 +1570,7 @@ fn mobile_omits_bottom_navigation_and_stays_clean() {
             .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
-    assert!(find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y).is_none());
+    assert!(find_node_id_and_bounds_by_a11y(&app, "Primary navigation").is_none());
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
@@ -1627,7 +1633,7 @@ fn mobile_ultra_narrow_phone_omits_bottom_navigation_without_anomalies() {
             .unwrap();
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
-    assert!(find_node_id_and_bounds_by_a11y(&app, SHELL_MOBILE_NAV_A11Y).is_none());
+    assert!(find_node_id_and_bounds_by_a11y(&app, "Primary navigation").is_none());
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());

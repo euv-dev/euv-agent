@@ -459,3 +459,25 @@ fn idle_scheduler_skips_exec_and_secret_vault_cache_tracks_saves() {
     assert!(removed.get_secrets().is_empty());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn schedule_engine_shares_runtime_and_isolates_tasks() {
+    let engine_a: LongRunningScheduleEngine = LongRunningScheduleEngine::new(2);
+    let engine_b: LongRunningScheduleEngine = LongRunningScheduleEngine::new(2);
+    let task: ScheduledAgentTask = ScheduledAgentTask::new(
+        "sched-iso".to_string(),
+        "Isolated".to_string(),
+        "ping".to_string(),
+        60,
+        true,
+    );
+    engine_a.sync_tasks(vec![task]);
+    assert!(engine_a.has_due_task(1_000));
+    assert!(!engine_b.has_due_task(1_000));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let rt_a: Arc<Runtime> = shared_scheduler_runtime().expect("shared scheduler runtime");
+        let rt_b: Arc<Runtime> = shared_scheduler_runtime().expect("shared scheduler runtime");
+        assert!(Arc::ptr_eq(&rt_a, &rt_b));
+    }
+}

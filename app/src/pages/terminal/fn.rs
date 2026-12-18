@@ -1097,25 +1097,6 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             bind_children: build_filter_pills
         }
     };
-    let search_input: NodeId = view! {
-        EuvInput {
-            value: search_query
-            placeholder: TERM_SEARCH_PLACEHOLDER.to_string()
-            tokens: tokens
-        }
-    };
-    let search_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(110.0))
-        Flex::Direction(FlexDirection::Column)
-    };
-    let search_wrap: NodeId = view! {
-        column {
-            style: search_wrap_style
-            { search_input }
-        }
-    };
     let build_stream_actions = move || -> Vec<NodeId> {
         let active_filter: usize = level_filter.get();
         let query_raw: String = search_query.get();
@@ -1149,33 +1130,48 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         };
         let mut action_nodes: Vec<NodeId> = vec![count_node];
         if !expanded.is_empty() {
-            let collapse_btn: NodeId = mount_term_pill_button(
-                TERM_BTN_COLLAPSE_ALL,
-                TERM_BTN_COLLAPSE_ALL,
-                false,
-                live_tok,
-                move |_: &Event| {
-                    let _: bool = expanded_log_ids.set(BTreeSet::new());
-                },
-            );
+            let collapse_btn_style: Style = style! {
+                Width::Size(Length::FitContent)
+                Flex::Shrink(FlexFactor::None)
+            };
+            let collapse_btn: NodeId = view! {
+                EuvButton {
+                    label: TERM_BTN_COLLAPSE_ALL.to_string()
+                    tokens: live_tok
+                    ghost()
+                    small()
+                    style: collapse_btn_style
+                    on_click: move |_: &Event| {
+                        let _: bool = expanded_log_ids.set(BTreeSet::new());
+                    }
+                }
+            };
             action_nodes.push(collapse_btn);
         }
-        let clear_btn: NodeId = mount_term_pill_button(
-            TERM_BTN_CLEAR_LOGS,
-            TERM_BTN_CLEAR_LOGS,
-            false,
-            live_tok,
-            move |_: &Event| {
-                let _: bool = logs_sig.set(Vec::new());
-                let _: bool = expanded_log_ids.set(BTreeSet::new());
-                let _: bool = copied_log_id.set(None);
-            },
-        );
+        let clear_btn_style: Style = style! {
+            Width::Size(Length::FitContent)
+            Flex::Shrink(FlexFactor::None)
+        };
+        let clear_btn: NodeId = view! {
+            EuvButton {
+                label: TERM_BTN_CLEAR_LOGS.to_string()
+                tokens: live_tok
+                ghost()
+                small()
+                style: clear_btn_style
+                on_click: move |_: &Event| {
+                    let _: bool = logs_sig.set(Vec::new());
+                    let _: bool = expanded_log_ids.set(BTreeSet::new());
+                    let _: bool = copied_log_id.set(None);
+                }
+            }
+        };
         action_nodes.push(clear_btn);
         action_nodes
     };
     let stream_actions_host_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
         Flex::Shrink(FlexFactor::None)
@@ -1184,6 +1180,27 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         row {
             style: stream_actions_host_style
             bind_children: build_stream_actions
+        }
+    };
+    let search_input: NodeId = view! {
+        EuvInput {
+            value: search_query
+            placeholder: TERM_SEARCH_PLACEHOLDER.to_string()
+            trailing: stream_actions_host
+            tokens: tokens
+        }
+    };
+    let search_wrap_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(220.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    let search_wrap: NodeId = view! {
+        column {
+            style: search_wrap_style
+            { search_input }
         }
     };
     let stream_toolbar_style: Style = style! {
@@ -1201,7 +1218,6 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             style: stream_toolbar_style
             { filter_pills_host }
             { search_wrap }
-            { stream_actions_host }
         }
     };
     let stream_divider_style: Style = style! {

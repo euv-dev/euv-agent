@@ -118,3 +118,18 @@ pub enum ChatTimelineSegment {
         block_index: usize,
     },
 }
+
+/// Origin reason explaining why a point-in-time session snapshot was captured.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionSnapshotTrigger {
+    /// Explicitly created by the user via `/snapshot` or UI controls.
+    #[default]
+    Manual,
+    /// Automatically captured immediately before `/clear` wiped the session.
+    AutoBeforeClear,
+    /// Automatically captured immediately before `/compact` trimmed history.
+    AutoBeforeCompact,
+    /// Automatically captured immediately before `/rollback` so rollbacks are reversible.
+    AutoBeforeRollback,
+}

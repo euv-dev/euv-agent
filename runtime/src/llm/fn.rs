@@ -5199,7 +5199,7 @@ pub(crate) fn parse_stream_http_url(url: &str) -> Result<ParsedStreamUrl, String
 /// - `bool` - `true` when requests should use the buffered proxy-aware client path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn has_http_proxy_env() -> bool {
+pub(crate) fn has_http_proxy_env() -> bool {
     HTTP_PROXY_ENV_KEYS.iter().any(|key: &&str| {
         env::var(key)
             .ok()
@@ -5235,7 +5235,7 @@ fn shared_llm_tls_config() -> Arc<ClientConfig> {
 ///
 /// - `Result<LiveHttpStream, String>` - Connected bidirectional stream ready for HTTP/1.1 I/O.
 #[cfg(not(target_arch = "wasm32"))]
-fn connect_live_http_stream(
+pub(crate) fn connect_live_http_stream(
     parsed: &ParsedStreamUrl,
     connect_timeout: Duration,
 ) -> Result<LiveHttpStream, String> {
@@ -5299,7 +5299,9 @@ fn connect_live_http_stream(
 ///
 /// - `Result<(u16, HashMap<String, String>), String>` - Parsed HTTP status code and lowercase header map.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_http_response_head<R>(reader: &mut R) -> Result<(u16, HashMap<String, String>), String>
+pub(crate) fn read_http_response_head<R>(
+    reader: &mut R,
+) -> Result<(u16, HashMap<String, String>), String>
 where
     R: BufRead,
 {
@@ -5365,7 +5367,7 @@ where
 ///
 /// - `String` - Normalized absolute redirect URL.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_stream_redirect_url(current: &ParsedStreamUrl, location: &str) -> String {
+pub(crate) fn resolve_stream_redirect_url(current: &ParsedStreamUrl, location: &str) -> String {
     let trimmed: &str = location.trim();
     if trimmed.starts_with(STREAM_URL_PREFIX_HTTP) || trimmed.starts_with(STREAM_URL_PREFIX_HTTPS) {
         return trimmed.to_string();

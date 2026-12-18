@@ -1,5 +1,60 @@
 use super::*;
 
+/// Returns the lazily initialized process-wide Tokio runtime shared across [`AsyncSubAgentScheduler`] instances.
+///
+/// # Returns
+///
+/// - `Option<Arc<Runtime>>` - Shared native Tokio runtime handle when supported by the host OS.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn shared_subagent_runtime() -> Option<Arc<Runtime>> {
+    SHARED_SUBAGENT_RUNTIME
+        .get_or_init(|| {
+            Builder::new_multi_thread()
+                .worker_threads(SCHEDULER_WORKER_THREADS)
+                .thread_name(SCHEDULER_THREAD_NAME)
+                .enable_all()
+                .build()
+                .ok()
+                .map(Arc::new)
+        })
+        .clone()
+}
+
+/// Looks up a registered [`SubAgentProfile`] by `id` or `name` inside `inner`.
+///
+/// # Arguments
+///
+/// - `&Arc<RwLock<AsyncSubAgentSchedulerInner>>` - Synchronized scheduler state lock.
+/// - `&str` - Profile identifier or roster name.
+///
+/// # Returns
+///
+/// - `Option<SubAgentProfile>` - Cloned matching profile when registered.
+#[must_use]
+pub(crate) fn find_profile_in_inner(
+    inner: &Arc<RwLock<AsyncSubAgentSchedulerInner>>,
+    id_or_name: &str,
+) -> Option<SubAgentProfile> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        AsyncSubAgentScheduler::run_blocking_shared(async {
+            let guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+            guard.store.find_profile(id_or_name).cloned()
+        })
+        .flatten()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        inner
+            .try_read()
+            .ok()
+            .and_then(|guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner>| {
+                guard.store.find_profile(id_or_name).cloned()
+            })
+    }
+}
+
 /// Transitions an async sub-agent task to a terminal state once, enqueues it in the completed inbox, and notifies waiters.
 ///
 /// # Arguments

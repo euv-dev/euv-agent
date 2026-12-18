@@ -422,6 +422,8 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
         AgentClientState::create_app_for_platform_with_home(desk_spec, Some(home.join("desk")))
             .unwrap();
     let _: FrameStats = settle_app_animations(&mut desk_app);
+    let _: bool = desk_state.get_left_pane_open().set_if_changed(false);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
     let _: Rect = click_a11y_target(&mut desk_app, SHELL_BTN_NEW_CHAT);
     desk_state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut desk_app);

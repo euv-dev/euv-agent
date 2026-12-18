@@ -888,7 +888,7 @@ fn chat_tool_status_from_str(raw: &str) -> ChatToolStatus {
 ///
 /// - `Value` - Structured JSON object preserving all message fields.
 #[must_use]
-fn chat_message_to_json_value(msg: &ChatMessageData) -> Value {
+pub(crate) fn chat_message_to_json_value(msg: &ChatMessageData) -> Value {
     let citations: Vec<Value> = msg
         .get_citations()
         .iter()
@@ -947,7 +947,7 @@ fn chat_message_to_json_value(msg: &ChatMessageData) -> Value {
 ///
 /// - `Option<ChatMessageData>` - Reconstructed chat message with `is_streaming == false`, or `None` if `val` is not an object.
 #[must_use]
-fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageData> {
+pub(crate) fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageData> {
     let obj: &Map<String, Value> = val.as_object()?;
     let id: String = obj
         .get(JKEY_ID)

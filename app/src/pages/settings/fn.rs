@@ -113,9 +113,7 @@ fn mount_setting_switch_row(
             tokens: tokens
         }
     };
-    let no_shrink_style: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let no_shrink_style: Style = settings_no_shrink_style();
     view! {
         EuvSettingRow {
             title: label.to_string()
@@ -271,9 +269,7 @@ fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeToken
         }
     };
     let loc: AppLocale = state.active_locale_untracked();
-    let no_shrink_style: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let no_shrink_style: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: t(loc, I18N_KEY_SET_SEC_WORKSPACE).to_string()
@@ -743,9 +739,7 @@ fn mount_language_section(state: &AgentClientState, tokens: ThemeTokens) -> Node
             bind_children: build_lang_body
         }
     };
-    let no_shrink_style: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let no_shrink_style: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: t(init_loc, I18N_KEY_LOCALE_SECTION_TITLE).to_string()
@@ -823,9 +817,7 @@ fn mount_general_tab(
             bind_children: build_mode_icons
         }
     };
-    let no_shrink_style: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let no_shrink_style: Style = settings_no_shrink_style();
     let dark_row: NodeId = view! {
         EuvSettingRow {
             title: t(loc, I18N_KEY_SET_ROW_DARK).to_string()
@@ -845,9 +837,7 @@ fn mount_general_tab(
         tokens,
         on_reset,
     );
-    let reset_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let reset_no_shrink: Style = settings_no_shrink_style();
     let reset_row: NodeId = view! {
         EuvSettingRow {
             title: t(loc, I18N_KEY_SET_BTN_RESET).to_string()
@@ -903,9 +893,7 @@ fn mount_general_tab(
             tokens: tokens
         }
     };
-    let mode_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let mode_no_shrink: Style = settings_no_shrink_style();
     let mode_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_SET_SEC_THEME).to_string()
@@ -919,6 +907,7 @@ fn mount_general_tab(
     let output_level_section: NodeId = mount_output_level_section(state, tokens, output_level_idx);
     let workspace_section: NodeId = mount_workspace_switcher_section(state, tokens);
     let new_session_section: NodeId = mount_new_session_defaults_section(state, tokens);
+    let updates_section: NodeId = mount_app_updates_section(state, tokens);
     let col_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -933,7 +922,399 @@ fn mount_general_tab(
             { output_level_section }
             { workspace_section }
             { new_session_section }
+            { updates_section }
         }
+    }
+}
+
+/// Maps a [`ReleaseUpdatePhase`] to its localized i18n key and semantic badge tone.
+///
+/// # Arguments
+///
+/// - `ReleaseUpdatePhase` - Current updater lifecycle phase.
+///
+/// # Returns
+///
+/// - `(&'static str, EuvTone)` - Translation key and badge tone.
+fn release_phase_badge_spec(phase: ReleaseUpdatePhase) -> (&'static str, EuvTone) {
+    match phase {
+        ReleaseUpdatePhase::Idle => (I18N_KEY_SETTINGS_UPD_PHASE_IDLE, EuvTone::Primary),
+        ReleaseUpdatePhase::Checking => (I18N_KEY_SETTINGS_UPD_PHASE_CHECKING, EuvTone::Primary),
+        ReleaseUpdatePhase::UpToDate => (I18N_KEY_SETTINGS_UPD_PHASE_UP_TO_DATE, EuvTone::Success),
+        ReleaseUpdatePhase::Available => (I18N_KEY_SETTINGS_UPD_PHASE_AVAILABLE, EuvTone::Warning),
+        ReleaseUpdatePhase::Downloading => {
+            (I18N_KEY_SETTINGS_UPD_PHASE_DOWNLOADING, EuvTone::Primary)
+        }
+        ReleaseUpdatePhase::Verifying => (I18N_KEY_SETTINGS_UPD_PHASE_VERIFYING, EuvTone::Primary),
+        ReleaseUpdatePhase::ReadyToInstall => (I18N_KEY_SETTINGS_UPD_PHASE_READY, EuvTone::Success),
+        ReleaseUpdatePhase::AppliedWasm => (I18N_KEY_SETTINGS_UPD_PHASE_APPLIED, EuvTone::Success),
+        ReleaseUpdatePhase::Installing => {
+            (I18N_KEY_SETTINGS_UPD_PHASE_INSTALLING, EuvTone::Success)
+        }
+        ReleaseUpdatePhase::Failed => (I18N_KEY_SETTINGS_UPD_PHASE_FAILED, EuvTone::Destructive),
+    }
+}
+
+/// Builds the reactive status, progress bar, and action buttons for the Settings App Updates section.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active resolved design tokens.
+/// - `&ReleaseUpdateSnapshot` - Current immutable updater snapshot.
+/// - `AppLocale` - Active resolved UI locale.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted column node containing metadata, badges, progress, and actions.
+fn build_settings_update_body(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    snap: &ReleaseUpdateSnapshot,
+    loc: AppLocale,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let cur_label: String = format!("v{}", snap.get_current_version());
+    let target_label: String = ReleaseTarget::current().label();
+    let latest_label: String = if snap.get_latest_version().is_empty() {
+        t(loc, I18N_KEY_SETTINGS_UPD_NOT_CHECKED).to_string()
+    } else {
+        format!("v{}", snap.get_latest_version())
+    };
+    let wasm_label: String = if snap.get_wasm_version() == 0 {
+        t(loc, I18N_KEY_SETTINGS_UPD_BUILTIN).to_string()
+    } else {
+        format!("v{}", snap.get_wasm_version())
+    };
+    let meta_desc: NodeId = EuvDescriptions::new(
+        vec![
+            EuvDescriptionItem::new(t(loc, I18N_KEY_SETTINGS_UPD_CUR).to_string(), cur_label),
+            EuvDescriptionItem::new(
+                t(loc, I18N_KEY_SETTINGS_UPD_TARGET).to_string(),
+                target_label,
+            ),
+            EuvDescriptionItem::new(
+                t(loc, I18N_KEY_SETTINGS_UPD_LATEST).to_string(),
+                latest_label,
+            ),
+            EuvDescriptionItem::new(t(loc, I18N_KEY_SETTINGS_UPD_WASM).to_string(), wasm_label),
+        ],
+        tokens,
+    )
+    .columns(2)
+    .bordered(true)
+    .mount();
+    let phase: ReleaseUpdatePhase = snap.get_phase();
+    let (badge_key, badge_tone): (&'static str, EuvTone) = release_phase_badge_spec(phase);
+    let mut status_nodes: Vec<NodeId> =
+        vec![EuvBadge::new(t(loc, badge_key).to_string(), badge_tone, tokens).mount()];
+    if snap.get_sha256_verified() {
+        status_nodes.push(
+            EuvBadge::new(
+                t(loc, I18N_KEY_SETTINGS_UPD_SHA256_OK).to_string(),
+                EuvTone::Success,
+                tokens,
+            )
+            .mount(),
+        );
+    }
+    let summary_text: String = if !snap.get_error().is_empty() {
+        snap.get_error().clone()
+    } else {
+        snap.get_detail().clone()
+    };
+    let summary_style: Style = style! {
+        Text::Size(Length::Number(12.5))
+        Text::Color(if phase == ReleaseUpdatePhase::Failed {
+            pal.readable_foreground_with(pal.get_destructive(), pal.get_card())
+        } else {
+            pal.readable_foreground_with(pal.get_muted_foreground(), pal.get_card())
+        })
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    if !summary_text.is_empty() {
+        status_nodes.push(view! {
+            text {
+                style: summary_style
+                { summary_text }
+            }
+        });
+    }
+    let mut progress_nodes: Vec<NodeId> = Vec::new();
+    if matches!(
+        phase,
+        ReleaseUpdatePhase::Downloading | ReleaseUpdatePhase::Verifying
+    ) {
+        let prog_bar: NodeId = view! {
+            EuvProgress {
+                value: snap.progress_fraction()
+                tokens: tokens
+            }
+        };
+        let prog_caption: String = if phase == ReleaseUpdatePhase::Verifying {
+            t(loc, I18N_KEY_SETTINGS_UPD_NOTIFY_NOTE).to_string()
+        } else if snap.get_total_bytes() > 0 {
+            format!(
+                "{} · {} / {} ({}%)",
+                snap.get_asset_name(),
+                ReleaseInfo::format_bytes(snap.get_downloaded_bytes()),
+                ReleaseInfo::format_bytes(snap.get_total_bytes()),
+                snap.progress_percent().unwrap_or(0),
+            )
+        } else {
+            format!(
+                "{} · {}",
+                snap.get_asset_name(),
+                ReleaseInfo::format_bytes(snap.get_downloaded_bytes()),
+            )
+        };
+        let caption_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(pal.get_muted_foreground())
+        };
+        progress_nodes.push(prog_bar);
+        progress_nodes.push(view! {
+            text {
+                style: caption_style
+                { prog_caption }
+            }
+        });
+    }
+    let mut action_buttons: Vec<NodeId> = Vec::new();
+    let install_ready: bool = matches!(
+        phase,
+        ReleaseUpdatePhase::ReadyToInstall | ReleaseUpdatePhase::Installing
+    ) && !snap.get_local_path().is_empty();
+    if !snap.is_busy() {
+        let st_check: AgentClientState = state.clone();
+        let on_check = move |_: &Event| {
+            st_check.start_release_update_check();
+        };
+        let check_label: &str = if phase == ReleaseUpdatePhase::Failed && snap.release().is_none() {
+            t(loc, I18N_KEY_SETTINGS_UPD_BTN_RETRY)
+        } else {
+            t(loc, I18N_KEY_SETTINGS_UPD_BTN_CHECK)
+        };
+        let check_btn: NodeId = if install_ready {
+            view! {
+                EuvButton {
+                    label: check_label.to_string()
+                    tokens: tokens
+                    outline()
+                    small()
+                    on_click: on_check
+                }
+            }
+        } else {
+            view! {
+                EuvButton {
+                    label: check_label.to_string()
+                    tokens: tokens
+                    small()
+                    on_click: on_check
+                }
+            }
+        };
+        action_buttons.push(check_btn);
+        if snap.get_selection().wasm().is_some() {
+            let st_wasm: AgentClientState = state.clone();
+            let on_wasm = move |_: &Event| {
+                st_wasm.start_release_download(ReleaseUpdateKind::WasmDynamic);
+            };
+            action_buttons.push(view! {
+                EuvButton {
+                    label: t(loc, I18N_KEY_SETTINGS_UPD_BTN_WASM).to_string()
+                    tokens: tokens
+                    secondary()
+                    small()
+                    on_click: on_wasm
+                }
+            });
+        }
+        if let Some(inst) = snap.get_selection().installer() {
+            let st_inst: AgentClientState = state.clone();
+            let on_inst = move |_: &Event| {
+                st_inst.start_release_download(ReleaseUpdateKind::Installer);
+            };
+            let inst_label: String = format!(
+                "{} ({})",
+                t(loc, I18N_KEY_SETTINGS_UPD_BTN_INSTALLER),
+                inst.get_name()
+            );
+            action_buttons.push(view! {
+                EuvButton {
+                    label: inst_label
+                    tokens: tokens
+                    outline()
+                    small()
+                    on_click: on_inst
+                }
+            });
+        }
+    } else {
+        let st_cancel: AgentClientState = state.clone();
+        let on_cancel = move |_: &Event| {
+            st_cancel.cancel_release_download();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: t(loc, I18N_KEY_SETTINGS_UPD_BTN_CANCEL).to_string()
+                tokens: tokens
+                outline()
+                small()
+                on_click: on_cancel
+            }
+        });
+    }
+    if install_ready {
+        let st_run: AgentClientState = state.clone();
+        let on_run = move |_: &Event| {
+            st_run.install_ready_release();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: t(loc, I18N_KEY_SETTINGS_UPD_BTN_INSTALL_NOW).to_string()
+                tokens: tokens
+                small()
+                on_click: on_run
+            }
+        });
+    }
+    if snap.get_wasm_version() > 0 {
+        let st_restore: AgentClientState = state.clone();
+        let on_restore = move |_: &Event| {
+            st_restore.restore_release_wasm();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: t(loc, I18N_KEY_SETTINGS_UPD_BTN_RESTORE).to_string()
+                tokens: tokens
+                outline()
+                small()
+                on_click: on_restore
+            }
+        });
+    }
+    if let Some(rel) = snap.release()
+        && !rel.get_html_url().is_empty()
+    {
+        let rel_url: String = rel.get_html_url().clone();
+        let on_rel = move |_: &Event| {
+            let _: bool = SystemCapabilities::open_external_url(&rel_url);
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: t(loc, I18N_KEY_SETTINGS_UPD_BTN_OPEN_RELEASE).to_string()
+                tokens: tokens
+                outline()
+                small()
+                on_click: on_rel
+            }
+        });
+    }
+    let body_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    let status_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let mut actions_row: EuvActionRow = EuvActionRow::new();
+    let _: &mut EuvActionRow = actions_row.set_children(action_buttons);
+    let actions_node: NodeId = actions_row.mount();
+    view! {
+        column {
+            style: body_style
+            { meta_desc }
+            row {
+                style: status_row_style
+                ..status_nodes
+            }
+            ..progress_nodes
+            { actions_node }
+        }
+    }
+}
+
+/// Mounts the Settings App Updates section wired to `ReleaseUpdateController` and `RELEASE_HOT_UPDATE_SLOT`.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active resolved design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvSection` handle for checking and applying release updates.
+#[must_use]
+fn mount_app_updates_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let mut ctx: Context = Context::current();
+    let host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    let update_host: NodeId = ctx.view(host_style);
+    let snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
+    let loc_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_bind: AgentClientState = state.clone();
+    ctx.bind_children(update_host, move || {
+        let snap: ReleaseUpdateSnapshot = snap_sig.get();
+        let cur_loc: AppLocale = loc_sig.get();
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        vec![build_settings_update_body(
+            &st_bind, live_tok, &snap, cur_loc,
+        )]
+    });
+    let slot_box_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Paint::Background(pal.get_muted())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
+    };
+    let slot_text_style: Style = style! {
+        Text::Size(Length::Number(12.0))
+        Text::Color(pal.readable_foreground_with(pal.get_muted_foreground(), pal.get_muted()))
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let no_shrink: Style = settings_no_shrink_style();
+    view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SETTINGS_SEC_UPDATES).to_string()
+            subtitle: t(loc, I18N_KEY_SETTINGS_UPDATES_SUB)
+            tokens: tokens
+            style: no_shrink
+            { update_host }
+            slot {
+                id: RELEASE_HOT_UPDATE_SLOT
+                row {
+                    style: slot_box_style
+                    text {
+                        style: slot_text_style
+                        { t(loc, I18N_KEY_SETTINGS_UPD_SLOT_FALLBACK) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Returns the shared non-shrinking flex style reused across vertically stacked Settings sections and rows.
+///
+/// # Returns
+///
+/// - `Style` - Style setting `Flex::Shrink(FlexFactor::None)`.
+#[must_use]
+fn settings_no_shrink_style() -> Style {
+    style! {
+        Flex::Shrink(FlexFactor::None)
     }
 }
 
@@ -1042,9 +1423,7 @@ fn mount_new_session_defaults_section(state: &AgentClientState, tokens: ThemeTok
             tokens: tokens
         }
     };
-    let no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: t(loc, I18N_KEY_SETTINGS_SEC_NEW_SESSION).to_string()
@@ -1190,9 +1569,7 @@ fn mount_output_level_section(
             bind_children: build_level_guide
         }
     };
-    let output_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let output_no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: t(loc, I18N_KEY_SET_SEC_OUTPUT_LEVEL).to_string()
@@ -1352,9 +1729,7 @@ fn mount_agent_safety_tab(
         tokens,
         on_compact_now,
     );
-    let compact_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let compact_no_shrink: Style = settings_no_shrink_style();
     let compact_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_SET_SEC_COMPACT).to_string()
@@ -1436,9 +1811,7 @@ fn mount_agent_safety_tab(
         tokens,
         on_clear,
     );
-    let persona_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let persona_no_shrink: Style = settings_no_shrink_style();
     let persona_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_SET_SEC_PERSONA).to_string()
@@ -1491,9 +1864,7 @@ fn mount_subagent_roles_section(state: &AgentClientState, tokens: ThemeTokens) -
         notice_sig,
         tokens,
     );
-    let no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: t(loc, I18N_KEY_SETTINGS_SEC_ROLES).to_string()
@@ -2505,9 +2876,7 @@ fn mount_a2a_protocol_section(
             bind_children: build_peer_cards
         }
     };
-    let a2a_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let a2a_no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: SET_SEC_A2A_TITLE.to_string()
@@ -3059,9 +3428,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             bind_children: build_qr_body
         }
     };
-    let qr_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let qr_no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: SET_SEC_QR_HOST_TITLE.to_string()
@@ -3358,9 +3725,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             bind_children: build_paired_pc_cards
         }
     };
-    let pair_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let pair_no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
             title: SET_SEC_PAIR_PC_TITLE.to_string()
@@ -3544,7 +3909,6 @@ pub(crate) fn mount_voice_config_plugin_section(
 #[must_use]
 fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let cfg_sig: Signal<VoiceConfig> = state.get_voice_config();
-    let speaking_sig: Signal<bool> = state.get_voice_is_speaking();
     let voice_notice_sig: Signal<String> = state.get_voice_notice();
     let studio_notice_sig: Signal<String> = state.get_voice_studio_notice();
     let init_cfg: VoiceConfig = cfg_sig.get_untracked();
@@ -3559,7 +3923,6 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let rate_idx: Signal<usize> = Signal::new(init_rate_idx);
     let auto_read_checked: Signal<bool> = Signal::new(init_cfg.get_auto_speak_replies());
     let stt_lang_idx: Signal<usize> = Signal::new(init_lang_idx);
-    let test_text_sig: Signal<String> = Signal::new(String::new());
     let prev_eng_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_eng_idx));
     let prev_rate_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_rate_idx));
     let prev_lang_idx: Rc<Cell<usize>> = Rc::new(Cell::new(init_lang_idx));
@@ -3684,9 +4047,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             bind_children: build_engine_hint
         }
     };
-    let eng_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let eng_no_shrink: Style = settings_no_shrink_style();
     let engine_section: NodeId = view! {
         EuvSection {
             title: t(v_loc, I18N_KEY_SETTINGS_VOICE_SEC_ENGINE).to_string()
@@ -3828,9 +4189,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             on_click: on_save_api
         }
     };
-    let api_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let api_no_shrink: Style = settings_no_shrink_style();
     let api_section: NodeId = view! {
         EuvSection {
             title: t(v_loc, I18N_KEY_SETTINGS_VOICE_SEC_API).to_string()
@@ -3861,9 +4220,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         stt_lang_idx,
         tokens,
     );
-    let playback_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let playback_no_shrink: Style = settings_no_shrink_style();
     let playback_section: NodeId = view! {
         EuvSection {
             title: t(v_loc, I18N_KEY_SETTINGS_VOICE_SEC_PLAYBACK).to_string()
@@ -3872,149 +4229,6 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             { rate_field }
             { auto_read_row }
             { stt_lang_field }
-        }
-    };
-    let st_test_actions: AgentClientState = state.clone();
-    let build_test_actions = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let is_spk: bool = speaking_sig.get();
-        let st_spk: AgentClientState = st_test_actions.clone();
-        let on_speak = move |_: &Event| {
-            apply_voice_api_drafts(
-                &st_spk,
-                base_url_draft,
-                api_key_draft,
-                tts_model_draft,
-                voice_name_draft,
-            );
-            let draft: String = test_text_sig.get_untracked();
-            let trimmed: &str = draft.trim();
-            if trimmed.is_empty() {
-                st_spk.speak_text_now(SET_VOICE_TEST_SAMPLE);
-            } else {
-                st_spk.speak_text_now(trimmed);
-            }
-        };
-        let speak_btn_style: Style = style! {
-            Width::Size(Length::FitContent)
-            Flex::Shrink(FlexFactor::None)
-        };
-        let speak_btn: NodeId = view! {
-            EuvButton {
-                label: SET_VOICE_BTN_TEST_SPEAK.to_string()
-                tokens: cur_tok
-                small()
-                style: speak_btn_style
-                on_click: on_speak
-            }
-        };
-        let st_stop: AgentClientState = st_test_actions.clone();
-        let on_stop = move |_: &Event| {
-            st_stop.stop_speaking();
-        };
-        let stop_btn_style: Style = style! {
-            Width::Size(Length::FitContent)
-            Flex::Shrink(FlexFactor::None)
-        };
-        let stop_btn: NodeId = if is_spk {
-            view! {
-                EuvButton {
-                    label: SET_VOICE_BTN_STOP_SPEAK.to_string()
-                    tokens: cur_tok
-                    destructive()
-                    small()
-                    style: stop_btn_style
-                    on_click: on_stop
-                }
-            }
-        } else {
-            view! {
-                EuvButton {
-                    label: SET_VOICE_BTN_STOP_SPEAK.to_string()
-                    tokens: cur_tok
-                    ghost()
-                    small()
-                    style: stop_btn_style
-                    on_click: on_stop
-                }
-            }
-        };
-        vec![speak_btn, stop_btn]
-    };
-    let test_actions_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::NoWrap)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
-        Flex::Shrink(FlexFactor::None)
-    };
-    let test_actions_host: NodeId = view! {
-        row {
-            style: test_actions_style
-            bind_children: build_test_actions
-        }
-    };
-    let build_voice_status = move || -> Vec<NodeId> {
-        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let v_msg: String = voice_notice_sig.get();
-        let s_msg: String = studio_notice_sig.get();
-        let v_trim: &str = v_msg.trim();
-        let s_trim: &str = s_msg.trim();
-        if v_trim.is_empty() && s_trim.is_empty() {
-            return Vec::new();
-        }
-        let use_voice: bool = !v_trim.is_empty()
-            && (s_trim.is_empty()
-                || v_trim == s_trim
-                || (is_settings_voice_error(v_trim) && !is_settings_voice_error(s_trim)));
-        let combined: String = if use_voice {
-            v_trim.to_string()
-        } else {
-            s_trim.to_string()
-        };
-        let tone: EuvTone = if is_settings_voice_error(&combined) {
-            EuvTone::Destructive
-        } else {
-            EuvTone::Primary
-        };
-        vec![view! {
-            EuvAlert {
-                title: SET_VOICE_STATUS_TITLE.to_string()
-                description: combined
-                tone: tone
-                tokens: cur_tok
-            }
-        }]
-    };
-    let status_host_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Column)
-        Flex::Shrink(FlexFactor::None)
-    };
-    let voice_status_host: NodeId = view! {
-        column {
-            style: status_host_style
-            bind_children: build_voice_status
-        }
-    };
-    let test_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
-    let test_inline_row: NodeId = view! {
-        EuvInput {
-            value: test_text_sig
-            placeholder: SET_VOICE_TEST_PLACEHOLDER.to_string()
-            tokens: tokens
-            trailing: test_actions_host
-        }
-    };
-    let test_section: NodeId = view! {
-        EuvSection {
-            title: SET_SEC_VOICE_TEST_TITLE.to_string()
-            tokens: tokens
-            style: test_no_shrink
-            { test_inline_row }
-            { voice_status_host }
         }
     };
     let col_style: Style = style! {
@@ -4029,7 +4243,6 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             { engine_section }
             { api_section }
             { playback_section }
-            { test_section }
         }
     };
     let ctx: Context = Context::current();
@@ -4291,9 +4504,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             on_click: on_import_mcp
         }
     };
-    let mcp_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let mcp_no_shrink: Style = settings_no_shrink_style();
     let mcp_section: NodeId = view! {
         EuvSection {
             title: SET_MCP_SUBTITLE.to_string()
@@ -4430,9 +4641,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             }
         }
     };
-    let host_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let host_no_shrink: Style = settings_no_shrink_style();
     let host_section: NodeId = view! {
         EuvSection {
             title: SET_SEC_HOST_TITLE.to_string()
@@ -4502,9 +4711,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         tokens,
         on_disconnect,
     );
-    let remote_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let remote_no_shrink: Style = settings_no_shrink_style();
     let ext_loc: AppLocale = state.active_locale_untracked();
     let remote_section: NodeId = view! {
         EuvSection {
@@ -4563,22 +4770,6 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Number(112.0))
     };
-    let transfer_area: NodeId = view! {
-        EuvTextarea {
-            value: transfer_json_sig
-            placeholder: SET_STORAGE_TRANSFER_PLACEHOLDER.to_string()
-            tokens: tokens
-            style: transfer_area_style
-        }
-    };
-    let transfer_field: NodeId = view! {
-        EuvField {
-            label: SET_STORAGE_TRANSFER_LABEL.to_string()
-            error: String::new()
-            control: transfer_area
-            tokens: tokens
-        }
-    };
     let st_export: AgentClientState = state.clone();
     let on_export_json = move |_: &Event| {
         let env: FullConfigTransferEnvelope = st_export.export_full_config_transfer_envelope();
@@ -4619,9 +4810,8 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         EuvButton {
             label: t(ext_loc, I18N_KEY_SETTINGS_STORAGE_BTN_EXPORT).to_string()
             tokens: tokens
-            outline()
+            ghost()
             small()
-            fill(true)
             on_click: on_export_json
         }
     };
@@ -4630,35 +4820,24 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             label: t(ext_loc, I18N_KEY_SETTINGS_STORAGE_BTN_IMPORT).to_string()
             tokens: tokens
             small()
-            fill(true)
             on_click: on_import_json
         }
     };
-    let xfer_cell_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(0.0))
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
+    let transfer_area: NodeId = view! {
+        EuvTextarea {
+            value: transfer_json_sig
+            placeholder: SET_STORAGE_TRANSFER_PLACEHOLDER.to_string()
+            tokens: tokens
+            style: transfer_area_style
+            trailing_actions: vec![export_btn, import_btn]
+        }
     };
-    let xfer_actions_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
-        Flex::Shrink(FlexFactor::None)
-    };
-    let xfer_actions: NodeId = view! {
-        row {
-            style: xfer_actions_style
-            column {
-                style: xfer_cell_style
-                { export_btn }
-            }
-            column {
-                style: xfer_cell_style
-                { import_btn }
-            }
+    let transfer_field: NodeId = view! {
+        EuvField {
+            label: SET_STORAGE_TRANSFER_LABEL.to_string()
+            error: String::new()
+            control: transfer_area
+            tokens: tokens
         }
     };
     let build_xfer_notice = move || -> Vec<NodeId> {
@@ -4692,9 +4871,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             bind_children: build_xfer_notice
         }
     };
-    let storage_no_shrink: Style = style! {
-        Flex::Shrink(FlexFactor::None)
-    };
+    let storage_no_shrink: Style = settings_no_shrink_style();
     let storage_section: NodeId = view! {
         EuvSection {
             title: t(ext_loc, I18N_KEY_SET_SEC_STORAGE).to_string()
@@ -4705,7 +4882,6 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             { cfg_path_row }
             { sec_path_row }
             { transfer_field }
-            { xfer_actions }
             { xfer_notice_host }
         }
     };

@@ -619,20 +619,6 @@ fn mount_dynamic_import_studio(
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Number(PLG_TEXTAREA_HEIGHT_PX))
     };
-    let json_input: NodeId = view! {
-        EuvTextarea {
-            value: state.get_plugin_import_json_input()
-            placeholder: PLG_FIELD_JSON_PLACEHOLDER.to_string()
-            tokens: tokens
-            style: json_area_style
-        }
-    };
-    let compact_btn_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(0.0))
-        Width::Min(Length::Number(0.0))
-    };
     let st_json: AgentClientState = state.clone();
     let on_import_json = move |_: &Event| {
         let raw_json: String = st_json.get_plugin_import_json_input().get_untracked();
@@ -650,7 +636,6 @@ fn mount_dynamic_import_studio(
             label: t(studio_loc, I18N_KEY_PLUGINS_BTN_IMPORT_JSON).to_string()
             tokens: tokens
             small()
-            style: compact_btn_style
             on_click: on_import_json
         }
     };
@@ -664,10 +649,18 @@ fn mount_dynamic_import_studio(
         EuvButton {
             label: t(studio_loc, I18N_KEY_PLUGINS_BTN_CLEAR).to_string()
             tokens: tokens
-            outline()
+            ghost()
             small()
-            style: compact_btn_style
             on_click: on_clear_json
+        }
+    };
+    let json_input: NodeId = view! {
+        EuvTextarea {
+            value: state.get_plugin_import_json_input()
+            placeholder: PLG_FIELD_JSON_PLACEHOLDER.to_string()
+            tokens: tokens
+            style: json_area_style
+            trailing_actions: vec![clear_json_btn, import_json_btn]
         }
     };
     let json_lbl_style: Style = style! {
@@ -679,13 +672,6 @@ fn mount_dynamic_import_studio(
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
-    };
-    let json_hdr_btns_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_XS))
-        Flex::Shrink(FlexFactor::None)
     };
     let json_block_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -700,11 +686,6 @@ fn mount_dynamic_import_studio(
                 { PLG_FIELD_JSON_LABEL }
             }
             { json_input }
-            row {
-                style: json_hdr_btns_style
-                { import_json_btn }
-                { clear_json_btn }
-            }
         }
     };
     let notice_sig: Signal<String> = state.get_plugin_status_notice();

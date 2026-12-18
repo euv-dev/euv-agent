@@ -121,4 +121,26 @@ impl HttpRetryPolicy {
     pub fn parse_retry_after_secs(header_value: &str, cap_secs: u64) -> Option<u64> {
         parse_retry_after_secs(header_value, cap_secs)
     }
+
+    /// Streams an HTTP/HTTPS `GET` request directly to `dest_path` (atomically via a `.part` file) or into memory with progress and cooperative cancellation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Absolute `http://` or `https://` URL to fetch.
+    /// - `Option<&Path>` - Optional destination file path (`None` buffers bytes in memory).
+    /// - `&dyn Fn(u64, u64)` - Progress callback invoked with `(downloaded_bytes, total_bytes)`.
+    /// - `&AtomicBool` - Cooperative cancellation flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Empty vector when written to disk, or response bytes when `None`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stream_get(
+        url: &str,
+        dest_path: Option<&Path>,
+        on_progress: &dyn Fn(u64, u64),
+        cancel_flag: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        stream_http_get(url, dest_path, on_progress, cancel_flag)
+    }
 }

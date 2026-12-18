@@ -159,6 +159,8 @@ pub(crate) fn create_agent_app_with_viewport(
         }
         (created_app, created_state)
     };
+    state.bind_dynamic_hub(app.get_dynamic_hub().clone());
+    AgentClientState::install_release_update_http_handler();
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
         view! {
@@ -269,6 +271,8 @@ pub(crate) fn create_agent_app_for_platform_with_options(
             spec.get_permission_mode(),
         )
     };
+    state.bind_dynamic_hub(app.get_dynamic_hub().clone());
+    AgentClientState::install_release_update_http_handler();
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
         view! {

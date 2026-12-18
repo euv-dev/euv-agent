@@ -18,7 +18,7 @@
 
 ## Overview
 
-`euv-agent-app` provides the `euv-agent` executable and adaptive `euv` + `euv-ui` workbench spanning Chat, Code Explorer, Terminal, Swarm, Schedules, Skills & MCP, Memory, DeepSearch, Replay & Evals, Analytics, Voice Studio, Computer Use (Accessibility), Models, Settings, and Plugins Manager across Desktop, Tablet, Mobile, and WebAssembly.
+`euv-agent-app` provides the `euv-agent` executable and an `EuvErrorBoundary`-guarded, single-entry-point `euv` + `euv-ui` workbench spanning Chat (with an interactive Snapshots/Rollback inspector and multi-command slash sessions supporting `/help`, `/clear`, `/new`, `/compact`, `/model`, `/mode`, `/theme`, `/lang`, `/workspace`, `/snapshot`, `/snapshots`, `/rollback`, `/sandbox`, `/plan`, `/run`, `/cancel`, `/retry`, `/status`, `/export`, `/diff`, `/memory`, `/plugins`, `/skills`, `/update`, multi-line/`&&`/`;` chaining, and `//`/`\!` escaping), Code Explorer, Terminal, Swarm, Schedules, Skills & MCP, Memory, DeepSearch, Replay & Evals, Analytics, Voice Studio, Computer Use (Accessibility), Models, Settings (including built-in GitHub Release update checks for `.wasm` dynamic hot updates and native installers plus a header progress pill), and Plugins Manager with inline input trailing actions across Desktop, Tablet, Mobile, and WebAssembly.
 
 ## Installation
 

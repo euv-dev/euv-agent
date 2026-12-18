@@ -390,29 +390,20 @@ pub(crate) fn render_dynamic_ui_block(
             } else {
                 format!("{title} · {new_title}")
             };
-            let diff_scroll_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Max(Length::Number(420.0))
-                Flex::Direction(FlexDirection::Column)
-                Flex::Shrink(FlexFactor::None)
-                Layout::Overflow(Overflow::Scroll)
-            };
             let diff_node_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Shrink(FlexFactor::None)
             };
             view! {
-                scroll {
-                    style: diff_scroll_style
-                    EuvDiffViewer {
-                        old_text: old_text.clone()
-                        new_text: new_text.clone()
-                        tokens: live_tok
-                        old_title: old_title.clone()
-                        new_title: resolved_new_title
-                        mode: diff_mode
-                        style: diff_node_style
-                    }
+                EuvDiffViewer {
+                    old_text: old_text.clone()
+                    new_text: new_text.clone()
+                    tokens: live_tok
+                    old_title: old_title.clone()
+                    new_title: resolved_new_title
+                    mode: diff_mode
+                    max_height: 420.0
+                    style: diff_node_style
                 }
             }
         }
@@ -1589,44 +1580,6 @@ fn merged_dynamic_state(
     out
 }
 
-/// Evaluates a dynamic value expression supporting JSON literals, `{{...}}` templates, and sandboxed expressions.
-///
-/// # Arguments
-///
-/// - `&str` - Raw value expression string.
-/// - `&BTreeMap<String, Value>` - Merged state and loop-local lookup map.
-///
-/// # Returns
-///
-/// - `Value` - Evaluated JSON value.
-#[must_use]
-fn eval_dynamic_value_expr(expr: &str, eval_map: &BTreeMap<String, Value>) -> Value {
-    let trimmed: &str = expr.trim();
-    if trimmed.is_empty() {
-        return Value::Null;
-    }
-    let expanded: String = if trimmed.contains("{{") {
-        DynamicUiBlock::interpolate_template(trimmed, eval_map)
-    } else {
-        trimmed.to_string()
-    };
-    let clean: &str = expanded.trim();
-    let is_json_container: bool = (clean.starts_with('{') && clean.ends_with('}'))
-        || (clean.starts_with('[') && clean.ends_with(']'));
-    if is_json_container && let Ok(parsed) = from_str::<Value>(clean) {
-        return parsed;
-    }
-    if let Ok(val) = DynamicUiBlock::evaluate_expr(trimmed, eval_map)
-        && !val.is_null()
-    {
-        return val;
-    }
-    if let Ok(parsed) = from_str::<Value>(clean) {
-        return parsed;
-    }
-    Value::String(expanded)
-}
-
 /// Evaluates a zero-based non-negative array index expression against `eval_map`.
 ///
 /// # Arguments
@@ -1906,159 +1859,68 @@ fn paint_dynamic_viewport_3d(
     dl.push(DrawCommand::PopClip);
 }
 
-/// Compares two JSON values deterministically for `DynamicLogicOp::SortItems`.
-///
-/// # Arguments
-///
-/// - `&Value` - First JSON value to compare.
-/// - `&Value` - Second JSON value to compare.
-///
-/// # Returns
-///
-/// - `cmp::Ordering` - Deterministic ascending ordering.
-fn compare_dynamic_json_values_ui(a: &Value, b: &Value) -> cmp::Ordering {
-    if let (Some(na), Some(nb)) = (a.as_f64(), b.as_f64()) {
-        return na.partial_cmp(&nb).unwrap_or(cmp::Ordering::Equal);
-    }
-    DynamicUiBlock::format_value(a).cmp(&DynamicUiBlock::format_value(b))
-}
-
-/// Core recursive sandboxed [`DynamicLogicOp`] executor supporting loops, functional transforms, subroutine calls, and live telemetry.
+/// Executes a sandboxed [`DynamicLogicOp`] pipeline with full handler registry, app telemetry identity, and scoped locals via the single canonical `protocol` VM.
 ///
 /// # Arguments
 ///
 /// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
-/// - `&mut BTreeMap<String, Value>` - Mutable dynamic application state.
-/// - `(&mut bool, &mut usize, &mut bool)` - Mutable dirty, step-count, and return flags.
-/// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Reactive state and toast signals.
+/// - `Signal<BTreeMap<String, Value>>` - Reactive per-app state signal.
+/// - `Signal<String>` - Reactive per-app toast banner signal.
 /// - `&AgentClientState` - Shared client state for external effects.
 /// - `usize` - Current recursive nesting depth.
-/// - `DynamicLogicExecutionContext<'_>` - Borrowed handlers, initial state, locals, and app identity.
-fn execute_dynamic_logic_ops_inner(
+/// - `DynamicLogicExecutionContext<'_>` - Handler registry, initial state, repeat locals, application ID and title.
+pub(crate) fn execute_dynamic_logic_ops_full(
     ops: &[DynamicLogicOp],
-    map: &mut BTreeMap<String, Value>,
-    counters: (&mut bool, &mut usize, &mut bool),
-    signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
+    app_state_sig: Signal<BTreeMap<String, Value>>,
+    toast_sig: Signal<String>,
     state: &AgentClientState,
     depth: usize,
     context: DynamicLogicExecutionContext<'_>,
 ) {
-    let (dirty, steps, returned): (&mut bool, &mut usize, &mut bool) = counters;
-    let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
     let (handlers, initial_state, repeat_locals, app_id, app_title): DynamicLogicExecutionContext<
         '_,
     > = context;
-    if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() || *returned {
+    if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() {
         return;
     }
-    for op in ops.iter() {
-        if *returned {
-            break;
-        }
-        *steps = steps.saturating_add(1);
-        if *steps > MAX_DYNAMIC_LOGIC_STEPS {
-            let _: bool = toast_sig.set(format!(
-                "{ERR_DYNAMIC_LOGIC_PREFIX}: exceeded max {MAX_DYNAMIC_LOGIC_STEPS} steps"
-            ));
-            break;
-        }
-        let eval_map: Cow<'_, BTreeMap<String, Value>> =
-            DynamicUiBlock::borrow_or_merge_state(map, repeat_locals);
-        match op {
-            DynamicLogicOp::SetState { key, value } => {
-                let resolved_val: Value = match value {
-                    Value::String(raw) if raw.contains("{{") => {
-                        Value::String(DynamicUiBlock::interpolate_template(raw, eval_map.as_ref()))
-                    }
-                    other => other.clone(),
-                };
-                let _: Option<Value> = map.insert(key.clone(), resolved_val);
-                *dirty = true;
-            }
-            DynamicLogicOp::SetPath { path, value_expr } => {
-                let next_val: Value = eval_dynamic_value_expr(value_expr, eval_map.as_ref());
-                DynamicUiBlock::set_state_path(map, path, next_val);
-                *dirty = true;
-            }
-            DynamicLogicOp::ToggleState { key } => {
-                let next_flag: bool = !map.get(key).is_some_and(DynamicUiBlock::value_is_truthy);
-                let _: Option<Value> = map.insert(key.clone(), Value::Bool(next_flag));
-                *dirty = true;
-            }
-            DynamicLogicOp::Increment { key, delta } => {
-                let cur: f64 = map
-                    .get(key)
-                    .and_then(|v: &Value| {
-                        v.as_f64()
-                            .or_else(|| v.as_str().and_then(|s: &str| s.trim().parse::<f64>().ok()))
-                    })
-                    .unwrap_or(0.0);
-                let next_val: f64 = cur + *delta;
-                let json_num: Value = if next_val.is_finite()
-                    && next_val.fract().abs() <= f64::EPSILON
-                    && next_val >= (i64::MIN as f64)
-                    && next_val <= (i64::MAX as f64)
-                {
-                    Value::from(next_val as i64)
-                } else {
-                    Value::from(next_val)
-                };
-                let _: Option<Value> = map.insert(key.clone(), json_num);
-                *dirty = true;
-            }
-            DynamicLogicOp::EvalExpr { target_key, expr } => {
-                match DynamicUiBlock::evaluate_expr(expr, eval_map.as_ref()) {
-                    Ok(result) => {
-                        let _: Option<Value> = map.insert(target_key.clone(), result);
-                        *dirty = true;
-                    }
-                    Err(err_msg) => {
-                        let _: bool =
-                            toast_sig.set(format!("{ERR_DYNAMIC_LOGIC_PREFIX}: {err_msg}"));
-                    }
-                }
-            }
-            DynamicLogicOp::OpenWebView {
-                url_expr,
-                title_expr,
-            } => {
-                let url: String = DynamicUiBlock::resolve_string_expr(url_expr, eval_map.as_ref());
-                let title: String =
-                    DynamicUiBlock::resolve_string_expr(title_expr, eval_map.as_ref());
+    let start_map: BTreeMap<String, Value> = app_state_sig.get_untracked();
+    let mut deferred_prompts: Vec<String> = Vec::new();
+    let mut reset_triggered: bool = false;
+    let report: DynamicLogicExecutionReport = DynamicUiBlock::execute_logic_pipeline_with_effects(
+        ops,
+        &start_map,
+        handlers,
+        initial_state,
+        repeat_locals,
+        (app_id, depth),
+        &mut |effect: DynamicLogicSideEffect| match effect {
+            DynamicLogicSideEffect::OpenWebView { url, title } => {
                 let _: bool = state.open_dynamic_webview(&url, &title);
             }
-            DynamicLogicOp::CloseWebView => {
+            DynamicLogicSideEffect::CloseWebView => {
                 state.close_dynamic_webview();
             }
-            DynamicLogicOp::CopyText { text_expr } => {
-                let text: String =
-                    DynamicUiBlock::resolve_string_expr(text_expr, eval_map.as_ref());
+            DynamicLogicSideEffect::CopyText { text } => {
                 let _: bool = Context::current().copy_to_clipboard(&text);
                 let _: bool = toast_sig.set(TOAST_COPIED_TO_CLIPBOARD.to_string());
             }
-            DynamicLogicOp::SendPrompt { prompt_expr } => {
-                let prompt: String =
-                    DynamicUiBlock::resolve_string_expr(prompt_expr, eval_map.as_ref());
+            DynamicLogicSideEffect::SendPrompt { prompt } => {
                 if !prompt.trim().is_empty() {
-                    state.submit_user_input(&prompt);
+                    deferred_prompts.push(prompt);
                 }
             }
-            DynamicLogicOp::HttpFetch {
-                url_expr,
-                target_key,
-            } => {
-                let url: String = DynamicUiBlock::resolve_string_expr(url_expr, eval_map.as_ref());
+            DynamicLogicSideEffect::HttpFetch { url, target_key } => {
                 if DynamicUiBlock::is_valid_webview_url(&url) {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         let (tx, rx): DynamicFetchChannel = channel();
-                        let fetch_url: String = url.clone();
+                        let fetch_url: String = url;
                         let _: JoinHandle<()> = spawn(move || {
                             let res: Result<String, String> =
                                 ProviderStepResponse::fetch_dynamic_ui_http_get(&fetch_url);
-                            let _: Result<(), _> = tx.send(res);
+                            let _: Result<(), SendError<Result<String, String>>> = tx.send(res);
                         });
-                        let target_owned: String = target_key.clone();
+                        let target_owned: String = target_key;
                         let app_sig_cb: Signal<BTreeMap<String, Value>> = app_state_sig;
                         let toast_cb: Signal<String> = toast_sig;
                         let cb: DynamicFetchCallback =
@@ -2081,385 +1943,42 @@ fn execute_dynamic_logic_ops_inner(
                     }
                     #[cfg(target_arch = "wasm32")]
                     {
-                        let _: &String = target_key;
+                        let _: String = target_key;
                         let _: bool = toast_sig.set(ERR_HTTP_FETCH_WASM.to_string());
                     }
                 }
             }
-            DynamicLogicOp::If {
-                condition_expr,
-                then_ops,
-                else_ops,
-            } => {
-                let cond_ok: bool =
-                    DynamicUiBlock::evaluate_expr(condition_expr, eval_map.as_ref())
-                        .map(|val: Value| DynamicUiBlock::value_is_truthy(&val))
-                        .unwrap_or(false);
-                drop(eval_map);
-                let branch: &[DynamicLogicOp] = if cond_ok { then_ops } else { else_ops };
-                execute_dynamic_logic_ops_inner(
-                    branch,
-                    map,
-                    (&mut *dirty, &mut *steps, &mut *returned),
-                    (app_state_sig, toast_sig),
-                    state,
-                    depth + 1,
-                    (handlers, initial_state, repeat_locals, app_id, app_title),
+            DynamicLogicSideEffect::ClearToast => {
+                reset_triggered = true;
+                let _: bool = toast_sig.set(String::new());
+            }
+            DynamicLogicSideEffect::Toast { message } => {
+                let _: bool = toast_sig.set(message);
+            }
+            DynamicLogicSideEffect::EmitEvent { record } => {
+                let _: DynamicUiEventRecord = state.record_dynamic_ui_event(
+                    app_id,
+                    app_title,
+                    record.get_event_type(),
+                    record.get_target_id(),
+                    "",
+                    record.get_payload().clone(),
                 );
             }
-            DynamicLogicOp::ForEach {
-                items_expr,
-                item_var,
-                index_var,
-                ops: body_ops,
-            } => {
-                let items_val: Value = eval_dynamic_value_expr(items_expr, eval_map.as_ref());
-                drop(eval_map);
-                if let Value::Array(items) = items_val {
-                    let iv: &str = if item_var.trim().is_empty() {
-                        DEFAULT_REPEAT_ITEM_VAR
-                    } else {
-                        item_var.trim()
-                    };
-                    let idx_v: &str = if index_var.trim().is_empty() {
-                        DEFAULT_REPEAT_INDEX_VAR
-                    } else {
-                        index_var.trim()
-                    };
-                    for (idx, item) in items.into_iter().enumerate() {
-                        if *returned || *steps > MAX_DYNAMIC_LOGIC_STEPS {
-                            break;
-                        }
-                        let mut loop_locals: BTreeMap<String, Value> = repeat_locals.clone();
-                        let _: Option<Value> = loop_locals.insert(iv.to_string(), item);
-                        let _: Option<Value> =
-                            loop_locals.insert(idx_v.to_string(), Value::from(idx as u64));
-                        execute_dynamic_logic_ops_inner(
-                            body_ops,
-                            map,
-                            (&mut *dirty, &mut *steps, &mut *returned),
-                            (app_state_sig, toast_sig),
-                            state,
-                            depth + 1,
-                            (handlers, initial_state, &loop_locals, app_id, app_title),
-                        );
-                    }
-                }
-            }
-            DynamicLogicOp::While {
-                condition_expr,
-                max_iterations,
-                ops: body_ops,
-            } => {
-                drop(eval_map);
-                let cap: usize = (*max_iterations).clamp(1, MAX_DYNAMIC_LOGIC_STEPS);
-                let mut iter_count: usize = 0;
-                while iter_count < cap && !*returned && *steps <= MAX_DYNAMIC_LOGIC_STEPS {
-                    let cur_eval: Cow<'_, BTreeMap<String, Value>> =
-                        DynamicUiBlock::borrow_or_merge_state(map, repeat_locals);
-                    let keep_going: bool =
-                        DynamicUiBlock::evaluate_expr(condition_expr, cur_eval.as_ref())
-                            .map(|val: Value| DynamicUiBlock::value_is_truthy(&val))
-                            .unwrap_or(false);
-                    drop(cur_eval);
-                    if !keep_going {
-                        break;
-                    }
-                    iter_count += 1;
-                    execute_dynamic_logic_ops_inner(
-                        body_ops,
-                        map,
-                        (&mut *dirty, &mut *steps, &mut *returned),
-                        (app_state_sig, toast_sig),
-                        state,
-                        depth + 1,
-                        (handlers, initial_state, repeat_locals, app_id, app_title),
-                    );
-                }
-            }
-            DynamicLogicOp::FilterItems {
-                source_key,
-                target_key,
-                item_var,
-                predicate_expr,
-            } => {
-                let src: Vec<Value> =
-                    DynamicUiBlock::lookup_state_path(source_key, eval_map.as_ref())
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                drop(eval_map);
-                let iv: &str = if item_var.trim().is_empty() {
-                    DEFAULT_REPEAT_ITEM_VAR
-                } else {
-                    item_var.trim()
-                };
-                let mut kept: Vec<Value> = Vec::with_capacity(src.len());
-                for (idx, item) in src.into_iter().enumerate() {
-                    *steps = steps.saturating_add(1);
-                    if *steps > MAX_DYNAMIC_LOGIC_STEPS {
-                        break;
-                    }
-                    let mut loop_locals: BTreeMap<String, Value> = repeat_locals.clone();
-                    let _: Option<Value> = loop_locals.insert(iv.to_string(), item.clone());
-                    let _: Option<Value> = loop_locals.insert(
-                        DEFAULT_REPEAT_INDEX_VAR.to_string(),
-                        Value::from(idx as u64),
-                    );
-                    let cur_eval: Cow<'_, BTreeMap<String, Value>> =
-                        DynamicUiBlock::borrow_or_merge_state(map, &loop_locals);
-                    if DynamicUiBlock::evaluate_expr(predicate_expr, cur_eval.as_ref())
-                        .map(|v: Value| DynamicUiBlock::value_is_truthy(&v))
-                        .unwrap_or(false)
-                    {
-                        kept.push(item);
-                    }
-                }
-                let _: Option<Value> = map.insert(target_key.clone(), Value::Array(kept));
-                *dirty = true;
-            }
-            DynamicLogicOp::MapItems {
-                source_key,
-                target_key,
-                item_var,
-                index_var,
-                value_expr,
-            } => {
-                let src: Vec<Value> =
-                    DynamicUiBlock::lookup_state_path(source_key, eval_map.as_ref())
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                drop(eval_map);
-                let iv: &str = if item_var.trim().is_empty() {
-                    DEFAULT_REPEAT_ITEM_VAR
-                } else {
-                    item_var.trim()
-                };
-                let idx_v: &str = if index_var.trim().is_empty() {
-                    DEFAULT_REPEAT_INDEX_VAR
-                } else {
-                    index_var.trim()
-                };
-                let mut mapped: Vec<Value> = Vec::with_capacity(src.len());
-                for (idx, item) in src.into_iter().enumerate() {
-                    *steps = steps.saturating_add(1);
-                    if *steps > MAX_DYNAMIC_LOGIC_STEPS {
-                        break;
-                    }
-                    let mut loop_locals: BTreeMap<String, Value> = repeat_locals.clone();
-                    let _: Option<Value> = loop_locals.insert(iv.to_string(), item);
-                    let _: Option<Value> =
-                        loop_locals.insert(idx_v.to_string(), Value::from(idx as u64));
-                    let cur_eval: Cow<'_, BTreeMap<String, Value>> =
-                        DynamicUiBlock::borrow_or_merge_state(map, &loop_locals);
-                    mapped.push(eval_dynamic_value_expr(value_expr, cur_eval.as_ref()));
-                }
-                let _: Option<Value> = map.insert(target_key.clone(), Value::Array(mapped));
-                *dirty = true;
-            }
-            DynamicLogicOp::SortItems {
-                key,
-                by_field,
-                descending,
-            } => {
-                drop(eval_map);
-                if let Some(Value::Array(arr)) = map.get_mut(key) {
-                    let field_trimmed: &str = by_field.trim();
-                    arr.sort_by(|a: &Value, b: &Value| {
-                        let va: &Value = if field_trimmed.is_empty() {
-                            a
-                        } else {
-                            a.get(field_trimmed).unwrap_or(&Value::Null)
-                        };
-                        let vb: &Value = if field_trimmed.is_empty() {
-                            b
-                        } else {
-                            b.get(field_trimmed).unwrap_or(&Value::Null)
-                        };
-                        let ord: cmp::Ordering = compare_dynamic_json_values_ui(va, vb);
-                        if *descending { ord.reverse() } else { ord }
-                    });
-                    *dirty = true;
-                }
-            }
-            DynamicLogicOp::CallHandler { handler_id, args } => {
-                let mut call_locals: BTreeMap<String, Value> = repeat_locals.clone();
-                for (arg_k, arg_expr) in args.iter() {
-                    let val: Value = eval_dynamic_value_expr(arg_expr, eval_map.as_ref());
-                    let _: Option<Value> = call_locals.insert(arg_k.clone(), val);
-                }
-                drop(eval_map);
-                if let Some(sub_ops) = handlers.get(handler_id.trim()) {
-                    let mut sub_returned: bool = false;
-                    execute_dynamic_logic_ops_inner(
-                        sub_ops,
-                        map,
-                        (&mut *dirty, &mut *steps, &mut sub_returned),
-                        (app_state_sig, toast_sig),
-                        state,
-                        depth + 1,
-                        (handlers, initial_state, &call_locals, app_id, app_title),
-                    );
-                }
-            }
-            DynamicLogicOp::EmitEvent {
-                event_type,
-                target_id,
-                payload_expr,
-            } => {
-                let et: &str = if event_type.trim().is_empty() {
-                    "custom"
-                } else {
-                    event_type.trim()
-                };
-                let payload: Value = if payload_expr.trim().is_empty() {
-                    Value::Null
-                } else {
-                    eval_dynamic_value_expr(payload_expr, eval_map.as_ref())
-                };
-                let _: DynamicUiEventRecord =
-                    state.record_dynamic_ui_event(app_id, app_title, et, target_id, "", payload);
-            }
-            DynamicLogicOp::Return { .. } => {
-                *returned = true;
-            }
-            DynamicLogicOp::Toast { message_expr } => {
-                let msg: String =
-                    DynamicUiBlock::resolve_string_expr(message_expr, eval_map.as_ref());
-                let _: bool = toast_sig.set(msg);
-            }
-            DynamicLogicOp::AppendItem { key, value_expr } => {
-                let item_val: Value = eval_dynamic_value_expr(value_expr, eval_map.as_ref());
-                let entry: &mut Value = map
-                    .entry(key.clone())
-                    .or_insert_with(|| Value::Array(Vec::new()));
-                if let Value::Array(arr) = entry {
-                    arr.push(item_val);
-                } else {
-                    *entry = Value::Array(vec![item_val]);
-                }
-                *dirty = true;
-            }
-            DynamicLogicOp::RemoveItem { key, index_expr } => {
-                if let Some(idx) = eval_dynamic_index_expr(index_expr, eval_map.as_ref())
-                    && let Some(Value::Array(arr)) = map.get_mut(key)
-                    && idx < arr.len()
-                {
-                    let _: Value = arr.remove(idx);
-                    *dirty = true;
-                }
-            }
-            DynamicLogicOp::UpdateItemField {
-                key,
-                index_expr,
-                field,
-                value_expr,
-            } => {
-                if let Some(idx) = eval_dynamic_index_expr(index_expr, eval_map.as_ref()) {
-                    let next_val: Value = eval_dynamic_value_expr(value_expr, eval_map.as_ref());
-                    if let Some(Value::Array(arr)) = map.get_mut(key)
-                        && let Some(Value::Object(obj)) = arr.get_mut(idx)
-                    {
-                        let _: Option<Value> = obj.insert(field.clone(), next_val);
-                        *dirty = true;
-                    }
-                }
-            }
-            DynamicLogicOp::ToggleItemField {
-                key,
-                index_expr,
-                field,
-            } => {
-                if let Some(idx) = eval_dynamic_index_expr(index_expr, eval_map.as_ref())
-                    && let Some(Value::Array(arr)) = map.get_mut(key)
-                    && let Some(Value::Object(obj)) = arr.get_mut(idx)
-                {
-                    let next_flag: bool =
-                        !obj.get(field).is_some_and(DynamicUiBlock::value_is_truthy);
-                    let _: Option<Value> = obj.insert(field.clone(), Value::Bool(next_flag));
-                    *dirty = true;
-                }
-            }
-            DynamicLogicOp::ResetState => {
-                *map = initial_state.clone();
-                let _: bool = toast_sig.set(String::new());
-                *dirty = true;
-            }
-            DynamicLogicOp::RunScript { code } => {
-                let mut event_map: BTreeMap<String, Value> = BTreeMap::new();
-                if let Some(Value::Object(ev_obj)) = eval_map.get(DYNAMIC_EVENT_VAR) {
-                    for (k, v) in ev_obj.iter() {
-                        let _: Option<Value> = event_map.insert(k.clone(), v.clone());
-                    }
-                }
-                let cw: f32 = event_map
-                    .get(GAME_EVENT_WIDTH_FIELD)
-                    .and_then(|v: &Value| v.as_f64())
-                    .map(|n: f64| n as f32)
-                    .unwrap_or(400.0);
-                let ch: f32 = event_map
-                    .get(GAME_EVENT_HEIGHT_FIELD)
-                    .and_then(|v: &Value| v.as_f64())
-                    .map(|n: f64| n as f32)
-                    .unwrap_or(280.0);
-                match DynamicScriptVm::execute(code, map, &event_map, (cw, ch)) {
-                    Ok(exec_res) => {
-                        *map = exec_res.get_next_state().clone();
-                        *dirty = true;
-                        if let Some(toast_msg) = exec_res.try_get_toast_message() {
-                            let _: bool = toast_sig.set(toast_msg.clone());
-                        }
-                    }
-                    Err(err) => {
-                        let _: bool = toast_sig.set(format!("{ERR_DYNAMIC_LOGIC_PREFIX}: {err}"));
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Executes a sandboxed [`DynamicLogicOp`] pipeline with full handler registry, app telemetry identity, and scoped locals.
-///
-/// # Arguments
-///
-/// - `&[DynamicLogicOp]` - Ordered logic operations to execute.
-/// - `Signal<BTreeMap<String, Value>>` - Reactive per-app state signal.
-/// - `Signal<String>` - Reactive per-app toast banner signal.
-/// - `&AgentClientState` - Shared client state for external effects.
-/// - `usize` - Current recursive nesting depth.
-/// - `DynamicLogicExecutionContext<'_>` - Handler registry, initial state, repeat locals, application ID and title.
-pub(crate) fn execute_dynamic_logic_ops_full(
-    ops: &[DynamicLogicOp],
-    app_state_sig: Signal<BTreeMap<String, Value>>,
-    toast_sig: Signal<String>,
-    state: &AgentClientState,
-    depth: usize,
-    context: DynamicLogicExecutionContext<'_>,
-) {
-    let (_, _, _, app_id, app_title): DynamicLogicExecutionContext<'_> = context;
-    if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() {
-        return;
-    }
-    let mut map: BTreeMap<String, Value> = app_state_sig.get_untracked();
-    let mut dirty: bool = false;
-    let mut steps: usize = 0;
-    let mut returned: bool = false;
-    execute_dynamic_logic_ops_inner(
-        ops,
-        &mut map,
-        (&mut dirty, &mut steps, &mut returned),
-        (app_state_sig, toast_sig),
-        state,
-        depth,
-        context,
+        },
     );
-    if dirty {
+    if let Some(err_msg) = report.try_get_error() {
+        let _: bool = toast_sig.set(format!("{ERR_DYNAMIC_LOGIC_PREFIX}: {err_msg}"));
+    }
+    let next_map: BTreeMap<String, Value> = report.get_state().clone();
+    if reset_triggered || next_map != start_map {
         if !app_id.trim().is_empty() {
-            state.sync_dynamic_app_state(app_id, app_title, map.clone());
+            state.sync_dynamic_app_state(app_id, app_title, next_map.clone());
         }
-        let _: bool = app_state_sig.set(map);
+        let _: bool = app_state_sig.set(next_map);
+    }
+    for prompt in deferred_prompts {
+        state.submit_user_input(&prompt);
     }
 }
 

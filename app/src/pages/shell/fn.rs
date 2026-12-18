@@ -1698,7 +1698,7 @@ pub(crate) fn mount_slide_over_drawer(
         Flex::JustifyContent(JustifyContent::Center)
         Flex::AlignItems(AlignItems::Center)
         Paint::Background(pal.get_card())
-        Interact::Cursor(CursorIcon::EwResize)
+        Interact::Cursor(CursorIcon::ColResize)
         Interact::StopScroll(Toggle::On)
         Interact::StopEvent(Toggle::On)
     };
@@ -2404,7 +2404,7 @@ pub(crate) fn mount_responsive_files_drawer(
         Flex::AlignItems(AlignItems::Center)
         Paint::Background(pal.get_card())
         if init_mobile { Layout::Display(Display::None) } else { Layout::Display(Display::Flex) }
-        Interact::Cursor(CursorIcon::EwResize)
+        Interact::Cursor(CursorIcon::ColResize)
         Interact::StopScroll(Toggle::On)
         Interact::StopEvent(Toggle::On)
     };
@@ -3951,6 +3951,7 @@ fn mount_header_overflow_popover(
     let coord_metrics_sig: Signal<CoordinationMetrics> = state.get_coordination_metrics();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let snapshots_sig: Signal<Vec<SessionSnapshotSummary>> = state.get_active_thread_snapshots();
     let st_menu: AgentClientState = state.clone();
     let build_items = move || -> Vec<NodeId> {
         if !open_sig.get() {
@@ -4155,6 +4156,28 @@ fn mount_header_overflow_popover(
                 let _: bool = open_sig.set_if_changed(false);
                 st_ch.select_mobile_tab(MOBILE_TAB_CHAT);
                 st_ch.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+            },
+        ));
+        let snap_count: usize = snapshots_sig
+            .with(|items: &Vec<SessionSnapshotSummary>| items.len())
+            .unwrap_or(0);
+        let snap_title: &str = t(cur_loc, I18N_KEY_CHAT_TAB_SNAPSHOTS);
+        let snap_label: String = if snap_count > 0 {
+            format!("{snap_title} {snap_count}")
+        } else {
+            snap_title.to_string()
+        };
+        let st_sn: AgentClientState = st_menu.clone();
+        items.push(mount_header_overflow_toggle_item(
+            AppIconGlyph::Replay,
+            &snap_label,
+            CHAT_INSPECTOR_A11Y_SNAPSHOTS,
+            active_tab == Some(ChatInspectorTab::Snapshots),
+            live_tok,
+            move |_: &Event| {
+                let _: bool = open_sig.set_if_changed(false);
+                st_sn.select_mobile_tab(MOBILE_TAB_CHAT);
+                st_sn.toggle_chat_inspector_tab(ChatInspectorTab::Snapshots);
             },
         ));
         let cur_out_level: ChatOutputLevel = cur_prefs.get_output_level();
@@ -4754,6 +4777,66 @@ pub(crate) fn mount_workspace_header(
         Paint::Background(pal.get_card())
         Flex::Shrink(FlexFactor::None)
     };
+    let update_snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
+    let update_loc_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_open_upd: AgentClientState = state.clone();
+    let on_open_upd = move |_: &Event| {
+        let _: bool = overflow_open_sig.set_if_changed(false);
+        st_open_upd.open_settings_tab(0);
+    };
+    let update_pill_style = move || -> Style {
+        let snap: ReleaseUpdateSnapshot = update_snap_sig.get();
+        let active: bool = matches!(
+            snap.get_phase(),
+            ReleaseUpdatePhase::Downloading | ReleaseUpdatePhase::Verifying
+        );
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let live_pal: ThemePalette = live_tok.get_palette();
+        style! {
+            Layout::Display(if active { Display::Flex } else { Display::None })
+            Width::Size(Length::FitContent)
+            Height::Size(Length::Number(28.0))
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Background(live_pal.get_primary())
+            Interact::Cursor(CursorIcon::Pointer)
+        }
+    };
+    let update_pill_text_style = move || -> Style {
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        style! {
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(live_tok.get_palette().get_primary_foreground())
+            Text::Overflow(TextOverflow::Ellipsis)
+        }
+    };
+    let update_pill_text = move || -> String {
+        let snap: ReleaseUpdateSnapshot = update_snap_sig.get();
+        let loc: AppLocale = update_loc_sig.get();
+        if snap.get_phase() == ReleaseUpdatePhase::Verifying {
+            t(loc, I18N_KEY_SHELL_UPD_VERIFYING).to_string()
+        } else if let Some(pct) = snap.progress_percent() {
+            format!("{pct}%")
+        } else {
+            t(loc, I18N_KEY_SHELL_UPD_DOWNLOADING).to_string()
+        }
+    };
+    let update_pill: NodeId = view! {
+        row {
+            bind_style: update_pill_style
+            role: A11yRole::Button
+            a11y_label: SHELL_BTN_UPDATE_PROGRESS_A11Y.to_string()
+            on_click: on_open_upd
+            text {
+                bind_style: update_pill_text_style
+                { update_pill_text }
+            }
+        }
+    };
     let header_row: NodeId = view! {
         row {
             style: header_style
@@ -4764,6 +4847,7 @@ pub(crate) fn mount_workspace_header(
             }
             row {
                 style: right_group_style
+                { update_pill }
                 { yolo_slot }
                 { new_chat_btn }
                 { files_hdr_slot }
@@ -4848,7 +4932,31 @@ pub(crate) fn mount_workspace_header(
     let hdr_webview_sig: Signal<bool> = state.get_dynamic_webview_open();
     let hdr_picker_sig: Signal<bool> = state.get_new_chat_target_picker_open();
     let st_hdr_motion: AgentClientState = state.clone();
+    let left_open_hdr_sig: Signal<bool> = state.get_left_pane_open();
+    let handle_new_chat_vis: SceneHandle = ctx_hdr.get_scene().clone();
     let (hdr_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        if vp_mode == WorkspaceViewportMode::Desktop {
+            let _: Effect = Effect::new(move || {
+                let hide_dup: bool = left_open_hdr_sig.get();
+                let next_disp: Display = if hide_dup {
+                    Display::None
+                } else {
+                    Display::Flex
+                };
+                handle_new_chat_vis.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(new_chat_btn)
+                            && node.style_ref().get_layout().get_display() != next_disp
+                        {
+                            let _: &mut LayoutStyle =
+                                node.get_mut_style().get_mut_layout().set_display(next_disp);
+                            tree.mark_dirty(new_chat_btn, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
+        }
         let _: Effect = Effect::new(move || {
             let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
             if prev_hdr_theme.replace(live_tok.key()) == live_tok.key() {
@@ -6240,7 +6348,6 @@ fn attach_reactive_mobile_top_padding(
 /// # Arguments
 ///
 /// - `ThemeTokens` - Active design tokens.
-/// - `NodeId` - Parent layout host receiving pointer drag move/up events.
 /// - `Signal<f32>` - Reactive target panel width signal updated live on drag.
 /// - `(f32, f32, f32)` - Tuple `(min_px, max_px, default_px)` width constraints.
 /// - `f32` - Direction sign (`+1.0` when dragging right widens target, `-1.0` when dragging left widens target).
@@ -6252,7 +6359,6 @@ fn attach_reactive_mobile_top_padding(
 #[must_use]
 fn mount_workspace_split_gutter<PersistFn>(
     tokens: ThemeTokens,
-    drag_host: NodeId,
     width_sig: Signal<f32>,
     bounds: (f32, f32, f32),
     direction_sign: f32,
@@ -6279,14 +6385,14 @@ where
             Color::rgba(0, 0, 0, 0)
         };
         style! {
-            Width::Size(Length::Number(6.0))
-            Height::Size(Length::Percent(100.0))
-            Flex::Shrink(FlexFactor::None)
+            Width::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Grow(FlexFactor::One)
             Flex::Direction(FlexDirection::Column)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::Center)
             Paint::Background(bg)
-            Interact::Cursor(CursorIcon::EwResize)
+            Interact::Cursor(CursorIcon::ColResize)
             Interact::StopScroll(Toggle::On)
             Interact::StopEvent(Toggle::On)
         }
@@ -6313,6 +6419,8 @@ where
     let gutter_node: NodeId = view! {
         column {
             bind_style: gutter_style
+            role: A11yRole::Slider
+            a11y_label: SHELL_GUTTER_RESIZE_A11Y.to_string()
             view {
                 bind_style: line_style
             }
@@ -6348,33 +6456,44 @@ where
     ctx.on_pointer_enter(gutter_node, on_enter);
     ctx.on_pointer_leave(gutter_node, on_leave);
     ctx.on_pointer_down(gutter_node, on_down);
-    for target in [gutter_node, drag_host].into_iter() {
-        let start_x_move: Rc<Cell<f32>> = Rc::clone(&drag_start_x);
-        let start_w_move: Rc<Cell<f32>> = Rc::clone(&drag_start_w);
-        let on_move = move |ev: &Event| {
-            if dragging.get_untracked()
-                && let EventKind::PointerMove(pt) = ev.get_kind()
-            {
-                let dx: f32 = (pt.get_x() - start_x_move.get()) * direction_sign;
-                let next_w: f32 = (start_w_move.get() + dx).clamp(min_w, max_w);
-                let _: bool = width_sig.set_if_changed(next_w);
-            }
-        };
-        let commit_up: Rc<PersistFn> = Rc::clone(&on_commit_rc);
-        let on_up = move |_: &Event| {
-            if dragging.get_untracked() {
-                let _: bool = dragging.set_if_changed(false);
-                commit_up(width_sig.get_untracked().clamp(min_w, max_w));
-            }
-        };
-        let on_cancel = move |_: &Event| {
+    let start_x_move: Rc<Cell<f32>> = Rc::clone(&drag_start_x);
+    let start_w_move: Rc<Cell<f32>> = Rc::clone(&drag_start_w);
+    let on_move = move |ev: &Event| {
+        if dragging.get_untracked()
+            && let EventKind::PointerMove(pt) = ev.get_kind()
+        {
+            let dx: f32 = (pt.get_x() - start_x_move.get()) * direction_sign;
+            let next_w: f32 = (start_w_move.get() + dx).clamp(min_w, max_w);
+            let _: bool = width_sig.set_if_changed(next_w);
+        }
+    };
+    let commit_up: Rc<PersistFn> = Rc::clone(&on_commit_rc);
+    let on_up = move |_: &Event| {
+        if dragging.get_untracked() {
             let _: bool = dragging.set_if_changed(false);
-        };
-        ctx.on_pointer_move(target, on_move);
-        ctx.on_pointer_up(target, on_up);
-        ctx.on_pointer_cancel(target, on_cancel);
+            commit_up(width_sig.get_untracked().clamp(min_w, max_w));
+        }
+    };
+    let on_cancel = move |_: &Event| {
+        let _: bool = dragging.set_if_changed(false);
+    };
+    ctx.on_pointer_move(gutter_node, on_move);
+    ctx.on_pointer_up(gutter_node, on_up);
+    ctx.on_pointer_cancel(gutter_node, on_cancel);
+    let slot_style: Style = style! {
+        Width::Size(Length::Number(6.0))
+        Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Shrink(FlexFactor::None)
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Stretch)
+    };
+    view! {
+        column {
+            style: slot_style
+            { gutter_node }
+        }
     }
-    gutter_node
 }
 
 /// Body of the `mount_docked_code_split` free function.
@@ -6584,7 +6703,6 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let st_commit_left: AgentClientState = st_shell.clone();
                 let left_div: NodeId = mount_workspace_split_gutter(
                     live_tok,
-                    body_row,
                     sidebar_w_sig,
                     (
                         MIN_SIDEBAR_WIDTH_PX,
@@ -6623,7 +6741,6 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let st_commit_right: AgentClientState = st_shell.clone();
                 let right_div: NodeId = mount_workspace_split_gutter(
                     live_tok,
-                    body_row,
                     right_explorer_w_sig,
                     (
                         MIN_RIGHT_EXPLORER_WIDTH_PX,
@@ -6640,7 +6757,6 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 let st_commit_code: AgentClientState = st_shell.clone();
                 let code_div: NodeId = mount_workspace_split_gutter(
                     live_tok,
-                    body_row,
                     code_viewer_w_sig,
                     (
                         MIN_CODE_VIEWER_WIDTH_PX,
@@ -6659,9 +6775,28 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     .clamp(MIN_CODE_VIEWER_WIDTH_PX, MAX_CODE_VIEWER_WIDTH_PX);
                 cur_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        sync_pane_node_layout(tree, left_div, init_show_left, None, None);
-                        sync_pane_node_layout(tree, right_div, init_show_right, None, None);
-                        sync_pane_node_layout(tree, code_div, init_show_code, None, None);
+                        let init_div_top: f32 = init_desk_hdr_h.max(safe.get_top());
+                        sync_pane_node_layout(
+                            tree,
+                            left_div,
+                            init_show_left,
+                            None,
+                            Some(init_div_top),
+                        );
+                        sync_pane_node_layout(
+                            tree,
+                            right_div,
+                            init_show_right,
+                            None,
+                            Some(init_div_top),
+                        );
+                        sync_pane_node_layout(
+                            tree,
+                            code_div,
+                            init_show_code,
+                            None,
+                            Some(init_div_top),
+                        );
                         sync_pane_node_layout(
                             tree,
                             code_wrap,
@@ -6726,8 +6861,21 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                     Some(left_w),
                                     Some(hdr_h_now),
                                 );
-                                sync_pane_node_layout(tree, left_div, show_left, None, None);
-                                sync_pane_node_layout(tree, right_div, show_right, None, None);
+                                let div_top_now: f32 = hdr_h_now.max(safe_now.get_top());
+                                sync_pane_node_layout(
+                                    tree,
+                                    left_div,
+                                    show_left,
+                                    None,
+                                    Some(div_top_now),
+                                );
+                                sync_pane_node_layout(
+                                    tree,
+                                    right_div,
+                                    show_right,
+                                    None,
+                                    Some(div_top_now),
+                                );
                                 sync_pane_node_layout(
                                     tree,
                                     right_wrap,
@@ -6735,7 +6883,13 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                                     Some(tree_w),
                                     Some(hdr_h_now),
                                 );
-                                sync_pane_node_layout(tree, code_div, show_code, None, None);
+                                sync_pane_node_layout(
+                                    tree,
+                                    code_div,
+                                    show_code,
+                                    None,
+                                    Some(div_top_now),
+                                );
                                 sync_pane_node_layout(
                                     tree,
                                     code_wrap,
@@ -7010,10 +7164,40 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         Flex::Direction(FlexDirection::Column)
         Paint::Background(pal.get_background())
     };
+    let build_ws_rc: Rc<dyn Fn() -> Vec<NodeId>> = Rc::new(build_responsive_workspace);
+    let build_ws_eb: Rc<dyn Fn() -> Vec<NodeId>> = Rc::clone(&build_ws_rc);
+    let workspace_eb_style: Style = style! {
+        Layout::Position(Position::Relative)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Direction(FlexDirection::Column)
+    };
+    let mut workspace_boundary: EuvErrorBoundary =
+        EuvErrorBoundary::new(EB_NAME_WORKSPACE_SHELL.to_string(), tokens).content(move || {
+            let build_cb: Rc<dyn Fn() -> Vec<NodeId>> = Rc::clone(&build_ws_eb);
+            let inner_style: Style = style! {
+                Layout::Position(Position::Relative)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Height::Min(Length::Number(0.0))
+                Flex::Grow(FlexFactor::One)
+                Flex::Direction(FlexDirection::Column)
+            };
+            view! {
+                column {
+                    style: inner_style
+                    bind_children: move || -> Vec<NodeId> { (build_cb)() }
+                }
+            }
+        });
+    let _: &mut EuvErrorBoundary = workspace_boundary.set_style(Some(workspace_eb_style));
+    let workspace_boundary_node: NodeId = workspace_boundary.mount();
     let workspace_shell: NodeId = view! {
         column {
             style: workspace_col_style
-            bind_children: build_responsive_workspace
+            { workspace_boundary_node }
         }
     };
     let handle_kb: SceneHandle = ctx.get_scene().clone();

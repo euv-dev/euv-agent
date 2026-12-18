@@ -227,3 +227,146 @@ fn http_retry_loopback_retries_429_and_503_and_fast_fails_401() {
     assert!(err_401.contains("Invalid token"));
     srv.join().expect("join loopback");
 }
+
+#[test]
+fn stream_http_get_covers_redirects_errors_truncation_and_midstream_cancel() {
+    let dir: PathBuf = make_temp_dir("http-stream-edges");
+    let cancel_gate: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let gate_srv: Arc<AtomicBool> = Arc::clone(&cancel_gate);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..32 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 1024] = [0u8; 1024];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let req_line: String = String::from_utf8_lossy(&buf[..n])
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let path: &str = req_line.split_whitespace().nth(1).unwrap_or("/");
+            if path == "/quit" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            if path == "/missing-loc" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else if path == "/loop" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 308 Permanent Redirect\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else if path == "/redir-chunk" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /chunk-file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else if path == "/chunk-file" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n3\r\nefg\r\n0\r\n\r\n",
+                );
+            } else if path == "/not-found" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope",
+                );
+            } else if path == "/trunc" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort",
+                );
+            } else if path == "/cancel-mid" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n12345678",
+                );
+                let _: io::Result<()> = stream.flush();
+                for _ in 0..200 {
+                    if gate_srv.load(Ordering::Acquire) {
+                        break;
+                    }
+                    sleep(Duration::from_millis(5));
+                }
+                let _: io::Result<()> = stream.write_all(b"abcdefgh");
+            } else if path == "/ok-hi" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi",
+                );
+            }
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+    assert!(
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/missing-loc"), None, &noop, &cancel)
+            .is_err()
+    );
+    assert!(
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/loop"), None, &noop, &cancel).is_err()
+    );
+    let nested: PathBuf = dir.join("nested").join("sub").join("out.bin");
+    let out: Vec<u8> = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/redir-chunk"),
+        Some(&nested),
+        &noop,
+        &cancel,
+    )
+    .expect("redirected chunked file download");
+    assert!(out.is_empty());
+    assert_eq!(fs::read(&nested).unwrap(), b"abcdefg");
+    let err_404: String =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/not-found"), None, &noop, &cancel)
+            .unwrap_err();
+    assert!(err_404.contains("404") && err_404.contains("nope"));
+    assert!(
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/trunc"), None, &noop, &cancel).is_err()
+    );
+    assert!(
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/eof"), None, &noop, &cancel).is_err()
+    );
+    let mid_cancel: Arc<AtomicBool> = Arc::clone(&cancel_gate);
+    let mid_dest: PathBuf = dir.join("mid.bin");
+    assert!(
+        HttpRetryPolicy::stream_get(
+            &format!("http://{addr}/cancel-mid"),
+            Some(&mid_dest),
+            &|_: u64, _: u64| {
+                mid_cancel.store(true, Ordering::Release);
+            },
+            cancel_gate.as_ref(),
+        )
+        .is_err()
+    );
+    assert!(!mid_dest.exists());
+    let dir_target: PathBuf = dir.join("as-dir");
+    fs::create_dir_all(&dir_target).unwrap();
+    assert!(
+        HttpRetryPolicy::stream_get(
+            &format!("http://{addr}/ok-hi"),
+            Some(&dir_target),
+            &noop,
+            &cancel,
+        )
+        .is_err()
+    );
+    let blocker_file: PathBuf = dir.join("blocker");
+    fs::write(&blocker_file, b"x").unwrap();
+    let bad_child: PathBuf = blocker_file.join("child.bin");
+    assert!(
+        HttpRetryPolicy::stream_get(
+            &format!("http://{addr}/ok-hi"),
+            Some(&bad_child),
+            &noop,
+            &cancel,
+        )
+        .is_err()
+    );
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
+    let _: bool = srv.join().is_ok();
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}

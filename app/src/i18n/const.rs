@@ -2140,6 +2140,117 @@ pub const I18N_KEY_SETTINGS_NEW_SESSION_SAVE: &str = "settings.new_session_save"
 /// Translation key for `settings.ws_session_note`.
 pub const I18N_KEY_SETTINGS_WS_SESSION_NOTE: &str = "settings.ws_session_note";
 
+/// Translation key for `settings.sec_updates`.
+pub const I18N_KEY_SETTINGS_SEC_UPDATES: &str = "settings.sec_updates";
+
+/// Translation key for `settings.updates_sub`.
+pub const I18N_KEY_SETTINGS_UPDATES_SUB: &str = "settings.updates_sub";
+
+/// Translation key for `settings.upd_cur`.
+pub const I18N_KEY_SETTINGS_UPD_CUR: &str = "settings.upd_cur";
+
+/// Translation key for `settings.upd_target`.
+pub const I18N_KEY_SETTINGS_UPD_TARGET: &str = "settings.upd_target";
+
+/// Translation key for `settings.upd_latest`.
+pub const I18N_KEY_SETTINGS_UPD_LATEST: &str = "settings.upd_latest";
+
+/// Translation key for `settings.upd_wasm`.
+pub const I18N_KEY_SETTINGS_UPD_WASM: &str = "settings.upd_wasm";
+
+/// Translation key for `settings.upd_not_checked`.
+pub const I18N_KEY_SETTINGS_UPD_NOT_CHECKED: &str = "settings.upd_not_checked";
+
+/// Translation key for `settings.upd_builtin`.
+pub const I18N_KEY_SETTINGS_UPD_BUILTIN: &str = "settings.upd_builtin";
+
+/// Translation key for `settings.upd_phase_idle`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_IDLE: &str = "settings.upd_phase_idle";
+
+/// Translation key for `settings.upd_phase_checking`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_CHECKING: &str = "settings.upd_phase_checking";
+
+/// Translation key for `settings.upd_phase_up_to_date`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_UP_TO_DATE: &str = "settings.upd_phase_up_to_date";
+
+/// Translation key for `settings.upd_phase_available`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_AVAILABLE: &str = "settings.upd_phase_available";
+
+/// Translation key for `settings.upd_phase_downloading`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_DOWNLOADING: &str = "settings.upd_phase_downloading";
+
+/// Translation key for `settings.upd_phase_verifying`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_VERIFYING: &str = "settings.upd_phase_verifying";
+
+/// Translation key for `settings.upd_phase_ready`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_READY: &str = "settings.upd_phase_ready";
+
+/// Translation key for `settings.upd_phase_applied`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_APPLIED: &str = "settings.upd_phase_applied";
+
+/// Translation key for `settings.upd_phase_installing`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_INSTALLING: &str = "settings.upd_phase_installing";
+
+/// Translation key for `settings.upd_phase_failed`.
+pub const I18N_KEY_SETTINGS_UPD_PHASE_FAILED: &str = "settings.upd_phase_failed";
+
+/// Translation key for `settings.upd_sha256_ok`.
+pub const I18N_KEY_SETTINGS_UPD_SHA256_OK: &str = "settings.upd_sha256_ok";
+
+/// Translation key for `settings.upd_notify_note`.
+pub const I18N_KEY_SETTINGS_UPD_NOTIFY_NOTE: &str = "settings.upd_notify_note";
+
+/// Translation key for `settings.upd_btn_check`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_CHECK: &str = "settings.upd_btn_check";
+
+/// Translation key for `settings.upd_btn_retry`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_RETRY: &str = "settings.upd_btn_retry";
+
+/// Translation key for `settings.upd_btn_wasm`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_WASM: &str = "settings.upd_btn_wasm";
+
+/// Translation key for `settings.upd_btn_installer`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_INSTALLER: &str = "settings.upd_btn_installer";
+
+/// Translation key for `settings.upd_btn_cancel`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_CANCEL: &str = "settings.upd_btn_cancel";
+
+/// Translation key for `settings.upd_btn_install_now`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_INSTALL_NOW: &str = "settings.upd_btn_install_now";
+
+/// Translation key for `settings.upd_btn_restore`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_RESTORE: &str = "settings.upd_btn_restore";
+
+/// Translation key for `settings.upd_btn_open_release`.
+pub const I18N_KEY_SETTINGS_UPD_BTN_OPEN_RELEASE: &str = "settings.upd_btn_open_release";
+
+/// Translation key for `settings.upd_slot_fallback`.
+pub const I18N_KEY_SETTINGS_UPD_SLOT_FALLBACK: &str = "settings.upd_slot_fallback";
+
+/// Translation key for `shell.upd_downloading`.
+pub const I18N_KEY_SHELL_UPD_DOWNLOADING: &str = "shell.upd_downloading";
+
+/// Translation key for `shell.upd_verifying`.
+pub const I18N_KEY_SHELL_UPD_VERIFYING: &str = "shell.upd_verifying";
+
+/// Translation key for `chat.tab_snapshots`.
+pub const I18N_KEY_CHAT_TAB_SNAPSHOTS: &str = "chat.tab_snapshots";
+
+/// Translation key for `chat.snapshots_title`.
+pub const I18N_KEY_CHAT_SNAPSHOTS_TITLE: &str = "chat.snapshots_title";
+
+/// Translation key for `chat.snapshots_empty`.
+pub const I18N_KEY_CHAT_SNAPSHOTS_EMPTY: &str = "chat.snapshots_empty";
+
+/// Translation key for `chat.snapshots_save`.
+pub const I18N_KEY_CHAT_SNAPSHOTS_SAVE: &str = "chat.snapshots_save";
+
+/// Translation key for `chat.snapshots_restore`.
+pub const I18N_KEY_CHAT_SNAPSHOTS_RESTORE: &str = "chat.snapshots_restore";
+
+/// Translation key for `chat.snapshots_delete`.
+pub const I18N_KEY_CHAT_SNAPSHOTS_DELETE: &str = "chat.snapshots_delete";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 pub(crate) const I18N_LANG_EN: &str = "en";
 pub(crate) const I18N_LANG_ZH: &str = "zh";
