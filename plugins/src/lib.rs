@@ -43,19 +43,19 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    env,
     ffi::OsStr,
     fs::{self, ReadDir},
-    io,
     path::Component,
     time::{SystemTime, UNIX_EPOCH},
 };
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::{
-    fmt::Display,
+    io,
     process::{Command, Output},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use euv_agent_runtime::AgentConfigStore;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Error, to_string_pretty};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

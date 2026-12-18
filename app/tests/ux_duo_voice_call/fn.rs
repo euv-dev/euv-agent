@@ -635,19 +635,20 @@ fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multi
             .get_profiles()
             .is_empty()
     );
-    assert!(!state.get_models_modal_open().get_untracked());
+    assert!(!state.get_settings_modal_open().get_untracked());
     let (_, pill_rect): (NodeId, Rect) =
         find_button_bounds_by_label(&app, MODEL_UNCONFIGURED_LABEL)
             .expect("composer Configure Model pill must be mounted and visible");
     click_center(&mut app, pill_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
-        state.get_models_modal_open().get_untracked(),
-        "first click on Configure Model with 0 profiles must immediately open Models modal"
+        state.get_settings_modal_open().get_untracked()
+            && state.get_settings_active_tab().get_untracked() == 1,
+        "first click on Configure Model with 0 profiles must immediately open Settings Models tab"
     );
-    state.close_overlay(OverlayLayer::ModelsModal);
+    state.close_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(!state.get_models_modal_open().get_untracked());
+    assert!(!state.get_settings_modal_open().get_untracked());
     let mut profile_one: ModelProviderProfile = ModelProviderProfile::default();
     let _: &mut ModelProviderProfile = profile_one
         .set_id("p-one".to_string())
@@ -665,10 +666,11 @@ fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multi
     click_center(&mut app, single_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
-        state.get_models_modal_open().get_untracked(),
-        "clicking model pill with only 1 configured profile must open Models modal"
+        state.get_settings_modal_open().get_untracked()
+            && state.get_settings_active_tab().get_untracked() == 1,
+        "clicking model pill with only 1 configured profile must open Settings Models tab"
     );
-    state.close_overlay(OverlayLayer::ModelsModal);
+    state.close_overlay(OverlayLayer::SettingsModal);
     let mut profile_two: ModelProviderProfile = ModelProviderProfile::default();
     let _: &mut ModelProviderProfile = profile_two
         .set_id("p-two".to_string())
@@ -686,7 +688,7 @@ fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multi
     click_center(&mut app, multi_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
-        !state.get_models_modal_open().get_untracked(),
+        !state.get_settings_modal_open().get_untracked(),
         "clicking model pill with >=2 profiles must cycle instead of forcing modal open"
     );
     assert_eq!(

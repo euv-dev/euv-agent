@@ -126,6 +126,7 @@ runs:
         mkdir -p "${OUT_DIR}"
 
         RUSTFLAGS='-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"' \
+        CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
         CARGO_PROFILE_RELEASE_PANIC=abort \
           cargo build --locked --release --target wasm32-unknown-unknown --lib -p euv-agent-app
 

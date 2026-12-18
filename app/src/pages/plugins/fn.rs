@@ -1012,7 +1012,10 @@ fn mount_plugin_card(
         .get_views()
         .iter()
         .find(|v: &&PluginViewSpec| {
-            v.get_show_in_sidebar() && v.get_id().as_str() != VIEW_ID_CORE_PLUGINS
+            let vid: &str = v.get_id().as_str();
+            let launchable: bool =
+                v.get_show_in_sidebar() || v.get_slot() == PluginSlotKind::CenterView;
+            launchable && vid != VIEW_ID_CORE_PLUGINS && vid != VIEW_ID_CORE_CHAT
         })
         .map(|v: &PluginViewSpec| v.get_id().clone());
     if is_enabled && let Some(target_view_id) = first_nav_view {

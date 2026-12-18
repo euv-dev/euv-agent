@@ -48,7 +48,18 @@ impl DynamicUiBlockView {
         let (Some(block), Some(state)) = (self.try_get_block(), self.try_get_state()) else {
             return view! { fragment {} };
         };
-        render_dynamic_ui_block(block, state, self.get_tokens())
+        let block_owned: DynamicUiBlock = block.clone();
+        let state_owned: AgentClientState = state.clone();
+        let tokens: ThemeTokens = self.get_tokens();
+        let host_style: Style = style! {
+            Width::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let content_fn = move || render_dynamic_ui_block(&block_owned, &state_owned, tokens);
+        let mut boundary: EuvErrorBoundary =
+            EuvErrorBoundary::new(EB_NAME_DYNAMIC_BLOCK.to_string(), tokens).content(content_fn);
+        let _: &mut EuvErrorBoundary = boundary.set_style(Some(host_style));
+        boundary.mount()
     }
 }
 
@@ -243,14 +254,31 @@ impl LiveEuvAppView {
         let (Some(root), Some(state)) = (self.try_get_root(), self.try_get_state()) else {
             return view! { fragment {} };
         };
-        render_live_euv_app(
-            self.get_app_id(),
-            self.get_title(),
-            self.get_initial_state(),
-            root,
-            self.get_handlers(),
-            state,
-            self.get_tokens(),
-        )
+        let app_id: String = self.get_app_id().clone();
+        let title: String = self.get_title().clone();
+        let initial_state: BTreeMap<String, Value> = self.get_initial_state().clone();
+        let root_owned: EuvDynamicNode = root.clone();
+        let handlers: BTreeMap<String, Vec<DynamicLogicOp>> = self.get_handlers().clone();
+        let state_owned: AgentClientState = state.clone();
+        let tokens: ThemeTokens = self.get_tokens();
+        let host_style: Style = style! {
+            Width::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let content_fn = move || -> NodeId {
+            render_live_euv_app(
+                &app_id,
+                &title,
+                &initial_state,
+                &root_owned,
+                &handlers,
+                &state_owned,
+                tokens,
+            )
+        };
+        let mut boundary: EuvErrorBoundary =
+            EuvErrorBoundary::new(EB_NAME_LIVE_EUV_APP.to_string(), tokens).content(content_fn);
+        let _: &mut EuvErrorBoundary = boundary.set_style(Some(host_style));
+        boundary.mount()
     }
 }

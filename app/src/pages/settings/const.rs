@@ -833,9 +833,3 @@ pub(crate) const SET_NEW_SESSION_MODEL_PLACEHOLDER: &str = "Leave empty to use a
 pub(crate) const SET_PERM_OPT_ASK: &str = "Ask";
 pub(crate) const SET_PERM_OPT_PLAN: &str = "Plan";
 pub(crate) const SET_PERM_OPT_YOLO: &str = "Yolo";
-
-/// Compact label for enabled role badge.
-pub(crate) const SET_ROLE_BADGE_ON: &str = "ON";
-
-/// Compact label for disabled role badge.
-pub(crate) const SET_ROLE_BADGE_OFF: &str = "OFF";

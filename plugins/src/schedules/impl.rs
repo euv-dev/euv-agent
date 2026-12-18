@@ -23,7 +23,7 @@ impl SchedulesPlugin {
             PluginCapability::SlashCommands,
             PluginCapability::BackgroundTick,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_BUILTIN_SCHEDULES,
             SCHEDULES_VIEW_TITLE,
             SCHEDULES_ICON,
@@ -200,7 +200,7 @@ impl AgentPlugin for SchedulesPlugin {
                 continue;
             }
             let next_runs: u64 = task.get_run_count().saturating_add(1);
-            let next_due: u64 = now_ms.saturating_add(task.get_interval_ms());
+            let next_due: u64 = now_ms.saturating_add(task.get_interval_ms().max(1));
             let _: &mut ScheduledTaskEntry =
                 task.set_run_count(next_runs).set_next_run_ms(next_due);
             let id: String = task.get_id().clone();

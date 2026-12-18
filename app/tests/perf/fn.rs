@@ -101,11 +101,11 @@ fn benchmark_dynamic_ui_parser_progressive_economy_and_peer_rpc_rtt() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let sample_md: &str = concat!(
         "### Status Report\n",
-        "```euv-ui\n",
-        "{\"component\":\"metric_grid\",\"title\":\"Perf\",\"items\":[{\"label\":\"FPS\",\"value\":\"120\",\"delta\":\"native\",\"tone\":\"success\"}]}\n",
+        "```openui\n",
+        "root = Metric(\"FPS\", \"120\", \"success\")\n",
         "```\n",
-        "```euv-ui\n",
-        "{\"component\":\"callout\",\"title\":\"Zero Built-ins\",\"description\":\"Progressive loading active\",\"tone\":\"primary\"}\n",
+        "```openui\n",
+        "root = Alert(\"Zero Built-ins\", \"Progressive loading active\", \"primary\")\n",
         "```\n"
     );
     let parse_start: Instant = Instant::now();

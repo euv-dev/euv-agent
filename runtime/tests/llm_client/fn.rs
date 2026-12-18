@@ -62,7 +62,7 @@ fn model_config_persists_imports_codex_and_opencode_and_runs_real_agent_tool_loo
     assert_eq!(imported.len(), 2);
     let mock_models: &str = "{\"data\":[{\"id\":\"deepseek-chat\"},{\"id\":\"custom-coder\"}]}";
     let mock_step_1: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"src/lib.rs\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}";
-    let mock_step_2: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Found `answer() -> 42` in `src/lib.rs`.\\n```euv-ui\\n{\\\"component\\\":\\\"callout\\\",\\\"title\\\":\\\"Verified\\\",\\\"description\\\":\\\"Read src/lib.rs via tool\\\",\\\"tone\\\":\\\"success\\\"}\\n```\"}}],\"usage\":{\"prompt_tokens\":150,\"completion_tokens\":40}}";
+    let mock_step_2: &str = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Found `answer() -> 42` in `src/lib.rs`.\\n```openui\\nroot = Alert(\\\"Verified\\\", \\\"Read src/lib.rs via tool\\\", \\\"success\\\")\\n```\"}}],\"usage\":{\"prompt_tokens\":150,\"completion_tokens\":40}}";
     let (mock_url, srv_handle): (String, JoinHandle<()>) =
         spawn_mock_llm_server(vec![mock_models, mock_step_1, mock_step_2]);
     let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
@@ -2724,29 +2724,11 @@ fn render_euv_ui_tool_parses_webview_and_live_euv_app_and_emits_dynamic_ui_mount
             == Some(TOOL_RENDER_EUV_UI)
     }));
     let webview_args: String = serde_json::json!({
-        "type": "webview",
-        "title": "Example Live WebView",
-        "url": "https://example.com",
-        "auto_open_sheet": true
+        "openui": "title = \"Example Live WebView\"\nroot = WebView(\"https://example.com\", \"Example Live WebView\", 420, true)"
     })
     .to_string();
     let app_args: String = serde_json::json!({
-        "type": "live_euv_app",
-        "app_id": "calc-demo",
-        "title": "Reactive Counter",
-        "initial_state": { "count": 1 },
-        "root": {
-            "type": "column",
-            "children": [
-                { "type": "heading", "text": "Count: {{state.count}}" },
-                { "type": "button", "label": "+1", "variant": "primary", "action_id": "inc" }
-            ]
-        },
-        "handlers": {
-            "inc": [
-                { "op": "increment", "key": "count", "delta": 1 }
-            ]
-        }
+        "openui": "title = \"Reactive Counter\"\nstate = { count: 1 }\nroot = Column([Heading(\"Count: {{state.count}}\", 2), Button(\"+1\", @Increment(\"count\", 1), \"primary\")])"
     })
     .to_string();
     let step_1: String = serde_json::json!({
@@ -2838,15 +2820,16 @@ fn render_euv_ui_tool_parses_webview_and_live_euv_app_and_emits_dynamic_ui_mount
     srv_handle.join().unwrap();
     assert_eq!(mounted_events.len(), 2);
     assert_eq!(turn.get_dynamic_blocks().len(), 2);
-    assert!(matches!(
-        &mounted_events[0],
-        DynamicUiBlock::WebViewSurface { url, auto_open_sheet, .. }
-            if url == "https://example.com" && *auto_open_sheet
-    ));
+    assert_eq!(
+        DynamicUiBlock::find_auto_open_webview(&mounted_events[0]),
+        Some((
+            "https://example.com".to_string(),
+            "Example Live WebView".to_string()
+        ))
+    );
     assert!(matches!(
         &mounted_events[1],
-        DynamicUiBlock::LiveEuvApp { app_id, title, .. }
-            if app_id == "calc-demo" && title == "Reactive Counter"
+        DynamicUiBlock::LiveEuvApp { title, .. } if title == "Reactive Counter"
     ));
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }

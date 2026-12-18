@@ -71,6 +71,19 @@ pub(crate) type RemoteMirrorReceiver = Rc<RefCell<Receiver<RemoteMirrorTurn>>>;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type RemoteMirrorChannel = (Sender<RemoteMirrorTurn>, Receiver<RemoteMirrorTurn>);
 
+/// Non-blocking UI-thread receiver delivering off-thread remote peer sync events without blocking on TCP.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RemoteEventsPollReceiver = Rc<RefCell<Option<Receiver<Vec<PeerSyncEvent>>>>>;
+
+/// Pending off-thread computer-use command result `(emit_to_chat, command_result)` executed without holding the registry write lock.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type PendingComputerUseOutcome = (bool, Option<PluginCommandResult>);
+
+/// Non-blocking UI-thread receiver delivering completed off-thread computer-use command executions.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type PendingComputerUseReceiver =
+    Rc<RefCell<Option<Receiver<PendingComputerUseOutcome>>>>;
+
 /// Concurrent per-thread map of suspended LLM tool conversations awaiting interactive user permission approvals, keyed by thread ID.
 pub type PendingToolResumeMap = Rc<RefCell<BTreeMap<String, PendingToolResumeState>>>;
 

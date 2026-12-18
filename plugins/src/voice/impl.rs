@@ -37,7 +37,7 @@ impl VoicePlugin {
             PluginCapability::SlashCommands,
             PluginCapability::AgentTools,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_VOICE,
             VOICE_VIEW_TITLE,
             VOICE_PLUGIN_ICON,

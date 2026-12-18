@@ -207,7 +207,7 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
         PRESET_MODEL_DEEPSEEK
     );
     assert!(ws.join("models.json").is_file());
-    state.push_overlay(OverlayLayer::ModelsModal);
+    state.open_models_settings();
     let mut stats: FrameStats = app.step_frame().unwrap();
     for _ in 0..30 {
         if !app.has_active_animations() {
@@ -216,17 +216,19 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
         stats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     assert_ne!(stats.get_frame_hash(), 0);
+    assert!(state.get_settings_modal_open().get_untracked());
+    assert_eq!(state.get_settings_active_tab().get_untracked(), 1);
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(
         report.get_error_count(),
         0,
-        "Models modal UI anomaly errors: {:?}",
+        "Models tab UI anomaly errors: {:?}",
         report.get_findings()
     );
-    state.push_overlay(OverlayLayer::SettingsModal);
-    assert!(state.get_models_modal_open().get_untracked());
+    state.open_settings_tab(0);
     assert!(state.get_settings_modal_open().get_untracked());
+    assert_eq!(state.get_settings_active_tab().get_untracked(), 0);
     let settings_stats: FrameStats = settle_app_animations(&mut app);
     assert_ne!(settings_stats.get_frame_hash(), 0);
     let settings_report: UiAnomalyReport =
@@ -239,9 +241,6 @@ fn custom_models_modal_saves_profiles_and_passes_ui_anomaly_auditor() {
     );
     assert!(state.pop_top_overlay());
     assert!(!state.get_settings_modal_open().get_untracked());
-    assert!(state.get_models_modal_open().get_untracked());
-    assert!(state.pop_top_overlay());
-    assert!(!state.get_models_modal_open().get_untracked());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -530,24 +529,18 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
     }
     state.submit_user_input("/models");
     let _: FrameStats = app.step_frame().unwrap();
-    assert!(state.get_models_modal_open().get_untracked());
+    assert!(state.get_settings_modal_open().get_untracked());
+    assert_eq!(state.get_settings_active_tab().get_untracked(), 1);
     state.submit_user_input("/settings");
     let _: FrameStats = app.step_frame().unwrap();
     assert!(state.get_settings_modal_open().get_untracked());
-    assert!(state.get_models_modal_open().get_untracked());
-    app.dispatch_window_event(WindowEvent::KeyDown(
-        wid,
-        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
-    ));
-    let _: FrameStats = app.step_frame().unwrap();
-    assert!(!state.get_settings_modal_open().get_untracked());
-    assert!(state.get_models_modal_open().get_untracked());
+    assert_eq!(state.get_settings_active_tab().get_untracked(), 0);
     app.dispatch_window_event(WindowEvent::KeyDown(
         wid,
         KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
     ));
     let _: usize = settle_motion_frames(&mut app, 25);
-    assert!(!state.get_models_modal_open().get_untracked());
+    assert!(!state.get_settings_modal_open().get_untracked());
     state.switch_center_view(WorkspaceCenterView::Skills);
     let _: usize = settle_motion_frames(&mut app, 25);
     assert!(
@@ -977,10 +970,27 @@ fn scheduled_tasks_sidebar_view_and_automatic_periodic_agent_wakeup() {
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
-    let sched_nav_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_NAV_SCHEDULES);
-    let sched_nav_pos: (f32, f32) = find_text_node_center(&app, sched_nav_lbl)
-        .expect("Scheduled Tasks sidebar nav item must appear directly in sidebar");
-    dispatch_click(&mut app, sched_nav_pos.0, sched_nav_pos.1);
+    let active_loc: AppLocale = state.active_locale_untracked();
+    let sched_nav_lbl: &str = t(active_loc, I18N_KEY_NAV_SCHEDULES);
+    assert!(
+        find_text_node_center(&app, sched_nav_lbl).is_none(),
+        "Scheduled Tasks must not duplicate inside the sidebar when launched from Plugins Center"
+    );
+    let plugins_nav_lbl: &str = t(active_loc, I18N_KEY_NAV_PLUGINS);
+    let plugins_nav_pos: (f32, f32) = find_text_node_center(&app, plugins_nav_lbl)
+        .expect("Plugins sidebar nav item must appear directly in sidebar");
+    dispatch_click(&mut app, plugins_nav_pos.0, plugins_nav_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_PLUGINS
+    );
+    let open_btn_lbl: &str = t(active_loc, I18N_KEY_PLUGINS_BTN_OPEN);
+    assert!(
+        find_text_node_center(&app, open_btn_lbl).is_some(),
+        "Plugins Center must render Open action buttons for plugin views"
+    );
+    state.select_plugin_view(VIEW_ID_BUILTIN_SCHEDULES);
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(
         state.get_center_view().get_untracked(),
@@ -3095,11 +3105,7 @@ fn wave8_dark_to_light_live_theme_switch_full_tree_audit() {
         code_rep.get_findings()
     );
     state.close_overlay(OverlayLayer::CodeViewer);
-    let overlays: [OverlayLayer; 3] = [
-        OverlayLayer::SettingsModal,
-        OverlayLayer::ModelsModal,
-        OverlayLayer::VoiceCallOverlay,
-    ];
+    let overlays: [OverlayLayer; 2] = [OverlayLayer::SettingsModal, OverlayLayer::VoiceCallOverlay];
     for layer in overlays.into_iter() {
         state.push_overlay(layer);
         let _: usize = settle_motion_frames(&mut app, 20);

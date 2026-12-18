@@ -282,6 +282,12 @@ impl LongRunningScheduleEngine {
             timeout_cap_ms,
             ..
         } = self;
+        {
+            let read_guard: RwLockReadGuard<'_, ScheduleEngineInner> = read_engine_inner(inner);
+            if !Self::has_due_task_locked(&read_guard, now_epoch_secs) {
+                return Vec::new();
+            }
+        }
         let mut dispatches: Vec<PreparedRunDispatch> = Vec::new();
         let mut guard: RwLockWriteGuard<'_, ScheduleEngineInner> = write_engine_inner(inner);
         let task_count: usize = guard.tasks.len();
@@ -370,6 +376,9 @@ impl LongRunningScheduleEngine {
             dispatches.push(prepared);
         }
         drop(guard);
+        if dispatches.is_empty() {
+            return Vec::new();
+        }
         let run_ids: Vec<String> = dispatches
             .iter()
             .map(|d: &PreparedRunDispatch| d.ctx.get_run_id().clone())
@@ -503,6 +512,63 @@ impl LongRunningScheduleEngine {
             .values()
             .map(|list: &Vec<ActiveRunHandle>| list.len())
             .sum()
+    }
+
+    /// Reports whether any enabled task is due or has a ready queued follow-up under a shared read lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ScheduleEngineInner` - Locked scheduler state.
+    /// - `u64` - Current Unix epoch timestamp in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one task needs evaluation or dispatch.
+    #[must_use]
+    fn has_due_task_locked(guard: &ScheduleEngineInner, now_epoch_secs: u64) -> bool {
+        guard.tasks.iter().any(|task: &ScheduledAgentTask| {
+            if !task.get_enabled() {
+                return false;
+            }
+            if task.get_next_run_epoch_secs() <= now_epoch_secs {
+                return true;
+            }
+            let task_id: &str = task.get_id().as_str();
+            let is_running: bool = guard
+                .active_runs
+                .get(task_id)
+                .map(|list: &Vec<ActiveRunHandle>| !list.is_empty())
+                .unwrap_or(false);
+            !is_running && guard.queued_follow_ups.contains(task_id)
+        })
+    }
+
+    /// Reports whether at least one enabled scheduled task is due or has a ready follow-up at `now_epoch_secs`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current Unix epoch timestamp in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when calling `poll_due_tasks` has work to inspect.
+    #[must_use]
+    pub fn has_due_task(&self, now_epoch_secs: u64) -> bool {
+        let Self { inner, .. } = self;
+        let guard: RwLockReadGuard<'_, ScheduleEngineInner> = read_engine_inner(inner);
+        Self::has_due_task_locked(&guard, now_epoch_secs)
+    }
+
+    /// Reports whether buffered lifecycle events are awaiting `drain_events` without taking a write lock.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one event is queued.
+    #[must_use]
+    pub fn has_pending_events(&self) -> bool {
+        let Self { inner, .. } = self;
+        let guard: RwLockReadGuard<'_, ScheduleEngineInner> = read_engine_inner(inner);
+        !guard.events.is_empty()
     }
 
     /// Drains all buffered [`ScheduleEngineEvent`] lifecycle notifications in FIFO order.

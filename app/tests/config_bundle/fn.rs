@@ -1013,3 +1013,409 @@ fn settings_modal_extensions_sync_toggles_plugins_mcp_and_json_export_import() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn round7_idle_ticks_workbench_isolation_tier2_perm_and_loop_delay() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("round7-idle-isolation");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    assert!(!state.poll_scheduled_tasks());
+    assert!(!state.poll_plugin_background_ticks());
+    assert!(!state.poll_pending_computer_use());
+    assert_eq!(state.poll_remote_events(), 0);
+    let _: ScheduledAgentTask = state
+        .add_scheduled_task("future", "summarize", 86_400)
+        .unwrap();
+    assert!(!state.poll_scheduled_tasks());
+    let before_msgs: usize = state.get_chat_messages().get_untracked().len();
+    assert!(state.dispatch_plugin_command_in_workbench("/plugins disable builtin.memory"));
+    assert_eq!(state.get_chat_messages().get_untracked().len(), before_msgs);
+    assert!(state.dispatch_plugin_command_in_workbench("/memory list"));
+    assert_eq!(state.get_chat_messages().get_untracked().len(), before_msgs);
+    assert!(state.dispatch_plugin_command_in_workbench("/plugins enable builtin.memory"));
+    assert_eq!(state.get_chat_messages().get_untracked().len(), before_msgs);
+    assert!(state.dispatch_plugin_command_in_workbench("/plugins disable builtin.command_palette"));
+    assert!(state.dispatch_plugin_command_in_workbench("/palette"));
+    assert_eq!(state.get_chat_messages().get_untracked().len(), before_msgs);
+    assert!(state.dispatch_plugin_command_in_workbench("/plugins enable builtin.command_palette"));
+    assert_eq!(state.get_chat_messages().get_untracked().len(), before_msgs);
+    state.open_models_settings();
+    assert!(state.get_settings_modal_open().get_untracked());
+    assert_eq!(state.get_settings_active_tab().get_untracked(), 1);
+    state.open_settings_tab(0);
+    assert_eq!(state.get_settings_active_tab().get_untracked(), 0);
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut NewSessionDefaults = prefs
+        .get_mut_new_session_defaults()
+        .set_default_permission_mode(PermissionMode::PlanReadOnly);
+    let _: bool = state.get_user_preferences().set(prefs);
+    state.set_chat_mode_for_thread("brand-new-tier2-thread", ChatExecutionMode::Standard);
+    let effective: ResolvedSessionConfig =
+        state.resolve_thread_effective_config("brand-new-tier2-thread");
+    assert_eq!(
+        effective.get_permission_mode(),
+        PermissionMode::PlanReadOnly
+    );
+    let _: bool = state
+        .get_chat_execution_mode()
+        .set(ChatExecutionMode::Loop {
+            prompt: "ping".to_string(),
+            interval_secs: 60,
+            max_iterations: 3,
+            completed_runs: 0,
+            next_tick_epoch_secs: u64::MAX / 2_000,
+        });
+    assert!(state.next_chat_loop_delay_ms().unwrap_or(0) > 0);
+    let _: bool = state
+        .get_chat_execution_mode()
+        .set(ChatExecutionMode::Loop {
+            prompt: "ping".to_string(),
+            interval_secs: 60,
+            max_iterations: 3,
+            completed_runs: 0,
+            next_tick_epoch_secs: 0,
+        });
+    assert_eq!(state.next_chat_loop_delay_ms(), Some(0));
+    assert!(state.has_active_background_work());
+    let _: bool = state
+        .get_chat_execution_mode()
+        .set(ChatExecutionMode::Standard);
+    assert_eq!(state.next_chat_loop_delay_ms(), None);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn sidebar_single_entry_point_plugins_open_buttons_and_concurrent_download_pin() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("sidebar-pin-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let mut sidebar_entries: Vec<(u16, String)> = state
+        .get_plugin_snapshots()
+        .get_untracked()
+        .into_iter()
+        .filter(|snap: &PluginStatusSnapshot| snap.get_enabled())
+        .flat_map(|snap: PluginStatusSnapshot| snap.get_manifest().get_views().clone())
+        .filter(|view: &PluginViewSpec| view.get_show_in_sidebar())
+        .map(|view: PluginViewSpec| (view.get_order(), view.get_id().clone()))
+        .collect();
+    sidebar_entries.sort();
+    let sidebar_ids: Vec<String> = sidebar_entries
+        .into_iter()
+        .map(|(_, id): (u16, String)| id)
+        .collect();
+    assert_eq!(
+        sidebar_ids,
+        vec![
+            VIEW_ID_CORE_CHAT.to_string(),
+            VIEW_ID_CORE_PLUGINS.to_string()
+        ]
+    );
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let open_label: &str = t(AppLocale::En, I18N_KEY_PLUGINS_BTN_OPEN);
+    let open_button_count: usize = app.get_scene().with_read(
+        |tree: &SceneTree| -> usize {
+            tree.get_nodes()
+                .iter()
+                .filter(|node: &&SceneNode| {
+                    node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_role() == A11yRole::Button && a.get_label() == open_label
+                        })
+                })
+                .count()
+        },
+        0,
+    );
+    assert_eq!(open_button_count, 10);
+    {
+        let mut active: RefMut<'_, BTreeSet<String>> = state.active_voice_downloads.borrow_mut();
+        let _: bool = active.insert("model-a".to_string());
+        let _: bool = active.insert("model-b".to_string());
+    }
+    let _: bool = state
+        .get_voice_downloading_model_id()
+        .set(Some("model-a".to_string()));
+    let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    state.pending_voice_rxs.borrow_mut().push(rx);
+    tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "model-a".to_string(),
+        message: "42%".to_string(),
+    })
+    .unwrap();
+    tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "model-b".to_string(),
+        message: "15%".to_string(),
+    })
+    .unwrap();
+    assert!(state.poll_voice_events());
+    assert_eq!(
+        state.get_voice_downloading_model_id().get_untracked(),
+        Some("model-a".to_string())
+    );
+    assert_eq!(
+        state.get_voice_download_progress().get_untracked(),
+        "42%".to_string()
+    );
+    tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "model-b".to_string(),
+        message: "30%".to_string(),
+    })
+    .unwrap();
+    assert!(!state.poll_voice_events());
+    assert_eq!(
+        state.get_voice_downloading_model_id().get_untracked(),
+        Some("model-a".to_string())
+    );
+    assert_eq!(
+        state.get_voice_download_progress().get_untracked(),
+        "42%".to_string()
+    );
+    {
+        let mut active: RefMut<'_, BTreeSet<String>> = state.active_voice_downloads.borrow_mut();
+        let _: bool = active.remove("model-a");
+    }
+    let _: bool = state.get_voice_downloading_model_id().set(None);
+    tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "model-c".to_string(),
+        message: "99%".to_string(),
+    })
+    .unwrap();
+    assert!(!state.poll_voice_events());
+    assert_eq!(state.get_voice_downloading_model_id().get_untracked(), None);
+    tx.send(VoiceAsyncEvent::DownloadProgress {
+        model_id: "model-b".to_string(),
+        message: "60%".to_string(),
+    })
+    .unwrap();
+    assert!(state.poll_voice_events());
+    assert_eq!(
+        state.get_voice_downloading_model_id().get_untracked(),
+        Some("model-b".to_string())
+    );
+    assert_eq!(
+        state.get_voice_download_progress().get_untracked(),
+        "60%".to_string()
+    );
+    drop(tx);
+    drop(app);
+    drop(state);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn error_boundary_isolates_panicking_subtree_without_crashing() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win_cfg
+        .set_title("eb-test".to_string())
+        .set_size(640, 480)
+        .set_render(RenderConfig::default());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win_cfg);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let fault_seen: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let fault_seen_cb: Rc<Cell<bool>> = Rc::clone(&fault_seen);
+    app.mount(move || -> NodeId {
+        let on_err = move |_rec: &FaultRecord, _tel: ErrorBoundaryTelemetry| {
+            fault_seen_cb.set(true);
+        };
+        let panic_content = move || -> NodeId {
+            panic_any("simulated round7 boundary panic");
+        };
+        let isolated: NodeId = EuvErrorBoundary::new("round7-test-eb".to_string(), tokens)
+            .on_error(on_err)
+            .content(panic_content)
+            .mount();
+        view! {
+            column {
+                { isolated }
+                text { "sibling-survived" }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(fault_seen.get());
+    let has_sibling: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(*node.get_kind(), NodeKind::Text(ref txt) if txt.contains("sibling-survived"))
+            })
+        },
+        false,
+    );
+    assert!(has_sibling);
+    drop(app);
+}
+
+#[test]
+fn remote_events_poll_computer_use_relocate_and_reduced_motion_paths() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("cov-round7-home");
+    let ws: PathBuf = make_app_temp_dir("cov-round7-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let (tx_ev, rx_ev): (Sender<Vec<PeerSyncEvent>>, Receiver<Vec<PeerSyncEvent>>) = channel();
+    *state.remote_events_poll_rx.borrow_mut() = Some(rx_ev);
+    assert_eq!(state.poll_remote_events(), 0);
+    let mut ev: PeerSyncEvent = PeerSyncEvent::default();
+    let _: &mut PeerSyncEvent = ev
+        .set_seq(42)
+        .set_origin_device("mac-peer".to_string())
+        .set_summary("synced".to_string());
+    tx_ev.send(vec![ev]).unwrap();
+    assert_eq!(state.poll_remote_events(), 1);
+    assert_eq!(state.get_last_peer_event_seq().get_untracked(), 42);
+    drop(tx_ev);
+    let (tx_drop, rx_drop): (Sender<Vec<PeerSyncEvent>>, Receiver<Vec<PeerSyncEvent>>) = channel();
+    drop(tx_drop);
+    *state.remote_events_poll_rx.borrow_mut() = Some(rx_drop);
+    assert_eq!(state.poll_remote_events(), 0);
+    let closed_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_addr: SocketAddr = closed_listener.local_addr().unwrap();
+    drop(closed_listener);
+    let mut conn: PeerConnectionConfig = state.get_peer_connection().get_untracked();
+    let _: &mut PeerConnectionConfig = conn
+        .set_connected(true)
+        .set_endpoint_url(format!("http://{closed_addr}"))
+        .set_auth_token("tok".to_string());
+    let _: bool = state.get_peer_connection().set(conn);
+    assert_eq!(state.poll_remote_events(), 0);
+    let mut conn_off: PeerConnectionConfig = state.get_peer_connection().get_untracked();
+    let _: &mut PeerConnectionConfig = conn_off.set_connected(false);
+    let _: bool = state.get_peer_connection().set(conn_off);
+    let ev_deadline: Instant = Instant::now() + Duration::from_secs(3);
+    while state.remote_events_poll_rx.borrow().is_some() && Instant::now() < ev_deadline {
+        let _: usize = state.poll_remote_events();
+        sleep(Duration::from_millis(5));
+    }
+    assert!(state.remote_events_poll_rx.borrow().is_none());
+    let (tx_cu1, rx_cu1): (
+        Sender<PendingComputerUseOutcome>,
+        Receiver<PendingComputerUseOutcome>,
+    ) = channel();
+    *state.pending_computer_use_rx.borrow_mut() = Some(rx_cu1);
+    assert!(!state.poll_pending_computer_use());
+    drop(tx_cu1);
+    assert!(!state.poll_pending_computer_use());
+    let (tx_cu2, rx_cu2): (
+        Sender<PendingComputerUseOutcome>,
+        Receiver<PendingComputerUseOutcome>,
+    ) = channel();
+    tx_cu2.send((false, None)).unwrap();
+    *state.pending_computer_use_rx.borrow_mut() = Some(rx_cu2);
+    assert!(!state.poll_pending_computer_use());
+    let (tx_cu3, rx_cu3): (
+        Sender<PendingComputerUseOutcome>,
+        Receiver<PendingComputerUseOutcome>,
+    ) = channel();
+    tx_cu3
+        .send((
+            false,
+            Some(PluginCommandResult::new(true, "ok".to_string())),
+        ))
+        .unwrap();
+    *state.pending_computer_use_rx.borrow_mut() = Some(rx_cu3);
+    assert!(state.poll_pending_computer_use());
+    let (tx_cu4, rx_cu4): (
+        Sender<PendingComputerUseOutcome>,
+        Receiver<PendingComputerUseOutcome>,
+    ) = channel();
+    tx_cu4
+        .send((true, Some(PluginCommandResult::new(true, String::new()))))
+        .unwrap();
+    *state.pending_computer_use_rx.borrow_mut() = Some(rx_cu4);
+    assert!(state.poll_pending_computer_use());
+    assert!(state.dispatch_plugin_command_in_workbench("/cu act"));
+    let cu_deadline: Instant = Instant::now() + Duration::from_secs(3);
+    let mut cu_applied: bool = false;
+    while !cu_applied && Instant::now() < cu_deadline {
+        cu_applied = state.poll_pending_computer_use();
+        sleep(Duration::from_millis(5));
+    }
+    assert!(cu_applied);
+    let _: bool = state.get_reduced_motion().set(true);
+    let _: bool = state.tick_voice_call_audio_frame(1.0 / 60.0);
+    assert!(!state.tick_voice_call_audio_frame(1.0 / 60.0));
+    let light_home: PathBuf = make_app_temp_dir("cov-round7-light");
+    let light_cfg: PathBuf = light_home
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join(CLIENT_CONFIG_FILE_NAME);
+    fs::create_dir_all(light_cfg.parent().unwrap()).unwrap();
+    let mut light_bundle: ClientConfigBundle = ClientConfigBundle::default();
+    let mut light_prefs: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = light_prefs.set_theme_mode("light".to_string());
+    let _: &mut ClientConfigBundle = light_bundle.set_preferences(light_prefs);
+    let _: (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::save_bundle(&light_cfg, &light_bundle).unwrap();
+    let _: String = state.relocate_persistent_home(&light_home).unwrap();
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Light
+    );
+    let dark_home: PathBuf = make_app_temp_dir("cov-round7-dark");
+    let dark_cfg: PathBuf = dark_home
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join(CLIENT_CONFIG_FILE_NAME);
+    fs::create_dir_all(dark_cfg.parent().unwrap()).unwrap();
+    let mut dark_bundle: ClientConfigBundle = ClientConfigBundle::default();
+    let mut dark_prefs: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = dark_prefs.set_theme_mode("dark".to_string());
+    let _: &mut ClientConfigBundle = dark_bundle.set_preferences(dark_prefs);
+    let _: (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::save_bundle(&dark_cfg, &dark_bundle).unwrap();
+    let _: String = state.relocate_persistent_home(&dark_home).unwrap();
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Dark
+    );
+    let bad_home: PathBuf = make_app_temp_dir("cov-round7-bad");
+    let bad_cfg: PathBuf = bad_home
+        .join(AGENT_CONFIG_DIR_NAME)
+        .join(CLIENT_CONFIG_FILE_NAME);
+    fs::create_dir_all(bad_cfg.parent().unwrap()).unwrap();
+    fs::write(&bad_cfg, "{bad-json").unwrap();
+    let _: String = state.relocate_persistent_home(&bad_home).unwrap();
+    assert!(state.is_config_persist_blocked());
+    let _: FrameStats = app.step_frame().unwrap();
+    drop(app);
+    drop(state);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&light_home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dark_home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&bad_home);
+}

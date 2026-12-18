@@ -1,12 +1,3 @@
-/// Fenced code block tag identifying a native `euv-ui` dynamic AI UI block.
-pub const FENCE_TAG_EUV_UI: &str = "euv-ui";
-
-/// Alternate fenced code block tag recognized for dynamic AI UI blocks.
-pub const FENCE_TAG_UI_COMPONENT: &str = "ui-component";
-
-/// Alternate JSON-typed fenced tag recognized for dynamic AI UI blocks.
-pub const FENCE_TAG_JSON_UI: &str = "json:ui";
-
 /// Standard triple-backtick Markdown fence prefix.
 pub const MARKDOWN_FENCE_PREFIX: &str = "```";
 
@@ -112,9 +103,9 @@ pub const ERR_DYNAMIC_TREE_LIMIT: &str =
 pub const ERR_DYNAMIC_LOGIC_LIMIT: &str =
     "live_euv_app logic handlers exceed maximum operation count safety limit";
 
-/// Error returned when a `render_euv_ui` payload is not a JSON object or recognized dynamic UI schema.
+/// Error returned when a `render_euv_ui` payload is missing a valid OpenUI-Lang program string.
 pub const ERR_INVALID_DYNAMIC_UI_PAYLOAD: &str =
-    "dynamic UI payload must be a JSON object with a valid component or type schema";
+    "dynamic UI payload must be a valid zero-JSON OpenUI-Lang program string";
 
 /// Error returned when a dynamic expression exceeds maximum parser recursion depth.
 pub const ERR_DYNAMIC_EXPR_DEPTH: &str = "dynamic expression exceeded maximum recursion depth";
@@ -195,79 +186,6 @@ pub(crate) const COMP_KIND_APPROVAL_GATE: &str = "approval_gate";
 pub(crate) const COMP_KIND_SWARM_SUMMARY: &str = "swarm_summary";
 pub(crate) const COMP_KIND_WEBVIEW_SURFACE: &str = "webview_surface";
 pub(crate) const COMP_KIND_LIVE_EUV_APP: &str = "live_euv_app";
-pub(crate) const PAYLOAD_KEY_COMPONENT: &str = "component";
-pub(crate) const PAYLOAD_KEY_TYPE: &str = "type";
-pub(crate) const PAYLOAD_KEY_KIND: &str = "kind";
-pub(crate) const PAYLOAD_KEY_SPEC: &str = "spec";
-pub(crate) const PAYLOAD_KEY_BLOCK: &str = "block";
-pub(crate) const PAYLOAD_KEY_UI: &str = "ui";
-pub(crate) const PAYLOAD_KEY_URL: &str = "url";
-pub(crate) const PAYLOAD_KEY_TITLE: &str = "title";
-pub(crate) const PAYLOAD_KEY_HEIGHT_PX: &str = "height_px";
-pub(crate) const PAYLOAD_KEY_HEIGHT: &str = "height";
-pub(crate) const PAYLOAD_KEY_AUTO_OPEN_SHEET: &str = "auto_open_sheet";
-pub(crate) const PAYLOAD_KEY_AUTO_OPEN: &str = "auto_open";
-pub(crate) const PAYLOAD_KEY_INITIAL_STATE: &str = "initial_state";
-pub(crate) const PAYLOAD_KEY_STATE: &str = "state";
-pub(crate) const PAYLOAD_KEY_ROOT: &str = "root";
-pub(crate) const PAYLOAD_KEY_HANDLERS: &str = "handlers";
-pub(crate) const PAYLOAD_KEY_LOGIC: &str = "logic";
-pub(crate) const PAYLOAD_KEY_CHILDREN: &str = "children";
-pub(crate) const PAYLOAD_KEY_TABS: &str = "tabs";
-pub(crate) const PAYLOAD_KEY_OP: &str = "op";
-pub(crate) const PAYLOAD_KEY_ACTION: &str = "action";
-pub(crate) const PAYLOAD_KEY_THEN_OPS: &str = "then_ops";
-pub(crate) const PAYLOAD_KEY_ELSE_OPS: &str = "else_ops";
-pub(crate) const PAYLOAD_KEY_THEN_NODES: &str = "then_nodes";
-pub(crate) const PAYLOAD_KEY_ELSE_NODES: &str = "else_nodes";
-pub(crate) const PAYLOAD_KEY_THEN: &str = "then";
-pub(crate) const PAYLOAD_KEY_ELSE: &str = "else";
-pub(crate) const PAYLOAD_KEY_WHEN_EXPR: &str = "when_expr";
-pub(crate) const PAYLOAD_KEY_WHEN: &str = "when";
-pub(crate) const PAYLOAD_KEY_CONDITION: &str = "condition";
-pub(crate) const PAYLOAD_KEY_CONDITION_EXPR: &str = "condition_expr";
-pub(crate) const PAYLOAD_KEY_TEMPLATE: &str = "template";
-pub(crate) const PAYLOAD_KEY_COMMANDS: &str = "commands";
-pub(crate) const PAYLOAD_KEY_CMD: &str = "cmd";
-pub(crate) const ALIAS_WEBVIEW: &str = "webview";
-pub(crate) const ALIAS_WEB_VIEW: &str = "web_view";
-pub(crate) const ALIAS_LIVE_APP: &str = "live_app";
-pub(crate) const ALIAS_APP: &str = "app";
-pub(crate) const ALIAS_VSTACK: &str = "vstack";
-pub(crate) const ALIAS_VBOX: &str = "vbox";
-pub(crate) const ALIAS_HSTACK: &str = "hstack";
-pub(crate) const ALIAS_HBOX: &str = "hbox";
-pub(crate) const ALIAS_BTN: &str = "btn";
-pub(crate) const ALIAS_IF: &str = "if";
-pub(crate) const ALIAS_COND: &str = "cond";
-pub(crate) const ALIAS_LIST: &str = "list";
-pub(crate) const ALIAS_EACH: &str = "each";
-pub(crate) const ALIAS_FOR_EACH: &str = "for_each";
-pub(crate) const ALIAS_CANVAS_2D: &str = "canvas_2d";
-pub(crate) const ALIAS_VIEWPORT_3D: &str = "viewport_3d";
-pub(crate) const ALIAS_MESH_3D: &str = "mesh3d";
-pub(crate) const ALIAS_KPI: &str = "kpi";
-pub(crate) const ALIAS_METRIC: &str = "metric";
-pub(crate) const ALIAS_ACCORDION: &str = "accordion";
-pub(crate) const ALIAS_DETAILS: &str = "details";
-pub(crate) const ALIAS_STEPPER: &str = "stepper";
-pub(crate) const CANON_NODE_COLUMN: &str = "column";
-pub(crate) const CANON_NODE_ROW: &str = "row";
-pub(crate) const CANON_NODE_BUTTON: &str = "button";
-pub(crate) const CANON_NODE_CONDITIONAL: &str = "conditional";
-pub(crate) const CANON_NODE_REPEAT: &str = "repeat";
-pub(crate) const CANON_NODE_CANVAS2D: &str = "canvas2d";
-pub(crate) const CANON_NODE_VIEWPORT3D: &str = "viewport3d";
-pub(crate) const CANON_NODE_KEY_VALUE: &str = "key_value";
-pub(crate) const CANON_NODE_STAT: &str = "stat";
-pub(crate) const CANON_NODE_COLLAPSIBLE: &str = "collapsible";
-pub(crate) const CANON_NODE_STEPS: &str = "steps";
-pub(crate) const ALIAS_OP_APPEND: &str = "append";
-pub(crate) const ALIAS_OP_REMOVE: &str = "remove";
-pub(crate) const ALIAS_OP_RESET: &str = "reset";
-pub(crate) const CANON_OP_APPEND_ITEM: &str = "append_item";
-pub(crate) const CANON_OP_REMOVE_ITEM: &str = "remove_item";
-pub(crate) const CANON_OP_RESET_STATE: &str = "reset_state";
 pub(crate) const URL_SCHEME_HTTP: &str = "http://";
 pub(crate) const URL_SCHEME_HTTPS: &str = "https://";
 pub(crate) const TEMPLATE_OPEN: &str = "{{";
@@ -315,4 +233,3 @@ pub(crate) const EXPR_FN_JSON_PARSE: &str = "json_parse";
 pub(crate) const EXPR_FN_PLUCK: &str = "pluck";
 pub(crate) const EXPR_FN_COUNT_WHERE: &str = "count_where";
 pub(crate) const EXPR_FN_FILTER_EQ: &str = "filter_eq";
-pub(crate) const PAYLOAD_KEY_OPS: &str = "ops";

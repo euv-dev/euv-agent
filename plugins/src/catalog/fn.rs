@@ -65,7 +65,7 @@ fn resolve_analytics_path_for_registry(config_path: &Path) -> PathBuf {
     AnalyticsStore::default_path()
 }
 
-/// Registers all 18 first-party plugins (5 mandatory locked core + 13 optional toggleable) into `registry`.
+/// Registers all 18 first-party plugins (7 mandatory locked core + 11 optional toggleable) into `registry`.
 ///
 /// # Arguments
 ///

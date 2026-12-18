@@ -1044,13 +1044,13 @@ pub(crate) const TVAL_TOOL_FAILED: &str = "failed";
 /// Message identifier prefix stripped when recovering monotonic `next_msg_seq` on startup.
 pub(crate) const TURN_MSG_ID_PREFIX: &str = "turn-";
 
-/// Temporary file extension used for atomic rename writes of `threads.json`.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const THREADS_TMP_EXT: &str = "tmp";
-
 /// Standard RFC 4648 Base64 alphabet used for pure-Rust multimodal attachment encoding.
 pub(crate) const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Warning logged when automatic `config.json` persistence is paused because an existing file failed to parse and was quarantined.
+pub(crate) const MSG_CONFIG_PERSIST_BLOCKED: &str =
+    "Skipped overwriting quarantined config.json; repair or remove it first.";
 
 /// MIME type for PNG image attachments.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1441,21 +1441,12 @@ pub(crate) const CHROME_AUTO_HIDE_SUPPRESS_TICKS: u8 = 2;
 /// Diagnostic prefix emitted when live Voice Call microphone capture fails to start.
 pub(crate) const MSG_VOICE_CALL_MIC_ERROR_PREFIX: &str = "Microphone unavailable: ";
 
+/// Tab index selecting the Models configuration panel inside the unified Settings modal.
+pub(crate) const SETTINGS_TAB_MODELS_IDX: usize = 1;
+
 /// Standalone MCP configuration filename watched for external live hot-reload edits.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WATCH_MCP_FILE_NAME: &str = "mcp.json";
-
-/// Standalone models configuration filename watched for external live hot-reload edits.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const WATCH_MODELS_FILE_NAME: &str = "models.json";
-
-/// Standalone plugins configuration filename watched for external live hot-reload edits.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const WATCH_PLUGINS_FILE_NAME: &str = "plugins.json";
-
-/// Standalone schedules configuration filename watched for external live hot-reload edits.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const WATCH_SCHEDULES_FILE_NAME: &str = "schedules.json";
 
 /// Workspace dot-directory holding project-local `.euv-agent/mcp.json` overrides.
 #[cfg(not(target_arch = "wasm32"))]

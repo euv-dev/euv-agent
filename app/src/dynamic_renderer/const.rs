@@ -215,3 +215,9 @@ pub(crate) const GAME_DPAD_DOWN: &str = "▼";
 
 /// Compact touch D-pad glyph for Right direction.
 pub(crate) const GAME_DPAD_RIGHT: &str = "▶";
+
+/// Error boundary identifier isolating individual [`DynamicUiBlockView`] subtrees.
+pub(crate) const EB_NAME_DYNAMIC_BLOCK: &str = "dynamic-ui-block";
+
+/// Error boundary identifier isolating sandboxed [`LiveEuvAppView`] subtrees and canvas painting.
+pub(crate) const EB_NAME_LIVE_EUV_APP: &str = "live-euv-app";

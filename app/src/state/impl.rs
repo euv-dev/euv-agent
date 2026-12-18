@@ -257,18 +257,52 @@ impl AgentClientState {
                 session_dir.join(SCHEDULE_FILE_NAME),
             )
         };
-        let (initial_bundle, _initial_vault): (ClientConfigBundle, SecretVaultStore) = {
+        let (
+            initial_bundle,
+            _initial_vault,
+            config_loaded_from_disk,
+            config_persist_blocked,
+            config_load_warning,
+        ): (
+            ClientConfigBundle,
+            SecretVaultStore,
+            bool,
+            bool,
+            Option<String>,
+        ) = {
             #[cfg(target_arch = "wasm32")]
             {
-                if user_home.is_some() {
+                let (b, v): (ClientConfigBundle, SecretVaultStore) = if user_home.is_some() {
                     web_load_client_config_bundle()
                 } else {
                     AgentConfigStore::load_bundle(&client_config_path)
-                }
+                };
+                (b, v, user_home.is_some(), false, None)
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                AgentConfigStore::load_bundle(&client_config_path)
+                match AgentConfigStore::try_load_bundle_strict(&client_config_path) {
+                    Ok(Some(_)) => {
+                        let (b, v): (ClientConfigBundle, SecretVaultStore) =
+                            AgentConfigStore::load_bundle(&client_config_path);
+                        (b, v, true, false, None)
+                    }
+                    Ok(None) => {
+                        let (b, v): (ClientConfigBundle, SecretVaultStore) =
+                            AgentConfigStore::load_bundle(&client_config_path);
+                        let migrated: bool = client_config_path.is_file();
+                        (b, v, migrated, false, None)
+                    }
+                    Err(err_msg) => (
+                        ClientConfigBundle::default(),
+                        SecretVaultStore::default(),
+                        false,
+                        true,
+                        Some(format!(
+                            "Kept unreadable config.json untouched (quarantined copy saved): {err_msg}"
+                        )),
+                    ),
+                }
             }
         };
         let secrets_vault_path: PathBuf =
@@ -313,12 +347,11 @@ impl AgentClientState {
         };
         let has_user_home: bool = user_home.is_some();
         let initial_bundle_mode: PermissionMode = initial_bundle.get_permission_mode();
-        let effective_boot_mode: PermissionMode =
-            if has_user_home && initial_bundle_mode != PermissionMode::default() {
-                initial_bundle_mode
-            } else {
-                mode
-            };
+        let effective_boot_mode: PermissionMode = if has_user_home && config_loaded_from_disk {
+            initial_bundle_mode
+        } else {
+            mode
+        };
         let analytics_path: PathBuf = if let Some(ref home_dir) = user_home {
             home_dir
                 .join(AGENT_CONFIG_DIR_NAME)
@@ -493,10 +526,23 @@ impl AgentClientState {
                     .clone()
             }
         };
-        let restored_bundle: Option<PersistedThreadsBundle> = if headless_isolated {
-            None
+        let (restored_bundle, threads_persist_blocked, threads_load_warning): (
+            Option<PersistedThreadsBundle>,
+            bool,
+            Option<String>,
+        ) = if headless_isolated {
+            (None, false, None)
         } else {
-            load_threads_bundle(&threads_store_path)
+            match try_load_threads_bundle(&threads_store_path) {
+                Ok(bundle_opt) => (bundle_opt, false, None),
+                Err(err_msg) => (
+                    None,
+                    true,
+                    Some(format!(
+                        "Kept unreadable threads.json untouched (quarantined copy saved): {err_msg}"
+                    )),
+                ),
+            }
         };
         let (
             initial_threads,
@@ -643,7 +689,6 @@ impl AgentClientState {
                 ThreadExecutionTarget::Local,
             )
         };
-        let default_permission_mode: PermissionMode = initial_policy.get_mode();
         let (initial_chat_execution_mode, initial_composer_draft): (ChatExecutionMode, String) =
             initial_threads
                 .iter()
@@ -695,6 +740,8 @@ impl AgentClientState {
                 cold_start_recovery_path,
                 headless_isolated,
                 custom_model_config_path_override: false,
+                config_persist_blocked,
+                threads_persist_blocked,
             }));
         let initial_active_thread_title: String = initial_threads
             .iter()
@@ -708,7 +755,7 @@ impl AgentClientState {
         let client: Self = Self {
             theme,
             settings_modal_open: Signal::new(false),
-            models_modal_open: Signal::new(false),
+            settings_active_tab: Signal::new(0),
             persistent_paths,
             model_store: Signal::new(initial_model_store),
             model_form_id: Signal::new(init_form_id),
@@ -767,6 +814,10 @@ impl AgentClientState {
             remote_mirror_tx,
             #[cfg(not(target_arch = "wasm32"))]
             remote_mirror_rx: Rc::new(RefCell::new(remote_mirror_rx_raw)),
+            #[cfg(not(target_arch = "wasm32"))]
+            remote_events_poll_rx: Rc::new(RefCell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_computer_use_rx: Rc::new(RefCell::new(None)),
             active_thread_target: Signal::new(initial_active_thread_target),
             local_pair_qr_uri: Signal::new(String::new()),
             local_pair_qr_matrix: Signal::new(None),
@@ -963,7 +1014,6 @@ impl AgentClientState {
             deferred_post_frame1_done: Rc::new(Cell::new(!defer_startup_scans)),
             #[cfg(not(target_arch = "wasm32"))]
             deferred_startup_rx: Rc::new(RefCell::new(None)),
-            default_permission_mode,
             session_isolations: Rc::new(RefCell::new(BTreeMap::new())),
             subagent_task_threads: Rc::new(RefCell::new(BTreeMap::new())),
             default_boot_workspace: initial_boot_workspace,
@@ -983,6 +1033,14 @@ impl AgentClientState {
                     client.push_log(LogLevel::Info, LOG_SRC_RECOVERY, line.clone());
                 }
             }
+        }
+        if let Some(warn_msg) = config_load_warning {
+            let _: bool = client.get_status_banner().set_if_changed(warn_msg.clone());
+            client.push_log(LogLevel::Warn, LOG_SRC_STORAGE, warn_msg);
+        }
+        if let Some(warn_msg) = threads_load_warning {
+            let _: bool = client.get_status_banner().set_if_changed(warn_msg.clone());
+            client.push_log(LogLevel::Warn, LOG_SRC_STORAGE, warn_msg);
         }
         client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
         client
@@ -1095,11 +1153,15 @@ impl AgentClientState {
 
     /// Polls all non-blocking runtime background subsystems once after Frame 1 has been presented.
     pub fn poll_runtime_background_ticks(&self) {
-        let _: bool = self.poll_client_control_requests();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: bool = self.poll_client_control_requests();
+        }
         let _: bool = self.poll_pending_llm_turn();
         let _: bool = self.poll_live_config_hot_reload_if_due();
         let _: bool = self.poll_scheduled_tasks();
         let _: bool = self.poll_plugin_background_ticks();
+        let _: bool = self.poll_pending_computer_use();
         let _: bool = self.poll_voice_events();
         let _: bool = self.poll_voice_call();
         let _: bool = self.poll_async_subagents();
@@ -1232,7 +1294,7 @@ impl AgentClientState {
             } = self;
             threads_last_persisted_at.set(Some(Instant::now()));
         }
-        if self.is_headless_isolated() {
+        if self.is_headless_isolated() || self.is_threads_persist_blocked() {
             return;
         }
         let bundle: PersistedThreadsBundle = PersistedThreadsBundle::new(
@@ -1241,7 +1303,7 @@ impl AgentClientState {
             self.get_threads().get_untracked(),
         );
         let threads_path: PathBuf = self.active_threads_store_path();
-        if let Err(err) = save_threads_bundle(&threads_path, &bundle) {
+        if let Err(err) = drain_and_save_threads_bundle(&threads_path, &bundle) {
             self.push_log(
                 LogLevel::Warn,
                 LOG_SRC_PREFS,
@@ -1275,7 +1337,7 @@ impl AgentClientState {
             }
         };
         if should_flush_now {
-            self.persist_threads_store();
+            self.persist_threads_store_debounced();
         } else {
             let Self {
                 threads_persist_dirty,
@@ -1335,7 +1397,7 @@ impl AgentClientState {
             } = self;
             threads_last_persisted_at.set(Some(Instant::now()));
         }
-        if self.is_headless_isolated() {
+        if self.is_headless_isolated() || self.is_threads_persist_blocked() {
             return;
         }
         let threads_path: PathBuf = self.active_threads_store_path();
@@ -1346,10 +1408,7 @@ impl AgentClientState {
         );
         #[cfg(not(target_arch = "wasm32"))]
         if threads_path.is_file() {
-            let save_job = move || {
-                let _: Result<(), String> = save_threads_bundle(&threads_path, &bundle);
-            };
-            let _: JoinHandle<()> = spawn(save_job);
+            enqueue_threads_bundle_write(threads_path, bundle);
             return;
         }
         let _: Result<(), String> = save_threads_bundle(&threads_path, &bundle);
@@ -1703,6 +1762,11 @@ impl AgentClientState {
         if self.get_active_thread_id().get_untracked().as_str() == thread_id {
             let _: bool = self.get_chat_execution_mode().set(next_mode.clone());
         }
+        let tier2_perm: PermissionMode = self
+            .get_user_preferences()
+            .get_untracked()
+            .get_new_session_defaults()
+            .get_default_permission_mode();
         {
             let Self {
                 session_isolations, ..
@@ -1712,8 +1776,7 @@ impl AgentClientState {
             let entry: &mut ThreadSessionIsolation =
                 map.entry(thread_id.to_string()).or_insert_with(|| {
                     let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
-                    let _: &mut ThreadSessionIsolation =
-                        fresh.set_permission_mode(self.get_default_permission_mode());
+                    let _: &mut ThreadSessionIsolation = fresh.set_permission_mode(tier2_perm);
                     fresh
                 });
             let _: &mut ThreadSessionIsolation = entry.set_chat_execution_mode(next_mode.clone());
@@ -1991,7 +2054,6 @@ impl AgentClientState {
             OverlayLayer::TabletHistoryDrawer => self.get_tablet_history_drawer_open(),
             OverlayLayer::MobileFilesDrawer => self.get_mobile_files_drawer_open(),
             OverlayLayer::SettingsModal => self.get_settings_modal_open(),
-            OverlayLayer::ModelsModal => self.get_models_modal_open(),
             OverlayLayer::CodeViewer => self.get_code_modal_open(),
             OverlayLayer::CommandPalette => self.get_command_palette_open(),
             OverlayLayer::VoiceCallOverlay => self.get_voice_call_open(),
@@ -2040,6 +2102,21 @@ impl AgentClientState {
     /// Closes the unified fullscreen data chart viewer, popping only its own overlay layer.
     pub fn close_chart_fullscreen(&self) {
         self.close_overlay(OverlayLayer::ChartFullscreenModal);
+    }
+
+    /// Opens the unified Settings modal directly on the requested tab index (`0=General`, `1=Models`, `2=Agent`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Zero-based Settings tab index to activate.
+    pub fn open_settings_tab(&self, tab_index: usize) {
+        let _: bool = self.get_settings_active_tab().set_if_changed(tab_index);
+        self.push_overlay(OverlayLayer::SettingsModal);
+    }
+
+    /// Opens the unified Settings modal directly on the Models configuration tab.
+    pub fn open_models_settings(&self) {
+        self.open_settings_tab(SETTINGS_TAB_MODELS_IDX);
     }
 
     /// Pushes `layer` onto the top of the LIFO overlay stack without closing underlying layers.
@@ -2183,7 +2260,6 @@ impl AgentClientState {
             OverlayLayer::AttachModal,
             OverlayLayer::CommandPalette,
             OverlayLayer::CodeViewer,
-            OverlayLayer::ModelsModal,
             OverlayLayer::SettingsModal,
             OverlayLayer::MobileFilesDrawer,
             OverlayLayer::TabletHistoryDrawer,
@@ -3128,8 +3204,42 @@ impl AgentClientState {
                 false
             }
         };
+        let has_threads_dirty: bool = {
+            let Self {
+                threads_persist_dirty,
+                ..
+            } = self;
+            threads_persist_dirty.get()
+        };
+        let has_pending_io: bool = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self {
+                    workspace_tree_refresh_rx,
+                    remote_events_poll_rx,
+                    pending_computer_use_rx,
+                    ..
+                } = self;
+                workspace_tree_refresh_rx.borrow().is_some()
+                    || remote_events_poll_rx.borrow().is_some()
+                    || pending_computer_use_rx.borrow().is_some()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        };
+        let loop_due_now: bool = match self.get_chat_execution_mode().get_untracked() {
+            ChatExecutionMode::Loop {
+                next_tick_epoch_secs,
+                ..
+            } => next_tick_epoch_secs == 0 || current_epoch_secs() >= next_tick_epoch_secs,
+            _ => false,
+        };
         self.has_any_running_thread()
             || has_dynamic_fetches
+            || has_threads_dirty
+            || has_pending_io
             || self
                 .get_voice_downloading_model_id()
                 .get_untracked()
@@ -3142,13 +3252,34 @@ impl AgentClientState {
             || self.has_any_voice_call()
             || self.get_camera_active().get_untracked()
             || self.get_screen_share_active().get_untracked()
-            || matches!(
-                self.get_chat_execution_mode().get_untracked(),
-                ChatExecutionMode::Loop { .. }
-            )
+            || loop_due_now
             || self.schedule_engine().running_count() > 0
             || self.subagent_scheduler().active_task_count() > 0
             || self.get_peer_connection().get_untracked().get_connected()
+    }
+
+    /// Returns milliseconds remaining until the next `/loop` execution tick when scheduled in the future, or `None` when not waiting on a loop timer.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Delay in milliseconds until the next `/loop` tick, or `None` when inactive.
+    #[must_use]
+    pub fn next_chat_loop_delay_ms(&self) -> Option<u64> {
+        let ChatExecutionMode::Loop {
+            next_tick_epoch_secs,
+            ..
+        } = self.get_chat_execution_mode().get_untracked()
+        else {
+            return None;
+        };
+        if next_tick_epoch_secs == 0 {
+            return Some(0);
+        }
+        Some(
+            next_tick_epoch_secs
+                .saturating_sub(current_epoch_secs())
+                .saturating_mul(1_000),
+        )
     }
 
     /// Immediately drains all pending background LLM, voice, download, schedule, plugin, sub-agent, and remote-peer events upon foreground resume and re-syncs all active UI signals so the first foreground frame is guaranteed fresh.
@@ -3182,6 +3313,9 @@ impl AgentClientState {
             changed = true;
         }
         if self.poll_plugin_background_ticks() {
+            changed = true;
+        }
+        if self.poll_pending_computer_use() {
             changed = true;
         }
         if self.poll_async_subagents() {
@@ -9343,36 +9477,77 @@ impl AgentClientState {
         self.refresh_workspace_tree();
     }
 
-    /// Polls incremental peer synchronization events when connected to a remote peer.
+    /// Non-blockingly polls incremental peer synchronization events via a background worker so TCP I/O never stalls the UI thread.
     ///
     /// # Returns
     ///
-    /// - `usize` - Number of newly received sync events.
+    /// - `usize` - Number of newly received sync events drained on this call.
     pub fn poll_remote_events(&self) -> usize {
-        let conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
-        if !conn.get_connected() {
-            return 0;
+        #[cfg(target_arch = "wasm32")]
+        {
+            0
         }
-        let cursor: u64 = self.get_last_peer_event_seq().get_untracked();
-        let client: PeerBridgeClient = PeerBridgeClient::new(
-            conn.get_endpoint_url().clone(),
-            conn.get_auth_token().clone(),
-        );
-        let Ok(AgentRpcResponse::Events { items }) =
-            client.call(&AgentRpcRequest::PollEvents { after_seq: cursor })
-        else {
-            return 0;
-        };
-        let count: usize = items.len();
-        for ev in items.into_iter() {
-            let _: bool = self.get_last_peer_event_seq().set_if_changed(ev.get_seq());
-            self.push_log(
-                LogLevel::Info,
-                LOG_SRC_PEER,
-                format!("[{}] {}", ev.get_origin_device(), ev.get_summary()),
-            );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut drained_items: Vec<PeerSyncEvent> = Vec::new();
+            let mut in_flight: bool = false;
+            {
+                let Self {
+                    remote_events_poll_rx,
+                    ..
+                } = self;
+                let mut slot: RefMut<'_, Option<Receiver<Vec<PeerSyncEvent>>>> =
+                    remote_events_poll_rx.borrow_mut();
+                if let Some(rx) = slot.as_ref() {
+                    match rx.try_recv() {
+                        Ok(items) => {
+                            drained_items = items;
+                            *slot = None;
+                        }
+                        Err(TryRecvError::Empty) => {
+                            in_flight = true;
+                        }
+                        Err(TryRecvError::Disconnected) => {
+                            *slot = None;
+                        }
+                    }
+                }
+            }
+            let count: usize = drained_items.len();
+            for ev in drained_items.into_iter() {
+                let _: bool = self.get_last_peer_event_seq().set_if_changed(ev.get_seq());
+                self.push_log(
+                    LogLevel::Info,
+                    LOG_SRC_PEER,
+                    format!("[{}] {}", ev.get_origin_device(), ev.get_summary()),
+                );
+            }
+            let conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
+            if conn.get_connected() && !in_flight {
+                let cursor: u64 = self.get_last_peer_event_seq().get_untracked();
+                let endpoint: String = conn.get_endpoint_url().clone();
+                let token: String = conn.get_auth_token().clone();
+                let (tx, rx): (Sender<Vec<PeerSyncEvent>>, Receiver<Vec<PeerSyncEvent>>) =
+                    channel();
+                {
+                    let Self {
+                        remote_events_poll_rx,
+                        ..
+                    } = self;
+                    *remote_events_poll_rx.borrow_mut() = Some(rx);
+                }
+                let _: JoinHandle<()> = spawn(move || {
+                    let client: PeerBridgeClient = PeerBridgeClient::new(endpoint, token);
+                    let items: Vec<PeerSyncEvent> =
+                        match client.call(&AgentRpcRequest::PollEvents { after_seq: cursor }) {
+                            Ok(AgentRpcResponse::Events { items }) => items,
+                            _ => Vec::new(),
+                        };
+                    let _: Result<(), SendError<Vec<PeerSyncEvent>>> = tx.send(items);
+                });
+            }
+            count
         }
-        count
     }
 
     /// Executes a user composer input (slash command, `!<cmd>` shell shortcut, or plain prompt with zero built-in prompt injection).
@@ -9855,7 +10030,7 @@ impl AgentClientState {
                 self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
             }
             AgentCommand::Models => {
-                self.push_overlay(OverlayLayer::ModelsModal);
+                self.open_models_settings();
             }
             AgentCommand::Effort(maybe_effort) => {
                 let (next_effort, effort_idx): (ReasoningEffort, usize) = match maybe_effort
@@ -10262,7 +10437,7 @@ impl AgentClientState {
                 );
             }
             AgentCommand::Settings => {
-                self.push_overlay(OverlayLayer::SettingsModal);
+                self.open_settings_tab(0);
             }
             AgentCommand::Theme(maybe_mode) => {
                 let sys_dark: bool =
@@ -11591,7 +11766,7 @@ impl AgentClientState {
     /// # Arguments
     ///
     /// - `Vec<ScheduledAgentTask>` - Updated list of scheduled agent tasks.
-    fn commit_scheduled_tasks(&self, tasks: Vec<ScheduledAgentTask>) {
+    pub(crate) fn commit_scheduled_tasks(&self, tasks: Vec<ScheduledAgentTask>) {
         self.schedule_engine().sync_tasks(tasks.clone());
         let _: bool = self.get_scheduled_tasks().set(tasks);
         self.persist_unified_client_config();
@@ -11815,66 +11990,108 @@ impl AgentClientState {
     /// - `bool` - `true` when due tasks were launched or completion/progress events updated UI state.
     pub fn poll_scheduled_tasks(&self) -> bool {
         let now_epoch: u64 = current_epoch_secs();
-        let mut signal_tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
-        let mut slash_due: Option<(String, String, String)> = None;
-        for task in signal_tasks.iter_mut() {
-            if !task.get_enabled() {
-                continue;
+        let (any_enabled, has_slash_due, has_non_slash_due): (bool, bool, bool) = self
+            .get_scheduled_tasks()
+            .try_with_ref_untracked(|tasks: &Vec<ScheduledAgentTask>| {
+                let mut enabled: bool = false;
+                let mut slash_due: bool = false;
+                let mut bg_due: bool = false;
+                for task in tasks.iter() {
+                    if !task.get_enabled() {
+                        continue;
+                    }
+                    enabled = true;
+                    if task.get_next_run_epoch_secs() <= now_epoch {
+                        if task.get_prompt().trim().starts_with('/') {
+                            slash_due = true;
+                        } else {
+                            bg_due = true;
+                        }
+                    }
+                }
+                (enabled, slash_due, bg_due)
+            })
+            .unwrap_or_default();
+        let has_running: bool = self.schedule_engine().running_count() > 0;
+        let has_events: bool = self.schedule_engine().has_pending_events();
+        if !any_enabled && !has_running && !has_events {
+            return false;
+        }
+        if has_slash_due {
+            let mut signal_tasks: Vec<ScheduledAgentTask> =
+                self.get_scheduled_tasks().get_untracked();
+            let mut slash_due: Option<(String, String, String)> = None;
+            for task in signal_tasks.iter_mut() {
+                if !task.get_enabled() {
+                    continue;
+                }
+                if task.get_next_run_epoch_secs() <= now_epoch
+                    && task.get_prompt().trim().starts_with('/')
+                {
+                    let interval: u64 = task.get_interval_secs().max(1);
+                    let ts: String = AgentRuntimeEngine::current_timestamp();
+                    let run_num: u64 = task.get_run_count().saturating_add(1);
+                    let _: &mut ScheduledAgentTask = task
+                        .set_last_run_at(ts.clone())
+                        .set_next_run_epoch_secs(now_epoch.saturating_add(interval))
+                        .set_run_count(run_num)
+                        .set_last_status(SCHEDULE_STATUS_EXECUTED.to_string());
+                    let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+                        format!("{}-run-{run_num}", task.get_id()),
+                        task.get_id().clone(),
+                        ts.clone(),
+                        ts,
+                        0,
+                        ScheduledTaskRunState::Succeeded,
+                    )
+                    .with_details(0, task.get_prompt().clone(), None);
+                    task.record_run(rec);
+                    slash_due = Some((
+                        task.get_id().clone(),
+                        task.get_name().clone(),
+                        task.get_prompt().clone(),
+                    ));
+                    break;
+                }
             }
-            if task.get_next_run_epoch_secs() <= now_epoch
-                && task.get_prompt().trim().starts_with('/')
-            {
-                let interval: u64 = task.get_interval_secs().max(1);
-                let ts: String = AgentRuntimeEngine::current_timestamp();
-                let run_num: u64 = task.get_run_count().saturating_add(1);
-                let _: &mut ScheduledAgentTask = task
-                    .set_last_run_at(ts.clone())
-                    .set_next_run_epoch_secs(now_epoch.saturating_add(interval))
-                    .set_run_count(run_num)
-                    .set_last_status(SCHEDULE_STATUS_EXECUTED.to_string());
-                let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
-                    format!("{}-run-{run_num}", task.get_id()),
-                    task.get_id().clone(),
-                    ts.clone(),
-                    ts,
-                    0,
-                    ScheduledTaskRunState::Succeeded,
-                )
-                .with_details(0, task.get_prompt().clone(), None);
-                task.record_run(rec);
-                slash_due = Some((
-                    task.get_id().clone(),
-                    task.get_name().clone(),
-                    task.get_prompt().clone(),
-                ));
-                break;
+            if let Some((tid, task_name, prompt)) = slash_due {
+                self.commit_scheduled_tasks(signal_tasks);
+                let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
+                let _: &mut SessionUsageEvent = usage_ev
+                    .set_timestamp_epoch_secs(now_epoch)
+                    .set_thread_id(format!("{ANALYTICS_SCHED_THREAD_ID}-{tid}"))
+                    .set_thread_title(task_name.clone())
+                    .set_provider_name(LOG_SRC_SCHED.to_string())
+                    .set_model_id(ANALYTICS_FALLBACK_MODEL_ID.to_string())
+                    .set_success(true)
+                    .set_source(UsageEventSource::Scheduled);
+                self.record_usage_event(usage_ev);
+                let banner: String = format!("Scheduled task `{task_name}` triggered");
+                let _: bool = self.get_status_banner().set_if_changed(banner.clone());
+                self.push_log(LogLevel::Info, LOG_SRC_SCHED, banner);
+                self.submit_user_input(&prompt);
+                return true;
             }
         }
-        if let Some((tid, task_name, prompt)) = slash_due {
-            self.commit_scheduled_tasks(signal_tasks);
-            let mut usage_ev: SessionUsageEvent = SessionUsageEvent::default();
-            let _: &mut SessionUsageEvent = usage_ev
-                .set_timestamp_epoch_secs(now_epoch)
-                .set_thread_id(format!("{ANALYTICS_SCHED_THREAD_ID}-{tid}"))
-                .set_thread_title(task_name.clone())
-                .set_provider_name(LOG_SRC_SCHED.to_string())
-                .set_model_id(ANALYTICS_FALLBACK_MODEL_ID.to_string())
-                .set_success(true)
-                .set_source(UsageEventSource::Scheduled);
-            self.record_usage_event(usage_ev);
-            let banner: String = format!("Scheduled task `{task_name}` triggered");
-            let _: bool = self.get_status_banner().set_if_changed(banner.clone());
-            self.push_log(LogLevel::Info, LOG_SRC_SCHED, banner);
-            self.submit_user_input(&prompt);
-            return true;
+        if has_non_slash_due && !has_running && !self.schedule_engine().has_due_task(now_epoch) {
+            self.schedule_engine()
+                .sync_tasks(self.get_scheduled_tasks().get_untracked());
         }
-        if self.schedule_engine().running_count() == 0 {
-            self.schedule_engine().sync_tasks(signal_tasks);
+        let engine_due: bool = has_non_slash_due || self.schedule_engine().has_due_task(now_epoch);
+        if !engine_due && !has_events {
+            return false;
         }
-        let started_ids: Vec<String> = self
-            .schedule_engine()
-            .poll_due_tasks(now_epoch, self.make_isolated_schedule_runner());
-        let events: Vec<ScheduleEngineEvent> = self.schedule_engine().drain_events();
+        let started_ids: Vec<String> = if engine_due {
+            self.schedule_engine()
+                .poll_due_tasks(now_epoch, self.make_isolated_schedule_runner())
+        } else {
+            Vec::new()
+        };
+        let events: Vec<ScheduleEngineEvent> = if self.schedule_engine().has_pending_events() {
+            self.schedule_engine().drain_events()
+        } else {
+            Vec::new()
+        };
         if started_ids.is_empty() && events.is_empty() {
             return false;
         }
@@ -12506,11 +12723,7 @@ impl AgentClientState {
     /// - `bool` - `true` when at least one ticking plugin reported an update.
     pub fn poll_plugin_background_ticks(&self) -> bool {
         let now_ms: u64 = current_epoch_ms();
-        if self
-            .read_plugin_registry()
-            .next_tick_delay_ms(now_ms)
-            .is_none()
-        {
+        if self.read_plugin_registry().next_tick_delay_ms(now_ms) != Some(0) {
             return false;
         }
         self.write_plugin_registry().poll_background_ticks(now_ms)
@@ -12676,6 +12889,137 @@ impl AgentClientState {
         self.dispatch_plugin_command_scoped(raw_input, false)
     }
 
+    /// Routes a scoped plugin command status or error either to Chat (when `emit_to_chat`) or strictly to the owning workbench panel, status banner, and log.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional owning plugin identifier whose workbench output panel should display `blocks`.
+    /// - `String` - Human-readable status or error message.
+    /// - `Vec<DynamicUiBlock>` - Optional structured dynamic UI blocks accompanying `message`.
+    /// - `bool` - Whether to append a turn into the active Chat timeline.
+    fn emit_scoped_command_notice(
+        &self,
+        plugin_id: Option<&str>,
+        message: String,
+        blocks: Vec<DynamicUiBlock>,
+        emit_to_chat: bool,
+    ) {
+        if emit_to_chat {
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, message, blocks);
+            return;
+        }
+        if let Some(pid) = plugin_id {
+            let wb_blocks: Vec<DynamicUiBlock> = if !blocks.is_empty() {
+                blocks
+            } else {
+                vec![DynamicUiBlock::Callout {
+                    title: pid.to_string(),
+                    description: message.clone(),
+                    tone: DynamicTone::Warning,
+                }]
+            };
+            let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
+                self.get_plugin_view_outputs().get_untracked();
+            let _: Option<Vec<DynamicUiBlock>> = map.insert(pid.to_string(), wb_blocks);
+            let _: bool = self.get_plugin_view_outputs().set(map);
+        }
+        let _: bool = self.get_status_banner().set_if_changed(message.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_EXEC, message);
+    }
+
+    /// Applies a completed [`PluginCommandResult`] to the owning plugin workbench and optionally appends it to Chat.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning plugin identifier.
+    /// - `PluginCommandResult` - Completed command result payload.
+    /// - `bool` - Whether to append the output into the active Chat timeline.
+    fn apply_plugin_command_outcome(
+        &self,
+        plugin_id: &str,
+        res: PluginCommandResult,
+        emit_to_chat: bool,
+    ) {
+        let md: String = if res.get_markdown().trim().is_empty() {
+            MSG_PLUGIN_CMD_EMPTY.to_string()
+        } else {
+            res.get_markdown().clone()
+        };
+        let blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
+        let wb_blocks: Vec<DynamicUiBlock> = if !blocks.is_empty() {
+            blocks.clone()
+        } else {
+            vec![DynamicUiBlock::Callout {
+                title: plugin_id.to_string(),
+                description: md.clone(),
+                tone: DynamicTone::Primary,
+            }]
+        };
+        let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_plugin_view_outputs().get_untracked();
+        let _: Option<Vec<DynamicUiBlock>> = map.insert(plugin_id.to_string(), wb_blocks);
+        let _: bool = self.get_plugin_view_outputs().set(map);
+        if emit_to_chat {
+            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, md, blocks);
+            if let Some(focus_id) = res.focus_view_id_ref() {
+                self.select_plugin_view(focus_id);
+            }
+        } else {
+            self.push_log(LogLevel::Info, LOG_SRC_EXEC, md);
+        }
+    }
+
+    /// Non-blockingly drains completed off-thread computer-use accessibility command executions.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a completed computer-use command result was applied.
+    pub fn poll_pending_computer_use(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let completed: Option<PendingComputerUseOutcome> = {
+                let Self {
+                    pending_computer_use_rx,
+                    ..
+                } = self;
+                let mut slot: RefMut<'_, Option<Receiver<PendingComputerUseOutcome>>> =
+                    pending_computer_use_rx.borrow_mut();
+                match slot.as_ref() {
+                    Some(rx) => match rx.try_recv() {
+                        Ok(outcome) => {
+                            *slot = None;
+                            Some(outcome)
+                        }
+                        Err(TryRecvError::Empty) => None,
+                        Err(TryRecvError::Disconnected) => {
+                            *slot = None;
+                            None
+                        }
+                    },
+                    None => None,
+                }
+            };
+            let Some((emit_to_chat, outcome)) = completed else {
+                return false;
+            };
+            if let Some(res) = outcome {
+                self.apply_plugin_command_outcome(
+                    PLUGIN_ID_BUILTIN_COMPUTER_USE,
+                    res,
+                    emit_to_chat,
+                );
+                Context::notify_frame_needed();
+                true
+            } else {
+                false
+            }
+        }
+    }
+
     /// Internal scoped plugin command dispatcher controlling whether output is emitted into Chat (`emit_to_chat = true`) or strictly isolated to the owning plugin workbench (`emit_to_chat = false`).
     ///
     /// # Arguments
@@ -12708,7 +13052,7 @@ impl AgentClientState {
                         Ok(()) => format!("Enabled plugin **{pid}**."),
                         Err(err) => err.summary(),
                     };
-                    self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
+                    self.emit_scoped_command_notice(Some(pid), msg, Vec::new(), emit_to_chat);
                     return true;
                 }
                 (Some(sub), Some(pid)) if sub.eq_ignore_ascii_case(CMD_PLUGIN_DISABLE_SUBCMD) => {
@@ -12716,7 +13060,7 @@ impl AgentClientState {
                         Ok(()) => format!("Disabled plugin **{pid}**."),
                         Err(err) => err.summary(),
                     };
-                    self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
+                    self.emit_scoped_command_notice(Some(pid), msg, Vec::new(), emit_to_chat);
                     return true;
                 }
                 _ => {
@@ -12742,11 +13086,11 @@ impl AgentClientState {
                         DynamicButtonVariant::Primary,
                     )],
                 };
-                self.push_chat_turn(
-                    ChatRole::Assistant,
-                    CHAT_AUTHOR_CLIENT,
+                self.emit_scoped_command_notice(
+                    Some(PLUGIN_ID_BUILTIN_COMMAND_PALETTE),
                     MSG_PALETTE_DISABLED.to_string(),
                     vec![block],
+                    emit_to_chat,
                 );
             }
             return true;
@@ -12769,11 +13113,11 @@ impl AgentClientState {
                         DynamicButtonVariant::Primary,
                     )],
                 };
-                self.push_chat_turn(
-                    ChatRole::Assistant,
-                    CHAT_AUTHOR_CLIENT,
+                self.emit_scoped_command_notice(
+                    Some(&plugin_id),
                     format!("Plugin **{plugin_name}** (`{plugin_id}`) is currently disabled."),
                     vec![block],
+                    emit_to_chat,
                 );
                 true
             }
@@ -12794,36 +13138,33 @@ impl AgentClientState {
                 }
                 let req: PluginCommandRequest =
                     PluginCommandRequest::new(trigger, args_text, trimmed.to_string());
+                #[cfg(not(target_arch = "wasm32"))]
+                if plugin_id == PLUGIN_ID_BUILTIN_COMPUTER_USE {
+                    let perm_mode: PermissionMode =
+                        self.get_permission_policy().get_untracked().get_mode();
+                    let (tx, rx): (
+                        Sender<PendingComputerUseOutcome>,
+                        Receiver<PendingComputerUseOutcome>,
+                    ) = channel();
+                    {
+                        let Self {
+                            pending_computer_use_rx,
+                            ..
+                        } = self;
+                        *pending_computer_use_rx.borrow_mut() = Some(rx);
+                    }
+                    let _: JoinHandle<()> = spawn(move || {
+                        let outcome: Option<PluginCommandResult> =
+                            ComputerUsePlugin::execute_command(&req, perm_mode);
+                        let _: Result<(), SendError<PendingComputerUseOutcome>> =
+                            tx.send((emit_to_chat, outcome));
+                    });
+                    return true;
+                }
                 let outcome: Option<PluginCommandResult> =
                     self.write_plugin_registry().dispatch_command(&req);
                 if let Some(res) = outcome {
-                    let md: String = if res.get_markdown().trim().is_empty() {
-                        MSG_PLUGIN_CMD_EMPTY.to_string()
-                    } else {
-                        res.get_markdown().clone()
-                    };
-                    let blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
-                    let wb_blocks: Vec<DynamicUiBlock> = if !blocks.is_empty() {
-                        blocks.clone()
-                    } else {
-                        vec![DynamicUiBlock::Callout {
-                            title: plugin_id.clone(),
-                            description: md.clone(),
-                            tone: DynamicTone::Primary,
-                        }]
-                    };
-                    let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
-                        self.get_plugin_view_outputs().get_untracked();
-                    let _: Option<Vec<DynamicUiBlock>> = map.insert(plugin_id.clone(), wb_blocks);
-                    let _: bool = self.get_plugin_view_outputs().set(map);
-                    if emit_to_chat {
-                        self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, md, blocks);
-                        if let Some(focus_id) = res.focus_view_id_ref() {
-                            self.select_plugin_view(focus_id);
-                        }
-                    } else {
-                        self.push_log(LogLevel::Info, LOG_SRC_EXEC, md);
-                    }
+                    self.apply_plugin_command_outcome(&plugin_id, res, emit_to_chat);
                     true
                 } else {
                     false
@@ -13285,10 +13626,22 @@ impl AgentClientState {
             if needs_auto_setup {
                 let model_for_cb: String = active_tts_id.clone();
                 let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
+                let mut last_emit: Option<Instant> = None;
+                let mut last_stage: String = String::new();
                 let setup_res: Result<PathBuf, String> = engine.download_model_with_progress(
                     &active_tts_id,
                     true,
                     &mut |done: u64, total: Option<u64>, stage: &str| {
+                        if !should_emit_voice_download_progress(
+                            Instant::now(),
+                            &mut last_emit,
+                            &mut last_stage,
+                            done,
+                            total,
+                            stage,
+                        ) {
+                            return;
+                        }
                         let caption: String = format_download_progress_label(done, total, stage);
                         let _: Result<(), SendError<VoiceAsyncEvent>> =
                             tx_prog.send(VoiceAsyncEvent::DownloadProgress {
@@ -13833,7 +14186,9 @@ impl AgentClientState {
             *list = keep;
             list.len()
         };
+        let pinned_id: Option<String> = self.get_voice_downloading_model_id().get_untracked();
         let mut structural_changed: bool = false;
+        let mut pinned_progress: Option<String> = None;
         let mut latest_progress: Option<(String, String)> = None;
         for ev in drained.into_iter() {
             if !matches!(&ev, VoiceAsyncEvent::DownloadProgress { .. }) {
@@ -13841,6 +14196,9 @@ impl AgentClientState {
             }
             match ev {
                 VoiceAsyncEvent::DownloadProgress { model_id, message } => {
+                    if pinned_id.as_deref() == Some(model_id.as_str()) {
+                        pinned_progress = Some(message.clone());
+                    }
                     latest_progress = Some((model_id, message));
                 }
                 VoiceAsyncEvent::RuntimeInstallFinished(Ok(bin_path)) => {
@@ -14314,14 +14672,25 @@ impl AgentClientState {
         }
         let mut progress_changed: bool = false;
         if let Some((model_id, message)) = latest_progress {
-            let still_active: bool = {
+            let cur_id: Option<String> = self.get_voice_downloading_model_id().get_untracked();
+            let (still_active, cur_pinned_still_active): (bool, bool) = {
                 let Self {
                     active_voice_downloads,
                     ..
                 } = self;
-                active_voice_downloads.borrow().contains(model_id.as_str())
+                let set: Ref<'_, BTreeSet<String>> = active_voice_downloads.borrow();
+                let pinned_alive: bool = cur_id.as_deref().is_some_and(|id: &str| set.contains(id));
+                (set.contains(model_id.as_str()), pinned_alive)
             };
-            if still_active {
+            if cur_pinned_still_active && cur_id == pinned_id {
+                if let Some(pinned_msg) = pinned_progress
+                    && self
+                        .get_voice_download_progress()
+                        .set_if_changed(pinned_msg)
+                {
+                    progress_changed = true;
+                }
+            } else if still_active {
                 if self
                     .get_voice_downloading_model_id()
                     .set_if_changed(Some(model_id))
@@ -14912,6 +15281,48 @@ impl AgentClientState {
         persistent_paths.borrow().headless_isolated
     }
 
+    /// Returns whether automatic `config.json` writes are currently suppressed because an existing config failed to parse on load.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while automatic config overwrite protection is active.
+    #[must_use]
+    pub fn is_config_persist_blocked(&self) -> bool {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().config_persist_blocked
+    }
+
+    /// Returns whether automatic `threads.json` writes are currently suppressed because an existing threads file failed to parse on load.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while automatic threads overwrite protection is active.
+    #[must_use]
+    pub fn is_threads_persist_blocked(&self) -> bool {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow().threads_persist_blocked
+    }
+
+    /// Clears automatic `config.json` overwrite protection after explicit user confirmation or repair.
+    pub fn clear_config_persist_blocked(&self) {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow_mut().config_persist_blocked = false;
+    }
+
+    /// Clears automatic `threads.json` overwrite protection after explicit user confirmation or repair.
+    pub fn clear_threads_persist_blocked(&self) {
+        let Self {
+            persistent_paths, ..
+        } = self;
+        persistent_paths.borrow_mut().threads_persist_blocked = false;
+    }
+
     /// Returns the active host [`DevicePlatform`] recorded for this client state.
     ///
     /// # Returns
@@ -15063,10 +15474,42 @@ impl AgentClientState {
             resolve_cold_start_recovery_path(&new_client_config_path);
         let new_analytics_path: PathBuf = target_data_dir.join(ANALYTICS_FILE_NAME);
         let new_a2a_path: PathBuf = target_data_dir.join(A2A_PEERS_FILE_NAME);
-        let (reloaded_bundle, _reloaded_vault): (ClientConfigBundle, SecretVaultStore) =
-            AgentConfigStore::load_bundle(&new_client_config_path);
+        let (reloaded_bundle, _reloaded_vault, target_cfg_blocked): (
+            ClientConfigBundle,
+            SecretVaultStore,
+            bool,
+        ) = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                match AgentConfigStore::try_load_bundle_strict(&new_client_config_path) {
+                    Err(_) => (
+                        ClientConfigBundle::default(),
+                        SecretVaultStore::default(),
+                        true,
+                    ),
+                    _ => {
+                        let (b, v): (ClientConfigBundle, SecretVaultStore) =
+                            AgentConfigStore::load_bundle(&new_client_config_path);
+                        (b, v, false)
+                    }
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let (b, v): (ClientConfigBundle, SecretVaultStore) =
+                    AgentConfigStore::load_bundle(&new_client_config_path);
+                (b, v, false)
+            }
+        };
         let new_secrets_vault_path: PathBuf =
             AgentConfigStore::resolve_secrets_vault_path(&new_client_config_path, &reloaded_bundle);
+        let (reloaded_threads_bundle, target_threads_blocked): (
+            Option<PersistedThreadsBundle>,
+            bool,
+        ) = match try_load_threads_bundle(&new_threads_store_path) {
+            Ok(bundle_opt) => (bundle_opt, false),
+            Err(_) => (None, true),
+        };
         {
             let Self {
                 persistent_paths, ..
@@ -15083,16 +15526,40 @@ impl AgentClientState {
             guard.voice_config_path = new_voice_config_path;
             guard.cold_start_recovery_path = new_cold_start_recovery_path;
             guard.headless_isolated = false;
+            guard.config_persist_blocked = target_cfg_blocked;
+            guard.threads_persist_blocked = target_threads_blocked;
         }
         let reloaded_prefs: UserPreferences = reloaded_bundle.get_preferences().sanitized();
         let next_scheme: DesignScheme =
             resolve_design_scheme_by_name(reloaded_prefs.get_design_scheme());
-        let next_mode: ThemeMode = if reloaded_prefs.is_dark_mode() {
-            ThemeMode::Dark
+        let next_pref: ThemeModePreference = if reloaded_prefs.is_dark_mode() {
+            ThemeModePreference::Dark
+        } else if reloaded_prefs.is_light_mode() {
+            ThemeModePreference::Light
         } else {
-            ThemeMode::Light
+            ThemeModePreference::System
+        };
+        let sys_dark: bool = if Context::has() {
+            Context::current().get_system_prefers_dark().get_untracked()
+        } else {
+            false
+        };
+        let next_mode: ThemeMode = match next_pref {
+            ThemeModePreference::Dark => ThemeMode::Dark,
+            ThemeModePreference::Light => ThemeMode::Light,
+            ThemeModePreference::System => {
+                if sys_dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                }
+            }
         };
         self.get_theme().select_scheme(next_scheme);
+        let _: bool = self
+            .get_theme()
+            .get_mode_preference()
+            .set_if_changed(next_pref);
         let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
         let _: bool = self
             .get_reduced_motion()
@@ -15145,7 +15612,7 @@ impl AgentClientState {
                 .get_peers()
                 .clone();
         let _: bool = self.get_paired_pcs().set(reloaded_paired_pcs);
-        if let Some(threads_bundle) = load_threads_bundle(&new_threads_store_path) {
+        if let Some(threads_bundle) = reloaded_threads_bundle {
             let threads_list: Vec<AgentConversationThread> = threads_bundle.get_threads().clone();
             if !threads_list.is_empty() {
                 let active_id: String = if threads_list.iter().any(|t: &AgentConversationThread| {
@@ -15273,7 +15740,10 @@ impl AgentClientState {
         let refreshed_prog: ProgressiveContextState =
             engine_ref.set_user_home(Some(target_home.clone()));
         let ws_root: PathBuf = engine_ref.workspace_root();
-        let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+        let perm_mode: PermissionMode = reloaded_bundle.get_permission_mode();
+        let mut next_policy: PermissionPolicy = self.get_permission_policy().get_untracked();
+        let _: &mut PermissionPolicy = next_policy.set_mode(perm_mode);
+        let _: bool = self.get_permission_policy().set_if_changed(next_policy);
         let tool_executor: SharedToolExecutor =
             RuntimeExternalToolExecutor::create_shared(engine_ref.clone());
         let mut rebuilt_reg: PluginRegistry = PluginRegistry::create(
@@ -15331,6 +15801,7 @@ impl AgentClientState {
         let _: bool = self
             .get_persistent_storage_status_note()
             .set_if_changed(status_note);
+        self.refresh_live_config_fingerprints();
         self.sync_pc_bridge_active_model();
         self.refresh_composer_telemetry();
         let notice: String = format!("{MSG_PERSISTENT_STORAGE_RELOCATED_PREFIX}{data_dir_str}");
@@ -15388,6 +15859,14 @@ impl AgentClientState {
 
     /// Snapshots all live client settings into ONE portable `config.json`, redacting any plaintext API keys or tokens into `secrets.json` (`0600`).
     pub fn persist_unified_client_config(&self) {
+        if self.is_config_persist_blocked() {
+            self.push_log(
+                LogLevel::Warn,
+                LOG_SRC_STORAGE,
+                MSG_CONFIG_PERSIST_BLOCKED.to_string(),
+            );
+            return;
+        }
         let current_schedules: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
         self.schedule_engine().sync_tasks(current_schedules.clone());
         let plugin_cfg: PluginRegistryConfig = self.read_plugin_registry().export_config();
@@ -17991,42 +18470,54 @@ impl AgentClientState {
                         sess.utterance_rx = None;
                     }
                 }
-                let next_snap: VoiceCallSnapshot = sess.controller.snapshot();
+                let Some(next_snap) = sess.controller.try_snapshot() else {
+                    continue;
+                };
                 let next_elapsed: u64 = next_snap.get_elapsed_secs();
+                let mut sess_changed: bool = false;
                 if sess.elapsed_secs != next_elapsed || sess.snapshot != next_snap {
+                    let summary_field_changed: bool = sess.elapsed_secs != next_elapsed
+                        || sess.snapshot.get_muted() != next_snap.get_muted()
+                        || sess.snapshot.get_state() != next_snap.get_state();
                     sess.elapsed_secs = next_elapsed;
                     sess.snapshot = next_snap.clone();
                     changed = true;
-                    summaries_dirty = true;
+                    sess_changed = true;
+                    if summary_field_changed {
+                        summaries_dirty = true;
+                    }
                 }
                 let is_exp: bool = expanded_tid.as_deref() == Some(tid.as_str());
-                if is_exp && changed {
+                if is_exp && sess_changed {
                     expanded_snap = Some(next_snap);
                 }
             }
             if !summaries_dirty {
                 let sessions_sig: Signal<Vec<VoiceCallSessionSummary>> =
                     self.get_voice_call_sessions();
-                summaries_dirty = sessions_sig.with_ref(|cur: &Vec<VoiceCallSessionSummary>| {
-                    if cur.len() != map_guard.len() {
-                        return true;
-                    }
-                    cur.iter().zip(map_guard.iter()).any(
-                        |(item, (tid, sess)): (
-                            &VoiceCallSessionSummary,
-                            (&String, &ThreadVoiceCallSession),
-                        )| {
-                            let is_exp: bool = expanded_tid.as_deref() == Some(tid.as_str());
-                            let id_or_exp: bool = item.get_thread_id().as_str() != tid.as_str()
-                                || item.get_is_expanded() != is_exp;
-                            let time_or_mute: bool = item.get_elapsed_secs() != sess.elapsed_secs
-                                || item.get_muted() != sess.snapshot.get_muted();
-                            let state_diff: bool =
-                                time_or_mute || *item.get_state() != sess.snapshot.get_state();
-                            id_or_exp || state_diff
-                        },
-                    )
-                });
+                summaries_dirty = sessions_sig
+                    .try_with_ref_untracked(|cur: &Vec<VoiceCallSessionSummary>| {
+                        if cur.len() != map_guard.len() {
+                            return true;
+                        }
+                        cur.iter().zip(map_guard.iter()).any(
+                            |(item, (tid, sess)): (
+                                &VoiceCallSessionSummary,
+                                (&String, &ThreadVoiceCallSession),
+                            )| {
+                                let is_exp: bool = expanded_tid.as_deref() == Some(tid.as_str());
+                                let id_or_exp: bool = item.get_thread_id().as_str() != tid.as_str()
+                                    || item.get_is_expanded() != is_exp;
+                                let time_or_mute: bool = item.get_elapsed_secs()
+                                    != sess.elapsed_secs
+                                    || item.get_muted() != sess.snapshot.get_muted();
+                                let state_diff: bool =
+                                    time_or_mute || *item.get_state() != sess.snapshot.get_state();
+                                id_or_exp || state_diff
+                            },
+                        )
+                    })
+                    .unwrap_or(false);
             }
             if summaries_dirty {
                 let mut rebuilt: Vec<VoiceCallSessionSummary> = Vec::with_capacity(map_guard.len());
@@ -18198,9 +18689,16 @@ impl AgentClientState {
         } else {
             Self::map_voice_audio_source(sample.get_source())
         };
-        let _: bool = self.get_orb_audio_rms().set_if_changed(rms);
-        let _: bool = self.get_orb_audio_bands().set_if_changed(bands);
-        let _: bool = self.get_orb_audio_source().set_if_changed(source);
+        let rms_changed: bool = self.get_orb_audio_rms().set_if_changed(rms);
+        let bands_changed: bool = self.get_orb_audio_bands().set_if_changed(bands);
+        let src_changed: bool = self.get_orb_audio_source().set_if_changed(source);
+        if self.get_reduced_motion().get_untracked()
+            && !rms_changed
+            && !bands_changed
+            && !src_changed
+        {
+            return false;
+        }
         let next_tick: u64 = self.get_orb_frame_tick().get_untracked().wrapping_add(1);
         let _: bool = self.get_orb_frame_tick().set(next_tick);
         true
@@ -18418,11 +18916,14 @@ impl AgentClientState {
         self.run_deferred_post_frame1_init();
         let deferred_changed: bool = self.poll_deferred_post_frame1_init();
         self.flush_debounced_threads_store();
+        #[cfg(target_arch = "wasm32")]
         let control_changed: bool = self.poll_client_control_requests();
+        #[cfg(not(target_arch = "wasm32"))]
+        let control_changed: bool = false;
         let llm_changed: bool = self.poll_pending_llm_turn();
-        let loop_changed: bool = self.poll_chat_loop_mode();
         let schedule_changed: bool = self.poll_scheduled_tasks();
         let plugin_changed: bool = self.poll_plugin_background_ticks();
+        let cu_changed: bool = self.poll_pending_computer_use();
         let voice_changed: bool = self.poll_voice_events();
         let call_changed: bool = self.poll_voice_call();
         let subagent_changed: bool = self.poll_async_subagents();
@@ -18430,9 +18931,9 @@ impl AgentClientState {
         deferred_changed
             || control_changed
             || llm_changed
-            || loop_changed
             || schedule_changed
             || plugin_changed
+            || cu_changed
             || voice_changed
             || call_changed
             || subagent_changed
@@ -18451,10 +18952,7 @@ impl AgentClientState {
         let voice_active: bool = self.get_voice_busy().get_untracked()
             || self.get_voice_is_recording().get_untracked()
             || self.get_voice_is_speaking().get_untracked();
-        let loop_active: bool = matches!(
-            self.get_chat_execution_mode().get_untracked(),
-            ChatExecutionMode::Loop { .. }
-        );
+        let loop_active: bool = self.next_chat_loop_delay_ms() == Some(0);
         let sched_active: bool = self.schedule_engine().running_count() > 0;
         let subagent_active: bool = self.subagent_scheduler().active_task_count() > 0;
         let vision_active: bool = self.get_camera_active().get_untracked()
@@ -20686,8 +21184,12 @@ impl AgentClientState {
             let active_facing: CameraFacing = self.get_camera_facing().get_untracked();
             let cur_ts: u64 = self
                 .get_live_camera_frame()
-                .get_untracked()
-                .map(|f: LiveVisionFrame| f.get_captured_at_epoch_secs())
+                .try_with_ref_untracked(|frame_opt: &Option<LiveVisionFrame>| {
+                    frame_opt
+                        .as_ref()
+                        .map(|f: &LiveVisionFrame| f.get_captured_at_epoch_secs())
+                        .unwrap_or(0)
+                })
                 .unwrap_or(0);
             if eng_cam.try_get_facing() == Some(active_facing)
                 && eng_cam.get_captured_at_epoch_secs() > cur_ts
@@ -20703,8 +21205,12 @@ impl AgentClientState {
         {
             let cur_ts: u64 = self
                 .get_live_screen_frame()
-                .get_untracked()
-                .map(|f: LiveVisionFrame| f.get_captured_at_epoch_secs())
+                .try_with_ref_untracked(|frame_opt: &Option<LiveVisionFrame>| {
+                    frame_opt
+                        .as_ref()
+                        .map(|f: &LiveVisionFrame| f.get_captured_at_epoch_secs())
+                        .unwrap_or(0)
+                })
                 .unwrap_or(0);
             if eng_scr.get_captured_at_epoch_secs() > cur_ts {
                 let _: bool = self.get_live_screen_frame().set(Some(eng_scr));
@@ -21305,9 +21811,6 @@ impl AgentClientState {
             a2a_path,
         ];
         if let Some(data_dir) = cfg_path.parent() {
-            paths.push(data_dir.join(WATCH_MODELS_FILE_NAME));
-            paths.push(data_dir.join(WATCH_PLUGINS_FILE_NAME));
-            paths.push(data_dir.join(WATCH_SCHEDULES_FILE_NAME));
             paths.push(data_dir.join(WATCH_MCP_FILE_NAME));
         }
         let ws_root: PathBuf = self.get_engine().workspace_root();
@@ -21397,29 +21900,37 @@ impl AgentClientState {
                     live_config_fingerprints,
                     ..
                 } = self;
-                live_config_fingerprints.borrow().clone()
+                if *live_config_fingerprints.borrow() == current_fps {
+                    return false;
+                }
+                let mut guard: RefMut<'_, LiveConfigFingerprintMap> =
+                    live_config_fingerprints.borrow_mut();
+                let previous: LiveConfigFingerprintMap = guard.clone();
+                *guard = current_fps.clone();
+                previous
             };
-            if current_fps == prev_fps {
-                return false;
-            }
-            {
-                let Self {
-                    live_config_fingerprints,
-                    ..
-                } = self;
-                *live_config_fingerprints.borrow_mut() = current_fps.clone();
-            }
             let cfg_path: PathBuf = self.active_client_config_path();
             let secrets_path: PathBuf = self.active_secrets_vault_path();
             let paired_path: PathBuf = self.active_paired_pcs_path();
             let analytics_path: PathBuf = self.analytics_store().path();
             let a2a_path: PathBuf = self.a2a_registry().path();
             let mut reloaded_any: bool = false;
-            if current_fps.get(&cfg_path) != prev_fps.get(&cfg_path)
-                || current_fps.get(&secrets_path) != prev_fps.get(&secrets_path)
+            let cfg_cur_fp: Option<&(u128, u64)> = current_fps.get(&cfg_path);
+            let cfg_prev_fp: Option<&(u128, u64)> = prev_fps.get(&cfg_path);
+            let cfg_disappeared_or_empty: bool =
+                cfg_prev_fp.is_some() && cfg_cur_fp.is_none_or(|(_, len): &(u128, u64)| *len == 0);
+            if !cfg_disappeared_or_empty
+                && (cfg_cur_fp != cfg_prev_fp
+                    || current_fps.get(&secrets_path) != prev_fps.get(&secrets_path))
+                && let Ok(Some((reloaded_bundle, _))) =
+                    AgentConfigStore::try_load_bundle_strict(&cfg_path)
             {
-                let (reloaded_bundle, _): (ClientConfigBundle, SecretVaultStore) =
-                    AgentConfigStore::load_bundle(&cfg_path);
+                {
+                    let Self {
+                        persistent_paths, ..
+                    } = self;
+                    persistent_paths.borrow_mut().config_persist_blocked = false;
+                }
                 self.apply_reloaded_client_config_bundle(&reloaded_bundle);
                 reloaded_any = true;
             }

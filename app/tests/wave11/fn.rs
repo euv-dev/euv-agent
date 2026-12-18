@@ -3034,9 +3034,8 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
         VIEW_ID_DEEPSEARCH,
         VIEW_ID_MEMORY,
     ];
-    let overlays: [OverlayLayer; 9] = [
+    let overlays: [OverlayLayer; 8] = [
         OverlayLayer::SettingsModal,
-        OverlayLayer::ModelsModal,
         OverlayLayer::CommandPalette,
         OverlayLayer::CodeViewer,
         OverlayLayer::ExportModal,

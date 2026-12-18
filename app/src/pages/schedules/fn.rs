@@ -920,8 +920,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                         .set_max_retries(ScheduledAgentTask::clamp_max_retries(chosen_retries))
                         .set_retry_backoff_secs(SCHEDULE_RETRY_BACKOFF_DEFAULT_SECS);
                 }
-                let _: bool = st_add.get_scheduled_tasks().set(tasks);
-                st_add.persist_unified_client_config();
+                st_add.commit_scheduled_tasks(tasks);
                 let _: bool = notice_add.set(format!(
                     "Added `{}` ({}, {}, timeout {}, {} retries)",
                     created.get_name(),

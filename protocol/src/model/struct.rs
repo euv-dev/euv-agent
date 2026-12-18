@@ -2,6 +2,7 @@ use super::*;
 
 /// User-defined custom LLM provider and model profile persisted in local configuration.
 #[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
 pub struct ModelProviderProfile {
     /// Stable unique profile identifier (for example `"my-deepseek"` or `"ollama"`).
     pub(crate) id: String,
@@ -48,6 +49,7 @@ pub struct ModelProviderProfile {
 
 /// Persistent collection of custom model profiles and the active selection.
 #[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
 pub struct ModelConfigStore {
     /// Identifier of the currently selected [`ModelProviderProfile`].
     pub(crate) active_profile_id: String,

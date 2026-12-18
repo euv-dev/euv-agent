@@ -2123,7 +2123,22 @@ pub(crate) fn render_plugin_view(
             }
         },
         VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS => mount_peer_sync_plugin_view(state, tokens),
-        VIEW_ID_VOICE => mount_minimal_voice_view(state, tokens),
+        VIEW_ID_VOICE => {
+            let state_owned: AgentClientState = state.clone();
+            let host_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Height::Min(Length::Number(0.0))
+            };
+            let content_fn = move || -> NodeId { mount_minimal_voice_view(&state_owned, tokens) };
+            let mut boundary: EuvErrorBoundary =
+                EuvErrorBoundary::new(EB_NAME_VOICE_STUDIO.to_string(), tokens).content(content_fn);
+            let _: &mut EuvErrorBoundary = boundary.set_style(Some(host_style));
+            boundary.mount()
+        }
         VIEW_ID_ANALYTICS => {
             state.refresh_analytics_snapshot();
             let gran_sig: Signal<AnalyticsGranularity> = state.get_analytics_granularity();
@@ -2222,9 +2237,6 @@ pub(crate) fn render_dynamic_plugin_view(
     tokens: ThemeTokens,
 ) -> NodeId {
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-    if view_id == VIEW_ID_VOICE {
-        return mount_minimal_voice_view(state, live_tok);
-    }
     let snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
     let matched: Option<(PluginStatusSnapshot, PluginViewSpec)> =
         snaps.into_iter().find_map(|snap: PluginStatusSnapshot| {

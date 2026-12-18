@@ -338,7 +338,9 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             let plugin_name: String =
                 localized_plugin_name(pal_loc, pid, snap.get_manifest().get_name());
             for view_spec in snap.get_manifest().get_views().iter() {
-                if view_spec.get_show_in_sidebar() {
+                if view_spec.get_show_in_sidebar()
+                    || view_spec.get_slot() == PluginSlotKind::CenterView
+                {
                     view_specs.push((view_spec.clone(), plugin_name.clone()));
                 }
             }
@@ -402,7 +404,11 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                 let st_cmd: AgentClientState = st_items.clone();
                 let on_run = move |_: &Event| {
                     st_cmd.close_overlay(OverlayLayer::CommandPalette);
-                    st_cmd.submit_user_input(&trigger_str);
+                    let in_chat: bool = st_cmd.get_active_plugin_view_id().get_untracked().as_str()
+                        == VIEW_ID_CORE_CHAT;
+                    if in_chat || !st_cmd.dispatch_plugin_command_in_workbench(&trigger_str) {
+                        st_cmd.submit_user_input(&trigger_str);
+                    }
                 };
                 cmd_rows.push(mount_palette_row(
                     AppIconGlyph::Terminal,
@@ -558,7 +564,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             let st_act: AgentClientState = st_items.clone();
             let on_models = move |_: &Event| {
                 st_act.close_overlay(OverlayLayer::CommandPalette);
-                st_act.push_overlay(OverlayLayer::ModelsModal);
+                st_act.open_models_settings();
             };
             action_rows.push(mount_palette_row(
                 AppIconGlyph::Cpu,
@@ -577,7 +583,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             let st_act: AgentClientState = st_items.clone();
             let on_settings = move |_: &Event| {
                 st_act.close_overlay(OverlayLayer::CommandPalette);
-                st_act.push_overlay(OverlayLayer::SettingsModal);
+                st_act.open_settings_tab(0);
             };
             action_rows.push(mount_palette_row(
                 AppIconGlyph::Gear,

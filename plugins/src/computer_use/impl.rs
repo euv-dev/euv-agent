@@ -23,7 +23,7 @@ impl ComputerUsePlugin {
             PluginCapability::SlashCommands,
             PluginCapability::AgentTools,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_COMPUTER_USE,
             COMPUTER_USE_VIEW_TITLE,
             COMPUTER_USE_ICON,
@@ -88,6 +88,161 @@ impl ComputerUsePlugin {
     #[must_use]
     pub fn backend_label() -> &'static str {
         computer_use_backend_label()
+    }
+
+    /// Executes a computer-use slash command statelessly without acquiring the shared `PluginRegistry` write lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PluginCommandRequest` - Normalized slash command request.
+    /// - `PermissionMode` - Active host permission posture.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PluginCommandResult>` - Accessibility report and workbench blocks when matched.
+    #[must_use]
+    pub fn execute_command(
+        request: &PluginCommandRequest,
+        permission_mode: PermissionMode,
+    ) -> Option<PluginCommandResult> {
+        let (_, result): (Option<ComputerUseReport>, Option<PluginCommandResult>) =
+            Self::run_command_inner(request, permission_mode);
+        result
+    }
+
+    /// Runs a computer-use slash command and returns both the optional structured report and rendered command result.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PluginCommandRequest` - Normalized slash command request.
+    /// - `PermissionMode` - Active host permission posture.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<ComputerUseReport>, Option<PluginCommandResult>)` - Optional report and command outcome.
+    fn run_command_inner(
+        request: &PluginCommandRequest,
+        permission_mode: PermissionMode,
+    ) -> (Option<ComputerUseReport>, Option<PluginCommandResult>) {
+        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
+        if trigger != CMD_COMPUTER_USE && trigger != CMD_A11Y_ALIAS && trigger != CMD_CU_ALIAS {
+            return (None, None);
+        }
+        let raw_args: &str = request.get_args().trim();
+        let (subcmd, rest): (&str, &str) = match raw_args.split_once(char::is_whitespace) {
+            Some((head, tail)) => (head.trim(), tail.trim()),
+            None => (raw_args, ""),
+        };
+        let sub_lower: String = subcmd.to_ascii_lowercase();
+        let report: ComputerUseReport = if sub_lower.is_empty()
+            || sub_lower == CU_SUBCMD_APPS
+            || sub_lower == CU_SUBCMD_STATUS
+        {
+            list_accessible_apps()
+        } else if sub_lower == CU_SUBCMD_TREE {
+            let mut parts: Vec<&str> = rest
+                .split(CU_DELIMITER_PIPE)
+                .map(str::trim)
+                .filter(|seg: &&str| !seg.is_empty())
+                .collect();
+            let app_opt: Option<&str> = if parts.is_empty() {
+                None
+            } else {
+                Some(parts.remove(0))
+            };
+            let depth: usize = parts
+                .first()
+                .and_then(|d: &&str| d.parse::<usize>().ok())
+                .unwrap_or(DEFAULT_CU_MAX_DEPTH);
+            inspect_accessibility_tree(app_opt, None, depth, DEFAULT_CU_MAX_NODES)
+        } else if sub_lower == CU_SUBCMD_FIND {
+            let segs: Vec<&str> = rest.split(CU_DELIMITER_PIPE).map(str::trim).collect();
+            let (app_opt, selector): (Option<&str>, &str) = if segs.len() >= 2 {
+                (Some(segs[0]), segs[1])
+            } else {
+                (None, rest)
+            };
+            find_accessibility_elements(app_opt, None, selector, DEFAULT_CU_FIND_LIMIT)
+        } else if sub_lower == CU_SUBCMD_ACT {
+            let segs: Vec<&str> = rest.split(CU_DELIMITER_PIPE).map(str::trim).collect();
+            if segs.len() < 3 {
+                return (
+                    None,
+                    Some(make_callout_result(
+                        false,
+                        format!("Usage: `{CMD_COMPUTER_USE_USAGE}`"),
+                        CU_CALLOUT_TITLE,
+                        format!(
+                            "Provide `<app> | <selector> | <action> [| <value>]`. Usage: {CMD_COMPUTER_USE_USAGE}"
+                        ),
+                        DynamicTone::Warning,
+                        Some(VIEW_ID_COMPUTER_USE),
+                    )),
+                );
+            }
+            let app_opt: Option<&str> = if segs[0].is_empty() {
+                None
+            } else {
+                Some(segs[0])
+            };
+            let selector: &str = segs[1];
+            let Some(action_kind) = parse_computer_use_action(segs[2]) else {
+                return (
+                    None,
+                    Some(make_callout_result(
+                        false,
+                        format!("Unknown accessibility action `{}`.", segs[2]),
+                        CU_CALLOUT_TITLE,
+                        format!(
+                            "Unsupported action `{}`. Use press, focus, toggle, set_value, type_text, etc.",
+                            segs[2]
+                        ),
+                        DynamicTone::Warning,
+                        Some(VIEW_ID_COMPUTER_USE),
+                    )),
+                );
+            };
+            let value_opt: Option<&str> = segs.get(3).copied();
+            execute_accessibility_action(
+                app_opt,
+                None,
+                selector,
+                action_kind,
+                value_opt,
+                permission_mode,
+            )
+        } else {
+            inspect_accessibility_tree(
+                Some(raw_args),
+                None,
+                DEFAULT_CU_MAX_DEPTH,
+                DEFAULT_CU_MAX_NODES,
+            )
+        };
+        let ok: bool = report.get_ok();
+        let summary: String = report.get_summary().clone();
+        let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
+        let mut res: PluginCommandResult = PluginCommandResult::new(ok, summary);
+        let _: &mut PluginCommandResult = res
+            .set_blocks(blocks)
+            .set_focus_view_id(Some(VIEW_ID_COMPUTER_USE.to_string()));
+        (Some(report), Some(res))
+    }
+
+    /// Formats a typed desktop `xa11y::Error` into an actionable host-aware diagnostic string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Operation context prefix.
+    /// - `&xa11y::Error` - Typed error returned by `xa11y`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Actionable diagnostic message.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[must_use]
+    pub fn format_xa11y_error(context: &str, err: &xa11y::Error) -> String {
+        format_xa11y_error(context, err)
     }
 
     /// Lists running desktop applications visible through the native OS accessibility API.
@@ -214,104 +369,12 @@ impl AgentPlugin for ComputerUsePlugin {
         request: &PluginCommandRequest,
         host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
-        let trigger: String = PluginManifest::normalize_slash_trigger(request.get_trigger());
-        if trigger != CMD_COMPUTER_USE && trigger != CMD_A11Y_ALIAS && trigger != CMD_CU_ALIAS {
-            return None;
+        let (report_opt, result): (Option<ComputerUseReport>, Option<PluginCommandResult>) =
+            Self::run_command_inner(request, host.get_permission_mode());
+        if let Some(report) = report_opt {
+            let _: &mut Self = self.set_last_report(Some(report));
         }
-        let raw_args: &str = request.get_args().trim();
-        let (subcmd, rest): (&str, &str) = match raw_args.split_once(char::is_whitespace) {
-            Some((head, tail)) => (head.trim(), tail.trim()),
-            None => (raw_args, ""),
-        };
-        let sub_lower: String = subcmd.to_ascii_lowercase();
-        let report: ComputerUseReport = if sub_lower.is_empty()
-            || sub_lower == CU_SUBCMD_APPS
-            || sub_lower == CU_SUBCMD_STATUS
-        {
-            list_accessible_apps()
-        } else if sub_lower == CU_SUBCMD_TREE {
-            let mut parts: Vec<&str> = rest
-                .split(CU_DELIMITER_PIPE)
-                .map(str::trim)
-                .filter(|seg: &&str| !seg.is_empty())
-                .collect();
-            let app_opt: Option<&str> = if parts.is_empty() {
-                None
-            } else {
-                Some(parts.remove(0))
-            };
-            let depth: usize = parts
-                .first()
-                .and_then(|d: &&str| d.parse::<usize>().ok())
-                .unwrap_or(DEFAULT_CU_MAX_DEPTH);
-            inspect_accessibility_tree(app_opt, None, depth, DEFAULT_CU_MAX_NODES)
-        } else if sub_lower == CU_SUBCMD_FIND {
-            let segs: Vec<&str> = rest.split(CU_DELIMITER_PIPE).map(str::trim).collect();
-            let (app_opt, selector): (Option<&str>, &str) = if segs.len() >= 2 {
-                (Some(segs[0]), segs[1])
-            } else {
-                (None, rest)
-            };
-            find_accessibility_elements(app_opt, None, selector, DEFAULT_CU_FIND_LIMIT)
-        } else if sub_lower == CU_SUBCMD_ACT {
-            let segs: Vec<&str> = rest.split(CU_DELIMITER_PIPE).map(str::trim).collect();
-            if segs.len() < 3 {
-                return Some(make_callout_result(
-                    false,
-                    format!("Usage: `{CMD_COMPUTER_USE_USAGE}`"),
-                    CU_CALLOUT_TITLE,
-                    format!(
-                        "Provide `<app> | <selector> | <action> [| <value>]`. Usage: {CMD_COMPUTER_USE_USAGE}"
-                    ),
-                    DynamicTone::Warning,
-                    Some(VIEW_ID_COMPUTER_USE),
-                ));
-            }
-            let app_opt: Option<&str> = if segs[0].is_empty() {
-                None
-            } else {
-                Some(segs[0])
-            };
-            let selector: &str = segs[1];
-            let Some(action_kind) = parse_computer_use_action(segs[2]) else {
-                return Some(make_callout_result(
-                    false,
-                    format!("Unknown accessibility action `{}`.", segs[2]),
-                    CU_CALLOUT_TITLE,
-                    format!(
-                        "Unsupported action `{}`. Use press, focus, toggle, set_value, type_text, etc.",
-                        segs[2]
-                    ),
-                    DynamicTone::Warning,
-                    Some(VIEW_ID_COMPUTER_USE),
-                ));
-            };
-            let value_opt: Option<&str> = segs.get(3).copied();
-            execute_accessibility_action(
-                app_opt,
-                None,
-                selector,
-                action_kind,
-                value_opt,
-                host.get_permission_mode(),
-            )
-        } else {
-            inspect_accessibility_tree(
-                Some(raw_args),
-                None,
-                DEFAULT_CU_MAX_DEPTH,
-                DEFAULT_CU_MAX_NODES,
-            )
-        };
-        let ok: bool = report.get_ok();
-        let summary: String = report.get_summary().clone();
-        let blocks: Vec<DynamicUiBlock> = build_computer_use_blocks(&report);
-        let _: &mut Self = self.set_last_report(Some(report));
-        let mut res: PluginCommandResult = PluginCommandResult::new(ok, summary);
-        let _: &mut PluginCommandResult = res
-            .set_blocks(blocks)
-            .set_focus_view_id(Some(VIEW_ID_COMPUTER_USE.to_string()));
-        Some(res)
+        result
     }
 
     /// Executes accessibility Computer Use LLM tools (`computer_use_*`).

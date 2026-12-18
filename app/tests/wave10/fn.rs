@@ -492,7 +492,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
             let (mut stream, _): (TcpStream, SocketAddr) = llm_listener.accept().unwrap();
             let _raw: String = read_full_http_request(&mut stream);
             let sse: String = if step == 0 {
-                let args_payload: &str = "{\"type\":\"webview\",\"title\":\"Example Site\",\"url\":\"https://example.com\",\"auto_open_sheet\":true}";
+                let args_payload: &str = "{\"openui\":\"title = \\\"Example Site\\\"\\nroot = WebView(\\\"https://example.com\\\", \\\"Example Site\\\", 420, true)\"}";
                 let args_escaped: String = to_string(args_payload).unwrap();
                 format!(
                     concat!(
@@ -594,7 +594,7 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(!state.get_dynamic_webview_open().get_untracked());
     let live_app_spec: Value = json!({
-        "type": "live_euv_app",
+        "component": "live_euv_app",
         "app_id": "calc-launcher-1",
         "title": "Dynamic Reactive Calculator",
         "initial_state": {
@@ -648,7 +648,8 @@ fn wave10_live_render_euv_ui_webview_sheet_and_interactive_live_euv_app() {
             ]
         }
     });
-    let live_block: DynamicUiBlock = DynamicUiBlock::parse_payload(&live_app_spec).unwrap();
+    let live_block: DynamicUiBlock =
+        from_str::<DynamicUiBlock>(&live_app_spec.to_string()).unwrap();
     state.push_chat_turn(
         ChatRole::Assistant,
         "Assistant",
@@ -932,39 +933,41 @@ fn wave10_all_viewports_wave10_surfaces_light_dark_ui_consistency_audit() {
         (PlatformKind::MacOs, 1280, 800, SafeAreaInsets::default()),
         (PlatformKind::MacOs, 1920, 1080, SafeAreaInsets::default()),
     ];
-    let live_block: DynamicUiBlock = DynamicUiBlock::parse_payload(&json!({
-        "type": "live_euv_app",
-        "app_id": "audit-widget",
-        "title": "Audit Counter",
-        "initial_state": { "n": 1 },
-        "root": {
-            "type": "column",
-            "gap": 6.0,
-            "children": [
-                { "type": "text", "text": "Counter: {{state.n}}" },
-                {
-                    "type": "row",
-                    "gap": 8.0,
-                    "children": [
-                        { "type": "button", "label": "Inc", "action_id": "inc" },
-                        { "type": "button", "label": "Reset", "action_id": "reset" }
-                    ]
-                }
-            ]
-        },
-        "handlers": {
-            "inc": [{ "op": "increment", "key": "n", "delta": 1 }],
-            "reset": [{ "op": "set_state", "key": "n", "value": 0 }]
-        }
-    }))
+    let live_block: DynamicUiBlock = from_str::<DynamicUiBlock>(
+        &json!({
+            "component": "live_euv_app",
+            "app_id": "audit-widget",
+            "title": "Audit Counter",
+            "initial_state": { "n": 1 },
+            "root": {
+                "type": "column",
+                "gap": 6.0,
+                "children": [
+                    { "type": "text", "text": "Counter: {{state.n}}" },
+                    {
+                        "type": "row",
+                        "gap": 8.0,
+                        "children": [
+                            { "type": "button", "label": "Inc", "action_id": "inc" },
+                            { "type": "button", "label": "Reset", "action_id": "reset" }
+                        ]
+                    }
+                ]
+            },
+            "handlers": {
+                "inc": [{ "op": "increment", "key": "n", "delta": 1 }],
+                "reset": [{ "op": "set_state", "key": "n", "value": 0 }]
+            }
+        })
+        .to_string(),
+    )
     .unwrap();
-    let webview_block: DynamicUiBlock = DynamicUiBlock::parse_payload(&json!({
-        "type": "webview",
-        "title": "Docs Preview",
-        "url": "https://example.com",
-        "auto_open_sheet": false
-    }))
-    .unwrap();
+    let webview_block: DynamicUiBlock = DynamicUiBlock::WebViewSurface {
+        title: "Docs Preview".to_string(),
+        url: "https://example.com".to_string(),
+        height_px: 420.0,
+        auto_open_sheet: false,
+    };
     let mut all_violations: Vec<String> = Vec::new();
     for (platform, vw, vh, safe_area) in viewports.into_iter() {
         ReactiveRuntime::reset();

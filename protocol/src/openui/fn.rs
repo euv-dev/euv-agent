@@ -453,6 +453,7 @@ pub(crate) fn parse_openui_program(raw: &str, streaming: bool) -> OpenUiProgram 
                 if prog.entry_ident.is_empty()
                     && name_owned != OPENUI_STATE_IDENT
                     && name_owned != OPENUI_TITLE_IDENT
+                    && name_owned != OPENUI_APP_ID_IDENT
                     && is_ui_call
                 {
                     prog.entry_ident = name_owned.clone();
@@ -564,6 +565,12 @@ pub(crate) fn compile_openui_to_block(
         }
     }
     ctx.register_named_script_handlers();
+    let explicit_app_id: String = ctx
+        .bindings
+        .get(OPENUI_APP_ID_IDENT)
+        .and_then(|expr: &OpenUiExpr| ctx.resolve_string(expr, 0))
+        .filter(|s: &String| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_OPENUI_APP_ID.to_string());
     let explicit_title: String = ctx
         .bindings
         .get(OPENUI_TITLE_IDENT)
@@ -574,7 +581,7 @@ pub(crate) fn compile_openui_to_block(
         .compile_node(&root_expr, 0)
         .ok_or_else(|| "OpenUI-Lang root expression did not compile to a UI node".to_string())?;
     let block: DynamicUiBlock = DynamicUiBlock::LiveEuvApp {
-        app_id: DEFAULT_OPENUI_APP_ID.to_string(),
+        app_id: explicit_app_id,
         title: explicit_title,
         initial_state: ctx.initial_state,
         root: Box::new(root_node),

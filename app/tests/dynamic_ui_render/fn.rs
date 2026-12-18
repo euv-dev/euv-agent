@@ -164,9 +164,9 @@ fn renders_enriched_live_euv_app_nodes_executes_array_ops_and_client_controls() 
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
-    let payload: Value = from_str(
+    let block: DynamicUiBlock = from_str::<DynamicUiBlock>(
         r##"{
-            "type": "live_euv_app",
+            "component": "live_euv_app",
             "app_id": "studio-rich",
             "title": "GPU Widget Studio",
             "initial_state": {
@@ -245,7 +245,6 @@ fn renders_enriched_live_euv_app_nodes_executes_array_ops_and_client_controls() 
         }"##,
     )
     .unwrap();
-    let block: DynamicUiBlock = DynamicUiBlock::parse_payload(&payload).unwrap();
     let _: bool = state.get_dynamic_blocks().set(vec![block]);
     let stats: FrameStats = app.step_frame().unwrap();
     assert!(stats.get_layout_nodes() > 25);

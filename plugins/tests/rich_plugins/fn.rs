@@ -887,3 +887,48 @@ fn computer_use_plugin_accessibility_tools_commands_permissions_and_toggle_work(
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[test]
+fn computer_use_formats_typed_xa11y_errors_and_executes_without_registry_lock() {
+    let a11y_err: xa11y::Error = xa11y::Error::PermissionDenied {
+        instructions: "Enable Accessibility".to_string(),
+    };
+    let a11y_msg: String = ComputerUsePlugin::format_xa11y_error("ctx", &a11y_err);
+    assert!(a11y_msg.starts_with("ctx: "));
+    assert!(a11y_msg.contains("Accessibility"));
+    let screen_err: xa11y::Error = xa11y::Error::PermissionDenied {
+        instructions: "Enable Screen Recording in settings".to_string(),
+    };
+    let screen_msg: String = ComputerUsePlugin::format_xa11y_error("ctx", &screen_err);
+    assert!(screen_msg.contains("Screen Recording"));
+    let disabled_err: xa11y::Error = xa11y::Error::AccessibilityNotEnabled {
+        app: "DemoApp".to_string(),
+        instructions: "pass flag".to_string(),
+    };
+    let disabled_msg: String = ComputerUsePlugin::format_xa11y_error("ctx", &disabled_err);
+    assert!(disabled_msg.contains("DemoApp"));
+    assert!(disabled_msg.contains("AXManualAccessibility"));
+    let other_msg: String =
+        ComputerUsePlugin::format_xa11y_error("ctx", &xa11y::Error::NoElementBounds);
+    assert!(other_msg.starts_with("ctx: "));
+    let unknown_req: PluginCommandRequest =
+        PluginCommandRequest::new("/other".to_string(), String::new(), "/other".to_string());
+    assert!(ComputerUsePlugin::execute_command(&unknown_req, PermissionMode::AutoSafe).is_none());
+    let bad_act: PluginCommandRequest = PluginCommandRequest::new(
+        "/computer".to_string(),
+        "act Finder".to_string(),
+        "/computer act Finder".to_string(),
+    );
+    let bad_res: PluginCommandResult =
+        ComputerUsePlugin::execute_command(&bad_act, PermissionMode::AutoSafe).unwrap();
+    assert!(!bad_res.get_ok());
+    let bad_verb: PluginCommandRequest = PluginCommandRequest::new(
+        "/computer".to_string(),
+        "act Finder | button | teleport".to_string(),
+        "/computer act Finder | button | teleport".to_string(),
+    );
+    let verb_res: PluginCommandResult =
+        ComputerUsePlugin::execute_command(&bad_verb, PermissionMode::AutoSafe).unwrap();
+    assert!(!verb_res.get_ok());
+}

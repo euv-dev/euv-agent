@@ -88,23 +88,12 @@ pub const SIDEBAR_ORDER_PLUGINS: u16 = 90;
 /// Empty JSON object schema fallback for parameterless tools.
 pub const EMPTY_JSON_OBJECT_SCHEMA: &str = r#"{"type":"object","properties":{}}"#;
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const EUV_AGENT_HOME_DIR_NAME: &str = ".euv-agent";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENV_EUV_AGENT_HOME: &str = "EUV_AGENT_HOME";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENV_HOME: &str = "HOME";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENV_USERPROFILE: &str = "USERPROFILE";
 pub(crate) const KEY_WORKSPACE: &str = "Workspace";
 pub(crate) const KEY_PERMISSION_MODE: &str = "Permission Mode";
 pub(crate) const KEY_ACTIVE_FILE: &str = "Active File";
 pub(crate) const VALUE_NONE: &str = "None";
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const TMP_FILE_SUFFIX: &str = ".tmp";
 pub(crate) const PERM_LABEL_ASK_ALWAYS: &str = "ask_always";
 pub(crate) const PERM_LABEL_PLAN_READ_ONLY: &str = "plan_read_only";
 pub(crate) const PERM_LABEL_ACCEPT_EDITS: &str = "accept_edits";

@@ -44,6 +44,30 @@ pub(crate) fn build_first_party_manifest(
     manifest
 }
 
+/// Builds a center stage [`PluginViewSpec`] launched from Plugins Center and Command Palette without duplicating a sidebar row.
+///
+/// # Arguments
+///
+/// - `&str` - Stable view identifier.
+/// - `&str` - Navigation display title.
+/// - `&str` - Vector icon key.
+/// - `u16` - Ascending sort order.
+///
+/// # Returns
+///
+/// - `PluginViewSpec` - Configured non-sidebar center view specification.
+#[must_use]
+pub(crate) fn make_center_view(id: &str, title: &str, icon: &str, order: u16) -> PluginViewSpec {
+    PluginViewSpec::new(
+        id.to_string(),
+        title.to_string(),
+        icon.to_string(),
+        PluginSlotKind::CenterView,
+        order,
+        false,
+    )
+}
+
 /// Builds a sidebar-visible center stage [`PluginViewSpec`].
 ///
 /// # Arguments
@@ -281,22 +305,7 @@ pub(crate) fn extract_json_f32(raw_json: &str, key: &str) -> Option<f32> {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn resolve_euv_agent_home_dir() -> PathBuf {
-    if let Ok(agent_home) = env::var(ENV_EUV_AGENT_HOME)
-        && !agent_home.trim().is_empty()
-    {
-        return PathBuf::from(agent_home).join(EUV_AGENT_HOME_DIR_NAME);
-    }
-    if let Ok(home) = env::var(ENV_HOME)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home).join(EUV_AGENT_HOME_DIR_NAME);
-    }
-    if let Ok(home) = env::var(ENV_USERPROFILE)
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home).join(EUV_AGENT_HOME_DIR_NAME);
-    }
-    PathBuf::from(EUV_AGENT_HOME_DIR_NAME)
+    AgentConfigStore::default_persistent_data_dir()
 }
 
 /// Returns a deterministic relative `.euv-agent` placeholder path on WebAssembly.

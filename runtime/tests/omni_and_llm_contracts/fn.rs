@@ -257,37 +257,45 @@ fn dynamic_ui_runtime_registry_telemetry_and_run_dynamic_logic_tools_work_end_to
         "call_render".to_string(),
         TOOL_RENDER_EUV_UI.to_string(),
         json!({
-            "type": "live_euv_app",
-            "app_id": "feed_app",
-            "title": "Live Feed",
-            "initial_state": {
-                "items": [
-                    {"id": 1, "name": "Alpha", "score": 40},
-                    {"id": 2, "name": "Beta", "score": 90},
-                    {"id": 3, "name": "Gamma", "score": 70}
-                ],
-                "selected": ""
-            },
-            "root": {
-                "type": "scroll",
-                "id": "feed_list",
-                "scroll_state_key": "feed_scroll",
-                "child": { "type": "text", "text": "Feed" }
-            },
-            "handlers": {
-                "select_top": [
-                    { "op": "sort_items", "key": "items", "by_field": "score", "descending": true },
-                    { "op": "eval_expr", "target_key": "selected", "expr": "items[0].name" },
-                    { "op": "emit_event", "event_type": "custom", "target_id": "feed_list", "payload_expr": "selected" },
-                    { "op": "return", "value_expr": "selected" }
-                ]
-            }
+            "openui": "app_id = \"feed_app\"\ntitle = \"Live Feed\"\nstate = { items: [{ id: 1, name: \"Alpha\", score: 40 }, { id: 2, name: \"Beta\", score: 90 }, { id: 3, name: \"Gamma\", score: 70 }], selected: \"\" }\nroot = Column([Text(\"Feed\")])"
         })
         .to_string(),
     );
     let (render_out, _, _): (String, bool, Option<LlmPendingApproval>) =
         ProviderStepResponse::execute_agent_tool_call(&engine, &render_call);
     assert!(render_out.contains("\"mounted\":true"));
+    let mut initial_state: BTreeMap<String, Value> = engine
+        .get_dynamic_app_snapshot("feed_app")
+        .unwrap()
+        .get_state()
+        .clone();
+    let _: &mut Value = initial_state
+        .entry("selected".to_string())
+        .or_insert_with(|| json!(""));
+    let mut handlers: BTreeMap<String, Vec<DynamicLogicOp>> = BTreeMap::new();
+    let _: Option<Vec<DynamicLogicOp>> = handlers.insert(
+        "select_top".to_string(),
+        vec![
+            DynamicLogicOp::SortItems {
+                key: "items".to_string(),
+                by_field: "score".to_string(),
+                descending: true,
+            },
+            DynamicLogicOp::EvalExpr {
+                target_key: "selected".to_string(),
+                expr: "items[0].name".to_string(),
+            },
+            DynamicLogicOp::EmitEvent {
+                event_type: "custom".to_string(),
+                target_id: "feed_list".to_string(),
+                payload_expr: "selected".to_string(),
+            },
+            DynamicLogicOp::Return {
+                value_expr: "selected".to_string(),
+            },
+        ],
+    );
+    engine.register_dynamic_app("feed_app", "Live Feed", &initial_state, &handlers);
 
     engine.update_dynamic_scroll_metrics(
         "feed_app",

@@ -23,7 +23,7 @@ impl DeepSearchPlugin {
             PluginCapability::SlashCommands,
             PluginCapability::AgentTools,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_DEEPSEARCH,
             DEEPSEARCH_VIEW_TITLE,
             DEEPSEARCH_ICON,

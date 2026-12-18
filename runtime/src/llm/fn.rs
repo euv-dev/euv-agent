@@ -1693,18 +1693,8 @@ pub(crate) fn build_agent_tool_schemas() -> Vec<Value> {
         build_tool_schema(
             TOOL_RENDER_EUV_UI,
             TOOL_DESC_RENDER_EUV_UI,
-            vec![
-                (JKEY_TYPE, JVAL_STRING, PARAM_DESC_UI_TYPE),
-                (JKEY_TITLE, JVAL_STRING, PARAM_DESC_UI_TITLE),
-                (JKEY_URL, JVAL_STRING, PARAM_DESC_UI_URL),
-                (JKEY_HEIGHT_PX, JVAL_NUMBER, PARAM_DESC_UI_HEIGHT_PX),
-                (JKEY_AUTO_OPEN_SHEET, JVAL_BOOLEAN, PARAM_DESC_UI_AUTO_OPEN),
-                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_UI_APP_ID),
-                (JKEY_INITIAL_STATE, JVAL_OBJECT, PARAM_DESC_UI_STATE),
-                (JKEY_ROOT, JVAL_OBJECT, PARAM_DESC_UI_ROOT),
-                (JKEY_HANDLERS, JVAL_OBJECT, PARAM_DESC_UI_HANDLERS),
-            ],
-            &[JKEY_TYPE],
+            vec![(JKEY_OPENUI, JVAL_STRING, PARAM_DESC_UI_OPENUI)],
+            &[JKEY_OPENUI],
         ),
         build_tool_schema(
             TOOL_GET_DYNAMIC_UI_STATE,
@@ -1755,18 +1745,8 @@ pub(crate) fn build_web_client_safe_tool_schemas() -> Vec<Value> {
         build_tool_schema(
             TOOL_RENDER_EUV_UI,
             TOOL_DESC_RENDER_EUV_UI,
-            vec![
-                (JKEY_TYPE, JVAL_STRING, PARAM_DESC_UI_TYPE),
-                (JKEY_TITLE, JVAL_STRING, PARAM_DESC_UI_TITLE),
-                (JKEY_URL, JVAL_STRING, PARAM_DESC_UI_URL),
-                (JKEY_HEIGHT_PX, JVAL_NUMBER, PARAM_DESC_UI_HEIGHT_PX),
-                (JKEY_AUTO_OPEN_SHEET, JVAL_BOOLEAN, PARAM_DESC_UI_AUTO_OPEN),
-                (JKEY_APP_ID, JVAL_STRING, PARAM_DESC_UI_APP_ID),
-                (JKEY_INITIAL_STATE, JVAL_OBJECT, PARAM_DESC_UI_STATE),
-                (JKEY_ROOT, JVAL_OBJECT, PARAM_DESC_UI_ROOT),
-                (JKEY_HANDLERS, JVAL_OBJECT, PARAM_DESC_UI_HANDLERS),
-            ],
-            &[JKEY_TYPE],
+            vec![(JKEY_OPENUI, JVAL_STRING, PARAM_DESC_UI_OPENUI)],
+            &[JKEY_OPENUI],
         ),
         build_tool_schema(
             TOOL_GET_DYNAMIC_UI_STATE,
@@ -2563,16 +2543,15 @@ fn inject_loop_guard_hint(tool_json: &str, hint: &str) -> String {
 ///
 /// - `Result<(DynamicUiBlock, String), String>` - Validated [`DynamicUiBlock`] and compact receipt JSON, or a validation diagnostic.
 pub(crate) fn execute_render_euv_ui_tool(args: &Value) -> Result<(DynamicUiBlock, String), String> {
-    let block: DynamicUiBlock = if let Some(openui_src) = args
-        .get("openui")
-        .or_else(|| args.get("openui_lang"))
+    let Some(openui_src) = args
+        .get(JKEY_OPENUI)
+        .or_else(|| args.get(JKEY_OPENUI_LANG))
         .and_then(Value::as_str)
-        && !openui_src.trim().is_empty()
-    {
-        OpenUiLangParser::compile_to_block(openui_src, false)?
-    } else {
-        DynamicUiBlock::parse_payload(args)?
+        .filter(|src: &&str| !src.trim().is_empty())
+    else {
+        return Err(ERR_INVALID_DYNAMIC_UI_PAYLOAD.to_string());
     };
+    let block: DynamicUiBlock = OpenUiLangParser::compile_to_block(openui_src, false)?;
     let kind: &str = block.component_kind();
     let receipt: Value = json_obj(vec![
         (JKEY_OK, Value::Bool(true)),

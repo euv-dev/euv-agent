@@ -180,33 +180,6 @@ pub(crate) fn default_viewport3d_auto_rotate() -> bool {
     true
 }
 
-/// Strips optional leading/trailing triple-backtick Markdown JSON fences emitted around LLM dynamic UI payloads.
-///
-/// # Arguments
-///
-/// - `&str` - Raw string potentially wrapped in Markdown code fences.
-///
-/// # Returns
-///
-/// - `&str` - Inner JSON text slice ready for `serde_json` parsing.
-#[must_use]
-pub(crate) fn strip_dynamic_ui_json_fence(raw: &str) -> &str {
-    let trimmed: &str = raw.trim();
-    let Some(after_open) = trimmed.strip_prefix(MARKDOWN_FENCE_PREFIX) else {
-        return trimmed;
-    };
-    let body_start: &str = match after_open.find('\n') {
-        Some(nl) => &after_open[nl + 1..],
-        None => after_open,
-    };
-    let body_trimmed: &str = body_start.trim_end();
-    if let Some(without_close) = body_trimmed.strip_suffix(MARKDOWN_FENCE_PREFIX) {
-        without_close.trim()
-    } else {
-        body_trimmed.trim()
-    }
-}
-
 /// Returns `true` when `url` is a syntactically safe non-empty `http://` or `https://` web URL.
 ///
 /// # Arguments
@@ -240,19 +213,16 @@ pub(crate) fn is_valid_dynamic_webview_url(url: &str) -> bool {
 ///
 /// # Returns
 ///
-/// - `bool` - `true` for `euv-ui`, `ui-component`, or `json:ui`.
+/// - `bool` - `true` for `openui`, `openui-lang`, or `openui_lang`.
 #[must_use]
 pub(crate) fn is_dynamic_ui_fence_tag(tag: &str) -> bool {
     let lower: String = tag.trim().to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        FENCE_TAG_OPENUI
-            | FENCE_TAG_OPENUI_LANG
-            | FENCE_TAG_OPENUI_UNDERSCORE
-            | FENCE_TAG_EUV_UI
-            | FENCE_TAG_UI_COMPONENT
-            | FENCE_TAG_JSON_UI
-    )
+    [
+        FENCE_TAG_OPENUI,
+        FENCE_TAG_OPENUI_LANG,
+        FENCE_TAG_OPENUI_UNDERSCORE,
+    ]
+    .contains(&lower.as_str())
 }
 
 /// Recursively validates an [`EuvDynamicNode`] subtree against depth, count, and WebView URL safety invariants.
@@ -443,313 +413,6 @@ pub(crate) fn validate_dynamic_ui_block(block: &DynamicUiBlock) -> Result<(), St
     }
 }
 
-/// Normalizes flexible LLM-emitted JSON node objects (for example `"kind"` alias -> `"type"`).
-///
-/// # Arguments
-///
-/// - `&mut serde_json::Value` - Mutable JSON node value to normalize in place.
-fn normalize_dynamic_node_json(node_val: &mut serde_json::Value) {
-    let Some(obj) = node_val.as_object_mut() else {
-        return;
-    };
-    if !obj.contains_key(PAYLOAD_KEY_TYPE)
-        && let Some(kind_val) = obj.remove(PAYLOAD_KEY_KIND)
-    {
-        let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_TYPE.to_string(), kind_val);
-    }
-    if let Some(serde_json::Value::String(raw_type)) = obj.get(PAYLOAD_KEY_TYPE).cloned() {
-        let lower: String = raw_type.trim().to_ascii_lowercase();
-        let canonical: &str = match lower.as_str() {
-            ALIAS_WEB_VIEW | COMP_KIND_WEBVIEW_SURFACE => ALIAS_WEBVIEW,
-            ALIAS_VSTACK | ALIAS_VBOX => CANON_NODE_COLUMN,
-            ALIAS_HSTACK | ALIAS_HBOX => CANON_NODE_ROW,
-            ALIAS_BTN => CANON_NODE_BUTTON,
-            ALIAS_IF | ALIAS_COND => CANON_NODE_CONDITIONAL,
-            ALIAS_LIST | ALIAS_EACH | ALIAS_FOR_EACH => CANON_NODE_REPEAT,
-            ALIAS_CANVAS_2D => CANON_NODE_CANVAS2D,
-            ALIAS_VIEWPORT_3D | ALIAS_MESH_3D => CANON_NODE_VIEWPORT3D,
-            "3d" => CANON_NODE_VIEWPORT3D,
-            "kv" => CANON_NODE_KEY_VALUE,
-            ALIAS_KPI | ALIAS_METRIC => CANON_NODE_STAT,
-            ALIAS_ACCORDION | ALIAS_DETAILS => CANON_NODE_COLLAPSIBLE,
-            ALIAS_STEPPER => CANON_NODE_STEPS,
-            other => other,
-        };
-        if canonical != raw_type.as_str() {
-            let _: Option<serde_json::Value> = obj.insert(
-                PAYLOAD_KEY_TYPE.to_string(),
-                serde_json::Value::String(canonical.to_string()),
-            );
-        }
-    }
-    if !obj.contains_key(PAYLOAD_KEY_WHEN_EXPR) {
-        for alt_key in [
-            PAYLOAD_KEY_WHEN,
-            PAYLOAD_KEY_CONDITION,
-            PAYLOAD_KEY_CONDITION_EXPR,
-        ]
-        .into_iter()
-        {
-            if let Some(val) = obj.remove(alt_key) {
-                let _: Option<serde_json::Value> =
-                    obj.insert(PAYLOAD_KEY_WHEN_EXPR.to_string(), val);
-                break;
-            }
-        }
-    }
-    if !obj.contains_key(PAYLOAD_KEY_THEN_NODES)
-        && let Some(val) = obj.remove(PAYLOAD_KEY_THEN)
-    {
-        let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_THEN_NODES.to_string(), val);
-    }
-    if !obj.contains_key(PAYLOAD_KEY_ELSE_NODES)
-        && let Some(val) = obj.remove(PAYLOAD_KEY_ELSE)
-    {
-        let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_ELSE_NODES.to_string(), val);
-    }
-    for array_key in [
-        PAYLOAD_KEY_CHILDREN,
-        PAYLOAD_KEY_THEN_NODES,
-        PAYLOAD_KEY_ELSE_NODES,
-    ]
-    .into_iter()
-    {
-        if let Some(serde_json::Value::Array(children)) = obj.get_mut(array_key) {
-            for child in children.iter_mut() {
-                normalize_dynamic_node_json(child);
-            }
-        }
-    }
-    if let Some(template_val) = obj.get_mut(PAYLOAD_KEY_TEMPLATE) {
-        normalize_dynamic_node_json(template_val);
-    }
-    if let Some(serde_json::Value::Array(cmds)) = obj.get_mut(PAYLOAD_KEY_COMMANDS) {
-        for cmd in cmds.iter_mut() {
-            if let Some(cmd_obj) = cmd.as_object_mut()
-                && !cmd_obj.contains_key(PAYLOAD_KEY_OP)
-            {
-                if let Some(alt) = cmd_obj.remove(PAYLOAD_KEY_CMD) {
-                    let _: Option<serde_json::Value> =
-                        cmd_obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
-                } else if let Some(alt) = cmd_obj.remove(PAYLOAD_KEY_TYPE) {
-                    let _: Option<serde_json::Value> =
-                        cmd_obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
-                }
-            }
-        }
-    }
-    if let Some(serde_json::Value::Array(tabs)) = obj.get_mut(PAYLOAD_KEY_TABS) {
-        for pane in tabs.iter_mut() {
-            if let Some(pane_obj) = pane.as_object_mut()
-                && let Some(serde_json::Value::Array(pane_children)) =
-                    pane_obj.get_mut(PAYLOAD_KEY_CHILDREN)
-            {
-                for child in pane_children.iter_mut() {
-                    normalize_dynamic_node_json(child);
-                }
-            }
-        }
-    }
-}
-
-/// Normalizes flexible LLM-emitted JSON logic operation objects (`"action"`/`"type"` alias -> `"op"`).
-///
-/// # Arguments
-///
-/// - `&mut serde_json::Value` - Mutable JSON logic op value to normalize in place.
-fn normalize_dynamic_logic_op_json(op_val: &mut serde_json::Value) {
-    let Some(obj) = op_val.as_object_mut() else {
-        return;
-    };
-    if !obj.contains_key(PAYLOAD_KEY_OP) {
-        if let Some(alt) = obj.remove(PAYLOAD_KEY_ACTION) {
-            let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
-        } else if let Some(alt) = obj.remove(PAYLOAD_KEY_TYPE) {
-            let _: Option<serde_json::Value> = obj.insert(PAYLOAD_KEY_OP.to_string(), alt);
-        }
-    }
-    if let Some(serde_json::Value::String(raw_op)) = obj.get(PAYLOAD_KEY_OP).cloned() {
-        let lower: String = raw_op.trim().to_ascii_lowercase();
-        let canonical: &str = match lower.as_str() {
-            ALIAS_OP_APPEND => CANON_OP_APPEND_ITEM,
-            ALIAS_OP_REMOVE => CANON_OP_REMOVE_ITEM,
-            ALIAS_OP_RESET => CANON_OP_RESET_STATE,
-            other => other,
-        };
-        if canonical != raw_op.as_str() {
-            let _: Option<serde_json::Value> = obj.insert(
-                PAYLOAD_KEY_OP.to_string(),
-                serde_json::Value::String(canonical.to_string()),
-            );
-        }
-    }
-    if let Some(serde_json::Value::Array(then_list)) = obj.get_mut(PAYLOAD_KEY_THEN_OPS) {
-        for item in then_list.iter_mut() {
-            normalize_dynamic_logic_op_json(item);
-        }
-    }
-    if let Some(serde_json::Value::Array(else_list)) = obj.get_mut(PAYLOAD_KEY_ELSE_OPS) {
-        for item in else_list.iter_mut() {
-            normalize_dynamic_logic_op_json(item);
-        }
-    }
-    if let Some(serde_json::Value::Array(body_list)) = obj.get_mut(PAYLOAD_KEY_OPS) {
-        for item in body_list.iter_mut() {
-            normalize_dynamic_logic_op_json(item);
-        }
-    }
-}
-
-/// Unwraps optional `{ "spec": ... }`, `{ "block": ... }`, or `{ "ui": ... }` envelopes (including stringified JSON payloads).
-///
-/// # Arguments
-///
-/// - `&serde_json::Value` - Candidate tool argument or fenced block JSON value.
-///
-/// # Returns
-///
-/// - `Result<Map<String, serde_json::Value>, String>` - Normalized top-level JSON object map.
-fn unwrap_dynamic_ui_object(
-    args: &serde_json::Value,
-) -> Result<Map<String, serde_json::Value>, String> {
-    if let Some(raw_str) = args.as_str() {
-        let clean_str: &str = strip_dynamic_ui_json_fence(raw_str);
-        let parsed: serde_json::Value = from_str::<serde_json::Value>(clean_str)
-            .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
-        return unwrap_dynamic_ui_object(&parsed);
-    }
-    let Some(obj) = args.as_object() else {
-        return Err(ERR_INVALID_DYNAMIC_UI_PAYLOAD.to_string());
-    };
-    for wrapper_key in [PAYLOAD_KEY_SPEC, PAYLOAD_KEY_BLOCK, PAYLOAD_KEY_UI].into_iter() {
-        if !obj.contains_key(PAYLOAD_KEY_COMPONENT)
-            && !obj.contains_key(PAYLOAD_KEY_TYPE)
-            && let Some(inner) = obj.get(wrapper_key)
-        {
-            return unwrap_dynamic_ui_object(inner);
-        }
-    }
-    Ok(obj.clone())
-}
-
-/// Parses and validates a flexible JSON payload from either the `render_euv_ui` tool or a ```` ```euv-ui ```` fenced block into a canonical [`DynamicUiBlock`].
-///
-/// # Arguments
-///
-/// - `&serde_json::Value` - Raw JSON tool arguments or parsed fenced JSON value.
-///
-/// # Returns
-///
-/// - `Result<DynamicUiBlock, String>` - Validated [`DynamicUiBlock`] or human-readable schema error.
-pub(crate) fn parse_dynamic_ui_payload(args: &serde_json::Value) -> Result<DynamicUiBlock, String> {
-    let mut obj: Map<String, serde_json::Value> = unwrap_dynamic_ui_object(args)?;
-    let raw_tag: String = obj
-        .get(PAYLOAD_KEY_COMPONENT)
-        .or_else(|| obj.get(PAYLOAD_KEY_TYPE))
-        .or_else(|| obj.get(PAYLOAD_KEY_KIND))
-        .and_then(|val: &serde_json::Value| val.as_str())
-        .map(|s: &str| s.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    let tag: String = if raw_tag.is_empty() && obj.contains_key(PAYLOAD_KEY_URL) {
-        COMP_KIND_WEBVIEW_SURFACE.to_string()
-    } else if raw_tag.is_empty() && obj.contains_key(PAYLOAD_KEY_ROOT) {
-        COMP_KIND_LIVE_EUV_APP.to_string()
-    } else {
-        raw_tag
-    };
-    if tag == ALIAS_WEBVIEW || tag == ALIAS_WEB_VIEW || tag == COMP_KIND_WEBVIEW_SURFACE {
-        let url: String = obj
-            .get(PAYLOAD_KEY_URL)
-            .and_then(|val: &serde_json::Value| val.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let title_raw: String = obj
-            .get(PAYLOAD_KEY_TITLE)
-            .and_then(|val: &serde_json::Value| val.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let title: String = if title_raw.is_empty() {
-            DEFAULT_DYNAMIC_WEBVIEW_TITLE.to_string()
-        } else {
-            title_raw
-        };
-        let height_px: f32 = obj
-            .get(PAYLOAD_KEY_HEIGHT_PX)
-            .or_else(|| obj.get(PAYLOAD_KEY_HEIGHT))
-            .and_then(|val: &serde_json::Value| val.as_f64())
-            .map(|h: f64| h as f32)
-            .unwrap_or(DEFAULT_DYNAMIC_WEBVIEW_HEIGHT_PX)
-            .clamp(MIN_DYNAMIC_WEBVIEW_HEIGHT_PX, MAX_DYNAMIC_WEBVIEW_HEIGHT_PX);
-        let auto_open_sheet: bool = obj
-            .get(PAYLOAD_KEY_AUTO_OPEN_SHEET)
-            .or_else(|| obj.get(PAYLOAD_KEY_AUTO_OPEN))
-            .and_then(|val: &serde_json::Value| val.as_bool())
-            .unwrap_or(true);
-        let block: DynamicUiBlock = DynamicUiBlock::WebViewSurface {
-            title,
-            url,
-            height_px,
-            auto_open_sheet,
-        };
-        validate_dynamic_ui_block(&block)?;
-        return Ok(block);
-    }
-    if tag == COMP_KIND_LIVE_EUV_APP || tag == ALIAS_LIVE_APP || tag == ALIAS_APP {
-        if !obj.contains_key(PAYLOAD_KEY_INITIAL_STATE)
-            && let Some(state_val) = obj.remove(PAYLOAD_KEY_STATE)
-        {
-            let _: Option<serde_json::Value> =
-                obj.insert(PAYLOAD_KEY_INITIAL_STATE.to_string(), state_val);
-        }
-        if !obj.contains_key(PAYLOAD_KEY_HANDLERS)
-            && let Some(logic_val) = obj.remove(PAYLOAD_KEY_LOGIC)
-        {
-            let _: Option<serde_json::Value> =
-                obj.insert(PAYLOAD_KEY_HANDLERS.to_string(), logic_val);
-        }
-        if let Some(root_val) = obj.get_mut(PAYLOAD_KEY_ROOT) {
-            normalize_dynamic_node_json(root_val);
-        }
-        if let Some(serde_json::Value::Object(handlers_map)) = obj.get_mut(PAYLOAD_KEY_HANDLERS) {
-            for op_list in handlers_map.values_mut() {
-                if let serde_json::Value::Array(ops) = op_list {
-                    for op in ops.iter_mut() {
-                        normalize_dynamic_logic_op_json(op);
-                    }
-                }
-            }
-        }
-        let _: Option<serde_json::Value> = obj.insert(
-            PAYLOAD_KEY_COMPONENT.to_string(),
-            serde_json::Value::String(COMP_KIND_LIVE_EUV_APP.to_string()),
-        );
-        let mut block: DynamicUiBlock = serde_json::from_value(serde_json::Value::Object(obj))
-            .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
-        if let DynamicUiBlock::LiveEuvApp { app_id, title, .. } = &mut block {
-            if app_id.trim().is_empty() {
-                *app_id = DEFAULT_LIVE_APP_ID.to_string();
-            }
-            if title.trim().is_empty() {
-                *title = DEFAULT_LIVE_APP_TITLE.to_string();
-            }
-        }
-        validate_dynamic_ui_block(&block)?;
-        return Ok(block);
-    }
-    if !obj.contains_key(PAYLOAD_KEY_COMPONENT) && !tag.is_empty() {
-        let _: Option<serde_json::Value> = obj.insert(
-            PAYLOAD_KEY_COMPONENT.to_string(),
-            serde_json::Value::String(tag),
-        );
-    }
-    let block: DynamicUiBlock = serde_json::from_value(serde_json::Value::Object(obj))
-        .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
-    validate_dynamic_ui_block(&block)?;
-    Ok(block)
-}
-
 /// Parses an AI response (complete or mid-stream) into ordered Markdown prose and validated native `DynamicUiBlock` segments.
 ///
 /// # Arguments
@@ -792,13 +455,7 @@ pub(crate) fn parse_ai_response_segments(raw_markdown: &str) -> ParsedAiResponse
         } else if trimmed == MARKDOWN_FENCE_PREFIX {
             let payload: String = ui_payload_lines.join("\n");
             let parsed_block: Result<DynamicUiBlock, String> =
-                if OpenUiLangParser::looks_like_openui(&payload) {
-                    OpenUiLangParser::compile_to_block(&payload, false)
-                } else {
-                    from_str::<serde_json::Value>(&payload)
-                        .map_err(|err: Error| err.to_string())
-                        .and_then(|val: serde_json::Value| parse_dynamic_ui_payload(&val))
-                };
+                OpenUiLangParser::compile_to_block(&payload, false);
             match parsed_block {
                 Ok(block) => {
                     segments.push(ParsedResponseSegment::UiBlock(block));
@@ -1905,39 +1562,6 @@ pub(crate) fn find_auto_open_webview(block: &DynamicUiBlock) -> Option<(String, 
         } => find_auto_open_webview_in_node(root, initial_state),
         _ => None,
     }
-}
-
-/// Parses and normalizes a JSON array of [`DynamicLogicOp`] objects emitted by an LLM tool call.
-///
-/// # Arguments
-///
-/// - `&serde_json::Value` - JSON array (or stringified JSON array) of logic operation objects.
-///
-/// # Returns
-///
-/// - `Result<Vec<DynamicLogicOp>, String>` - Validated logic operations bounded by [`MAX_DYNAMIC_LOGIC_OPS`].
-#[cfg(test)]
-pub(crate) fn parse_dynamic_logic_ops_json(
-    raw_ops: &serde_json::Value,
-) -> Result<Vec<DynamicLogicOp>, String> {
-    let mut normalized: serde_json::Value = if let Some(s) = raw_ops.as_str() {
-        from_str::<serde_json::Value>(strip_dynamic_ui_json_fence(s))
-            .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?
-    } else {
-        raw_ops.clone()
-    };
-    if let serde_json::Value::Array(ref mut list) = normalized {
-        for item in list.iter_mut() {
-            normalize_dynamic_logic_op_json(item);
-        }
-    } else {
-        return Err(ERR_INVALID_DYNAMIC_UI_PAYLOAD.to_string());
-    }
-    let ops: Vec<DynamicLogicOp> = serde_json::from_value::<Vec<DynamicLogicOp>>(normalized)
-        .map_err(|err: Error| format!("{ERR_INVALID_DYNAMIC_UI_PAYLOAD}: {err}"))?;
-    let mut total: usize = 0;
-    count_dynamic_logic_ops(&ops, &mut total)?;
-    Ok(ops)
 }
 
 /// Updates a nested dotted or indexed state path (for example `user.profile.score` or `items.0.done`) in place.

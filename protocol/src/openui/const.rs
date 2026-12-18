@@ -16,6 +16,9 @@ pub const OPENUI_STATE_IDENT: &str = "state";
 /// Optional title binding identifier in an OpenUI-Lang program.
 pub const OPENUI_TITLE_IDENT: &str = "title";
 
+/// Optional application identifier binding in an OpenUI-Lang program.
+pub const OPENUI_APP_ID_IDENT: &str = "app_id";
+
 /// Maximum permitted recursive AST expansion depth when resolving hoisted OpenUI-Lang references.
 pub const MAX_OPENUI_EVAL_DEPTH: usize = 24;
 

@@ -958,7 +958,6 @@ pub(crate) fn mount_compact_config_modal(
     let loc: AppLocale = state.active_locale_untracked();
     let visible_title: String = match layer {
         OverlayLayer::SettingsModal => t(loc, I18N_KEY_SHELL_MODAL_SETTINGS).to_string(),
-        OverlayLayer::ModelsModal => t(loc, I18N_KEY_MODELS_TITLE).to_string(),
         OverlayLayer::CommandPalette => t(loc, I18N_KEY_PALETTE_TITLE).to_string(),
         OverlayLayer::ExportModal => t(loc, I18N_KEY_EXPORT_MODAL_TITLE).to_string(),
         OverlayLayer::AttachModal => t(loc, I18N_KEY_ATTACH_MODAL_TITLE).to_string(),
@@ -3462,7 +3461,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                 .get_new_chat_target_picker_open()
                 .set_if_changed(false);
             st_pair_new.close_overlay(OverlayLayer::TabletHistoryDrawer);
-            st_pair_new.push_overlay(OverlayLayer::SettingsModal);
+            st_pair_new.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
             st_pair_new.scan_qr_to_pair_pc();
         };
         let pair_new_lbl: &str = t(picker_loc, I18N_KEY_SHELL_PICKER_PAIR_NEW);
@@ -6288,6 +6287,8 @@ where
             Flex::JustifyContent(JustifyContent::Center)
             Paint::Background(bg)
             Interact::Cursor(CursorIcon::EwResize)
+            Interact::StopScroll(Toggle::On)
+            Interact::StopEvent(Toggle::On)
         }
     };
     let line_style = move || -> Style {
@@ -7161,26 +7162,6 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             }
         },
     );
-    let models_slot: NodeId = mount_lazy_overlay_slot(
-        state,
-        state.get_models_modal_open(),
-        |st: &AgentClientState, tok: ThemeTokens| {
-            let body: NodeId = view! {
-                ModelsModalBody {
-                    state: st.clone()
-                    tokens: tok
-                }
-            };
-            mount_compact_config_modal(
-                st,
-                OverlayLayer::ModelsModal,
-                MOD_MODAL_TITLE,
-                SHELL_OVERLAY_MODELS,
-                body,
-                tok,
-            )
-        },
-    );
     let palette_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_command_palette_open(),
@@ -7224,30 +7205,52 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         .filter(|name: &String| !name.trim().is_empty())
                 })
                 .unwrap_or_else(|| VCALL_TITLE.to_string());
-            let body: NodeId = view! {
-                VoiceCallOverlay {
-                    state: st.clone()
-                    snapshot_sig: st.get_voice_call_snapshot()
-                    speaker_sig: st.get_voice_call_speaker_enabled()
-                    audio_route_sig: st.get_voice_call_audio_route()
-                    elapsed_sig: st.get_voice_call_elapsed_secs()
-                    caller_title: caller_title
-                    on_minimize: move |_: &Event| st_min.minimize_voice_call()
-                    on_toggle_speaker: move |_: &Event| st_spk.toggle_voice_call_speaker()
-                    on_end_call: move |_: &Event| st_end.end_voice_call()
-                    on_toggle_mute: move |_: &Event| st_mute.toggle_voice_call_mute()
-                    on_download_models: move |_: &Event| {
-                        let mut snap: VoiceCallSnapshot =
-                        st_dl.get_voice_call_snapshot().get_untracked();
-                        let _: &mut VoiceCallSnapshot =
-                        snap.set_status_hint(SHELL_VCALL_DOWNLOADING_HINT.to_string());
-                        let _: bool = st_dl.get_voice_call_snapshot().set(snap);
-                        st_dl.download_default_voice_call_models();
+            let st_overlay: AgentClientState = st.clone();
+            let caller_title_eb: String = caller_title;
+            let overlay_eb_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Height::Min(Length::Number(0.0))
+            };
+            let overlay_content = move || -> NodeId {
+                let st_min_c: AgentClientState = st_min.clone();
+                let st_spk_c: AgentClientState = st_spk.clone();
+                let st_end_c: AgentClientState = st_end.clone();
+                let st_mute_c: AgentClientState = st_mute.clone();
+                let st_dl_c: AgentClientState = st_dl.clone();
+                view! {
+                    VoiceCallOverlay {
+                        state: st_overlay.clone()
+                        snapshot_sig: st_overlay.get_voice_call_snapshot()
+                        speaker_sig: st_overlay.get_voice_call_speaker_enabled()
+                        audio_route_sig: st_overlay.get_voice_call_audio_route()
+                        elapsed_sig: st_overlay.get_voice_call_elapsed_secs()
+                        caller_title: caller_title_eb.clone()
+                        on_minimize: move |_: &Event| st_min_c.minimize_voice_call()
+                        on_toggle_speaker: move |_: &Event| st_spk_c.toggle_voice_call_speaker()
+                        on_end_call: move |_: &Event| st_end_c.end_voice_call()
+                        on_toggle_mute: move |_: &Event| st_mute_c.toggle_voice_call_mute()
+                        on_download_models: move |_: &Event| {
+                            let mut snap: VoiceCallSnapshot =
+                                st_dl_c.get_voice_call_snapshot().get_untracked();
+                            let _: &mut VoiceCallSnapshot =
+                                snap.set_status_hint(SHELL_VCALL_DOWNLOADING_HINT.to_string());
+                            let _: bool = st_dl_c.get_voice_call_snapshot().set(snap);
+                            st_dl_c.download_default_voice_call_models();
+                        }
+                        tokens: tok
+                        reduced_motion: reduced
                     }
-                    tokens: tok
-                    reduced_motion: reduced
                 }
             };
+            let mut overlay_boundary: EuvErrorBoundary =
+                EuvErrorBoundary::new(EB_NAME_VOICE_CALL_OVERLAY.to_string(), tok)
+                    .content(overlay_content);
+            let _: &mut EuvErrorBoundary = overlay_boundary.set_style(Some(overlay_eb_style));
+            let body: NodeId = overlay_boundary.mount();
             mount_fullscreen_overlay(
                 st,
                 OverlayLayer::VoiceCallOverlay,
@@ -7259,12 +7262,25 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             )
         },
     );
-    let voice_call_mini_pill: NodeId = view! {
-        VoiceCallMiniPill {
-            state: state.clone()
-            tokens: tokens
+    let st_mini_pill: AgentClientState = state.clone();
+    let mini_pill_eb_style: Style = style! {
+        Layout::Position(Position::Absolute)
+        Width::Size(Length::Auto)
+        Height::Size(Length::Auto)
+    };
+    let mini_pill_content = move || -> NodeId {
+        view! {
+            VoiceCallMiniPill {
+                state: st_mini_pill.clone()
+                tokens: tokens
+            }
         }
     };
+    let mut mini_pill_boundary: EuvErrorBoundary =
+        EuvErrorBoundary::new(EB_NAME_VOICE_CALL_MINI_PILL.to_string(), tokens)
+            .content(mini_pill_content);
+    let _: &mut EuvErrorBoundary = mini_pill_boundary.set_style(Some(mini_pill_eb_style));
+    let voice_call_mini_pill: NodeId = mini_pill_boundary.mount();
     let dynamic_webview_slot: NodeId = mount_lazy_overlay_slot(
         state,
         state.get_dynamic_webview_open(),
@@ -7385,7 +7401,6 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     tablet_history_slot,
                     mobile_files_slot,
                     code_modal_slot,
-                    models_slot,
                     palette_slot,
                     voice_call_slot,
                     voice_call_mini_pill,

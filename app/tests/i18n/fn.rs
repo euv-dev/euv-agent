@@ -357,6 +357,11 @@ fn zh_cn_multi_page_ui_sweep_renders_localized_tabs_plugins_and_workbenches() {
     assert!(
         chat_texts
             .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_NAV_PLUGINS))
+    );
+    assert!(
+        !chat_texts
+            .iter()
             .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_NAV_PEER_BRIDGE))
     );
     state.push_overlay(OverlayLayer::SettingsModal);

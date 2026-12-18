@@ -747,3 +747,445 @@ fn cold_start_recovery_restores_interrupted_tasks_and_terminal_sessions_with_res
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn cold_start_corrupt_config_and_threads_are_quarantined_and_never_overwritten() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("corrupt-quarantine-home");
+    let ws: PathBuf = make_app_temp_dir("corrupt-quarantine-ws");
+    seed_sample_workspace(&ws);
+    let data_dir: PathBuf = home.join(AGENT_CONFIG_DIR_NAME);
+    fs::create_dir_all(&data_dir).unwrap();
+    let cfg_path: PathBuf = data_dir.join(CLIENT_CONFIG_FILE_NAME);
+    let threads_path: PathBuf = resolve_threads_store_path(&cfg_path);
+    let legacy_subagents: PathBuf = data_dir.join(SUBAGENTS_CONFIG_FILE_NAME);
+    let secrets_path: PathBuf =
+        AgentConfigStore::resolve_secrets_vault_path(&cfg_path, &ClientConfigBundle::default());
+    let corrupt_cfg_bytes: &str = "{not-valid-config-json";
+    let corrupt_threads_bytes: &str = "{not-valid-threads-json";
+    let corrupt_secrets_bytes: &str = "{not-valid-secrets-json";
+    fs::write(&cfg_path, corrupt_cfg_bytes).unwrap();
+    fs::write(&threads_path, corrupt_threads_bytes).unwrap();
+    fs::write(&secrets_path, corrupt_secrets_bytes).unwrap();
+    fs::write(&legacy_subagents, "{\"profiles\":[]}").unwrap();
+    let save_err: Result<(ClientConfigBundle, SecretVaultStore), String> =
+        AgentConfigStore::save_bundle(&cfg_path, &ClientConfigBundle::default());
+    assert!(save_err.is_err());
+    assert_eq!(
+        fs::read_to_string(&secrets_path).unwrap(),
+        corrupt_secrets_bytes
+    );
+    let spec1: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app1, state1): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec1, Some(home.clone())).unwrap();
+    assert!(state1.is_config_persist_blocked());
+    assert!(state1.is_threads_persist_blocked());
+    state1.persist_unified_client_config();
+    state1.persist_threads_store();
+    assert_eq!(fs::read_to_string(&cfg_path).unwrap(), corrupt_cfg_bytes);
+    assert_eq!(
+        fs::read_to_string(&threads_path).unwrap(),
+        corrupt_threads_bytes
+    );
+    let mut quarantine_names_1: Vec<String> = Vec::new();
+    for entry in fs::read_dir(&data_dir).unwrap() {
+        let dir_entry: fs::DirEntry = entry.unwrap();
+        let name: String = dir_entry.file_name().to_string_lossy().into_owned();
+        if name.contains(".corrupt.") {
+            quarantine_names_1.push(name);
+        }
+    }
+    assert!(
+        quarantine_names_1
+            .iter()
+            .any(|n: &String| n.starts_with("config.json.corrupt."))
+    );
+    assert!(
+        quarantine_names_1
+            .iter()
+            .any(|n: &String| n.starts_with("threads.json.corrupt."))
+    );
+    let count_1: usize = quarantine_names_1.len();
+    drop(app1);
+    drop(state1);
+    ReactiveRuntime::reset();
+    let spec2: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app2, state2): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec2, Some(home.clone())).unwrap();
+    assert!(state2.is_config_persist_blocked());
+    assert!(state2.is_threads_persist_blocked());
+    let mut count_2: usize = 0;
+    for entry in fs::read_dir(&data_dir).unwrap() {
+        let dir_entry: fs::DirEntry = entry.unwrap();
+        let name: String = dir_entry.file_name().to_string_lossy().into_owned();
+        if name.contains(".corrupt.") {
+            count_2 = count_2.saturating_add(1);
+        }
+    }
+    assert_eq!(count_1, count_2);
+    fs::write(&secrets_path, "{}").unwrap();
+    state2.clear_config_persist_blocked();
+    state2.clear_threads_persist_blocked();
+    assert!(!state2.is_config_persist_blocked());
+    assert!(!state2.is_threads_persist_blocked());
+    state2.persist_unified_client_config();
+    state2.persist_threads_store();
+    assert!(
+        AgentConfigStore::try_load_bundle_strict(&cfg_path)
+            .unwrap()
+            .is_some()
+    );
+    drop(app2);
+    drop(state2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn cold_start_recovers_config_and_threads_from_bak_and_preserves_ask_always() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("bak-recovery-home");
+    let ws: PathBuf = make_app_temp_dir("bak-recovery-ws");
+    seed_sample_workspace(&ws);
+    let spec1: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app1, state1): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec1, Some(home.clone())).unwrap();
+    state1.set_permission_mode(PermissionMode::AskAlways);
+    let mut prefs: UserPreferences = state1.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs
+        .set_custom_system_persona("Recover from bak".to_string())
+        .set_theme_mode("system".to_string());
+    state1.update_preferences(prefs);
+    let saved_thread: AgentConversationThread = AgentConversationThread::new(
+        "thread-bak-1".to_string(),
+        "Recovered Thread".to_string(),
+        "2026-12-18T00:00:00Z".to_string(),
+        vec![ChatMessageData::new(
+            "msg-bak-1".to_string(),
+            ChatRole::User,
+            "You".to_string(),
+            "Hello from bak".to_string(),
+            "00:00".to_string(),
+        )],
+        Vec::new(),
+    );
+    let _: bool = state1.get_threads().set(vec![saved_thread]);
+    let _: bool = state1
+        .get_active_thread_id()
+        .set("thread-bak-1".to_string());
+    state1.persist_threads_store();
+    state1.persist_unified_client_config();
+    let cfg_path: PathBuf = state1.active_client_config_path();
+    let threads_path: PathBuf = state1.active_threads_store_path();
+    let valid_cfg: Vec<u8> = fs::read(&cfg_path).unwrap();
+    let valid_threads: Vec<u8> = fs::read(&threads_path).unwrap();
+    fs::write(AgentConfigStore::backup_path_for(&cfg_path), &valid_cfg).unwrap();
+    fs::write(
+        AgentConfigStore::backup_path_for(&threads_path),
+        &valid_threads,
+    )
+    .unwrap();
+    fs::write(&cfg_path, "{corrupt-primary-cfg").unwrap();
+    fs::write(&threads_path, "{corrupt-primary-threads").unwrap();
+    drop(app1);
+    drop(state1);
+    ReactiveRuntime::reset();
+    let spec2: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app2, state2): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec2, Some(home.clone())).unwrap();
+    assert!(!state2.is_config_persist_blocked());
+    assert!(!state2.is_threads_persist_blocked());
+    assert_eq!(
+        state2
+            .get_user_preferences()
+            .get_untracked()
+            .get_custom_system_persona(),
+        "Recover from bak"
+    );
+    assert_eq!(
+        state2.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::AskAlways
+    );
+    assert_eq!(state2.get_threads().get_untracked().len(), 1);
+    assert_eq!(
+        state2.get_threads().get_untracked()[0].get_title(),
+        "Recovered Thread"
+    );
+    drop(app2);
+    drop(state2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn concurrent_threads_writes_produce_compact_json_and_hot_reload_ignores_empty_config() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("compact-hotreload-home");
+    let ws: PathBuf = make_app_temp_dir("compact-hotreload-ws");
+    seed_sample_workspace(&ws);
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let threads_path: PathBuf = state.active_threads_store_path();
+    let mut handles: Vec<JoinHandle<()>> = Vec::new();
+    for worker_idx in 0..8_u32 {
+        let dst: PathBuf = threads_path.clone();
+        let handle: JoinHandle<()> = spawn(move || {
+            for iter_idx in 0..10_u32 {
+                let tid: String = format!("thread-w{worker_idx}-i{iter_idx}");
+                let entry: AgentConversationThread = AgentConversationThread::new(
+                    tid.clone(),
+                    format!("Worker {worker_idx} Iter {iter_idx}"),
+                    "2026-12-18T00:00:00Z".to_string(),
+                    Vec::new(),
+                    Vec::new(),
+                );
+                let bundle: PersistedThreadsBundle =
+                    PersistedThreadsBundle::new(THREADS_BUNDLE_VERSION, tid, vec![entry]);
+                enqueue_threads_bundle_write(dst.clone(), bundle);
+            }
+        });
+        handles.push(handle);
+    }
+    for handle in handles.into_iter() {
+        handle.join().unwrap();
+    }
+    let final_entry: AgentConversationThread = AgentConversationThread::new(
+        "thread-final".to_string(),
+        "Authoritative Final".to_string(),
+        "2026-12-18T00:00:00Z".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let final_bundle: PersistedThreadsBundle = PersistedThreadsBundle::new(
+        THREADS_BUNDLE_VERSION,
+        "thread-final".to_string(),
+        vec![final_entry],
+    );
+    drain_and_save_threads_bundle(&threads_path, &final_bundle).unwrap();
+    let raw_threads: String = fs::read_to_string(&threads_path).unwrap();
+    assert!(!raw_threads.contains('\n'));
+    let parsed_threads: PersistedThreadsBundle =
+        try_load_threads_bundle(&threads_path).unwrap().unwrap();
+    assert_eq!(parsed_threads.get_active_thread_id(), "thread-final");
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_custom_system_persona("Keep live persona".to_string());
+    state.update_preferences(prefs);
+    let cfg_path: PathBuf = state.active_client_config_path();
+    let saved_cfg_raw: String = fs::read_to_string(&cfg_path).unwrap();
+    let _: bool = state.poll_live_config_hot_reload();
+    fs::write(&cfg_path, "").unwrap();
+    assert!(!state.poll_live_config_hot_reload());
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_custom_system_persona(),
+        "Keep live persona"
+    );
+    fs::remove_file(&cfg_path).unwrap();
+    assert!(!state.poll_live_config_hot_reload());
+    let repaired_raw: String = saved_cfg_raw.replace("Keep live persona", "Repaired persona");
+    fs::write(&cfg_path, repaired_raw).unwrap();
+    assert!(state.poll_live_config_hot_reload());
+    assert!(!state.is_config_persist_blocked());
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_custom_system_persona(),
+        "Repaired persona"
+    );
+    drop(app);
+    drop(state);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn relocate_preserves_system_theme_and_permission_mode_and_blocks_corrupt_target_threads() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let src_home: PathBuf = make_app_temp_dir("relocate-src");
+    let dst_home: PathBuf = make_app_temp_dir("relocate-dst");
+    let ws: PathBuf = make_app_temp_dir("relocate-ws");
+    seed_sample_workspace(&ws);
+    let dst_data_dir: PathBuf = dst_home.join(AGENT_CONFIG_DIR_NAME);
+    fs::create_dir_all(&dst_data_dir).unwrap();
+    let dst_cfg_path: PathBuf = dst_data_dir.join(CLIENT_CONFIG_FILE_NAME);
+    let mut dst_bundle: ClientConfigBundle = ClientConfigBundle::default();
+    let mut dst_prefs: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = dst_prefs.set_theme_mode("system".to_string());
+    let _: &mut ClientConfigBundle = dst_bundle
+        .set_preferences(dst_prefs)
+        .set_permission_mode(PermissionMode::PlanReadOnly);
+    let _: (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::save_bundle(&dst_cfg_path, &dst_bundle).unwrap();
+    let dst_threads_path: PathBuf = resolve_threads_store_path(&dst_cfg_path);
+    fs::write(&dst_threads_path, "{corrupt-target-threads").unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(src_home.clone())).unwrap();
+    let mut src_prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = src_prefs.set_theme_mode("dark".to_string());
+    state.update_preferences(src_prefs);
+    let _: String = state.relocate_persistent_home(&dst_home).unwrap();
+    assert_eq!(
+        state.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::System
+    );
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::PlanReadOnly
+    );
+    assert!(state.is_threads_persist_blocked());
+    state.persist_threads_store();
+    assert_eq!(
+        fs::read_to_string(&dst_threads_path).unwrap(),
+        "{corrupt-target-threads"
+    );
+    drop(app);
+    drop(state);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&src_home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dst_home);
+}
+
+#[test]
+fn storage_loaders_cover_empty_dir_bak_legacy_and_secret_vault_edges() {
+    let dir: PathBuf = make_app_temp_dir("storage-edges");
+    let threads_dir: PathBuf = dir.join("threads_is_dir");
+    fs::create_dir_all(&threads_dir).unwrap();
+    assert!(try_load_threads_bundle(&threads_dir).is_err());
+    let empty_threads: PathBuf = dir.join("empty_threads.json");
+    fs::write(&empty_threads, "   ").unwrap();
+    assert!(try_load_threads_bundle(&empty_threads).is_err());
+    let valid_entry: AgentConversationThread = AgentConversationThread::new(
+        "t-bak".to_string(),
+        "Bak".to_string(),
+        "2026-12-18T00:00:00Z".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let bak_bundle: PersistedThreadsBundle = PersistedThreadsBundle::new(
+        THREADS_BUNDLE_VERSION,
+        "t-bak".to_string(),
+        vec![valid_entry],
+    );
+    let bak_path: PathBuf = AgentConfigStore::backup_path_for(&empty_threads);
+    save_threads_bundle(&bak_path, &bak_bundle).unwrap();
+    assert!(try_load_threads_bundle(&empty_threads).unwrap().is_some());
+    let empty_valid_bundle: PersistedThreadsBundle =
+        PersistedThreadsBundle::new(THREADS_BUNDLE_VERSION, String::new(), Vec::new());
+    let empty_valid_path: PathBuf = dir.join("empty_valid_threads.json");
+    save_threads_bundle(&empty_valid_path, &empty_valid_bundle).unwrap();
+    assert!(
+        try_load_threads_bundle(&empty_valid_path)
+            .unwrap()
+            .is_none()
+    );
+    let cfg_dir: PathBuf = dir.join("cfg_is_dir");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    assert!(AgentConfigStore::try_load_bundle_strict(&cfg_dir).is_err());
+    let empty_cfg: PathBuf = dir.join("empty_config.json");
+    fs::write(&empty_cfg, "").unwrap();
+    assert!(AgentConfigStore::try_load_bundle_strict(&empty_cfg).is_err());
+    let (fallback_bundle, _): (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::load_bundle(&empty_cfg);
+    assert!(fallback_bundle.get_models().get_profiles().is_empty());
+    let legacy_dir: PathBuf = dir.join("legacy_bad_secrets");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy_cfg: PathBuf = legacy_dir.join(CLIENT_CONFIG_FILE_NAME);
+    let legacy_secrets: PathBuf =
+        AgentConfigStore::resolve_secrets_vault_path(&legacy_cfg, &ClientConfigBundle::default());
+    fs::write(legacy_dir.join(PREFERENCES_FILE_NAME), "{}").unwrap();
+    fs::write(&legacy_secrets, "{corrupt-secrets").unwrap();
+    let _: (ClientConfigBundle, SecretVaultStore) = AgentConfigStore::load_bundle(&legacy_cfg);
+    assert_eq!(
+        fs::read_to_string(&legacy_secrets).unwrap(),
+        "{corrupt-secrets"
+    );
+    let mut vault_ok: SecretVaultStore = SecretVaultStore::default();
+    let _: Option<String> = vault_ok
+        .get_mut_secrets()
+        .insert("k1".to_string(), "v1".to_string());
+    let vault_path: PathBuf = dir.join("secrets_recover.json");
+    let vault_bak: PathBuf = AgentConfigStore::backup_path_for(&vault_path);
+    AgentConfigStore::save_secret_vault(&vault_bak, &vault_ok).unwrap();
+    fs::write(&vault_path, "{corrupt-vault").unwrap();
+    let recovered_vault: SecretVaultStore = AgentConfigStore::load_secret_vault(&vault_path);
+    assert_eq!(
+        recovered_vault.get_secrets().get("k1").map(String::as_str),
+        Some("v1")
+    );
+    let vault_as_dir: PathBuf = dir.join("vault_dir");
+    fs::create_dir_all(&vault_as_dir).unwrap();
+    assert!(
+        AgentConfigStore::load_secret_vault(&vault_as_dir)
+            .get_secrets()
+            .is_empty()
+    );
+    let blocker_file: PathBuf = dir.join("not_a_dir");
+    fs::write(&blocker_file, b"x").unwrap();
+    assert!(
+        AgentConfigStore::write_file_atomically(
+            &blocker_file.join("child.json"),
+            b"{}",
+            None,
+            false
+        )
+        .is_err()
+    );
+    let copy_src: PathBuf = dir.join("copy_src");
+    let copy_dst: PathBuf = dir.join("copy_dst");
+    fs::create_dir_all(&copy_src).unwrap();
+    fs::write(copy_src.join("keep.json"), b"ok").unwrap();
+    fs::write(copy_src.join("skip.tmp.123.1"), b"no").unwrap();
+    fs::write(copy_src.join("skip.corrupt.999"), b"no").unwrap();
+    let copied: usize = AgentConfigStore::copy_dir_non_destructive(&copy_src, &copy_dst).unwrap();
+    assert_eq!(copied, 1);
+    assert!(!copy_dst.join("skip.tmp.123.1").exists());
+    assert!(!copy_dst.join("skip.corrupt.999").exists());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

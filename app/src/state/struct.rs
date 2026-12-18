@@ -341,6 +341,10 @@ pub struct PersistentStoragePaths {
     pub(crate) headless_isolated: bool,
     /// When `true`, a caller explicitly overrode `model_config_path` via `set_model_config_path` and expects legacy mirror writes.
     pub(crate) custom_model_config_path_override: bool,
+    /// When `true`, an existing `config.json` failed to load/parse and automatic overwrites are blocked until an explicit user mutation/import.
+    pub(crate) config_persist_blocked: bool,
+    /// When `true`, an existing `threads.json` failed to load/parse and automatic overwrites are blocked until an explicit user thread action.
+    pub(crate) threads_persist_blocked: bool,
 }
 
 /// Shared reactive application state unifying the single-page Codex PC & Mobile workspace, multi-thread history, code tree/preview, progressive rules, permissions/YOLO, peer interop, and Antigravity Swarm.
@@ -348,12 +352,12 @@ pub struct PersistentStoragePaths {
 pub struct AgentClientState {
     /// Active reactive theme controller supporting all 17 `euv-ui` schemes in Light and Dark modes.
     pub(crate) theme: UiThemeState,
-    /// Unified Peer Interop & 17-Scheme Settings modal open signal.
+    /// Unified Settings modal open signal.
     #[get(type(copy))]
     pub(crate) settings_modal_open: Signal<bool>,
-    /// Custom Model & Provider Configuration modal open signal.
+    /// Active tab index (`0=General`, `1=Models`, `2=Agent`) inside the unified Settings modal.
     #[get(type(copy))]
-    pub(crate) models_modal_open: Signal<bool>,
+    pub(crate) settings_active_tab: Signal<usize>,
     /// Shared mutable persistent storage paths synchronized across all clones during hot relocation.
     #[debug(skip)]
     #[get(skip)]
@@ -523,6 +527,16 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) remote_mirror_rx: RemoteMirrorReceiver,
+    /// Non-blocking receiver delivering background remote peer sync events without stalling the UI thread on TCP.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) remote_events_poll_rx: RemoteEventsPollReceiver,
+    /// Non-blocking receiver delivering off-thread computer-use accessibility command results without holding `plugin_registry` write lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_computer_use_rx: PendingComputerUseReceiver,
     /// Reactive execution target (`Local` vs `RemotePc { pc_id, pc_name }`) of the currently active conversation thread.
     #[get(type(copy))]
     pub(crate) active_thread_target: Signal<ThreadExecutionTarget>,
@@ -1098,9 +1112,6 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) deferred_startup_rx: Rc<RefCell<Option<Receiver<DeferredStartupResult>>>>,
-    /// Baseline default permission posture assigned to newly created isolated conversation threads (never inherits YOLO from another thread).
-    #[get(type(copy))]
-    pub(crate) default_permission_mode: PermissionMode,
     /// Authoritative per-thread isolated session registry guaranteeing YOLO, Swarm, drafts, attachments, and inspector state never bleed across sessions.
     #[debug(skip)]
     #[get(skip)]

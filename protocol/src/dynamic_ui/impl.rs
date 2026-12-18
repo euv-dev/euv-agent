@@ -586,19 +586,6 @@ impl DynamicUiBlock {
         parse_ai_response_segments(raw_markdown)
     }
 
-    /// Parses and validates a flexible JSON payload from either the `render_euv_ui` tool or a ```` ```euv-ui ```` fenced block into a canonical [`DynamicUiBlock`].
-    ///
-    /// # Arguments
-    ///
-    /// - `&serde_json::Value` - Raw JSON tool arguments or parsed fenced JSON value.
-    ///
-    /// # Returns
-    ///
-    /// - `Result<DynamicUiBlock, String>` - Validated [`DynamicUiBlock`] or human-readable schema error.
-    pub fn parse_payload(args: &serde_json::Value) -> Result<DynamicUiBlock, String> {
-        parse_dynamic_ui_payload(args)
-    }
-
     /// Resolves a string expression or `{{state.key}}` template to a concrete string value.
     ///
     /// # Arguments

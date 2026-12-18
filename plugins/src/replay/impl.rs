@@ -24,7 +24,7 @@ impl ReplayPlugin {
             PluginCapability::AgentTools,
             PluginCapability::LifecycleHooks,
         ];
-        let views: Vec<PluginViewSpec> = vec![make_sidebar_view(
+        let views: Vec<PluginViewSpec> = vec![make_center_view(
             VIEW_ID_REPLAY,
             REPLAY_VIEW_TITLE,
             REPLAY_ICON,
