@@ -39,3 +39,13 @@ pub(crate) fn default_code_viewer_width_px() -> f32 {
 pub(crate) fn default_max_subagents() -> usize {
     DEFAULT_MAX_SUBAGENTS
 }
+
+/// Returns the default compaction keep-ratio percentage (`35%`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `u8` - Default percentage of context preserved verbatim during compaction.
+#[must_use]
+pub(crate) fn default_auto_compact_keep_ratio_pct() -> u8 {
+    DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT
+}

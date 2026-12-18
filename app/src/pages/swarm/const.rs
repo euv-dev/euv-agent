@@ -94,6 +94,7 @@ pub(crate) const SWARM_ROW_READONLY_DESC: &str =
     "Enforce PlanReadOnly permission mode (blocks file writes and mutating shell commands)";
 pub(crate) const SWARM_BTN_SAVE_PROFILE: &str = "Save Profile";
 pub(crate) const SWARM_BTN_SPAWN_SHORT: &str = "Spawn";
+pub(crate) const SWARM_BTN_EDIT_SHORT: &str = "Edit";
 pub(crate) const SWARM_BTN_DELETE_SHORT: &str = "Delete";
 pub(crate) const SWARM_BTN_CANCEL_SHORT: &str = "Cancel";
 pub(crate) const SWARM_BTN_REFRESH_SHORT: &str = "Refresh";

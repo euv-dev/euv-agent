@@ -161,3 +161,57 @@ pub(crate) const VIEWPORT3D_INIT_YAW: f32 = 0.62;
 
 /// Initial camera pitch angle in radians for `EuvDynamicNode::Viewport3d`.
 pub(crate) const VIEWPORT3D_INIT_PITCH: f32 = 0.44;
+
+/// Compact game control button label pausing the interactive canvas tick loop.
+pub(crate) const BTN_GAME_PAUSE: &str = "Pause";
+
+/// Compact game control button label resuming the interactive canvas tick loop.
+pub(crate) const BTN_GAME_PLAY: &str = "Play";
+
+/// Compact game control button label resetting the interactive canvas state.
+pub(crate) const BTN_GAME_RESET: &str = "Reset";
+
+/// Key event payload field name for interactive `Canvas2d` keyboard handlers.
+pub(crate) const GAME_EVENT_KEY_FIELD: &str = "key";
+
+/// Frame delta time field name (seconds) for interactive `Canvas2d` tick handlers.
+pub(crate) const GAME_EVENT_DT_FIELD: &str = "dt";
+
+/// Logical width field name for interactive `Canvas2d` pointer handlers.
+pub(crate) const GAME_EVENT_WIDTH_FIELD: &str = "width";
+
+/// Logical height field name for interactive `Canvas2d` pointer handlers.
+pub(crate) const GAME_EVENT_HEIGHT_FIELD: &str = "height";
+
+/// Canonical keyboard name for Up arrow key events inside sandboxed game scripts.
+pub(crate) const GAME_KEY_ARROW_UP: &str = "ArrowUp";
+
+/// Canonical keyboard name for Down arrow key events inside sandboxed game scripts.
+pub(crate) const GAME_KEY_ARROW_DOWN: &str = "ArrowDown";
+
+/// Canonical keyboard name for Left arrow key events inside sandboxed game scripts.
+pub(crate) const GAME_KEY_ARROW_LEFT: &str = "ArrowLeft";
+
+/// Canonical keyboard name for Right arrow key events inside sandboxed game scripts.
+pub(crate) const GAME_KEY_ARROW_RIGHT: &str = "ArrowRight";
+
+/// Canonical keyboard name for Space bar events inside sandboxed game scripts.
+pub(crate) const GAME_KEY_SPACE: &str = "Space";
+
+/// Canonical keyboard name for Enter key events inside sandboxed game scripts.
+pub(crate) const GAME_KEY_ENTER: &str = "Enter";
+
+/// Canonical keyboard name for Escape key events inside sandboxed game scripts.
+pub(crate) const GAME_KEY_ESCAPE: &str = "Escape";
+
+/// Compact touch D-pad glyph for Left direction.
+pub(crate) const GAME_DPAD_LEFT: &str = "◀";
+
+/// Compact touch D-pad glyph for Up direction.
+pub(crate) const GAME_DPAD_UP: &str = "▲";
+
+/// Compact touch D-pad glyph for Down direction.
+pub(crate) const GAME_DPAD_DOWN: &str = "▼";
+
+/// Compact touch D-pad glyph for Right direction.
+pub(crate) const GAME_DPAD_RIGHT: &str = "▶";

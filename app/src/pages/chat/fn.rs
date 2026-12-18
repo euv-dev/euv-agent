@@ -4106,10 +4106,13 @@ fn mount_reasoning_card(
     };
     let body_text_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let body_text_for_build: Rc<Cell<Option<NodeId>>> = Rc::clone(&body_text_cell);
+    let scroll_node_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let scroll_node_for_build: Rc<Cell<Option<NodeId>>> = Rc::clone(&scroll_node_cell);
     let scroll_for_build: Option<(String, ReasoningScrollMap)> = scroll_state.clone();
     let build_reasoning_body = move || -> Vec<NodeId> {
         if !local_expanded_sig.get() {
             body_text_for_build.set(None);
+            scroll_node_for_build.set(None);
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
@@ -4169,6 +4172,7 @@ fn mount_reasoning_card(
             }
         };
         body_text_for_build.set(Some(reasoning_text_node));
+        scroll_node_for_build.set(Some(reasoning_scroll_node));
         if let Some((ref scroll_key, ref scroll_map)) = scroll_for_build {
             let saved_pt_opt: Option<Point> = {
                 scroll_map
@@ -4246,6 +4250,7 @@ fn mount_reasoning_card(
     let h_vis: SceneHandle = ctx.get_scene().clone();
     let h_txt: SceneHandle = ctx.get_scene().clone();
     let body_text_for_eff: Rc<Cell<Option<NodeId>>> = Rc::clone(&body_text_cell);
+    let scroll_node_for_eff: Rc<Cell<Option<NodeId>>> = Rc::clone(&scroll_node_cell);
     let (card_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let is_exp: bool = local_expanded_sig.get();
@@ -4286,6 +4291,7 @@ fn mount_reasoning_card(
             let next_sum: String = format!("· {count_now} {CHAT_REASONING_CHARS_SUFFIX}");
             let trimmed_body: String = live_text.trim().to_string();
             let body_nid_opt: Option<NodeId> = body_text_for_eff.get();
+            let scroll_nid_opt: Option<NodeId> = scroll_node_for_eff.get();
             h_txt.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(snode) = tree.get_node_mut(summary_node) {
@@ -4299,6 +4305,18 @@ fn mount_reasoning_card(
                         let _: &mut SceneNode = bnode.set_kind(NodeKind::Text(trimmed_body));
                         let dirty: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
                         tree.mark_dirty(bnid, dirty | DIRTY_PAINT);
+                    }
+                    if let Some(snid) = scroll_nid_opt
+                        && let Some(snode) = tree.get_node(snid)
+                    {
+                        let lb: LayoutBox = snode.get_layout_box();
+                        let cur_y: f32 = lb.get_scroll_offset().get_y();
+                        let vp_h: f32 = lb.get_content_bounds().get_height();
+                        let content_h: f32 = lb.get_content_size().get_height();
+                        let max_y: f32 = (content_h - vp_h).max(0.0);
+                        if max_y > 0.0 && (cur_y <= 2.0 || cur_y + vp_h >= content_h - 48.0) {
+                            tree.set_scroll_offset(snid, Point::new(0.0, max_y));
+                        }
                     }
                 },
                 (),
@@ -4879,19 +4897,148 @@ fn mount_primary_chat_message_bubble(
     mounted_msg
 }
 
-/// Mounts a reactive continuation assistant Markdown bubble backed by persistent content and streaming signals so live token deltas update in place.
+/// Splits a live streaming assistant Markdown buffer into clean prose (with fenced `openui`/`euv-ui` blocks stripped) and progressively parsed native [`DynamicUiBlock`] entries.
 ///
 /// # Arguments
 ///
-/// - `Signal<String>` - Persistent reactive Markdown prose content signal.
-/// - `Signal<bool>` - Persistent reactive streaming indicator signal.
-/// - `&AgentClientState` - Shared reactive client state for code-block copy logging.
+/// - `&str` - Raw streaming Markdown content.
+///
+/// # Returns
+///
+/// - `(String, Vec<DynamicUiBlock>)` - Clean prose Markdown and compiled progressive dynamic UI blocks.
+#[must_use]
+pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<DynamicUiBlock>) {
+    if !raw.contains("```") {
+        return (raw.to_string(), Vec::new());
+    }
+    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(raw);
+    if parsed.get_ui_block_count() == 0 && !parsed.get_has_pending_ui_stream() {
+        return (raw.to_string(), Vec::new());
+    }
+    let mut prose_parts: Vec<String> = Vec::new();
+    let mut blocks: Vec<DynamicUiBlock> = Vec::new();
+    for seg in parsed.get_segments().iter() {
+        match seg {
+            ParsedResponseSegment::Markdown(md) => {
+                if !md.trim().is_empty() {
+                    prose_parts.push(md.clone());
+                }
+            }
+            ParsedResponseSegment::UiBlock(blk) => {
+                if !matches!(blk, DynamicUiBlock::ApprovalGate { .. }) {
+                    blocks.push(blk.clone());
+                }
+            }
+            ParsedResponseSegment::StreamingUiPlaceholder { .. } => {}
+        }
+    }
+    (prose_parts.join("\n\n"), blocks)
+}
+
+/// Derives a clean prose signal and a live progressive `DynamicUiBlockView` host container from a raw streaming text segment signal.
+///
+/// # Arguments
+///
+/// - `Signal<String>` - Raw streaming Markdown text signal.
+/// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted continuation bubble wrapper handle.
+/// - `(Signal<String>, NodeId)` - Prose-only Markdown signal and mounted progressive OpenUI container node.
 #[must_use]
+fn mount_streaming_openui_host(
+    raw_sig: Signal<String>,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+) -> (Signal<String>, NodeId) {
+    let init_raw: String = raw_sig.get_untracked();
+    let (init_prose, init_blocks): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui(&init_raw);
+    let init_has_blocks: bool = !init_blocks.is_empty();
+    let prose_sig: Signal<String> = Signal::new(init_prose);
+    let blocks_sig: Signal<Vec<DynamicUiBlock>> = Signal::new(init_blocks);
+    let host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
+        if init_has_blocks { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
+    };
+    let host_node: NodeId = view! {
+        column {
+            style: host_style
+        }
+    };
+    let st_dyn: AgentClientState = state.clone();
+    let mut ctx: Context = Context::current();
+    let scene_vis: SceneHandle = ctx.get_scene().clone();
+    let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let cur: String = raw_sig.get();
+            let (next_prose, next_blocks): (String, Vec<DynamicUiBlock>) =
+                split_streaming_markdown_and_openui(&cur);
+            let _: bool = prose_sig.set_if_changed(next_prose);
+            let _: bool = blocks_sig.set_if_changed(next_blocks);
+        })
+    });
+    ctx.bind_children(host_node, move || -> Vec<NodeId> {
+        let cur_blocks: Vec<DynamicUiBlock> = blocks_sig.get();
+        let next_disp: Display = if cur_blocks.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        scene_vis.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(host_node) {
+                    let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                    if layout.get_display() != next_disp {
+                        let _: &mut LayoutStyle = layout.set_display(next_disp);
+                        tree.mark_dirty(host_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                }
+            },
+            (),
+        );
+        if cur_blocks.is_empty() {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        cur_blocks
+            .into_iter()
+            .map(|blk: DynamicUiBlock| {
+                view! {
+                    DynamicUiBlockView {
+                        block: blk
+                        state: st_dyn.clone()
+                        tokens: live_tok
+                    }
+                }
+            })
+            .collect()
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(host_node, sync_scope);
+        },
+        (),
+    );
+    (prose_sig, host_node)
+}
+
+/// Body of the `mount_timeline_continuation_bubble_reactive` free function.
+///
+/// # Arguments
+///
+/// - `Signal<String>` - A `Signal<String>` parameter.
+/// - `Signal<bool>` - A `Signal<bool>` parameter.
+/// - `&AgentClientState` - Shared reference to a `AgentClientState`.
+/// - `ThemeTokens` - A `ThemeTokens` parameter.
+///
+/// # Returns
+///
+/// - `NodeId` - A `NodeId` value.
 fn mount_timeline_continuation_bubble_reactive(
     content_sig: Signal<String>,
     streaming_sig: Signal<bool>,
@@ -4901,10 +5048,12 @@ fn mount_timeline_continuation_bubble_reactive(
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_surf: SurfaceColors = pal.surface(SurfaceRole::Card);
+    let (prose_sig, openui_host): (Signal<String>, NodeId) =
+        mount_streaming_openui_host(content_sig, state, tokens);
     let st_copy: AgentClientState = state.clone();
     let md_node: NodeId = view! {
         EuvStreamingMarkdown {
-            content: content_sig
+            content: prose_sig
             is_streaming: streaming_sig
             tokens: tokens
             code_blocks_collapsed_by_default: true
@@ -4928,6 +5077,7 @@ fn mount_timeline_continuation_bubble_reactive(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
+        Space::Gap(Length::Number(SPACE_SM))
         Flex::Shrink(FlexFactor::None)
         Paint::Background(COLOR_TRANSPARENT)
     };
@@ -4938,6 +5088,7 @@ fn mount_timeline_continuation_bubble_reactive(
                 style: bubble_style
                 { md_node }
             }
+            { openui_host }
         }
     };
     adapt_ultra_narrow_chat_bubble(wrapper);
@@ -5785,6 +5936,7 @@ pub(crate) fn build_session_call_topology_for_state(
                 .unwrap_or_default()
         });
     let active_target: ThreadExecutionTarget = state.get_active_thread_target().get();
+    let active_thread_id: String = state.get_active_thread_id().get();
     state.get_progressive_state().track();
     records_sig.with_ref(|records: &Vec<AgentCallRecord>| {
         live_calls_sig.with_ref(|live_calls: &Vec<AgentCallRecord>| {
@@ -5798,7 +5950,12 @@ pub(crate) fn build_session_call_topology_for_state(
                             swarm_snap,
                             a2a_peers,
                         );
-                    for sub in state.list_subagent_tasks().into_iter() {
+                    for sub in state.list_subagent_tasks().into_iter().filter(
+                        |task: &AsyncSubAgentTaskRecord| {
+                            let tid: &str = task.get_thread_id().as_str();
+                            tid.is_empty() || tid == active_thread_id.as_str()
+                        },
+                    ) {
                         let raw_name: String = if sub.get_agent_name().trim().is_empty() {
                             sub.get_task_id().clone()
                         } else {
@@ -6513,9 +6670,9 @@ fn paint_agent_call_topology_canvas(
 /// - `AgentCallTopologyGraph` - Initial topology graph snapshot to display immediately.
 /// - `&AgentClientState` - Shared reactive client state backing node selection.
 /// - `Memo<AgentCallTopologyGraph>` - Deduplicated reactive topology graph memo (`PartialEq`-guarded).
-/// - `f32` - Minimum logical canvas width in pixels.
-/// - `f32` - Minimum logical canvas height in pixels.
+/// - `Size` - Minimum logical canvas dimensions (`width`, `height`) in pixels.
 /// - `Option<Style>` - Optional scroll viewport container style (`Some` in fullscreen preview for 2D pan/scroll, `None` inline to avoid nested scroll regions).
+/// - `bool` - `true` when mounted fullscreen so the canvas stretches dynamically to fill viewport width and height.
 /// - `ThemeTokens` - Active live design tokens.
 ///
 /// # Returns
@@ -6526,11 +6683,13 @@ fn mount_live_topology_viewport(
     initial_graph: AgentCallTopologyGraph,
     state: &AgentClientState,
     graph_memo: Memo<AgentCallTopologyGraph>,
-    min_canvas_w: f32,
-    min_canvas_h: f32,
+    min_canvas_size: Size,
     scroll_style_opt: Option<Style>,
+    fill_viewport: bool,
     tokens: ThemeTokens,
 ) -> (NodeId, NodeId) {
+    let min_canvas_w: f32 = min_canvas_size.get_width();
+    let min_canvas_h: f32 = min_canvas_size.get_height();
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let loc: AppLocale = state.active_locale_untracked();
     let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
@@ -6712,6 +6871,7 @@ fn mount_live_topology_viewport(
         });
     }
     let scene_sync: SceneHandle = ctx.get_scene().clone();
+    let vp_size_sig: Signal<Size> = ctx.get_viewport_size();
     let first_sync: Cell<bool> = Cell::new(true);
     let prev_memo_graph: RefCell<AgentCallTopologyGraph> =
         RefCell::new(ReactiveRuntime::untracked(|| graph_memo.get()));
@@ -6721,6 +6881,11 @@ fn mount_live_topology_viewport(
             let next_sel: Option<String> = selected_topo_sig.get();
             let next_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let next_key: ThemeKey = next_tok.key();
+            let live_vp: Size = if fill_viewport {
+                vp_size_sig.get()
+            } else {
+                Size::default()
+            };
             if first_sync.replace(false) {
                 return;
             }
@@ -6740,16 +6905,26 @@ fn mount_live_topology_viewport(
                 false
             };
             let theme_changed: bool = last_theme_key.replace(next_key) != next_key;
-            if !graph_changed && !sel_changed && !theme_changed {
-                return;
-            }
+            let eff_min_w: f32 = if fill_viewport {
+                (live_vp.get_width() - SPACE_MD * 2.0).max(min_canvas_w)
+            } else {
+                min_canvas_w
+            };
+            let eff_min_h: f32 = if fill_viewport {
+                (live_vp.get_height() - 180.0).max(min_canvas_h)
+            } else {
+                min_canvas_h
+            };
             let next_size: Size = {
                 let g_ref: Ref<'_, AgentCallTopologyGraph> = shared_graph.borrow();
-                compute_topology_dag_canvas_size(&g_ref, min_canvas_w, min_canvas_h)
+                compute_topology_dag_canvas_size(&g_ref, eff_min_w, eff_min_h)
             };
             let (prev_w, prev_h): (f32, f32) = last_dag_size.get();
             let size_changed: bool = (next_size.get_width() - prev_w).abs() > 0.5
                 || (next_size.get_height() - prev_h).abs() > 0.5;
+            if !graph_changed && !sel_changed && !theme_changed && !size_changed {
+                return;
+            }
             if size_changed {
                 last_dag_size.set((next_size.get_width(), next_size.get_height()));
             }
@@ -6957,9 +7132,9 @@ pub(crate) fn render_agent_call_topology_panel(
         initial_graph.clone(),
         state,
         graph_memo,
-        min_canvas_w,
-        viewport_h,
+        Size::new(min_canvas_w, viewport_h),
         Some(inline_scroll_style),
+        false,
         tokens,
     );
     let selected_topo_sig: Signal<Option<String>> = state.get_selected_topology_node_id();
@@ -9214,6 +9389,8 @@ pub(crate) fn render_chat_panel(
         };
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let paired_pcs_snap: Vec<PairedPcProfile> = paired_pcs_sig.get();
+        let peer_health_snap: BTreeMap<String, bool> = st_remote_bar.get_remote_peer_health().get();
+        let is_offline: bool = peer_health_snap.get(pc_id.as_str()).copied() == Some(false);
         let cur_loc: AppLocale = locale_sig.get();
         let lp: ThemePalette = live_tok.get_palette();
         let lg: ThemeGeometry = live_tok.get_geometry();
@@ -9226,8 +9403,18 @@ pub(crate) fn render_chat_panel(
         let prefix_lbl: &str = t(cur_loc, I18N_KEY_CHAT_REMOTE_BAR_PREFIX);
         let isolated_lbl: &str = t(cur_loc, I18N_KEY_CHAT_REMOTE_BAR_ISOLATED);
         let return_lbl: String = t(cur_loc, I18N_KEY_CHAT_REMOTE_RETURN_LOCAL).to_string();
-        let banner_text: String = format!("{prefix_lbl}: {pc_name} · {isolated_lbl}");
-        let bar_bg: Color = ThemeTokens::blend_over(lp.get_primary().with_alpha(20), lp.get_card());
+        let offline_lbl: &str = t(cur_loc, I18N_KEY_CHAT_REMOTE_OFFLINE);
+        let banner_text: String = if is_offline {
+            format!("{prefix_lbl}: {pc_name} · {offline_lbl}")
+        } else {
+            format!("{prefix_lbl}: {pc_name} · {isolated_lbl}")
+        };
+        let accent_c: Color = if is_offline {
+            lp.get_destructive()
+        } else {
+            lp.get_primary()
+        };
+        let bar_bg: Color = ThemeTokens::blend_over(accent_c.with_alpha(22), lp.get_card());
         let bar_fg: Color = lp.readable_foreground_with(lp.get_foreground(), bar_bg);
         let bar_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -9238,7 +9425,7 @@ pub(crate) fn render_chat_panel(
             Space::Gap(Length::Number(SPACE_XS))
             Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
             Paint::Background(bar_bg)
-            Paint::Border(Border::new(lg.get_border_width(), lp.get_primary().with_alpha(96)))
+            Paint::Border(Border::new(lg.get_border_width(), accent_c.with_alpha(110)))
             Paint::Radius(Length::Number(lg.get_radius_md()))
             Flex::Shrink(FlexFactor::None)
         };
@@ -9250,6 +9437,12 @@ pub(crate) fn render_chat_panel(
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
+        };
+        let right_actions_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
         };
         let bar_txt_style: Style = style! {
             Text::Size(Length::Number(12.0))
@@ -9270,9 +9463,40 @@ pub(crate) fn render_chat_panel(
                 label: return_lbl
                 tokens: live_tok
                 outline()
+                small()
                 style: return_btn_style
                 on_click: move |_: &Event| {
                     st_return.return_to_local_thread();
+                }
+            }
+        };
+        let action_cluster: NodeId = if is_offline {
+            let st_reconn: AgentClientState = st_remote_bar.clone();
+            let reconn_pc_id: String = pc_id.clone();
+            let reconn_btn: NodeId = view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_CHAT_REMOTE_RECONNECT).to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    style: return_btn_style
+                    on_click: move |_: &Event| {
+                        st_reconn.probe_remote_peer_health(&reconn_pc_id);
+                    }
+                }
+            };
+            view! {
+                row {
+                    style: right_actions_style
+                    { reconn_btn }
+                    { return_btn }
+                }
+            }
+        } else {
+            view! {
+                row {
+                    style: right_actions_style
+                    { return_btn }
                 }
             }
         };
@@ -9282,7 +9506,7 @@ pub(crate) fn render_chat_panel(
             let model_badge: NodeId = view! {
                 EuvBadge {
                     label: remote_model
-                    tone: EuvTone::Primary
+                    tone: if is_offline { EuvTone::Destructive } else { EuvTone::Primary }
                     tokens: live_tok
                 }
             };
@@ -9298,7 +9522,7 @@ pub(crate) fn render_chat_panel(
                         { model_badge }
                         { remote_pill }
                     }
-                    { return_btn }
+                    { action_cluster }
                 }
             }
         } else {
@@ -9313,7 +9537,7 @@ pub(crate) fn render_chat_panel(
                         }
                         { remote_pill }
                     }
-                    { return_btn }
+                    { action_cluster }
                 }
             }
         };
@@ -9780,6 +10004,12 @@ pub(crate) fn render_chat_panel(
                                             .or_insert_with(|| Signal::new(is_active_tail))
                                     };
                                     if Some(seg_idx) == first_text_idx {
+                                        let (prose_sig, openui_host): (Signal<String>, NodeId) =
+                                            mount_streaming_openui_host(
+                                                seg_content_sig,
+                                                &st_live_copy,
+                                                live_tok,
+                                            );
                                         let st_copy: AgentClientState = st_live_copy.clone();
                                         let live_item_style: Style = style! {
                                             Flex::Shrink(FlexFactor::None)
@@ -9787,7 +10017,7 @@ pub(crate) fn render_chat_panel(
                                         let live_msg: NodeId = view! {
                                             EuvChatMessage {
                                                 role: ChatRole::Assistant
-                                                content: seg_content_sig
+                                                content: prose_sig
                                                 is_streaming: seg_streaming_sig
                                                 tokens: live_tok
                                                 message_id: CHAT_STREAMING_MSG_ID
@@ -9807,6 +10037,7 @@ pub(crate) fn render_chat_panel(
                                         };
                                         adapt_ultra_narrow_chat_bubble(live_msg);
                                         nodes.push(live_msg);
+                                        nodes.push(openui_host);
                                     } else {
                                         nodes.push(mount_timeline_continuation_bubble_reactive(
                                             seg_content_sig,
@@ -12050,8 +12281,18 @@ pub(crate) fn render_chat_panel(
                     chrome_hidden_now,
                     chat_host_platform,
                 );
-            let base_top_pad: f32 = compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform);
-            let next_top_pad: f32 = if mode_active_now { 4.0 } else { base_top_pad };
+            let is_remote_now: bool = active_target_sig.get().is_remote();
+            let base_top_pad: f32 = if chrome_hidden_now {
+                4.0
+            } else {
+                compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform)
+            };
+            let remote_extra_pad: f32 = if is_remote_now { 48.0 } else { 0.0 };
+            let next_top_pad: f32 = if mode_active_now {
+                4.0 + remote_extra_pad
+            } else {
+                base_top_pad + remote_extra_pad
+            };
             let next_sym_pad: f32 = compute_chat_symmetric_chrome_pad(vp_now, safe, is_compact);
             let next_pop_max_h: f32 =
                 AgentSafeSync::clamp_f32(vp_now.get_height() * 0.52, 180.0, 460.0);
@@ -12483,18 +12724,22 @@ pub(crate) fn render_topology_fullscreen_modal(
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Center)
         Layout::Overflow(Overflow::Scroll)
         Interact::StopScroll(Toggle::On)
         Paint::Background(lp.get_background())
         Space::Padding(Edges::all(SPACE_MD))
     };
+    let vp_now: Size = Context::current().get_viewport_size().get_untracked();
+    let fs_min_w: f32 = (vp_now.get_width() - SPACE_MD * 2.0).max(720.0);
+    let fs_min_h: f32 = (vp_now.get_height() - 180.0).max(400.0);
     let (scroll_node, _): (NodeId, NodeId) = mount_live_topology_viewport(
         initial_graph,
         state,
         graph_memo,
-        720.0,
-        400.0,
+        Size::new(fs_min_w, fs_min_h),
         Some(scroll_style),
+        true,
         tokens,
     );
     let st_footer: AgentClientState = state.clone();

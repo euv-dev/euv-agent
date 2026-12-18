@@ -16,3 +16,18 @@ pub(crate) type DynamicLogicExecutionContext<'a> = (
     &'a str,
     &'a str,
 );
+
+/// Borrowed shared handler, initial-state, loop-local, and app-identity refs passed into `Canvas2d` / `GameCanvas` event dispatchers.
+pub(crate) type CanvasScriptCtxRefs<'a> = (
+    &'a Rc<BTreeMap<String, Vec<DynamicLogicOp>>>,
+    &'a Rc<BTreeMap<String, Value>>,
+    &'a Rc<BTreeMap<String, Value>>,
+    &'a Rc<(String, String)>,
+);
+
+/// Reactive signal triple `(running, app_state, toast)` driving an interactive `Canvas2d` / `GameCanvas` tick loop.
+pub(crate) type CanvasGameSignals = (
+    Signal<bool>,
+    Signal<BTreeMap<String, Value>>,
+    Signal<String>,
+);

@@ -119,7 +119,7 @@ pub const VOICE_VAD_DEFAULT_THRESHOLD: f32 = 0.025;
 pub const VOICE_STREAM_MIN_SENTENCE_CHARS: usize = 8;
 
 /// Minimum CJK characters before flushing the opening voice-call clause on a micro-pause.
-pub const VOICE_CALL_FIRST_CLAUSE_MIN_CJK: usize = 4;
+pub const VOICE_CALL_FIRST_CLAUSE_MIN_CJK: usize = 6;
 
 /// Minimum ASCII characters before flushing the opening voice-call clause on a micro-pause.
 pub const VOICE_CALL_FIRST_CLAUSE_MIN_ASCII: usize = 14;
@@ -128,7 +128,7 @@ pub const VOICE_CALL_FIRST_CLAUSE_MIN_ASCII: usize = 14;
 pub const VOICE_CALL_FIRST_CLAUSE_MIN_WORDS: usize = 3;
 
 /// Maximum characters buffered before force-breaking the opening voice-call clause on a safe boundary.
-pub const VOICE_CALL_FIRST_CLAUSE_MAX_CHARS: usize = 18;
+pub const VOICE_CALL_FIRST_CLAUSE_MAX_CHARS: usize = 24;
 
 /// Minimum characters before splitting continuation clauses on soft punctuation (`，`, `,`, `；`, `;`).
 pub const VOICE_CALL_CONT_MIN_CHARS: usize = 18;

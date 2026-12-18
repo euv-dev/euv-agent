@@ -1,0 +1,53 @@
+use super::*;
+
+/// Zero-IO, fuel-bounded sandboxed micro-VM executing dynamic `LiveEuvApp` logic and 2D game/canvas draw scripts without client compilation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DynamicScriptVm;
+
+/// Structured outcome produced by executing one sandboxed script against a reactive state map.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct DynamicScriptExecResult {
+    /// Mutated reactive application state map after script completion.
+    pub(crate) next_state: BTreeMap<String, serde_json::Value>,
+    /// Optional explicit return value emitted by `return expr;`.
+    pub(crate) return_value: Option<serde_json::Value>,
+    /// Optional live toast notification message emitted via `toast("...")`.
+    pub(crate) toast_message: Option<String>,
+    /// Vector draw commands produced when the script invoked `clear`/`rect`/`circle`/`line`/`text`.
+    pub(crate) draw_commands: Vec<DynamicCanvas2dCommand>,
+    /// Total VM instruction steps consumed during execution (always `<= SCRIPT_VM_MAX_STEPS`).
+    #[get(type(copy))]
+    pub(crate) steps_used: usize,
+}
+
+/// Recursive-descent parser cursor over a slice of [`ScriptToken`] values.
+pub(crate) struct ScriptParser<'a> {
+    /// Input token slice.
+    pub(crate) tokens: &'a [ScriptToken],
+    /// Current token read index.
+    pub(crate) pos: usize,
+    /// Current recursive nesting depth guard.
+    pub(crate) depth: usize,
+}
+
+/// Mutable runtime execution frame holding bounded fuel, scoped locals, reactive state, event context, and canvas draw output.
+pub(crate) struct ScriptExecEnv {
+    /// Mutable reactive state map (`state.*`).
+    pub(crate) state: BTreeMap<String, serde_json::Value>,
+    /// Immutable interaction event map (`event.*`).
+    pub(crate) event: BTreeMap<String, serde_json::Value>,
+    /// Scoped local variable frames (`let x = ...`).
+    pub(crate) scopes: Vec<BTreeMap<String, serde_json::Value>>,
+    /// Logical canvas dimensions `(width, height)`.
+    pub(crate) canvas_size: (f32, f32),
+    /// Accumulated 2D GPU vector draw commands.
+    pub(crate) draw_commands: Vec<DynamicCanvas2dCommand>,
+    /// Optional toast notice emitted via `toast(...)`.
+    pub(crate) toast_message: Option<String>,
+    /// Deterministic PRNG state for `rand()` / `rand_int(...)`.
+    pub(crate) rng_state: u64,
+    /// Consumed VM instruction fuel counter.
+    pub(crate) steps: usize,
+    /// Current execution nesting depth.
+    pub(crate) depth: usize,
+}

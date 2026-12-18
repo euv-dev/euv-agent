@@ -918,6 +918,7 @@ fn mount_general_tab(
     };
     let output_level_section: NodeId = mount_output_level_section(state, tokens, output_level_idx);
     let workspace_section: NodeId = mount_workspace_switcher_section(state, tokens);
+    let new_session_section: NodeId = mount_new_session_defaults_section(state, tokens);
     let col_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -931,6 +932,128 @@ fn mount_general_tab(
             { mode_section }
             { output_level_section }
             { workspace_section }
+            { new_session_section }
+        }
+    }
+}
+
+/// Mounts the Tier-2 New-Session Defaults section configuring workspace, permission mode, and model defaults applied to newly created conversations without mutating existing sessions.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted New-Session Defaults section handle.
+#[must_use]
+fn mount_new_session_defaults_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
+    let init_defs: NewSessionDefaults = state
+        .get_user_preferences()
+        .get_untracked()
+        .get_new_session_defaults()
+        .clone();
+    let ws_draft: Signal<String> = Signal::new(init_defs.get_default_workspace_path().clone());
+    let model_draft: Signal<String> = Signal::new(init_defs.get_default_model_profile_id().clone());
+    let init_perm_idx: usize = match init_defs.get_default_permission_mode() {
+        PermissionMode::PlanReadOnly => 1,
+        PermissionMode::Yolo => 2,
+        _ => 0,
+    };
+    let perm_idx: Signal<usize> = Signal::new(init_perm_idx);
+    let st_save: AgentClientState = state.clone();
+    let on_save = move |_: &Event| {
+        let mut prefs: UserPreferences = st_save.get_user_preferences().get_untracked();
+        let mut defs: NewSessionDefaults = prefs.get_new_session_defaults().clone();
+        let chosen_perm: PermissionMode = match perm_idx.get_untracked() {
+            1 => PermissionMode::PlanReadOnly,
+            2 => PermissionMode::Yolo,
+            _ => PermissionMode::AskAlways,
+        };
+        let _: &mut NewSessionDefaults = defs
+            .set_default_workspace_path(ws_draft.get_untracked().trim().to_string())
+            .set_default_model_profile_id(model_draft.get_untracked().trim().to_string())
+            .set_default_permission_mode(chosen_perm);
+        let _: &mut UserPreferences = prefs.set_new_session_defaults(defs);
+        st_save.update_preferences(prefs);
+    };
+    let save_btn_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let save_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_SETTINGS_NEW_SESSION_SAVE).to_string()
+            tokens: tokens
+            small()
+            style: save_btn_style
+            on_click: on_save
+        }
+    };
+    let ws_input: NodeId = view! {
+        EuvInput {
+            value: ws_draft
+            placeholder: SET_NEW_SESSION_WS_PLACEHOLDER.to_string()
+            tokens: tokens
+            trailing: save_btn
+        }
+    };
+    let ws_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_NEW_SESSION_WS).to_string()
+            error: String::new()
+            control: ws_input
+            tokens: tokens
+        }
+    };
+    let model_input: NodeId = view! {
+        EuvInput {
+            value: model_draft
+            placeholder: SET_NEW_SESSION_MODEL_PLACEHOLDER.to_string()
+            tokens: tokens
+        }
+    };
+    let model_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_NEW_SESSION_MODEL).to_string()
+            error: String::new()
+            control: model_input
+            tokens: tokens
+        }
+    };
+    let perm_seg: NodeId = view! {
+        EuvSegmented {
+            options: vec![
+                SET_PERM_OPT_ASK.to_string(),
+                SET_PERM_OPT_PLAN.to_string(),
+                SET_PERM_OPT_YOLO.to_string(),
+            ]
+            selected: perm_idx
+            tokens: tokens
+        }
+    };
+    let perm_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_NEW_SESSION_PERM).to_string()
+            error: String::new()
+            control: perm_seg
+            tokens: tokens
+        }
+    };
+    let no_shrink: Style = style! {
+        Flex::Shrink(FlexFactor::None)
+    };
+    view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SETTINGS_SEC_NEW_SESSION).to_string()
+            subtitle: t(loc, I18N_KEY_SETTINGS_NEW_SESSION_SUB)
+            tokens: tokens
+            style: no_shrink
+            { ws_field }
+            { model_field }
+            { perm_field }
         }
     }
 }
@@ -1089,7 +1212,7 @@ fn mount_output_level_section(
 /// - `ThemeTokens` - Active design tokens.
 /// - `Signal<String>` - Reactive persona editor text signal.
 /// - `Signal<bool>` - Reactive auto-compact enabled switch signal.
-/// - `(Signal<String>, Signal<String>, Signal<String>)` - `(compact_threshold_draft, compact_keep_draft, max_subagents_draft)` numeric input signals.
+/// - `[Signal<String>; 4]` - `[compact_threshold_draft, compact_keep_draft, compact_keep_ratio_draft, max_subagents_draft]` numeric input signals.
 ///
 /// # Returns
 ///
@@ -1099,13 +1222,14 @@ fn mount_agent_safety_tab(
     tokens: ThemeTokens,
     persona_draft: Signal<String>,
     auto_compact_checked: Signal<bool>,
-    numeric_drafts: (Signal<String>, Signal<String>, Signal<String>),
+    numeric_drafts: [Signal<String>; 4],
 ) -> NodeId {
-    let (compact_threshold_draft, compact_keep_draft, max_subagents_draft): (
-        Signal<String>,
-        Signal<String>,
-        Signal<String>,
-    ) = numeric_drafts;
+    let [
+        compact_threshold_draft,
+        compact_keep_draft,
+        compact_keep_ratio_draft,
+        max_subagents_draft,
+    ]: [Signal<String>; 4] = numeric_drafts;
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let msgs_sig: Signal<Vec<ChatMessageData>> = state.get_chat_messages();
     let tele_sig: Signal<String> = state.get_composer_telemetry();
@@ -1168,6 +1292,12 @@ fn mount_agent_safety_tab(
         SET_FIELD_COMPACT_KEEP_PLACEHOLDER,
         tokens,
     );
+    let keep_ratio_field: NodeId = mount_numeric_setting_field(
+        t(loc, I18N_KEY_SETTINGS_FIELD_KEEP_RATIO),
+        compact_keep_ratio_draft,
+        SET_FIELD_COMPACT_KEEP_RATIO_PLACEHOLDER,
+        tokens,
+    );
     let subagents_field: NodeId = mount_numeric_setting_field(
         t(loc, I18N_KEY_SETTINGS_FIELD_MAX_SUBAGENTS),
         max_subagents_draft,
@@ -1200,6 +1330,10 @@ fn mount_agent_safety_tab(
             column {
                 style: num_cell_style
                 { keep_field }
+            }
+            column {
+                style: num_cell_style
+                { keep_ratio_field }
             }
             column {
                 style: num_cell_style
@@ -1315,6 +1449,7 @@ fn mount_agent_safety_tab(
             { persona_field }
         }
     };
+    let roles_section: NodeId = mount_subagent_roles_section(state, tokens);
     let col_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -1326,6 +1461,419 @@ fn mount_agent_safety_tab(
             style: col_style
             { persona_section }
             { compact_section }
+            { roles_section }
+        }
+    }
+}
+
+/// Mounts the Sub-Agent Role Profiles configuration section inside Settings -> Agent & Safety, enabling creation, editing, toggling, and deletion of multi-role identities callable as sub-agents.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted Sub-Agent Roles section handle.
+#[must_use]
+fn mount_subagent_roles_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
+    let profiles_sig: Signal<SubAgentConfigStore> =
+        Signal::new(state.subagent_scheduler().config_store_snapshot());
+    let role_name: Signal<String> = Signal::new(String::new());
+    let role_identity: Signal<String> = Signal::new(String::new());
+    let role_model: Signal<String> = Signal::new(String::new());
+    let role_prompt: Signal<String> = Signal::new(String::new());
+    let role_readonly: Signal<bool> = Signal::new(false);
+    let mount_tpl: &dyn Fn(&'static str, &'static str) -> NodeId =
+        &|label: &'static str, kind: &'static str| -> NodeId {
+            let st_tpl: AgentClientState = state.clone();
+            let on_tpl = move |_: &Event| {
+                let tpl: SubAgentProfile = SwarmSession::starter_subagent_template(kind);
+                let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+                next.upsert_profile(tpl.clone());
+                let clean: SubAgentConfigStore = next.sanitized();
+                st_tpl.subagent_scheduler().define_dynamic_profile(tpl);
+                st_tpl.save_subagent_config_store(clean.clone());
+                let _: bool = profiles_sig.set(clean);
+            };
+            view! {
+                EuvButton {
+                    label: label.to_string()
+                    tokens: tokens
+                    outline()
+                    small()
+                    fill(true)
+                    on_click: on_tpl
+                }
+            }
+        };
+    let tpl_grid: NodeId = view! {
+        EuvResponsiveGrid {
+            tokens: tokens
+            cols_compact: 2
+            cols_medium: 4
+            cols_expanded: 4
+            gap: SPACE_XS
+            children: vec![
+                mount_tpl(SWARM_BTN_TPL_RESEARCHER, SUBAGENT_TEMPLATE_RESEARCHER),
+                mount_tpl(SWARM_BTN_TPL_CODER, SUBAGENT_TEMPLATE_CODER),
+                mount_tpl(SWARM_BTN_TPL_REVIEWER, SUBAGENT_TEMPLATE_REVIEWER),
+                mount_tpl(SWARM_BTN_TPL_VERIFIER, SUBAGENT_TEMPLATE_VERIFIER),
+            ]
+        }
+    };
+    let st_list: AgentClientState = state.clone();
+    let build_role_cards = move || -> Vec<NodeId> {
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let lp: ThemePalette = cur_tok.get_palette();
+        let lg: ThemeGeometry = cur_tok.get_geometry();
+        let cur_loc: AppLocale = st_list.active_locale_untracked();
+        let store: SubAgentConfigStore = profiles_sig.get();
+        if store.get_profiles().is_empty() {
+            let empty_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.0))
+                Text::Color(lp.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
+            };
+            return vec![view! {
+                text {
+                    style: empty_style
+                    { t(cur_loc, I18N_KEY_SETTINGS_ROLES_EMPTY) }
+                }
+            }];
+        }
+        let mut cards: Vec<NodeId> = Vec::with_capacity(store.get_profiles().len());
+        for prof in store.get_profiles().iter() {
+            let name_style: Style = style! {
+                Text::Size(Length::Number(12.5))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(lp.get_foreground())
+            };
+            let desc_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.5))
+                Text::Color(lp.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
+            };
+            let role_badge: NodeId = view! {
+                EuvBadge {
+                    label: prof.get_role().clone()
+                    tone: EuvTone::Primary
+                    tokens: cur_tok
+                }
+            };
+            let enabled_badge: NodeId = view! {
+                EuvBadge {
+                    label: if prof.get_enabled() {
+                        SET_ROLE_BADGE_ON.to_string()
+                    } else {
+                        SET_ROLE_BADGE_OFF.to_string()
+                    }
+                    tone: if prof.get_enabled() {
+                        EuvTone::Success
+                    } else {
+                        EuvTone::Neutral
+                    }
+                    tokens: cur_tok
+                }
+            };
+            let prof_edit: SubAgentProfile = prof.clone();
+            let on_edit = move |_: &Event| {
+                let _: bool = role_name.set(prof_edit.get_name().clone());
+                let _: bool = role_identity.set(prof_edit.get_role().clone());
+                let _: bool = role_model.set(prof_edit.get_model_profile_id().clone());
+                let _: bool = role_prompt.set(prof_edit.get_system_prompt().clone());
+                let _: bool = role_readonly.set(prof_edit.get_read_only());
+            };
+            let edit_btn: NodeId = view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_SETTINGS_ROLES_EDIT).to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    fill(true)
+                    on_click: on_edit
+                }
+            };
+            let tog_name: String = prof.get_name().clone();
+            let st_tog: AgentClientState = st_list.clone();
+            let on_toggle = move |_: &Event| {
+                let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+                if let Some(target) = next
+                    .get_mut_profiles()
+                    .iter_mut()
+                    .find(|p: &&mut SubAgentProfile| p.get_name().as_str() == tog_name.as_str())
+                {
+                    let flipped: bool = !target.get_enabled();
+                    let _: &mut SubAgentProfile = target.set_enabled(flipped);
+                }
+                let clean: SubAgentConfigStore = next.sanitized();
+                st_tog.save_subagent_config_store(clean.clone());
+                let _: bool = profiles_sig.set(clean);
+            };
+            let toggle_btn: NodeId = view! {
+                EuvButton {
+                    label: if prof.get_enabled() {
+                        SET_ROLE_BADGE_OFF.to_string()
+                    } else {
+                        SET_ROLE_BADGE_ON.to_string()
+                    }
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    fill(true)
+                    on_click: on_toggle
+                }
+            };
+            let del_name: String = prof.get_name().clone();
+            let st_del: AgentClientState = st_list.clone();
+            let on_del = move |_: &Event| {
+                let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+                let _: bool = next.remove_profile(&del_name);
+                let _: bool = st_del.subagent_scheduler().remove_profile(&del_name);
+                let clean: SubAgentConfigStore = next.sanitized();
+                st_del.save_subagent_config_store(clean.clone());
+                let _: bool = profiles_sig.set(clean);
+            };
+            let del_btn: NodeId = view! {
+                EuvButton {
+                    label: t(cur_loc, I18N_KEY_SETTINGS_ROLES_DELETE).to_string()
+                    tokens: cur_tok
+                    outline()
+                    small()
+                    fill(true)
+                    on_click: on_del
+                }
+            };
+            let head_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+            };
+            let act_cell_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+            };
+            let act_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+            };
+            let card_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::all(SPACE_SM))
+                Paint::Background(lp.get_background())
+                Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+                Paint::Radius(Length::Number(lg.get_radius_md()))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let model_caption: &str = if prof.get_model_profile_id().is_empty() {
+                SWARM_LABEL_INHERIT_MODEL
+            } else {
+                prof.get_model_profile_id().as_str()
+            };
+            let meta_line: String = if prof.get_system_prompt().is_empty() {
+                model_caption.to_string()
+            } else {
+                format!("{model_caption} · {}", prof.get_system_prompt())
+            };
+            let card: NodeId = view! {
+                column {
+                    style: card_style
+                    row {
+                        style: head_style
+                        text {
+                            style: name_style
+                            { format!("@{}", prof.get_name()) }
+                        }
+                        { role_badge }
+                        { enabled_badge }
+                    }
+                    text {
+                        style: desc_style
+                        { meta_line }
+                    }
+                    row {
+                        style: act_row_style
+                        column {
+                            style: act_cell_style
+                            { edit_btn }
+                        }
+                        column {
+                            style: act_cell_style
+                            { toggle_btn }
+                        }
+                        column {
+                            style: act_cell_style
+                            { del_btn }
+                        }
+                    }
+                }
+            };
+            cards.push(card);
+        }
+        cards
+    };
+    let list_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let list_host: NodeId = view! {
+        column {
+            style: list_style
+            bind_children: build_role_cards
+        }
+    };
+    let name_in: NodeId = view! {
+        EuvInput {
+            value: role_name
+            placeholder: SWARM_PLACEHOLDER_PROF_NAME.to_string()
+            tokens: tokens
+        }
+    };
+    let name_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_ROLES_NAME).to_string()
+            error: String::new()
+            control: name_in
+            tokens: tokens
+        }
+    };
+    let id_in: NodeId = view! {
+        EuvInput {
+            value: role_identity
+            placeholder: SWARM_PLACEHOLDER_PROF_ROLE.to_string()
+            tokens: tokens
+        }
+    };
+    let id_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_ROLES_IDENTITY).to_string()
+            error: String::new()
+            control: id_in
+            tokens: tokens
+        }
+    };
+    let model_in: NodeId = view! {
+        EuvInput {
+            value: role_model
+            placeholder: SWARM_PLACEHOLDER_PROF_MODEL.to_string()
+            tokens: tokens
+        }
+    };
+    let model_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_ROLES_MODEL).to_string()
+            error: String::new()
+            control: model_in
+            tokens: tokens
+        }
+    };
+    let st_save_role: AgentClientState = state.clone();
+    let on_save_role = move |_: &Event| {
+        let raw_name: String = role_name.get_untracked();
+        if raw_name.trim().is_empty() {
+            return;
+        }
+        let raw_id: String = role_identity.get_untracked();
+        let identity: String = if raw_id.trim().is_empty() {
+            raw_name.trim().to_string()
+        } else {
+            raw_id.trim().to_string()
+        };
+        let prompt_txt: String = role_prompt.get_untracked();
+        let mut prof: SubAgentProfile = SubAgentProfile::new(
+            raw_name.clone(),
+            raw_name,
+            identity,
+            SwarmWorkspaceMode::Inherit,
+            role_readonly.get_untracked(),
+        );
+        let _: &mut SubAgentProfile = prof
+            .set_description(prompt_txt.clone())
+            .set_model_profile_id(role_model.get_untracked().trim().to_string())
+            .set_system_prompt(prompt_txt)
+            .set_enabled(true)
+            .set_can_delegate(true);
+        let clean_prof: SubAgentProfile = prof.sanitized();
+        let mut next: SubAgentConfigStore = profiles_sig.get_untracked();
+        next.upsert_profile(clean_prof.clone());
+        let clean_store: SubAgentConfigStore = next.sanitized();
+        st_save_role
+            .subagent_scheduler()
+            .define_dynamic_profile(clean_prof);
+        st_save_role.save_subagent_config_store(clean_store.clone());
+        let _: bool = profiles_sig.set(clean_store);
+        let _: bool = role_name.set_if_changed(String::new());
+        let _: bool = role_identity.set_if_changed(String::new());
+        let _: bool = role_model.set_if_changed(String::new());
+        let _: bool = role_prompt.set_if_changed(String::new());
+        let _: bool = role_readonly.set_if_changed(false);
+    };
+    let save_role_btn_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let save_role_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_SETTINGS_ROLES_SAVE).to_string()
+            tokens: tokens
+            small()
+            style: save_role_btn_style
+            on_click: on_save_role
+        }
+    };
+    let prompt_in: NodeId = view! {
+        EuvInput {
+            value: role_prompt
+            placeholder: SWARM_PLACEHOLDER_PROF_PROMPT.to_string()
+            tokens: tokens
+            trailing: save_role_btn
+        }
+    };
+    let prompt_field: NodeId = view! {
+        EuvField {
+            label: t(loc, I18N_KEY_SETTINGS_ROLES_PROMPT).to_string()
+            error: String::new()
+            control: prompt_in
+            tokens: tokens
+        }
+    };
+    let ro_row: NodeId = mount_setting_switch_row(
+        t(loc, I18N_KEY_SETTINGS_ROLES_READONLY),
+        role_readonly,
+        false,
+        tokens,
+    );
+    let no_shrink: Style = style! {
+        Flex::Shrink(FlexFactor::None)
+    };
+    view! {
+        EuvSection {
+            title: t(loc, I18N_KEY_SETTINGS_SEC_ROLES).to_string()
+            subtitle: t(loc, I18N_KEY_SETTINGS_ROLES_SUB)
+            tokens: tokens
+            style: no_shrink
+            { tpl_grid }
+            { list_host }
+            { name_field }
+            { id_field }
+            { model_field }
+            { ro_row }
+            { prompt_field }
         }
     }
 }
@@ -4802,8 +5350,17 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
         Signal::new(init_prefs.get_auto_compact_threshold_pct().to_string());
     let compact_keep_draft: Signal<String> =
         Signal::new(init_prefs.get_auto_compact_keep_recent_turns().to_string());
+    let compact_keep_ratio_draft: Signal<String> =
+        Signal::new(init_prefs.get_auto_compact_keep_ratio_pct().to_string());
     let max_subagents_draft: Signal<String> =
         Signal::new(init_prefs.get_max_subagents().to_string());
+    let last_synced_th: Rc<Cell<u8>> =
+        Rc::new(Cell::new(init_prefs.get_auto_compact_threshold_pct()));
+    let last_synced_kp: Rc<Cell<usize>> =
+        Rc::new(Cell::new(init_prefs.get_auto_compact_keep_recent_turns()));
+    let last_synced_kr: Rc<Cell<u8>> =
+        Rc::new(Cell::new(init_prefs.get_auto_compact_keep_ratio_pct()));
+    let last_synced_sub: Rc<Cell<usize>> = Rc::new(Cell::new(init_prefs.get_max_subagents()));
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let theme_pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
     let sys_dark_sig: Signal<bool> = Context::current().get_system_prefers_dark();
@@ -4817,7 +5374,16 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let st_compact_en: AgentClientState = state.clone();
     let st_compact_th: AgentClientState = state.clone();
     let st_compact_kp: AgentClientState = state.clone();
+    let st_compact_kr: AgentClientState = state.clone();
     let st_max_sub: AgentClientState = state.clone();
+    let sync_th_read: Rc<Cell<u8>> = Rc::clone(&last_synced_th);
+    let sync_kp_read: Rc<Cell<usize>> = Rc::clone(&last_synced_kp);
+    let sync_kr_read: Rc<Cell<u8>> = Rc::clone(&last_synced_kr);
+    let sync_sub_read: Rc<Cell<usize>> = Rc::clone(&last_synced_sub);
+    let sync_th_write: Rc<Cell<u8>> = Rc::clone(&last_synced_th);
+    let sync_kp_write: Rc<Cell<usize>> = Rc::clone(&last_synced_kp);
+    let sync_kr_write: Rc<Cell<u8>> = Rc::clone(&last_synced_kr);
+    let sync_sub_write: Rc<Cell<usize>> = Rc::clone(&last_synced_sub);
     let (settings_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let next_vp: WorkspaceViewportMode =
@@ -4829,22 +5395,33 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             let _: bool = output_level_idx.set_if_changed(prefs.get_output_level().to_index());
             let _: bool = persona_draft.set_if_changed(prefs.get_custom_system_persona().clone());
             let _: bool = auto_compact_checked.set_if_changed(prefs.get_auto_compact_enabled());
-            let cur_th: String = compact_threshold_draft.get_untracked();
-            if cur_th.trim().parse::<u8>().ok() != Some(prefs.get_auto_compact_threshold_pct()) {
-                let _: bool = compact_threshold_draft
-                    .set_if_changed(prefs.get_auto_compact_threshold_pct().to_string());
+            let next_th: u8 = prefs.get_auto_compact_threshold_pct();
+            if sync_th_read.replace(next_th) != next_th {
+                let cur_th: String = compact_threshold_draft.get_untracked();
+                if cur_th.trim().parse::<u8>().ok() != Some(next_th) {
+                    let _: bool = compact_threshold_draft.set_if_changed(next_th.to_string());
+                }
             }
-            let cur_kp: String = compact_keep_draft.get_untracked();
-            if cur_kp.trim().parse::<usize>().ok()
-                != Some(prefs.get_auto_compact_keep_recent_turns())
-            {
-                let _: bool = compact_keep_draft
-                    .set_if_changed(prefs.get_auto_compact_keep_recent_turns().to_string());
+            let next_kp: usize = prefs.get_auto_compact_keep_recent_turns();
+            if sync_kp_read.replace(next_kp) != next_kp {
+                let cur_kp: String = compact_keep_draft.get_untracked();
+                if cur_kp.trim().parse::<usize>().ok() != Some(next_kp) {
+                    let _: bool = compact_keep_draft.set_if_changed(next_kp.to_string());
+                }
             }
-            let cur_sub: String = max_subagents_draft.get_untracked();
-            if cur_sub.trim().parse::<usize>().ok() != Some(prefs.get_max_subagents()) {
-                let _: bool =
-                    max_subagents_draft.set_if_changed(prefs.get_max_subagents().to_string());
+            let next_kr: u8 = prefs.get_auto_compact_keep_ratio_pct();
+            if sync_kr_read.replace(next_kr) != next_kr {
+                let cur_kr: String = compact_keep_ratio_draft.get_untracked();
+                if cur_kr.trim().parse::<u8>().ok() != Some(next_kr) {
+                    let _: bool = compact_keep_ratio_draft.set_if_changed(next_kr.to_string());
+                }
+            }
+            let next_sub: usize = prefs.get_max_subagents();
+            if sync_sub_read.replace(next_sub) != next_sub {
+                let cur_sub: String = max_subagents_draft.get_untracked();
+                if cur_sub.trim().parse::<usize>().ok() != Some(next_sub) {
+                    let _: bool = max_subagents_draft.set_if_changed(next_sub.to_string());
+                }
             }
         });
         let sync_pref_fx = move || {
@@ -4890,13 +5467,14 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             let Ok(parsed) = raw.trim().parse::<u8>() else {
                 return;
             };
-            let desired_pct: u8 = parsed.clamp(
-                MIN_AUTO_COMPACT_THRESHOLD_PCT,
-                MAX_AUTO_COMPACT_THRESHOLD_PCT,
-            );
+            if !(MIN_AUTO_COMPACT_THRESHOLD_PCT..=MAX_AUTO_COMPACT_THRESHOLD_PCT).contains(&parsed)
+            {
+                return;
+            }
             let mut next: UserPreferences = st_compact_th.get_user_preferences().get_untracked();
-            if next.get_auto_compact_threshold_pct() != desired_pct {
-                let _: &mut UserPreferences = next.set_auto_compact_threshold_pct(desired_pct);
+            if next.get_auto_compact_threshold_pct() != parsed {
+                sync_th_write.set(parsed);
+                let _: &mut UserPreferences = next.set_auto_compact_threshold_pct(parsed);
                 st_compact_th.update_preferences(next);
             }
         });
@@ -4905,14 +5483,33 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             let Ok(parsed) = raw.trim().parse::<usize>() else {
                 return;
             };
-            let desired_keep: usize = parsed.clamp(
-                MIN_AUTO_COMPACT_KEEP_RECENT_TURNS,
-                MAX_AUTO_COMPACT_KEEP_RECENT_TURNS,
-            );
+            if !(MIN_AUTO_COMPACT_KEEP_RECENT_TURNS..=MAX_AUTO_COMPACT_KEEP_RECENT_TURNS)
+                .contains(&parsed)
+            {
+                return;
+            }
             let mut next: UserPreferences = st_compact_kp.get_user_preferences().get_untracked();
-            if next.get_auto_compact_keep_recent_turns() != desired_keep {
-                let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(desired_keep);
+            if next.get_auto_compact_keep_recent_turns() != parsed {
+                sync_kp_write.set(parsed);
+                let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(parsed);
                 st_compact_kp.update_preferences(next);
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            let raw: String = compact_keep_ratio_draft.get();
+            let Ok(parsed) = raw.trim().parse::<u8>() else {
+                return;
+            };
+            if !(MIN_AUTO_COMPACT_KEEP_RATIO_PCT..=MAX_AUTO_COMPACT_KEEP_RATIO_PCT)
+                .contains(&parsed)
+            {
+                return;
+            }
+            let mut next: UserPreferences = st_compact_kr.get_user_preferences().get_untracked();
+            if next.get_auto_compact_keep_ratio_pct() != parsed {
+                sync_kr_write.set(parsed);
+                let _: &mut UserPreferences = next.set_auto_compact_keep_ratio_pct(parsed);
+                st_compact_kr.update_preferences(next);
             }
         });
         Effect::new(move || {
@@ -4920,10 +5517,13 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             let Ok(parsed) = raw.trim().parse::<usize>() else {
                 return;
             };
-            let desired_sub: usize = parsed.clamp(MIN_MAX_SUBAGENTS, MAX_MAX_SUBAGENTS);
+            if !(MIN_MAX_SUBAGENTS..=MAX_MAX_SUBAGENTS).contains(&parsed) {
+                return;
+            }
             let mut next: UserPreferences = st_max_sub.get_user_preferences().get_untracked();
-            if next.get_max_subagents() != desired_sub {
-                let _: &mut UserPreferences = next.set_max_subagents(desired_sub);
+            if next.get_max_subagents() != parsed {
+                sync_sub_write.set(parsed);
+                let _: &mut UserPreferences = next.set_max_subagents(parsed);
                 st_max_sub.update_preferences(next);
             }
         })
@@ -4947,11 +5547,12 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                     live_tok,
                     persona_draft,
                     auto_compact_checked,
-                    (
+                    [
                         compact_threshold_draft,
                         compact_keep_draft,
+                        compact_keep_ratio_draft,
                         max_subagents_draft,
-                    ),
+                    ],
                 ),
                 _ => mount_general_tab(&st_tabs, live_tok, mode_pref_sig, output_level_idx),
             };

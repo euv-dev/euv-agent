@@ -4033,3 +4033,529 @@ fn round5_locked_core_plugins_mobile_tabs_plugins_center_and_download_coalescing
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn round6_streaming_openui_progressive_list_and_playable_game_canvas() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let partial_md: &str = "Building list:\n```openui\nroot = Stack([r1, r2, r3])\nr1 = Card([Text(\"Item Alpha\")])\nr2 = Card([Text(\"Item Beta\")])\nr3 = Card([Text(\"Item Ga";
+    let (prose, blocks): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui(partial_md);
+    assert!(prose.contains("Building list:"));
+    assert!(!prose.contains("Item Alpha"));
+    assert_eq!(blocks.len(), 1);
+    let ws: PathBuf = make_app_temp_dir("round6-openui-game-ws");
+    let home: PathBuf = make_app_temp_dir("round6-openui-game-home");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AskAlways,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+            .expect("create round6 openui app");
+    state.set_ui_locale(AppLocale::En);
+    let game_md: &str = "Play Snake:\n```openui\nroot = Stack([game])\ngame = GameCanvas(\"Mini Snake\", 320, 180, draw_fn, tick_fn, 33, key_fn, \"\", \"\", true)\ndraw_fn = Script(\"\"\"clear(\"#0f172a\"); rect(state.x, 40, 20, 20, \"#22c55e\");\"\"\")\ntick_fn = Script(\"\"\"state.x = state.x + 2;\"\"\")\nkey_fn = Script(\"\"\"if (event.key == \"ArrowRight\") { state.x = state.x + 10; }\"\"\")\n```";
+    let (_, game_blocks): (String, Vec<DynamicUiBlock>) =
+        split_streaming_markdown_and_openui(game_md);
+    assert_eq!(game_blocks.len(), 1);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_timeline()
+        .set(vec![ChatTimelineSegment::Text {
+            markdown: game_md.to_string(),
+        }]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_zero_ui_anomaly_errors(&mut app, "round6-streaming-game-canvas");
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn round6_three_tier_config_per_session_workspace_keep_ratio_and_thread_hint_removed() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws_a: PathBuf = make_app_temp_dir("round6-ws-a");
+    let ws_b: PathBuf = make_app_temp_dir("round6-ws-b");
+    let ws_default: PathBuf = make_app_temp_dir("round6-ws-default");
+    let home: PathBuf = make_app_temp_dir("round6-3tier-home");
+    seed_sample_workspace(&ws_a);
+    seed_sample_workspace(&ws_b);
+    seed_sample_workspace(&ws_default);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws_a.clone(),
+        PermissionMode::AskAlways,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+            .expect("create round6 3tier app");
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let mut defs: NewSessionDefaults = prefs.get_new_session_defaults().clone();
+    let _: &mut NewSessionDefaults = defs
+        .set_default_workspace_path(ws_default.to_string_lossy().into_owned())
+        .set_default_permission_mode(PermissionMode::PlanReadOnly)
+        .set_default_output_level(ChatOutputLevel::ToolCalls);
+    let _: &mut UserPreferences = prefs
+        .set_auto_compact_keep_ratio_pct(40)
+        .set_new_session_defaults(defs);
+    state.update_preferences(prefs);
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_auto_compact_keep_ratio_pct(),
+        40
+    );
+    let tid_b: String = state.create_new_thread_with_target(ThreadExecutionTarget::Local);
+    assert_eq!(
+        state.get_workspace_path().get_untracked(),
+        ws_default.to_string_lossy().into_owned()
+    );
+    assert_eq!(
+        state
+            .resolve_thread_effective_config(&tid_b)
+            .get_permission_mode(),
+        PermissionMode::PlanReadOnly
+    );
+    let ws_b_str: String = ws_b.to_string_lossy().into_owned();
+    let ws_b_canon: String = state.switch_workspace_root(&ws_b_str).unwrap();
+    assert_eq!(state.get_workspace_path().get_untracked(), ws_b_canon);
+    state.select_thread(&tid_a);
+    assert_eq!(
+        state.get_workspace_path().get_untracked(),
+        ws_a.to_string_lossy().into_owned()
+    );
+    state.select_thread(&tid_b);
+    assert_eq!(state.get_workspace_path().get_untracked(), ws_b_canon);
+    let resolved_b: ResolvedSessionConfig = state.resolve_thread_effective_config(&tid_b);
+    assert_eq!(
+        resolved_b.get_workspace_path().as_str(),
+        ws_b_canon.as_str()
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    let hint_leaked: bool = app.get_scene().with_read(
+        |tree: &SceneTree| has_visible_text(tree, "Right-click") || has_visible_text(tree, "右键"),
+        false,
+    );
+    assert!(!hint_leaked);
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_a);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_b);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_default);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn round6_workbench_isolation_remote_offline_topology_isolation_and_analytics_non_negative() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("round6-iso-ws");
+    let home: PathBuf = make_app_temp_dir("round6-iso-home");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AskAlways,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+            .expect("create round6 isolation app");
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let before_msgs: usize = state.get_chat_messages().get_untracked().len();
+    let handled: bool = state.dispatch_plugin_command_in_workbench("/memory list");
+    assert!(handled);
+    assert_eq!(state.get_chat_messages().get_untracked().len(), before_msgs);
+    let tid_1: String = state.get_active_thread_id().get_untracked();
+    let mut sub_req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "scout".to_string(),
+        "Researcher".to_string(),
+        "Check isolated topology".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        "coordinator".to_string(),
+    );
+    let _: &mut SubAgentDispatchRequest = sub_req.set_thread_id(tid_1.clone());
+    let _: AsyncSubAgentTaskRecord = state.subagent_scheduler().spawn_async(
+        sub_req,
+        |_req: SubAgentDispatchRequest, _cancel: Arc<AtomicBool>| Ok("done".to_string()),
+    );
+    let topo_1: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    assert!(
+        topo_1
+            .get_nodes()
+            .iter()
+            .any(|n: &AgentTopologyNode| n.get_id() == "subagent:scout")
+    );
+    let _tid_2: String = state.create_new_thread_with_target(ThreadExecutionTarget::Local);
+    let topo_2: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    assert!(
+        !topo_2
+            .get_nodes()
+            .iter()
+            .any(|n: &AgentTopologyNode| n.get_id() == "subagent:scout")
+    );
+    let mut pc: PairedPcProfile = PairedPcProfile::new(
+        "pc-r6".to_string(),
+        "Mac Studio".to_string(),
+        "http://127.0.0.1:49999".to_string(),
+        "tok".to_string(),
+        "euv-agent".to_string(),
+        "gpt-4.1".to_string(),
+    );
+    let _: &mut PairedPcProfile = pc.set_online(true);
+    let _: bool = state.get_paired_pcs().set(vec![pc]);
+    let _: bool = state
+        .get_active_thread_target()
+        .set(ThreadExecutionTarget::RemotePc {
+            pc_id: "pc-r6".to_string(),
+            pc_name: "Mac Studio".to_string(),
+        });
+    state.set_remote_peer_online("pc-r6", false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let shows_offline: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            has_visible_text(tree, "Disconnected") && has_visible_text(tree, "Reconnect")
+        },
+        false,
+    );
+    assert!(shows_offline);
+    assert_zero_ui_anomaly_errors(&mut app, "round6-remote-offline-banner");
+    let snap: AnalyticsDashboardSnapshot =
+        AnalyticsDashboardSnapshot::empty(AnalyticsGranularity::Hour);
+    let opt: EuvChartOption = build_token_line_chart_option(&snap, ThemeTokens::default());
+    assert!(format!("{:?}", opt.get_y_axes()[0]).contains("min: Some(0.0)"));
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_zero_ui_anomaly_errors(&mut app, "round6-settings-roles-and-tier2");
+    let _: bool = state.pop_top_overlay();
+    let _: bool = state.get_center_view().set(WorkspaceCenterView::Skills);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_skill_delete: bool = app.get_scene().with_read(
+        |tree: &SceneTree| !find_visible_button_by_label(tree, "Delete").is_empty(),
+        false,
+    );
+    assert!(!has_skill_delete);
+    assert_zero_ui_anomaly_errors(&mut app, "round6-skills-no-delete");
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn round6_interactive_game_canvas_settings_roles_and_tier_coverage() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("round6-cov-ws");
+    let home: PathBuf = make_app_temp_dir("round6-cov-home");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        2400,
+        ws.clone(),
+        PermissionMode::AskAlways,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone()))
+            .expect("create round6 cov app");
+    state.set_ui_locale(AppLocale::En);
+    let wid: WindowId = app.get_window_state().get_id();
+    let game_md: &str = "Interactive Game:\n```openui\nstate = { x: 20, y: 30, score: 0 }\nroot = Stack([game, run_btn, err_btn])\nrun_btn = Button(\"Boost\", @Script(\"state.score = state.score + 5; toast('boosted');\"), \"primary\")\nerr_btn = Button(\"BadScript\", @Script(\"let z = 1 / 0;\"), \"outline\")\ngame = GameCanvas(\"Arcade\", 320, 180, draw_fn, { on_tick: @tick_fn, tick_ms: 20, on_key: @key_fn, on_pointer_down: @ptr_down_fn, on_pointer_move: @ptr_move_fn, controls: true })\ndraw_fn = Script(\"\"\"clear(\"#0f172a\"); rect(state.x, state.y, 20, 20, \"#22c55e\", 4); rect_stroke(2, 2, 316, 176, \"#38bdf8\", 2, 4); circle(100, 90, 12, \"#f59e0b\"); circle_stroke(140, 90, 14, \"#a855f7\", 2); line(0, 0, 80, 60, \"#ef4444\", 2); text(12, 16, \"Score\", 12, \"#ffffff\");\"\"\")\ntick_fn = Script(\"\"\"state.x = state.x + 2;\"\"\")\nkey_fn = Script(\"\"\"state.score = state.score + 1;\"\"\")\nptr_down_fn = Script(\"\"\"state.x = event.x;\"\"\")\nptr_move_fn = Script(\"\"\"state.y = event.y;\"\"\")\n```";
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_timeline()
+        .set(vec![ChatTimelineSegment::Text {
+            markdown: game_md.to_string(),
+        }]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for label in [
+        "Boost",
+        "BadScript",
+        "Pause",
+        "Play",
+        "Reset",
+        "◀",
+        "▲",
+        "▼",
+        "▶",
+    ] {
+        let hits: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| find_visible_button_by_label(tree, label),
+            Vec::new(),
+        );
+        assert!(
+            !hits.is_empty(),
+            "expected visible game control button: {label}"
+        );
+        let (_, bounds): (NodeId, Rect) = hits[0];
+        let pt: Point = Point::new(
+            bounds.get_x() + bounds.get_width() * 0.5,
+            bounds.get_y() + bounds.get_height() * 0.5,
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                pt,
+                PointerButton::Primary,
+                1.0,
+                Modifiers::default(),
+            ),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                pt,
+                PointerButton::Primary,
+                0.0,
+                Modifiers::default(),
+            ),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let canvas_hit_opt: Option<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::Canvas(_)) {
+                        let b: Rect = node.get_layout_box().get_bounds();
+                        if b.get_width() >= 200.0 && b.get_height() >= 100.0 {
+                            return Some((nid, b));
+                        }
+                    }
+                    for ch in tree.children_iter(nid) {
+                        stack.push(ch);
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some((canvas_nid, cb)) = canvas_hit_opt {
+        let c_pt1: Point = Point::new(cb.get_x() + 40.0, cb.get_y() + 40.0);
+        let c_pt2: Point = Point::new(cb.get_x() + 80.0, cb.get_y() + 60.0);
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                c_pt1,
+                PointerButton::Primary,
+                1.0,
+                Modifiers::default(),
+            ),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                c_pt2,
+                PointerButton::Primary,
+                1.0,
+                Modifiers::default(),
+            ),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                c_pt2,
+                PointerButton::Primary,
+                0.0,
+                Modifiers::default(),
+            ),
+        ));
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(canvas_nid));
+            },
+            (),
+        );
+        for key_code in [
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+            KeyCode::Space,
+            KeyCode::Enter,
+            KeyCode::Escape,
+            KeyCode::Character('w'),
+            KeyCode::Tab,
+        ] {
+            app.dispatch_window_event(WindowEvent::KeyDown(
+                wid,
+                KeyEvent::new(key_code, Modifiers::default(), false),
+            ));
+        }
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    sleep(Duration::from_millis(35));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: bool = state.get_streaming_timeline().set(Vec::new());
+    let _: FrameStats = settle_app_animations(&mut app);
+    sleep(Duration::from_millis(30));
+    let _: FrameStats = app.step_frame().unwrap();
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for label in [
+        "Save Defaults",
+        "Agent",
+        "Researcher",
+        "Edit",
+        "Save Role",
+        "OFF",
+        "ON",
+        "Delete",
+    ] {
+        let hits: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| find_visible_button_by_label(tree, label),
+            Vec::new(),
+        );
+        assert!(
+            !hits.is_empty(),
+            "expected visible settings button: {label}"
+        );
+        let (_, bounds): (NodeId, Rect) = hits[0];
+        let pt: Point = Point::new(
+            bounds.get_x() + bounds.get_width() * 0.5,
+            bounds.get_y() + bounds.get_height() * 0.5,
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                pt,
+                PointerButton::Primary,
+                1.0,
+                Modifiers::default(),
+            ),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                pt,
+                PointerButton::Primary,
+                0.0,
+                Modifiers::default(),
+            ),
+        ));
+        let _: FrameStats = settle_app_animations(&mut app);
+    }
+    let _: bool = state.pop_top_overlay();
+    let _: bool = state.get_center_view().set(WorkspaceCenterView::Swarm);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for label in ["Researcher", "Edit"] {
+        let hits: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| find_visible_button_by_label(tree, label),
+            Vec::new(),
+        );
+        if let Some((_, bounds)) = hits.first().copied() {
+            let pt: Point = Point::new(
+                bounds.get_x() + bounds.get_width() * 0.5,
+                bounds.get_y() + bounds.get_height() * 0.5,
+            );
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::new(
+                    1,
+                    PointerDevice::Mouse,
+                    pt,
+                    PointerButton::Primary,
+                    1.0,
+                    Modifiers::default(),
+                ),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::new(
+                    1,
+                    PointerDevice::Mouse,
+                    pt,
+                    PointerButton::Primary,
+                    0.0,
+                    Modifiers::default(),
+                ),
+            ));
+            let _: FrameStats = settle_app_animations(&mut app);
+        }
+    }
+    let _: bool = state.dispatch_plugin_command_in_workbench("/skills list");
+    let _: bool = state.dispatch_plugin_command_in_workbench("/swarm status");
+    assert!(state.open_external_url("   ").is_err());
+    state.set_remote_peer_online("pc-r6", true);
+    let active_tid: String = state.get_active_thread_id().get_untracked();
+    let _: Result<(), SendError<RemoteMirrorTurn>> = state.remote_mirror_tx.send((
+        "mirror-remote-1".to_string(),
+        "Phone Remote Session".to_string(),
+        "Check build".to_string(),
+        "Build green".to_string(),
+    ));
+    let _: Result<(), SendError<RemoteMirrorTurn>> = state.remote_mirror_tx.send((
+        "mirror-remote-1".to_string(),
+        "Phone Remote Session".to_string(),
+        "Follow up".to_string(),
+        "All good".to_string(),
+    ));
+    let _: Result<(), SendError<RemoteMirrorTurn>> = state.remote_mirror_tx.send((
+        active_tid,
+        "Active Mirror".to_string(),
+        "Ping active".to_string(),
+        "Pong active".to_string(),
+    ));
+    assert!(state.poll_remote_mirrored_turns());
+    assert!(!state.poll_remote_mirrored_turns());
+    state.refresh_workspace_tree_async();
+    sleep(Duration::from_millis(60));
+    let _: bool = state.poll_async_workspace_tree_refresh();
+    let _: bool = state
+        .get_active_thread_target()
+        .set(ThreadExecutionTarget::RemotePc {
+            pc_id: "missing-pc".to_string(),
+            pc_name: "Missing".to_string(),
+        });
+    state.refresh_workspace_tree_async();
+    sleep(Duration::from_millis(60));
+    let _: bool = state.poll_async_workspace_tree_refresh();
+    let _: bool = state
+        .get_active_thread_target()
+        .set(ThreadExecutionTarget::Local);
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

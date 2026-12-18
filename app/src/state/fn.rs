@@ -1111,6 +1111,9 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_PERMISSION_MODE: permission_mode,
         TKEY_CHAT_EXECUTION_MODE: chat_execution_mode,
         TKEY_COMPOSER_DRAFT: composer_draft,
+        TKEY_WORKSPACE_PATH: thread.try_get_workspace_path(),
+        TKEY_MODEL_PROFILE_ID: thread.try_get_model_profile_id(),
+        TKEY_OUTPUT_LEVEL: thread.try_get_output_level(),
     })
 }
 
@@ -1216,6 +1219,20 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .and_then(|v: &Value| v.as_str())
         .unwrap_or("")
         .to_string();
+    let workspace_path: Option<String> = obj
+        .get(TKEY_WORKSPACE_PATH)
+        .and_then(|v: &Value| v.as_str())
+        .map(|s: &str| s.trim().to_string())
+        .filter(|s: &String| !s.is_empty());
+    let model_profile_id: Option<String> = obj
+        .get(TKEY_MODEL_PROFILE_ID)
+        .and_then(|v: &Value| v.as_str())
+        .map(|s: &str| s.trim().to_string())
+        .filter(|s: &String| !s.is_empty());
+    let output_level: Option<ChatOutputLevel> = obj
+        .get(TKEY_OUTPUT_LEVEL)
+        .and_then(|v: &Value| from_str::<Option<ChatOutputLevel>>(&v.to_string()).ok())
+        .flatten();
     let mut thread: AgentConversationThread =
         AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
     let _: &mut AgentConversationThread = thread
@@ -1232,7 +1249,10 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .set_execution_target(execution_target)
         .set_permission_mode(permission_mode)
         .set_chat_execution_mode(chat_execution_mode)
-        .set_composer_draft(composer_draft);
+        .set_composer_draft(composer_draft)
+        .set_workspace_path(workspace_path)
+        .set_model_profile_id(model_profile_id)
+        .set_output_level(output_level);
     Some(thread)
 }
 

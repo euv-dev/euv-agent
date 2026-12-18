@@ -1352,7 +1352,7 @@ fn mount_minimal_deepsearch_view(
             trimmed
         };
         let cmd: String = format!("{PUI_CMD_DEEPSEARCH_PREFIX}{target}");
-        let _: bool = st_run.dispatch_plugin_command(&cmd);
+        let _: bool = st_run.dispatch_plugin_command_in_workbench(&cmd);
     };
     let search_btn: NodeId = view! {
         EuvButton {
@@ -1391,7 +1391,7 @@ fn mount_minimal_deepsearch_view(
             let on_pick = move |_: &Event| {
                 let _: bool = q_target.set_if_changed(term.to_string());
                 let cmd: String = format!("{PUI_CMD_DEEPSEARCH_PREFIX}{term}");
-                let _: bool = st_pick.dispatch_plugin_command(&cmd);
+                let _: bool = st_pick.dispatch_plugin_command_in_workbench(&cmd);
             };
             let chip_btn: NodeId = view! {
                 EuvButton {
@@ -1467,7 +1467,7 @@ fn mount_minimal_memory_view(
     };
     let st_ref: AgentClientState = state.clone();
     let on_refresh = move |_: &Event| {
-        let _: bool = st_ref.dispatch_plugin_command(PUI_CMD_MEMORY_LIST);
+        let _: bool = st_ref.dispatch_plugin_command_in_workbench(PUI_CMD_MEMORY_LIST);
     };
     let refresh_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
@@ -1505,7 +1505,7 @@ fn mount_minimal_memory_view(
             return;
         }
         let cmd: String = format!("{PUI_CMD_REMEMBER_PREFIX}{trimmed}");
-        let _: bool = st_rem.dispatch_plugin_command(&cmd);
+        let _: bool = st_rem.dispatch_plugin_command_in_workbench(&cmd);
         let _: bool = fact_sig.set_if_changed(String::new());
     };
     let save_btn: NodeId = view! {
@@ -1533,7 +1533,7 @@ fn mount_minimal_memory_view(
         } else {
             format!("{PUI_CMD_RECALL_PREFIX}{trimmed}")
         };
-        let _: bool = st_rec.dispatch_plugin_command(&cmd);
+        let _: bool = st_rec.dispatch_plugin_command_in_workbench(&cmd);
     };
     let filter_btn: NodeId = view! {
         EuvButton {
@@ -1560,7 +1560,7 @@ fn mount_minimal_memory_view(
             return;
         }
         let cmd: String = format!("{PUI_CMD_FORGET_PREFIX}{trimmed}");
-        let _: bool = st_fgt.dispatch_plugin_command(&cmd);
+        let _: bool = st_fgt.dispatch_plugin_command_in_workbench(&cmd);
         let _: bool = forget_sig.set_if_changed(String::new());
     };
     let forget_btn: NodeId = view! {
@@ -1631,7 +1631,7 @@ fn mount_minimal_replay_view(
     };
     let st_replay: AgentClientState = state.clone();
     let on_replay = move |_: &Event| {
-        let _: bool = st_replay.dispatch_plugin_command(PUI_CMD_REPLAY_SHOW);
+        let _: bool = st_replay.dispatch_plugin_command_in_workbench(PUI_CMD_REPLAY_SHOW);
     };
     let refresh_btn: NodeId = view! {
         EuvButton {
@@ -1643,7 +1643,7 @@ fn mount_minimal_replay_view(
     };
     let st_evals: AgentClientState = state.clone();
     let on_evals = move |_: &Event| {
-        let _: bool = st_evals.dispatch_plugin_command(PUI_CMD_EVALS_SHOW);
+        let _: bool = st_evals.dispatch_plugin_command_in_workbench(PUI_CMD_EVALS_SHOW);
     };
     let evals_btn: NodeId = view! {
         EuvButton {
@@ -1751,7 +1751,7 @@ fn mount_minimal_replay_view(
                 raw_score.trim()
             };
             let cmd: String = format!("{PUI_CMD_EVALS_ADD_PREFIX}{trimmed_suite} {clean_score}");
-            let _: bool = st_save.dispatch_plugin_command(&cmd);
+            let _: bool = st_save.dispatch_plugin_command_in_workbench(&cmd);
             let _: bool = suite_sig.set_if_changed(String::new());
             let _: bool = record_open.set_if_changed(false);
         };
@@ -1978,7 +1978,7 @@ fn mount_external_dynamic_plugin_view(
             let label_str: String = cmd_spec.get_trigger().clone();
             let st_cmd: AgentClientState = state.clone();
             let on_run_cmd = move |_: &Event| {
-                let _: bool = st_cmd.dispatch_plugin_command(&trigger_str);
+                let _: bool = st_cmd.dispatch_plugin_command_in_workbench(&trigger_str);
             };
             let btn: NodeId = if idx == 0 {
                 view! {
@@ -2340,7 +2340,7 @@ fn mount_minimal_computer_use_view(
     let st_run: AgentClientState = state.clone();
     let on_run = move |_: &Event| {
         let cmd: String = normalize_computer_use_command(cmd_sig.get_untracked().as_str());
-        let _: bool = st_run.dispatch_plugin_command(&cmd);
+        let _: bool = st_run.dispatch_plugin_command_in_workbench(&cmd);
     };
     let inspect_btn: NodeId = view! {
         EuvButton {
@@ -2360,7 +2360,7 @@ fn mount_minimal_computer_use_view(
     };
     let st_apps: AgentClientState = state.clone();
     let on_list_apps = move |_: &Event| {
-        let _: bool = st_apps.dispatch_plugin_command(PUI_CMD_COMPUTER_APPS);
+        let _: bool = st_apps.dispatch_plugin_command_in_workbench(PUI_CMD_COMPUTER_APPS);
     };
     let apps_btn: NodeId = view! {
         EuvButton {
@@ -2373,7 +2373,7 @@ fn mount_minimal_computer_use_view(
     };
     let st_tree: AgentClientState = state.clone();
     let on_fg_tree = move |_: &Event| {
-        let _: bool = st_tree.dispatch_plugin_command(PUI_CMD_COMPUTER_TREE);
+        let _: bool = st_tree.dispatch_plugin_command_in_workbench(PUI_CMD_COMPUTER_TREE);
     };
     let tree_btn: NodeId = view! {
         EuvButton {
@@ -2384,10 +2384,37 @@ fn mount_minimal_computer_use_view(
             on_click: on_fg_tree
         }
     };
-    let quick_actions: NodeId = view! {
-        EuvActionRow {
-            { apps_btn }
-            { tree_btn }
+    let quick_actions: NodeId = {
+        #[cfg(target_os = "macos")]
+        {
+            let st_perm: AgentClientState = state.clone();
+            let perm_btn: NodeId = view! {
+                EuvButton {
+                    label: PUI_CU_BTN_A11Y_SETTINGS.to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: move |_: &Event| {
+                        let _: Result<(), String> = st_perm.open_external_url(PUI_CU_MACOS_A11Y_URL);
+                    }
+                }
+            };
+            view! {
+                EuvActionRow {
+                    { apps_btn }
+                    { tree_btn }
+                    { perm_btn }
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            view! {
+                EuvActionRow {
+                    { apps_btn }
+                    { tree_btn }
+                }
+            }
         }
     };
     let output_stream: NodeId = mount_plugin_output_stream(

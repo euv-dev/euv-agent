@@ -1247,38 +1247,14 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
             Flex::Shrink(FlexFactor::None)
         };
+        let _is_ms: bool = is_ms;
         let sec_threads_title: &str = t(head_loc, I18N_KEY_SIDEBAR_THREADS);
-        let heading_row: NodeId = if is_ms {
-            view! {
-                row {
-                    style: heading_row_style
-                    text {
-                        style: heading_txt_style
-                        { sec_threads_title }
-                    }
-                }
-            }
-        } else {
-            let hint_txt_style: Style = style! {
-                Text::Size(Length::Number(10.0))
-                Text::Color(lp.get_muted_foreground())
-                Flex::Shrink(FlexFactor::One)
-                Width::Min(Length::Number(0.0))
-                Layout::Overflow(Overflow::Hidden)
-                Text::Overflow(TextOverflow::Ellipsis)
-            };
-            let hint_lbl: &str = t(head_loc, I18N_KEY_HISTORY_LONG_PRESS_HINT);
-            view! {
-                row {
-                    style: heading_row_style
-                    text {
-                        style: heading_txt_style
-                        { sec_threads_title }
-                    }
-                    text {
-                        style: hint_txt_style
-                        { hint_lbl }
-                    }
+        let heading_row: NodeId = view! {
+            row {
+                style: heading_row_style
+                text {
+                    style: heading_txt_style
+                    { sec_threads_title }
                 }
             }
         };

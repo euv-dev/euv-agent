@@ -35,13 +35,10 @@ pub use {
     terminal::*, voice::*,
 };
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-use std::process::{Command, Output};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     str::SplitWhitespace,
-    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -52,6 +49,11 @@ use std::{
     io,
     path::Component,
     time::{SystemTime, UNIX_EPOCH},
+};
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use std::{
+    fmt::Display,
+    process::{Command, Output},
 };
 
 #[cfg(not(target_arch = "wasm32"))]

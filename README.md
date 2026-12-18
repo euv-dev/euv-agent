@@ -20,7 +20,7 @@ _Microkernel plugins · Multi-provider LLM tool calling · OS Accessibility Comp
 
 ## Overview
 
-`euv-agent` is a native cross-platform AI agent workbench built with Rust, `euv`, and `euv-ui` targeting macOS, Windows, Linux, iOS, Android, and WebAssembly. Its microkernel architecture cleanly separates zero-OS protocol contracts, permission-gated workspace and voice runtimes, 18 first-party toggleable plugins (including screenshot-free OS Accessibility Computer Use via `xa11y`, Swarm orchestration, DeepSearch, Long-Term Memory, Replay/Evals, Analytics, and Voice Studio), and an adaptive multi-pane native UI.
+`euv-agent` is a native cross-platform AI agent workbench built with Rust, `euv`, and `euv-ui` targeting macOS, Windows, Linux, iOS, Android, and WebAssembly. Its microkernel architecture cleanly separates zero-OS protocol contracts (including zero-JSON progressive streaming OpenUI-Lang and a fuel-bounded sandboxed `DynamicScriptVm` for interactive `GameCanvas` widgets), 3-tier global/new-session/per-session workspace isolation, permission-gated workspace and voice runtimes, 18 first-party toggleable plugins (including screenshot-free OS Accessibility Computer Use via `xa11y`, multi-role Swarm orchestration, DeepSearch, Long-Term Memory, Replay/Evals, Analytics, and Voice Studio), native mobile camera QR pairing, and an adaptive multi-pane native UI across 11 locales.
 
 ```mermaid
 flowchart LR

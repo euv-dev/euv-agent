@@ -18,6 +18,24 @@ pub struct TelemetryVisibility {
     pub(crate) show_active_skills_badge: bool,
 }
 
+/// Tier-2 defaults inherited when creating new conversation sessions (and used as fallback when a session has no explicit override) without retroactively mutating existing sessions.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct NewSessionDefaults {
+    /// Optional default local workspace directory path assigned to newly created sessions (empty falls back to host user home / boot workspace).
+    pub(crate) default_workspace_path: String,
+    /// Default permission posture assigned to newly created sessions (`AskAlways`, `AutoSafe`, `PlanReadOnly`, `Yolo`).
+    #[get(type(copy))]
+    pub(crate) default_permission_mode: PermissionMode,
+    /// Optional default model profile ID assigned to newly created sessions (empty falls back to active global model profile).
+    pub(crate) default_model_profile_id: String,
+    /// Default Chat timeline output verbosity level inherited by newly created sessions.
+    #[get(type(copy))]
+    pub(crate) default_output_level: ChatOutputLevel,
+    /// Default execution host (`Local` or paired `RemotePc`) inherited by newly created sessions.
+    pub(crate) default_execution_target: ThreadExecutionTarget,
+}
+
 /// Persisted deep customization preferences stored atomically at `~/.euv-agent/preferences.json`.
 #[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
@@ -91,4 +109,11 @@ pub struct UserPreferences {
     #[serde(default = "default_max_subagents")]
     #[get(type(copy))]
     pub(crate) max_subagents: usize,
+    /// Percentage of context window retained verbatim during context compaction (`10..=80`).
+    #[serde(default = "default_auto_compact_keep_ratio_pct")]
+    #[get(type(copy))]
+    pub(crate) auto_compact_keep_ratio_pct: u8,
+    /// Tier-2 defaults inherited by newly created conversation sessions without mutating existing threads.
+    #[serde(default)]
+    pub(crate) new_session_defaults: NewSessionDefaults,
 }

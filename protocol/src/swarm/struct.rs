@@ -225,6 +225,10 @@ pub struct SubAgentDispatchRequest {
     pub(crate) max_tool_steps: usize,
     /// Roster name of the requester (`coordinator` or delegating agent).
     pub(crate) requested_by: String,
+    /// Owning conversation thread identifier for per-session topology isolation.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) thread_id: String,
 }
 
 /// Result summary emitted by a single sub-agent execution turn.
@@ -278,6 +282,10 @@ pub struct AsyncSubAgentTaskRecord {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) duration_ms: u64,
+    /// Owning conversation thread identifier isolating this task in its session topology.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) thread_id: String,
 }
 
 /// Aggregated outcome returned when waiting on one or more asynchronous sub-agent tasks.

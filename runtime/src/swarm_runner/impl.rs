@@ -1,5 +1,22 @@
 use super::*;
 
+/// Concise [`Debug`] formatting for [`AsyncSubAgentScheduler`] omitting the opaque executor trait object.
+impl Debug for AsyncSubAgentScheduler {
+    /// Formats scheduler debug identity cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting status.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AsyncSubAgentScheduler")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Default implementation for [`AsyncSubAgentScheduler`].
 impl Default for AsyncSubAgentScheduler {
     /// Creates an empty scheduler initialized with [`SubAgentConfigStore::default`].
@@ -46,10 +63,41 @@ impl AsyncSubAgentScheduler {
         Self {
             inner: Arc::new(RwLock::new(inner_state)),
             state_notify: Arc::new(Notify::new()),
+            work_executor: Arc::new(RwLock::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
-            concurrency_sem: Arc::new(Semaphore::new(max_conc)),
+            concurrency_sem: Arc::new(RwLock::new(Arc::new(Semaphore::new(max_conc)))),
             #[cfg(not(target_arch = "wasm32"))]
             runtime,
+        }
+    }
+
+    /// Registers a real LLM + tool-calling [`SubAgentWorkExecutor`] invoked automatically by [`Self::spawn_configured_async`] and [`Self::spawn_board_task`].
+    ///
+    /// # Arguments
+    ///
+    /// - `ExecFn` - Thread-safe work executor closure.
+    pub fn set_work_executor<ExecFn>(&self, executor: ExecFn)
+    where
+        ExecFn: Fn(SubAgentDispatchRequest, Arc<AtomicBool>) -> Result<String, String>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let boxed: SubAgentWorkExecutor = Arc::new(executor);
+        let Self { work_executor, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, Option<SubAgentWorkExecutor>> =
+                    work_executor.write().await;
+                *guard = Some(boxed);
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = work_executor.try_write() {
+                *guard = Some(boxed);
+            }
         }
     }
 
@@ -91,13 +139,24 @@ impl AsyncSubAgentScheduler {
     /// - `SubAgentConfigStore` - Reloaded sub-agent configuration store.
     pub fn replace_config_store(&self, store: SubAgentConfigStore) {
         let clean: SubAgentConfigStore = store.sanitized();
-        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        let next_conc: usize = clean.get_max_concurrent_agents().max(1);
+        let Self {
+            inner,
+            #[cfg(not(target_arch = "wasm32"))]
+            concurrency_sem,
+            ..
+        } = self;
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _: Option<()> = self.run_blocking(async {
                 let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
                     inner.write().await;
                 guard.store = clean;
+                drop(guard);
+                let mut sem_guard: RwLockWriteGuard<'_, Arc<Semaphore>> =
+                    concurrency_sem.write().await;
+                *sem_guard = Arc::new(Semaphore::new(next_conc));
             });
         }
         #[cfg(target_arch = "wasm32")]
@@ -246,6 +305,7 @@ impl AsyncSubAgentScheduler {
             state_notify,
             concurrency_sem,
             runtime,
+            ..
         } = self;
         let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let norm_name: String = SwarmSession::normalize_subagent_name(req.get_agent_name());
@@ -255,6 +315,7 @@ impl AsyncSubAgentScheduler {
             req.get_role().trim().to_string()
         };
         let created_ts: String = current_runtime_timestamp();
+        let owner_thread_id: String = req.get_thread_id().clone();
         let initial_record: AsyncSubAgentTaskRecord = self
             .run_blocking(async {
                 let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
@@ -262,7 +323,7 @@ impl AsyncSubAgentScheduler {
                 let seq: u64 = guard.next_task_seq;
                 guard.next_task_seq = seq.saturating_add(1);
                 let task_id: String = format!("{ASYNC_TASK_ID_PREFIX}{seq}");
-                let rec: AsyncSubAgentTaskRecord = AsyncSubAgentTaskRecord::new(
+                let mut rec: AsyncSubAgentTaskRecord = AsyncSubAgentTaskRecord::new(
                     task_id.clone(),
                     norm_name.clone(),
                     role.clone(),
@@ -270,6 +331,7 @@ impl AsyncSubAgentScheduler {
                     AsyncSubAgentTaskState::Queued,
                     created_ts.clone(),
                 );
+                let _: &mut AsyncSubAgentTaskRecord = rec.set_thread_id(owner_thread_id.clone());
                 guard.tasks.push(rec.clone());
                 let _: Option<Arc<AtomicBool>> =
                     guard.cancel_flags.insert(task_id, Arc::clone(&cancel_flag));
@@ -285,6 +347,7 @@ impl AsyncSubAgentScheduler {
                     created_ts.clone(),
                 );
                 let _: &mut AsyncSubAgentTaskRecord = failed
+                    .set_thread_id(owner_thread_id)
                     .set_error(ERR_SCHEDULER_RUNTIME_UNAVAILABLE.to_string())
                     .set_finished_at(created_ts);
                 failed
@@ -295,7 +358,7 @@ impl AsyncSubAgentScheduler {
         let task_id_owned: String = initial_record.get_task_id().clone();
         let inner_arc: Arc<RwLock<AsyncSubAgentSchedulerInner>> = Arc::clone(inner);
         let notify_arc: Arc<Notify> = Arc::clone(state_notify);
-        let sem_arc: Arc<Semaphore> = Arc::clone(concurrency_sem);
+        let sem_holder: Arc<RwLock<Arc<Semaphore>>> = Arc::clone(concurrency_sem);
         let rt_handle: Handle = rt.handle().clone();
         drop(rt.spawn(async move {
             let started_at: Instant = Instant::now();
@@ -312,6 +375,10 @@ impl AsyncSubAgentScheduler {
                 .await;
                 return;
             }
+            let sem_arc: Arc<Semaphore> = {
+                let sem_guard: RwLockReadGuard<'_, Arc<Semaphore>> = sem_holder.read().await;
+                Arc::clone(&sem_guard)
+            };
             let Ok(_permit) = sem_arc.acquire_owned().await else {
                 finalize_async_task(
                     &inner_arc,
@@ -443,6 +510,7 @@ impl AsyncSubAgentScheduler {
             req.get_role().trim().to_string()
         };
         let brief: String = req.get_brief().clone();
+        let owner_thread_id: String = req.get_thread_id().clone();
         let outcome: Result<String, String> = work_fn(req, Arc::clone(&cancel_flag));
         let (state, output, error): (AsyncSubAgentTaskState, String, String) = match outcome {
             Ok(out) => (AsyncSubAgentTaskState::Completed, out, String::new()),
@@ -456,6 +524,7 @@ impl AsyncSubAgentScheduler {
             state,
             DEFAULT_SCHEDULER_TS.to_string(),
         );
+        let _: &mut AsyncSubAgentTaskRecord = record.set_thread_id(owner_thread_id);
         if let Ok(mut guard) = inner.try_write() {
             let seq: u64 = guard.next_task_seq;
             guard.next_task_seq = seq.saturating_add(1);
@@ -676,7 +745,7 @@ impl AsyncSubAgentScheduler {
         }
     }
 
-    /// Spawns a lightweight asynchronous task that processes a board dispatch request without requiring callers to supply a custom closure or `AtomicBool` import.
+    /// Spawns a sub-agent task using the registered real LLM + tool [`SubAgentWorkExecutor`] when configured, falling back gracefully only in isolated unit tests without an attached runtime executor.
     ///
     /// # Arguments
     ///
@@ -686,7 +755,27 @@ impl AsyncSubAgentScheduler {
     ///
     /// - `AsyncSubAgentTaskRecord` - Assigned task record snapshot.
     #[must_use]
-    pub fn spawn_board_task(&self, req: SubAgentDispatchRequest) -> AsyncSubAgentTaskRecord {
+    pub fn spawn_configured_async(&self, req: SubAgentDispatchRequest) -> AsyncSubAgentTaskRecord {
+        let Self { work_executor, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        let exec_opt: Option<SubAgentWorkExecutor> = self
+            .run_blocking(async {
+                let guard: RwLockReadGuard<'_, Option<SubAgentWorkExecutor>> =
+                    work_executor.read().await;
+                guard.clone()
+            })
+            .flatten();
+        #[cfg(target_arch = "wasm32")]
+        let exec_opt: Option<SubAgentWorkExecutor> = work_executor
+            .try_read()
+            .ok()
+            .and_then(|g: RwLockReadGuard<'_, Option<SubAgentWorkExecutor>>| g.clone());
+        if let Some(exec) = exec_opt {
+            return self.spawn_async(
+                req,
+                move |job: SubAgentDispatchRequest, cancel: Arc<AtomicBool>| exec(job, cancel),
+            );
+        }
         self.spawn_async(
             req,
             |job: SubAgentDispatchRequest, _cancel: Arc<AtomicBool>| {
@@ -698,6 +787,20 @@ impl AsyncSubAgentScheduler {
                 ))
             },
         )
+    }
+
+    /// Spawns an asynchronous task for a Swarm board dispatch request via [`Self::spawn_configured_async`].
+    ///
+    /// # Arguments
+    ///
+    /// - `SubAgentDispatchRequest` - Dispatch parameters for the sub-agent task.
+    ///
+    /// # Returns
+    ///
+    /// - `AsyncSubAgentTaskRecord` - Assigned task record snapshot.
+    #[must_use]
+    pub fn spawn_board_task(&self, req: SubAgentDispatchRequest) -> AsyncSubAgentTaskRecord {
+        self.spawn_configured_async(req)
     }
 
     /// Counts non-terminal tasks currently queued, running, or waiting.

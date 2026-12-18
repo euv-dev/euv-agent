@@ -59,6 +59,18 @@ pub type PendingDynamicFetchSlot = Rc<RefCell<Vec<DynamicFetchEntry>>>;
 /// Thread-safe shared handle to the microkernel [`PluginRegistry`] used across UI and background LLM turns.
 pub type SharedPluginRegistry = Arc<RwLock<PluginRegistry>>;
 
+/// Mirrored remote-control turn payload `(thread_id, user_prompt, assistant_reply, assistant_reasoning)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RemoteMirrorTurn = (String, String, String, String);
+
+/// Non-blocking UI-thread receiver draining mirrored mobile remote-control turns onto the controlled PC client.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RemoteMirrorReceiver = Rc<RefCell<Receiver<RemoteMirrorTurn>>>;
+
+/// Channel pair carrying mirrored remote-control turns from the background bridge worker to the PC UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RemoteMirrorChannel = (Sender<RemoteMirrorTurn>, Receiver<RemoteMirrorTurn>);
+
 /// Concurrent per-thread map of suspended LLM tool conversations awaiting interactive user permission approvals, keyed by thread ID.
 pub type PendingToolResumeMap = Rc<RefCell<BTreeMap<String, PendingToolResumeState>>>;
 

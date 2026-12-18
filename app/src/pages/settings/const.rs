@@ -819,3 +819,23 @@ pub(crate) const SET_VOICE_ERR_INVALID: &str = "invalid";
 
 /// Minimum flex-basis width in pixels for paired numeric agent tuning inputs before wrapping.
 pub(crate) const SET_AGENT_NUM_FIELD_MIN_PX: f32 = 120.0;
+
+/// Placeholder for numeric compaction keep-ratio percentage input (`10 - 80`).
+pub(crate) const SET_FIELD_COMPACT_KEEP_RATIO_PLACEHOLDER: &str = "10 - 80";
+
+/// Placeholder for new-session default workspace path input.
+pub(crate) const SET_NEW_SESSION_WS_PLACEHOLDER: &str = "Leave empty to use user home directory";
+
+/// Placeholder for new-session default model profile ID input.
+pub(crate) const SET_NEW_SESSION_MODEL_PLACEHOLDER: &str = "Leave empty to use active global model";
+
+/// Default permission mode options for Tier-2 new-session defaults (`Ask`, `Plan`, `Yolo`).
+pub(crate) const SET_PERM_OPT_ASK: &str = "Ask";
+pub(crate) const SET_PERM_OPT_PLAN: &str = "Plan";
+pub(crate) const SET_PERM_OPT_YOLO: &str = "Yolo";
+
+/// Compact label for enabled role badge.
+pub(crate) const SET_ROLE_BADGE_ON: &str = "ON";
+
+/// Compact label for disabled role badge.
+pub(crate) const SET_ROLE_BADGE_OFF: &str = "OFF";

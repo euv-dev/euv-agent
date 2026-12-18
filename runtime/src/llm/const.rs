@@ -1048,7 +1048,7 @@ pub const JKEY_THOUGHT_SIGNATURE: &str = "thoughtSignature";
 pub const JKEY_THOUGHT_SIGNATURE_SNAKE: &str = "thought_signature";
 
 /// Tool schema description for `render_euv_ui`.
-pub const TOOL_DESC_RENDER_EUV_UI: &str = "Render a live native euv UI component, WebView page (type='webview'), or reactive interactive mini-app (type='live_euv_app' supporting scroll tracking, click telemetry, conditional, repeat, stat, steps, collapsible, key_value, canvas2d, viewport3d, charts, inputs, and rich loops/filter/map/sort handlers) directly inside chat.";
+pub const TOOL_DESC_RENDER_EUV_UI: &str = "Render a live native euv UI component, progressive streaming zero-JSON OpenUI-Lang dashboard/list (`openui` string arg), WebView page, or interactive 60fps playable game/simulation (`GameCanvas` + sandboxed `Script(...)` handlers for `on_tick`, `on_key`, `on_pointer_down`, `on_pointer_move`, and `draw` primitives `clear`/`rect`/`circle`/`line`/`text`) directly inside chat without client compilation.";
 
 /// Tool schema description for `get_dynamic_ui_state`.
 pub const TOOL_DESC_GET_DYNAMIC_UI_STATE: &str = "Read live state, scroll positions (scroll_x, scroll_y, viewport_height, content_height, progress), and last interaction event from mounted dynamic `live_euv_app` components.";

@@ -12,6 +12,24 @@ impl Default for TelemetryVisibility {
     }
 }
 
+/// Default Tier-2 new-session configuration inheriting safe local defaults.
+impl Default for NewSessionDefaults {
+    /// Creates default new-session configuration without binding to any specific model or folder.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Clean default new-session template.
+    fn default() -> Self {
+        Self {
+            default_workspace_path: String::new(),
+            default_permission_mode: PermissionMode::AskAlways,
+            default_model_profile_id: String::new(),
+            default_output_level: ChatOutputLevel::AiOnly,
+            default_execution_target: ThreadExecutionTarget::Local,
+        }
+    }
+}
+
 /// Default customization preferences preserving zero built-in prompts and balanced layout.
 impl Default for UserPreferences {
     /// Creates default user preferences aligned with the clean Shadcn Light baseline.
@@ -43,6 +61,8 @@ impl Default for UserPreferences {
             right_explorer_width_px: DEFAULT_RIGHT_EXPLORER_WIDTH_PX,
             code_viewer_width_px: DEFAULT_CODE_VIEWER_WIDTH_PX,
             max_subagents: DEFAULT_MAX_SUBAGENTS,
+            auto_compact_keep_ratio_pct: DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT,
+            new_session_defaults: NewSessionDefaults::default(),
         }
     }
 }
@@ -357,6 +377,18 @@ impl UserPreferences {
             .get_max_subagents()
             .clamp(MIN_MAX_SUBAGENTS, MAX_MAX_SUBAGENTS);
         let _: &mut Self = out.set_max_subagents(clean_subagents);
+        let clean_keep_ratio: u8 = out.get_auto_compact_keep_ratio_pct().clamp(
+            MIN_AUTO_COMPACT_KEEP_RATIO_PCT,
+            MAX_AUTO_COMPACT_KEEP_RATIO_PCT,
+        );
+        let _: &mut Self = out.set_auto_compact_keep_ratio_pct(clean_keep_ratio);
+        let mut clean_nsd: NewSessionDefaults = out.get_new_session_defaults().clone();
+        let trimmed_ws: String = clean_nsd.get_default_workspace_path().trim().to_string();
+        let trimmed_model: String = clean_nsd.get_default_model_profile_id().trim().to_string();
+        let _: &mut NewSessionDefaults = clean_nsd
+            .set_default_workspace_path(trimmed_ws)
+            .set_default_model_profile_id(trimmed_model);
+        let _: &mut Self = out.set_new_session_defaults(clean_nsd);
         out
     }
 }

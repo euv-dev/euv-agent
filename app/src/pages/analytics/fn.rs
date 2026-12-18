@@ -79,14 +79,30 @@ pub(crate) fn build_token_line_chart_option(
         .iter()
         .map(|bucket: &AnalyticsTimeBucket| bucket.get_cache_read_tokens() as f32)
         .collect();
+    let mut peak_val: f32 = 0.0;
+    for val in totals
+        .iter()
+        .chain(prompts.iter())
+        .chain(completions.iter())
+        .chain(cached.iter())
+    {
+        if val.is_finite() && *val > peak_val {
+            peak_val = *val;
+        }
+    }
+    let y_max: f32 = if peak_val <= 0.0 {
+        10.0
+    } else {
+        (peak_val * 1.12).ceil()
+    };
     let total_line: EuvChartLineSeries = EuvChartLineSeries::from_values(totals)
-        .smooth(true)
+        .smooth(false)
         .area(0.14);
-    let prompt_line: EuvChartLineSeries = EuvChartLineSeries::from_values(prompts).smooth(true);
+    let prompt_line: EuvChartLineSeries = EuvChartLineSeries::from_values(prompts).smooth(false);
     let completion_line: EuvChartLineSeries =
-        EuvChartLineSeries::from_values(completions).smooth(true);
+        EuvChartLineSeries::from_values(completions).smooth(false);
     let cached_line: EuvChartLineSeries = EuvChartLineSeries::from_values(cached)
-        .smooth(true)
+        .smooth(false)
         .area(0.10);
     let loc: AppLocale = current_ui_locale();
     EuvChartOption::default()
@@ -102,7 +118,7 @@ pub(crate) fn build_token_line_chart_option(
             pal.get_primary().lerp(pal.get_success(), 0.5),
         ])
         .x_axis(EuvChartAxis::category(labels))
-        .y_axis(EuvChartAxis::default())
+        .y_axis(EuvChartAxis::default().min(0.0).max(y_max))
         .add_series(EuvChartSeries::new(
             t(loc, I18N_KEY_ANALYTICS_SERIES_TOTAL),
             EuvChartSeriesData::Line(total_line),
@@ -261,16 +277,24 @@ fn mount_analytics_kpi_grid(
     let turns_val: String = format!("{} turns", snap.get_total_turns());
     let turns_cap: String = format!("{} threads", snap.get_active_threads());
     let tools_val: String = format!("{} tools", snap.get_total_tool_calls());
-    let tools_cap: String = format!(
-        "Avg {}",
-        format_analytics_latency(snap.get_avg_latency_ms())
-    );
+    let tools_cap: String = if snap.get_total_turns() == 0 {
+        ANALYTICS_DASH_EMPTY.to_string()
+    } else {
+        format!(
+            "Avg {}",
+            format_analytics_latency(snap.get_avg_latency_ms())
+        )
+    };
     let model_val: String = if snap.get_top_model().is_empty() {
         t(locale, I18N_KEY_ANALYTICS_NONE_YET).to_string()
     } else {
         snap.get_top_model().clone()
     };
-    let model_cap: String = format!("{:.0}% ok", snap.get_success_rate_pct());
+    let model_cap: String = if snap.get_total_turns() == 0 {
+        ANALYTICS_DASH_EMPTY.to_string()
+    } else {
+        format!("{:.0}% ok", snap.get_success_rate_pct())
+    };
     let card_tokens: NodeId = mount_analytics_kpi_card(
         t(locale, I18N_KEY_ANALYTICS_KPI_TOKENS),
         tok_val,
@@ -469,9 +493,24 @@ fn mount_token_trend_card(
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
     };
+    let gran_label: String = {
+        let base: &str = localized_granularity_label(current_ui_locale(), snap.get_granularity());
+        let first_lbl: Option<&str> = snap
+            .get_series()
+            .first()
+            .map(|b: &AnalyticsTimeBucket| b.get_label().as_str());
+        let last_lbl: Option<&str> = snap
+            .get_series()
+            .last()
+            .map(|b: &AnalyticsTimeBucket| b.get_label().as_str());
+        match (first_lbl, last_lbl) {
+            (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() => format!("{base} · {a}–{b}"),
+            _ => base.to_string(),
+        }
+    };
     let gran_badge: NodeId = view! {
         EuvBadge {
-            label: localized_granularity_label(current_ui_locale(), snap.get_granularity()).to_string()
+            label: gran_label
             tone: EuvTone::Neutral
             tokens: tokens
         }
@@ -560,6 +599,16 @@ fn mount_activity_heatmap_card(
         .iter()
         .map(|cell: &AnalyticsHeatmapCell| cell.get_intensity())
         .collect();
+    let now_epoch_secs: u64 = snap
+        .get_series()
+        .last()
+        .map(|b: &AnalyticsTimeBucket| b.get_bucket_epoch_secs())
+        .filter(|secs: &u64| *secs > 0)
+        .unwrap_or_else(current_epoch_secs);
+    let now_local_secs: u64 = now_epoch_secs;
+    let now_days: u64 = now_local_secs / 86_400;
+    let now_weekday_row: usize = ((now_days + 3) % 7) as usize;
+    let now_hour_col: usize = ((now_local_secs % 86_400) / 3_600) as usize;
     let paint_heatmap = move |bounds: Rect, dl: &mut DisplayList| {
         dl.push(DrawCommand::PushClip(bounds));
         let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
@@ -634,11 +683,17 @@ fn mount_activity_heatmap_card(
                     muted_bg.lerp(primary_fg, quantized)
                 };
                 let x_pos: f32 = grid_origin_x + (col_idx as f32) * (cell_size + gap);
+                let is_now_cell: bool = row_idx == now_weekday_row && col_idx == now_hour_col;
+                let cell_border: Border = if is_now_cell {
+                    Border::new(1.5, primary_fg)
+                } else {
+                    Border::new(0.5, border_col.with_alpha(90))
+                };
                 dl.push(DrawCommand::FillRoundedRect {
                     rect: Rect::new(x_pos, y_pos, cell_size, cell_size),
                     color: fill,
                     radius: tile_radius,
-                    border: Border::new(0.5, border_col.with_alpha(90)),
+                    border: cell_border,
                 });
             }
         }
@@ -887,7 +942,11 @@ fn mount_model_distribution_card(
     let mut rows: Vec<NodeId> = Vec::with_capacity(models.len());
     for model in models.iter() {
         let share_pct: f32 = AgentSafeSync::clamp_f32(model.get_share_pct(), 0.0, 100.0);
-        let bar_pct: f32 = share_pct.max(2.0);
+        let bar_pct: f32 = if share_pct <= 0.0 {
+            0.0
+        } else {
+            share_pct.max(2.0)
+        };
         let name_style: Style = style! {
             Text::Size(Length::Number(12.5))
             Text::Weight(FontWeight::SemiBold)

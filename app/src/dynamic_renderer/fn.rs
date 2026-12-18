@@ -2368,6 +2368,36 @@ fn execute_dynamic_logic_ops_inner(
                 let _: bool = toast_sig.set(String::new());
                 *dirty = true;
             }
+            DynamicLogicOp::RunScript { code } => {
+                let mut event_map: BTreeMap<String, Value> = BTreeMap::new();
+                if let Some(Value::Object(ev_obj)) = eval_map.get(DYNAMIC_EVENT_VAR) {
+                    for (k, v) in ev_obj.iter() {
+                        let _: Option<Value> = event_map.insert(k.clone(), v.clone());
+                    }
+                }
+                let cw: f32 = event_map
+                    .get(GAME_EVENT_WIDTH_FIELD)
+                    .and_then(|v: &Value| v.as_f64())
+                    .map(|n: f64| n as f32)
+                    .unwrap_or(400.0);
+                let ch: f32 = event_map
+                    .get(GAME_EVENT_HEIGHT_FIELD)
+                    .and_then(|v: &Value| v.as_f64())
+                    .map(|n: f64| n as f32)
+                    .unwrap_or(280.0);
+                match DynamicScriptVm::execute(code, map, &event_map, (cw, ch)) {
+                    Ok(exec_res) => {
+                        *map = exec_res.get_next_state().clone();
+                        *dirty = true;
+                        if let Some(toast_msg) = exec_res.try_get_toast_message() {
+                            let _: bool = toast_sig.set(toast_msg.clone());
+                        }
+                    }
+                    Err(err) => {
+                        let _: bool = toast_sig.set(format!("{ERR_DYNAMIC_LOGIC_PREFIX}: {err}"));
+                    }
+                }
+            }
         }
     }
 }
@@ -4692,12 +4722,20 @@ fn mount_euv_dynamic_node(
             height,
             background,
             commands,
+            draw_script,
+            on_tick_handler,
+            tick_ms,
+            on_key_handler,
+            on_pointer_down_handler,
+            on_pointer_move_handler,
+            interactive_controls,
         } => {
             let w: f32 = width.clamp(80.0, 960.0);
             let h: f32 = height.clamp(40.0, 640.0);
             let bg_override: Option<Color> = parse_dynamic_hex_color(background);
             let canvas_bg: Color = bg_override.unwrap_or_else(|| pal.get_background());
             let cmds_owned: Vec<DynamicCanvas2dCommand> = commands.clone();
+            let draw_script_owned: String = draw_script.clone();
             let locals_cv: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
             let canvas_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -4716,8 +4754,17 @@ fn mount_euv_dynamic_node(
                     merged_dynamic_state(&app_state_sig.get_untracked(), &locals_cv);
                 let ox: f32 = bounds.get_x();
                 let oy: f32 = bounds.get_y();
+                let bw: f32 = bounds.get_width().max(1.0);
+                let bh: f32 = bounds.get_height().max(1.0);
                 dl.push(DrawCommand::PushClip(bounds));
-                for cmd in cmds_owned.iter() {
+                let mut frame_cmds: Vec<DynamicCanvas2dCommand> = cmds_owned.clone();
+                if !draw_script_owned.trim().is_empty()
+                    && let Ok(script_cmds) =
+                        DynamicScriptVm::render_canvas(&draw_script_owned, &merged, (bw, bh))
+                {
+                    frame_cmds.extend(script_cmds);
+                }
+                for cmd in frame_cmds.iter() {
                     match cmd {
                         DynamicCanvas2dCommand::Rect {
                             x,
@@ -4862,7 +4909,7 @@ fn mount_euv_dynamic_node(
                     painter: painter
                 }
             };
-            let ctx: Context = Context::current();
+            let mut ctx: Context = Context::current();
             let paint_scene: SceneHandle = ctx.get_scene().clone();
             let (canvas_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
@@ -4881,7 +4928,307 @@ fn mount_euv_dynamic_node(
                 },
                 (),
             );
-            canvas_node
+            let running_sig: Signal<bool> = Signal::new(true);
+            let key_handler_name: String = on_key_handler.trim().to_string();
+            let tick_handler_name: String = on_tick_handler.trim().to_string();
+            let ptr_down_name: String = on_pointer_down_handler.trim().to_string();
+            let ptr_move_name: String = on_pointer_move_handler.trim().to_string();
+            let clamped_tick_ms: u64 = if !tick_handler_name.is_empty() && *tick_ms > 0 {
+                (*tick_ms).clamp(16, 1000) as u64
+            } else {
+                0
+            };
+            if !ptr_down_name.is_empty() {
+                let h_map: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+                let init_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+                let loc_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+                let meta_ref: Rc<(String, String)> = Rc::clone(&app_meta);
+                let st_ptr: AgentClientState = state.clone();
+                let sc_ptr: SceneHandle = ctx.get_scene().clone();
+                let h_name: String = ptr_down_name.clone();
+                ctx.on_pointer_down(canvas_node, move |ev: &Event| {
+                    let EventKind::PointerDown(pt) = ev.get_kind() else {
+                        return;
+                    };
+                    let (lx, ly, cw, ch): (f32, f32, f32, f32) = sc_ptr.with_read(
+                        |tree: &SceneTree| {
+                            tree.get_node(canvas_node)
+                                .map(|n: &SceneNode| {
+                                    let b: Rect = n.get_layout_box().get_bounds();
+                                    (
+                                        (pt.get_x() - b.get_x()).clamp(0.0, b.get_width().max(1.0)),
+                                        (pt.get_y() - b.get_y())
+                                            .clamp(0.0, b.get_height().max(1.0)),
+                                        b.get_width().max(1.0),
+                                        b.get_height().max(1.0),
+                                    )
+                                })
+                                .unwrap_or((0.0, 0.0, w, h))
+                        },
+                        (0.0, 0.0, w, h),
+                    );
+                    dispatch_canvas_script_event(
+                        &h_name,
+                        json!({
+                            DYNAMIC_PAYLOAD_X: lx,
+                            DYNAMIC_PAYLOAD_Y: ly,
+                            GAME_EVENT_WIDTH_FIELD: cw,
+                            GAME_EVENT_HEIGHT_FIELD: ch,
+                        }),
+                        (app_state_sig, toast_sig),
+                        (&h_map, &init_ref, &loc_ref, &meta_ref),
+                        &st_ptr,
+                    );
+                });
+            }
+            if !ptr_move_name.is_empty() {
+                let h_map: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+                let init_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+                let loc_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+                let meta_ref: Rc<(String, String)> = Rc::clone(&app_meta);
+                let st_ptr: AgentClientState = state.clone();
+                let sc_ptr: SceneHandle = ctx.get_scene().clone();
+                let h_name: String = ptr_move_name.clone();
+                ctx.on_pointer_move(canvas_node, move |ev: &Event| {
+                    let EventKind::PointerMove(pt) = ev.get_kind() else {
+                        return;
+                    };
+                    let (lx, ly, cw, ch): (f32, f32, f32, f32) = sc_ptr.with_read(
+                        |tree: &SceneTree| {
+                            tree.get_node(canvas_node)
+                                .map(|n: &SceneNode| {
+                                    let b: Rect = n.get_layout_box().get_bounds();
+                                    (
+                                        (pt.get_x() - b.get_x()).clamp(0.0, b.get_width().max(1.0)),
+                                        (pt.get_y() - b.get_y())
+                                            .clamp(0.0, b.get_height().max(1.0)),
+                                        b.get_width().max(1.0),
+                                        b.get_height().max(1.0),
+                                    )
+                                })
+                                .unwrap_or((0.0, 0.0, w, h))
+                        },
+                        (0.0, 0.0, w, h),
+                    );
+                    dispatch_canvas_script_event(
+                        &h_name,
+                        json!({
+                            DYNAMIC_PAYLOAD_X: lx,
+                            DYNAMIC_PAYLOAD_Y: ly,
+                            GAME_EVENT_WIDTH_FIELD: cw,
+                            GAME_EVENT_HEIGHT_FIELD: ch,
+                        }),
+                        (app_state_sig, toast_sig),
+                        (&h_map, &init_ref, &loc_ref, &meta_ref),
+                        &st_ptr,
+                    );
+                });
+            }
+            if !key_handler_name.is_empty() {
+                let h_map: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+                let init_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+                let loc_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+                let meta_ref: Rc<(String, String)> = Rc::clone(&app_meta);
+                let st_key: AgentClientState = state.clone();
+                let h_name: String = key_handler_name.clone();
+                ctx.on_key(canvas_node, move |ev: &Event| {
+                    if let EventKind::KeyDown(code, _) = ev.get_kind() {
+                        let key_str: String = match code {
+                            KeyCode::ArrowUp => GAME_KEY_ARROW_UP.to_string(),
+                            KeyCode::ArrowDown => GAME_KEY_ARROW_DOWN.to_string(),
+                            KeyCode::ArrowLeft => GAME_KEY_ARROW_LEFT.to_string(),
+                            KeyCode::ArrowRight => GAME_KEY_ARROW_RIGHT.to_string(),
+                            KeyCode::Space => GAME_KEY_SPACE.to_string(),
+                            KeyCode::Enter => GAME_KEY_ENTER.to_string(),
+                            KeyCode::Escape => GAME_KEY_ESCAPE.to_string(),
+                            KeyCode::Character(ch) => ch.to_string(),
+                            _ => return,
+                        };
+                        dispatch_canvas_script_event(
+                            &h_name,
+                            json!({
+                                GAME_EVENT_KEY_FIELD: key_str,
+                                GAME_EVENT_WIDTH_FIELD: w,
+                                GAME_EVENT_HEIGHT_FIELD: h,
+                            }),
+                            (app_state_sig, toast_sig),
+                            (&h_map, &init_ref, &loc_ref, &meta_ref),
+                            &st_key,
+                        );
+                    }
+                });
+            }
+            if clamped_tick_ms > 0 {
+                schedule_canvas_game_tick(
+                    canvas_node,
+                    tick_handler_name.clone(),
+                    clamped_tick_ms,
+                    (w, h),
+                    (running_sig, app_state_sig, toast_sig),
+                    (
+                        Rc::clone(&handlers),
+                        Rc::clone(&initial_state),
+                        Rc::clone(&repeat_locals),
+                        Rc::clone(&app_meta),
+                    ),
+                    state.clone(),
+                );
+            }
+            if !*interactive_controls {
+                return canvas_node;
+            }
+            let wrap_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let ctrl_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Number(w))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let grp_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let btn_fit_style: Style = style! {
+                Width::Size(Length::FitContent)
+                Flex::Shrink(FlexFactor::None)
+            };
+            let toggle_host_style: Style = style! {
+                Width::Size(Length::FitContent)
+                Flex::Shrink(FlexFactor::None)
+            };
+            let toggle_btn: NodeId = view! {
+                row {
+                    style: toggle_host_style
+                }
+            };
+            let toggle_btn_fit: Style = btn_fit_style;
+            ctx.bind_children(toggle_btn, move || -> Vec<NodeId> {
+                let is_running: bool = running_sig.get();
+                let lbl: String = if is_running {
+                    BTN_GAME_PAUSE.to_string()
+                } else {
+                    BTN_GAME_PLAY.to_string()
+                };
+                let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
+                vec![view! {
+                    EuvButton {
+                        label: lbl
+                        tokens: cur_tok
+                        outline()
+                        small()
+                        style: toggle_btn_fit
+                        on_click: move |_: &Event| {
+                            let _: bool = running_sig.set(!running_sig.get_untracked());
+                        }
+                    }
+                }]
+            });
+            let init_reset: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+            let reset_btn: NodeId = view! {
+                EuvButton {
+                    label: BTN_GAME_RESET.to_string()
+                    tokens: live_tok
+                    outline()
+                    small()
+                    style: btn_fit_style
+                    on_click: move |_: &Event| {
+                        let _: bool = app_state_sig.set((*init_reset).clone());
+                        let _: bool = toast_sig.set(String::new());
+                    }
+                }
+            };
+            let left_grp: NodeId = view! {
+                row {
+                    style: grp_style
+                    { toggle_btn }
+                    { reset_btn }
+                }
+            };
+            let mut ctrl_children: Vec<NodeId> = vec![left_grp];
+            if !key_handler_name.is_empty() {
+                let dpad_specs: [(&str, &str); 4] = [
+                    (GAME_DPAD_LEFT, GAME_KEY_ARROW_LEFT),
+                    (GAME_DPAD_UP, GAME_KEY_ARROW_UP),
+                    (GAME_DPAD_DOWN, GAME_KEY_ARROW_DOWN),
+                    (GAME_DPAD_RIGHT, GAME_KEY_ARROW_RIGHT),
+                ];
+                let dpad_row: NodeId = view! {
+                    row {
+                        style: grp_style
+                    }
+                };
+                for (glyph, key_const) in dpad_specs {
+                    let h_map: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::clone(&handlers);
+                    let init_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
+                    let loc_ref: Rc<BTreeMap<String, Value>> = Rc::clone(&repeat_locals);
+                    let meta_ref: Rc<(String, String)> = Rc::clone(&app_meta);
+                    let st_pad: AgentClientState = state.clone();
+                    let h_name: String = key_handler_name.clone();
+                    let k_str: String = key_const.to_string();
+                    let pad_btn: NodeId = view! {
+                        EuvButton {
+                            label: glyph.to_string()
+                            tokens: live_tok
+                            outline()
+                            small()
+                            style: btn_fit_style
+                            on_click: move |_: &Event| {
+                                dispatch_canvas_script_event(
+                                    &h_name,
+                                    json!({
+                                        GAME_EVENT_KEY_FIELD: k_str,
+                                        GAME_EVENT_WIDTH_FIELD: w,
+                                        GAME_EVENT_HEIGHT_FIELD: h,
+                                    }),
+                                    (app_state_sig, toast_sig),
+                                    (&h_map, &init_ref, &loc_ref, &meta_ref),
+                                    &st_pad,
+                                );
+                            }
+                        }
+                    };
+                    ctx.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            tree.append_child(dpad_row, pad_btn);
+                        },
+                        (),
+                    );
+                }
+                ctrl_children.push(dpad_row);
+            }
+            let ctrl_row: NodeId = view! {
+                row {
+                    style: ctrl_row_style
+                }
+            };
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    for child in ctrl_children.into_iter() {
+                        tree.append_child(ctrl_row, child);
+                    }
+                },
+                (),
+            );
+            view! {
+                column {
+                    style: wrap_style
+                    { canvas_node }
+                    { ctrl_row }
+                }
+            }
         }
         EuvDynamicNode::Viewport3d {
             title,
@@ -5080,6 +5427,100 @@ fn mount_euv_dynamic_node(
             vp_card
         }
     }
+}
+
+/// Dispatches one interactive `Canvas2d` / `GameCanvas` event (`tick`, `key`, `pointer`) into a registered `LiveEuvApp` handler.
+///
+/// # Arguments
+///
+/// - `&str` - Registered handler key in `handlers`.
+/// - `Value` - Structured JSON event payload bound to `event` and `$event`.
+/// - `(Signal<BTreeMap<String, Value>>, Signal<String>)` - Live app state and toast signals.
+/// - `CanvasScriptCtxRefs<'_>` - Shared handler registry, initial state, locals, and app metadata.
+/// - `&AgentClientState` - Shared client state.
+fn dispatch_canvas_script_event(
+    handler_name: &str,
+    event_val: Value,
+    signals: (Signal<BTreeMap<String, Value>>, Signal<String>),
+    ctx_maps: CanvasScriptCtxRefs<'_>,
+    state: &AgentClientState,
+) {
+    let Some(ops) = ctx_maps.0.get(handler_name) else {
+        return;
+    };
+    let mut ev_locals: BTreeMap<String, Value> = ctx_maps.2.as_ref().clone();
+    let _: Option<Value> = ev_locals.insert(DYNAMIC_EVENT_VAR.to_string(), event_val.clone());
+    let _: Option<Value> = ev_locals.insert(DYNAMIC_EVENT_DOLLAR_VAR.to_string(), event_val);
+    execute_dynamic_logic_ops_full(
+        ops,
+        signals.0,
+        signals.1,
+        state,
+        0,
+        (
+            ctx_maps.0,
+            ctx_maps.1,
+            &ev_locals,
+            &ctx_maps.3.0,
+            &ctx_maps.3.1,
+        ),
+    );
+}
+
+/// Schedules the next lifecycle-safe interactive game tick for a mounted `Canvas2d`, automatically terminating when the canvas node unmounts from the scene tree.
+///
+/// # Arguments
+///
+/// - `NodeId` - Mounted canvas scene node handle.
+/// - `String` - Handler key invoked on each tick.
+/// - `u64` - Clamped tick interval in milliseconds (`16..=1000`).
+/// - `(f32, f32)` - Logical canvas dimensions `(width, height)`.
+/// - `CanvasGameSignals` - Running flag, app state, and toast signals.
+/// - `DynamicNodeCtxMaps` - Shared handler registry, initial state, locals, and app metadata.
+/// - `AgentClientState` - Shared client state.
+fn schedule_canvas_game_tick(
+    canvas_node: NodeId,
+    handler_name: String,
+    tick_ms: u64,
+    dims: (f32, f32),
+    signals: CanvasGameSignals,
+    ctx_maps: DynamicNodeCtxMaps,
+    state: AgentClientState,
+) {
+    let ctx: Context = Context::current();
+    let scene: SceneHandle = ctx.get_scene().clone();
+    let _: u64 = ctx.schedule_timeout(tick_ms, move || {
+        let alive: bool = scene.with_read(
+            |tree: &SceneTree| tree.get_node(canvas_node).is_some(),
+            false,
+        );
+        if !alive {
+            return;
+        }
+        if signals.0.get_untracked() {
+            let dt_secs: f64 = (tick_ms as f64) / 1000.0;
+            dispatch_canvas_script_event(
+                &handler_name,
+                json!({
+                    GAME_EVENT_DT_FIELD: dt_secs,
+                    GAME_EVENT_WIDTH_FIELD: dims.0,
+                    GAME_EVENT_HEIGHT_FIELD: dims.1,
+                }),
+                (signals.1, signals.2),
+                (&ctx_maps.0, &ctx_maps.1, &ctx_maps.2, &ctx_maps.3),
+                &state,
+            );
+        }
+        schedule_canvas_game_tick(
+            canvas_node,
+            handler_name,
+            tick_ms,
+            dims,
+            signals,
+            ctx_maps,
+            state,
+        );
+    });
 }
 
 #[cfg(test)]

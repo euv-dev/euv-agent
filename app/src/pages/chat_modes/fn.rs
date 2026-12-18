@@ -107,11 +107,12 @@ fn resolve_worker_state_color(state: SwarmWorkerState, palette: ThemePalette) ->
 /// - `bool` - Whether the button renders in its active toggled tint state.
 /// - `Color` - Effective surface background behind the button for WCAG contrast blending.
 /// - `ThemePalette` - Live theme palette tokens.
+/// - `ThemeGeometry` - Live theme geometry tokens for concentric button radii.
 /// - `Rc<dyn Fn()>` - Click handler invoked on activation.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted `28px` `RADIUS_PILL` action button handle.
+/// - `NodeId` - Mounted uniform `28px` action button handle.
 #[must_use]
 fn build_mode_action_button(
     label: &str,
@@ -119,6 +120,7 @@ fn build_mode_action_button(
     highlighted: bool,
     surface_bg: Color,
     palette: ThemePalette,
+    geometry: ThemeGeometry,
     handler: Rc<dyn Fn()>,
 ) -> NodeId {
     let accent: Color = palette.get_primary();
@@ -150,7 +152,7 @@ fn build_mode_action_button(
     } else {
         palette.readable_foreground_with(palette.get_foreground(), idle_bg)
     };
-    let btn_radius: f32 = ThemeTokens::default().get_geometry().get_radius_md();
+    let btn_radius: f32 = geometry.get_radius_sm();
     let btn_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
@@ -651,6 +653,7 @@ pub(crate) fn render_active_chat_mode_banner(
             Layout::Overflow(Overflow::Hidden)
         };
         let actions_row_style: Style = style! {
+            Width::Size(Length::FitContent)
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(6.0))
@@ -678,6 +681,7 @@ pub(crate) fn render_active_chat_mode_banner(
                     *board_open,
                     strip_bg,
                     lp,
+                    lg,
                     Rc::clone(&toggle_cb),
                 ));
                 action_buttons.push(build_mode_action_button(
@@ -686,6 +690,7 @@ pub(crate) fn render_active_chat_mode_banner(
                     false,
                     strip_bg,
                     lp,
+                    lg,
                     Rc::clone(&stop_cb),
                 ));
             }
@@ -696,6 +701,7 @@ pub(crate) fn render_active_chat_mode_banner(
                     false,
                     strip_bg,
                     lp,
+                    lg,
                     Rc::clone(&stop_cb),
                 ));
             }
@@ -706,6 +712,7 @@ pub(crate) fn render_active_chat_mode_banner(
                     false,
                     strip_bg,
                     lp,
+                    lg,
                     Rc::clone(&exit_cb),
                 ));
             }

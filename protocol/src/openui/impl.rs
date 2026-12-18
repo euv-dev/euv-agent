@@ -454,7 +454,18 @@ impl OpenUiCompileCtx {
                 }
             }
             "reset" | "resetstate" => DynamicLogicOp::ResetState,
+            OPENUI_KW_SCRIPT => {
+                let code: String = args
+                    .first()
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth + 1))
+                    .unwrap_or_default();
+                DynamicLogicOp::RunScript { code }
+            }
             _ => {
+                let Self { handlers, .. } = self;
+                if handlers.contains_key(&name) {
+                    return name;
+                }
                 let msg: String = args
                     .first()
                     .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth + 1))
@@ -471,6 +482,108 @@ impl OpenUiCompileCtx {
         let action_id: String = format!("openui_act_{}", *next_action_id);
         let _: Option<Vec<DynamicLogicOp>> = handlers.insert(action_id.clone(), vec![op]);
         action_id
+    }
+
+    /// Registers top-level named `ident = Script("""...""")` bindings as callable sandboxed handler pipelines before compiling UI nodes.
+    pub(crate) fn register_named_script_handlers(&mut self) {
+        let candidates: Vec<(String, OpenUiExpr)> = {
+            let Self { bindings, .. } = self;
+            bindings
+                .iter()
+                .filter_map(|(name, expr): (&String, &OpenUiExpr)| {
+                    if let OpenUiExpr::Call {
+                        name: call_name,
+                        args,
+                    } = expr
+                        && call_name.eq_ignore_ascii_case(OPENUI_KW_SCRIPT)
+                        && let Some(first_arg) = args.first()
+                    {
+                        Some((name.clone(), first_arg.clone()))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        let mut script_pairs: Vec<(String, String)> = Vec::new();
+        for (name, first_arg) in candidates.into_iter() {
+            if let Some(code) = self.resolve_string(&first_arg, 0)
+                && !code.trim().is_empty()
+            {
+                script_pairs.push((name, code));
+            }
+        }
+        let Self { handlers, .. } = self;
+        for (name, code) in script_pairs.into_iter() {
+            let _: Option<Vec<DynamicLogicOp>> =
+                handlers.insert(name, vec![DynamicLogicOp::RunScript { code }]);
+        }
+    }
+
+    /// Resolves an interactive canvas handler reference (`@tick`, `Script("...")`, or raw script string) into a registered handler key.
+    ///
+    /// # Arguments
+    ///
+    /// - `&OpenUiExpr` - Option map expression for `on_tick`, `on_key`, `on_pointer_down`, or `on_pointer_move`.
+    /// - `usize` - Current AST recursion depth.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Registered handler key inside `LiveEuvApp::handlers`, or empty string when omitted.
+    fn resolve_canvas_handler_ref(&mut self, expr: &OpenUiExpr, depth: usize) -> String {
+        if matches!(expr, OpenUiExpr::Action { .. }) {
+            return self.register_action(expr, depth);
+        }
+        if let Some(resolved) = self.resolve_expr(expr, depth) {
+            match resolved {
+                OpenUiExpr::Action { .. } => {
+                    return self.register_action(&resolved, depth);
+                }
+                OpenUiExpr::Call { name, args } if name.eq_ignore_ascii_case(OPENUI_KW_SCRIPT) => {
+                    let code: String = args
+                        .first()
+                        .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth + 1))
+                        .unwrap_or_default();
+                    if !code.trim().is_empty() {
+                        let Self {
+                            next_action_id,
+                            handlers,
+                            ..
+                        } = self;
+                        *next_action_id += 1;
+                        let hid: String = format!("openui_script_{}", *next_action_id);
+                        let _: Option<Vec<DynamicLogicOp>> =
+                            handlers.insert(hid.clone(), vec![DynamicLogicOp::RunScript { code }]);
+                        return hid;
+                    }
+                }
+                OpenUiExpr::String(raw) => {
+                    let trimmed: &str = raw.trim();
+                    if trimmed.is_empty() {
+                        return String::new();
+                    }
+                    let Self {
+                        next_action_id,
+                        handlers,
+                        ..
+                    } = self;
+                    if handlers.contains_key(trimmed) {
+                        return trimmed.to_string();
+                    }
+                    *next_action_id += 1;
+                    let hid: String = format!("openui_script_{}", *next_action_id);
+                    let _: Option<Vec<DynamicLogicOp>> = handlers.insert(
+                        hid.clone(),
+                        vec![DynamicLogicOp::RunScript {
+                            code: trimmed.to_string(),
+                        }],
+                    );
+                    return hid;
+                }
+                _ => {}
+            }
+        }
+        String::new()
     }
 
     /// Extracts an optional trailing property map `{...}` from a component call argument list.
@@ -1079,6 +1192,78 @@ impl OpenUiCompileCtx {
                     url,
                     height_px,
                     auto_open_sheet: false,
+                })
+            }
+            OPENUI_KW_GAME_CANVAS | OPENUI_KW_CANVAS2D | OPENUI_KW_CANVAS => {
+                let width: f32 = args
+                    .first()
+                    .and_then(|a: &OpenUiExpr| self.resolve_number(a, depth))
+                    .map(|v: f64| (v as f32).clamp(80.0, 960.0))
+                    .unwrap_or_else(default_canvas_width_px);
+                let height: f32 = args
+                    .get(1)
+                    .and_then(|a: &OpenUiExpr| self.resolve_number(a, depth))
+                    .map(|v: f64| (v as f32).clamp(40.0, 640.0))
+                    .unwrap_or_else(default_canvas_height_px);
+                let opts: BTreeMap<String, OpenUiExpr> = self.trailing_options(args, depth);
+                let background: String = opts
+                    .get(OPENUI_OPT_BG)
+                    .or_else(|| opts.get(OPENUI_OPT_BACKGROUND))
+                    .and_then(|e: &OpenUiExpr| self.resolve_string(e, depth + 1))
+                    .unwrap_or_default();
+                let draw_script: String = opts
+                    .get(OPENUI_OPT_DRAW)
+                    .and_then(|e: &OpenUiExpr| self.resolve_string(e, depth + 1))
+                    .unwrap_or_default();
+                let on_tick_handler: String = opts
+                    .get(OPENUI_OPT_ON_TICK)
+                    .map(|e: &OpenUiExpr| self.resolve_canvas_handler_ref(e, depth + 1))
+                    .unwrap_or_default();
+                let on_key_handler: String = opts
+                    .get(OPENUI_OPT_ON_KEY)
+                    .map(|e: &OpenUiExpr| self.resolve_canvas_handler_ref(e, depth + 1))
+                    .unwrap_or_default();
+                let on_pointer_down_handler: String = opts
+                    .get(OPENUI_OPT_ON_POINTER_DOWN)
+                    .or_else(|| opts.get(OPENUI_OPT_ON_POINTER))
+                    .map(|e: &OpenUiExpr| self.resolve_canvas_handler_ref(e, depth + 1))
+                    .unwrap_or_default();
+                let on_pointer_move_handler: String = opts
+                    .get(OPENUI_OPT_ON_POINTER_MOVE)
+                    .map(|e: &OpenUiExpr| self.resolve_canvas_handler_ref(e, depth + 1))
+                    .unwrap_or_default();
+                let explicit_tick_ms: Option<u32> = opts
+                    .get(OPENUI_OPT_TICK_MS)
+                    .and_then(|e: &OpenUiExpr| self.resolve_number(e, depth + 1))
+                    .map(|ms: f64| (ms.round() as u32).clamp(16, 1000));
+                let fps_tick_ms: Option<u32> = opts
+                    .get(OPENUI_OPT_FPS)
+                    .and_then(|e: &OpenUiExpr| self.resolve_number(e, depth + 1))
+                    .filter(|fps: &f64| *fps > 0.0)
+                    .map(|fps: f64| ((1000.0 / fps).round() as u32).clamp(16, 1000));
+                let tick_ms: u32 = explicit_tick_ms.or(fps_tick_ms).unwrap_or({
+                    if on_tick_handler.is_empty() {
+                        0
+                    } else {
+                        OPENUI_DEFAULT_GAME_TICK_MS
+                    }
+                });
+                let interactive_controls: bool = opts
+                    .get(OPENUI_OPT_CONTROLS)
+                    .and_then(|e: &OpenUiExpr| self.resolve_bool(e, depth + 1))
+                    .unwrap_or(!on_tick_handler.is_empty() || !on_key_handler.is_empty());
+                Some(EuvDynamicNode::Canvas2d {
+                    width,
+                    height,
+                    background,
+                    commands: Vec::new(),
+                    draw_script,
+                    on_tick_handler,
+                    tick_ms,
+                    on_key_handler,
+                    on_pointer_down_handler,
+                    on_pointer_move_handler,
+                    interactive_controls,
                 })
             }
             "scroll" => {
