@@ -720,12 +720,18 @@ fn build_thread_status_decoration(
 /// - `&str` - Display name of the paired remote PC.
 /// - `Color` - Effective opaque resting background of the thread row for WCAG-safe contrast.
 /// - `ThemePalette` - Active live theme palette.
+/// - `AppLocale` - Active UI locale.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted compact accent pill badge node handle.
 #[must_use]
-fn build_remote_pc_thread_badge(pc_name: &str, row_eff_bg: Color, lp: ThemePalette) -> NodeId {
+fn build_remote_pc_thread_badge(
+    pc_name: &str,
+    row_eff_bg: Color,
+    lp: ThemePalette,
+    loc: AppLocale,
+) -> NodeId {
     let pri_col: Color = lp.get_primary();
     let badge_bg: Color =
         ThemeTokens::blend_over(pri_col.with_alpha(HIST_BADGE_TINT_ALPHA), row_eff_bg);
@@ -763,7 +769,8 @@ fn build_remote_pc_thread_badge(pc_name: &str, row_eff_bg: Color, lp: ThemePalet
         Layout::Overflow(Overflow::Hidden)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let label_text: String = format!("{HIST_REMOTE_PC_PREFIX}{pc_name}");
+    let pc_prefix: &str = t(loc, I18N_KEY_COMMON_PC_PREFIX);
+    let label_text: String = format!("{pc_prefix} · {pc_name}");
     view! {
         row {
             style: pill_style
@@ -1057,9 +1064,10 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             st_new.close_overlay(OverlayLayer::TabletHistoryDrawer);
         }
     };
+    let new_loc: AppLocale = state.active_locale_untracked();
     let new_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Plus,
-        HIST_BTN_NEW,
+        t(new_loc, I18N_KEY_SIDEBAR_NEW_THREAD),
         SHELL_ICON_BTN_SIZE_PX,
         init_tok,
         on_new,
@@ -1147,6 +1155,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_muted_foreground())
         Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
     };
     let hist_loc: AppLocale = state.active_locale_untracked();
     let sec_ws_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_WORKSPACE);
@@ -1198,23 +1207,40 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     };
     let nav_list_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Height::Max(Length::Percent(HIST_WORKSPACE_MAX_HEIGHT_PCT))
         Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
         Space::Gap(Length::Number(2.0))
         Space::Padding(Edges::new(0.0, 6.0, SPACE_XS, 6.0))
-        Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let nav_scroll_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Auto)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::One)
+        Layout::Overflow(Overflow::Scroll)
     };
     let nav_rows_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(2.0))
+        Flex::Shrink(FlexFactor::None)
     };
     let nav_section: NodeId = view! {
         column {
             style: nav_list_style
             { sec_label_node }
-            column {
-                style: nav_rows_host_style
-                bind_children: build_nav_rows
+            scroll {
+                style: nav_scroll_style
+                a11y_label: HIST_WORKSPACE_SCROLL_A11Y.to_string()
+                column {
+                    style: nav_rows_host_style
+                    bind_children: build_nav_rows
+                }
             }
         }
     };
@@ -1709,15 +1735,16 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 };
                 let title_text: String = entry.get_title().clone();
                 let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
+                let pc_prefix: &str = t(list_loc, I18N_KEY_COMMON_PC_PREFIX);
                 let remote_a11y: String = remote_pc_name_opt
-                    .map(|pc_name: &str| format!(" · {HIST_REMOTE_PC_PREFIX}{pc_name}"))
+                    .map(|pc_name: &str| format!(" · {pc_prefix} · {pc_name}"))
                     .unwrap_or_default();
                 let item_a11y: String = format!("{title_text}{remote_a11y}{a11y_suffix}");
                 let mut title_row_node: NodeId = NodeId::default();
                 let mut meta_text_node: NodeId = NodeId::default();
                 let content_col: NodeId = if let Some(pc_name) = remote_pc_name_opt {
                     let remote_badge: NodeId =
-                        build_remote_pc_thread_badge(pc_name, row_eff_bg, lp);
+                        build_remote_pc_thread_badge(pc_name, row_eff_bg, lp, list_loc);
                     let row_meta_flex_style: Style = style! {
                         Flex::Grow(FlexFactor::One)
                         Flex::Shrink(FlexFactor::One)
@@ -1942,7 +1969,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let settings_btn: NodeId = mount_sidebar_footer_btn(
             AppIconGlyph::Gear,
             t(cur_loc, I18N_KEY_NAV_SETTINGS),
-            HIST_BTN_SETTINGS,
+            t(cur_loc, I18N_KEY_NAV_SETTINGS),
             false,
             live_tok,
             on_settings,
@@ -1968,6 +1995,29 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let ctx: Context = Context::current();
     let safe_hist_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let init_hist_bottom: f32 = safe_hist_sig.get_untracked().get_bottom().max(0.0);
+    let middle_col_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let mid_divider_wrap_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let threads_section_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Hidden)
+    };
     let pane_inner_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -2199,16 +2249,26 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let pane_node: NodeId = view! {
         column {
             style: pane_style
-            scroll {
-                style: pane_scroll_style
+            { top_header }
+            column {
+                style: middle_col_style
+                { nav_section }
                 column {
-                    style: pane_inner_style
-                    { top_header }
-                    { nav_section }
+                    style: mid_divider_wrap_style
                     { mid_divider }
+                }
+                column {
+                    style: threads_section_style
                     { threads_heading_host }
                     { multi_select_bar_host }
-                    { thread_list_col }
+                    scroll {
+                        style: pane_scroll_style
+                        a11y_label: HIST_THREADS_SCROLL_A11Y.to_string()
+                        column {
+                            style: pane_inner_style
+                            { thread_list_col }
+                        }
+                    }
                 }
             }
             column {

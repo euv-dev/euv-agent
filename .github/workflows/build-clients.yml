@@ -26,7 +26,7 @@ jobs:
   build-native:
     name: build-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: true
       matrix:
@@ -45,20 +45,6 @@ jobs:
             target: aarch64-unknown-linux-gnu
             ext: ''
             smoke: 'true'
-          - platform: macos-aarch64
-            cli_target: macos
-            installer_name: EuvAgent-${VERSION}-macos-arm64.dmg
-            os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ''
-            smoke: 'true'
-          - platform: macos-x86_64
-            cli_target: macos
-            installer_name: EuvAgent-${VERSION}-macos-x86_64.dmg
-            os: macos-latest
-            target: x86_64-apple-darwin
-            ext: ''
-            smoke: 'false'
           - platform: windows-x86_64
             cli_target: windows
             installer_name: EuvAgent-${VERSION}-windows-x86_64-setup.exe
@@ -91,7 +77,15 @@ jobs:
 
       - name: Install Linux accessibility link deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev; then
+              exit 0
+            fi
+            [ "$i" -lt 3 ] && sleep "$((i * 5))"
+          done
+          exit 1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -159,7 +153,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
       - name: Install Rust WebAssembly target
         uses: dtolnay/rust-toolchain@stable
@@ -188,9 +182,9 @@ jobs:
           path: euv-agent/dist/web
           if-no-files-found: error
 
-  build-ios-sim:
+  build-macos:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -205,20 +199,103 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
-      - name: Install Rust iOS Simulator target
+      - name: Install Rust macOS targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-ios-sim
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Rust dependencies
         uses: ./euv-agent/.github/actions/cache-cargo
         with:
-          lane: clients-ios-sim-aarch64-apple-ios-sim-release
+          lane: clients-macos-darwin-release
 
-      - name: Build signed release EuvAgent.app bundle
+      - name: Build release macOS clients
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          for entry in \
+            "macos-aarch64:aarch64-apple-darwin:arm64:true:true" \
+            "macos-x86_64:x86_64-apple-darwin:x86_64:false:false"; do
+            IFS=':' read -r PLATFORM TARGET DMG_ARCH SMOKE CLEAN <<< "${entry}"
+            cargo build --release --target "${TARGET}" -p euv-agent-app --bin euv-agent
+            BIN_PATH="target/${TARGET}/release/euv-agent"
+            test -f "${BIN_PATH}"
+            if [ "${SMOKE}" = "true" ]; then
+              "${BIN_PATH}" --headless --software --workspace .
+            fi
+            OUT_DIR="dist/client-${PLATFORM}"
+            INSTALLER_NAME="EuvAgent-${VERSION}-macos-${DMG_ARCH}.dmg"
+            ../euv/target/cli-fast/euv build \
+              --target macos \
+              --rust-target "${TARGET}" \
+              --package euv-agent-app \
+              --app-name "Euv Agent" \
+              --bundle-id "dev.euv.agent" \
+              --release \
+              --version "$VERSION" \
+              --out-dir "${OUT_DIR}" \
+              --installer "${OUT_DIR}/${INSTALLER_NAME}"
+            test -s "${OUT_DIR}/${INSTALLER_NAME}"
+            cp README.md "${OUT_DIR}/README.md"
+            printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+            ls -lh "${OUT_DIR}"
+            if [ "${CLEAN}" = "true" ]; then
+              rm -rf "target/${TARGET}"
+            fi
+          done
+
+      - name: Upload macos-aarch64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-${{ steps.package.outputs.version }}-client-macos-aarch64
+          path: euv-agent/dist/client-macos-aarch64
+          if-no-files-found: error
+
+      - name: Upload macos-x86_64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-${{ steps.package.outputs.version }}-client-macos-x86_64
+          path: euv-agent/dist/client-macos-x86_64
+          if-no-files-found: error
+
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout euv-agent
+        uses: actions/checkout@v4
+        with:
+          path: euv-agent
+
+      - name: Checkout sibling workspace dependencies
+        uses: ./euv-agent/.github/actions/checkout-siblings
+        with:
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install Rust iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        with:
+          lane: clients-ios-apple-release
+
+      - name: Build release iOS bundles and libraries
         id: package
         run: |
           set -euo pipefail
@@ -229,9 +306,24 @@ jobs:
             --release \
             --version "$VERSION" \
             --no-launch \
-            --archive dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz
+            --archive "dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz"
           test "$(tar -xOzf "dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz" EuvAgent.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
-          ls -lh dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz
+          ls -lh "dist/ios/EuvAgent-${VERSION}-ios-sim-arm64.tar.gz"
+          rm -rf target/mobile-hosts/ios-host target/aarch64-apple-ios-sim
+          for entry in \
+            "ios-arm64:aarch64-apple-ios:true" \
+            "ios-sim-x86_64:x86_64-apple-ios:false"; do
+            IFS=':' read -r LABEL TARGET CLEAN <<< "${entry}"
+            cargo build --release --target "${TARGET}" -p euv-agent-app --lib
+            OUT_DIR="dist/ios-${LABEL}"
+            mkdir -p "${OUT_DIR}"
+            cp "target/${TARGET}/release/libeuv_agent_app.rlib" "${OUT_DIR}/"
+            printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+            ls -lh "${OUT_DIR}"
+            if [ "${CLEAN}" = "true" ]; then
+              rm -rf "target/${TARGET}"
+            fi
+          done
 
       - name: Upload iOS Simulator client artifact
         uses: actions/upload-artifact@v4
@@ -240,61 +332,16 @@ jobs:
           path: euv-agent/dist/ios/EuvAgent-${{ steps.package.outputs.version }}-ios-sim-arm64.tar.gz
           if-no-files-found: error
 
-  build-ios-targets:
-    name: build-${{ matrix.label }}
-    runs-on: macos-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - label: ios-arm64
-            target: aarch64-apple-ios
-          - label: ios-sim-x86_64
-            target: x86_64-apple-ios
-    steps:
-      - name: Checkout euv-agent
-        uses: actions/checkout@v4
-        with:
-          path: euv-agent
-
-      - name: Checkout sibling workspace dependencies
-        uses: ./euv-agent/.github/actions/checkout-siblings
-        with:
-          token: ${{ secrets.SIBLING_REPO_TOKEN }}
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-
-      - name: Install Rust iOS target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
-
-      - name: Cache Rust dependencies
-        uses: ./euv-agent/.github/actions/cache-cargo
-        with:
-          lane: clients-ios-${{ matrix.label }}-${{ matrix.target }}-release
-
-      - name: Build release iOS app library
-        id: package
-        run: |
-          set -euo pipefail
-          VERSION="$(python3 -B scripts/package_version.py)"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --lib
-          OUT_DIR="dist/ios-${{ matrix.label }}"
-          mkdir -p "${OUT_DIR}"
-          cp "target/${{ matrix.target }}/release/libeuv_agent_app.rlib" "${OUT_DIR}/"
-          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
-          ls -lh "${OUT_DIR}"
-
-      - name: Upload ${{ matrix.label }} artifact
+      - name: Upload ios-arm64 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-agent-${{ steps.package.outputs.version }}-client-${{ matrix.label }}
-          path: euv-agent/dist/ios-${{ matrix.label }}
+          name: euv-agent-${{ steps.package.outputs.version }}-client-ios-arm64
+          path: euv-agent/dist/ios-ios-arm64
+          if-no-files-found: error
+
+      - name: Upload ios-sim-x86_64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-${{ steps.package.outputs.version }}-client-ios-sim-x86_64
+          path: euv-agent/dist/ios-ios-sim-x86_64
           if-no-files-found: error

@@ -416,6 +416,117 @@ pub(crate) fn decode_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((width, height, rgba))
 }
 
+/// Bounds-clamps a [`VisionZoomRegion`] and integer `requested_scale` to a `(frame_w, frame_h)` frame without overflowing.
+///
+/// # Arguments
+///
+/// - `u32` - Source frame width in pixels.
+/// - `u32` - Source frame height in pixels.
+/// - `VisionZoomRegion` - Requested crop rectangle in source pixels.
+/// - `u32` - Requested integer magnification factor (`1..=4`).
+///
+/// # Returns
+///
+/// - `Option<(VisionZoomRegion, u32)>` - Clamped `(region, effective_scale)` or `None` when the frame is empty.
+#[must_use]
+pub(crate) fn clamp_vision_zoom_region(
+    frame_w: u32,
+    frame_h: u32,
+    region: VisionZoomRegion,
+    requested_scale: u32,
+) -> Option<(VisionZoomRegion, u32)> {
+    if frame_w == 0 || frame_h == 0 {
+        return None;
+    }
+    let clamped_x: u32 = region.get_x().min(frame_w - 1);
+    let clamped_y: u32 = region.get_y().min(frame_h - 1);
+    let avail_w: u32 = frame_w - clamped_x;
+    let avail_h: u32 = frame_h - clamped_y;
+    let clamped_w: u32 = if region.get_width() == 0 {
+        avail_w
+    } else {
+        region.get_width().min(avail_w)
+    };
+    let clamped_h: u32 = if region.get_height() == 0 {
+        avail_h
+    } else {
+        region.get_height().min(avail_h)
+    };
+    let mut scale: u32 = requested_scale.clamp(VISION_ZOOM_MIN_SCALE, VISION_ZOOM_MAX_SCALE);
+    while scale > VISION_ZOOM_MIN_SCALE
+        && (clamped_w.saturating_mul(scale) > VISION_ZOOM_MAX_OUTPUT_EDGE_PX
+            || clamped_h.saturating_mul(scale) > VISION_ZOOM_MAX_OUTPUT_EDGE_PX)
+    {
+        scale -= 1;
+    }
+    Some((
+        VisionZoomRegion::new(clamped_x, clamped_y, clamped_w, clamped_h),
+        scale,
+    ))
+}
+
+/// Crops and nearest-neighbor magnifies a straight-RGBA8 pixel buffer using bounds-clamped coordinates.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source straight-RGBA8 pixels (`frame_w * frame_h * 4` bytes).
+/// - `u32` - Source frame width in pixels.
+/// - `u32` - Source frame height in pixels.
+/// - `VisionZoomRegion` - Requested crop rectangle in source pixels.
+/// - `u32` - Requested integer magnification factor (`1..=4`).
+///
+/// # Returns
+///
+/// - `Option<VisionZoomResult>` - Magnified RGBA8 crop with reverse-mapping metadata, or `None` when input dimensions are invalid.
+#[must_use]
+pub(crate) fn crop_and_zoom_rgba(
+    rgba: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+    region: VisionZoomRegion,
+    requested_scale: u32,
+) -> Option<VisionZoomResult> {
+    let expected: usize = (frame_w as usize)
+        .checked_mul(frame_h as usize)
+        .and_then(|px: usize| px.checked_mul(4))?;
+    if rgba.len() != expected {
+        return None;
+    }
+    let (clamped, scale): (VisionZoomRegion, u32) =
+        clamp_vision_zoom_region(frame_w, frame_h, region, requested_scale)?;
+    let out_w: u32 = clamped.get_width().checked_mul(scale)?;
+    let out_h: u32 = clamped.get_height().checked_mul(scale)?;
+    let out_len: usize = (out_w as usize)
+        .checked_mul(out_h as usize)
+        .and_then(|px: usize| px.checked_mul(4))?;
+    let mut out: Vec<u8> = vec![0_u8; out_len];
+    let src_stride: usize = frame_w as usize;
+    let dst_stride: usize = out_w as usize;
+    let scale_usize: usize = scale as usize;
+    let ox: usize = clamped.get_x() as usize;
+    let oy: usize = clamped.get_y() as usize;
+    for dy in 0..(out_h as usize) {
+        let sy: usize = oy + (dy / scale_usize);
+        for dx in 0..(out_w as usize) {
+            let sx: usize = ox + (dx / scale_usize);
+            let src_idx: usize = (sy * src_stride + sx) * 4;
+            let dst_idx: usize = (dy * dst_stride + dx) * 4;
+            out[dst_idx..dst_idx + 4].copy_from_slice(&rgba[src_idx..src_idx + 4]);
+        }
+    }
+    let mut result: VisionZoomResult = VisionZoomResult::new(
+        out,
+        out_w,
+        out_h,
+        clamped.get_x(),
+        clamped.get_y(),
+        clamped.get_width(),
+        clamped.get_height(),
+    );
+    let _: &mut VisionZoomResult = result.set_scale(scale);
+    Some(result)
+}
+
 /// Downscales a straight-RGBA8 pixel buffer using bilinear filtering so its longest edge does not exceed `max_edge`.
 ///
 /// # Arguments

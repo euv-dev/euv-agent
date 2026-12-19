@@ -125,4 +125,148 @@ impl SessionSnapshotStore {
     ) -> String {
         normalize_snapshot_label(raw_label, trigger, seq_hint)
     }
+
+    /// Returns the per-thread archived transcript JSON file path inside `data_dir`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Persistent agent data directory.
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Destination archive path for `thread_id`.
+    #[must_use]
+    pub fn transcript_file_path(data_dir: &Path, thread_id: &str) -> PathBuf {
+        thread_transcript_file_path(data_dir, thread_id)
+    }
+
+    /// Loads the persisted [`ArchivedTranscriptBundle`] for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Persistent agent data directory.
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `ArchivedTranscriptBundle` - Loaded bundle (or empty bundle when absent).
+    #[must_use]
+    pub fn load_transcript_bundle(data_dir: &Path, thread_id: &str) -> ArchivedTranscriptBundle {
+        load_archived_transcript_bundle(data_dir, thread_id)
+    }
+
+    /// Appends pre-compaction `entries` as a new archived transcript segment for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Persistent agent data directory.
+    /// - `&str` - Conversation thread identifier.
+    /// - `&str` - Compaction trigger label.
+    /// - `Vec<ArchivedTranscriptEntry>` - Non-empty archived turn entries.
+    /// - `u64` - Unix epoch timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ArchivedTranscriptSegment, String>` - Newly persisted segment or error.
+    pub fn append_transcript_segment(
+        data_dir: &Path,
+        thread_id: &str,
+        trigger: &str,
+        entries: Vec<ArchivedTranscriptEntry>,
+        now_epoch_ms: u64,
+    ) -> Result<ArchivedTranscriptSegment, String> {
+        append_archived_transcript_segment(data_dir, thread_id, trigger, entries, now_epoch_ms)
+    }
+
+    /// Formats the canonical one-line pointer referencing an archived transcript segment.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ArchivedTranscriptSegment` - Persisted archived segment.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - One-line pointer suitable for compaction summaries.
+    #[must_use]
+    pub fn format_archive_pointer(segment: &ArchivedTranscriptSegment) -> String {
+        format_transcript_archive_pointer(segment)
+    }
+
+    /// Converts protocol [`LlmChatMessage`] records into [`ArchivedTranscriptEntry`] values.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[LlmChatMessage]` - Ordered pre-compaction messages.
+    /// - `usize` - Starting zero-based turn index.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<ArchivedTranscriptEntry>` - Converted archive entries.
+    #[must_use]
+    pub fn entries_from_llm_messages(
+        messages: &[LlmChatMessage],
+        base_turn: usize,
+    ) -> Vec<ArchivedTranscriptEntry> {
+        transcript_entries_from_llm_messages(messages, base_turn)
+    }
+
+    /// Searches `bundle` for archived turns matching `query`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ArchivedTranscriptBundle` - Per-thread archived transcript bundle.
+    /// - `&str` - Search query string.
+    /// - `Option<&str>` - Optional `segment_id` filter.
+    /// - `usize` - Maximum hit count (`0` uses default).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<TranscriptSearchHit>` - Ranked search hits.
+    #[must_use]
+    pub fn search_transcript(
+        bundle: &ArchivedTranscriptBundle,
+        query: &str,
+        segment_filter: Option<&str>,
+        limit: usize,
+    ) -> Vec<TranscriptSearchHit> {
+        search_archived_transcript(bundle, query, segment_filter, limit)
+    }
+
+    /// Reads a bounded slice of archived turns and optional lines from `bundle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ArchivedTranscriptBundle` - Per-thread archived transcript bundle.
+    /// - `Option<&str>` - Optional `segment_id` filter.
+    /// - `(Option<usize>, Option<usize>)` - Optional inclusive zero-based `(start_turn, end_turn)` range.
+    /// - `(usize, usize)` - Optional inclusive 1-based `(start_line, end_line)` range (`0` = unbounded).
+    /// - `usize` - Maximum output UTF-8 character budget (`0` uses default).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Structured JSON payload or error when `segment_id` is absent.
+    pub fn read_transcript(
+        bundle: &ArchivedTranscriptBundle,
+        segment_id: Option<&str>,
+        turn_range: (Option<usize>, Option<usize>),
+        line_range: (usize, usize),
+        max_chars: usize,
+    ) -> Result<Value, String> {
+        read_archived_transcript(bundle, segment_id, turn_range, line_range, max_chars)
+    }
+
+    /// Lists compact metadata summaries for all archived transcript segments in `bundle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ArchivedTranscriptBundle` - Per-thread archived transcript bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Value>` - Ordered segment metadata objects.
+    #[must_use]
+    pub fn list_transcript_segments(bundle: &ArchivedTranscriptBundle) -> Vec<Value> {
+        list_archived_transcript_segments(bundle)
+    }
 }

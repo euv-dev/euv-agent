@@ -208,6 +208,13 @@ pub enum VoiceAsyncEvent {
         /// Completed local or remote RPC execution response.
         response: AgentRpcResponse,
     },
+    /// Background MCP server `tools/list` probe completed.
+    McpToolsDiscovered {
+        /// Logical MCP server identifier that was probed.
+        server_name: String,
+        /// Sorted discovered tool names or transport/protocol error diagnostic.
+        outcome: Result<Vec<String>, String>,
+    },
 }
 
 /// Typed outcome returned by the unified single-scanner QR protocol dispatcher (`handle_scanned_qr_payload`).

@@ -1482,6 +1482,76 @@ impl ProviderStepResponse {
         )
     }
 
+    /// Summarizes an archived pre-compaction turn slice into a bounded handover note via a single non-streaming LLM request without tools.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Target model profile configured by the user.
+    /// - `&[LlmChatMessage]` - Ordered older conversation turns to summarize.
+    /// - `&TaskCharter` - Active session charter providing goal and constraint context.
+    /// - `u64` - Maximum output summary budget in tokens.
+    /// - `&AtomicBool` - Cooperative cancellation flag for aborting stale background compaction jobs.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Bounded UTF-8-safe summary Markdown or diagnostic error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn summarize_compaction_slice(
+        profile: &ModelProviderProfile,
+        older: &[LlmChatMessage],
+        charter: &TaskCharter,
+        summary_budget_tokens: u64,
+        cancel_flag: &AtomicBool,
+    ) -> Result<String, String> {
+        summarize_compaction_slice_with_llm(
+            profile,
+            older,
+            charter,
+            summary_budget_tokens,
+            cancel_flag,
+        )
+    }
+
+    /// Runs a complete societal-rule coordinated multi-turn LLM execution with optional frozen prompt snapshot and sub-agent limits.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Active runtime engine executing workspace tools.
+    /// - `&ModelProviderProfile` - User-configured custom model profile.
+    /// - `&[LlmChatMessage]` - Conversation message history ending with the latest user turn.
+    /// - `CoordinatedControlContext<'_>` - Plugin tool specs, optional persona, and optional client control handler.
+    /// - `CoordinatedRuntimeContext<'_>` - Coordination context tuple.
+    /// - `SnapshotAndLimits<'_>` - Optional `(initial_snapshot, limits)` tuple.
+    /// - `(&AtomicBool, EventFn, PluginFn)` - Cancellation and callback tuple.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<LlmAgentTurnResult, String>` - Final assistant Markdown, token stats, coordination metrics, updated charter, committed prompt snapshot, and execution trace records.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn run_agent_turn_streaming_with_limits<EventFn, PluginFn>(
+        engine: &AgentRuntimeEngine,
+        profile: &ModelProviderProfile,
+        history: &[LlmChatMessage],
+        control_context: CoordinatedControlContext<'_>,
+        coord_context: CoordinatedRuntimeContext<'_>,
+        snapshot_and_limits: SnapshotAndLimits<'_>,
+        callbacks: (&AtomicBool, EventFn, PluginFn),
+    ) -> Result<LlmAgentTurnResult, String>
+    where
+        EventFn: FnMut(LlmStreamEvent),
+        PluginFn: FnMut(&PluginToolCallRequest) -> Option<PluginToolCallResult>,
+    {
+        run_agent_turn_streaming_with_limits(
+            engine,
+            profile,
+            history,
+            control_context,
+            coord_context,
+            snapshot_and_limits,
+            callbacks,
+        )
+    }
+
     /// WebAssembly stub returning an unsupported error for native snapshot-pinned coordinated streaming LLM execution.
     ///
     /// # Arguments

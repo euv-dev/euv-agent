@@ -17,11 +17,7 @@ fn write_model_weight(models_dir: &Path, model_id: &str, bytes: &[u8]) -> PathBu
 
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 fn lock_voice_cov_env() -> MutexGuard<'static, ()> {
-    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    ENV_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|err: PoisonError<MutexGuard<'static, ()>>| err.into_inner())
+    super::super::voice::r#fn::lock_voice_native_hooks()
 }
 
 #[cfg(all(not(target_arch = "wasm32"), unix))]
@@ -661,7 +657,10 @@ fn decode_wav_and_avfoundation_listing_cover_invalid_and_boundary_inputs() {
         "[4] Built-in Camera\n"
     );
     assert_eq!(
-        parse_avfoundation_audio_device_index(listing),
+        parse_avfoundation_audio_device_candidates(listing)
+            .1
+            .into_iter()
+            .next(),
         Some(":3".to_string())
     );
 }
@@ -782,6 +781,7 @@ fn openai_loopback_handles_stt_errors_bad_json_and_tts_write_failure() {
 
 #[test]
 fn native_voice_hook_registration_skips_update_while_read_locked() {
+    let _hook_guard: MutexGuard<'static, ()> = super::super::voice::r#fn::lock_voice_native_hooks();
     let lock: &RwLock<NativeVoiceBridgeHooks> =
         NATIVE_VOICE_BRIDGE_HOOKS.get_or_init(|| RwLock::new(NativeVoiceBridgeHooks::default()));
     register_native_voice_bridge_hooks(None, None, None);
@@ -1892,7 +1892,10 @@ fn z_warm_sherpa_capi_covers_model_validation_and_stub_lifecycle() {
     fs::create_dir_all(&weight_as_dir).unwrap();
     assert!(build_warm_sherpa_model_spec(&cfg_default, &dir_check).is_none());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir_check);
-    let has_real_sherpa: bool = resolve_sherpa_capi_library().is_some();
+    let has_real_sherpa: bool = {
+        let _probe_guard: MutexGuard<'static, ()> = lock_voice_cov_env();
+        resolve_sherpa_capi_library().is_some()
+    };
     if has_real_sherpa {
         let _guard: MutexGuard<'static, ()> = lock_voice_cov_env();
         let root: PathBuf = make_temp_dir("voice-warm-real");
@@ -2024,5 +2027,149 @@ fn z_warm_sherpa_capi_covers_model_validation_and_stub_lifecycle() {
             wav_res.get_backend_label().as_str(),
             VOICE_BACKEND_WARM_SHERPA_CAPI
         );
+    });
+}
+
+#[test]
+fn avfoundation_candidates_ranking_and_retry_helpers_cover_all_cases() {
+    let empty_listing: &str = "[AVFoundation indev @ 0x1] AVFoundation video devices:\n[AVFoundation indev @ 0x1] [0] FaceTime HD\n[AVFoundation indev @ 0x1] AVFoundation audio devices:\n[in#0 @ 0x1] Error opening input: Input/output error\n[AVFoundation indev @ 0x1] [0] Ignored After Error";
+    let (saw_empty, empty_list): (bool, Vec<String>) =
+        parse_avfoundation_audio_device_candidates(empty_listing);
+    assert!(saw_empty);
+    assert!(empty_list.is_empty());
+    assert!(build_macos_avfoundation_candidates(Some(":0"), &empty_list).is_empty());
+    let (saw_none, none_list): (bool, Vec<String>) =
+        parse_avfoundation_audio_device_candidates("ffmpeg generic failure");
+    assert!(!saw_none);
+    assert!(none_list.is_empty());
+    let mixed_listing: &str = "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n[0] BlackHole 2ch\n[1] iPhone Microphone\n[2] Studio Audio Interface\n[3] MacBook Pro Microphone\n[3] MacBook Pro Microphone\n[AVFoundation indev @ 0x1] AVFoundation video devices:\n[9] Capture screen 0";
+    let (saw_mixed, ranked): (bool, Vec<String>) =
+        parse_avfoundation_audio_device_candidates(mixed_listing);
+    assert!(saw_mixed);
+    assert_eq!(
+        ranked,
+        vec![
+            ":3".to_string(),
+            ":2".to_string(),
+            ":0".to_string(),
+            ":1".to_string(),
+        ]
+    );
+    let tied_listing: &str =
+        "AVFoundation audio devices:\n[2] USB Audio Interface\n[3] MacBook Pro Microphone";
+    assert_eq!(
+        parse_avfoundation_audio_device_candidates(tied_listing),
+        (true, vec![":2".to_string(), ":3".to_string()])
+    );
+    assert_eq!(
+        build_macos_avfoundation_candidates(None, &ranked),
+        vec![
+            VOICE_FFMPEG_INPUT_MACOS_DEFAULT.to_string(),
+            ":3".to_string(),
+            ":2".to_string(),
+            ":0".to_string(),
+            ":1".to_string(),
+        ]
+    );
+    assert_eq!(
+        build_macos_avfoundation_candidates(Some("2"), &ranked),
+        vec![
+            ":2".to_string(),
+            VOICE_FFMPEG_INPUT_MACOS_DEFAULT.to_string(),
+            ":3".to_string(),
+            ":0".to_string(),
+            ":1".to_string(),
+        ]
+    );
+    assert_eq!(
+        build_macos_avfoundation_candidates(Some(":99"), &ranked),
+        vec![
+            VOICE_FFMPEG_INPUT_MACOS_DEFAULT.to_string(),
+            ":3".to_string(),
+            ":2".to_string(),
+            ":0".to_string(),
+            ":1".to_string(),
+        ]
+    );
+    assert!(is_avfoundation_retryable_input_error(
+        "[AVFoundation indev] Invalid audio device index"
+    ));
+    assert!(is_avfoundation_retryable_input_error(
+        "Error opening input: Input/output error"
+    ));
+    assert!(is_avfoundation_retryable_input_error("device not found"));
+    assert!(is_avfoundation_retryable_input_error(
+        "cannot open audio stream"
+    ));
+    assert!(is_avfoundation_retryable_input_error(
+        "exited immediately with status 1"
+    ));
+    assert!(!is_avfoundation_retryable_input_error(
+        "unsupported codec xyz"
+    ));
+    assert_eq!(
+        format_macos_avfoundation_failure(""),
+        ERR_VOICE_MACOS_NO_MIC
+    );
+    assert_eq!(
+        format_macos_avfoundation_failure(ERR_VOICE_MACOS_NO_MIC),
+        ERR_VOICE_MACOS_NO_MIC
+    );
+    let formatted: String = format_macos_avfoundation_failure("probe timed out");
+    assert!(formatted.starts_with(ERR_VOICE_MACOS_NO_MIC));
+    assert!(formatted.contains("probe timed out"));
+}
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[test]
+fn spawn_macos_avfoundation_ffmpeg_probes_ranks_retries_and_avoids_stale_zero() {
+    run_with_isolated_voice_env("voice-macos-avf", |root: &Path, bin_dir: &Path| {
+        let out_wav: PathBuf = root.join("capture.wav");
+        let stale_marker: PathBuf = root.join("stale_zero_called");
+        let empty_script: String = format!(
+            "#!/bin/sh\ncase \" $* \" in\n  *\" -list_devices \"*)\n    printf '[AVFoundation indev] AVFoundation video devices:\\n[0] Cam\\n[AVFoundation indev] AVFoundation audio devices:\\n[in#0] Error opening input: Input/output error\\n' >&2\n    exit 1\n    ;;\nesac\nsel=''\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-i\" ]; then sel=\"$2\"; fi\n  shift\ndone\nif [ \"$sel\" = \":0\" ]; then touch '{}'; fi\nexit 1\n",
+            stale_marker.display()
+        );
+        let ffmpeg_bin: PathBuf = write_exec_script(bin_dir, VOICE_CMD_FFMPEG, &empty_script);
+        let empty_wav_err: String =
+            spawn_macos_avfoundation_ffmpeg(&ffmpeg_bin, None, Some(&out_wav)).unwrap_err();
+        assert!(empty_wav_err.starts_with(ERR_VOICE_MACOS_NO_MIC));
+        assert!(!stale_marker.exists());
+        let empty_pref_err: String =
+            spawn_macos_avfoundation_ffmpeg(&ffmpeg_bin, Some(":0"), None).unwrap_err();
+        assert!(empty_pref_err.starts_with(ERR_VOICE_MACOS_NO_MIC));
+        assert!(!stale_marker.exists());
+        let log_path: PathBuf = root.join("invocations.log");
+        let retry_script: String = format!(
+            "#!/bin/sh\ncase \" $* \" in\n  *\" -list_devices \"*)\n    printf '[AVFoundation indev] AVFoundation audio devices:\\n[0] BlackHole 2ch\\n[1] iPhone Microphone\\n[2] MacBook Pro Microphone\\n' >&2\n    exit 1\n    ;;\nesac\nsel=''\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-i\" ]; then sel=\"$2\"; fi\n  shift\ndone\nprintf '%s\\n' \"$sel\" >> '{}'\nif [ \"$sel\" = \":default\" ]; then\n  printf '[AVFoundation indev] Invalid audio device index\\n' >&2\n  exit 1\nfi\nexec sleep 5\n",
+            log_path.display()
+        );
+        let _: PathBuf = write_exec_script(bin_dir, VOICE_CMD_FFMPEG, &retry_script);
+        let mut child_retry: Child =
+            spawn_macos_avfoundation_ffmpeg(&ffmpeg_bin, Some(":9"), None).unwrap();
+        kill_and_reap(&mut child_retry);
+        let retry_log: String = fs::read_to_string(&log_path).unwrap();
+        let retry_lines: Vec<&str> = retry_log.lines().collect();
+        assert_eq!(retry_lines, vec![":default", ":2"]);
+        fs::write(&log_path, b"").unwrap();
+        let mut child_pref: Child =
+            spawn_macos_avfoundation_ffmpeg(&ffmpeg_bin, Some("0"), Some(&out_wav)).unwrap();
+        kill_and_reap(&mut child_pref);
+        let pref_log: String = fs::read_to_string(&log_path).unwrap();
+        let pref_lines: Vec<&str> = pref_log.lines().collect();
+        assert_eq!(pref_lines, vec![":0"]);
+        fs::write(&log_path, b"").unwrap();
+        let fail_all_script: String = format!(
+            "#!/bin/sh\ncase \" $* \" in\n  *\" -list_devices \"*)\n    printf '[AVFoundation indev] AVFoundation audio devices:\\n[0] BlackHole 2ch\\n[1] iPhone Microphone\\n[2] MacBook Pro Microphone\\n' >&2\n    exit 1\n    ;;\nesac\nsel=''\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-i\" ]; then sel=\"$2\"; fi\n  shift\ndone\nprintf '%s\\n' \"$sel\" >> '{}'\nprintf 'Error opening input: Input/output error\\n' >&2\nexit 1\n",
+            log_path.display()
+        );
+        let _: PathBuf = write_exec_script(bin_dir, VOICE_CMD_FFMPEG, &fail_all_script);
+        let all_fail_err: String =
+            spawn_macos_avfoundation_ffmpeg(&ffmpeg_bin, None, None).unwrap_err();
+        assert!(all_fail_err.starts_with(ERR_VOICE_MACOS_NO_MIC));
+        assert!(all_fail_err.contains("Input/output error"));
+        let all_fail_log: String = fs::read_to_string(&log_path).unwrap();
+        let all_fail_lines: Vec<&str> = all_fail_log.lines().collect();
+        assert_eq!(all_fail_lines, vec![":default", ":2", ":0", ":1"]);
     });
 }

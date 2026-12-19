@@ -83,22 +83,6 @@ pub(crate) const DYNAMIC_PAYLOAD_Y: &str = "y";
 /// JSON object key carrying custom interaction payload data.
 pub(crate) const DYNAMIC_PAYLOAD_PAYLOAD: &str = "payload";
 
-/// Fallback heading when an `ApprovalGate` omits its title text.
-pub(crate) const GATE_FALLBACK_TITLE: &str = "Action Requires Approval";
-
-/// Fallback summary when an `ApprovalGate` omits its risk explanation.
-pub(crate) const GATE_DEFAULT_RISK_SUMMARY: &str =
-    "Review this operation before granting execution permission.";
-
-/// Accessibility label for the sticky pending-approval dock above the composer.
-pub(crate) const GATE_DOCK_A11Y: &str = "Pending agent permission approvals";
-
-/// Header title displayed on the sticky pending-approval dock when multiple approvals queue.
-pub(crate) const GATE_DOCK_MULTI_SUFFIX: &str = "pending approvals";
-
-/// Caption suffix when additional queued approvals are waiting beyond the visible dock cards.
-pub(crate) const GATE_DOCK_MORE_SUFFIX: &str = "more pending";
-
 /// Left warning accent bar width in logical pixels on `ApprovalGate` cards.
 pub(crate) const GATE_ACCENT_RAIL_PX: f32 = 3.0;
 
@@ -111,48 +95,6 @@ pub(crate) const DYNAMIC_EVENT_CLICK: &str = "click";
 /// Maximum nested `DynamicLogicOp::If` execution depth inside `execute_dynamic_logic_ops`.
 pub(crate) const MAX_LOGIC_EXEC_DEPTH: usize = 16;
 
-/// Fallback display label for `DynamicUiBlock::LiveEuvApp` when its title is empty.
-pub(crate) const LIVE_APP_FALLBACK_TITLE: &str = "Live EUV App";
-
-/// Fallback button label when an interactive dynamic button omits its text.
-pub(crate) const LIVE_BTN_FALLBACK_LABEL: &str = "Run";
-
-/// Accessibility label for a dynamically mounted `WebViewSurface` card.
-pub(crate) const WEBVIEW_CARD_A11Y: &str = "Dynamic WebView surface";
-
-/// Accessibility label for a dynamically mounted `LiveEuvApp` container.
-pub(crate) const LIVE_APP_CARD_A11Y: &str = "Dynamic Live EUV App";
-
-/// Placeholder toast prefix when a dynamic logic expression fails during execution.
-pub(crate) const ERR_DYNAMIC_LOGIC_PREFIX: &str = "Logic error";
-
-/// Fallback title for `EuvDynamicNode::Viewport3d` when omitted.
-pub(crate) const VIEWPORT3D_FALLBACK_TITLE: &str = "Interactive 3D Viewport";
-
-/// Button label resetting interactive 3D camera yaw and pitch angles.
-pub(crate) const BTN_RESET_3D_VIEW: &str = "Reset View";
-
-/// Hint caption describing pointer-drag 3D rotation interaction.
-pub(crate) const VIEWPORT3D_DRAG_HINT: &str = "Drag to rotate";
-
-/// Shape badge label for `Dynamic3dShape::Cube`.
-pub(crate) const SHAPE_LABEL_CUBE: &str = "Cube";
-
-/// Shape badge label for `Dynamic3dShape::Octahedron`.
-pub(crate) const SHAPE_LABEL_OCTAHEDRON: &str = "Octahedron";
-
-/// Shape badge label for `Dynamic3dShape::Sphere`.
-pub(crate) const SHAPE_LABEL_SPHERE: &str = "Sphere";
-
-/// Shape badge label for `Dynamic3dShape::Torus`.
-pub(crate) const SHAPE_LABEL_TORUS: &str = "Torus";
-
-/// Shape badge label for `Dynamic3dShape::Pyramid`.
-pub(crate) const SHAPE_LABEL_PYRAMID: &str = "Pyramid";
-
-/// Fallback label for `EuvDynamicNode::Collapsible` when title is empty.
-pub(crate) const COLLAPSIBLE_FALLBACK_TITLE: &str = "Details";
-
 /// Default logical canvas height in pixels for `EuvDynamicNode::Viewport3d`.
 pub(crate) const VIEWPORT3D_CANVAS_HEIGHT_PX: f32 = 200.0;
 
@@ -161,15 +103,6 @@ pub(crate) const VIEWPORT3D_INIT_YAW: f32 = 0.62;
 
 /// Initial camera pitch angle in radians for `EuvDynamicNode::Viewport3d`.
 pub(crate) const VIEWPORT3D_INIT_PITCH: f32 = 0.44;
-
-/// Compact game control button label pausing the interactive canvas tick loop.
-pub(crate) const BTN_GAME_PAUSE: &str = "Pause";
-
-/// Compact game control button label resuming the interactive canvas tick loop.
-pub(crate) const BTN_GAME_PLAY: &str = "Play";
-
-/// Compact game control button label resetting the interactive canvas state.
-pub(crate) const BTN_GAME_RESET: &str = "Reset";
 
 /// Key event payload field name for interactive `Canvas2d` keyboard handlers.
 pub(crate) const GAME_EVENT_KEY_FIELD: &str = "key";

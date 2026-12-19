@@ -482,7 +482,7 @@ pub const CHAT_INSPECTOR_TITLE_CHARTER: &str = "Mission Charter & Coordination";
 pub const CHAT_CHARTER_CHIP_DEFAULT: &str = "Charter";
 
 /// Empty-state guidance shown inside the Charter drawer before any goal, milestone, or constraint is pinned.
-pub const CHAT_CHARTER_EMPTY_HINT: &str = "Auto-captures your mission goal on the first prompt, or run /charter pin constraint <rule> / /charter add milestone <title>.";
+pub const CHAT_CHARTER_EMPTY_HINT: &str = "Auto-captures your mission goal on the first prompt, or run /charter pin constraint <rule> or /charter add milestone <title>.";
 
 /// Section heading for the overarching mission goal inside the Charter drawer.
 pub const CHAT_CHARTER_SEC_GOAL: &str = "Mission Goal";
@@ -712,15 +712,6 @@ pub(crate) const CHAT_TPL_NODES: &str = "{nodes}";
 /// Template placeholder token replaced with the edge count in topology summary strings.
 pub(crate) const CHAT_TPL_EDGES: &str = "{edges}";
 
-/// Default role badge for Layer 1 asynchronous sub-agent nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_SUBAGENT: &str = "Subagent";
-
-/// Default role badge for Layer 1 paired Remote PC execution target nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_REMOTE_PC: &str = "Remote PC";
-
-/// Default role badge for Layer 1 scheduled job nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_SCHEDULE: &str = "Schedule";
-
 /// Node ID prefix for Layer 1 asynchronous sub-agent nodes.
 pub(crate) const CHAT_TOPOLOGY_PREFIX_SUBAGENT: &str = "subagent:";
 
@@ -733,26 +724,8 @@ pub(crate) const CHAT_TOPOLOGY_PREFIX_SCHEDULE: &str = "sched:";
 /// Node ID prefix for Layer 2 active Skill nodes.
 pub(crate) const CHAT_TOPOLOGY_PREFIX_SKILL: &str = "skill:";
 
-/// Default display label for the Layer 0 Coordinator node when no active model identifier is configured.
-pub(crate) const CHAT_TOPOLOGY_ROLE_COORDINATOR: &str = "Coordinator";
-
-/// Default role badge for Layer 1 Swarm worker nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_SWARM: &str = "Swarm";
-
 /// Default role badge for Layer 1 A2A remote peer nodes.
 pub(crate) const CHAT_TOPOLOGY_ROLE_A2A: &str = "A2A";
-
-/// Default role badge for Layer 2 MCP server nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_MCP: &str = "MCP";
-
-/// Default role badge for Layer 2 progressive skill domain nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_SKILL: &str = "Skill";
-
-/// Default role badge for Layer 2 plugin nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_PLUGIN: &str = "Plugin";
-
-/// Default role badge for Layer 2 workspace and client tool domain nodes.
-pub(crate) const CHAT_TOPOLOGY_ROLE_TOOL: &str = "Tool";
 
 /// Topology node identifier prefix for Swarm workers.
 pub(crate) const CHAT_TOPOLOGY_PREFIX_SWARM: &str = "swarm:";
@@ -799,41 +772,8 @@ pub(crate) const CHAT_TOPOLOGY_DOMAIN_CLIENT: &str = "domain:client";
 /// Topology node identifier for general workspace tools.
 pub(crate) const CHAT_TOPOLOGY_DOMAIN_TOOLS: &str = "domain:tools";
 
-/// Display label for the Filesystem domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_FS: &str = "Filesystem";
-
-/// Display label for the Shell domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_SHELL: &str = "Shell";
-
-/// Display label for the Vision domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_VISION: &str = "Vision";
-
-/// Display label for the Web domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_WEB: &str = "Web";
-
-/// Display label for the Dynamic UI domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_UI: &str = "Dynamic UI";
-
-/// Display label for the Voice domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_VOICE: &str = "Voice";
-
-/// Display label for the Client Control domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_CLIENT: &str = "Client";
-
-/// Display label for the Skills domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_SKILLS: &str = "Skills";
-
-/// Display label for the general Workspace Tools domain node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_TOOLS: &str = "Workspace";
-
 /// Display label for an unnamed MCP server node.
 pub(crate) const CHAT_TOPOLOGY_LABEL_MCP_DEFAULT: &str = "MCP Server";
-
-/// Display label for the Swarm board fallback node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_SWARM_BOARD: &str = "Swarm Board";
-
-/// Display label for an unspecified A2A peer node.
-pub(crate) const CHAT_TOPOLOGY_LABEL_A2A_REMOTE: &str = "A2A Peer";
 
 /// Source label identifying built-in workspace tools.
 pub(crate) const CHAT_TOPOLOGY_SRC_BUILTIN: &str = "builtin";
@@ -964,12 +904,6 @@ pub(crate) const CHAT_TASK_RECOVERY_BANNER_A11Y: &str = "Interrupted task recove
 /// Template placeholder replaced with the completed step count in the Chat cold-start recovery banner.
 pub(crate) const CHAT_RECOVERY_TPL_STEPS: &str = "{steps}";
 
-/// Suffix appended to the hidden message count in the windowed Load Earlier button.
-pub(crate) const CHAT_LOAD_EARLIER_HIDDEN_SUFFIX: &str = "earlier";
-
-/// Short active status badge rendered beside enabled media controls in the `+` composer popover.
-pub(crate) const CHAT_PLUS_ACTIVE_SUFFIX: &str = "Active";
-
 /// Structural fingerprint marker for the streaming working placeholder.
 pub(crate) const CHAT_STREAM_STRUCT_WORKING: &str = "W";
 
@@ -988,17 +922,6 @@ pub(crate) const CHAT_STREAM_STRUCT_BLOCK: &str = "D";
 /// Structural fingerprint prefix for legacy flat streaming fallback segments.
 pub(crate) const CHAT_STREAM_STRUCT_FLAT: &str = "F";
 
-/// Error classification keywords identifying voice or TTS failure notices for warning/error banner styling.
-pub(crate) const CHAT_VOICE_ERROR_KEYWORDS: [&str; 7] = [
-    "fail",
-    "error",
-    "unavail",
-    "missing",
-    "denied",
-    "unsupport",
-    "api key",
-];
-
 /// Logical height in pixels for the per-message Read Aloud action pill on desktop viewports.
 pub(crate) const CHAT_MSG_ACTION_HEIGHT_DESKTOP_PX: f32 = 26.0;
 
@@ -1013,3 +936,12 @@ pub(crate) const CHAT_PLUS_MENU_ROW_MOBILE_PX: f32 = 36.0;
 
 /// Vertical gap in logical pixels separating top-layer composer popovers from the composer dock top edge.
 pub(crate) const CHAT_FLOATING_PORTAL_GAP_PX: f32 = 6.0;
+
+/// Delay in milliseconds before re-measuring top chat chrome and scroll extents after a layout-affecting update.
+pub(crate) const CHAT_LAYOUT_RESYNC_DELAY_MS: u64 = 16;
+
+/// Maximum consecutive post-layout resync ticks allowed while waiting for top chrome reveal transitions to settle.
+pub(crate) const CHAT_LAYOUT_RESYNC_MAX_TICKS: u8 = 24;
+
+/// Minimum pixel delta that triggers re-applying measured top chrome heights and scroll spacers.
+pub(crate) const CHAT_LAYOUT_RESYNC_EPS_PX: f32 = 1.0;

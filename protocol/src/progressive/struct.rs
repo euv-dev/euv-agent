@@ -91,6 +91,10 @@ pub struct DiscoveredMcpServer {
     /// Environment variable key names declared for this server (values are never retained).
     #[new(skip)]
     pub(crate) env_keys: Vec<String>,
+    /// HTTP header key names declared for this server (values are never retained).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) header_keys: Vec<String>,
     /// Canonical source configuration path where this MCP entry was discovered.
     pub(crate) source_path: String,
     /// Whether the server entry is marked disabled in configuration.

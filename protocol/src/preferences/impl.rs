@@ -63,6 +63,13 @@ impl Default for UserPreferences {
             max_subagents: DEFAULT_MAX_SUBAGENTS,
             auto_compact_keep_ratio_pct: DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT,
             new_session_defaults: NewSessionDefaults::default(),
+            allowed_workspace_roots: Vec::new(),
+            sandbox_mode: DEFAULT_SANDBOX_MODE.to_string(),
+            sandbox_allowed_read_paths: Vec::new(),
+            sandbox_allowed_write_paths: Vec::new(),
+            sandbox_denied_paths: Vec::new(),
+            sandbox_network: DEFAULT_SANDBOX_NETWORK.to_string(),
+            sandbox_require_os_isolation: DEFAULT_SANDBOX_REQUIRE_OS_ISOLATION,
         }
     }
 }
@@ -389,6 +396,37 @@ impl UserPreferences {
             .set_default_workspace_path(trimmed_ws)
             .set_default_model_profile_id(trimmed_model);
         let _: &mut Self = out.set_new_session_defaults(clean_nsd);
+        let clean_roots: Vec<String> =
+            sanitize_preference_path_list(out.get_allowed_workspace_roots());
+        let clean_read: Vec<String> =
+            sanitize_preference_path_list(out.get_sandbox_allowed_read_paths());
+        let clean_write: Vec<String> =
+            sanitize_preference_path_list(out.get_sandbox_allowed_write_paths());
+        let clean_denied: Vec<String> =
+            sanitize_preference_path_list(out.get_sandbox_denied_paths());
+        let raw_sb_mode: String = out
+            .get_sandbox_mode()
+            .trim()
+            .to_ascii_lowercase()
+            .replace('-', "_");
+        let clean_sb_mode: String = if ALLOWED_SANDBOX_MODES.contains(&raw_sb_mode.as_str()) {
+            raw_sb_mode
+        } else {
+            DEFAULT_SANDBOX_MODE.to_string()
+        };
+        let raw_sb_net: String = out.get_sandbox_network().trim().to_string();
+        let clean_sb_net: String = if raw_sb_net.is_empty() || raw_sb_net.contains('\0') {
+            DEFAULT_SANDBOX_NETWORK.to_string()
+        } else {
+            raw_sb_net
+        };
+        let _: &mut Self = out
+            .set_allowed_workspace_roots(clean_roots)
+            .set_sandbox_mode(clean_sb_mode)
+            .set_sandbox_allowed_read_paths(clean_read)
+            .set_sandbox_allowed_write_paths(clean_write)
+            .set_sandbox_denied_paths(clean_denied)
+            .set_sandbox_network(clean_sb_net);
         out
     }
 }

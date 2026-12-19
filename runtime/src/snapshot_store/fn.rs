@@ -360,3 +360,564 @@ pub(crate) fn delete_thread_snapshot(
     save_thread_snapshot_bundle(data_dir, &bundle, MAX_SESSION_SNAPSHOTS_PER_THREAD)?;
     Ok((removed, bundle))
 }
+
+/// Computes the per-thread archived transcript JSON file path inside `data_dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&str` - Conversation thread identifier.
+///
+/// # Returns
+///
+/// - `PathBuf` - Destination path `<data_dir>/transcripts/<sanitized_thread_id>.json`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn thread_transcript_file_path(data_dir: &Path, thread_id: &str) -> PathBuf {
+    let stem: String = sanitize_snapshot_thread_stem(thread_id);
+    data_dir
+        .join(TRANSCRIPT_ARCHIVES_DIR_NAME)
+        .join(format!("{stem}.{SNAPSHOT_FILE_EXT}"))
+}
+
+/// Returns a deterministic placeholder archived transcript path on WebAssembly targets.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored data directory on WebAssembly.
+/// - `&str` - Conversation thread identifier.
+///
+/// # Returns
+///
+/// - `PathBuf` - Virtual archive path.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn thread_transcript_file_path(data_dir: &Path, thread_id: &str) -> PathBuf {
+    data_dir.join(TRANSCRIPT_ARCHIVES_DIR_NAME).join(thread_id)
+}
+
+/// Converts protocol [`LlmChatMessage`] entries into [`ArchivedTranscriptEntry`] records starting at `base_turn`.
+///
+/// # Arguments
+///
+/// - `&[LlmChatMessage]` - Ordered pre-compaction messages to archive.
+/// - `usize` - Starting zero-based turn index.
+///
+/// # Returns
+///
+/// - `Vec<ArchivedTranscriptEntry>` - Converted archive entries.
+#[must_use]
+pub(crate) fn transcript_entries_from_llm_messages(
+    messages: &[LlmChatMessage],
+    base_turn: usize,
+) -> Vec<ArchivedTranscriptEntry> {
+    messages
+        .iter()
+        .enumerate()
+        .map(|(offset, msg): (usize, &LlmChatMessage)| {
+            let role_str: &str = match msg.get_role() {
+                LlmMessageRole::User => TRANSCRIPT_ROLE_USER,
+                LlmMessageRole::Assistant => TRANSCRIPT_ROLE_ASSISTANT,
+                LlmMessageRole::Tool => TRANSCRIPT_ROLE_TOOL,
+                LlmMessageRole::System => TRANSCRIPT_ROLE_SYSTEM,
+            };
+            ArchivedTranscriptEntry::new(
+                base_turn.saturating_add(offset),
+                role_str.to_string(),
+                role_str.to_string(),
+                String::new(),
+                msg.get_content().clone(),
+            )
+        })
+        .collect()
+}
+
+/// Formats the canonical one-line pointer appended to compaction summaries referencing an archived segment.
+///
+/// # Arguments
+///
+/// - `&ArchivedTranscriptSegment` - Persisted pre-compaction segment.
+///
+/// # Returns
+///
+/// - `String` - Concise retrieval pointer naming `segment_id` and inclusive turn range.
+#[must_use]
+pub(crate) fn format_transcript_archive_pointer(segment: &ArchivedTranscriptSegment) -> String {
+    format!(
+        "Archived transcript segment `{}` (turns {}..={}; retrieve with `transcript_search` or `transcript_read`).",
+        segment.get_segment_id(),
+        segment.get_start_turn(),
+        segment.get_end_turn(),
+    )
+}
+
+/// Loads the persisted [`ArchivedTranscriptBundle`] for `thread_id`, returning an empty bundle when absent or unreadable.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&str` - Conversation thread identifier.
+///
+/// # Returns
+///
+/// - `ArchivedTranscriptBundle` - Loaded or empty transcript archive bundle.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn load_archived_transcript_bundle(
+    data_dir: &Path,
+    thread_id: &str,
+) -> ArchivedTranscriptBundle {
+    let path: PathBuf = thread_transcript_file_path(data_dir, thread_id);
+    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(snapshot_io_lock());
+    let empty: ArchivedTranscriptBundle = ArchivedTranscriptBundle::new(
+        ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+        thread_id.to_string(),
+        Vec::new(),
+    );
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return empty;
+    };
+    if !raw.trim().is_empty()
+        && let Ok(parsed) = from_str::<ArchivedTranscriptBundle>(&raw)
+    {
+        return parsed;
+    }
+    empty
+}
+
+/// Returns an empty archived transcript bundle stub on WebAssembly targets.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored data directory on WebAssembly.
+/// - `&str` - Conversation thread identifier.
+///
+/// # Returns
+///
+/// - `ArchivedTranscriptBundle` - Empty bundle.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn load_archived_transcript_bundle(
+    data_dir: &Path,
+    thread_id: &str,
+) -> ArchivedTranscriptBundle {
+    let _: &Path = data_dir;
+    ArchivedTranscriptBundle::new(
+        ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+        thread_id.to_string(),
+        Vec::new(),
+    )
+}
+
+/// Appends `entries` as a new numbered [`ArchivedTranscriptSegment`] for `thread_id`, enforcing retention and committing atomically.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&str` - Conversation thread identifier.
+/// - `&str` - Compaction trigger label.
+/// - `Vec<ArchivedTranscriptEntry>` - Non-empty ordered turns archived before compaction.
+/// - `u64` - Unix epoch timestamp in milliseconds.
+///
+/// # Returns
+///
+/// - `Result<ArchivedTranscriptSegment, String>` - Newly persisted segment or descriptive error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn append_archived_transcript_segment(
+    data_dir: &Path,
+    thread_id: &str,
+    trigger: &str,
+    mut entries: Vec<ArchivedTranscriptEntry>,
+    now_epoch_ms: u64,
+) -> Result<ArchivedTranscriptSegment, String> {
+    if entries.is_empty() {
+        return Err(ERR_TRANSCRIPT_EMPTY_SEGMENT.to_string());
+    }
+    let clean_tid: &str = if thread_id.trim().is_empty() {
+        DEFAULT_TRANSCRIPT_THREAD_ID
+    } else {
+        thread_id.trim()
+    };
+    let path: PathBuf = thread_transcript_file_path(data_dir, clean_tid);
+    let _guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(snapshot_io_lock());
+    let mut bundle: ArchivedTranscriptBundle = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw: String| from_str::<ArchivedTranscriptBundle>(&raw).ok())
+        .unwrap_or_else(|| {
+            ArchivedTranscriptBundle::new(
+                ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+                clean_tid.to_string(),
+                Vec::new(),
+            )
+        });
+    let next_num: usize = bundle
+        .get_segments()
+        .iter()
+        .filter_map(|seg: &ArchivedTranscriptSegment| {
+            seg.get_segment_id()
+                .strip_prefix(TRANSCRIPT_SEGMENT_ID_PREFIX)
+                .and_then(|num: &str| num.parse::<usize>().ok())
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let start_turn: usize = bundle
+        .get_segments()
+        .last()
+        .map_or(0, |seg: &ArchivedTranscriptSegment| {
+            seg.get_end_turn().saturating_add(1)
+        });
+    for (idx, entry) in entries.iter_mut().enumerate() {
+        let _: &mut ArchivedTranscriptEntry = entry.set_turn_index(start_turn.saturating_add(idx));
+    }
+    let end_turn: usize = start_turn.saturating_add(entries.len().saturating_sub(1));
+    let segment: ArchivedTranscriptSegment = ArchivedTranscriptSegment::new(
+        format!("{TRANSCRIPT_SEGMENT_ID_PREFIX}{next_num}"),
+        clean_tid.to_string(),
+        now_epoch_ms,
+        trigger.to_string(),
+        start_turn,
+        end_turn,
+        entries,
+    );
+    bundle.set_version(ARCHIVED_TRANSCRIPT_SCHEMA_VERSION);
+    bundle.get_mut_segments().push(segment.clone());
+    let len: usize = bundle.get_segments().len();
+    if len > MAX_TRANSCRIPT_SEGMENTS_PER_THREAD {
+        let drop_n: usize = len.saturating_sub(MAX_TRANSCRIPT_SEGMENTS_PER_THREAD);
+        bundle.get_mut_segments().rotate_left(drop_n);
+        bundle
+            .get_mut_segments()
+            .truncate(MAX_TRANSCRIPT_SEGMENTS_PER_THREAD);
+    }
+    let payload: String = to_string(&bundle).map_err(|err: Error| err.to_string())?;
+    AgentConfigStore::write_file_atomically(&path, payload.as_bytes(), None, true)?;
+    Ok(segment)
+}
+
+/// No-op transcript archive append stub on WebAssembly targets.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored data directory on WebAssembly.
+/// - `&str` - Conversation thread identifier.
+/// - `&str` - Compaction trigger label.
+/// - `Vec<ArchivedTranscriptEntry>` - Ordered turns.
+/// - `u64` - Unix epoch timestamp in milliseconds.
+///
+/// # Returns
+///
+/// - `Result<ArchivedTranscriptSegment, String>` - In-memory segment without filesystem persistence.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn append_archived_transcript_segment(
+    data_dir: &Path,
+    thread_id: &str,
+    trigger: &str,
+    entries: Vec<ArchivedTranscriptEntry>,
+    now_epoch_ms: u64,
+) -> Result<ArchivedTranscriptSegment, String> {
+    let _: &Path = data_dir;
+    if entries.is_empty() {
+        return Err(ERR_TRANSCRIPT_EMPTY_SEGMENT.to_string());
+    }
+    let end_turn: usize = entries.len().saturating_sub(1);
+    Ok(ArchivedTranscriptSegment::new(
+        TRANSCRIPT_WASM_SEGMENT_ID.to_string(),
+        thread_id.to_string(),
+        now_epoch_ms,
+        trigger.to_string(),
+        0,
+        end_turn,
+        entries,
+    ))
+}
+
+/// Extracts a bounded UTF-8-safe snippet from `content` centered around the first ASCII-case-insensitive match of `query_lc`.
+///
+/// # Arguments
+///
+/// - `&str` - Full archived message text.
+/// - `&str` - Lowercased ASCII query string.
+/// - `usize` - Maximum snippet character count.
+///
+/// # Returns
+///
+/// - `String` - Centered snippet bounded by `max_chars` (plus ellipses when trimmed).
+#[must_use]
+fn extract_transcript_snippet(content: &str, query_lc: &str, max_chars: usize) -> String {
+    let total_chars: usize = content.chars().count();
+    if total_chars <= max_chars {
+        return content.to_string();
+    }
+    let content_lc: String = content.to_ascii_lowercase();
+    let hit_char: usize = if !query_lc.is_empty()
+        && let Some(byte_pos) = content_lc.find(query_lc)
+    {
+        content[..byte_pos].chars().count()
+    } else {
+        0
+    };
+    let half: usize = max_chars / 2;
+    let start_char: usize = hit_char.saturating_sub(half).min(total_chars - max_chars);
+    let end_char: usize = start_char.saturating_add(max_chars).min(total_chars);
+    let start_byte: usize = content
+        .char_indices()
+        .nth(start_char)
+        .map(|(idx, _): (usize, char)| idx)
+        .unwrap_or(0);
+    let end_byte: usize = content
+        .char_indices()
+        .nth(end_char)
+        .map(|(idx, _): (usize, char)| idx)
+        .unwrap_or(content.len());
+    let prefix: &str = if start_char > 0 { COORD_ELLIPSIS } else { "" };
+    let suffix: &str = if end_char < total_chars {
+        COORD_ELLIPSIS
+    } else {
+        ""
+    };
+    format!("{prefix}{}{suffix}", &content[start_byte..end_byte])
+}
+
+/// Searches `bundle` using Okapi BM25 (`score_weighted_texts_bm25`, EN/CJK) plus exact substring boost, returning bounded ranked hits.
+///
+/// # Arguments
+///
+/// - `&ArchivedTranscriptBundle` - Per-thread archived transcript bundle.
+/// - `&str` - Search query text.
+/// - `Option<&str>` - Optional `segment_id` filter restricting results to one segment.
+/// - `usize` - Maximum hit count (`0` defaults to `TRANSCRIPT_SEARCH_DEFAULT_LIMIT`).
+///
+/// # Returns
+///
+/// - `Vec<TranscriptSearchHit>` - Ranked hits sorted deterministically by score descending, turn index ascending.
+#[must_use]
+pub(crate) fn search_archived_transcript(
+    bundle: &ArchivedTranscriptBundle,
+    query: &str,
+    segment_filter: Option<&str>,
+    limit: usize,
+) -> Vec<TranscriptSearchHit> {
+    let trimmed_query: &str = query.trim();
+    if trimmed_query.is_empty() {
+        return Vec::new();
+    }
+    let clean_seg: Option<&str> = segment_filter
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty());
+    let mut flat: Vec<(&str, &ArchivedTranscriptEntry)> = Vec::new();
+    let mut docs: Vec<Vec<(&str, f64)>> = Vec::new();
+    for seg in bundle.get_segments().iter() {
+        if let Some(target_seg) = clean_seg
+            && seg.get_segment_id().as_str() != target_seg
+        {
+            continue;
+        }
+        for entry in seg.get_entries().iter() {
+            flat.push((seg.get_segment_id().as_str(), entry));
+            docs.push(vec![(
+                entry.get_content().as_str(),
+                TRANSCRIPT_BM25_CONTENT_WEIGHT,
+            )]);
+        }
+    }
+    if flat.is_empty() {
+        return Vec::new();
+    }
+    let mut scores: BTreeMap<usize, f64> = BTreeMap::new();
+    for (idx, score) in score_weighted_texts_bm25(&docs, trimmed_query).into_iter() {
+        let _: Option<f64> = scores.insert(idx, score);
+    }
+    let query_lc: String = trimmed_query.to_ascii_lowercase();
+    for (idx, (_, entry)) in flat.iter().enumerate() {
+        if entry.get_content().to_ascii_lowercase().contains(&query_lc) {
+            let slot: &mut f64 = scores.entry(idx).or_insert(0.0);
+            *slot += TRANSCRIPT_EXACT_MATCH_BOOST;
+        }
+    }
+    let mut ranked: Vec<(usize, f64)> = scores.into_iter().collect();
+    ranked.sort_by(|lhs: &(usize, f64), rhs: &(usize, f64)| {
+        rhs.1.total_cmp(&lhs.1).then_with(|| {
+            flat[lhs.0]
+                .1
+                .get_turn_index()
+                .cmp(&flat[rhs.0].1.get_turn_index())
+        })
+    });
+    let cap: usize = if limit == 0 {
+        TRANSCRIPT_SEARCH_DEFAULT_LIMIT
+    } else {
+        limit.clamp(1, TRANSCRIPT_SEARCH_MAX_LIMIT)
+    };
+    ranked
+        .into_iter()
+        .take(cap)
+        .map(|(idx, score): (usize, f64)| {
+            let (seg_id, entry): (&str, &ArchivedTranscriptEntry) = flat[idx];
+            TranscriptSearchHit::new(
+                seg_id.to_string(),
+                entry.get_turn_index(),
+                entry.get_role().clone(),
+                score,
+                extract_transcript_snippet(
+                    entry.get_content(),
+                    &query_lc,
+                    TRANSCRIPT_SNIPPET_MAX_CHARS,
+                ),
+            )
+        })
+        .collect()
+}
+
+/// Lists compact metadata summaries for every segment stored in `bundle`.
+///
+/// # Arguments
+///
+/// - `&ArchivedTranscriptBundle` - Per-thread archived transcript bundle.
+///
+/// # Returns
+///
+/// - `Vec<Value>` - Ordered JSON metadata objects (`segment_id`, `start_turn`, `end_turn`, `total_turns`, `trigger`).
+#[must_use]
+pub(crate) fn list_archived_transcript_segments(bundle: &ArchivedTranscriptBundle) -> Vec<Value> {
+    bundle
+        .get_segments()
+        .iter()
+        .map(|seg: &ArchivedTranscriptSegment| {
+            let mut map: Map<String, Value> = Map::new();
+            let _: Option<Value> = map.insert(
+                CKEY_SEGMENT_ID.to_string(),
+                Value::String(seg.get_segment_id().clone()),
+            );
+            let _: Option<Value> = map.insert(
+                CKEY_START_TURN.to_string(),
+                Value::from(seg.get_start_turn()),
+            );
+            let _: Option<Value> =
+                map.insert(CKEY_END_TURN.to_string(), Value::from(seg.get_end_turn()));
+            let _: Option<Value> = map.insert(
+                CKEY_TOTAL_TURNS.to_string(),
+                Value::from(seg.get_entries().len()),
+            );
+            let _: Option<Value> = map.insert(
+                CKEY_TRIGGER.to_string(),
+                Value::String(seg.get_trigger().clone()),
+            );
+            Value::Object(map)
+        })
+        .collect()
+}
+
+/// Reads a bounded slice of archived transcript turns and optional 1-based inclusive lines from `bundle`.
+///
+/// # Arguments
+///
+/// - `&ArchivedTranscriptBundle` - Per-thread archived transcript bundle.
+/// - `Option<&str>` - Optional `segment_id` restricting reads to one segment.
+/// - `(Option<usize>, Option<usize>)` - Optional inclusive zero-based `(start_turn, end_turn)` range.
+/// - `(usize, usize)` - Optional inclusive 1-based `(start_line, end_line)` range (`0` = unbounded).
+/// - `usize` - Maximum output UTF-8 character budget (`0` defaults to `TRANSCRIPT_READ_DEFAULT_MAX_CHARS`).
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON payload with bounded `content`, counts, and `truncated` flag, or error if `segment_id` is unknown.
+pub(crate) fn read_archived_transcript(
+    bundle: &ArchivedTranscriptBundle,
+    segment_id: Option<&str>,
+    turn_range: (Option<usize>, Option<usize>),
+    line_range: (usize, usize),
+    max_chars: usize,
+) -> Result<Value, String> {
+    let clean_seg: Option<&str> = segment_id.map(str::trim).filter(|s: &&str| !s.is_empty());
+    let mut selected_lines: Vec<String> = Vec::new();
+    let mut matched_segment: bool = clean_seg.is_none();
+    let mut total_turns: usize = 0;
+    let (start_turn_opt, end_turn_opt): (Option<usize>, Option<usize>) = turn_range;
+    for seg in bundle.get_segments().iter() {
+        if let Some(target) = clean_seg {
+            if seg.get_segment_id().as_str() != target {
+                continue;
+            }
+            matched_segment = true;
+        }
+        for entry in seg.get_entries().iter() {
+            let t_idx: usize = entry.get_turn_index();
+            let below_min: bool = match start_turn_opt {
+                Some(min_t) => t_idx < min_t,
+                None => false,
+            };
+            let above_max: bool = match end_turn_opt {
+                Some(max_t) => t_idx > max_t,
+                None => false,
+            };
+            if below_min || above_max {
+                continue;
+            }
+            total_turns = total_turns.saturating_add(1);
+            let header: String = format!(
+                "[{} turn {t_idx} | {}]",
+                seg.get_segment_id(),
+                entry.get_role()
+            );
+            selected_lines.push(header);
+            for raw_line in entry.get_content().lines() {
+                selected_lines.push(raw_line.to_string());
+            }
+        }
+    }
+    if !matched_segment {
+        return Err(ERR_TRANSCRIPT_SEGMENT_NOT_FOUND.to_string());
+    }
+    let total_lines: usize = selected_lines.len();
+    let (start_line_raw, end_line_raw): (usize, usize) = line_range;
+    let start_1: usize = start_line_raw.max(1);
+    let (sliced, remaining_lines, line_truncated): (String, usize, bool) =
+        if total_lines == 0 || start_1 > total_lines {
+            (String::new(), 0, false)
+        } else {
+            let end_1: usize = if end_line_raw == 0 {
+                total_lines
+            } else {
+                end_line_raw.clamp(start_1, total_lines)
+            };
+            let rem: usize = total_lines.saturating_sub(end_1);
+            (
+                selected_lines[start_1 - 1..end_1].join("\n"),
+                rem,
+                rem > 0 || start_1 > 1,
+            )
+        };
+    let char_cap: usize = if max_chars == 0 {
+        TRANSCRIPT_READ_DEFAULT_MAX_CHARS
+    } else {
+        max_chars.clamp(TRANSCRIPT_READ_MIN_CHARS, TRANSCRIPT_READ_MAX_CHARS)
+    };
+    let (content, char_truncated): (String, bool) = if sliced.chars().count() > char_cap {
+        let byte_end: usize = sliced
+            .char_indices()
+            .nth(char_cap)
+            .map(|(idx, _): (usize, char)| idx)
+            .unwrap_or(sliced.len());
+        (format!("{}{COORD_ELLIPSIS}", &sliced[..byte_end]), true)
+    } else {
+        (sliced, false)
+    };
+    let mut map: Map<String, Value> = Map::new();
+    let _: Option<Value> = map.insert(JKEY_OK.to_string(), Value::Bool(true));
+    let _: Option<Value> = map.insert(JKEY_CONTENT.to_string(), Value::String(content));
+    let _: Option<Value> = map.insert(CKEY_TOTAL_TURNS.to_string(), Value::from(total_turns));
+    let _: Option<Value> = map.insert(JKEY_TOTAL_LINES.to_string(), Value::from(total_lines));
+    let _: Option<Value> = map.insert(
+        JKEY_REMAINING_LINES.to_string(),
+        Value::from(remaining_lines),
+    );
+    let _: Option<Value> = map.insert(
+        JKEY_TRUNCATED.to_string(),
+        Value::Bool(line_truncated || char_truncated),
+    );
+    let _: Option<Value> = map.insert(
+        CKEY_SEGMENTS_AVAILABLE.to_string(),
+        Value::from(bundle.get_segments().len()),
+    );
+    Ok(Value::Object(map))
+}

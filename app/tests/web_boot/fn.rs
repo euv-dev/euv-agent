@@ -73,7 +73,35 @@ fn web_ime_and_text_input_guards_prevent_duplicate_or_shortcut_text() {
     assert!(!web_should_dispatch_text_input(false, ctrl, "c"));
     assert!(!web_should_dispatch_text_input(false, meta, "k"));
     assert!(!web_should_dispatch_text_input(false, plain, "Enter"));
+    assert!(!web_should_dispatch_text_input(false, plain, "ArrowLeft"));
+    assert!(!web_should_dispatch_text_input(false, plain, "F12"));
+    assert!(!web_should_dispatch_text_input(false, plain, "Dead"));
+    assert!(!web_should_dispatch_text_input(false, plain, "\u{0007}"));
     assert!(!web_should_dispatch_text_input(false, plain, ""));
+    assert!(web_should_dispatch_text_input(false, plain, "❤\u{fe0f}"));
+    assert!(web_should_dispatch_text_input(false, plain, "👩\u{200d}💻"));
+    assert!(web_should_dispatch_text_input(false, plain, "👍\u{1f3fd}"));
+    assert!(web_should_dispatch_text_input(
+        false,
+        plain,
+        "1\u{fe0f}\u{20e3}"
+    ));
+    assert!(web_should_dispatch_text_input(false, plain, "e\u{0301}"));
+    assert!(!web_should_dispatch_text_input(true, plain, "❤\u{fe0f}"));
+    assert!(!web_should_dispatch_text_input(false, ctrl, "❤\u{fe0f}"));
+    assert_eq!(
+        parse_web_ime_rect_csv("12.5, 24.0, 2.0, 18.5"),
+        Some((12.5, 24.0, 2.0, 18.5))
+    );
+    assert_eq!(
+        parse_web_ime_rect_csv("-5, -1, 0, 9999"),
+        Some((0.0, 0.0, 1.0, 4096.0))
+    );
+    assert_eq!(parse_web_ime_rect_csv(""), None);
+    assert_eq!(parse_web_ime_rect_csv("1,2,3"), None);
+    assert_eq!(parse_web_ime_rect_csv("1,2,3,4,5"), None);
+    assert_eq!(parse_web_ime_rect_csv("NaN,0,1,1"), None);
+    assert_eq!(parse_web_ime_rect_csv("0,inf,1,1"), None);
 }
 
 #[test]

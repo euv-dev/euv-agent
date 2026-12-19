@@ -96,9 +96,15 @@ pub(crate) async fn finalize_async_task(
                 Some(rec.clone())
             });
         if let Some(done_rec) = maybe_rec {
-            guard.completed_inbox.push_back(done_rec);
+            guard.completed_inbox.push_back(done_rec.clone());
+            guard.coalesced_buffer.push_back(done_rec);
         }
         let _: Option<Arc<AtomicBool>> = guard.cancel_flags.remove(task_id);
+        let _: Option<String> = guard.waiting_reasons.remove(task_id);
+        if let Some(resume_notify) = guard.resume_notifiers.remove(task_id) {
+            resume_notify.notify_waiters();
+            resume_notify.notify_one();
+        }
     }
     state_notify.notify_waiters();
     state_notify.notify_one();
@@ -140,11 +146,81 @@ pub(crate) fn cancel_task_locked(
                 .set_finished_at(finished_ts);
             Some(rec.clone())
         });
+    let _: Option<String> = guard.waiting_reasons.remove(task_id);
+    if let Some(resume_notify) = guard.resume_notifiers.remove(task_id) {
+        resume_notify.notify_waiters();
+        resume_notify.notify_one();
+    }
     if let Some(done_rec) = maybe_rec {
-        guard.completed_inbox.push_back(done_rec);
+        guard.completed_inbox.push_back(done_rec.clone());
+        guard.coalesced_buffer.push_back(done_rec);
         return true;
     }
     false
+}
+
+/// Returns a deterministic priority rank for ordering coalesced notifications (`Failed`/`Waiting` before `Completed`).
+///
+/// # Arguments
+///
+/// - `AsyncSubAgentTaskState` - Task lifecycle state.
+///
+/// # Returns
+///
+/// - `u8` - Lower values sort earlier during turn-boundary flush.
+#[must_use]
+pub(crate) fn coalesced_state_rank(state: AsyncSubAgentTaskState) -> u8 {
+    match state {
+        AsyncSubAgentTaskState::Failed
+        | AsyncSubAgentTaskState::TimedOut
+        | AsyncSubAgentTaskState::Cancelled => 0,
+        AsyncSubAgentTaskState::Waiting => 1,
+        AsyncSubAgentTaskState::Completed => 2,
+        AsyncSubAgentTaskState::Queued | AsyncSubAgentTaskState::Running => 3,
+    }
+}
+
+/// Flushes buffered coalesced task records under an already-held write lock while respecting turn boundaries and the 60-second sliding-window rate limit.
+///
+/// # Arguments
+///
+/// - `&mut AsyncSubAgentSchedulerInner` - Mutable scheduler state.
+/// - `u64` - Current Unix epoch timestamp in milliseconds.
+/// - `bool` - When `true`, bypasses `in_turn` holding and the 60-second rate limit.
+///
+/// # Returns
+///
+/// - `Vec<AsyncSubAgentTaskRecord>` - Prioritized drained notifications, or empty when deferred.
+#[must_use]
+pub(crate) fn try_flush_coalesced_locked(
+    guard: &mut AsyncSubAgentSchedulerInner,
+    now_ms: u64,
+    force: bool,
+) -> Vec<AsyncSubAgentTaskRecord> {
+    if guard.coalesced_buffer.is_empty() {
+        return Vec::new();
+    }
+    if !force && guard.in_turn {
+        return Vec::new();
+    }
+    while let Some(&oldest_ms) = guard.recent_flush_epochs_ms.front() {
+        if now_ms.saturating_sub(oldest_ms) >= SUBAGENT_COALESCE_RATE_LIMIT_MS {
+            let _: Option<u64> = guard.recent_flush_epochs_ms.pop_front();
+        } else {
+            break;
+        }
+    }
+    if !force && !guard.recent_flush_epochs_ms.is_empty() {
+        return Vec::new();
+    }
+    let mut drained: Vec<AsyncSubAgentTaskRecord> = guard.coalesced_buffer.drain(..).collect();
+    drained.sort_by(|a: &AsyncSubAgentTaskRecord, b: &AsyncSubAgentTaskRecord| {
+        coalesced_state_rank(a.get_state())
+            .cmp(&coalesced_state_rank(b.get_state()))
+            .then_with(|| a.get_task_id().cmp(b.get_task_id()))
+    });
+    guard.recent_flush_epochs_ms.push_back(now_ms);
+    drained
 }
 
 /// Partitions target task IDs into terminal completed records and non-terminal pending task IDs.
@@ -335,7 +411,9 @@ pub(crate) fn spawn_member_from_profile(
     let Some(mut member) = spawned.into_iter().next() else {
         return Err(ERR_SUBAGENT_PROFILE_NOT_FOUND.to_string());
     };
-    let effective_ws: String = prepare_swarm_workspace(base_root, &member)?;
+    let sandbox: SandboxEngine =
+        SandboxEngine::new(SandboxPolicy::workspace_write(base_root.to_path_buf()));
+    let effective_ws: String = prepare_swarm_workspace_with_sandbox(&sandbox, base_root, &member)?;
     let _: &mut SwarmMember = member.set_workspace_path(effective_ws.clone());
     if let Some(entry) = session
         .get_mut_members()
@@ -672,6 +750,42 @@ pub(crate) fn execute_subagent_work_contract(
     blackboard: &CoordinationBlackboard,
     cancel_flag: &AtomicBool,
 ) -> Result<HandoverReport, String> {
+    execute_subagent_work_contract_with_snapshot(
+        parent_engine,
+        model_store,
+        profile,
+        contract,
+        blackboard,
+        None,
+        cancel_flag,
+    )
+}
+
+/// Executes a sub-agent strictly scoped to a [`WorkContract`], optionally sharing the parent's committed [`FrozenPromptSnapshot`] so top-level `tools` and `system` prefixes remain byte-identical while role/allowlist limits are enforced at execution time.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
+/// - `&ModelConfigStore` - User-configured custom model provider catalog.
+/// - `&SubAgentProfile` - Target sub-agent profile.
+/// - `&WorkContract` - Scoped work order replacing raw parent chat history.
+/// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
+/// - `Option<&FrozenPromptSnapshot>` - Optional parent committed prompt snapshot shared for KV-cache prefix reuse.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<HandoverReport, String>` - Compact bounded handover report or execution error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_subagent_work_contract_with_snapshot(
+    parent_engine: &AgentRuntimeEngine,
+    model_store: &ModelConfigStore,
+    profile: &SubAgentProfile,
+    contract: &WorkContract,
+    blackboard: &CoordinationBlackboard,
+    parent_snapshot: Option<&FrozenPromptSnapshot>,
+    cancel_flag: &AtomicBool,
+) -> Result<HandoverReport, String> {
     let clean: SubAgentProfile = profile.sanitized();
     let exclusive: bool = !contract.get_role().is_read_only() && !clean.get_read_only();
     if !contract.get_owned_paths().is_empty()
@@ -711,18 +825,45 @@ pub(crate) fn execute_subagent_work_contract(
         } else {
             parent_device.get_permission_mode()
         };
+    let share_parent_snapshot: bool =
+        parent_snapshot.is_some_and(|snap: &FrozenPromptSnapshot| !snap.get_is_pending_freeze());
+    let child_home: Option<PathBuf> = if share_parent_snapshot {
+        parent_engine.user_home()
+    } else {
+        None
+    };
     let child_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
         parent_engine.workspace_root(),
-        None,
+        child_home,
         parent_device.get_platform(),
         effective_mode,
     );
-    let scoped_msgs: Vec<LlmChatMessage> = build_subagent_messages_from_contract(&clean, contract);
+    let parent_sandbox: SandboxEngine = parent_engine.sandbox_engine();
+    if effective_mode == PermissionMode::PlanReadOnly {
+        let mut child_policy: SandboxPolicy = parent_sandbox.policy();
+        if child_policy.get_mode() == SandboxMode::WorkspaceWrite {
+            let _: &mut SandboxPolicy = child_policy.set_mode(SandboxMode::ReadOnly);
+        }
+        child_engine.set_sandbox_engine(SandboxEngine::with_capabilities(
+            child_policy,
+            parent_sandbox.capabilities(),
+        ));
+    } else {
+        child_engine.set_sandbox_engine(parent_sandbox);
+    }
+    let scoped_msgs: Vec<LlmChatMessage> = if share_parent_snapshot {
+        build_subagent_user_messages_from_contract(&clean, contract)
+    } else {
+        build_subagent_messages_from_contract(&clean, contract)
+    };
     let mut child_charter: TaskCharter = TaskCharter::new(contract.get_objective().clone());
     for constraint in contract.get_constraints().iter() {
         let _: bool = child_charter.pin_constraint(constraint);
     }
-    let turn_res: Result<LlmAgentTurnResult, String> = run_agent_turn_streaming_coordinated(
+    let contract_guard: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(contract, &clean);
+    let turn_limits: SubAgentTurnLimits = contract_guard.limits();
+    let turn_res: Result<LlmAgentTurnResult, String> = run_agent_turn_streaming_with_limits(
         &child_engine,
         model_profile,
         &scoped_msgs,
@@ -734,6 +875,7 @@ pub(crate) fn execute_subagent_work_contract(
             0,
             DEFAULT_AUTO_COMPACT_THRESHOLD_PCT,
         ),
+        (parent_snapshot, Some(&turn_limits)),
         (
             cancel_flag,
             |_: LlmStreamEvent| {},
@@ -742,10 +884,8 @@ pub(crate) fn execute_subagent_work_contract(
     );
     let _: usize = blackboard.release_paths(contract.get_agent_name());
     let outcome: LlmAgentTurnResult = turn_res?;
-    Ok(HandoverReport::from_raw_output(
-        contract.get_task_id(),
-        contract.get_agent_name(),
-        outcome.get_assistant_markdown(),
+    Ok(AsyncSubAgentScheduler::build_handover_from_turn_result(
+        contract, &outcome, None,
     ))
 }
 
@@ -770,6 +910,34 @@ pub(crate) fn execute_subagent_work_contract(
     _profile: &SubAgentProfile,
     _contract: &WorkContract,
     _blackboard: &CoordinationBlackboard,
+    _cancel_flag: &AtomicBool,
+) -> Result<HandoverReport, String> {
+    Err(ERR_SUBAGENT_WASM_UNSUPPORTED.to_string())
+}
+
+/// WebAssembly stub returning an unsupported error for snapshot-sharing sub-agent work-contract execution.
+///
+/// # Arguments
+///
+/// - `&AgentRuntimeEngine` - Unused parent runtime engine on WebAssembly.
+/// - `&ModelConfigStore` - Unused model store on WebAssembly.
+/// - `&SubAgentProfile` - Unused sub-agent profile on WebAssembly.
+/// - `&WorkContract` - Unused scoped work contract on WebAssembly.
+/// - `&CoordinationBlackboard` - Unused shared blackboard on WebAssembly.
+/// - `Option<&FrozenPromptSnapshot>` - Unused optional parent prompt snapshot on WebAssembly.
+/// - `&AtomicBool` - Unused cancellation flag on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<HandoverReport, String>` - Always returns `Err(ERR_SUBAGENT_WASM_UNSUPPORTED)`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_subagent_work_contract_with_snapshot(
+    _parent_engine: &AgentRuntimeEngine,
+    _model_store: &ModelConfigStore,
+    _profile: &SubAgentProfile,
+    _contract: &WorkContract,
+    _blackboard: &CoordinationBlackboard,
+    _parent_snapshot: Option<&FrozenPromptSnapshot>,
     _cancel_flag: &AtomicBool,
 ) -> Result<HandoverReport, String> {
     Err(ERR_SUBAGENT_WASM_UNSUPPORTED.to_string())
@@ -861,10 +1029,43 @@ pub(crate) fn parse_ai_subagent_directives(markdown: &str) -> Vec<AiSubAgentDire
     directives
 }
 
-/// Prepares the physical filesystem workspace for a spawned Antigravity Swarm worker (`Inherit`, `Share`, or `Branch`).
+/// Validates that a swarm worker name is a single safe directory basename (no `..`, separators, NUL, or leading `-`).
 ///
 /// # Arguments
 ///
+/// - `&str` - Candidate swarm worker name.
+///
+/// # Returns
+///
+/// - `Result<&str, String>` - Trimmed validated basename or rejection error.
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_swarm_member_dir_name(name: &str) -> Result<&str, String> {
+    let trimmed: &str = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('-')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(ERR_SWARM_INVALID_MEMBER_NAME.to_string());
+    }
+    let mut comps: Components<'_> = Path::new(trimmed).components();
+    let Some(Component::Normal(_)) = comps.next() else {
+        return Err(ERR_SWARM_INVALID_MEMBER_NAME.to_string());
+    };
+    if comps.next().is_some() {
+        return Err(ERR_SWARM_INVALID_MEMBER_NAME.to_string());
+    }
+    Ok(trimmed)
+}
+
+/// Prepares the physical filesystem workspace for a spawned Antigravity Swarm worker (`Inherit`, `Share`, or `Branch`) under `sandbox`.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Coordinator workspace root directory.
 /// - `&SwarmMember` - Newly spawned roster member metadata.
 ///
@@ -872,30 +1073,46 @@ pub(crate) fn parse_ai_subagent_directives(markdown: &str) -> Vec<AiSubAgentDire
 ///
 /// - `Result<String, String>` - Effective workspace directory path assigned to the worker.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn prepare_swarm_workspace(
+pub(crate) fn prepare_swarm_workspace_with_sandbox(
+    sandbox: &SandboxEngine,
     base_root: &Path,
     member: &SwarmMember,
 ) -> Result<String, String> {
     if member.get_workspace_mode() == SwarmWorkspaceMode::Inherit {
         return Ok(base_root.to_string_lossy().to_string());
     }
-    let swarm_dir: PathBuf = base_root.join(SWARM_WORKSPACES_DIR);
+    let safe_name: &str = validate_swarm_member_dir_name(member.get_name())?;
+    let swarm_dir: PathBuf = resolve_workspace_path(base_root, SWARM_WORKSPACES_DIR)?;
+    let swarm_dec: SandboxDecision = sandbox.check_path(&swarm_dir, SandboxAccessKind::Write);
+    if !swarm_dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            swarm_dec.get_rule(),
+            swarm_dec.get_reason()
+        ));
+    }
     fs::create_dir_all(&swarm_dir)
         .map_err(|err: io::Error| format!("swarm dir creation error: {err}"))?;
-    let worker_dir: PathBuf = swarm_dir.join(member.get_name());
+    let worker_dir: PathBuf = resolve_workspace_path(&swarm_dir, safe_name)?;
     if base_root.join(GIT_DIR_MARKER).exists() {
-        let mut cmd: Command = Command::new(GIT_BIN);
-        let _: &mut Command = cmd.arg(GIT_SUBCMD_WORKTREE).arg(GIT_WORKTREE_ADD);
+        let mut args: Vec<String> = vec![
+            GIT_SUBCMD_WORKTREE.to_string(),
+            GIT_WORKTREE_ADD.to_string(),
+        ];
         if member.get_workspace_mode() == SwarmWorkspaceMode::Branch {
-            let branch_name: String = format!("{SWARM_BRANCH_PREFIX}{}", member.get_name());
-            let _: &mut Command = cmd.arg("-b").arg(branch_name);
+            let branch_name: String = format!("{SWARM_BRANCH_PREFIX}{safe_name}");
+            args.push("-b".to_string());
+            args.push(branch_name);
         } else {
-            let _: &mut Command = cmd.arg(GIT_FLAG_DETACH);
+            args.push(GIT_FLAG_DETACH.to_string());
         }
-        let status_res: Result<Output, io::Error> =
-            cmd.arg(&worker_dir).current_dir(base_root).output();
-        if let Ok(output) = status_res
-            && output.status.success()
+        args.push("--".to_string());
+        args.push(worker_dir.to_string_lossy().into_owned());
+        let mut req: SandboxCommandRequest =
+            SandboxCommandRequest::program(GIT_BIN.to_string(), args);
+        let _: &mut SandboxCommandRequest = req.set_cwd(Some(base_root.to_path_buf()));
+        if let Ok(output) = sandbox.execute_blocking(&req)
+            && output.get_exit_code() == 0
         {
             return Ok(worker_dir.to_string_lossy().to_string());
         }
@@ -909,6 +1126,7 @@ pub(crate) fn prepare_swarm_workspace(
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Unused sandbox engine on WebAssembly.
 /// - `&Path` - Logical coordinator workspace root.
 /// - `&SwarmMember` - Newly spawned roster member metadata.
 ///
@@ -916,33 +1134,58 @@ pub(crate) fn prepare_swarm_workspace(
 ///
 /// - `Result<String, String>` - Assigned workspace path string.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn prepare_swarm_workspace(
+pub(crate) fn prepare_swarm_workspace_with_sandbox(
+    _sandbox: &SandboxEngine,
     _base_root: &Path,
     member: &SwarmMember,
 ) -> Result<String, String> {
     Ok(member.get_workspace_path().clone())
 }
 
-/// Removes an isolated `Share` or `Branch` worker workspace upon permanent `kill`, never modifying `Inherit` workspaces.
+/// Removes an isolated `Share` or `Branch` worker workspace upon permanent `kill` under `sandbox`, never modifying `Inherit` workspaces or invalid names.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Coordinator workspace root directory.
 /// - `&SwarmMember` - Killed swarm member snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn cleanup_swarm_workspace(base_root: &Path, member: &SwarmMember) {
+pub(crate) fn cleanup_swarm_workspace_with_sandbox(
+    sandbox: &SandboxEngine,
+    base_root: &Path,
+    member: &SwarmMember,
+) {
     if member.get_workspace_mode() == SwarmWorkspaceMode::Inherit {
         return;
     }
-    let worker_dir: PathBuf = base_root.join(SWARM_WORKSPACES_DIR).join(member.get_name());
+    let Ok(safe_name) = validate_swarm_member_dir_name(member.get_name()) else {
+        return;
+    };
+    let Ok(swarm_dir) = resolve_workspace_path(base_root, SWARM_WORKSPACES_DIR) else {
+        return;
+    };
+    let Ok(worker_dir) = resolve_workspace_path(&swarm_dir, safe_name) else {
+        return;
+    };
+    if !sandbox
+        .check_path(&worker_dir, SandboxAccessKind::Write)
+        .is_allowed()
+    {
+        return;
+    }
     if base_root.join(GIT_DIR_MARKER).exists() {
-        let _: Result<Output, io::Error> = Command::new(GIT_BIN)
-            .arg(GIT_SUBCMD_WORKTREE)
-            .arg(GIT_WORKTREE_REMOVE)
-            .arg(GIT_FLAG_FORCE)
-            .arg(&worker_dir)
-            .current_dir(base_root)
-            .output();
+        let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+            GIT_BIN.to_string(),
+            vec![
+                GIT_SUBCMD_WORKTREE.to_string(),
+                GIT_WORKTREE_REMOVE.to_string(),
+                GIT_FLAG_FORCE.to_string(),
+                "--".to_string(),
+                worker_dir.to_string_lossy().into_owned(),
+            ],
+        );
+        let _: &mut SandboxCommandRequest = req.set_cwd(Some(base_root.to_path_buf()));
+        let _: Result<SandboxCommandOutput, SandboxDecision> = sandbox.execute_blocking(&req);
     }
     if worker_dir.exists() {
         let _: Result<(), io::Error> = fs::remove_dir_all(&worker_dir);
@@ -953,7 +1196,13 @@ pub(crate) fn cleanup_swarm_workspace(base_root: &Path, member: &SwarmMember) {
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Unused sandbox engine on WebAssembly.
 /// - `&Path` - Unused coordinator root on WebAssembly.
 /// - `&SwarmMember` - Killed swarm member snapshot.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn cleanup_swarm_workspace(_base_root: &Path, _member: &SwarmMember) {}
+pub(crate) fn cleanup_swarm_workspace_with_sandbox(
+    _sandbox: &SandboxEngine,
+    _base_root: &Path,
+    _member: &SwarmMember,
+) {
+}

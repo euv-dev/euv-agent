@@ -58,3 +58,43 @@ pub(crate) fn normalize_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed: String = raw.split_whitespace().collect::<Vec<&str>>().join(" ");
     truncate_chars_utf8(&collapsed, max_chars)
 }
+
+/// Joins ordered lines with newlines strictly within `max_chars` UTF-8 characters, truncating the final overflowing line when at least 16 characters remain.
+///
+/// # Arguments
+///
+/// - `&[String]` - Ordered candidate lines to pack.
+/// - `usize` - Maximum total UTF-8 character budget.
+///
+/// # Returns
+///
+/// - `String` - Packed multi-line string within `max_chars`.
+#[must_use]
+pub(crate) fn pack_lines_within_chars(lines: &[String], max_chars: usize) -> String {
+    let mut body: String = String::new();
+    let mut body_chars: usize = 0;
+    for line in lines.iter() {
+        let line_chars: usize = line.chars().count();
+        let sep_chars: usize = usize::from(!body.is_empty());
+        let candidate_len: usize = body_chars
+            .saturating_add(sep_chars)
+            .saturating_add(line_chars);
+        if candidate_len <= max_chars {
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            body.push_str(line);
+            body_chars = candidate_len;
+        } else {
+            let remaining: usize = max_chars.saturating_sub(body_chars.saturating_add(sep_chars));
+            if remaining >= 16 {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(&truncate_chars_utf8(line, remaining));
+            }
+            break;
+        }
+    }
+    body
+}

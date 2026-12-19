@@ -606,3 +606,11 @@ pub(crate) const WEB_METHOD_GET_PROPERTY_VALUE: &str = "getPropertyValue";
 /// CSS pixel unit suffix parsed from computed `max-height`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CSS_PX_SUFFIX: &str = "px";
+
+/// JavaScript method name for `HTMLElement.focus`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_FOCUS: &str = "focus";
+
+/// JavaScript `FocusOptions` property disabling automatic browser scroll on focus.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_PREVENT_SCROLL: &str = "preventScroll";

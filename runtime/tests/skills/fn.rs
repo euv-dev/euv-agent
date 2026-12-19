@@ -596,3 +596,49 @@ fn symlinked_scope_and_skill_dirs_do_not_flag_false_duplicate_or_destroy_real_ta
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws_distinct);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home_distinct);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shallow_git_skill_fetch_rejects_invalid_dangerous_and_failed_loopback_urls() {
+    let invalid_urls: [&str; 4] = ["", "   ", "ftp://example.com/repo", "--upload-pack=id"];
+    for raw in invalid_urls {
+        let plan: NormalizedSkillUrl =
+            NormalizedSkillUrl::new(raw.to_string(), Vec::new(), "r".to_string(), true);
+        assert!(fetch_skill_markdown_from_normalized(&plan).is_err());
+    }
+    let blocked_plan: NormalizedSkillUrl = NormalizedSkillUrl::new(
+        "https://example.com/rm -rf /".to_string(),
+        Vec::new(),
+        "r".to_string(),
+        true,
+    );
+    assert!(fetch_skill_markdown_from_normalized(&blocked_plan).is_err());
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let stop_srv: Arc<AtomicBool> = Arc::clone(&stop);
+    let handle: JoinHandle<()> = spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            if stop_srv.load(Ordering::Acquire) {
+                break;
+            }
+            let _: Result<(), io::Error> =
+                stream.set_read_timeout(Some(Duration::from_millis(500)));
+            let mut buf: [u8; 512] = [0_u8; 512];
+            let _: Result<usize, io::Error> = stream.read(&mut buf);
+            let resp: &[u8] =
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _: Result<(), io::Error> = stream.write_all(resp);
+        }
+    });
+    let loopback_plan: NormalizedSkillUrl = NormalizedSkillUrl::new(
+        format!("http://{addr}/repo.git"),
+        Vec::new(),
+        "r".to_string(),
+        true,
+    );
+    assert!(fetch_skill_markdown_from_normalized(&loopback_plan).is_err());
+    stop.store(true, Ordering::Release);
+    let _: Result<TcpStream, io::Error> = TcpStream::connect(addr);
+    let _: bool = handle.join().is_ok();
+}

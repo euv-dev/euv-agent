@@ -63,6 +63,14 @@ impl ColdStartRecoveryBundle {
                 let _: Vec<String> = session.get_mut_output_tail().drain(..excess).collect();
             }
         }
+        self.get_mut_delivery_watermarks()
+            .retain(|w: &SubAgentDeliveryWatermark| !w.get_task_id().trim().is_empty());
+        if self.get_delivery_watermarks().len() > COLD_START_RECOVERY_MAX_WATERMARKS {
+            let excess: usize =
+                self.get_delivery_watermarks().len() - COLD_START_RECOVERY_MAX_WATERMARKS;
+            let _: Vec<SubAgentDeliveryWatermark> =
+                self.get_mut_delivery_watermarks().drain(..excess).collect();
+        }
         self
     }
 
@@ -255,6 +263,117 @@ impl ColdStartRecoveryBundle {
             return true;
         }
         false
+    }
+
+    /// Transitions every `Running` sub-agent delivery watermark to `InterruptedUndelivered` so cold-start recovery surfaces unfinished work exactly once.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of `Running` delivery watermarks transitioned to `InterruptedUndelivered`.
+    pub fn mark_running_watermarks_interrupted(&mut self) -> usize {
+        let mut count: usize = 0;
+        for watermark in self.get_mut_delivery_watermarks().iter_mut() {
+            if watermark.get_state() == SubAgentDeliveryState::Running {
+                let _: &mut SubAgentDeliveryWatermark =
+                    watermark.set_state(SubAgentDeliveryState::InterruptedUndelivered);
+                count = count.saturating_add(1);
+            }
+        }
+        count
+    }
+
+    /// Inserts or updates a [`SubAgentDeliveryWatermark`] keyed by `task_id` without ever regressing an already `Delivered` record.
+    ///
+    /// # Arguments
+    ///
+    /// - `SubAgentDeliveryWatermark` - Delivery watermark snapshot to persist.
+    pub fn upsert_delivery_watermark(&mut self, watermark: SubAgentDeliveryWatermark) {
+        let tid: String = watermark.get_task_id().trim().to_string();
+        if tid.is_empty() {
+            return;
+        }
+        let watermarks: &mut Vec<SubAgentDeliveryWatermark> = self.get_mut_delivery_watermarks();
+        if let Some(existing) = watermarks
+            .iter_mut()
+            .find(|w: &&mut SubAgentDeliveryWatermark| w.get_task_id() == &tid)
+        {
+            if existing.get_state() == SubAgentDeliveryState::Delivered {
+                return;
+            }
+            *existing = watermark;
+        } else {
+            watermarks.push(watermark);
+            if watermarks.len() > COLD_START_RECOVERY_MAX_WATERMARKS {
+                let excess: usize = watermarks.len() - COLD_START_RECOVERY_MAX_WATERMARKS;
+                let _: Vec<SubAgentDeliveryWatermark> = watermarks.drain(..excess).collect();
+            }
+        }
+    }
+
+    /// Marks an undelivered sub-agent watermark (`CompletedUndelivered` or `InterruptedUndelivered`) as `Delivered` exactly once.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target sub-agent task identifier.
+    /// - `u64` - Delivery timestamp in Unix epoch milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only on the first transition into `Delivered`; `false` when missing, still active, or already delivered.
+    pub fn mark_delivery_watermark_delivered(
+        &mut self,
+        task_id: &str,
+        delivered_at_ms: u64,
+    ) -> bool {
+        if let Some(watermark) = self
+            .get_mut_delivery_watermarks()
+            .iter_mut()
+            .find(|w: &&mut SubAgentDeliveryWatermark| w.get_task_id() == task_id)
+        {
+            let state: SubAgentDeliveryState = watermark.get_state();
+            if state == SubAgentDeliveryState::CompletedUndelivered
+                || state == SubAgentDeliveryState::InterruptedUndelivered
+            {
+                let _: &mut SubAgentDeliveryWatermark = watermark
+                    .set_state(SubAgentDeliveryState::Delivered)
+                    .set_delivered_at_ms(delivered_at_ms)
+                    .set_updated_at_ms(delivered_at_ms);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns all completed or interrupted sub-agent delivery watermarks not yet delivered to their parent thread.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<SubAgentDeliveryWatermark>` - Cloned list of pending undelivered watermarks.
+    #[must_use]
+    pub fn pending_deliveries(&self) -> Vec<SubAgentDeliveryWatermark> {
+        self.get_delivery_watermarks()
+            .iter()
+            .filter(|w: &&SubAgentDeliveryWatermark| {
+                let state: SubAgentDeliveryState = w.get_state();
+                state == SubAgentDeliveryState::CompletedUndelivered
+                    || state == SubAgentDeliveryState::InterruptedUndelivered
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Returns all queued sub-agent delivery watermarks eligible for re-dispatch after a cold start.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<SubAgentDeliveryWatermark>` - Cloned list of `Queued` delivery watermarks.
+    #[must_use]
+    pub fn queued_watermarks(&self) -> Vec<SubAgentDeliveryWatermark> {
+        self.get_delivery_watermarks()
+            .iter()
+            .filter(|w: &&SubAgentDeliveryWatermark| w.get_state() == SubAgentDeliveryState::Queued)
+            .cloned()
+            .collect()
     }
 }
 

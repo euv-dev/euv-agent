@@ -88,8 +88,16 @@ impl AgentRuntimeEngine {
             scan_tier0_metadata(&workspace_root, user_home.as_deref());
         let permission: PermissionPolicy = PermissionPolicy::with_mode(mode);
         let swarm: SwarmSession = SwarmSession::new_idle(DEFAULT_SWARM_MODEL.to_string());
-        let mut inner: RuntimeInner =
-            RuntimeInner::new(device, workspace_root, permission, progressive, swarm);
+        let sandbox: SandboxEngine =
+            SandboxEngine::new(SandboxPolicy::workspace_write(workspace_root.clone()));
+        let mut inner: RuntimeInner = RuntimeInner::new(
+            device,
+            workspace_root,
+            permission,
+            progressive,
+            swarm,
+            sandbox,
+        );
         inner.set_user_home(user_home);
         inner.set_next_event_seq(1);
         inner.set_next_dynamic_event_seq(1);
@@ -148,6 +156,77 @@ impl AgentRuntimeEngine {
     pub fn permission_policy_snapshot(&self) -> PermissionPolicy {
         let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
         guard.get_permission().clone()
+    }
+
+    /// Returns a cloned handle to the shared cross-platform [`SandboxEngine`] enforcing all tool and RPC operations.
+    ///
+    /// # Returns
+    ///
+    /// - `SandboxEngine` - Thread-safe sandbox engine handle.
+    #[must_use]
+    pub fn sandbox_engine(&self) -> SandboxEngine {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = self.read_inner();
+        guard.get_sandbox().clone()
+    }
+
+    /// Replaces the attached [`SandboxEngine`] handle (for sharing an application-level or parent-agent sandbox instance).
+    ///
+    /// # Arguments
+    ///
+    /// - `SandboxEngine` - Sandbox engine handle to attach.
+    pub fn set_sandbox_engine(&self, sandbox: SandboxEngine) {
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+        guard.set_sandbox(sandbox);
+    }
+
+    /// Updates the active [`SandboxPolicy`] on this engine's attached [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `SandboxPolicy` - Replacement sandbox policy.
+    pub fn set_sandbox_policy(&self, policy: SandboxPolicy) {
+        let sandbox: SandboxEngine = self.sandbox_engine();
+        sandbox.set_policy(policy);
+    }
+
+    /// Updates only the attached sandbox's `workspace_root` while preserving all other confinement rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Replacement workspace root directory.
+    pub fn sync_sandbox_workspace_root(&self, next_root: &Path) {
+        let sandbox: SandboxEngine = self.sandbox_engine();
+        sandbox.sync_workspace_root(next_root);
+    }
+
+    /// Checks a workspace-relative path against both `resolve_workspace_path` and the active [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&SandboxEngine` - Enforcing sandbox engine.
+    /// - `&Path` - Active workspace root.
+    /// - `&str` - Workspace-relative path string.
+    /// - `SandboxAccessKind` - Requested filesystem access category.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Canonicalized resolved path or denial reason.
+    fn check_sandboxed_workspace_path(
+        sandbox: &SandboxEngine,
+        root: &Path,
+        rel_path: &str,
+        access: SandboxAccessKind,
+    ) -> Result<PathBuf, String> {
+        let resolved: PathBuf = resolve_workspace_path(root, rel_path)?;
+        let decision: SandboxDecision = sandbox.check_path(&resolved, access);
+        if !decision.is_allowed() {
+            return Err(format!(
+                "sandbox denied ({}): {}",
+                decision.get_rule(),
+                decision.get_reason()
+            ));
+        }
+        Ok(resolved)
     }
 
     /// Returns the currently active workspace root directory path.
@@ -280,6 +359,7 @@ impl AgentRuntimeEngine {
         let ws_text: String = next_root.to_string_lossy().to_string();
         guard.set_workspace_root(next_root.clone());
         guard.get_mut_device().set_workspace_root(ws_text);
+        guard.get_sandbox().sync_workspace_root(&next_root);
         let scanned: ProgressiveContextState =
             scan_tier0_metadata(&next_root, guard.user_home_path());
         guard.set_progressive(scanned);
@@ -348,6 +428,18 @@ impl AgentRuntimeEngine {
             AgentRpcRequest::GetDeviceInfo => AgentRpcResponse::DeviceInfo(self.device_info()),
             AgentRpcRequest::ListDirectory { path, max_depth } => {
                 let root: PathBuf = self.workspace_root();
+                let sandbox: SandboxEngine = self.sandbox_engine();
+                if let Err(message) = Self::check_sandboxed_workspace_path(
+                    &sandbox,
+                    &root,
+                    &path,
+                    SandboxAccessKind::Read,
+                ) {
+                    return AgentRpcResponse::Error {
+                        code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                        message,
+                    };
+                }
                 match list_directory_tree(&root, &path, max_depth) {
                     Ok(tree) => AgentRpcResponse::DirectoryTree(tree),
                     Err(message) => AgentRpcResponse::Error {
@@ -358,6 +450,18 @@ impl AgentRuntimeEngine {
             }
             AgentRpcRequest::ReadFile { path, max_bytes } => {
                 let root: PathBuf = self.workspace_root();
+                let sandbox: SandboxEngine = self.sandbox_engine();
+                if let Err(message) = Self::check_sandboxed_workspace_path(
+                    &sandbox,
+                    &root,
+                    &path,
+                    SandboxAccessKind::Read,
+                ) {
+                    return AgentRpcResponse::Error {
+                        code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                        message,
+                    };
+                }
                 match read_workspace_file(&root, &path, max_bytes) {
                     Ok(preview) => AgentRpcResponse::FilePreview(preview),
                     Err(message) => AgentRpcResponse::Error {
@@ -371,6 +475,18 @@ impl AgentRuntimeEngine {
                 proposed_content,
             } => {
                 let root: PathBuf = self.workspace_root();
+                let sandbox: SandboxEngine = self.sandbox_engine();
+                if let Err(message) = Self::check_sandboxed_workspace_path(
+                    &sandbox,
+                    &root,
+                    &path,
+                    SandboxAccessKind::Read,
+                ) {
+                    return AgentRpcResponse::Error {
+                        code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                        message,
+                    };
+                }
                 let old_text: String = read_workspace_file(&root, &path, DEFAULT_MAX_PREVIEW_BYTES)
                     .map(|item: FilePreviewPayload| item.get_content().clone())
                     .unwrap_or_default();
@@ -456,14 +572,34 @@ impl AgentRuntimeEngine {
             }
             (guard.get_workspace_root().clone(), verdict, approval_id)
         };
+        let sandbox: SandboxEngine = self.sandbox_engine();
         if verdict != PermissionVerdict::Allow {
-            let old_text: String = read_workspace_file(&root, path, DEFAULT_MAX_PREVIEW_BYTES)
-                .map(|item: FilePreviewPayload| item.get_content().clone())
-                .unwrap_or_default();
+            let old_text: String = if Self::check_sandboxed_workspace_path(
+                &sandbox,
+                &root,
+                path,
+                SandboxAccessKind::Read,
+            )
+            .is_ok()
+            {
+                read_workspace_file(&root, path, DEFAULT_MAX_PREVIEW_BYTES)
+                    .map(|item: FilePreviewPayload| item.get_content().clone())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let diff: FileDiffPayload = compute_line_diff(path, &old_text, content);
             let outcome: FileWriteOutcome =
                 FileWriteOutcome::new(path.to_string(), 0, diff, verdict, approval_id);
             return AgentRpcResponse::FileWriteResult(outcome);
+        }
+        if let Err(message) =
+            Self::check_sandboxed_workspace_path(&sandbox, &root, path, SandboxAccessKind::Write)
+        {
+            return AgentRpcResponse::Error {
+                code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                message,
+            };
         }
         match write_workspace_file_atomic(&root, path, content) {
             Ok((bytes_written, diff)) => {
@@ -542,7 +678,8 @@ impl AgentRuntimeEngine {
             gated.set_approval_id(approval_id);
             return AgentRpcResponse::CommandResult(gated);
         }
-        match execute_git_clone(&root, url, target_dir) {
+        let sandbox: SandboxEngine = self.sandbox_engine();
+        match execute_git_clone_with_sandbox(&sandbox, &root, url, target_dir) {
             Ok(outcome) => {
                 let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
                 guard.push_event(
@@ -644,7 +781,8 @@ impl AgentRuntimeEngine {
             gated.set_approval_id(approval_id);
             return AgentRpcResponse::CommandResult(gated);
         }
-        match execute_shell_command(&resolved_cwd, command, harness, mode) {
+        let sandbox: SandboxEngine = self.sandbox_engine();
+        match execute_shell_command_sandboxed(&sandbox, &resolved_cwd, command, harness, mode) {
             Ok(outcome) => {
                 let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
                 guard.push_event(
@@ -739,38 +877,53 @@ impl AgentRuntimeEngine {
                 message: ERR_APPROVAL_NOT_FOUND.to_string(),
             };
         };
+        let sandbox: SandboxEngine = self.sandbox_engine();
         match op {
             DeferredOperation::WriteFile {
                 path,
                 content,
                 origin_device,
-            } => match write_workspace_file_atomic(&root, &path, &content) {
-                Ok((bytes_written, diff)) => {
-                    let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
-                    guard.push_event(
-                        &origin_device,
-                        PeerSyncEventKind::FileModified,
-                        format!("Approved write {path} ({bytes_written} B)"),
-                        String::new(),
-                    );
-                    AgentRpcResponse::FileWriteResult(FileWriteOutcome::new(
-                        path,
-                        bytes_written,
-                        diff,
-                        PermissionVerdict::Allow,
-                        None,
-                    ))
+            } => {
+                if let Err(message) = Self::check_sandboxed_workspace_path(
+                    &sandbox,
+                    &root,
+                    &path,
+                    SandboxAccessKind::Write,
+                ) {
+                    return AgentRpcResponse::Error {
+                        code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                        message,
+                    };
                 }
-                Err(message) => AgentRpcResponse::Error {
-                    code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message,
-                },
-            },
+                match write_workspace_file_atomic(&root, &path, &content) {
+                    Ok((bytes_written, diff)) => {
+                        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
+                        guard.push_event(
+                            &origin_device,
+                            PeerSyncEventKind::FileModified,
+                            format!("Approved write {path} ({bytes_written} B)"),
+                            String::new(),
+                        );
+                        AgentRpcResponse::FileWriteResult(FileWriteOutcome::new(
+                            path,
+                            bytes_written,
+                            diff,
+                            PermissionVerdict::Allow,
+                            None,
+                        ))
+                    }
+                    Err(message) => AgentRpcResponse::Error {
+                        code: RPC_ERR_EXECUTION_FAILED.to_string(),
+                        message,
+                    },
+                }
+            }
             DeferredOperation::GitClone {
                 url,
                 target_dir,
                 origin_device,
-            } => match execute_git_clone(&root, &url, target_dir.as_deref()) {
+            } => match execute_git_clone_with_sandbox(&sandbox, &root, &url, target_dir.as_deref())
+            {
                 Ok(outcome) => {
                     let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
                     guard.push_event(
@@ -792,11 +945,26 @@ impl AgentRuntimeEngine {
                 harness,
                 origin_device,
             } => {
-                let effective_cwd: PathBuf = cwd
-                    .as_deref()
-                    .and_then(|rel: &str| resolve_workspace_path(&root, rel).ok())
-                    .unwrap_or(root);
-                match execute_shell_command(&effective_cwd, &command, harness, mode) {
+                let effective_cwd: PathBuf = match cwd.as_deref() {
+                    Some(rel) if !rel.trim().is_empty() => match resolve_workspace_path(&root, rel)
+                    {
+                        Ok(path) => path,
+                        Err(message) => {
+                            return AgentRpcResponse::Error {
+                                code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                                message,
+                            };
+                        }
+                    },
+                    _ => root,
+                };
+                match execute_shell_command_sandboxed(
+                    &sandbox,
+                    &effective_cwd,
+                    &command,
+                    harness,
+                    mode,
+                ) {
                     Ok(outcome) => {
                         let mut guard: RwLockWriteGuard<'_, RuntimeInner> = self.write_inner();
                         guard.push_event(
@@ -984,6 +1152,7 @@ impl AgentRuntimeEngine {
         let base_root: PathBuf = guard.get_workspace_root().clone();
         let base_str: String = base_root.to_string_lossy().to_string();
         let dev_id: String = guard.get_device().get_device_id().clone();
+        let sandbox: SandboxEngine = guard.get_sandbox().clone();
         match command {
             SwarmCommand::Status | SwarmCommand::Models => {
                 AgentRpcResponse::SwarmState(guard.get_swarm().clone())
@@ -1027,7 +1196,8 @@ impl AgentRuntimeEngine {
                         }
                     };
                 for member in spawned.iter() {
-                    if let Ok(actual_ws) = prepare_swarm_workspace(&base_root, member)
+                    if let Ok(actual_ws) =
+                        prepare_swarm_workspace_with_sandbox(&sandbox, &base_root, member)
                         && let Some(slot) =
                             guard.get_mut_swarm().get_mut_members().iter_mut().find(
                                 |item: &&mut SwarmMember| item.get_name() == member.get_name(),
@@ -1079,7 +1249,7 @@ impl AgentRuntimeEngine {
                             };
                         }
                     };
-                cleanup_swarm_workspace(&base_root, &killed);
+                cleanup_swarm_workspace_with_sandbox(&sandbox, &base_root, &killed);
                 guard.push_event(
                     &dev_id,
                     PeerSyncEventKind::SwarmUpdated,

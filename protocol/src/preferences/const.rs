@@ -78,8 +78,8 @@ pub const DEFAULT_AUTO_COMPACT_ENABLED: bool = true;
 /// Default flag enabling automatic hiding of the top navigation bar and bottom composer dock on downward chat scroll.
 pub const DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL: bool = true;
 
-/// Default context occupancy percentage threshold triggering automatic context compaction (`75%`).
-pub const DEFAULT_AUTO_COMPACT_THRESHOLD_PCT: u8 = 75;
+/// Default context occupancy percentage threshold triggering automatic context compaction (`80%`).
+pub const DEFAULT_AUTO_COMPACT_THRESHOLD_PCT: u8 = 80;
 
 /// Minimum allowed automatic context compaction occupancy threshold percentage (`30%`).
 pub const MIN_AUTO_COMPACT_THRESHOLD_PCT: u8 = 30;
@@ -96,8 +96,8 @@ pub const MIN_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 2;
 /// Maximum allowed recent conversation turns preserved verbatim during compaction (`40`).
 pub const MAX_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 40;
 
-/// Default percentage of context window retained verbatim during compaction (`35%`).
-pub const DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 35;
+/// Default percentage of context window retained verbatim during compaction (`20%`).
+pub const DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 20;
 
 /// Minimum allowed compaction keep ratio percentage (`10%`).
 pub const MIN_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 10;
@@ -170,6 +170,24 @@ pub const ALL_PICKER_LOCALES: [AppLocale; 12] = [
     AppLocale::Pt,
     AppLocale::Ru,
     AppLocale::Ar,
+];
+
+/// Default persisted sandbox confinement mode (`"workspace_write"`).
+pub const DEFAULT_SANDBOX_MODE: &str = "workspace_write";
+
+/// Default persisted sandbox network egress policy (`"deny_all"`).
+pub const DEFAULT_SANDBOX_NETWORK: &str = "deny_all";
+
+/// Default persisted flag requiring OS-enforced sandbox isolation (fail-closed on desktop).
+pub const DEFAULT_SANDBOX_REQUIRE_OS_ISOLATION: bool = true;
+
+/// Allowed persisted sandbox mode identifiers recognized during preference sanitization.
+pub const ALLOWED_SANDBOX_MODES: [&str; 5] = [
+    "read_only",
+    "workspace_write",
+    "restricted",
+    "full_access",
+    "disabled",
 ];
 
 pub(crate) const LOCALE_LOWER_ZH_TW: &str = "zh-tw";

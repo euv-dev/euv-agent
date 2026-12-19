@@ -94,17 +94,25 @@ fn web_fetch_follows_302_redirect_strips_scripts_and_web_search_parses_loopback_
 fn git_tools_workspace_file_ops_and_image_inspection_work_end_to_end() {
     let repo: PathBuf = make_temp_dir("omni-git");
     init_sample_git_repo(&repo);
-    let clean_status: GitStatusSnapshot = execute_git_status(&repo).unwrap();
+    let mut git_pol: SandboxPolicy = SandboxPolicy::read_only(repo.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = git_pol.set_require_os_isolation(false);
+    }
+    let git_sb: SandboxEngine = SandboxEngine::new(git_pol);
+    let clean_status: GitStatusSnapshot = execute_git_status_with_sandbox(&git_sb, &repo).unwrap();
     assert!(clean_status.get_clean());
     assert!(!clean_status.get_branch().is_empty());
-    let logs: Vec<GitLogEntry> = execute_git_log(&repo, 5).unwrap();
+    let logs: Vec<GitLogEntry> = execute_git_log_with_sandbox(&git_sb, &repo, 5).unwrap();
     assert!(!logs.is_empty());
     assert!(!logs[0].get_commit_hash().is_empty());
     assert!(!logs[0].get_subject().is_empty());
     let readme_path: PathBuf = repo.join("README.md");
     fs::write(&readme_path, "# Updated Repo\nAdded line\n").unwrap();
     fs::write(repo.join("notes.txt"), "hello world").unwrap();
-    let dirty_status: GitStatusSnapshot = execute_git_status(&repo).unwrap();
+    let dirty_status: GitStatusSnapshot = execute_git_status_with_sandbox(&git_sb, &repo).unwrap();
     assert!(!dirty_status.get_clean());
     assert!(
         dirty_status
@@ -112,9 +120,10 @@ fn git_tools_workspace_file_ops_and_image_inspection_work_end_to_end() {
             .iter()
             .any(|e: &GitStatusEntry| e.get_path() == "notes.txt")
     );
-    let diff_text: String = execute_git_diff(&repo, Some("README.md"), false).unwrap();
+    let diff_text: String =
+        execute_git_diff_with_sandbox(&git_sb, &repo, Some("README.md"), false).unwrap();
     assert!(diff_text.contains("Added line"));
-    assert!(execute_git_diff(&repo, Some("../outside.txt"), false).is_err());
+    assert!(execute_git_diff_with_sandbox(&git_sb, &repo, Some("../outside.txt"), false).is_err());
     let moved: String = execute_move_file(&repo, "notes.txt", "archive/notes_v2.txt").unwrap();
     assert_eq!(moved, "archive/notes_v2.txt");
     assert!(!repo.join("notes.txt").exists());
@@ -236,6 +245,14 @@ fn omni_tool_schemas_dispatcher_permissions_and_conversation_export_work() {
         DevicePlatform::MacOs,
         PermissionMode::PlanReadOnly,
     );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = ro_engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        ro_engine.set_sandbox_policy(pol);
+    }
     let (status_out, status_mutated): (String, bool) = try_execute_omni_tool(
         &ro_engine,
         &mem_store,
@@ -504,4 +521,144 @@ fn bm25_tokenizer_emits_cjk_unigrams_bigrams_and_ranks_mixed_queries() {
     cn_hits.sort_by(|a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1));
     assert!(!cn_hits.is_empty());
     assert_eq!(cn_hits[0].0, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn omni_tools_block_nested_symlink_move_delete_hardlink_and_glob_escape() {
+    let base: PathBuf = make_temp_dir("omni-sec");
+    let ws: PathBuf = base.join("ws");
+    let outside: PathBuf = base.join("outside");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(ws.join("ok.txt"), "inside").unwrap();
+    fs::write(outside.join("secret.txt"), "outside").unwrap();
+    symlink(&outside, ws.join("escape_link")).unwrap();
+    assert!(execute_move_file(&ws, "ok.txt", "escape_link/a/b.txt").is_err());
+    assert!(execute_delete_file(&ws, "escape_link/secret.txt").is_err());
+    assert!(!outside.join("a/b.txt").exists());
+    assert!(outside.join("secret.txt").is_file());
+    let matches: Vec<String> = execute_glob_files(&ws, "**/*.txt", None, 50).unwrap();
+    assert!(matches.iter().any(|m: &String| m == "ok.txt"));
+    assert!(!matches.iter().any(|m: &String| m.contains("secret.txt")));
+    let hard_victim: PathBuf = outside.join("victim.txt");
+    fs::write(&hard_victim, "v").unwrap();
+    fs::hard_link(&hard_victim, ws.join("alias.txt")).unwrap();
+    assert!(execute_move_file(&ws, "alias.txt", "moved.txt").is_err());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn omni_tools_sandbox_denials_git_failures_and_inspect_image_errors() {
+    let base: PathBuf = make_temp_dir("omni-sb-cov");
+    let repo: PathBuf = base.join("repo");
+    let non_git: PathBuf = base.join("non-git");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&non_git).unwrap();
+    init_sample_git_repo(&repo);
+    fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+    fs::write(repo.join("locked.txt"), "locked\n").unwrap();
+    let mut deny_git_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    deny_git_pol
+        .get_mut_denied_commands()
+        .push("git".to_string());
+    let deny_git_sb: SandboxEngine = SandboxEngine::new(deny_git_pol);
+    let mut ok_non_git_pol: SandboxPolicy = SandboxPolicy::workspace_write(non_git.clone());
+    let mut ok_repo_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = ok_non_git_pol.set_require_os_isolation(false);
+        let _: &mut SandboxPolicy = ok_repo_pol.set_require_os_isolation(false);
+    }
+    let ok_non_git_sb: SandboxEngine = SandboxEngine::new(ok_non_git_pol);
+    let ok_repo_sb: SandboxEngine = SandboxEngine::new(ok_repo_pol);
+    assert!(
+        execute_git_status_with_sandbox(&deny_git_sb, &repo)
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    assert!(execute_git_status_with_sandbox(&ok_non_git_sb, &non_git).is_err());
+    assert!(
+        execute_git_diff_with_sandbox(&ok_repo_sb, &repo, Some(".env"), false)
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    assert!(
+        execute_git_diff_with_sandbox(&deny_git_sb, &repo, None, true)
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    assert!(execute_git_diff_with_sandbox(&ok_non_git_sb, &non_git, None, false).is_err());
+    assert!(
+        execute_git_log_with_sandbox(&deny_git_sb, &repo, 5)
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    assert!(execute_git_log_with_sandbox(&ok_non_git_sb, &non_git, 5).is_err());
+    assert!(execute_delete_file(&repo, "bad\0name").is_err());
+    assert!(execute_delete_file(Path::new("/tmp/bad\0root"), "a.txt").is_err());
+    #[cfg(unix)]
+    {
+        symlink(repo.join(".git"), repo.join("git-alias")).unwrap();
+        assert!(execute_delete_file(&repo, "git-alias/HEAD").is_err());
+    }
+    let ro_sb: SandboxEngine = SandboxEngine::new(SandboxPolicy::read_only(repo.clone()));
+    assert!(
+        execute_delete_file_with_sandbox(&ro_sb, &repo, "README.md")
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    assert!(
+        execute_move_file_with_sandbox(&ro_sb, &repo, "README.md", "moved.md")
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    let mut deny_dst_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    deny_dst_pol
+        .get_mut_denied_paths()
+        .push(repo.join("locked.txt"));
+    let deny_dst_sb: SandboxEngine = SandboxEngine::new(deny_dst_pol);
+    assert!(
+        execute_move_file_with_sandbox(&deny_dst_sb, &repo, "README.md", "locked.txt")
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    assert!(
+        execute_glob_files(Path::new("/tmp/bad\0root"), "*", None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    let mem_store: OmniMemoryStore = OmniMemoryStore::open(repo.join(".euv-agent/memory.json"));
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        repo.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let (denied_img, denied_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_INSPECT_IMAGE,
+        &json!({"path": ".env"}),
+    )
+    .unwrap();
+    assert!(!denied_mut);
+    assert!(denied_img.contains("sandbox denied"));
+    let (missing_img, missing_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_INSPECT_IMAGE,
+        &json!({"path": "missing.png"}),
+    )
+    .unwrap();
+    assert!(!missing_mut);
+    let parsed_missing: Value = from_str(&missing_img).unwrap();
+    assert_eq!(
+        parsed_missing.get("ok").and_then(Value::as_bool),
+        Some(false)
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }

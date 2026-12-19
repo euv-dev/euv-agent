@@ -50,3 +50,45 @@ fn workspace_tree_preview_atomic_edit_diff_and_traversal_guard() {
     assert!(target_dir.get_children().is_empty());
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn workspace_rejects_nul_bytes_symlink_escapes_and_hardlinks() {
+    let base: PathBuf = make_temp_dir("ws-sec");
+    let root: PathBuf = base.join("ws");
+    let outside: PathBuf = base.join("outside");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "topsecret-needle").unwrap();
+    fs::write(root.join("safe.txt"), "ok-needle").unwrap();
+    assert!(resolve_workspace_path(&root, "bad\0name.txt").is_err());
+    assert!(write_workspace_file_atomic(&root, "bad\0name.txt", "x").is_err());
+    #[cfg(unix)]
+    {
+        symlink(&outside, root.join("escape_dir")).unwrap();
+        symlink(outside.join("dangling.txt"), root.join("dangling_link")).unwrap();
+        symlink(outside.join("secret.txt"), root.join("secret_link.txt")).unwrap();
+        assert!(resolve_workspace_path(&root, "escape_dir/new.txt").is_err());
+        assert!(resolve_workspace_path(&root, "escape_dir/a/b/new.txt").is_err());
+        assert!(write_workspace_file_atomic(&root, "escape_dir/new.txt", "pwn").is_err());
+        assert!(write_workspace_file_atomic(&root, "dangling_link", "pwn").is_err());
+        assert!(!outside.join("new.txt").exists());
+        assert!(!outside.join("dangling.txt").exists());
+        let tree: FileTreeNode = list_directory_tree(&root, "", 4).unwrap();
+        assert!(
+            !tree
+                .get_children()
+                .iter()
+                .any(|n: &FileTreeNode| n.get_name() == "escape_dir"
+                    || n.get_name() == "secret_link.txt")
+        );
+        let hits: Vec<String> = search_workspace_text(&root, "topsecret-needle", 20).unwrap();
+        assert!(hits.is_empty());
+        let hard_target: PathBuf = outside.join("hard_victim.txt");
+        fs::write(&hard_target, "orig").unwrap();
+        let hard_alias: PathBuf = root.join("hard_alias.txt");
+        fs::hard_link(&hard_target, &hard_alias).unwrap();
+        assert!(write_workspace_file_atomic(&root, "hard_alias.txt", "overwrite").is_err());
+        assert_eq!(fs::read_to_string(&hard_target).unwrap(), "orig");
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}

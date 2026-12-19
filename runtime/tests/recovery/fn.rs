@@ -96,3 +96,125 @@ fn cold_start_recovery_roundtrip_marks_running_interrupted_and_handles_resume_di
 
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cold_start_recovery_delivery_watermarks_roundtrip_idempotence_and_bounds() {
+    let dir: PathBuf = make_temp_dir("cold-start-watermarks");
+    let path: PathBuf = dir.join(COLD_START_RECOVERY_FILE_NAME);
+    let mut bundle: ColdStartRecoveryBundle = ColdStartRecoveryBundle::default();
+    let empty_wm: SubAgentDeliveryWatermark = SubAgentDeliveryWatermark::new(
+        "   ".to_string(),
+        "t1".to_string(),
+        "worker".to_string(),
+        SubAgentDeliveryState::Running,
+        10,
+    );
+    bundle.upsert_delivery_watermark(empty_wm);
+    assert!(bundle.get_delivery_watermarks().is_empty());
+    let mut running_wm: SubAgentDeliveryWatermark = SubAgentDeliveryWatermark::new(
+        "task-run".to_string(),
+        "thread-1".to_string(),
+        "coder".to_string(),
+        SubAgentDeliveryState::Running,
+        100,
+    );
+    let _: &mut SubAgentDeliveryWatermark =
+        running_wm.set_summary_preview("Working on refactor".to_string());
+    bundle.upsert_delivery_watermark(running_wm);
+    bundle.upsert_delivery_watermark(SubAgentDeliveryWatermark::new(
+        "task-done".to_string(),
+        "thread-1".to_string(),
+        "reviewer".to_string(),
+        SubAgentDeliveryState::CompletedUndelivered,
+        110,
+    ));
+    bundle.upsert_delivery_watermark(SubAgentDeliveryWatermark::new(
+        "task-queued".to_string(),
+        "thread-2".to_string(),
+        "scout".to_string(),
+        SubAgentDeliveryState::Queued,
+        120,
+    ));
+    assert!(!bundle.mark_delivery_watermark_delivered("task-run", 125));
+    assert!(!bundle.mark_delivery_watermark_delivered("task-missing", 125));
+    ColdStartRecoveryBundle::save(&path, &bundle).expect("save watermarks bundle");
+    let mut reloaded: ColdStartRecoveryBundle =
+        ColdStartRecoveryBundle::load_and_mark_interrupted(&path);
+    assert_eq!(reloaded.queued_watermarks().len(), 1);
+    assert_eq!(reloaded.queued_watermarks()[0].get_task_id(), "task-queued");
+    let pending: Vec<SubAgentDeliveryWatermark> = reloaded.pending_deliveries();
+    assert_eq!(pending.len(), 2);
+    assert!(pending.iter().any(|w: &SubAgentDeliveryWatermark| {
+        w.get_task_id() == "task-run"
+            && w.get_state() == SubAgentDeliveryState::InterruptedUndelivered
+    }));
+    assert!(pending.iter().any(|w: &SubAgentDeliveryWatermark| {
+        w.get_task_id() == "task-done"
+            && w.get_state() == SubAgentDeliveryState::CompletedUndelivered
+    }));
+    assert!(reloaded.mark_delivery_watermark_delivered("task-run", 200));
+    assert!(!reloaded.mark_delivery_watermark_delivered("task-run", 201));
+    assert!(reloaded.mark_delivery_watermark_delivered("task-done", 202));
+    assert!(reloaded.pending_deliveries().is_empty());
+    reloaded.upsert_delivery_watermark(SubAgentDeliveryWatermark::new(
+        "task-done".to_string(),
+        "thread-1".to_string(),
+        "reviewer".to_string(),
+        SubAgentDeliveryState::Running,
+        300,
+    ));
+    let done_after: &SubAgentDeliveryWatermark = reloaded
+        .get_delivery_watermarks()
+        .iter()
+        .find(|w: &&SubAgentDeliveryWatermark| w.get_task_id() == "task-done")
+        .expect("task-done watermark retained");
+    assert_eq!(done_after.get_state(), SubAgentDeliveryState::Delivered);
+    assert_eq!(done_after.get_delivered_at_ms(), 202);
+    ColdStartRecoveryBundle::save(&path, &reloaded).expect("save delivered bundle");
+    let reloaded_twice: ColdStartRecoveryBundle =
+        ColdStartRecoveryBundle::load_and_mark_interrupted(&path);
+    assert!(reloaded_twice.pending_deliveries().is_empty());
+    let mut overflow: ColdStartRecoveryBundle = ColdStartRecoveryBundle::default();
+    for idx in 0..(COLD_START_RECOVERY_MAX_WATERMARKS + 5) {
+        overflow.upsert_delivery_watermark(SubAgentDeliveryWatermark::new(
+            format!("task-{idx}"),
+            "t".to_string(),
+            "w".to_string(),
+            SubAgentDeliveryState::Queued,
+            idx as u64,
+        ));
+    }
+    assert_eq!(
+        overflow.get_delivery_watermarks().len(),
+        COLD_START_RECOVERY_MAX_WATERMARKS
+    );
+    assert_eq!(
+        overflow.get_delivery_watermarks()[0].get_task_id(),
+        "task-5"
+    );
+    let mut dirty: ColdStartRecoveryBundle = ColdStartRecoveryBundle::default();
+    let mut raw: Vec<SubAgentDeliveryWatermark> = vec![SubAgentDeliveryWatermark::new(
+        "".to_string(),
+        "t".to_string(),
+        "w".to_string(),
+        SubAgentDeliveryState::Queued,
+        0,
+    )];
+    for idx in 0..(COLD_START_RECOVERY_MAX_WATERMARKS + 2) {
+        raw.push(SubAgentDeliveryWatermark::new(
+            format!("k-{idx}"),
+            "t".to_string(),
+            "w".to_string(),
+            SubAgentDeliveryState::Queued,
+            idx as u64,
+        ));
+    }
+    let _: &mut ColdStartRecoveryBundle = dirty.set_delivery_watermarks(raw);
+    let clean: ColdStartRecoveryBundle = dirty.sanitized();
+    assert_eq!(
+        clean.get_delivery_watermarks().len(),
+        COLD_START_RECOVERY_MAX_WATERMARKS
+    );
+    assert_eq!(clean.get_delivery_watermarks()[0].get_task_id(), "k-2");
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

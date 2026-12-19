@@ -47,10 +47,8 @@ impl AsyncSubAgentScheduler {
         let max_conc: usize = clean.get_max_concurrent_agents();
         let inner_state: AsyncSubAgentSchedulerInner = AsyncSubAgentSchedulerInner {
             store: clean,
-            tasks: Vec::new(),
-            cancel_flags: HashMap::new(),
-            completed_inbox: VecDeque::new(),
             next_task_seq: 1,
+            ..AsyncSubAgentSchedulerInner::default()
         };
         Self {
             inner: Arc::new(RwLock::new(inner_state)),
@@ -540,6 +538,7 @@ impl AsyncSubAgentScheduler {
                 .set_finished_at(DEFAULT_SCHEDULER_TS.to_string());
             guard.tasks.push(record.clone());
             guard.completed_inbox.push_back(record.clone());
+            guard.coalesced_buffer.push_back(record.clone());
         }
         state_notify.notify_waiters();
         record
@@ -842,6 +841,795 @@ impl AsyncSubAgentScheduler {
                 .unwrap_or(0)
         }
     }
+
+    /// Spawns a resumable asynchronous sub-agent task that releases its concurrency semaphore slot immediately whenever `step_fn` yields [`SubAgentStepOutcome::WaitingForHuman`].
+    ///
+    /// # Arguments
+    ///
+    /// - `SubAgentDispatchRequest` - Dispatch parameters for the sub-agent task.
+    /// - `StepFn` - Step closure invoked each time the task holds a concurrency slot.
+    ///
+    /// # Returns
+    ///
+    /// - `AsyncSubAgentTaskRecord` - Initial `Queued` (or resolved on `wasm32`) task record.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn spawn_resumable_async<StepFn>(
+        &self,
+        req: SubAgentDispatchRequest,
+        step_fn: StepFn,
+    ) -> AsyncSubAgentTaskRecord
+    where
+        StepFn: FnMut(&SubAgentDispatchRequest, &Arc<AtomicBool>) -> SubAgentStepOutcome
+            + Send
+            + 'static,
+    {
+        let Self {
+            inner,
+            state_notify,
+            concurrency_sem,
+            ..
+        } = self;
+        let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let norm_name: String = SwarmSession::normalize_subagent_name(req.get_agent_name());
+        let role: String = if req.get_role().trim().is_empty() {
+            DEFAULT_DYNAMIC_ROLE.to_string()
+        } else {
+            req.get_role().trim().to_string()
+        };
+        let created_ts: String = current_runtime_timestamp();
+        let owner_thread_id: String = req.get_thread_id().clone();
+        let initial_record: AsyncSubAgentTaskRecord = self
+            .run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                let seq: u64 = guard.next_task_seq;
+                guard.next_task_seq = seq.saturating_add(1);
+                let task_id: String = format!("{ASYNC_TASK_ID_PREFIX}{seq}");
+                let mut rec: AsyncSubAgentTaskRecord = AsyncSubAgentTaskRecord::new(
+                    task_id.clone(),
+                    norm_name.clone(),
+                    role.clone(),
+                    req.get_brief().clone(),
+                    AsyncSubAgentTaskState::Queued,
+                    created_ts.clone(),
+                );
+                let _: &mut AsyncSubAgentTaskRecord = rec.set_thread_id(owner_thread_id.clone());
+                guard.tasks.push(rec.clone());
+                let _: Option<Arc<AtomicBool>> =
+                    guard.cancel_flags.insert(task_id, Arc::clone(&cancel_flag));
+                rec
+            })
+            .unwrap_or_else(|| {
+                let mut failed: AsyncSubAgentTaskRecord = AsyncSubAgentTaskRecord::new(
+                    format!("{ASYNC_TASK_ID_PREFIX}0"),
+                    norm_name.clone(),
+                    role.clone(),
+                    req.get_brief().clone(),
+                    AsyncSubAgentTaskState::Failed,
+                    created_ts.clone(),
+                );
+                let _: &mut AsyncSubAgentTaskRecord = failed
+                    .set_thread_id(owner_thread_id)
+                    .set_error(ERR_SCHEDULER_RUNTIME_UNAVAILABLE.to_string())
+                    .set_finished_at(created_ts);
+                failed
+            });
+        let Some(rt) = shared_subagent_runtime() else {
+            return initial_record;
+        };
+        let task_id_owned: String = initial_record.get_task_id().clone();
+        let inner_arc: Arc<RwLock<AsyncSubAgentSchedulerInner>> = Arc::clone(inner);
+        let notify_arc: Arc<Notify> = Arc::clone(state_notify);
+        let sem_holder: Arc<RwLock<Arc<Semaphore>>> = Arc::clone(concurrency_sem);
+        let rt_handle: Handle = rt.handle().clone();
+        drop(rt.spawn(async move {
+            let started_at: Instant = Instant::now();
+            let mut step_fn_opt: Option<StepFn> = Some(step_fn);
+            loop {
+                if cancel_flag.load(Ordering::Acquire) {
+                    finalize_async_task(
+                        &inner_arc,
+                        &notify_arc,
+                        &task_id_owned,
+                        AsyncSubAgentTaskState::Cancelled,
+                        String::new(),
+                        ERR_SUBAGENT_CANCELLED.to_string(),
+                        started_at.elapsed().as_millis() as u64,
+                    )
+                    .await;
+                    return;
+                }
+                let sem_arc: Arc<Semaphore> = {
+                    let sem_guard: RwLockReadGuard<'_, Arc<Semaphore>> = sem_holder.read().await;
+                    Arc::clone(&sem_guard)
+                };
+                let Ok(permit) = sem_arc.acquire_owned().await else {
+                    finalize_async_task(
+                        &inner_arc,
+                        &notify_arc,
+                        &task_id_owned,
+                        AsyncSubAgentTaskState::Cancelled,
+                        String::new(),
+                        ERR_SUBAGENT_CANCELLED.to_string(),
+                        started_at.elapsed().as_millis() as u64,
+                    )
+                    .await;
+                    return;
+                };
+                if cancel_flag.load(Ordering::Acquire) {
+                    drop(permit);
+                    finalize_async_task(
+                        &inner_arc,
+                        &notify_arc,
+                        &task_id_owned,
+                        AsyncSubAgentTaskState::Cancelled,
+                        String::new(),
+                        ERR_SUBAGENT_CANCELLED.to_string(),
+                        started_at.elapsed().as_millis() as u64,
+                    )
+                    .await;
+                    return;
+                }
+                {
+                    let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                        inner_arc.write().await;
+                    let _: Option<String> = guard.waiting_reasons.remove(&task_id_owned);
+                    if let Some(rec) =
+                        guard
+                            .tasks
+                            .iter_mut()
+                            .find(|item: &&mut AsyncSubAgentTaskRecord| {
+                                item.get_task_id() == &task_id_owned
+                            })
+                        && !rec.get_state().is_terminal()
+                    {
+                        let _: &mut AsyncSubAgentTaskRecord =
+                            rec.set_state(AsyncSubAgentTaskState::Running);
+                    }
+                }
+                notify_arc.notify_waiters();
+                let Some(mut worker_fn) = step_fn_opt.take() else {
+                    drop(permit);
+                    finalize_async_task(
+                        &inner_arc,
+                        &notify_arc,
+                        &task_id_owned,
+                        AsyncSubAgentTaskState::Failed,
+                        String::new(),
+                        ERR_SUBAGENT_PANICKED.to_string(),
+                        started_at.elapsed().as_millis() as u64,
+                    )
+                    .await;
+                    return;
+                };
+                let req_for_step: SubAgentDispatchRequest = req.clone();
+                let flag_for_step: Arc<AtomicBool> = Arc::clone(&cancel_flag);
+                let (step_outcome, returned_fn): (SubAgentStepOutcome, StepFn) = match rt_handle
+                    .spawn_blocking(move || {
+                        catch_unwind(AssertUnwindSafe(move || {
+                            let outcome: SubAgentStepOutcome =
+                                worker_fn(&req_for_step, &flag_for_step);
+                            (outcome, worker_fn)
+                        }))
+                    })
+                    .await
+                {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(_)) | Err(_) => {
+                        drop(permit);
+                        finalize_async_task(
+                            &inner_arc,
+                            &notify_arc,
+                            &task_id_owned,
+                            AsyncSubAgentTaskState::Failed,
+                            String::new(),
+                            ERR_SUBAGENT_PANICKED.to_string(),
+                            started_at.elapsed().as_millis() as u64,
+                        )
+                        .await;
+                        return;
+                    }
+                };
+                step_fn_opt = Some(returned_fn);
+                let elapsed_ms: u64 = started_at.elapsed().as_millis() as u64;
+                if cancel_flag.load(Ordering::Acquire) {
+                    drop(permit);
+                    finalize_async_task(
+                        &inner_arc,
+                        &notify_arc,
+                        &task_id_owned,
+                        AsyncSubAgentTaskState::Cancelled,
+                        String::new(),
+                        ERR_SUBAGENT_CANCELLED.to_string(),
+                        elapsed_ms,
+                    )
+                    .await;
+                    return;
+                }
+                match step_outcome {
+                    SubAgentStepOutcome::Done(output) => {
+                        drop(permit);
+                        finalize_async_task(
+                            &inner_arc,
+                            &notify_arc,
+                            &task_id_owned,
+                            AsyncSubAgentTaskState::Completed,
+                            output,
+                            String::new(),
+                            elapsed_ms,
+                        )
+                        .await;
+                        return;
+                    }
+                    SubAgentStepOutcome::Failed(err_msg) => {
+                        drop(permit);
+                        finalize_async_task(
+                            &inner_arc,
+                            &notify_arc,
+                            &task_id_owned,
+                            AsyncSubAgentTaskState::Failed,
+                            String::new(),
+                            err_msg,
+                            elapsed_ms,
+                        )
+                        .await;
+                        return;
+                    }
+                    SubAgentStepOutcome::WaitingForHuman(reason) => {
+                        let resume_notify: Arc<Notify> = Arc::new(Notify::new());
+                        let still_active: bool = {
+                            let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                                inner_arc.write().await;
+                            let already_cancelled: bool = cancel_flag.load(Ordering::Acquire);
+                            if already_cancelled {
+                                false
+                            } else if let Some(rec) = guard.tasks.iter_mut().find(
+                                |item: &&mut AsyncSubAgentTaskRecord| {
+                                    item.get_task_id() == &task_id_owned
+                                },
+                            ) && !rec.get_state().is_terminal()
+                            {
+                                let _: &mut AsyncSubAgentTaskRecord =
+                                    rec.set_state(AsyncSubAgentTaskState::Waiting);
+                                let snapshot: AsyncSubAgentTaskRecord = rec.clone();
+                                guard.coalesced_buffer.push_back(snapshot);
+                                let _: Option<String> =
+                                    guard.waiting_reasons.insert(task_id_owned.clone(), reason);
+                                let _: Option<Arc<Notify>> = guard
+                                    .resume_notifiers
+                                    .insert(task_id_owned.clone(), Arc::clone(&resume_notify));
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        drop(permit);
+                        if !still_active {
+                            finalize_async_task(
+                                &inner_arc,
+                                &notify_arc,
+                                &task_id_owned,
+                                AsyncSubAgentTaskState::Cancelled,
+                                String::new(),
+                                ERR_SUBAGENT_CANCELLED.to_string(),
+                                elapsed_ms,
+                            )
+                            .await;
+                            return;
+                        }
+                        notify_arc.notify_waiters();
+                        notify_arc.notify_one();
+                        resume_notify.notified().await;
+                    }
+                }
+            }
+        }));
+        initial_record
+    }
+
+    /// WebAssembly single-step fallback for `spawn_resumable_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `SubAgentDispatchRequest` - Dispatch parameters for the sub-agent task.
+    /// - `StepFn` - Step closure invoked inline on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `AsyncSubAgentTaskRecord` - Resulting task record snapshot.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn spawn_resumable_async<StepFn>(
+        &self,
+        req: SubAgentDispatchRequest,
+        mut step_fn: StepFn,
+    ) -> AsyncSubAgentTaskRecord
+    where
+        StepFn: FnMut(&SubAgentDispatchRequest, &Arc<AtomicBool>) -> SubAgentStepOutcome
+            + Send
+            + 'static,
+    {
+        let Self {
+            inner,
+            state_notify,
+            ..
+        } = self;
+        let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let norm_name: String = SwarmSession::normalize_subagent_name(req.get_agent_name());
+        let role: String = if req.get_role().trim().is_empty() {
+            DEFAULT_DYNAMIC_ROLE.to_string()
+        } else {
+            req.get_role().trim().to_string()
+        };
+        let outcome: SubAgentStepOutcome = step_fn(&req, &cancel_flag);
+        let (state, output, error, wait_reason): (
+            AsyncSubAgentTaskState,
+            String,
+            String,
+            Option<String>,
+        ) = match outcome {
+            SubAgentStepOutcome::Done(out) => {
+                (AsyncSubAgentTaskState::Completed, out, String::new(), None)
+            }
+            SubAgentStepOutcome::Failed(err) => {
+                (AsyncSubAgentTaskState::Failed, String::new(), err, None)
+            }
+            SubAgentStepOutcome::WaitingForHuman(reason) => (
+                AsyncSubAgentTaskState::Waiting,
+                String::new(),
+                String::new(),
+                Some(reason),
+            ),
+        };
+        let mut record: AsyncSubAgentTaskRecord = AsyncSubAgentTaskRecord::new(
+            format!("{ASYNC_TASK_ID_PREFIX}1"),
+            norm_name,
+            role,
+            req.get_brief().clone(),
+            state,
+            DEFAULT_SCHEDULER_TS.to_string(),
+        );
+        let _: &mut AsyncSubAgentTaskRecord = record.set_thread_id(req.get_thread_id().clone());
+        if let Ok(mut guard) = inner.try_write() {
+            let seq: u64 = guard.next_task_seq;
+            guard.next_task_seq = seq.saturating_add(1);
+            let task_id: String = format!("{ASYNC_TASK_ID_PREFIX}{seq}");
+            let _: &mut AsyncSubAgentTaskRecord = record
+                .set_task_id(task_id.clone())
+                .set_output(output)
+                .set_error(error);
+            if state.is_terminal() {
+                let _: &mut AsyncSubAgentTaskRecord =
+                    record.set_finished_at(DEFAULT_SCHEDULER_TS.to_string());
+                guard.completed_inbox.push_back(record.clone());
+            } else if let Some(reason) = wait_reason {
+                let _: Option<String> = guard.waiting_reasons.insert(task_id, reason);
+            }
+            guard.tasks.push(record.clone());
+            guard.coalesced_buffer.push_back(record.clone());
+        }
+        state_notify.notify_waiters();
+        record
+    }
+
+    /// Resumes a `Waiting` sub-agent task so it re-queues to acquire a concurrency slot in FIFO order.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target task identifier currently suspended in `Waiting`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the task was waiting and has been signaled to resume.
+    #[must_use]
+    pub fn resume_waiting_task(&self, task_id: &str) -> bool {
+        let Self {
+            inner,
+            state_notify,
+            ..
+        } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        let notify_opt: Option<Arc<Notify>> = self
+            .run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                let is_waiting: bool = guard.tasks.iter().any(|t: &AsyncSubAgentTaskRecord| {
+                    t.get_task_id() == task_id && t.get_state() == AsyncSubAgentTaskState::Waiting
+                });
+                if !is_waiting {
+                    return None;
+                }
+                if let Some(rec) = guard
+                    .tasks
+                    .iter_mut()
+                    .find(|t: &&mut AsyncSubAgentTaskRecord| t.get_task_id() == task_id)
+                {
+                    let _: &mut AsyncSubAgentTaskRecord =
+                        rec.set_state(AsyncSubAgentTaskState::Queued);
+                }
+                let _: Option<String> = guard.waiting_reasons.remove(task_id);
+                guard.resume_notifiers.remove(task_id)
+            })
+            .flatten();
+        #[cfg(target_arch = "wasm32")]
+        let notify_opt: Option<Arc<Notify>> = inner.try_write().ok().and_then(
+            |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                let is_waiting: bool = guard.tasks.iter().any(|t: &AsyncSubAgentTaskRecord| {
+                    t.get_task_id() == task_id && t.get_state() == AsyncSubAgentTaskState::Waiting
+                });
+                if !is_waiting {
+                    return None;
+                }
+                if let Some(rec) = guard
+                    .tasks
+                    .iter_mut()
+                    .find(|t: &&mut AsyncSubAgentTaskRecord| t.get_task_id() == task_id)
+                {
+                    let _: &mut AsyncSubAgentTaskRecord =
+                        rec.set_state(AsyncSubAgentTaskState::Queued);
+                }
+                let _: Option<String> = guard.waiting_reasons.remove(task_id);
+                Some(
+                    guard
+                        .resume_notifiers
+                        .remove(task_id)
+                        .unwrap_or_else(|| Arc::new(Notify::new())),
+                )
+            },
+        );
+        if let Some(notify) = notify_opt {
+            notify.notify_one();
+            notify.notify_waiters();
+            state_notify.notify_waiters();
+            return true;
+        }
+        false
+    }
+
+    /// Returns the human-readable waiting prompt recorded for a task currently suspended in `Waiting`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target task identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Waiting reason when the task is suspended for human input.
+    #[must_use]
+    pub fn waiting_reason(&self, task_id: &str) -> Option<String> {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+                guard.waiting_reasons.get(task_id).cloned()
+            })
+            .flatten()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner.try_read().ok().and_then(
+                |guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner>| {
+                    guard.waiting_reasons.get(task_id).cloned()
+                },
+            )
+        }
+    }
+
+    /// Returns the number of currently available concurrency semaphore slots (`0` on WebAssembly).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Free worker execution slots immediately available to run tasks.
+    #[must_use]
+    pub fn available_slots(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                concurrency_sem, ..
+            } = self;
+            self.run_blocking(async {
+                let sem_guard: RwLockReadGuard<'_, Arc<Semaphore>> = concurrency_sem.read().await;
+                sem_guard.available_permits()
+            })
+            .unwrap_or(0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0
+        }
+    }
+
+    /// Marks the start of a parent coordinator turn so arriving sub-agent reports buffer until [`Self::end_coordinator_turn`].
+    pub fn begin_coordinator_turn(&self) {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.in_turn = true;
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = inner.try_write() {
+                guard.in_turn = true;
+            }
+        }
+    }
+
+    /// Marks the end of a parent coordinator turn and flushes coalesced reports if outside the 60-second rate-limit window.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current Unix epoch timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AsyncSubAgentTaskRecord>` - Prioritized drained reports, or empty when rate-limited or empty.
+    #[must_use]
+    pub fn end_coordinator_turn(&self, now_ms: u64) -> Vec<AsyncSubAgentTaskRecord> {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.in_turn = false;
+                try_flush_coalesced_locked(&mut guard, now_ms, false)
+            })
+            .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        guard.in_turn = false;
+                        try_flush_coalesced_locked(&mut guard, now_ms, false)
+                    },
+                )
+                .unwrap_or_default()
+        }
+    }
+
+    /// Attempts to flush buffered coalesced sub-agent reports, sorting `Failed`/`Waiting` ahead of `Completed`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current Unix epoch timestamp in milliseconds.
+    /// - `bool` - When `true`, flushes immediately regardless of `in_turn` or the 60-second sliding-window limit.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AsyncSubAgentTaskRecord>` - Prioritized drained reports, or empty when deferred.
+    #[must_use]
+    pub fn try_flush_coalesced_reports(
+        &self,
+        now_ms: u64,
+        force: bool,
+    ) -> Vec<AsyncSubAgentTaskRecord> {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                try_flush_coalesced_locked(&mut guard, now_ms, force)
+            })
+            .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        try_flush_coalesced_locked(&mut guard, now_ms, force)
+                    },
+                )
+                .unwrap_or_default()
+        }
+    }
+
+    /// Claims a non-overlapping handoff guard key so at most one worker runs a given handoff at a time.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Non-empty logical handoff key.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when claimed exclusively; `false` when empty or already held.
+    #[must_use]
+    pub fn try_acquire_handoff(&self, handoff_key: &str) -> bool {
+        let trimmed: &str = handoff_key.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.active_handoff_keys.insert(trimmed.to_string())
+            })
+            .unwrap_or(false)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        guard.active_handoff_keys.insert(trimmed.to_string())
+                    },
+                )
+                .unwrap_or(false)
+        }
+    }
+
+    /// Releases a previously claimed non-overlapping handoff guard key.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Logical handoff key to release.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the key was actively held and removed.
+    #[must_use]
+    pub fn release_handoff(&self, handoff_key: &str) -> bool {
+        let trimmed: &str = handoff_key.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.active_handoff_keys.remove(trimmed)
+            })
+            .unwrap_or(false)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        guard.active_handoff_keys.remove(trimmed)
+                    },
+                )
+                .unwrap_or(false)
+        }
+    }
+
+    /// Cooperatively cancels `old_task_id` before spawning replacement work `new_req` so superseded tasks never overlap.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Task identifier to supersede and cancel.
+    /// - `SubAgentDispatchRequest` - Replacement dispatch request.
+    /// - `WorkFn` - Replacement worker closure.
+    ///
+    /// # Returns
+    ///
+    /// - `AsyncSubAgentTaskRecord` - Newly spawned replacement task record.
+    #[must_use]
+    pub fn supersede_task<WorkFn>(
+        &self,
+        old_task_id: &str,
+        new_req: SubAgentDispatchRequest,
+        work_fn: WorkFn,
+    ) -> AsyncSubAgentTaskRecord
+    where
+        WorkFn: FnOnce(SubAgentDispatchRequest, Arc<AtomicBool>) -> Result<String, String>
+            + Send
+            + 'static,
+    {
+        let _: bool = self.cancel_task(old_task_id);
+        self.spawn_async(new_req, work_fn)
+    }
+
+    /// Increments the active foreground review counter, preventing premature task closure while non-zero.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Updated count of active foreground reviews.
+    #[must_use]
+    pub fn begin_foreground_review(&self) -> usize {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.active_foreground_reviews = guard.active_foreground_reviews.saturating_add(1);
+                guard.active_foreground_reviews
+            })
+            .unwrap_or(0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        guard.active_foreground_reviews =
+                            guard.active_foreground_reviews.saturating_add(1);
+                        guard.active_foreground_reviews
+                    },
+                )
+                .unwrap_or(0)
+        }
+    }
+
+    /// Decrements the active foreground review counter using saturating subtraction.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Updated count of active foreground reviews.
+    #[must_use]
+    pub fn end_foreground_review(&self) -> usize {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.active_foreground_reviews = guard.active_foreground_reviews.saturating_sub(1);
+                guard.active_foreground_reviews
+            })
+            .unwrap_or(0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        guard.active_foreground_reviews =
+                            guard.active_foreground_reviews.saturating_sub(1);
+                        guard.active_foreground_reviews
+                    },
+                )
+                .unwrap_or(0)
+        }
+    }
+
+    /// Returns `true` when zero foreground reviews are actively running and the owning task may safely close.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `active_foreground_reviews == 0`.
+    #[must_use]
+    pub fn can_close_task(&self) -> bool {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+                guard.active_foreground_reviews == 0
+            })
+            .unwrap_or(true)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_read()
+                .map(|guard: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner>| {
+                    guard.active_foreground_reviews == 0
+                })
+                .unwrap_or(true)
+        }
+    }
 }
 
 /// Static associated API wrappers on `AsyncSubAgentScheduler`.
@@ -932,6 +1720,111 @@ impl AsyncSubAgentScheduler {
             _blackboard,
             _cancel_flag,
         )
+    }
+
+    /// Executes a sub-agent scoped to a [`WorkContract`], optionally sharing the parent's committed [`FrozenPromptSnapshot`] for byte-identical `tools` and `system` prefix reuse with execution-time gating.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Parent runtime engine supplying workspace root and device metadata.
+    /// - `&ModelConfigStore` - User-configured custom model provider catalog.
+    /// - `&SubAgentProfile` - Target sub-agent profile.
+    /// - `&WorkContract` - Scoped work order replacing raw parent chat history.
+    /// - `&CoordinationBlackboard` - Shared blackboard enforcing territory leases and verified fact sharing.
+    /// - `Option<&FrozenPromptSnapshot>` - Optional parent committed prompt snapshot shared for KV-cache prefix reuse.
+    /// - `&AtomicBool` - Cooperative cancellation flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<HandoverReport, String>` - Compact bounded handover report or execution error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn execute_work_contract_with_snapshot(
+        parent_engine: &AgentRuntimeEngine,
+        model_store: &ModelConfigStore,
+        profile: &SubAgentProfile,
+        contract: &WorkContract,
+        blackboard: &CoordinationBlackboard,
+        parent_snapshot: Option<&FrozenPromptSnapshot>,
+        cancel_flag: &AtomicBool,
+    ) -> Result<HandoverReport, String> {
+        execute_subagent_work_contract_with_snapshot(
+            parent_engine,
+            model_store,
+            profile,
+            contract,
+            blackboard,
+            parent_snapshot,
+            cancel_flag,
+        )
+    }
+
+    /// WebAssembly stub returning an unsupported error for snapshot-sharing sub-agent work-contract execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentRuntimeEngine` - Unused parent runtime engine on WebAssembly.
+    /// - `&ModelConfigStore` - Unused model store on WebAssembly.
+    /// - `&SubAgentProfile` - Unused sub-agent profile on WebAssembly.
+    /// - `&WorkContract` - Unused scoped work contract on WebAssembly.
+    /// - `&CoordinationBlackboard` - Unused shared blackboard on WebAssembly.
+    /// - `Option<&FrozenPromptSnapshot>` - Unused optional parent prompt snapshot on WebAssembly.
+    /// - `&AtomicBool` - Unused cancellation flag on WebAssembly.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<HandoverReport, String>` - Always returns `Err(ERR_SUBAGENT_WASM_UNSUPPORTED)`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn execute_work_contract_with_snapshot(
+        _parent_engine: &AgentRuntimeEngine,
+        _model_store: &ModelConfigStore,
+        _profile: &SubAgentProfile,
+        _contract: &WorkContract,
+        _blackboard: &CoordinationBlackboard,
+        _parent_snapshot: Option<&FrozenPromptSnapshot>,
+        _cancel_flag: &AtomicBool,
+    ) -> Result<HandoverReport, String> {
+        execute_subagent_work_contract_with_snapshot(
+            _parent_engine,
+            _model_store,
+            _profile,
+            _contract,
+            _blackboard,
+            _parent_snapshot,
+            _cancel_flag,
+        )
+    }
+
+    /// Builds a bounded [`HandoverReport`] from a completed child [`LlmAgentTurnResult`], preserving `4_000`-token (`800+800` head/tail) truncation and full child-token telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WorkContract` - Originating scoped work contract.
+    /// - `&LlmAgentTurnResult` - Completed child LLM turn result carrying markdown and usage counters.
+    /// - `Option<String>` - Optional persisted full-transcript pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `HandoverReport` - Bounded handover report with full input/cached/output/request/retry/duration telemetry.
+    #[must_use]
+    pub fn build_handover_from_turn_result(
+        contract: &WorkContract,
+        outcome: &LlmAgentTurnResult,
+        transcript_ref: Option<String>,
+    ) -> HandoverReport {
+        let mut report: HandoverReport = HandoverReport::from_raw_output_bounded(
+            contract.get_task_id(),
+            contract.get_agent_name(),
+            outcome.get_assistant_markdown(),
+            transcript_ref,
+        );
+        let _: &mut HandoverReport = report
+            .set_input_tokens(u64::from(outcome.get_prompt_tokens()))
+            .set_cached_tokens(outcome.get_cache_read_tokens())
+            .set_output_tokens(u64::from(outcome.get_completion_tokens()))
+            .set_request_count(outcome.get_model_request_count())
+            .set_retry_count(outcome.get_retry_count())
+            .set_duration_ms(outcome.get_elapsed_ms());
+        report
     }
 
     /// Loads persisted sub-agent configurations from `path`, returning a clean empty store when absent or invalid.
@@ -1025,5 +1918,117 @@ impl SubAgentProfileLookup {
         let Self { inner } = self;
         let strong: Arc<RwLock<AsyncSubAgentSchedulerInner>> = inner.upgrade()?;
         find_profile_in_inner(&strong, id_or_name)
+    }
+}
+
+/// Guardrail enforcement helpers for [`SubAgentContractGuard`].
+impl SubAgentContractGuard {
+    /// Derives a [`SubAgentContractGuard`] from a scoped [`WorkContract`] and [`SubAgentProfile`], applying the strictest non-zero round cap and clamping delegation depth to at least `1`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WorkContract` - Scoped work order for the sub-agent worker.
+    /// - `&SubAgentProfile` - Target sub-agent profile supplying optional `allowed_tools` and `max_tool_steps`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized runtime guardrail ready for execution.
+    #[must_use]
+    pub fn from_contract_and_profile(contract: &WorkContract, profile: &SubAgentProfile) -> Self {
+        let allowed_tools: Vec<String> = profile
+            .get_allowed_tools()
+            .iter()
+            .map(|t: &String| t.trim().to_ascii_lowercase())
+            .filter(|t: &String| !t.is_empty())
+            .collect();
+        let contract_rounds: usize = contract.get_max_tool_rounds();
+        let profile_steps: usize = profile.get_max_tool_steps();
+        let max_tool_rounds: usize = match (contract_rounds, profile_steps) {
+            (0, p) => p,
+            (c, 0) => c,
+            (c, p) => c.min(p),
+        };
+        let depth: u8 = contract.get_depth().max(1);
+        Self::new(
+            allowed_tools,
+            max_tool_rounds,
+            contract.get_token_budget(),
+            depth,
+        )
+    }
+
+    /// Exports these guardrails as a [`SubAgentTurnLimits`] snapshot for `run_agent_turn_streaming_with_limits`.
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentTurnLimits` - Enforcement parameters passed into the LLM turn loop.
+    #[must_use]
+    pub fn limits(&self) -> SubAgentTurnLimits {
+        SubAgentTurnLimits::new(
+            self.get_allowed_tools().clone(),
+            self.get_max_tool_rounds(),
+            self.get_token_budget(),
+            self.get_depth(),
+        )
+    }
+
+    /// Returns `true` when this guard operates at root depth (`0`) and may spawn nested sub-agents.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when `depth == 0`.
+    #[must_use]
+    pub fn can_spawn_child(&self) -> bool {
+        self.get_depth() == 0
+    }
+
+    /// Validates whether `tool_name` is permitted by `allowed_tools` (empty allowlist permits all role-approved tools).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate tool identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when allowed or a denial diagnostic.
+    pub fn check_tool_call(&self, tool_name: &str) -> Result<(), String> {
+        if self.get_allowed_tools().is_empty() {
+            return Ok(());
+        }
+        let norm: String = tool_name.trim().to_ascii_lowercase();
+        if self
+            .get_allowed_tools()
+            .iter()
+            .any(|allowed: &String| allowed == &norm)
+        {
+            return Ok(());
+        }
+        Err(format!("{ERR_SUBAGENT_TOOL_NOT_ALLOWED}: {tool_name}"))
+    }
+
+    /// Records one completed tool round and `tokens_delta` consumed, failing when `max_tool_rounds` or `token_budget` is exceeded.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Additional prompt and completion tokens consumed during this round.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` while within budgets, or an enforcement error diagnostic.
+    pub fn record_round_and_tokens(&mut self, tokens_delta: u64) -> Result<(), String> {
+        let next_rounds: usize = self.get_rounds_used().saturating_add(1);
+        let next_tokens: u64 = self.get_tokens_used().saturating_add(tokens_delta);
+        let _: &mut Self = self
+            .set_rounds_used(next_rounds)
+            .set_tokens_used(next_tokens);
+        let max_rounds: usize = self.get_max_tool_rounds();
+        if max_rounds > 0 && next_rounds > max_rounds {
+            return Err(ERR_SUBAGENT_MAX_ROUNDS_EXCEEDED.to_string());
+        }
+        let budget: u32 = self.get_token_budget();
+        if budget > 0 && next_tokens > u64::from(budget) {
+            return Err(ERR_SUBAGENT_TOKEN_BUDGET_EXCEEDED.to_string());
+        }
+        Ok(())
     }
 }

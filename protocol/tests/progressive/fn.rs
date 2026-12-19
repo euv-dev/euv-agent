@@ -204,3 +204,64 @@ fn progressive_skill_and_mcp_summaries_reflect_real_inventory_and_plugin_bridges
     assert_eq!(mcps[2].get_name(), "legacy-db");
     assert!(!mcps[2].get_enabled());
 }
+
+#[test]
+fn mcp_summaries_prefer_workspace_over_global_regardless_of_order_and_extract_yaml() {
+    let mut state: ProgressiveContextState = ProgressiveContextState::new_clean();
+    let ws_first: DiscoveredMcpServer = DiscoveredMcpServer::new(
+        "shared".to_string(),
+        RuleScope::WorkspaceRoot,
+        MCP_TRANSPORT_HTTP.to_string(),
+        "http://127.0.0.1:7001/ws".to_string(),
+        "/repo/.mcp.json".to_string(),
+    );
+    let global_second: DiscoveredMcpServer = DiscoveredMcpServer::new(
+        "shared".to_string(),
+        RuleScope::GlobalUser,
+        MCP_TRANSPORT_HTTP.to_string(),
+        "http://127.0.0.1:7002/global".to_string(),
+        "/home/.gemini/config/mcp_config.json".to_string(),
+    );
+    let global_first: DiscoveredMcpServer = DiscoveredMcpServer::new(
+        "flipped".to_string(),
+        RuleScope::GlobalUser,
+        MCP_TRANSPORT_STDIO.to_string(),
+        "global-bin".to_string(),
+        "/home/.cursor/mcp.json".to_string(),
+    );
+    let ws_second: DiscoveredMcpServer = DiscoveredMcpServer::new(
+        "flipped".to_string(),
+        RuleScope::WorkspaceRoot,
+        MCP_TRANSPORT_STDIO.to_string(),
+        "ws-bin".to_string(),
+        "/repo/.mcp.json".to_string(),
+    );
+    let ws_tie_second: DiscoveredMcpServer = DiscoveredMcpServer::new(
+        "flipped".to_string(),
+        RuleScope::WorkspaceRoot,
+        MCP_TRANSPORT_STDIO.to_string(),
+        "ws-later-bin".to_string(),
+        "/repo/.cursor/mcp.json".to_string(),
+    );
+    state.register_mcp_server(ws_first);
+    state.register_mcp_server(global_second);
+    state.register_mcp_server(global_first);
+    state.register_mcp_server(ws_second);
+    state.register_mcp_server(ws_tie_second);
+    let mcps: Vec<LoadedMcpSummary> = state.mcp_summaries(&[]);
+    assert_eq!(mcps.len(), 2);
+    assert_eq!(mcps[0].get_name(), "flipped");
+    assert_eq!(mcps[0].get_endpoint(), "ws-bin");
+    assert_eq!(mcps[1].get_name(), "shared");
+    assert_eq!(mcps[1].get_endpoint(), "http://127.0.0.1:7001/ws");
+    let yaml_doc: &str = "other:\n  123: numeric-key-ignored\nmcp_servers:\n  fetch:\n    command: uvx\n    args:\n      - mcp-server-fetch\n";
+    let extracted: String = ProgressiveContextState::extract_yaml_mcp_json(yaml_doc).unwrap();
+    let parsed: Value = from_str(&extracted).unwrap();
+    assert_eq!(parsed["fetch"]["command"], json!("uvx"));
+    assert!(ProgressiveContextState::extract_yaml_mcp_json("empty: true\n").is_none());
+    assert!(ProgressiveContextState::extract_yaml_mcp_json(":::bad yaml").is_none());
+    let legacy_json: &str = r#"{"name":"old","scope":"GlobalUser","transport":"stdio","command_or_url":"node","args":[],"env_keys":["K"],"source_path":"/tmp/x.json","disabled":false}"#;
+    let decoded: DiscoveredMcpServer = from_str(legacy_json).unwrap();
+    assert!(decoded.get_header_keys().is_empty());
+    assert_eq!(decoded.get_env_keys(), &vec!["K".to_string()]);
+}

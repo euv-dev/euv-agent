@@ -55,9 +55,3 @@ pub(crate) const CHAT_MODE_POST_BG_ALPHA: u8 = 14;
 
 /// Status dot diameter in logical pixels for worker roster pills.
 pub(crate) const CHAT_MODE_DOT_PX: f32 = 6.0;
-
-/// Plural noun suffix for worker counts in the inline Swarm Board header.
-pub(crate) const CHAT_MODE_WORKERS_SUFFIX: &str = "workers";
-
-/// Singular noun suffix for a single worker in the inline Swarm Board header.
-pub(crate) const CHAT_MODE_WORKER_SINGULAR: &str = "worker";

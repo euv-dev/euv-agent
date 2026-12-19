@@ -36,6 +36,66 @@ fn workspace_mode_from_idx(idx: usize) -> SwarmWorkspaceMode {
     }
 }
 
+/// Arranges two related Swarm form fields into a responsive 2-column row that wraps to a single column on narrow viewports.
+///
+/// # Arguments
+///
+/// - `NodeId` - Leading form field node handle.
+/// - `NodeId` - Trailing form field node handle.
+/// - `f32` - Minimum flex-basis width in logical pixels for the leading field.
+/// - `f32` - Minimum flex-basis width in logical pixels for the trailing field.
+/// - `FlexFactor` - Flex-grow factor applied to the trailing field.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted wrapping row container holding both fields.
+#[must_use]
+fn mount_swarm_responsive_pair(
+    left: NodeId,
+    right: NodeId,
+    left_min_px: f32,
+    right_min_px: f32,
+    right_grow: FlexFactor,
+) -> NodeId {
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Start)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let left_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(left_min_px))
+        Width::Min(Length::Number(left_min_px))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    let right_style: Style = style! {
+        Flex::Grow(right_grow)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(right_min_px))
+        Width::Min(Length::Number(right_min_px))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    view! {
+        row {
+            style: row_style
+            column {
+                style: left_style
+                { left }
+            }
+            column {
+                style: right_style
+                { right }
+            }
+        }
+    }
+}
+
 /// Builds the 1-click starter template action button for `kind` (`researcher`, `coder`, `reviewer`, `verifier`).
 ///
 /// # Arguments
@@ -68,10 +128,14 @@ fn mount_template_button(
         scheduler.define_dynamic_profile(tpl.clone());
         state.save_subagent_config_store(clean.clone());
         let _: bool = profiles_sig.set(clean);
-        let _: bool = notice_sig.set(format!(
-            "Added @{} ({}) profile.",
-            tpl.get_name(),
-            tpl.get_role()
+        let click_loc: AppLocale = state.active_locale_untracked();
+        let _: bool = notice_sig.set(t_replace(
+            click_loc,
+            I18N_KEY_SWARM_MSG_ADDED_PROFILE,
+            &[
+                (I18N_PH_NAME, tpl.get_name().as_str()),
+                (I18N_PH_ROLE, tpl.get_role().as_str()),
+            ],
         ));
     };
     view! {
@@ -109,8 +173,10 @@ pub(crate) fn mount_profiles_tab(
     tokens: ThemeTokens,
 ) -> NodeId {
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+    let loc: AppLocale = state.active_locale_untracked();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let tpl_researcher: NodeId = mount_template_button(
-        SWARM_BTN_TPL_RESEARCHER,
+        t(loc, I18N_KEY_SWARM_BTN_TPL_RESEARCHER),
         SUBAGENT_TEMPLATE_RESEARCHER,
         profiles_sig,
         scheduler.clone(),
@@ -119,7 +185,7 @@ pub(crate) fn mount_profiles_tab(
         live_tok,
     );
     let tpl_coder: NodeId = mount_template_button(
-        SWARM_BTN_TPL_CODER,
+        t(loc, I18N_KEY_SWARM_BTN_TPL_CODER),
         SUBAGENT_TEMPLATE_CODER,
         profiles_sig,
         scheduler.clone(),
@@ -128,7 +194,7 @@ pub(crate) fn mount_profiles_tab(
         live_tok,
     );
     let tpl_reviewer: NodeId = mount_template_button(
-        SWARM_BTN_TPL_REVIEWER,
+        t(loc, I18N_KEY_SWARM_BTN_TPL_REVIEWER),
         SUBAGENT_TEMPLATE_REVIEWER,
         profiles_sig,
         scheduler.clone(),
@@ -137,7 +203,7 @@ pub(crate) fn mount_profiles_tab(
         live_tok,
     );
     let tpl_verifier: NodeId = mount_template_button(
-        SWARM_BTN_TPL_VERIFIER,
+        t(loc, I18N_KEY_SWARM_BTN_TPL_VERIFIER),
         SUBAGENT_TEMPLATE_VERIFIER,
         profiles_sig,
         scheduler.clone(),
@@ -165,14 +231,15 @@ pub(crate) fn mount_profiles_tab(
     let sched_cards: AsyncSubAgentScheduler = scheduler.clone();
     let build_profile_cards = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = locale_sig.get();
         let pal: ThemePalette = cur_tok.get_palette();
         let geo: ThemeGeometry = cur_tok.get_geometry();
         let store: SubAgentConfigStore = profiles_sig.get();
         if store.get_profiles().is_empty() {
             let empty_node: NodeId = view! {
                 EuvEmpty {
-                    title: SWARM_PROFILES_EMPTY_TITLE.to_string()
-                    description: SWARM_PROFILES_EMPTY_DESC.to_string()
+                    title: t(cur_loc, I18N_KEY_SWARM_PROFILES_EMPTY_TITLE).to_string()
+                    description: t(cur_loc, I18N_KEY_SWARM_PROFILES_EMPTY_DESC).to_string()
                     tokens: cur_tok
                 }
             };
@@ -208,9 +275,9 @@ pub(crate) fn mount_profiles_tab(
             let ro_badge: NodeId = view! {
                 EuvBadge {
                     label: if prof.get_read_only() {
-                        SWARM_BADGE_READ_ONLY.to_string()
+                        t(cur_loc, I18N_KEY_SETTINGS_ROLES_READONLY).to_string()
                     } else {
-                        SWARM_BADGE_READ_WRITE.to_string()
+                        t(cur_loc, I18N_KEY_COMMON_READ_WRITE).to_string()
                     }
                     tone: if prof.get_read_only() {
                         EuvTone::Warning
@@ -223,9 +290,9 @@ pub(crate) fn mount_profiles_tab(
             let enabled_badge: NodeId = view! {
                 EuvBadge {
                     label: if prof.get_enabled() {
-                        SWARM_BADGE_ROLE_ON.to_string()
+                        t(cur_loc, I18N_KEY_PALETTE_PILL_PLUGIN_ON).to_string()
                     } else {
-                        SWARM_BADGE_ROLE_OFF.to_string()
+                        t(cur_loc, I18N_KEY_PALETTE_PILL_PLUGIN_OFF).to_string()
                     }
                     tone: if prof.get_enabled() {
                         EuvTone::Success
@@ -239,8 +306,9 @@ pub(crate) fn mount_profiles_tab(
             let st_spawn: AgentClientState = st_cards.clone();
             let sched_spawn: AsyncSubAgentScheduler = sched_cards.clone();
             let on_spawn_prof = move |_: &Event| {
+                let click_loc: AppLocale = st_spawn.active_locale_untracked();
                 let brief: String = if prof_for_spawn.get_description().is_empty() {
-                    SWARM_DEFAULT_SPAWN_BRIEF.to_string()
+                    t(click_loc, I18N_KEY_SWARM_DEFAULT_SPAWN_BRIEF).to_string()
                 } else {
                     prof_for_spawn.get_description().clone()
                 };
@@ -264,15 +332,18 @@ pub(crate) fn mount_profiles_tab(
                     req.set_thread_id(st_spawn.get_active_thread_id().get_untracked());
                 let rec: AsyncSubAgentTaskRecord = sched_spawn.spawn_board_task(req);
                 let _: bool = tasks_sig.set(sched_spawn.list_tasks());
-                let _: bool = notice_sig.set(format!(
-                    "Spawned @{} (task {}).",
-                    prof_for_spawn.get_name(),
-                    rec.get_task_id()
+                let _: bool = notice_sig.set(t_replace(
+                    click_loc,
+                    I18N_KEY_SWARM_MSG_SPAWNED,
+                    &[
+                        (I18N_PH_NAME, prof_for_spawn.get_name().as_str()),
+                        (I18N_PH_ID, rec.get_task_id().as_str()),
+                    ],
                 ));
             };
             let spawn_btn: NodeId = view! {
                 EuvButton {
-                    label: SWARM_BTN_SPAWN_SHORT.to_string()
+                    label: t(cur_loc, I18N_KEY_SWARM_BTN_SPAWN_SHORT).to_string()
                     tokens: cur_tok
                     small()
                     fill(true)
@@ -292,12 +363,16 @@ pub(crate) fn mount_profiles_tab(
                 let _: bool = prof_prompt.set(prof_for_edit.get_system_prompt().clone());
                 let _: bool = prof_ws_idx.set(ws_idx);
                 let _: bool = prof_read_only.set(prof_for_edit.get_read_only());
-                let _: bool =
-                    notice_sig.set(format!("Editing @{} below.", prof_for_edit.get_name()));
+                let click_loc: AppLocale = current_ui_locale();
+                let _: bool = notice_sig.set(t_replace(
+                    click_loc,
+                    I18N_KEY_SWARM_MSG_EDITING,
+                    &[(I18N_PH_NAME, prof_for_edit.get_name().as_str())],
+                ));
             };
             let edit_btn: NodeId = view! {
                 EuvButton {
-                    label: SWARM_BTN_EDIT_SHORT.to_string()
+                    label: t(cur_loc, I18N_KEY_SETTINGS_ROLES_EDIT).to_string()
                     tokens: cur_tok
                     outline()
                     small()
@@ -326,9 +401,9 @@ pub(crate) fn mount_profiles_tab(
             let toggle_btn: NodeId = view! {
                 EuvButton {
                     label: if prof.get_enabled() {
-                        SWARM_BADGE_ROLE_OFF.to_string()
+                        t(cur_loc, I18N_KEY_PALETTE_PILL_PLUGIN_OFF).to_string()
                     } else {
-                        SWARM_BADGE_ROLE_ON.to_string()
+                        t(cur_loc, I18N_KEY_PALETTE_PILL_PLUGIN_ON).to_string()
                     }
                     tokens: cur_tok
                     outline()
@@ -346,11 +421,16 @@ pub(crate) fn mount_profiles_tab(
                 let _: bool = sched_del.remove_profile(&del_name);
                 st_del.save_subagent_config_store(next.clone());
                 let _: bool = profiles_sig.set(next);
-                let _: bool = notice_sig.set(format!("Removed @{del_name} profile."));
+                let click_loc: AppLocale = st_del.active_locale_untracked();
+                let _: bool = notice_sig.set(t_replace(
+                    click_loc,
+                    I18N_KEY_SWARM_MSG_REMOVED_PROFILE,
+                    &[(I18N_PH_NAME, del_name.as_str())],
+                ));
             };
             let del_btn: NodeId = view! {
                 EuvButton {
-                    label: SWARM_BTN_DELETE_SHORT.to_string()
+                    label: t(cur_loc, I18N_KEY_SETTINGS_ROLES_DELETE).to_string()
                     tokens: cur_tok
                     outline()
                     small()
@@ -387,14 +467,25 @@ pub(crate) fn mount_profiles_tab(
                 Flex::Shrink(FlexFactor::None)
             };
             let model_caption: String = if prof.get_model_profile_id().is_empty() {
-                SWARM_LABEL_INHERIT_MODEL.to_string()
+                t(cur_loc, I18N_KEY_SWARM_LABEL_INHERIT_MODEL).to_string()
             } else {
                 prof.get_model_profile_id().clone()
             };
             let summary_line: String = if prof.get_system_prompt().is_empty() {
-                format!("Model: {model_caption}")
+                t_replace(
+                    cur_loc,
+                    I18N_KEY_SWARM_MODEL_LINE,
+                    &[(I18N_PH_MODEL, model_caption.as_str())],
+                )
             } else {
-                format!("Model: {model_caption} · {}", prof.get_system_prompt())
+                t_replace(
+                    cur_loc,
+                    I18N_KEY_SWARM_MODEL_LINE_EXTRA,
+                    &[
+                        (I18N_PH_MODEL, model_caption.as_str()),
+                        (I18N_PH_EXTRA, prof.get_system_prompt().as_str()),
+                    ],
+                )
             };
             let card: NodeId = view! {
                 column {
@@ -435,8 +526,8 @@ pub(crate) fn mount_profiles_tab(
     };
     let profiles_section: NodeId = view! {
         EuvSection {
-            title: SWARM_SEC_PROFILES_TITLE.to_string()
-            subtitle: SWARM_SEC_PROFILES_SUB
+            title: t(loc, I18N_KEY_SWARM_SEC_PROFILES_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SWARM_SEC_PROFILES_SUB)
             tokens: live_tok
             { tpl_row }
             { cards_host }
@@ -445,13 +536,13 @@ pub(crate) fn mount_profiles_tab(
     let name_input: NodeId = view! {
         EuvInput {
             value: prof_name
-            placeholder: SWARM_PLACEHOLDER_PROF_NAME.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_PROF_NAME).to_string()
             tokens: live_tok
         }
     };
     let name_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_PROF_NAME.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_PROF_NAME).to_string()
             error: String::new()
             control: name_input
             tokens: live_tok
@@ -460,13 +551,13 @@ pub(crate) fn mount_profiles_tab(
     let role_input: NodeId = view! {
         EuvInput {
             value: prof_role
-            placeholder: SWARM_PLACEHOLDER_PROF_ROLE.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_PROF_ROLE).to_string()
             tokens: live_tok
         }
     };
     let role_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_PROF_ROLE.to_string()
+            label: t(loc, I18N_KEY_COMMON_ROLE).to_string()
             error: String::new()
             control: role_input
             tokens: live_tok
@@ -475,13 +566,13 @@ pub(crate) fn mount_profiles_tab(
     let model_input: NodeId = view! {
         EuvInput {
             value: prof_model
-            placeholder: SWARM_PLACEHOLDER_PROF_MODEL.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_PROF_MODEL).to_string()
             tokens: live_tok
         }
     };
     let model_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_PROF_MODEL.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_PROF_MODEL).to_string()
             error: String::new()
             control: model_input
             tokens: live_tok
@@ -490,13 +581,13 @@ pub(crate) fn mount_profiles_tab(
     let prompt_input: NodeId = view! {
         EuvInput {
             value: prof_prompt
-            placeholder: SWARM_PLACEHOLDER_PROF_PROMPT.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_PROF_PROMPT).to_string()
             tokens: live_tok
         }
     };
     let prompt_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_PROF_PROMPT.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_PROF_PROMPT).to_string()
             error: String::new()
             control: prompt_input
             tokens: live_tok
@@ -515,7 +606,7 @@ pub(crate) fn mount_profiles_tab(
     };
     let ws_field: NodeId = view! {
         EuvField {
-            label: SWARM_ROW_WS_LABEL.to_string()
+            label: t(loc, I18N_KEY_SWARM_ROW_WS_LABEL).to_string()
             error: String::new()
             control: ws_seg
             tokens: live_tok
@@ -533,8 +624,8 @@ pub(crate) fn mount_profiles_tab(
     };
     let ro_row: NodeId = view! {
         EuvSettingRow {
-            title: SWARM_ROW_READONLY_LABEL.to_string()
-            description: SWARM_ROW_READONLY_DESC
+            title: t(loc, I18N_KEY_SWARM_ROW_READONLY_LABEL).to_string()
+            description: t(loc, I18N_KEY_SWARM_ROW_READONLY_DESC)
             control: ro_switch
             divider: false
             tokens: live_tok
@@ -543,14 +634,16 @@ pub(crate) fn mount_profiles_tab(
     };
     let st_save: AgentClientState = state.clone();
     let on_save_profile = move |_: &Event| {
+        let click_loc: AppLocale = st_save.active_locale_untracked();
         let raw_name: String = prof_name.get_untracked();
         if raw_name.trim().is_empty() {
-            let _: bool = notice_sig.set(SWARM_ERR_PROFILE_NAME_REQUIRED.to_string());
+            let _: bool =
+                notice_sig.set(t(click_loc, I18N_KEY_SWARM_ERR_NAME_REQUIRED).to_string());
             return;
         }
         let raw_role: String = prof_role.get_untracked();
         let role: String = if raw_role.trim().is_empty() {
-            SWARM_DEFAULT_ROLE_LABEL.to_string()
+            t(click_loc, I18N_KEY_COMMON_SPECIALIST).to_string()
         } else {
             raw_role.trim().to_string()
         };
@@ -587,26 +680,42 @@ pub(crate) fn mount_profiles_tab(
         let _: bool = prof_role.set_if_changed(String::new());
         let _: bool = prof_model.set_if_changed(String::new());
         let _: bool = prof_prompt.set_if_changed(String::new());
-        let _: bool = notice_sig.set(format!("Saved sub-agent @{}.", clean_prof.get_name()));
+        let _: bool = notice_sig.set(t_replace(
+            click_loc,
+            I18N_KEY_SWARM_MSG_SAVED_PROFILE,
+            &[(I18N_PH_NAME, clean_prof.get_name().as_str())],
+        ));
     };
     let save_btn: NodeId = view! {
         EuvButton {
-            label: SWARM_BTN_SAVE_PROFILE.to_string()
+            label: t(loc, I18N_KEY_SWARM_BTN_SAVE_PROFILE).to_string()
             tokens: live_tok
             small()
             on_click: on_save_profile
         }
     };
+    let identity_pair_row: NodeId = mount_swarm_responsive_pair(
+        name_field,
+        role_field,
+        SWARM_PAIR_FIELD_MIN_PX,
+        SWARM_PAIR_FIELD_MIN_PX,
+        FlexFactor::One,
+    );
+    let runtime_pair_row: NodeId = mount_swarm_responsive_pair(
+        model_field,
+        ws_field,
+        SWARM_SEG_FIELD_MIN_PX,
+        SWARM_SEG_FIELD_MIN_PX,
+        FlexFactor::One,
+    );
     let editor_section: NodeId = view! {
         EuvSection {
-            title: SWARM_SEC_NEW_PROFILE_TITLE.to_string()
-            subtitle: SWARM_SEC_NEW_PROFILE_SUB
+            title: t(loc, I18N_KEY_SWARM_SEC_NEW_PROFILE_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SWARM_SEC_NEW_PROFILE_SUB)
             trailing_actions: vec![save_btn]
             tokens: live_tok
-            { name_field }
-            { role_field }
-            { model_field }
-            { ws_field }
+            { identity_pair_row }
+            { runtime_pair_row }
             { ro_row }
             { prompt_field }
         }
@@ -649,19 +758,21 @@ fn mount_roster_kanban_tab(
     tokens: ThemeTokens,
 ) -> NodeId {
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+    let loc: AppLocale = state.active_locale_untracked();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let pal: ThemePalette = live_tok.get_palette();
     let collab_targets: Signal<String> = Signal::new(String::new());
     let collab_goal: Signal<String> = Signal::new(String::new());
     let targets_input: NodeId = view! {
         EuvInput {
             value: collab_targets
-            placeholder: SWARM_PLACEHOLDER_COLLAB_TARGETS.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_COLLAB_TARGETS).to_string()
             tokens: live_tok
         }
     };
     let targets_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_COLLAB_TARGETS.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_COLLAB_TARGETS).to_string()
             error: String::new()
             control: targets_input
             tokens: live_tok
@@ -670,13 +781,13 @@ fn mount_roster_kanban_tab(
     let goal_input: NodeId = view! {
         EuvInput {
             value: collab_goal
-            placeholder: SWARM_PLACEHOLDER_COLLAB_GOAL.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_COLLAB_GOAL).to_string()
             tokens: live_tok
         }
     };
     let goal_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_COLLAB_GOAL.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_COLLAB_GOAL).to_string()
             error: String::new()
             control: goal_input
             tokens: live_tok
@@ -685,9 +796,11 @@ fn mount_roster_kanban_tab(
     let st_collab: AgentClientState = state.clone();
     let sched_collab: AsyncSubAgentScheduler = scheduler.clone();
     let on_collaborate = move |_: &Event| {
+        let click_loc: AppLocale = st_collab.active_locale_untracked();
         let goal_text: String = collab_goal.get_untracked().trim().to_string();
         if goal_text.is_empty() {
-            let _: bool = notice_sig.set(SWARM_ERR_COLLAB_GOAL_REQUIRED.to_string());
+            let _: bool =
+                notice_sig.set(t(click_loc, I18N_KEY_SWARM_ERR_GOAL_REQUIRED).to_string());
             return;
         }
         let store: SubAgentConfigStore = profiles_sig.get_untracked();
@@ -706,7 +819,7 @@ fn mount_roster_kanban_tab(
                 .collect();
         }
         if target_names.is_empty() {
-            let _: bool = notice_sig.set(SWARM_ERR_NO_COLLAB_TARGETS.to_string());
+            let _: bool = notice_sig.set(t(click_loc, I18N_KEY_SWARM_ERR_NO_TARGETS).to_string());
             return;
         }
         let existing_names: Vec<String> = st_collab
@@ -743,7 +856,7 @@ fn mount_roster_kanban_tab(
                 None => {
                     let mut fallback_req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
                         name.clone(),
-                        SWARM_DEFAULT_ROLE_LABEL.to_string(),
+                        t(click_loc, I18N_KEY_COMMON_SPECIALIST).to_string(),
                         goal_text.clone(),
                         ws_mode,
                         false,
@@ -770,27 +883,38 @@ fn mount_roster_kanban_tab(
         );
         let _: bool = tasks_sig.set(sched_collab.list_tasks());
         let _: bool = collab_goal.set_if_changed(String::new());
-        let _: bool = notice_sig.set(format!(
-            "Dispatched collaboration to {} agent(s): {mentions_line}",
-            target_names.len()
+        let count_str: String = target_names.len().to_string();
+        let _: bool = notice_sig.set(t_replace(
+            click_loc,
+            I18N_KEY_SWARM_MSG_DISPATCHED_COLLAB,
+            &[
+                (I18N_PH_COUNT, count_str.as_str()),
+                (I18N_PH_MENTIONS, mentions_line.as_str()),
+            ],
         ));
     };
     let collab_btn: NodeId = view! {
         EuvButton {
-            label: SWARM_BTN_COLLABORATE.to_string()
+            label: t(loc, I18N_KEY_SWARM_BTN_COLLABORATE).to_string()
             tokens: live_tok
             small()
             on_click: on_collaborate
         }
     };
+    let collab_pair_row: NodeId = mount_swarm_responsive_pair(
+        targets_field,
+        goal_field,
+        SWARM_PAIR_FIELD_MIN_PX,
+        SWARM_WIDE_FIELD_MIN_PX,
+        FlexFactor::Number(SWARM_WIDE_FIELD_GROW),
+    );
     let collab_section: NodeId = view! {
         EuvSection {
-            title: SWARM_SEC_COLLAB_TITLE.to_string()
-            subtitle: SWARM_SEC_COLLAB_SUB
+            title: t(loc, I18N_KEY_SWARM_SEC_COLLAB_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SWARM_SEC_COLLAB_SUB)
             trailing_actions: vec![collab_btn]
             tokens: live_tok
-            { targets_field }
-            { goal_field }
+            { collab_pair_row }
         }
     };
     let sched_refresh: AsyncSubAgentScheduler = scheduler.clone();
@@ -799,7 +923,7 @@ fn mount_roster_kanban_tab(
     };
     let refresh_btn: NodeId = view! {
         EuvButton {
-            label: SWARM_BTN_REFRESH_SHORT.to_string()
+            label: t(loc, I18N_KEY_SKILLS_BTN_REFRESH).to_string()
             tokens: live_tok
             outline()
             small()
@@ -809,14 +933,15 @@ fn mount_roster_kanban_tab(
     let sched_tasks: AsyncSubAgentScheduler = scheduler.clone();
     let build_async_tasks = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = locale_sig.get();
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
         let tasks: Vec<AsyncSubAgentTaskRecord> = tasks_sig.get();
         if tasks.is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
-                    title: SWARM_TASKS_EMPTY_TITLE.to_string()
-                    description: SWARM_TASKS_EMPTY_DESC.to_string()
+                    title: t(cur_loc, I18N_KEY_SWARM_TASKS_EMPTY_TITLE).to_string()
+                    description: t(cur_loc, I18N_KEY_SWARM_TASKS_EMPTY_DESC).to_string()
                     tokens: cur_tok
                 }
             };
@@ -837,7 +962,7 @@ fn mount_roster_kanban_tab(
             };
             let state_badge: NodeId = view! {
                 EuvBadge {
-                    label: task.get_state().display_label().to_string()
+                    label: I18nLabels::async_subagent_task_state(cur_loc, task.get_state()).to_string()
                     tone: task_state_tone(task.get_state())
                     tokens: cur_tok
                 }
@@ -893,7 +1018,7 @@ fn mount_roster_kanban_tab(
                 };
                 let cancel_btn: NodeId = view! {
                     EuvButton {
-                        label: SWARM_BTN_CANCEL_SHORT.to_string()
+                        label: t(cur_loc, I18N_KEY_HISTORY_CANCEL_SELECT).to_string()
                         tokens: cur_tok
                         outline()
                         small()
@@ -961,30 +1086,25 @@ fn mount_roster_kanban_tab(
             bind_children: build_async_tasks
         }
     };
-    let tasks_actions: NodeId = view! {
-        EuvActionRow {
-            { refresh_btn }
-        }
-    };
     let tasks_section: NodeId = view! {
         EuvSection {
-            title: SWARM_SEC_TASKS_TITLE.to_string()
-            subtitle: SWARM_SEC_TASKS_SUB
+            title: t(loc, I18N_KEY_SWARM_SEC_TASKS_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SWARM_SEC_TASKS_SUB)
+            trailing_actions: vec![refresh_btn]
             tokens: live_tok
-            { tasks_actions }
             { tasks_host }
         }
     };
     let name_input: NodeId = view! {
         EuvInput {
             value: state.get_swarm_name_input()
-            placeholder: SWARM_PLACEHOLDER_NAME.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_NAME).to_string()
             tokens: live_tok
         }
     };
     let name_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_NAME.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_NAME).to_string()
             error: String::new()
             control: name_input
             tokens: live_tok
@@ -993,13 +1113,13 @@ fn mount_roster_kanban_tab(
     let brief_input: NodeId = view! {
         EuvInput {
             value: state.get_swarm_brief_input()
-            placeholder: SWARM_PLACEHOLDER_BRIEF.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_PLACEHOLDER_BRIEF).to_string()
             tokens: live_tok
         }
     };
     let brief_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_BRIEF.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_BRIEF).to_string()
             error: String::new()
             control: brief_input
             tokens: live_tok
@@ -1014,7 +1134,7 @@ fn mount_roster_kanban_tab(
     };
     let tasks_field: NodeId = view! {
         EuvField {
-            label: SWARM_FIELD_TASKS.to_string()
+            label: t(loc, I18N_KEY_SWARM_FIELD_TASKS).to_string()
             error: String::new()
             control: tasks_input
             tokens: live_tok
@@ -1042,19 +1162,20 @@ fn mount_roster_kanban_tab(
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
     };
+    let ws_desc_lbl: &str = t(loc, I18N_KEY_SWARM_ROW_WS_DESC);
     let ws_control: NodeId = view! {
         column {
             style: ws_col_style
             { ws_seg }
             text {
                 style: ws_desc_style
-                { SWARM_ROW_WS_DESC }
+                { ws_desc_lbl }
             }
         }
     };
     let ws_row: NodeId = view! {
         EuvField {
-            label: SWARM_ROW_WS_LABEL.to_string()
+            label: t(loc, I18N_KEY_SWARM_ROW_WS_LABEL).to_string()
             error: String::new()
             control: ws_control
             tokens: live_tok
@@ -1086,21 +1207,27 @@ fn mount_roster_kanban_tab(
     };
     let spawn_btn: NodeId = view! {
         EuvButton {
-            label: SWARM_BTN_SPAWN.to_string()
+            label: t(loc, I18N_KEY_SWARM_BTN_SPAWN).to_string()
             tokens: live_tok
             small()
             on_click: on_spawn
         }
     };
+    let spawn_pair_row: NodeId = mount_swarm_responsive_pair(
+        name_field,
+        tasks_field,
+        SWARM_PAIR_FIELD_MIN_PX,
+        SWARM_WIDE_FIELD_MIN_PX,
+        FlexFactor::Number(SWARM_WIDE_FIELD_GROW),
+    );
     let spawn_section: NodeId = view! {
         EuvSection {
-            title: SWARM_SEC_SPAWN_TITLE.to_string()
-            subtitle: SWARM_SEC_SPAWN_SUB
+            title: t(loc, I18N_KEY_SWARM_SEC_SPAWN_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SWARM_SEC_SPAWN_SUB)
             trailing_actions: vec![spawn_btn]
             tokens: live_tok
-            { name_field }
+            { spawn_pair_row }
             { brief_field }
-            { tasks_field }
             { ws_row }
         }
     };
@@ -1112,8 +1239,8 @@ fn mount_roster_kanban_tab(
     };
     let kanban_section: NodeId = view! {
         EuvSection {
-            title: SWARM_SEC_KANBAN_TITLE.to_string()
-            subtitle: SWARM_SEC_KANBAN_SUB
+            title: t(loc, I18N_KEY_SWARM_SEC_KANBAN_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SWARM_SEC_KANBAN_SUB)
             tokens: live_tok
             { kanban }
         }
@@ -1147,17 +1274,20 @@ fn mount_roster_kanban_tab(
 /// - `NodeId` - Mounted Collaboration Board tab container.
 fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+    let loc: AppLocale = state.active_locale_untracked();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let swarm_sig: Signal<SwarmSession> = state.get_swarm_session();
     let build_board_children = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = locale_sig.get();
         let pal: ThemePalette = cur_tok.get_palette();
         let geo: ThemeGeometry = cur_tok.get_geometry();
         let session: SwarmSession = swarm_sig.get();
         if session.get_board().is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
-                    title: SWARM_BOARD_EMPTY_TITLE.to_string()
-                    description: SWARM_BOARD_EMPTY_DESC.to_string()
+                    title: t(cur_loc, I18N_KEY_SWARM_EMPTY_BOARD).to_string()
+                    description: t(cur_loc, I18N_KEY_SWARM_BOARD_EMPTY_DESC).to_string()
                     tokens: cur_tok
                 }
             };
@@ -1301,7 +1431,7 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
     };
     let post_btn: NodeId = view! {
         EuvButton {
-            label: SWARM_BTN_POST.to_string()
+            label: t(loc, I18N_KEY_SWARM_BTN_POST).to_string()
             tokens: live_tok
             small()
             style: post_btn_style
@@ -1311,15 +1441,15 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
     let post_row: NodeId = view! {
         EuvInput {
             value: state.get_swarm_post_input()
-            placeholder: SWARM_POST_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_SWARM_POST_PLACEHOLDER).to_string()
             tokens: live_tok
             trailing: post_btn
         }
     };
     view! {
         EuvSection {
-            title: SWARM_SEC_BOARD_TITLE.to_string()
-            subtitle: SWARM_SEC_BOARD_SUB
+            title: t(loc, I18N_KEY_SWARM_SEC_BOARD_TITLE).to_string()
+            subtitle: t(loc, I18N_KEY_SWARM_SEC_BOARD_SUB)
             tokens: live_tok
             { board_host }
             { post_row }

@@ -40,7 +40,7 @@ pub(crate) fn default_max_subagents() -> usize {
     DEFAULT_MAX_SUBAGENTS
 }
 
-/// Returns the default compaction keep-ratio percentage (`35%`) for serde deserialization.
+/// Returns the default compaction keep-ratio percentage (`20%`) for serde deserialization.
 ///
 /// # Returns
 ///
@@ -48,4 +48,58 @@ pub(crate) fn default_max_subagents() -> usize {
 #[must_use]
 pub(crate) fn default_auto_compact_keep_ratio_pct() -> u8 {
     DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT
+}
+
+/// Returns the default persisted sandbox mode (`"workspace_write"`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `String` - Default sandbox mode label.
+#[must_use]
+pub(crate) fn default_sandbox_mode() -> String {
+    DEFAULT_SANDBOX_MODE.to_string()
+}
+
+/// Returns the default persisted sandbox network egress policy (`"deny_all"`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `String` - Default sandbox network policy label.
+#[must_use]
+pub(crate) fn default_sandbox_network() -> String {
+    DEFAULT_SANDBOX_NETWORK.to_string()
+}
+
+/// Returns the default `sandbox_require_os_isolation` flag (`true`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `bool` - Default fail-closed OS-isolation requirement (`true`).
+#[must_use]
+pub(crate) fn default_sandbox_require_os_isolation() -> bool {
+    DEFAULT_SANDBOX_REQUIRE_OS_ISOLATION
+}
+
+/// Trims, rejects empty or NUL-containing entries, and deduplicates a persisted path list while preserving order.
+///
+/// # Arguments
+///
+/// - `&[String]` - Raw persisted path entries.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Cleaned deduplicated path entries.
+#[must_use]
+pub(crate) fn sanitize_preference_path_list(items: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(items.len());
+    for raw in items {
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
 }

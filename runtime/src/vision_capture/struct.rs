@@ -89,3 +89,51 @@ pub struct VisionToolExecutionOutcome {
     #[get(type(copy))]
     pub(crate) updated_facing: Option<CameraFacing>,
 }
+
+/// Requested pixel crop rectangle inside a source vision frame for `computer_zoom`.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct VisionZoomRegion {
+    /// Left origin coordinate in source frame pixels.
+    #[get(type(copy))]
+    pub(crate) x: u32,
+    /// Top origin coordinate in source frame pixels.
+    #[get(type(copy))]
+    pub(crate) y: u32,
+    /// Requested crop width in source frame pixels (`0` extends to the right edge).
+    #[get(type(copy))]
+    pub(crate) width: u32,
+    /// Requested crop height in source frame pixels (`0` extends to the bottom edge).
+    #[get(type(copy))]
+    pub(crate) height: u32,
+}
+
+/// Bounds-clamped, magnified RGBA8 region crop carrying source coordinate reverse-mapping metadata.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct VisionZoomResult {
+    /// Straight-RGBA8 pixels of length `output_width * output_height * 4`.
+    pub(crate) rgba_bytes: Vec<u8>,
+    /// Output width in pixels after nearest-neighbor magnification.
+    #[get(type(copy))]
+    pub(crate) output_width: u32,
+    /// Output height in pixels after nearest-neighbor magnification.
+    #[get(type(copy))]
+    pub(crate) output_height: u32,
+    /// Clamped left origin inside the source frame in pixels.
+    #[get(type(copy))]
+    pub(crate) source_x: u32,
+    /// Clamped top origin inside the source frame in pixels.
+    #[get(type(copy))]
+    pub(crate) source_y: u32,
+    /// Clamped source crop width in pixels.
+    #[get(type(copy))]
+    pub(crate) source_width: u32,
+    /// Clamped source crop height in pixels.
+    #[get(type(copy))]
+    pub(crate) source_height: u32,
+    /// Effective integer magnification factor applied (`1..=4`, stepped down to respect output edge cap).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) scale: u32,
+}

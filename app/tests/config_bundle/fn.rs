@@ -561,8 +561,9 @@ fn cfg_find_settings_dialog(tree: &SceneTree) -> Option<NodeId> {
         if !node.get_alive() {
             continue;
         }
+        let settings_label: &str = t(current_ui_locale(), I18N_KEY_NAV_SETTINGS);
         let is_dialog: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
-            a.get_role() == A11yRole::Dialog && a.get_label() == SHELL_MODAL_SETTINGS_TITLE
+            a.get_role() == A11yRole::Dialog && a.get_label() == settings_label
         });
         if !is_dialog {
             continue;

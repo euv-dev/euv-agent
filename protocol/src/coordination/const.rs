@@ -130,11 +130,17 @@ pub const TOOL_DOMAIN_MEMORY: &str = "memory";
 /// Canonical token for `ToolDomain::System`.
 pub const TOOL_DOMAIN_SYSTEM: &str = "system";
 
-/// Canonical label for `BudgetTier::Normal`.
-pub const BUDGET_TIER_NORMAL: &str = "Normal (<60%)";
+/// Base display name for `BudgetTier::Normal`.
+pub const BUDGET_TIER_NAME_NORMAL: &str = "Normal";
 
-/// Canonical label for `BudgetTier::AggressiveFold`.
-pub const BUDGET_TIER_AGGRESSIVE_FOLD: &str = "Aggressive Fold (>=60%)";
+/// Base display name for `BudgetTier::AggressiveFold`.
+pub const BUDGET_TIER_NAME_AGGRESSIVE_FOLD: &str = "Aggressive Fold";
+
+/// Canonical default label for `BudgetTier::Normal` (`80%` default compaction threshold).
+pub const BUDGET_TIER_NORMAL: &str = "Normal (<80%)";
+
+/// Canonical default label for `BudgetTier::AggressiveFold` (`80%` default compaction threshold).
+pub const BUDGET_TIER_AGGRESSIVE_FOLD: &str = "Aggressive Fold (<80%)";
 
 /// Canonical label for `BudgetTier::CompactRequired`.
 pub const BUDGET_TIER_COMPACT_REQUIRED: &str = "Compact Threshold";
@@ -153,6 +159,45 @@ pub const HANDOVER_STATUS_FAILED: &str = "failed";
 
 /// Suffix appended when truncating long text to a character budget.
 pub const COORD_ELLIPSIS: &str = "...";
+
+/// Default maximum token budget for the compact [`TaskCharter`] summary forwarded to sub-agent workers (`500` tokens).
+pub const DEFAULT_WORKER_CHARTER_MAX_TOKENS: usize = 500;
+
+/// Default soft context occupancy threshold percentage (`80%`) when archived transcript retrieval is enabled.
+pub const COMPACT_SOFT_THRESHOLD_PCT: u8 = 80;
+
+/// Default fallback auto-compaction occupancy threshold percentage (`80%`) when archived transcript retrieval is disabled.
+pub const COMPACT_FALLBACK_THRESHOLD_PCT: u8 = 80;
+
+/// Divisor capping reserved output tokens at `window / 4` when computing `L_max`.
+pub const COMPACT_OUTPUT_RESERVE_DIVISOR: u64 = 4;
+
+/// Maximum token budget granted to an asynchronous background compaction summary (`25_000` tokens).
+pub const COMPACT_ASYNC_SUMMARY_MAX_TOKENS: u64 = 25_000;
+
+/// Minimum token budget granted to an asynchronous background compaction summary (`256` tokens).
+pub const COMPACT_ASYNC_SUMMARY_MIN_TOKENS: u64 = 256;
+
+/// Divisor computing `0.2 * L_soft` (`L_soft / 5`) for asynchronous background compaction summaries.
+pub const COMPACT_ASYNC_SUMMARY_SOFT_DIVISOR: u64 = 5;
+
+/// Maximum token budget for a bounded [`HandoverReport`] `body` (`4_000` tokens).
+pub const HANDOVER_MAX_TOKENS: usize = 4_000;
+
+/// Leading head token budget retained when truncating an oversized [`HandoverReport`] `body` (`800` tokens).
+pub const HANDOVER_HEAD_TOKENS: usize = 800;
+
+/// Trailing tail token budget retained when truncating an oversized [`HandoverReport`] `body` (`800` tokens).
+pub const HANDOVER_TAIL_TOKENS: usize = 800;
+
+/// Maximum character budget for a bounded [`HandoverReport`] `body` (`16_000` chars).
+pub const HANDOVER_MAX_CHARS: usize = HANDOVER_MAX_TOKENS * COORD_CHARS_PER_TOKEN;
+
+/// Leading head character budget retained when truncating an oversized [`HandoverReport`] `body` (`3_200` chars).
+pub const HANDOVER_HEAD_CHARS: usize = HANDOVER_HEAD_TOKENS * COORD_CHARS_PER_TOKEN;
+
+/// Trailing tail character budget retained when truncating an oversized [`HandoverReport`] `body` (`3_200` chars).
+pub const HANDOVER_TAIL_CHARS: usize = HANDOVER_TAIL_TOKENS * COORD_CHARS_PER_TOKEN;
 
 /// Keyword fragment matching researcher role labels.
 pub(crate) const ROLE_MATCH_RESEARCH: &str = "research";
@@ -276,3 +321,21 @@ pub(crate) const HANDOVER_DETECT_BLOCKED: &str = "blocked";
 
 /// Prefix indicating a failure line inside raw sub-agent output.
 pub(crate) const HANDOVER_DETECT_FAILED: &str = "failed:";
+
+/// Markdown heading introducing invalidated constraints inside compacted charter sections.
+pub(crate) const COMPACT_INVALIDATED_HEADING: &str = "#### Invalidated Constraints";
+
+/// Markdown heading introducing superseded decisions inside compacted charter sections.
+pub(crate) const COMPACT_SUPERSEDED_HEADING: &str = "#### Superseded Decisions";
+
+/// Markdown heading introducing open questions inside compacted charter sections.
+pub(crate) const COMPACT_OPEN_QUESTIONS_HEADING: &str = "#### Open Questions";
+
+/// Section label introducing the compact charter summary inside a worker [`WorkContract`] prompt.
+pub(crate) const WORK_CONTRACT_CHARTER_HEADING: &str = "Working-State Charter:";
+
+/// Section label introducing completion criteria inside a worker [`WorkContract`] prompt.
+pub(crate) const WORK_CONTRACT_DONE_WHEN_HEADING: &str = "Done When:";
+
+/// Marker inserted between the retained head and tail of a truncated [`HandoverReport`] `body`.
+pub(crate) const HANDOVER_TRUNCATED_MARKER: &str = "\n... [truncated; see transcript_ref] ...\n";

@@ -31,6 +31,9 @@ impl McpTransportKind {
         let lower_target: String = command_or_url.trim().to_ascii_lowercase();
         if lower_label == MCP_TRANSPORT_HTTP_LABEL
             || lower_label == MCP_TRANSPORT_SSE_ALIAS
+            || lower_label == MCP_TRANSPORT_STREAMABLE_HTTP
+            || lower_label == MCP_TRANSPORT_STREAMABLE_HTTP_CAMEL
+            || lower_label == MCP_TRANSPORT_REMOTE
             || lower_target.starts_with(MCP_HTTP_SCHEME_PREFIX)
             || lower_target.starts_with(MCP_HTTPS_SCHEME_PREFIX)
         {

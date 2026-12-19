@@ -137,6 +137,7 @@ pub(crate) fn render_dynamic_ui_block(
 ) -> NodeId {
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
+    let blk_loc: AppLocale = state.active_locale_untracked();
     let card_no_shrink: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Shrink(FlexFactor::None)
@@ -440,11 +441,12 @@ pub(crate) fn render_dynamic_ui_block(
                     if let Some(idx) = selected_opt
                         && let Some(chosen) = options_clone.get(idx)
                     {
-                        state_c.push_log(
-                            LogLevel::Info,
-                            LOG_SRC_EXEC,
-                            format!("Questionnaire `{q_id}` selected: {chosen}"),
+                        let selected_msg: String = t_replace(
+                            state_c.active_locale_untracked(),
+                            I18N_KEY_DYN_QUESTIONNAIRE_SELECTED,
+                            &[(I18N_PH_ID, q_id.as_str()), (I18N_PH_CHOICE, chosen.as_str())],
                         );
+                        state_c.push_log(LogLevel::Info, LOG_SRC_EXEC, selected_msg);
                     }
                 })
             });
@@ -585,11 +587,12 @@ pub(crate) fn render_dynamic_ui_block(
         } => {
             let clamped: f32 = progress.clamp(0.0, 1.0);
             let pct: u32 = (clamped * 100.0).round() as u32;
-            let badge_label: String = if pct >= 100 {
-                format!("{PROGRESS_STATUS_COMPLETE} ({pct}%)")
+            let status_word: &str = if pct >= 100 {
+                t(blk_loc, I18N_KEY_DYN_PROGRESS_COMPLETE)
             } else {
-                format!("{PROGRESS_STATUS_RUNNING} ({pct}%)")
+                t(blk_loc, I18N_KEY_DYN_PROGRESS_RUNNING)
             };
+            let badge_label: String = format!("{status_word} ({pct}%)");
             let badge: NodeId = view! {
                 EuvBadge {
                     label: badge_label
@@ -675,25 +678,25 @@ pub(crate) fn render_dynamic_ui_block(
         } => {
             let c1: NodeId = view! {
                 EuvStatCard {
-                    label: SWARM_KPI_ACTIVE.to_string()
+                    label: t(blk_loc, I18N_KEY_DYN_SWARM_WORKING).to_string()
                     value: active_workers.to_string()
-                    caption: SWARM_KPI_ACTIVE_CAP.to_string()
+                    caption: t(blk_loc, I18N_KEY_DYN_SWARM_WORKING_CAP).to_string()
                     tokens: live_tok
                 }
             };
             let c2: NodeId = view! {
                 EuvStatCard {
-                    label: SWARM_KPI_WAITING.to_string()
+                    label: t(blk_loc, I18N_KEY_DYN_SWARM_WAITING).to_string()
                     value: waiting_workers.to_string()
-                    caption: SWARM_KPI_WAITING_CAP.to_string()
+                    caption: t(blk_loc, I18N_KEY_DYN_SWARM_WAITING_CAP).to_string()
                     tokens: live_tok
                 }
             };
             let c3: NodeId = view! {
                 EuvStatCard {
-                    label: SWARM_KPI_DONE.to_string()
+                    label: t(blk_loc, I18N_KEY_DYN_SWARM_FINISHED).to_string()
                     value: completed_tasks.to_string()
-                    caption: SWARM_KPI_DONE_CAP.to_string()
+                    caption: t(blk_loc, I18N_KEY_DYN_SWARM_FINISHED_CAP).to_string()
                     tokens: live_tok
                 }
             };
@@ -827,17 +830,17 @@ pub(crate) fn render_approval_gate_card(
     let heading_fg: Color = pal.readable_foreground_with(pal.get_foreground(), header_bg);
     let code_fg: Color = pal.readable_foreground_with(pal.get_foreground(), code_bg);
     let summary_fg: Color = pal.readable_foreground_with(pal.get_muted_foreground(), card_bg);
+    let gate_loc: AppLocale = state.active_locale_untracked();
     let effective_title: String = if title.trim().is_empty() {
-        GATE_FALLBACK_TITLE.to_string()
+        t(gate_loc, I18N_KEY_DYN_GATE_FALLBACK_TITLE).to_string()
     } else {
         title.to_string()
     };
     let effective_summary: String = if risk_summary.trim().is_empty() {
-        GATE_DEFAULT_RISK_SUMMARY.to_string()
+        t(gate_loc, I18N_KEY_DYN_GATE_DEFAULT_RISK).to_string()
     } else {
         risk_summary.to_string()
     };
-    let gate_loc: AppLocale = state.active_locale_untracked();
     let badge: NodeId = view! {
         EuvBadge {
             label: t(gate_loc, I18N_KEY_APPROVAL_TITLE).to_string()
@@ -1064,10 +1067,12 @@ pub(crate) fn render_pending_approval_dock(
         .get_untracked()
         .iter()
         .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
+    let outer_dock_loc: AppLocale = state.active_locale_untracked();
     let st_dock: AgentClientState = state.clone();
     let build_pending_cards = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live_tok.get_palette();
+        let dock_loc: AppLocale = st_dock.active_locale_untracked();
         let blocks: Vec<DynamicUiBlock> = blocks_sig.get();
         let mut pending_gates: Vec<&DynamicUiBlock> = Vec::new();
         let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
@@ -1090,7 +1095,12 @@ pub(crate) fn render_pending_approval_dock(
                 Text::Color(pal.get_muted_foreground())
                 Flex::Shrink(FlexFactor::None)
             };
-            let count_label: String = format!("{total} {GATE_DOCK_MULTI_SUFFIX}");
+            let total_text: String = total.to_string();
+            let count_label: String = t_replace(
+                dock_loc,
+                I18N_KEY_DYN_GATE_DOCK_MULTI,
+                &[(I18N_PH_COUNT, total_text.as_str())],
+            );
             nodes.push(view! {
                 text {
                     style: count_style
@@ -1127,7 +1137,12 @@ pub(crate) fn render_pending_approval_dock(
                 Text::Color(pal.get_muted_foreground())
                 Flex::Shrink(FlexFactor::None)
             };
-            let more_label: String = format!("+{rem} {GATE_DOCK_MORE_SUFFIX}");
+            let rem_text: String = rem.to_string();
+            let more_label: String = t_replace(
+                dock_loc,
+                I18N_KEY_DYN_GATE_DOCK_MORE,
+                &[(I18N_PH_COUNT, rem_text.as_str())],
+            );
             nodes.push(view! {
                 text {
                     style: more_style
@@ -1156,7 +1171,7 @@ pub(crate) fn render_pending_approval_dock(
             node_ref: dock_node
             style: dock_style
             role: A11yRole::Group
-            a11y_label: GATE_DOCK_A11Y.to_string()
+            a11y_label: t(outer_dock_loc, I18N_KEY_DYN_GATE_DOCK_A11Y).to_string()
             bind_children: build_pending_cards
         }
     };
@@ -1259,6 +1274,13 @@ pub(crate) fn render_streaming_ui_placeholder(
     tokens: ThemeTokens,
 ) -> NodeId {
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+    let stream_loc: AppLocale = current_ui_locale();
+    let bytes_text: String = bytes_received.to_string();
+    let stream_sub: String = t_replace(
+        stream_loc,
+        I18N_KEY_DYN_STREAMING_BYTES,
+        &[(I18N_PH_TAG, tag), (I18N_PH_BYTES, bytes_text.as_str())],
+    );
     let sk_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Number(48.0))
@@ -1275,8 +1297,8 @@ pub(crate) fn render_streaming_ui_placeholder(
     };
     view! {
         EuvCard {
-            title: STREAMING_UI_CARD_TITLE.to_string()
-            subtitle: format!("```{tag} ({bytes_received} bytes)")
+            title: t(stream_loc, I18N_KEY_DYN_STREAMING_TITLE).to_string()
+            subtitle: format!("```{stream_sub}")
             tokens: live_tok
             style: Some(card_style)
             { sk_node }
@@ -1370,9 +1392,10 @@ pub(crate) fn render_webview_surface_card(
     let clean_url: String = url.trim().to_string();
     let _clamped_h: f32 =
         height_px.clamp(MIN_DYNAMIC_WEBVIEW_HEIGHT_PX, MAX_DYNAMIC_WEBVIEW_HEIGHT_PX);
+    let wv_loc: AppLocale = state.active_locale_untracked();
     let badge: NodeId = view! {
         EuvBadge {
-            label: BADGE_LIVE_WEBVIEW.to_string()
+            label: t(wv_loc, I18N_KEY_DYN_BADGE_LIVE_WEBVIEW).to_string()
             tone: EuvTone::Primary
             tokens: init_tok
         }
@@ -1382,7 +1405,7 @@ pub(crate) fn render_webview_surface_card(
     let st_open: AgentClientState = state.clone();
     let open_btn: NodeId = view! {
         EuvButton {
-            label: BTN_OPEN_WEBVIEW.to_string()
+            label: t(wv_loc, I18N_KEY_DYN_BTN_OPEN_WEBVIEW).to_string()
             tokens: init_tok
             small()
             fill(true)
@@ -1396,7 +1419,7 @@ pub(crate) fn render_webview_surface_card(
     let st_reload: AgentClientState = state.clone();
     let reload_btn: NodeId = view! {
         EuvButton {
-            label: BTN_RELOAD_WEBVIEW.to_string()
+            label: t(wv_loc, I18N_KEY_PLUGINS_BTN_RELOAD).to_string()
             tokens: init_tok
             outline()
             small()
@@ -1475,7 +1498,8 @@ pub(crate) fn render_webview_surface_card(
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
     };
-    let a11y_label: String = format!("{WEBVIEW_CARD_A11Y}: {clean_title}");
+    let wv_a11y_prefix: &str = t(wv_loc, I18N_KEY_DYN_WEBVIEW_A11Y);
+    let a11y_label: String = format!("{wv_a11y_prefix}: {clean_title}");
     view! {
         column {
             style: card_style
@@ -1498,7 +1522,7 @@ pub(crate) fn render_webview_surface_card(
             }
             text {
                 style: caption_style
-                { WEBVIEW_CARD_CAPTION }
+                { t(wv_loc, I18N_KEY_DYN_WEBVIEW_CAPTION) }
             }
             row {
                 style: actions_row_style
@@ -1883,6 +1907,7 @@ pub(crate) fn execute_dynamic_logic_ops_full(
     if depth > MAX_LOGIC_EXEC_DEPTH || ops.is_empty() {
         return;
     }
+    let exec_loc: AppLocale = state.active_locale_untracked();
     let start_map: BTreeMap<String, Value> = app_state_sig.get_untracked();
     let mut deferred_prompts: Vec<String> = Vec::new();
     let mut reset_triggered: bool = false;
@@ -1902,7 +1927,8 @@ pub(crate) fn execute_dynamic_logic_ops_full(
             }
             DynamicLogicSideEffect::CopyText { text } => {
                 let _: bool = Context::current().copy_to_clipboard(&text);
-                let _: bool = toast_sig.set(TOAST_COPIED_TO_CLIPBOARD.to_string());
+                let _: bool =
+                    toast_sig.set(t(exec_loc, I18N_KEY_COMMON_COPIED_CLIPBOARD).to_string());
             }
             DynamicLogicSideEffect::SendPrompt { prompt } => {
                 if !prompt.trim().is_empty() {
@@ -1935,8 +1961,9 @@ pub(crate) fn execute_dynamic_logic_ops_full(
                                     let _: bool = app_sig_cb.set(latest);
                                 }
                                 Err(err_msg) => {
-                                    let _: bool = toast_cb
-                                        .set(format!("{ERR_DYNAMIC_LOGIC_PREFIX}: {err_msg}"));
+                                    let err_prefix: &str =
+                                        t(exec_loc, I18N_KEY_DYN_ERR_LOGIC_PREFIX);
+                                    let _: bool = toast_cb.set(format!("{err_prefix}: {err_msg}"));
                                 }
                             });
                         state.register_dynamic_fetch(rx, cb);
@@ -1944,7 +1971,8 @@ pub(crate) fn execute_dynamic_logic_ops_full(
                     #[cfg(target_arch = "wasm32")]
                     {
                         let _: String = target_key;
-                        let _: bool = toast_sig.set(ERR_HTTP_FETCH_WASM.to_string());
+                        let _: bool = toast_sig
+                            .set(t(exec_loc, I18N_KEY_DYN_ERR_HTTP_FETCH_WASM).to_string());
                     }
                 }
             }
@@ -1968,7 +1996,8 @@ pub(crate) fn execute_dynamic_logic_ops_full(
         },
     );
     if let Some(err_msg) = report.try_get_error() {
-        let _: bool = toast_sig.set(format!("{ERR_DYNAMIC_LOGIC_PREFIX}: {err_msg}"));
+        let err_prefix: &str = t(exec_loc, I18N_KEY_DYN_ERR_LOGIC_PREFIX);
+        let _: bool = toast_sig.set(format!("{err_prefix}: {err_msg}"));
     }
     let next_map: BTreeMap<String, Value> = report.get_state().clone();
     if reset_triggered || next_map != start_map {
@@ -2254,8 +2283,9 @@ pub(crate) fn render_live_euv_app(
     let empty_locals: Rc<BTreeMap<String, Value>> = Rc::new(BTreeMap::new());
     let toast_sig: Signal<String> = Signal::new(String::new());
     let handlers_rc: Rc<BTreeMap<String, Vec<DynamicLogicOp>>> = Rc::new(handlers.clone());
+    let app_loc: AppLocale = state.active_locale_untracked();
     let display_title: String = if title.trim().is_empty() {
-        LIVE_APP_FALLBACK_TITLE.to_string()
+        t(app_loc, I18N_KEY_DYN_BADGE_LIVE_EUV_APP).to_string()
     } else {
         title.trim().to_string()
     };
@@ -2268,7 +2298,7 @@ pub(crate) fn render_live_euv_app(
     let app_meta_rc: Rc<(String, String)> = Rc::new((clean_app_id.clone(), display_title.clone()));
     let badge: NodeId = view! {
         EuvBadge {
-            label: BADGE_LIVE_EUV_APP.to_string()
+            label: t(app_loc, I18N_KEY_DYN_BADGE_LIVE_EUV_APP).to_string()
             tone: EuvTone::Success
             tokens: init_tok
         }
@@ -2346,10 +2376,11 @@ pub(crate) fn render_live_euv_app(
             tokens: init_tok
         }
     };
+    let app_a11y_prefix: &str = t(app_loc, I18N_KEY_DYN_LIVE_APP_A11Y);
     let a11y_label: String = if app_id.trim().is_empty() {
-        format!("{LIVE_APP_CARD_A11Y}: {display_title}")
+        format!("{app_a11y_prefix}: {display_title}")
     } else {
-        format!("{LIVE_APP_CARD_A11Y}: {display_title} ({app_id})")
+        format!("{app_a11y_prefix}: {display_title} ({app_id})")
     };
     let root_card: NodeId = view! {
         column {
@@ -2472,6 +2503,7 @@ fn mount_euv_dynamic_node(
 ) -> NodeId {
     let (app_state_sig, toast_sig): (Signal<BTreeMap<String, Value>>, Signal<String>) = signals;
     let (handlers, initial_state, repeat_locals, app_meta): DynamicNodeCtxMaps = ctx_maps;
+    let node_loc: AppLocale = state.active_locale_untracked();
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
@@ -3494,7 +3526,7 @@ fn mount_euv_dynamic_node(
             let init_label: String =
                 DynamicUiBlock::interpolate_template(label, init_merged.as_ref());
             let clean_label: String = if init_label.trim().is_empty() {
-                LIVE_BTN_FALLBACK_LABEL.to_string()
+                t(node_loc, I18N_KEY_SCHEDULES_BTN_RUN).to_string()
             } else {
                 init_label
             };
@@ -4184,7 +4216,7 @@ fn mount_euv_dynamic_node(
                 merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
             let expanded_title: String = DynamicUiBlock::interpolate_template(title, &init_merged);
             let clean_title: String = if expanded_title.trim().is_empty() {
-                COLLAPSIBLE_FALLBACK_TITLE.to_string()
+                t(node_loc, I18N_KEY_SCHEDULES_BTN_DETAILS).to_string()
             } else {
                 expanded_title
             };
@@ -4597,7 +4629,7 @@ fn mount_euv_dynamic_node(
             }
             if clamped_tick_ms > 0 {
                 schedule_canvas_game_tick(
-                    canvas_node,
+                    (ctx.clone(), canvas_node),
                     tick_handler_name.clone(),
                     clamped_tick_ms,
                     (w, h),
@@ -4655,9 +4687,9 @@ fn mount_euv_dynamic_node(
             ctx.bind_children(toggle_btn, move || -> Vec<NodeId> {
                 let is_running: bool = running_sig.get();
                 let lbl: String = if is_running {
-                    BTN_GAME_PAUSE.to_string()
+                    t(node_loc, I18N_KEY_SCHEDULES_BTN_PAUSE).to_string()
                 } else {
-                    BTN_GAME_PLAY.to_string()
+                    t(node_loc, I18N_KEY_COMMON_PLAY).to_string()
                 };
                 let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(live_tok);
                 vec![view! {
@@ -4676,7 +4708,7 @@ fn mount_euv_dynamic_node(
             let init_reset: Rc<BTreeMap<String, Value>> = Rc::clone(&initial_state);
             let reset_btn: NodeId = view! {
                 EuvButton {
-                    label: BTN_GAME_RESET.to_string()
+                    label: t(node_loc, I18N_KEY_COMMON_RESET).to_string()
                     tokens: live_tok
                     outline()
                     small()
@@ -4777,17 +4809,17 @@ fn mount_euv_dynamic_node(
                 merged_dynamic_state(&app_state_sig.get_untracked(), &repeat_locals);
             let resolved_title: String = DynamicUiBlock::interpolate_template(title, &init_merged);
             let display_title: String = if resolved_title.trim().is_empty() {
-                VIEWPORT3D_FALLBACK_TITLE.to_string()
+                t(node_loc, I18N_KEY_DYN_VIEWPORT3D_TITLE).to_string()
             } else {
                 resolved_title
             };
             let shape_val: Dynamic3dShape = *shape;
             let shape_label: &str = match shape_val {
-                Dynamic3dShape::Cube => SHAPE_LABEL_CUBE,
-                Dynamic3dShape::Octahedron => SHAPE_LABEL_OCTAHEDRON,
-                Dynamic3dShape::Sphere => SHAPE_LABEL_SPHERE,
-                Dynamic3dShape::Torus => SHAPE_LABEL_TORUS,
-                Dynamic3dShape::Pyramid => SHAPE_LABEL_PYRAMID,
+                Dynamic3dShape::Cube => t(node_loc, I18N_KEY_DYN_SHAPE_CUBE),
+                Dynamic3dShape::Octahedron => t(node_loc, I18N_KEY_DYN_SHAPE_OCTAHEDRON),
+                Dynamic3dShape::Sphere => t(node_loc, I18N_KEY_DYN_SHAPE_SPHERE),
+                Dynamic3dShape::Torus => t(node_loc, I18N_KEY_DYN_SHAPE_TORUS),
+                Dynamic3dShape::Pyramid => t(node_loc, I18N_KEY_DYN_SHAPE_PYRAMID),
             };
             let accent_override: Option<Color> = parse_dynamic_hex_color(accent_hex);
             let init_yaw: f32 = if *auto_rotate {
@@ -4883,7 +4915,7 @@ fn mount_euv_dynamic_node(
             });
             let reset_btn: NodeId = view! {
                 EuvButton {
-                    label: BTN_RESET_3D_VIEW.to_string()
+                    label: t(node_loc, I18N_KEY_DYN_BTN_RESET_3D_VIEW).to_string()
                     tokens: live_tok
                     outline()
                     small()
@@ -4951,7 +4983,7 @@ fn mount_euv_dynamic_node(
                     { canvas_node }
                     text {
                         style: hint_style
-                        { VIEWPORT3D_DRAG_HINT }
+                        { t(node_loc, I18N_KEY_DYN_VIEWPORT3D_DRAG_HINT) }
                     }
                 }
             };
@@ -5008,7 +5040,7 @@ fn dispatch_canvas_script_event(
 ///
 /// # Arguments
 ///
-/// - `NodeId` - Mounted canvas scene node handle.
+/// - `(Context, NodeId)` - Active UI context for scheduling timers and mounted canvas scene node handle.
 /// - `String` - Handler key invoked on each tick.
 /// - `u64` - Clamped tick interval in milliseconds (`16..=1000`).
 /// - `(f32, f32)` - Logical canvas dimensions `(width, height)`.
@@ -5016,7 +5048,7 @@ fn dispatch_canvas_script_event(
 /// - `DynamicNodeCtxMaps` - Shared handler registry, initial state, locals, and app metadata.
 /// - `AgentClientState` - Shared client state.
 fn schedule_canvas_game_tick(
-    canvas_node: NodeId,
+    (ctx, canvas_node): (Context, NodeId),
     handler_name: String,
     tick_ms: u64,
     dims: (f32, f32),
@@ -5024,8 +5056,8 @@ fn schedule_canvas_game_tick(
     ctx_maps: DynamicNodeCtxMaps,
     state: AgentClientState,
 ) {
-    let ctx: Context = Context::current();
     let scene: SceneHandle = ctx.get_scene().clone();
+    let next_ctx: Context = ctx.clone();
     let _: u64 = ctx.schedule_timeout(tick_ms, move || {
         let alive: bool = scene.with_read(
             |tree: &SceneTree| tree.get_node(canvas_node).is_some(),
@@ -5049,7 +5081,7 @@ fn schedule_canvas_game_tick(
             );
         }
         schedule_canvas_game_tick(
-            canvas_node,
+            (next_ctx, canvas_node),
             handler_name,
             tick_ms,
             dims,

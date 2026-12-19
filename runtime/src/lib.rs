@@ -71,6 +71,7 @@ use std::{
     },
     thread::{JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
     time::{Instant, SystemTime, UNIX_EPOCH},
+    vec::Drain,
 };
 use std::{
     borrow::Cow,
@@ -83,7 +84,7 @@ use std::{
     io::{self, Read},
     mem::take,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    path::{Component, Path, PathBuf},
+    path::{Component, Components, Path, PathBuf},
     pin::Pin,
     str::SplitWhitespace,
     sync::{
@@ -95,7 +96,11 @@ use std::{
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 use std::{
     fs::Permissions,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, PermissionsExt},
+        process::CommandExt,
+    },
 };
 
 use {
@@ -122,7 +127,11 @@ use {
         sync::{
             Semaphore,
             futures::Notified,
-            mpsc::{UnboundedReceiver, UnboundedSender, error::SendError, unbounded_channel},
+            mpsc::{
+                UnboundedReceiver, UnboundedSender,
+                error::{SendError, TryRecvError},
+                unbounded_channel,
+            },
         },
         task::{AbortHandle, block_in_place},
         time::{self, timeout},

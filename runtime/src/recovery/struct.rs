@@ -65,4 +65,7 @@ pub struct ColdStartRecoveryBundle {
     /// Persisted terminal session checkpoints with command history and running flags.
     #[serde(default)]
     pub(crate) terminal_sessions: Vec<TerminalSessionCheckpoint>,
+    /// Persisted sub-agent outcome delivery watermarks guaranteeing exactly-once delivery across restarts.
+    #[serde(default)]
+    pub(crate) delivery_watermarks: Vec<SubAgentDeliveryWatermark>,
 }

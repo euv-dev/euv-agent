@@ -421,6 +421,7 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
     let (mut desk_app, desk_state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(desk_spec, Some(home.join("desk")))
             .unwrap();
+    desk_state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut desk_app);
     let _: bool = desk_state.get_left_pane_open().set_if_changed(false);
     let _: FrameStats = settle_app_animations(&mut desk_app);
@@ -456,6 +457,7 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
     let (mut tab_app, tab_state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(tab_spec, Some(home.join("tab")))
             .unwrap();
+    tab_state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut tab_app);
     let _: Rect = click_a11y_target(&mut tab_app, SHELL_BTN_FILES);
     assert!(tab_state.get_mobile_files_drawer_open().get_untracked());
@@ -474,6 +476,7 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
     let (mut mob_app, mob_state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(mob_spec, Some(home.join("mob")))
             .unwrap();
+    mob_state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut mob_app);
     let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_MORE_ACTIONS);
     let _: Rect = click_a11y_target(&mut mob_app, SHELL_BTN_FILES);

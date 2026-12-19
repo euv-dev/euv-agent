@@ -94,24 +94,74 @@ pub const USER_SKILL_DIRS: [(&str, &str); 5] = [
 ];
 
 /// Workspace-relative MCP server configuration files scanned in read-only inspection mode.
-pub const WORKSPACE_MCP_CONFIG_FILES: [&str; 4] = [
+pub const WORKSPACE_MCP_CONFIG_FILES: [&str; 10] = [
     ".mcp.json",
     ".cursor/mcp.json",
     ".vscode/mcp.json",
     ".gemini/mcp.json",
+    ".gemini/mcp_config.json",
+    ".gemini/settings.json",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".kiro/settings/mcp.json",
+    ".trae/mcp.json",
 ];
 
 /// User-home relative MCP server configuration files scanned in read-only inspection mode.
-pub const USER_MCP_CONFIG_FILES: [&str; 8] = [
+pub const USER_MCP_CONFIG_FILES: [&str; 46] = [
+    ".gemini/config/mcp_config.json",
+    ".gemini/config/mcp.json",
     ".gemini/antigravity/mcp_config.json",
     ".gemini/antigravity-cli/mcp_config.json",
     ".gemini/settings.json",
     ".claude.json",
     ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/mcp.json",
     ".cursor/mcp.json",
     ".codex/mcp.json",
     ".codex/config.toml",
+    ".codeium/windsurf/mcp_config.json",
+    ".config/zed/settings.json",
+    ".config/opencode/opencode.json",
+    ".config/opencode/config.json",
+    ".kiro/settings/mcp.json",
+    ".trae/mcp.json",
+    ".hermes/config.yaml",
+    "Library/Application Support/Claude/claude_desktop_config.json",
+    "Library/Application Support/Code/User/mcp.json",
+    "Library/Application Support/Code/User/settings.json",
+    "Library/Application Support/Code - Insiders/User/mcp.json",
+    "Library/Application Support/Cursor/User/mcp.json",
+    "Library/Application Support/Trae/User/mcp.json",
+    "Library/Application Support/Trae CN/User/mcp.json",
+    "Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+    "Library/Application Support/Cursor/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+    "Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json",
+    "Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json",
+    ".config/Claude/claude_desktop_config.json",
+    ".config/Code/User/mcp.json",
+    ".config/Code/User/settings.json",
+    ".config/Code - Insiders/User/mcp.json",
+    ".config/Cursor/User/mcp.json",
+    ".config/Trae/User/mcp.json",
+    ".config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+    ".config/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json",
+    "AppData/Roaming/Claude/claude_desktop_config.json",
+    "AppData/Roaming/Code/User/mcp.json",
+    "AppData/Roaming/Code/User/settings.json",
+    "AppData/Roaming/Code - Insiders/User/mcp.json",
+    "AppData/Roaming/Cursor/User/mcp.json",
+    "AppData/Roaming/Trae/User/mcp.json",
+    "AppData/Roaming/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+    "AppData/Roaming/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json",
 ];
+
+/// User-home relative plugin directories whose direct subdirectories are scanned for MCP manifests.
+pub const USER_MCP_PLUGIN_DIRS: [&str; 2] = [".gemini/config/plugins", ".claude/plugins"];
+
+/// MCP configuration filenames recognized inside each user plugin directory.
+pub const MCP_PLUGIN_CONFIG_FILES: [&str; 2] = ["mcp_config.json", ".mcp.json"];
 
 /// Read-only transport label for command-spawned stdio MCP servers.
 pub const MCP_TRANSPORT_STDIO: &str = "stdio";
@@ -231,3 +281,6 @@ pub const SKILL_CATALOG_WINDOW_PCT_DEN: u64 = 100;
 
 /// Maximum UTF-8 character length retained per external skill description in the Tier 0 catalog.
 pub const SKILL_DESC_MAX_CHARS: usize = 1_024;
+
+/// Top-level YAML mapping keys containing MCP server tables.
+pub(crate) const YAML_MCP_ROOT_KEYS: [&str; 3] = ["mcp_servers", "mcpServers", "servers"];

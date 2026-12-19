@@ -103,6 +103,20 @@ impl ProgressiveContextState {
         }
     }
 
+    /// Extracts the first MCP server mapping from a YAML configuration file as a JSON object string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw UTF-8 YAML configuration text.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Serialized JSON map of server names to raw entries when present.
+    #[must_use]
+    pub fn extract_yaml_mcp_json(raw_yaml: &str) -> Option<String> {
+        extract_yaml_mcp_json(raw_yaml)
+    }
+
     /// Activates a previously discovered skill into Tier 1 with its on-demand Markdown body.
     ///
     /// # Arguments
@@ -329,15 +343,25 @@ impl ProgressiveContextState {
     #[must_use]
     pub fn mcp_summaries(&self, plugin_tools: &[PluginToolSpec]) -> Vec<LoadedMcpSummary> {
         let mut by_server: BTreeMap<String, LoadedMcpSummary> = BTreeMap::new();
+        let mut seen_scopes: BTreeMap<String, RuleScope> = BTreeMap::new();
         for srv in self.get_mcp_servers().iter() {
+            let key: String = srv.get_name().clone();
+            let scope: RuleScope = srv.get_scope();
+            let should_insert: bool = seen_scopes
+                .get(&key)
+                .is_none_or(|prev: &RuleScope| scope > *prev);
+            if !should_insert {
+                continue;
+            }
             let entry: LoadedMcpSummary = LoadedMcpSummary::new(
-                srv.get_name().clone(),
+                key.clone(),
                 srv.get_transport().clone(),
                 srv.get_command_or_url().clone(),
                 srv.get_source_path().clone(),
                 !srv.get_disabled(),
             );
-            let _: Option<LoadedMcpSummary> = by_server.insert(srv.get_name().clone(), entry);
+            let _: Option<RuleScope> = seen_scopes.insert(key.clone(), scope);
+            let _: Option<LoadedMcpSummary> = by_server.insert(key, entry);
         }
         for tool in plugin_tools.iter() {
             if let Some(DynamicToolTransport::McpBridge {

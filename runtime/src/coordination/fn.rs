@@ -157,6 +157,41 @@ pub(crate) fn build_coordination_tool_schemas() -> Vec<Value> {
                 (CKEY_FACT_KEY, JVAL_STRING, PDESC_CHARTER_FACT_KEY),
                 (CKEY_FACT_VALUE, JVAL_STRING, PDESC_CHARTER_FACT_VALUE),
                 (CKEY_CURRENT_FOCUS, JVAL_STRING, PDESC_CHARTER_FOCUS),
+                (
+                    CKEY_INVALIDATE_CONSTRAINT,
+                    JVAL_STRING,
+                    PDESC_CHARTER_INVALIDATE_CONSTRAINT,
+                ),
+                (
+                    CKEY_INVALIDATION_REASON,
+                    JVAL_STRING,
+                    PDESC_CHARTER_INVALIDATION_REASON,
+                ),
+                (
+                    CKEY_SUPERSEDE_DECISION,
+                    JVAL_STRING,
+                    PDESC_CHARTER_SUPERSEDE_DECISION,
+                ),
+                (
+                    CKEY_REPLACEMENT_DECISION,
+                    JVAL_STRING,
+                    PDESC_CHARTER_REPLACEMENT_DECISION,
+                ),
+                (
+                    CKEY_SUPERSEDE_REASON,
+                    JVAL_STRING,
+                    PDESC_CHARTER_SUPERSEDE_REASON,
+                ),
+                (
+                    CKEY_ADD_OPEN_QUESTION,
+                    JVAL_STRING,
+                    PDESC_CHARTER_ADD_OPEN_QUESTION,
+                ),
+                (
+                    CKEY_RESOLVE_OPEN_QUESTION,
+                    JVAL_STRING,
+                    PDESC_CHARTER_RESOLVE_OPEN_QUESTION,
+                ),
             ],
             &[],
         ),
@@ -192,6 +227,29 @@ pub(crate) fn build_coordination_tool_schemas() -> Vec<Value> {
             ],
             &[JKEY_TOOL],
         ),
+        build_coord_schema(
+            TOOL_TRANSCRIPT_SEARCH,
+            TOOL_DESC_TRANSCRIPT_SEARCH,
+            vec![
+                (JKEY_QUERY, JVAL_STRING, PDESC_TRANSCRIPT_QUERY),
+                (CKEY_SEGMENT_ID, JVAL_STRING, PDESC_TRANSCRIPT_SEGMENT_ID),
+                (JKEY_LIMIT, JVAL_INTEGER, PDESC_TRANSCRIPT_LIMIT),
+            ],
+            &[],
+        ),
+        build_coord_schema(
+            TOOL_TRANSCRIPT_READ,
+            TOOL_DESC_TRANSCRIPT_READ,
+            vec![
+                (CKEY_SEGMENT_ID, JVAL_STRING, PDESC_TRANSCRIPT_SEGMENT_ID),
+                (CKEY_START_TURN, JVAL_INTEGER, PDESC_TRANSCRIPT_START_TURN),
+                (CKEY_END_TURN, JVAL_INTEGER, PDESC_TRANSCRIPT_END_TURN),
+                (JKEY_START_LINE, JVAL_INTEGER, PDESC_TRANSCRIPT_START_LINE),
+                (JKEY_END_LINE, JVAL_INTEGER, PDESC_TRANSCRIPT_END_LINE),
+                (CKEY_MAX_CHARS, JVAL_INTEGER, PDESC_TRANSCRIPT_MAX_CHARS),
+            ],
+            &[],
+        ),
     ]
 }
 
@@ -214,6 +272,8 @@ pub(crate) fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSp
             | TOOL_EXPAND_TOOLSET
             | TOOL_TOOL_SEARCH
             | TOOL_MCP_INVOKE
+            | TOOL_TRANSCRIPT_SEARCH
+            | TOOL_TRANSCRIPT_READ
             | TOOL_LOAD_SKILL
             | TOOL_RENDER_EUV_UI
             | TOOL_GET_DYNAMIC_UI_STATE
@@ -593,6 +653,40 @@ pub(crate) fn execute_update_task_charter_tool(
     {
         let _: bool = charter.update_focus(focus);
     }
+    if let Some(retired) = args
+        .get(CKEY_INVALIDATE_CONSTRAINT)
+        .and_then(|v: &Value| v.as_str())
+    {
+        let reason: &str = args
+            .get(CKEY_INVALIDATION_REASON)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        let _: bool = charter.invalidate_constraint(retired, reason);
+    }
+    if let (Some(prev_dec), Some(next_dec)) = (
+        args.get(CKEY_SUPERSEDE_DECISION)
+            .and_then(|v: &Value| v.as_str()),
+        args.get(CKEY_REPLACEMENT_DECISION)
+            .and_then(|v: &Value| v.as_str()),
+    ) {
+        let reason: &str = args
+            .get(CKEY_SUPERSEDE_REASON)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        let _: bool = charter.supersede_decision(prev_dec, next_dec, reason);
+    }
+    if let Some(question) = args
+        .get(CKEY_ADD_OPEN_QUESTION)
+        .and_then(|v: &Value| v.as_str())
+    {
+        let _: bool = charter.add_open_question(question);
+    }
+    if let Some(question) = args
+        .get(CKEY_RESOLVE_OPEN_QUESTION)
+        .and_then(|v: &Value| v.as_str())
+    {
+        let _: bool = charter.resolve_open_question(question);
+    }
     let (done, total): (usize, usize) = charter.milestone_progress();
     let payload: Value = coord_json_obj(vec![
         (JKEY_OK, Value::Bool(true)),
@@ -650,11 +744,18 @@ pub(crate) fn execute_expand_toolset_tool_at_depth(
     }
     newly_unlocked.sort();
     expanded_domains.extend(newly_unlocked);
-    let payload: Value = coord_json_obj(vec![
+    let mut entries: Vec<(&str, Value)> = vec![
         (JKEY_OK, Value::Bool(!unlocked.is_empty())),
         (CKEY_UNLOCKED, Value::Array(unlocked)),
         (CKEY_DENIED, Value::Array(denied)),
-    ]);
+    ];
+    if matches!(entries.first(), Some((_, Value::Bool(true)))) {
+        entries.push((
+            JKEY_HINT,
+            Value::String(HINT_EXPAND_TOOLSET_DEFERRED.to_string()),
+        ));
+    }
+    let payload: Value = coord_json_obj(entries);
     to_string(&payload).unwrap_or_else(|_: Error| EMPTY_JSON_OBJ.to_string())
 }
 
@@ -1545,6 +1646,169 @@ pub(crate) fn evaluate_budget_tier(occupancy_pct: u8, compact_threshold_pct: u8)
     }
 }
 
+/// Evaluates the fiscal budget tier using [`CompactionWindowBudget`] (default `80%` threshold, preserving explicit overrides) for the given `retrieval_enabled` posture.
+///
+/// # Arguments
+///
+/// - `u8` - Current context window occupancy percentage (`0..=100`).
+/// - `u8` - Configured auto-compaction threshold percentage.
+/// - `bool` - Whether archived `transcript_search`/`transcript_read` retrieval is active.
+///
+/// # Returns
+///
+/// - `BudgetTier` - Active budget tier (`Normal`, `AggressiveFold`, or `CompactRequired`).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn evaluate_budget_tier_for_retrieval(
+    occupancy_pct: u8,
+    compact_threshold_pct: u8,
+    retrieval_enabled: bool,
+) -> BudgetTier {
+    let budget: CompactionWindowBudget =
+        CompactionWindowBudget::compute(100, 0, retrieval_enabled, compact_threshold_pct);
+    evaluate_budget_tier(occupancy_pct, budget.get_soft_threshold_pct())
+}
+
+/// Executes `transcript_search` against the thread's persisted archived transcript bundle in `data_dir`.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Persistent agent data directory (`None` for ephemeral sessions without retrieval).
+/// - `&str` - Owning conversation thread identifier.
+/// - `&Value` - Parsed `transcript_search` arguments object.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON tool result containing ranked `hits` and available `segments`, or an error payload.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn execute_transcript_search_tool(
+    data_dir: Option<&Path>,
+    thread_id: &str,
+    args: &Value,
+) -> String {
+    let Some(dir) = data_dir else {
+        return to_string(&coord_json_obj(vec![
+            (JKEY_OK, Value::Bool(false)),
+            (
+                JKEY_ERROR,
+                Value::String(ERR_TRANSCRIPT_ARCHIVE_UNAVAILABLE.to_string()),
+            ),
+        ]))
+        .unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+    };
+    let clean_tid: &str = if thread_id.trim().is_empty() {
+        DEFAULT_TRANSCRIPT_THREAD_ID
+    } else {
+        thread_id.trim()
+    };
+    let bundle: ArchivedTranscriptBundle = load_archived_transcript_bundle(dir, clean_tid);
+    let query: &str = args
+        .get(JKEY_QUERY)
+        .and_then(|v: &Value| v.as_str())
+        .unwrap_or("");
+    let seg_filter: Option<&str> = args.get(CKEY_SEGMENT_ID).and_then(|v: &Value| v.as_str());
+    let limit: usize = args
+        .get(JKEY_LIMIT)
+        .and_then(|v: &Value| v.as_u64())
+        .map(|n: u64| n as usize)
+        .unwrap_or(0);
+    let hits: Vec<Value> = search_archived_transcript(&bundle, query, seg_filter, limit)
+        .into_iter()
+        .map(|hit: TranscriptSearchHit| {
+            coord_json_obj(vec![
+                (CKEY_SEGMENT_ID, Value::String(hit.get_segment_id().clone())),
+                (CKEY_TURN_INDEX, Value::from(hit.get_turn_index())),
+                (CKEY_ROLE, Value::String(hit.get_role().clone())),
+                (CKEY_SCORE, Value::from(hit.get_score())),
+                (CKEY_SNIPPET, Value::String(hit.get_snippet().clone())),
+            ])
+        })
+        .collect();
+    let segments: Vec<Value> = list_archived_transcript_segments(&bundle);
+    to_string(&coord_json_obj(vec![
+        (JKEY_OK, Value::Bool(true)),
+        (CKEY_RETURNED, Value::from(hits.len())),
+        (CKEY_HITS, Value::Array(hits)),
+        (CKEY_SEGMENTS, Value::Array(segments)),
+    ]))
+    .unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
+/// Executes `transcript_read` against the thread's persisted archived transcript bundle in `data_dir`.
+///
+/// # Arguments
+///
+/// - `Option<&Path>` - Persistent agent data directory (`None` for ephemeral sessions without retrieval).
+/// - `&str` - Owning conversation thread identifier.
+/// - `&Value` - Parsed `transcript_read` arguments object.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON tool result containing bounded archived `content` and counts, or an error payload.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn execute_transcript_read_tool(
+    data_dir: Option<&Path>,
+    thread_id: &str,
+    args: &Value,
+) -> String {
+    let Some(dir) = data_dir else {
+        return to_string(&coord_json_obj(vec![
+            (JKEY_OK, Value::Bool(false)),
+            (
+                JKEY_ERROR,
+                Value::String(ERR_TRANSCRIPT_ARCHIVE_UNAVAILABLE.to_string()),
+            ),
+        ]))
+        .unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string());
+    };
+    let clean_tid: &str = if thread_id.trim().is_empty() {
+        DEFAULT_TRANSCRIPT_THREAD_ID
+    } else {
+        thread_id.trim()
+    };
+    let bundle: ArchivedTranscriptBundle = load_archived_transcript_bundle(dir, clean_tid);
+    let seg_id: Option<&str> = args.get(CKEY_SEGMENT_ID).and_then(|v: &Value| v.as_str());
+    let start_turn: Option<usize> = args
+        .get(CKEY_START_TURN)
+        .and_then(|v: &Value| v.as_u64())
+        .map(|n: u64| n as usize);
+    let end_turn: Option<usize> = args
+        .get(CKEY_END_TURN)
+        .and_then(|v: &Value| v.as_u64())
+        .map(|n: u64| n as usize);
+    let start_line: usize = args
+        .get(JKEY_START_LINE)
+        .and_then(|v: &Value| v.as_u64())
+        .map(|n: u64| n as usize)
+        .unwrap_or(0);
+    let end_line: usize = args
+        .get(JKEY_END_LINE)
+        .and_then(|v: &Value| v.as_u64())
+        .map(|n: u64| n as usize)
+        .unwrap_or(0);
+    let max_chars: usize = args
+        .get(CKEY_MAX_CHARS)
+        .and_then(|v: &Value| v.as_u64())
+        .map(|n: u64| n as usize)
+        .unwrap_or(0);
+    let payload: Value = match read_archived_transcript(
+        &bundle,
+        seg_id,
+        (start_turn, end_turn),
+        (start_line, end_line),
+        max_chars,
+    ) {
+        Ok(val) => val,
+        Err(err_msg) => coord_json_obj(vec![
+            (JKEY_OK, Value::Bool(false)),
+            (JKEY_ERROR, Value::String(err_msg)),
+        ]),
+    };
+    to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string())
+}
+
 /// Distills a stale tool result payload into a compact 1-line summary receipt while detecting OK vs ERR status.
 ///
 /// # Arguments
@@ -1689,12 +1953,37 @@ fn trim_oversized_llm_body(raw: &str, max_chars: usize) -> Option<String> {
 /// # Returns
 ///
 /// - `(Vec<LlmChatMessage>, u64)` - Compacted conversation sequence and estimated tokens saved.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[must_use]
 pub(crate) fn compact_llm_messages_with_charter(
     messages: &[LlmChatMessage],
     charter: &mut TaskCharter,
     keep_recent: usize,
+) -> (Vec<LlmChatMessage>, u64) {
+    compact_llm_messages_with_charter_and_archive(messages, charter, keep_recent, None, "")
+}
+
+/// Compacts older non-system messages while preserving `charter` and optionally archiving compacted turns to `archive_target` with a summary retrieval pointer.
+///
+/// # Arguments
+///
+/// - `&[LlmChatMessage]` - Ordered conversation message sequence.
+/// - `&mut TaskCharter` - Mutable session charter updated with compaction count.
+/// - `usize` - Minimum recent non-system messages retained verbatim.
+/// - `Option<(&Path, &str, u64)>` - Optional `(data_dir, thread_id, now_epoch_ms)` target persisting `older` turns before replacement.
+/// - `&str` - Compaction trigger label stored in archived segment metadata.
+///
+/// # Returns
+///
+/// - `(Vec<LlmChatMessage>, u64)` - Compacted conversation sequence and estimated tokens saved.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn compact_llm_messages_with_charter_and_archive(
+    messages: &[LlmChatMessage],
+    charter: &mut TaskCharter,
+    keep_recent: usize,
+    archive_target: Option<(&Path, &str, u64)>,
+    trigger: &str,
 ) -> (Vec<LlmChatMessage>, u64) {
     let sys_end: usize = messages
         .iter()
@@ -1750,6 +2039,14 @@ pub(crate) fn compact_llm_messages_with_charter(
     }
     let older: &[LlmChatMessage] = &body[..split_idx];
     let recent: &[LlmChatMessage] = &body[split_idx..];
+    let archived_pointer: Option<String> =
+        archive_target.and_then(|(data_dir, thread_id, now_ms): (&Path, &str, u64)| {
+            let entries: Vec<ArchivedTranscriptEntry> =
+                transcript_entries_from_llm_messages(older, 0);
+            append_archived_transcript_segment(data_dir, thread_id, trigger, entries, now_ms)
+                .ok()
+                .map(|seg: ArchivedTranscriptSegment| format_transcript_archive_pointer(&seg))
+        });
     let before_tokens: u64 = estimate_messages_tokens(older);
     charter.record_compaction();
     let mut summary_parts: Vec<String> = vec![format!(
@@ -1757,6 +2054,9 @@ pub(crate) fn compact_llm_messages_with_charter(
         older.len(),
         recent.len()
     )];
+    if let Some(pointer) = archived_pointer {
+        summary_parts.push(pointer);
+    }
     let charter_block: String = charter.render_compaction_section();
     if !charter_block.is_empty() {
         summary_parts.push(charter_block);
@@ -1793,7 +2093,37 @@ pub(crate) fn compact_llm_messages_with_charter(
     (out, before_tokens.saturating_sub(after_tokens))
 }
 
-/// Validates whether a workspace-relative path is free of null bytes and parent-directory traversal segments.
+/// Strips `ws_root` (or its canonicalized path) from an absolute `raw_path`, returning the workspace-relative remainder when `raw_path` resides inside the workspace.
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+/// - `&str` - Trimmed absolute candidate path supplied by a tool call.
+///
+/// # Returns
+///
+/// - `Option<String>` - Relative path inside `ws_root`, or `None` when outside `ws_root`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn strip_workspace_root_prefix(ws_root: &Path, raw_path: &str) -> Option<String> {
+    let canon_root: PathBuf = canonicalize_with_leaf(ws_root, Path::new("")).ok()?;
+    let canon_candidate: PathBuf = canonicalize_with_leaf(ws_root, Path::new(raw_path)).ok()?;
+    if !path_starts_with_normalized(&canon_candidate, &canon_root) {
+        return None;
+    }
+    let root_count: usize = canon_root.components().count();
+    let mut rel: PathBuf = PathBuf::new();
+    for comp in canon_candidate.components().skip(root_count) {
+        rel.push(comp.as_os_str());
+    }
+    let rel_str: String = rel.to_string_lossy().into_owned();
+    if !is_safe_workspace_rel_path(&rel_str) {
+        return None;
+    }
+    Some(rel_str)
+}
+
+/// Validates whether a workspace-relative path is free of null bytes, root prefixes, and parent-directory traversal segments.
 ///
 /// # Arguments
 ///
@@ -1808,7 +2138,10 @@ fn is_safe_workspace_rel_path(path: &str) -> bool {
         return false;
     }
     for comp in Path::new(path).components() {
-        if matches!(comp, Component::ParentDir) {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
             return false;
         }
     }
@@ -1833,20 +2166,37 @@ pub(crate) fn preflight_validate_tool_call(
     tool_name: &str,
     raw_args_json: &str,
 ) -> PreFlightValidationResult {
-    let (mut repaired, initial_compact): (Value, String) =
-        repair_tool_call_arguments(tool_name, raw_args_json);
-    let mut was_repaired: bool = raw_args_json.trim() != initial_compact.trim()
-        && !(raw_args_json.trim().is_empty() && initial_compact == EMPTY_JSON_OBJ);
-    if let Some(obj) = repaired.as_object_mut()
+    let (mut repaired, _initial_compact, mut was_repaired): (Value, String, bool) =
+        repair_tool_call_arguments_tracked(tool_name, raw_args_json);
+    if is_workspace_path_tool(tool_name)
+        && let Some(obj) = repaired.as_object_mut()
         && let Some(raw_path) = obj
             .get(JKEY_PATH)
             .and_then(|v: &Value| v.as_str())
             .map(str::to_string)
     {
-        let norm_path: String = normalize_lease_path(&raw_path);
-        if norm_path != raw_path && !raw_path.trim().is_empty() {
-            let _: Option<Value> = obj.insert(JKEY_PATH.to_string(), Value::String(norm_path));
-            was_repaired = true;
+        let trimmed_path: &str = raw_path.trim();
+        if !trimmed_path.is_empty() {
+            if Path::new(trimmed_path).is_absolute() {
+                let ws_root: PathBuf = engine.workspace_root();
+                if let Some(rel_path) = strip_workspace_root_prefix(&ws_root, trimmed_path) {
+                    let norm_path: String = normalize_lease_path(&rel_path);
+                    let _: Option<Value> =
+                        obj.insert(JKEY_PATH.to_string(), Value::String(norm_path));
+                    was_repaired = true;
+                }
+            } else {
+                let norm_path: String = normalize_lease_path(trimmed_path);
+                if norm_path != raw_path {
+                    let _: Option<Value> =
+                        obj.insert(JKEY_PATH.to_string(), Value::String(norm_path.clone()));
+                    let trivial_dot_or_slash: bool = trimmed_path == "."
+                        || trimmed_path.trim_start_matches("./").trim_end_matches('/') == norm_path;
+                    if !trivial_dot_or_slash {
+                        was_repaired = true;
+                    }
+                }
+            }
         }
     }
     let normalized_json: String =
@@ -2044,8 +2394,37 @@ pub(crate) fn build_subagent_work_contract(
         .set_constraints(charter.get_hard_constraints().clone())
         .set_relevant_facts(facts)
         .set_max_tool_rounds(max_rounds)
-        .set_token_budget(DEFAULT_WORK_CONTRACT_TOKEN_BUDGET);
+        .set_token_budget(DEFAULT_WORK_CONTRACT_TOKEN_BUDGET)
+        .set_charter_context(charter.render_worker_summary(DEFAULT_WORKER_CHARTER_MAX_TOKENS));
     contract
+}
+
+/// Formats a sub-agent's identity, role, custom prompt, and optional read-only directive block.
+///
+/// # Arguments
+///
+/// - `&SubAgentProfile` - Sanitized sub-agent profile supplying optional custom system prompt and read-only flag.
+/// - `&WorkContract` - Scoped work order for this sub-agent.
+///
+/// # Returns
+///
+/// - `String` - Formatted directive text.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn format_subagent_role_directive(clean: &SubAgentProfile, contract: &WorkContract) -> String {
+    let mut sys_parts: Vec<String> = Vec::new();
+    if !clean.get_system_prompt().is_empty() {
+        sys_parts.push(clean.get_system_prompt().clone());
+    }
+    sys_parts.push(format!(
+        "Sub-agent @{} | Role: {}",
+        contract.get_agent_name(),
+        contract.get_role().display_name()
+    ));
+    if contract.get_role().is_read_only() || clean.get_read_only() {
+        sys_parts.push(CONTRACT_READONLY_DIRECTIVE.to_string());
+    }
+    sys_parts.join("\n")
 }
 
 /// Builds isolated `[System, User]` LLM messages for a sub-agent strictly from its scoped [`WorkContract`] (60%–85% smaller than raw parent history).
@@ -2065,25 +2444,40 @@ pub(crate) fn build_subagent_messages_from_contract(
     contract: &WorkContract,
 ) -> Vec<LlmChatMessage> {
     let clean: SubAgentProfile = profile.sanitized();
-    let mut sys_parts: Vec<String> = Vec::new();
-    if !clean.get_system_prompt().is_empty() {
-        sys_parts.push(clean.get_system_prompt().clone());
-    }
-    sys_parts.push(format!(
-        "Sub-agent @{} | Role: {}",
-        contract.get_agent_name(),
-        contract.get_role().display_name()
-    ));
-    if contract.get_role().is_read_only() || clean.get_read_only() {
-        sys_parts.push(CONTRACT_READONLY_DIRECTIVE.to_string());
-    }
+    let directive: String = format_subagent_role_directive(&clean, contract);
     let user_body: String = format!(
         "Task: {}\n{}",
         contract.get_task_id(),
         contract.render_scoped_prompt()
     );
     vec![
-        LlmChatMessage::new(LlmMessageRole::System, sys_parts.join("\n")),
+        LlmChatMessage::new(LlmMessageRole::System, directive),
         LlmChatMessage::new(LlmMessageRole::User, user_body),
     ]
+}
+
+/// Builds a single `[User]` LLM message carrying both the sub-agent role directive and scoped [`WorkContract`] so a child sharing its parent's frozen prompt snapshot preserves a byte-identical leading `system` and `tools` KV-cache prefix.
+///
+/// # Arguments
+///
+/// - `&SubAgentProfile` - Sub-agent profile supplying optional custom system prompt.
+/// - `&WorkContract` - Scoped work order for this sub-agent.
+///
+/// # Returns
+///
+/// - `Vec<LlmChatMessage>` - Single `[User]` message containing role directive and contract details.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn build_subagent_user_messages_from_contract(
+    profile: &SubAgentProfile,
+    contract: &WorkContract,
+) -> Vec<LlmChatMessage> {
+    let clean: SubAgentProfile = profile.sanitized();
+    let directive: String = format_subagent_role_directive(&clean, contract);
+    let user_body: String = format!(
+        "{directive}\n\nTask: {}\n{}",
+        contract.get_task_id(),
+        contract.render_scoped_prompt()
+    );
+    vec![LlmChatMessage::new(LlmMessageRole::User, user_body)]
 }

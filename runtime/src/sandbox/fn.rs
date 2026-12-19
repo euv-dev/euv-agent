@@ -20,6 +20,194 @@ pub(crate) fn sandbox_now_ms() -> u64 {
     }
 }
 
+/// Returns whether OS-enforced sandbox isolation is required by default on the current host platform (`true` on macOS and Linux).
+///
+/// # Returns
+///
+/// - `bool` - `true` on desktop platforms with native OS sandbox wrappers (`macos`, `linux`).
+#[must_use]
+pub(crate) fn default_require_os_isolation() -> bool {
+    SB_DEFAULT_REQUIRE_OS_ISOLATION
+}
+
+/// Generates a collision-resistant per-process token combining PID, epoch nanoseconds, and a monotonic atomic sequence number.
+///
+/// # Returns
+///
+/// - `String` - Unique ASCII token safe for temporary directory and staging file names.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn next_unique_temp_token() -> String {
+    let pid: u32 = process::id();
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur: Duration| dur.as_nanos())
+        .unwrap_or(0);
+    let seq: u64 = SB_UNIQUE_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{pid}-{stamp}-{seq}")
+}
+
+/// Creates a private, owner-only temporary directory for a single sandboxed command execution.
+///
+/// # Returns
+///
+/// - `Result<PathBuf, String>` - Canonicalized private temporary directory path or creation error.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) fn create_private_sandbox_temp_dir() -> Result<PathBuf, String> {
+    let candidate: PathBuf =
+        env::temp_dir().join(format!("{SB_TEMP_DIR_PREFIX}-{}", next_unique_temp_token()));
+    fs::create_dir(&candidate)
+        .map_err(|err: io::Error| format!("{SB_ERR_TEMP_DIR_CREATE}: {err}"))?;
+    let perms: fs::Permissions = PermissionsExt::from_mode(0o700);
+    if let Err(err) = fs::set_permissions(&candidate, perms) {
+        let _: Result<(), io::Error> = fs::remove_dir_all(&candidate);
+        return Err(format!("{SB_ERR_TEMP_DIR_CREATE}: {err}"));
+    }
+    Ok(fs::canonicalize(&candidate).unwrap_or(candidate))
+}
+
+/// Strips Windows verbatim path prefixes (`\\?\` and `\\?\UNC\`) so prefix containment comparisons remain consistent.
+///
+/// # Arguments
+///
+/// - `&Path` - Candidate path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Path without a Windows verbatim prefix.
+#[must_use]
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(rest) = text.strip_prefix(SB_WIN_VERBATIM_UNC_PREFIX) {
+        return PathBuf::from(format!("\\\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(SB_WIN_VERBATIM_PREFIX) {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+/// Compares two path components using platform case semantics (case-insensitive on macOS and Windows, exact elsewhere).
+///
+/// # Arguments
+///
+/// - `&Component<'_>` - Left path component.
+/// - `&Component<'_>` - Right path component.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the components match under platform rules.
+#[must_use]
+fn path_component_eq_normalized(left: &Component<'_>, right: &Component<'_>) -> bool {
+    if SB_CASE_INSENSITIVE_PATHS
+        && let (Some(l_str), Some(r_str)) = (left.as_os_str().to_str(), right.as_os_str().to_str())
+    {
+        return l_str.to_lowercase() == r_str.to_lowercase();
+    }
+    left == right
+}
+
+/// Checks whether `target` is equal to or nested inside `root` using component-aware, platform-case-normalized matching.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized target path.
+/// - `&Path` - Canonicalized ancestor root path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when every component of `root` matches the corresponding leading component of `target`.
+#[must_use]
+pub(crate) fn path_starts_with_normalized(target: &Path, root: &Path) -> bool {
+    let mut target_iter: Components<'_> = target.components();
+    for root_comp in root.components() {
+        let Some(target_comp) = target_iter.next() else {
+            return false;
+        };
+        if !path_component_eq_normalized(&target_comp, &root_comp) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks whether two canonicalized paths denote the same location using platform-case-normalized component comparison.
+///
+/// # Arguments
+///
+/// - `&Path` - First canonicalized path.
+/// - `&Path` - Second canonicalized path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when both paths have identical component counts and matching components.
+#[must_use]
+pub(crate) fn paths_equal_normalized(left: &Path, right: &Path) -> bool {
+    let mut l_iter: Components<'_> = left.components();
+    let mut r_iter: Components<'_> = right.components();
+    loop {
+        match (l_iter.next(), r_iter.next()) {
+            (Some(lc), Some(rc)) => {
+                if !path_component_eq_normalized(&lc, &rc) {
+                    return false;
+                }
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Rejects writing through an existing hard-linked file (`nlink > 1` on Unix) so confined writes cannot mutate an outside alias.
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved destination path about to be overwritten or mutated.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when the file does not exist or has link count `<= 1`, or an error when hard-linked.
+pub(crate) fn reject_hardlink_on_write(path: &Path) -> Result<(), String> {
+    #[cfg(all(not(target_arch = "wasm32"), unix))]
+    {
+        if let Ok(meta) = fs::symlink_metadata(path)
+            && meta.file_type().is_file()
+            && MetadataExt::nlink(&meta) > 1
+        {
+            return Err(SB_ERR_HARDLINK.to_string());
+        }
+    }
+    #[cfg(not(all(not(target_arch = "wasm32"), unix)))]
+    let _: &Path = path;
+    Ok(())
+}
+
+/// Checks whether a directory entry (resolving any symlink) remains inside `canon_root`.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized workspace root directory.
+/// - `&Path` - Candidate directory entry path visited during traversal.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the entry is a non-symlink child or resolves strictly inside `canon_root`.
+#[must_use]
+pub(crate) fn is_path_within_canon_root(canon_root: &Path, candidate: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(candidate) else {
+        return false;
+    };
+    if !meta.file_type().is_symlink() {
+        return true;
+    }
+    match canonicalize_with_leaf(canon_root, candidate) {
+        Ok(resolved) => path_starts_with_normalized(&resolved, canon_root),
+        Err(_) => false,
+    }
+}
+
 /// Returns the normalized platform name matching compile-time target configuration.
 ///
 /// # Returns
@@ -168,8 +356,8 @@ pub(crate) fn canonicalize_with_leaf(base: &Path, raw: &Path) -> Result<PathBuf,
     if path_has_nul(base) || path_has_nul(raw) {
         return Err(SB_ERR_NUL_BYTE.to_string());
     }
-    let expanded: PathBuf = expand_tilde(raw)?;
-    let expanded_base: PathBuf = expand_tilde(base)?;
+    let expanded: PathBuf = strip_windows_verbatim_prefix(&expand_tilde(raw)?);
+    let expanded_base: PathBuf = strip_windows_verbatim_prefix(&expand_tilde(base)?);
     let mut joined: PathBuf = if expanded.as_os_str().is_empty() {
         expanded_base
     } else if expanded.is_absolute() {
@@ -215,8 +403,9 @@ pub(crate) fn canonicalize_with_leaf(base: &Path, raw: &Path) -> Result<PathBuf,
                         if path_has_nul(&target) {
                             return Err(SB_ERR_NUL_BYTE.to_string());
                         }
-                        let target_is_abs: bool = target.is_absolute();
-                        let mut target_tokens: Vec<PathToken> = tokenize_path(&target);
+                        let clean_target: PathBuf = strip_windows_verbatim_prefix(&target);
+                        let target_is_abs: bool = clean_target.is_absolute();
+                        let mut target_tokens: Vec<PathToken> = tokenize_path(&clean_target);
                         target_tokens.reverse();
                         for tok in target_tokens {
                             queue.push_front(tok);
@@ -231,18 +420,66 @@ pub(crate) fn canonicalize_with_leaf(base: &Path, raw: &Path) -> Result<PathBuf,
                         resolved = next;
                         normal_depth = normal_depth.saturating_add(1);
                     }
-                    Err(err) => {
-                        if err.kind() == io::ErrorKind::PermissionDenied {
+                    Err(err) => match err.kind() {
+                        io::ErrorKind::NotFound => {
+                            resolved = next;
+                            normal_depth = normal_depth.saturating_add(1);
+                        }
+                        io::ErrorKind::PermissionDenied => {
                             return Err(SB_ERR_PATH_PERMISSION.to_string());
                         }
-                        resolved = next;
-                        normal_depth = normal_depth.saturating_add(1);
-                    }
+                        io::ErrorKind::NotADirectory => {
+                            return Err(SB_ERR_NOT_A_DIR.to_string());
+                        }
+                        _ => {
+                            return Err(format!("{SB_ERR_PATH_IO}: {err}"));
+                        }
+                    },
                 }
             }
         }
     }
     Ok(resolved)
+}
+
+/// Resolves the optional `EUV_AGENT_DATA_DIR` environment directory path when configured.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Canonicalized data directory path when non-empty.
+#[must_use]
+pub(crate) fn resolve_agent_data_dir() -> Option<PathBuf> {
+    let raw: String = env::var(SB_ENV_EUV_AGENT_DATA_DIR).ok()?;
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path: PathBuf = PathBuf::from(trimmed);
+    Some(canonicalize_with_leaf(&path, Path::new("")).unwrap_or(path))
+}
+
+/// Returns `true` when `canonical` targets a `.git/config` file (matched case-insensitively).
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized path to inspect.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the final two segments are `.git` and `config`.
+#[must_use]
+pub(crate) fn is_git_config_path(canonical: &Path) -> bool {
+    let Some(file_name) = canonical.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    if !file_name.eq_ignore_ascii_case(SB_GIT_CONFIG_SEG) {
+        return false;
+    }
+    canonical
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(OsStr::to_str)
+        .is_some_and(|parent_name: &str| parent_name.eq_ignore_ascii_case(SB_GIT_DIR))
 }
 
 /// Checks whether a canonicalized path hits any default-denied sensitive directory, filename, or extension.
@@ -257,24 +494,40 @@ pub(crate) fn canonicalize_with_leaf(base: &Path, raw: &Path) -> Result<PathBuf,
 #[must_use]
 pub(crate) fn is_default_sensitive_path(canonical: &Path) -> bool {
     for abs in SB_DEFAULT_DENIED_ABS_PATHS {
-        if canonical.starts_with(Path::new(abs)) {
+        if path_starts_with_normalized(canonical, Path::new(abs)) {
             return true;
         }
+    }
+    if let Some(data_dir) = resolve_agent_data_dir()
+        && path_starts_with_normalized(canonical, &data_dir)
+    {
+        return true;
     }
     if let Some(home) = resolve_home_dir() {
         let base_home: PathBuf = canonicalize_with_leaf(&home, Path::new("")).unwrap_or(home);
         for sub in SB_DEFAULT_DENIED_HOME_SUBPATHS {
-            if canonical.starts_with(base_home.join(sub)) {
+            if path_starts_with_normalized(canonical, &base_home.join(sub)) {
                 return true;
             }
         }
     }
+    let mut prev_is_git: bool = false;
     for comp in canonical.components() {
         if let Component::Normal(seg) = comp
             && let Some(name) = seg.to_str()
-            && SB_DEFAULT_DENIED_COMPONENTS.contains(&name)
         {
-            return true;
+            if prev_is_git && name.eq_ignore_ascii_case(SB_GIT_HOOKS_SEG) {
+                return true;
+            }
+            if SB_DEFAULT_DENIED_COMPONENTS
+                .iter()
+                .any(|denied: &&str| denied.eq_ignore_ascii_case(name))
+            {
+                return true;
+            }
+            prev_is_git = name.eq_ignore_ascii_case(SB_GIT_DIR);
+        } else {
+            prev_is_git = false;
         }
     }
     if let Some(file_name) = canonical.file_name().and_then(|s: &OsStr| s.to_str()) {
@@ -407,6 +660,78 @@ pub(crate) fn split_shell_words(line: &str) -> Vec<String> {
         words.push(current);
     }
     words
+}
+
+/// Scans a raw shell command line for disallowed injection tokens using POSIX quoting rules (rejecting newlines anywhere, command or parameter expansions outside single quotes, and `;` outside quotes).
+///
+/// # Arguments
+///
+/// - `&str` - Trimmed raw shell command line.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - First matching forbidden token from `SB_SHELL_INJECTION_TOKENS`, or `None` when none appear in executable context.
+#[must_use]
+pub(crate) fn find_shell_injection_token(line: &str) -> Option<&'static str> {
+    let bytes: &[u8] = line.as_bytes();
+    let mut in_single: bool = false;
+    let mut in_double: bool = false;
+    let mut escaped: bool = false;
+    let mut idx: usize = 0;
+    while idx < bytes.len() {
+        let byte: u8 = bytes[idx];
+        if byte == b'\n' {
+            return Some(SB_SHELL_INJECTION_TOKENS[4]);
+        }
+        if byte == b'\r' {
+            return Some(SB_SHELL_INJECTION_TOKENS[5]);
+        }
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            idx += 1;
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            idx += 1;
+            continue;
+        }
+        if byte == b'\\' {
+            escaped = true;
+            idx += 1;
+            continue;
+        }
+        if byte == b'\'' && !in_double {
+            in_single = true;
+            idx += 1;
+            continue;
+        }
+        if byte == b'"' {
+            in_double = !in_double;
+            idx += 1;
+            continue;
+        }
+        if byte == b'`' {
+            return Some(SB_SHELL_INJECTION_TOKENS[2]);
+        }
+        if byte == b'$'
+            && let Some(&next) = bytes.get(idx + 1)
+        {
+            if next == b'(' {
+                return Some(SB_SHELL_INJECTION_TOKENS[0]);
+            }
+            if next == b'{' {
+                return Some(SB_SHELL_INJECTION_TOKENS[1]);
+            }
+        }
+        if byte == b';' && !in_double {
+            return Some(SB_SHELL_INJECTION_TOKENS[3]);
+        }
+        idx += 1;
+    }
+    None
 }
 
 /// Escapes a path or literal for safe inclusion inside a double-quoted macOS Seatbelt SBPL string.
@@ -549,8 +874,9 @@ pub(crate) fn kill_sandbox_child_tree(child: &mut Child) {
     let pid_text: String = child.id().to_string();
     #[cfg(unix)]
     {
-        let _: Result<ExitStatus, io::Error> = Command::new(UNIX_PKILL_BIN)
-            .args([SB_PKILL_SIGNAL, "-P", &pid_text])
+        let pgid_arg: String = format!("-{pid_text}");
+        let _: Result<ExitStatus, io::Error> = Command::new(SB_BIN_KILL)
+            .args(["-s", SB_KILL_SIG_NAME, "--", &pgid_arg])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -111,75 +111,23 @@ pub(crate) fn derive_clone_folder_name(url: &str) -> String {
     }
 }
 
-/// Reads at most `max_bytes` from `reader` into a byte vector while draining any remaining bytes so the child never blocks on a full pipe.
+/// Executes a shell or mainstream agent harness command inside `cwd` under `sandbox` with a hard wall-clock `timeout_dur`.
 ///
 /// # Arguments
 ///
-/// - `R` - Readable stdout or stderr pipe stream.
-/// - `usize` - Maximum retained byte count.
-///
-/// # Returns
-///
-/// - `Vec<u8>` - Captured prefix bytes.
-#[cfg(not(target_arch = "wasm32"))]
-fn read_bounded_stream<R>(mut reader: R, max_bytes: usize) -> Vec<u8>
-where
-    R: Read,
-{
-    let mut out: Vec<u8> = Vec::new();
-    let mut chunk: [u8; 8192] = [0u8; 8192];
-    loop {
-        match reader.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if out.len() < max_bytes {
-                    let take_n: usize = (max_bytes - out.len()).min(n);
-                    out.extend_from_slice(&chunk[..take_n]);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Terminates a timed-out shell child process and its Unix descendant tree so orphaned subprocesses cannot hold stdout/stderr pipes open.
-///
-/// # Arguments
-///
-/// - `&mut Child` - Running child process handle to terminate.
-#[cfg(not(target_arch = "wasm32"))]
-fn terminate_child_tree(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let pid_str: String = child.id().to_string();
-        let _: Result<ExitStatus, io::Error> = Command::new(UNIX_PKILL_BIN)
-            .arg("-KILL")
-            .arg("-P")
-            .arg(&pid_str)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    let _: Result<(), io::Error> = child.kill();
-    let _: Result<ExitStatus, io::Error> = child.wait();
-}
-
-/// Executes a shell or mainstream agent harness command inside `cwd` with a hard wall-clock `timeout_dur`, capturing stdout, stderr, exit code, and timing.
-///
-/// # Arguments
-///
+/// - `&SandboxEngine` - Enforcing sandbox engine (never bypassed by `PermissionMode::Yolo`).
 /// - `&Path` - Working directory for the spawned process.
 /// - `&str` - Raw command or prompt text.
 /// - `AgentHarnessKind` - Target harness (`Native` runs platform shell; others invoke CLI binary with permission flags).
-/// - `PermissionMode` - Active permission mode translated into CLI flags.
-/// - `Duration` - Maximum wall-clock execution budget before terminating the child tree.
+/// - `PermissionMode` - Active permission mode translated into CLI flags for non-native harnesses.
+/// - `Duration` - Maximum wall-clock execution budget before terminating the child process group.
 ///
 /// # Returns
 ///
-/// - `Result<CommandExecutionOutcome, String>` - Execution telemetry or spawn error.
+/// - `Result<CommandExecutionOutcome, String>` - Execution telemetry or fail-closed sandbox/spawn error.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn execute_shell_command_with_timeout(
+pub(crate) fn execute_shell_command_with_sandbox(
+    sandbox: &SandboxEngine,
     cwd: &Path,
     command: &str,
     harness: AgentHarnessKind,
@@ -190,64 +138,29 @@ pub(crate) fn execute_shell_command_with_timeout(
     if trimmed.is_empty() {
         return Err(ERR_EMPTY_COMMAND_INPUT.to_string());
     }
-    let (program, args): (String, Vec<String>) = build_harness_invocation(harness, mode, trimmed);
-    let started: Instant = Instant::now();
-    let mut child: Child = Command::new(&program)
-        .args(&args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err: io::Error| format!("failed to spawn `{program}`: {err}"))?;
-    let stdout_handle: Option<JoinHandle<Vec<u8>>> = child
-        .stdout
-        .take()
-        .map(|pipe: ChildStdout| spawn(move || read_bounded_stream(pipe, MAX_SHELL_CAPTURE_BYTES)));
-    let stderr_handle: Option<JoinHandle<Vec<u8>>> = child
-        .stderr
-        .take()
-        .map(|pipe: ChildStderr| spawn(move || read_bounded_stream(pipe, MAX_SHELL_CAPTURE_BYTES)));
-    let safe_timeout: Duration = timeout_dur.max(Duration::from_millis(50));
-    let mut timed_out: bool = false;
-    let mut final_status: Option<ExitStatus> = None;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                final_status = Some(status);
-                break;
-            }
-            Ok(None) => {
-                if started.elapsed() >= safe_timeout {
-                    timed_out = true;
-                    terminate_child_tree(&mut child);
-                    break;
-                }
-                sleep(Duration::from_millis(SHELL_COMMAND_POLL_INTERVAL_MS));
-            }
-            Err(_) => {
-                terminate_child_tree(&mut child);
-                break;
-            }
-        }
-    }
-    let stdout_bytes: Vec<u8> = stdout_handle
-        .and_then(|h: JoinHandle<Vec<u8>>| h.join().ok())
-        .unwrap_or_default();
-    let stderr_bytes: Vec<u8> = stderr_handle
-        .and_then(|h: JoinHandle<Vec<u8>>| h.join().ok())
-        .unwrap_or_default();
-    let elapsed_ms: u64 = started.elapsed().as_millis() as u64;
-    let exit_code: i32 = if timed_out {
-        SHELL_COMMAND_TIMEOUT_EXIT_CODE
+    let mut req: SandboxCommandRequest = if harness == AgentHarnessKind::Native {
+        SandboxCommandRequest::shell(trimmed.to_string())
     } else {
-        final_status
-            .and_then(|s: ExitStatus| s.code())
-            .unwrap_or(-1)
+        let (program, args): (String, Vec<String>) =
+            build_harness_invocation(harness, mode, trimmed);
+        SandboxCommandRequest::program(program, args)
     };
-    let stdout_str: String = String::from_utf8_lossy(&stdout_bytes).to_string();
-    let mut stderr_str: String = String::from_utf8_lossy(&stderr_bytes).to_string();
-    if timed_out {
+    let safe_timeout: Duration = timeout_dur.max(Duration::from_millis(50));
+    let _: &mut SandboxCommandRequest = req
+        .set_cwd(Some(cwd.to_path_buf()))
+        .set_timeout_override_ms(Some(safe_timeout.as_millis() as u64));
+    let out: SandboxCommandOutput =
+        sandbox
+            .execute_blocking(&req)
+            .map_err(|deny: SandboxDecision| {
+                format!(
+                    "sandbox denied ({}): {}",
+                    deny.get_rule(),
+                    deny.get_reason()
+                )
+            })?;
+    let mut stderr_str: String = out.get_stderr().clone();
+    if out.get_timed_out() {
         let note: String = format!(
             "Command timed out after {}ms and was terminated.",
             safe_timeout.as_millis()
@@ -262,34 +175,37 @@ pub(crate) fn execute_shell_command_with_timeout(
     Ok(CommandExecutionOutcome::new(
         trimmed.to_string(),
         cwd.to_string_lossy().to_string(),
-        exit_code,
-        stdout_str,
+        out.get_exit_code(),
+        out.get_stdout().clone(),
         stderr_str,
-        elapsed_ms,
+        out.get_elapsed_ms(),
         PermissionVerdict::Allow,
     ))
 }
 
-/// Executes a shell or mainstream agent harness command inside `cwd`, capturing stdout, stderr, exit code, and timing with bounded wall-clock protection.
+/// Executes a shell or mainstream agent harness command inside `cwd` under `sandbox` with the default timeout budget.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Working directory for the spawned process.
 /// - `&str` - Raw command or prompt text.
-/// - `AgentHarnessKind` - Target harness (`Native` runs platform shell; others invoke CLI binary with permission flags).
+/// - `AgentHarnessKind` - Target harness.
 /// - `PermissionMode` - Active permission mode translated into CLI flags.
 ///
 /// # Returns
 ///
-/// - `Result<CommandExecutionOutcome, String>` - Execution telemetry or spawn error.
+/// - `Result<CommandExecutionOutcome, String>` - Execution telemetry or spawn/sandbox error.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn execute_shell_command(
+pub(crate) fn execute_shell_command_sandboxed(
+    sandbox: &SandboxEngine,
     cwd: &Path,
     command: &str,
     harness: AgentHarnessKind,
     mode: PermissionMode,
 ) -> Result<CommandExecutionOutcome, String> {
-    execute_shell_command_with_timeout(
+    execute_shell_command_with_sandbox(
+        sandbox,
         cwd,
         command,
         harness,
@@ -298,10 +214,11 @@ pub(crate) fn execute_shell_command(
     )
 }
 
-/// WebAssembly fallback returning a clear peer-forwarding notice when local OS process execution is unavailable.
+/// WebAssembly fallback for sandboxed shell execution, instructing the caller to route through a paired native peer.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Unused sandbox engine on WebAssembly.
 /// - `&Path` - Unused working directory path on WebAssembly.
 /// - `&str` - Requested command text.
 /// - `AgentHarnessKind` - Target harness.
@@ -309,9 +226,10 @@ pub(crate) fn execute_shell_command(
 ///
 /// # Returns
 ///
-/// - `Result<CommandExecutionOutcome, String>` - Always returns an informative error directing execution to a connected peer.
+/// - `Result<CommandExecutionOutcome, String>` - Informative error directing execution to a connected peer.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn execute_shell_command(
+pub(crate) fn execute_shell_command_sandboxed(
+    _sandbox: &SandboxEngine,
     _cwd: &Path,
     _command: &str,
     _harness: AgentHarnessKind,
@@ -320,10 +238,96 @@ pub(crate) fn execute_shell_command(
     Err(ERR_WASM_REQUIRES_REMOTE_PEER.to_string())
 }
 
-/// Clones a Git repository safely into `workspace_root` using native `git clone`.
+/// Validates a `git clone` source URL against flag injection, disallowed remote helpers, `file://`/local path escapes, and network policy.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
+/// - `&str` - Trimmed repository URL or local path.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Safe normalized source argument passed after `--` to `git clone`.
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_git_clone_source(sandbox: &SandboxEngine, trimmed_url: &str) -> Result<String, String> {
+    if trimmed_url.is_empty() || trimmed_url.contains('\0') || trimmed_url.starts_with('-') {
+        return Err(ERR_GIT_CLONE_INVALID_URL.to_string());
+    }
+    let lower: String = trimmed_url.to_ascii_lowercase();
+    if lower.starts_with(GIT_EXT_SCHEME_PREFIX) {
+        return Err(ERR_GIT_CLONE_INVALID_URL.to_string());
+    }
+    if lower.starts_with(GIT_FILE_SCHEME_PREFIX) {
+        let rest: &str = &trimmed_url[GIT_FILE_SCHEME_PREFIX.len()..];
+        let local_str: &str = if rest.starts_with('/') {
+            rest
+        } else if rest.len() > GIT_FILE_LOCALHOST.len()
+            && rest[..GIT_FILE_LOCALHOST.len()].eq_ignore_ascii_case(GIT_FILE_LOCALHOST)
+            && rest.as_bytes()[GIT_FILE_LOCALHOST.len()] == b'/'
+        {
+            &rest[GIT_FILE_LOCALHOST.len()..]
+        } else {
+            return Err(ERR_GIT_CLONE_INVALID_URL.to_string());
+        };
+        let decision: SandboxDecision =
+            sandbox.check_path(Path::new(local_str), SandboxAccessKind::Read);
+        if !decision.is_allowed() {
+            return Err(format!(
+                "sandbox denied ({}): {}",
+                decision.get_rule(),
+                decision.get_reason()
+            ));
+        }
+        return Ok(decision
+            .try_get_resolved_path()
+            .map(|p: &Path| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| local_str.to_string()));
+    }
+    if let Some(host) = extract_url_host(trimmed_url) {
+        let network: SandboxNetworkPolicy = sandbox.policy().effective_network();
+        if !network.allows_host(&host) {
+            return Err(ERR_GIT_CLONE_NETWORK_DENIED.to_string());
+        }
+        return Ok(trimmed_url.to_string());
+    }
+    if trimmed_url.contains("://") {
+        return Err(ERR_GIT_CLONE_INVALID_URL.to_string());
+    }
+    let is_win_drive: bool = trimmed_url.len() >= 2
+        && trimmed_url.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed_url.as_bytes()[1] == b':';
+    if !is_win_drive
+        && let Some((lhs, _)) = trimmed_url.split_once(':')
+        && !lhs.contains('/')
+        && !lhs.contains('\\')
+    {
+        if lhs.is_empty() || trimmed_url.contains("::") {
+            return Err(ERR_GIT_CLONE_INVALID_URL.to_string());
+        }
+        let host: &str = lhs.rsplit('@').next().unwrap_or("");
+        let network: SandboxNetworkPolicy = sandbox.policy().effective_network();
+        if !network.allows_host(host) {
+            return Err(ERR_GIT_CLONE_NETWORK_DENIED.to_string());
+        }
+        return Ok(trimmed_url.to_string());
+    }
+    let decision: SandboxDecision =
+        sandbox.check_path(Path::new(trimmed_url), SandboxAccessKind::Read);
+    if !decision.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            decision.get_rule(),
+            decision.get_reason()
+        ));
+    }
+    Ok(trimmed_url.to_string())
+}
+
+/// Clones a Git repository safely into `workspace_root` under `sandbox`, blocking flag injection, unauthorized `file://`/local sources, and disallowed network hosts.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Workspace root directory.
 /// - `&str` - Repository URL or local bare repository path.
 /// - `Option<&str>` - Optional workspace-relative target folder name.
@@ -332,7 +336,8 @@ pub(crate) fn execute_shell_command(
 ///
 /// - `Result<CommandExecutionOutcome, String>` - Git clone stdout/stderr/exit status or safety error.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn execute_git_clone(
+pub(crate) fn execute_git_clone_with_sandbox(
+    sandbox: &SandboxEngine,
     workspace_root: &Path,
     url: &str,
     target_dir: Option<&str>,
@@ -341,38 +346,59 @@ pub(crate) fn execute_git_clone(
     if trimmed_url.is_empty() {
         return Err(ERR_EMPTY_COMMAND_INPUT.to_string());
     }
+    let safe_source: String = validate_git_clone_source(sandbox, trimmed_url)?;
     let folder_rel: String = target_dir
         .map(|val: &str| val.trim().to_string())
         .filter(|val: &String| !val.is_empty())
         .unwrap_or_else(|| derive_clone_folder_name(trimmed_url));
     let destination: PathBuf = resolve_workspace_path(workspace_root, &folder_rel)?;
-    let started: Instant = Instant::now();
-    let output: Output = Command::new(GIT_BIN)
-        .arg(GIT_SUBCMD_CLONE)
-        .arg(trimmed_url)
-        .arg(&destination)
-        .current_dir(workspace_root)
-        .output()
-        .map_err(|err: io::Error| format!("git clone spawn error: {err}"))?;
-    let elapsed_ms: u64 = started.elapsed().as_millis() as u64;
-    let exit_code: i32 = output.status.code().unwrap_or(-1);
-    let stdout_str: String = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr_str: String = String::from_utf8_lossy(&output.stderr).to_string();
+    let dst_decision: SandboxDecision = sandbox.check_path(&destination, SandboxAccessKind::Write);
+    if !dst_decision.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            dst_decision.get_rule(),
+            dst_decision.get_reason()
+        ));
+    }
+    let dest_str: String = destination.to_string_lossy().into_owned();
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        GIT_BIN.to_string(),
+        vec![
+            GIT_SUBCMD_CLONE.to_string(),
+            "--".to_string(),
+            safe_source,
+            dest_str,
+        ],
+    );
+    let _: &mut SandboxCommandRequest = req
+        .set_cwd(Some(workspace_root.to_path_buf()))
+        .set_timeout_override_ms(Some(DEFAULT_SHELL_COMMAND_TIMEOUT_SECS * 1000));
+    let out: SandboxCommandOutput =
+        sandbox
+            .execute_blocking(&req)
+            .map_err(|deny: SandboxDecision| {
+                format!(
+                    "sandbox denied ({}): {}",
+                    deny.get_rule(),
+                    deny.get_reason()
+                )
+            })?;
     Ok(CommandExecutionOutcome::new(
         format!("{GIT_BIN} {GIT_SUBCMD_CLONE} {trimmed_url} {folder_rel}"),
         workspace_root.to_string_lossy().to_string(),
-        exit_code,
-        stdout_str,
-        stderr_str,
-        elapsed_ms,
+        out.get_exit_code(),
+        out.get_stdout().clone(),
+        out.get_stderr().clone(),
+        out.get_elapsed_ms(),
         PermissionVerdict::Allow,
     ))
 }
 
-/// WebAssembly fallback for `git clone`, instructing the caller to route through a paired native peer.
+/// WebAssembly fallback for sandboxed `git clone`, instructing the caller to route through a paired native peer.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Unused sandbox engine on WebAssembly.
 /// - `&Path` - Unused workspace root on WebAssembly.
 /// - `&str` - Repository URL.
 /// - `Option<&str>` - Optional destination folder name.
@@ -381,7 +407,8 @@ pub(crate) fn execute_git_clone(
 ///
 /// - `Result<CommandExecutionOutcome, String>` - Informative peer-forwarding error.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn execute_git_clone(
+pub(crate) fn execute_git_clone_with_sandbox(
+    _sandbox: &SandboxEngine,
     _workspace_root: &Path,
     _url: &str,
     _target_dir: Option<&str>,

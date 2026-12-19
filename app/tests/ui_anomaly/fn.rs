@@ -1148,6 +1148,7 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     tab_spec.set_initial_scale(1.0);
     let (mut tab_app, tab_state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(tab_spec).unwrap();
+    tab_state.set_ui_locale(AppLocale::En);
     let tab_wid: WindowId = tab_app.get_window_state().get_id();
     let _: FrameStats = tab_app.step_frame().unwrap();
     tab_state.push_overlay(OverlayLayer::TabletHistoryDrawer);
@@ -1608,6 +1609,7 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
     spec.set_initial_scale(2.0);
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
     assert_eq!(state.get_chat_inspector_tab().get_untracked(), None);
     let skills: Vec<LoadedSkillSummary> = state.loaded_skill_summaries();
     assert!(
@@ -1844,6 +1846,7 @@ fn charter_inspector_chip_slash_commands_and_compaction_render_zero_anomalies() 
     spec.set_initial_scale(2.0);
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = app.step_frame().unwrap();
     let mut initial_charter: TaskCharter = state.get_task_charter().get_untracked();
     assert!(initial_charter.init_goal_if_empty("Deliver societal-rule multi-agent coordination"));
@@ -2042,6 +2045,7 @@ fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
         spec.set_initial_scale(1.0);
         let (mut app, state): (App, AgentClientState) =
             AgentClientState::create_app_for_platform(spec).unwrap();
+        state.set_ui_locale(AppLocale::En);
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe));
         let _: usize = settle_motion_frames(&mut app, 25);
@@ -2174,6 +2178,10 @@ fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
                 state.get_mobile_files_drawer_open().get_untracked(),
                 "right edge-swipe must open Right Files drawer on {width}x{height}"
             );
+            let right_files_a11y: &str = t(
+                state.active_locale_untracked(),
+                I18N_KEY_EXPLORER_A11Y_MOBILE_FILES,
+            );
             let right_bounds: Rect = app
                 .get_scene()
                 .with_read(
@@ -2182,7 +2190,7 @@ fn wave7_multi_viewport_light_dark_zero_anomalies_drawers_and_swipe_gestures() {
                             if node.get_alive()
                                 && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
                                     a.get_role() == A11yRole::Dialog
-                                        && a.get_label() == EXP_MOBILE_FILES_A11Y
+                                        && a.get_label() == right_files_a11y
                                 })
                             {
                                 return tree.node_screen_bounds(NodeId::new(
@@ -2286,6 +2294,7 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
     spec.set_initial_scale(1.0);
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
     app.dispatch_system_event(SystemEvent::SafeAreaChanged(SafeAreaInsets::new(
         28.0, 0.0, 20.0, 0.0,
     )));
@@ -2613,6 +2622,7 @@ fn wave8_chat_collapsed_code_empty_bubble_hidden_order_pretty_json_and_thinking(
             spec.set_initial_scale(1.0);
             let (mut app, state): (App, AgentClientState) =
                 AgentClientState::create_app_for_platform(spec).unwrap();
+            state.set_ui_locale(AppLocale::En);
             state.set_chat_output_level(ChatOutputLevel::FullProcess);
             if dark_mode {
                 state.toggle_theme_mode();

@@ -478,6 +478,7 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
 /// - `ThemeTokens` - Live theme tokens.
 /// - `bool` - Whether the pointer currently hovers over the button.
 /// - `bool` - Whether the pointer currently presses the button.
+/// - `bool` - Whether pointer hover is permitted to shift the button background fill.
 ///
 /// # Returns
 ///
@@ -487,12 +488,14 @@ fn resolve_icon_action_btn_paint(
     live_tok: ThemeTokens,
     is_hov: bool,
     is_press: bool,
+    allow_hover_bg: bool,
 ) -> (Color, Border, f32) {
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
+    let eff_hov: bool = allow_hover_bg && is_hov;
     let surface: SurfaceColors =
-        live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
-    let btn_bg: Color = if is_hov || is_press {
+        live_p.interaction_colors(InteractionRole::OutlineSurface, false, eff_hov, is_press);
+    let btn_bg: Color = if eff_hov || is_press {
         surface.get_bg()
     } else {
         live_p.get_background()
@@ -567,6 +570,7 @@ fn draw_overflow_dots_glyph(bounds: Rect, dl: &mut DisplayList, color: Color) {
 /// - `&str` - Accessible button label for screen readers and UI automation.
 /// - `f32` - Square button edge size in logical pixels.
 /// - `ThemeTokens` - Initial design tokens.
+/// - `bool` - Whether hovering shifts the button background fill (`false` for the desktop topbar).
 /// - `F` - Click event handler closure.
 ///
 /// # Returns
@@ -578,6 +582,7 @@ fn mount_custom_painted_action_btn<P, F>(
     a11y_label: &str,
     size_px: f32,
     tokens: ThemeTokens,
+    allow_hover_bg: bool,
     on_click: F,
 ) -> NodeId
 where
@@ -586,9 +591,21 @@ where
 {
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let (init_bg, init_border, init_radius): (Color, Border, f32) =
-        resolve_icon_action_btn_paint(init_tok, false, false);
-    let (init_hov_bg, _, _): (Color, Border, f32) =
-        resolve_icon_action_btn_paint(init_tok, true, false);
+        resolve_icon_action_btn_paint(init_tok, false, false, allow_hover_bg);
+    let init_hover_paint: Option<PaintStyle> = if allow_hover_bg {
+        let (init_hov_bg, _, _): (Color, Border, f32) =
+            resolve_icon_action_btn_paint(init_tok, true, false, true);
+        Some(
+            style! {
+                Paint::Radius(Length::Number(init_radius))
+                Paint::Background(init_hov_bg)
+                Paint::Border(Border::new(init_border.get_width(), init_border.get_color()))
+            }
+            .get_paint(),
+        )
+    } else {
+        None
+    };
     let icon_side: f32 = if size_px >= SHELL_ICON_BTN_SIZE_PX {
         SHELL_TOPBAR_ICON_PX
     } else {
@@ -605,11 +622,6 @@ where
         Paint::Border(Border::new(init_border.get_width(), init_border.get_color()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
-    };
-    let hover_style: Style = style! {
-        Paint::Radius(Length::Number(init_radius))
-        Paint::Background(init_hov_bg)
-        Paint::Border(Border::new(init_border.get_width(), init_border.get_color()))
     };
     let icon_style: Style = style! {
         Width::Size(Length::Number(icon_side))
@@ -670,7 +682,6 @@ where
     ctx.on_pointer_cancel(btn_node, move |_: &Event| {
         let _: bool = press_sig.set_if_changed(false);
     });
-    let hover_paint: PaintStyle = hover_style.get_paint();
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let (btn_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -678,15 +689,21 @@ where
             let is_hov: bool = hov_sig.get();
             let is_press: bool = press_sig.get();
             let (bg, border, radius): (Color, Border, f32) =
-                resolve_icon_action_btn_paint(live_tok, is_hov, is_press);
-            let (hov_bg, hov_border, _): (Color, Border, f32) =
-                resolve_icon_action_btn_paint(live_tok, true, false);
-            let next_hover: PaintStyle = style! {
-                Paint::Radius(Length::Number(radius))
-                Paint::Background(hov_bg)
-                Paint::Border(Border::new(hov_border.get_width(), hov_border.get_color()))
-            }
-            .get_paint();
+                resolve_icon_action_btn_paint(live_tok, is_hov, is_press, allow_hover_bg);
+            let next_hover: Option<PaintStyle> = if allow_hover_bg {
+                let (hov_bg, hov_border, _): (Color, Border, f32) =
+                    resolve_icon_action_btn_paint(live_tok, true, false, true);
+                Some(
+                    style! {
+                        Paint::Radius(Length::Number(radius))
+                        Paint::Background(hov_bg)
+                        Paint::Border(Border::new(hov_border.get_width(), hov_border.get_color()))
+                    }
+                    .get_paint(),
+                )
+            } else {
+                None
+            };
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(btn_node) {
@@ -696,7 +713,7 @@ where
                             .set_background(Some(bg))
                             .set_border(border)
                             .set_radius(CornerRadius::all(radius));
-                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        let _: &mut SceneNode = node.set_hover_style(next_hover);
                         tree.mark_dirty(btn_node, DIRTY_PAINT);
                     }
                     tree.mark_dirty(icon_node, DIRTY_PAINT);
@@ -708,7 +725,7 @@ where
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn_node) {
-                let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut SceneNode = node.set_hover_style(init_hover_paint);
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
             UiThemeState::mark_owned(tree, &[btn_node]);
@@ -753,17 +770,58 @@ where
         a11y_label,
         size_px,
         tokens,
+        true,
         on_click,
     )
 }
 
-/// Mounts a persistent square header overflow (`⋯`) button with identical `OutlineSurface` hover, press, and theme transitions.
+/// Mounts a top-bar square icon action button whose hover background change is disabled on desktop platforms.
+///
+/// # Arguments
+///
+/// - `AppIconGlyph` - Vector icon to render inside the button.
+/// - `&str` - Accessible button label for screen readers and UI automation.
+/// - `f32` - Square button edge size in logical pixels.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - Whether hovering shifts the button background fill.
+/// - `F` - Click event handler closure.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted top-bar icon button handle.
+#[must_use]
+fn mount_topbar_icon_action_btn<F>(
+    glyph: AppIconGlyph,
+    a11y_label: &str,
+    size_px: f32,
+    tokens: ThemeTokens,
+    allow_hover_bg: bool,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&Event) + 'static,
+{
+    mount_custom_painted_action_btn(
+        move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+            let fg: Color = live_tok.get_palette().get_foreground();
+            draw_app_icon_glyph(glyph, bounds, dl, fg);
+        },
+        a11y_label,
+        size_px,
+        tokens,
+        allow_hover_bg,
+        on_click,
+    )
+}
+
+/// Mounts a persistent square header overflow (`⋯`) button with optional `OutlineSurface` hover background, press feedback, and theme transitions.
 ///
 /// # Arguments
 ///
 /// - `&str` - Accessible button label for screen readers and UI automation.
 /// - `f32` - Square button edge size in logical pixels.
 /// - `ThemeTokens` - Initial design tokens.
+/// - `bool` - Whether hovering shifts the button background fill.
 /// - `F` - Click event handler closure.
 ///
 /// # Returns
@@ -774,6 +832,7 @@ fn mount_overflow_action_btn<F>(
     a11y_label: &str,
     size_px: f32,
     tokens: ThemeTokens,
+    allow_hover_bg: bool,
     on_click: F,
 ) -> NodeId
 where
@@ -787,6 +846,7 @@ where
         a11y_label,
         size_px,
         tokens,
+        allow_hover_bg,
         on_click,
     )
 }
@@ -939,9 +999,10 @@ pub(crate) fn mount_compact_config_modal(
     let on_close = move |_: &Event| {
         st_close.close_overlay(layer);
     };
+    let loc: AppLocale = state.active_locale_untracked();
     let close_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Close,
-        EXP_BTN_CLOSE_MODAL,
+        t(loc, I18N_KEY_EXPLORER_CLOSE),
         shell_modal_close_btn_size_px(init_vp_w),
         init_tok,
         on_close,
@@ -955,7 +1016,6 @@ pub(crate) fn mount_compact_config_modal(
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
     };
-    let loc: AppLocale = state.active_locale_untracked();
     let visible_title: String = match layer {
         OverlayLayer::SettingsModal => t(loc, I18N_KEY_SHELL_MODAL_SETTINGS).to_string(),
         OverlayLayer::CommandPalette => t(loc, I18N_KEY_PALETTE_TITLE).to_string(),
@@ -1194,9 +1254,11 @@ pub(crate) fn mount_compact_config_modal(
             handle_z.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
-                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_z_index() != next_z {
+                            let _: &mut LayoutStyle = layout.set_z_index(next_z);
+                            tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        }
                     }
                 },
                 (),
@@ -1465,9 +1527,11 @@ pub(crate) fn mount_fullscreen_overlay(
             handle_z.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
-                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_z_index() != next_z {
+                            let _: &mut LayoutStyle = layout.set_z_index(next_z);
+                            tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        }
                     }
                 },
                 (),
@@ -1488,9 +1552,11 @@ pub(crate) fn mount_fullscreen_overlay(
             handle_safe.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(surface_node) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
-                        tree.mark_dirty(surface_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_pad);
+                            tree.mark_dirty(surface_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                 },
                 (),
@@ -2093,9 +2159,11 @@ pub(crate) fn mount_slide_over_drawer(
             handle_z.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
-                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_z_index() != next_z {
+                            let _: &mut LayoutStyle = layout.set_z_index(next_z);
+                            tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        }
                     }
                 },
                 (),
@@ -2751,9 +2819,11 @@ pub(crate) fn mount_responsive_files_drawer(
             handle_z.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(backdrop) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_z_index(next_z);
-                        tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_z_index() != next_z {
+                            let _: &mut LayoutStyle = layout.set_z_index(next_z);
+                            tree.mark_dirty(backdrop, DIRTY_PAINT);
+                        }
                     }
                 },
                 (),
@@ -2947,7 +3017,7 @@ pub(crate) fn mount_tablet_history_drawer(state: &AgentClientState, tokens: Them
         DrawerSide::Left,
         (
             t(loc, I18N_KEY_SHELL_DRAWER_HISTORY),
-            SHELL_DRAWER_HISTORY_TITLE,
+            t(loc, I18N_KEY_SHELL_DRAWER_HISTORY),
             SHELL_OVERLAY_TABLET_HISTORY,
         ),
         history_body,
@@ -3258,7 +3328,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             row {
                 style: opt_row_style
                 role: A11yRole::Button
-                a11y_label: SHELL_PICKER_LOCAL_TITLE.to_string()
+                a11y_label: local_title_txt.to_string()
                 on_click: on_local
                 row {
                     style: local_box_style
@@ -3347,7 +3417,8 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             let paint_pc = move |bounds: Rect, dl: &mut DisplayList| {
                 draw_remote_pc_monitor_icon(bounds, dl, pc_icon_fg);
             };
-            let pc_a11y: String = format!("{SHELL_BTN_NEW_CHAT} {pc_name}");
+            let pc_a11y: String =
+                format!("{} {pc_name}", t(picker_loc, I18N_KEY_SHELL_BTN_NEW_CHAT));
             let pc_row: NodeId = view! {
                 row {
                     style: opt_row_style
@@ -3469,7 +3540,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             row {
                 style: footer_btn_style
                 role: A11yRole::Button
-                a11y_label: SHELL_PICKER_PAIR_NEW.to_string()
+                a11y_label: pair_new_lbl.to_string()
                 on_click: on_pair_new
                 canvas {
                     style: local_icon_style
@@ -3985,7 +4056,7 @@ fn mount_header_overflow_popover(
             let item: NodeId = mount_header_overflow_item(
                 AppIconGlyph::Files,
                 t(cur_loc, I18N_KEY_SHELL_BTN_FILES),
-                SHELL_BTN_FILES,
+                t(cur_loc, I18N_KEY_SHELL_BTN_FILES),
                 live_tok,
                 move |_: &Event| {
                     let _: bool = open_sig.set_if_changed(false);
@@ -3998,7 +4069,7 @@ fn mount_header_overflow_popover(
         let export_item: NodeId = mount_header_overflow_item(
             AppIconGlyph::Export,
             t(cur_loc, I18N_KEY_EXPORT_BTN),
-            SHELL_BTN_EXPORT,
+            t(cur_loc, I18N_KEY_EXPORT_BTN),
             live_tok,
             move |_: &Event| {
                 let _: bool = open_sig.set_if_changed(false);
@@ -4014,7 +4085,7 @@ fn mount_header_overflow_popover(
             let pal_item: NodeId = mount_header_overflow_item(
                 AppIconGlyph::Palette,
                 t(cur_loc, I18N_KEY_SHELL_BTN_PALETTE),
-                SHELL_BTN_PALETTE,
+                t(cur_loc, I18N_KEY_SHELL_BTN_PALETTE),
                 live_tok,
                 move |_: &Event| {
                     let _: bool = open_sig.set_if_changed(false);
@@ -4038,7 +4109,7 @@ fn mount_header_overflow_popover(
         let theme_item: NodeId = mount_header_overflow_item(
             theme_glyph,
             theme_label,
-            SHELL_BTN_THEME,
+            t(cur_loc, I18N_KEY_SHELL_BTN_THEME),
             live_tok,
             move |_: &Event| {
                 let _: bool = open_sig.set_if_changed(false);
@@ -4449,9 +4520,12 @@ pub(crate) fn mount_workspace_header(
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let action_btn_sz: f32 = shell_action_btn_size_px(vp_mode);
+    let allow_topbar_hover_bg: bool =
+        vp_mode != WorkspaceViewportMode::Desktop && state.active_device_platform().is_mobile();
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_title_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let active_thread_title_sig: Signal<String> = state.get_active_thread_title();
+    let hdr_loc: AppLocale = state.active_locale_untracked();
     let title_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let build_context_title = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -4523,8 +4597,6 @@ pub(crate) fn mount_workspace_header(
     };
     let home_idle: SurfaceColors =
         pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
-    let home_hov: SurfaceColors =
-        pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
     let home_btn_style: Style = style! {
         Height::Size(Length::Number(brand_target_h))
         Flex::Direction(FlexDirection::Row)
@@ -4538,9 +4610,18 @@ pub(crate) fn mount_workspace_header(
         Layout::Overflow(Overflow::Hidden)
         Interact::Cursor(CursorIcon::Pointer)
     };
-    let home_hover_style: Style = style! {
-        Paint::Radius(Length::Number(geo.get_radius_md()))
-        Paint::Background(home_hov.get_bg())
+    let home_hover_paint: Option<PaintStyle> = if allow_topbar_hover_bg {
+        let home_hov: SurfaceColors =
+            pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+        Some(
+            style! {
+                Paint::Radius(Length::Number(geo.get_radius_md()))
+                Paint::Background(home_hov.get_bg())
+            }
+            .get_paint(),
+        )
+    } else {
+        None
     };
     let st_home: AgentClientState = state.clone();
     let on_home_click = move |_: &Event| {
@@ -4550,7 +4631,7 @@ pub(crate) fn mount_workspace_header(
         row {
             style: home_btn_style
             role: A11yRole::Button
-            a11y_label: SHELL_BTN_HOME_CHAT.to_string()
+            a11y_label: t(hdr_loc, I18N_KEY_SHELL_BTN_HOME_CHAT).to_string()
             on_click: on_home_click
             { brand_badge }
             { title_host }
@@ -4583,15 +4664,22 @@ pub(crate) fn mount_workspace_header(
             let lg: ThemeGeometry = live_tok.get_geometry();
             let is_hov: bool = home_hov_sig.get();
             let is_press: bool = home_press_sig.get();
+            let eff_hov: bool = allow_topbar_hover_bg && is_hov;
             let surf: SurfaceColors =
-                lp.interaction_colors(InteractionRole::GhostSurface, false, is_hov, is_press);
-            let hov_surf: SurfaceColors =
-                lp.interaction_colors(InteractionRole::GhostSurface, false, true, false);
-            let next_hover: PaintStyle = style! {
-                Paint::Radius(Length::Number(lg.get_radius_md()))
-                Paint::Background(hov_surf.get_bg())
-            }
-            .get_paint();
+                lp.interaction_colors(InteractionRole::GhostSurface, false, eff_hov, is_press);
+            let next_hover: Option<PaintStyle> = if allow_topbar_hover_bg {
+                let hov_surf: SurfaceColors =
+                    lp.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+                Some(
+                    style! {
+                        Paint::Radius(Length::Number(lg.get_radius_md()))
+                        Paint::Background(hov_surf.get_bg())
+                    }
+                    .get_paint(),
+                )
+            } else {
+                None
+            };
             home_scene.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(brand_node) {
@@ -4600,7 +4688,7 @@ pub(crate) fn mount_workspace_header(
                             .get_mut_paint()
                             .set_background(Some(surf.get_bg()))
                             .set_radius(CornerRadius::all(lg.get_radius_md()));
-                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                        let _: &mut SceneNode = node.set_hover_style(next_hover);
                         tree.mark_dirty(brand_node, DIRTY_PAINT);
                     }
                 },
@@ -4608,11 +4696,10 @@ pub(crate) fn mount_workspace_header(
             );
         })
     });
-    let home_hover_paint: PaintStyle = home_hover_style.get_paint();
     ctx_home.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(brand_node) {
-                let _: &mut SceneNode = node.set_hover_style(Some(home_hover_paint));
+                let _: &mut SceneNode = node.set_hover_style(home_hover_paint);
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
             tree.attach_scope(brand_node, home_scope);
@@ -4634,22 +4721,24 @@ pub(crate) fn mount_workspace_header(
     } else {
         AppIconGlyph::Menu
     };
-    let history_btn: NodeId = mount_icon_action_btn(
+    let history_btn: NodeId = mount_topbar_icon_action_btn(
         left_glyph,
-        SHELL_BTN_HISTORY,
+        t(hdr_loc, I18N_KEY_SHELL_BTN_HISTORY),
         action_btn_sz,
         tokens,
+        allow_topbar_hover_bg,
         on_left_toggle,
     );
     let perm_sig: Signal<PermissionPolicy> = state.get_permission_policy();
     let build_yolo_indicator = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = title_locale_sig.get();
         if !perm_sig.get().get_mode().is_yolo() {
             return Vec::new();
         }
         let badge: NodeId = view! {
             EuvBadge {
-                label: SHELL_BADGE_YOLO_ACTIVE.to_string()
+                label: t(cur_loc, I18N_KEY_APPROVAL_YOLO).to_string()
                 tokens: live_tok
                 tone: EuvTone::Warning
             }
@@ -4676,11 +4765,12 @@ pub(crate) fn mount_workspace_header(
             navigate_home_to_chat(&st_new_top);
         }
     };
-    let new_chat_btn: NodeId = mount_icon_action_btn(
+    let new_chat_btn: NodeId = mount_topbar_icon_action_btn(
         AppIconGlyph::Plus,
-        SHELL_BTN_NEW_CHAT,
+        t(hdr_loc, I18N_KEY_SHELL_BTN_NEW_CHAT),
         action_btn_sz,
         init_tok,
+        allow_topbar_hover_bg,
         on_new_top,
     );
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
@@ -4691,6 +4781,7 @@ pub(crate) fn mount_workspace_header(
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = title_locale_sig.get();
         let snaps: Vec<PluginStatusSnapshot> = snaps_hdr_sig.get();
         let explorer_on: bool = snaps.iter().any(|s: &PluginStatusSnapshot| {
             s.get_manifest().get_id() == PLUGIN_ID_BUILTIN_EXPLORER && s.get_enabled()
@@ -4711,11 +4802,12 @@ pub(crate) fn mount_workspace_header(
                 }
             }
         };
-        let files_btn: NodeId = mount_icon_action_btn(
+        let files_btn: NodeId = mount_topbar_icon_action_btn(
             AppIconGlyph::Files,
-            SHELL_BTN_FILES,
+            t(cur_loc, I18N_KEY_SHELL_BTN_FILES),
             action_btn_sz,
             live_tok,
+            allow_topbar_hover_bg,
             on_right_toggle,
         );
         vec![files_btn]
@@ -4736,9 +4828,10 @@ pub(crate) fn mount_workspace_header(
         let _: bool = overflow_open_sig.set_if_changed(!cur);
     };
     let overflow_btn: NodeId = mount_overflow_action_btn(
-        SHELL_BTN_MORE_ACTIONS,
+        t(hdr_loc, I18N_KEY_SHELL_BTN_MORE_ACTIONS),
         action_btn_sz,
         init_tok,
+        allow_topbar_hover_bg,
         on_overflow_toggle,
     );
     let left_group_style: Style = style! {
@@ -4837,10 +4930,12 @@ pub(crate) fn mount_workspace_header(
             }
         }
     };
+    let mut left_group: NodeId = NodeId::default();
     let header_row: NodeId = view! {
         row {
             style: header_style
             row {
+                node_ref: left_group
                 style: left_group_style
                 { history_btn }
                 { brand_node }
@@ -4870,7 +4965,12 @@ pub(crate) fn mount_workspace_header(
     let is_mobile_platform: bool = state.active_device_platform().is_mobile();
     if !is_mobile_platform {
         let last_hdr_click_ms: Rc<Cell<u64>> = Rc::new(Cell::new(0));
-        ctx_hdr.on_click(header_row, move |_: &Event| {
+        ctx_hdr.on_click(header_row, move |ev: &Event| {
+            let target: NodeId = ev.get_target();
+            if target != header_row && target != left_group {
+                last_hdr_click_ms.set(0);
+                return;
+            }
             let now_ms: u64 = current_epoch_ms();
             let prev_ms: u64 = last_hdr_click_ms.get();
             if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 380 {
@@ -4964,11 +5064,17 @@ pub(crate) fn mount_workspace_header(
             }
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
-            let next_home_hover: PaintStyle = style! {
-                Paint::Radius(Length::Number(lg.get_radius_md()))
-                Paint::Background(lp.get_accent())
-            }
-            .get_paint();
+            let next_home_hover: Option<PaintStyle> = if allow_topbar_hover_bg {
+                Some(
+                    style! {
+                        Paint::Radius(Length::Number(lg.get_radius_md()))
+                        Paint::Background(lp.get_accent())
+                    }
+                    .get_paint(),
+                )
+            } else {
+                None
+            };
             handle_hdr_theme.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(header_row) {
@@ -4979,7 +5085,7 @@ pub(crate) fn mount_workspace_header(
                         tree.mark_dirty(header_row, DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(brand_node) {
-                        let _: &mut SceneNode = node.set_hover_style(Some(next_home_hover));
+                        let _: &mut SceneNode = node.set_hover_style(next_home_hover);
                         tree.mark_dirty(brand_node, DIRTY_PAINT);
                     }
                 },
@@ -5380,8 +5486,13 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
             match st_preview.build_sanitized_export_payload(format) {
                 Ok(payload) => {
                     let raw: String = payload.as_str().to_string();
+                    let stats_summary: String = payload.stats().summary_text();
                     (
-                        format!("0 secrets leaked · {}", payload.stats().summary_text()),
+                        t_replace(
+                            cur_loc,
+                            I18N_KEY_SHELL_STATUS_ZERO_SECRETS,
+                            &[(I18N_PH_DETAIL, stats_summary.as_str())],
+                        ),
                         raw.clone(),
                         raw,
                     )
@@ -7212,7 +7323,19 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let ov_stack_exit_sig: Signal<Vec<OverlayLayer>> = state.get_overlay_stack();
     let scene_ov_exit: SceneHandle = ctx.get_scene().clone();
     let ctx_back_eff: Context = ctx.clone();
+    let st_life_bg: AgentClientState = state.clone();
+    let st_life_inact: AgentClientState = state.clone();
+    let st_life_term: AgentClientState = state.clone();
     let (global_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: SystemEventSubscription = SystemEventSubscription::on_background(move || {
+            st_life_bg.flush_persistent_state_for_lifecycle();
+        });
+        let _: SystemEventSubscription = SystemEventSubscription::on_inactive(move || {
+            st_life_inact.flush_persistent_state_for_lifecycle();
+        });
+        let _: SystemEventSubscription = SystemEventSubscription::on_terminate(move || {
+            st_life_term.flush_persistent_state_for_lifecycle();
+        });
         let _: Effect = on!(WorkspaceNoticeEvent => move |ev: &WorkspaceNoticeEvent| {
             let mut next: WorkspaceRuntimeStore = runtime_store_sig.get_untracked();
             next.set_notice_count(next.get_notice_count().saturating_add(1));
@@ -7310,7 +7433,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             mount_compact_config_modal(
                 st,
                 OverlayLayer::SettingsModal,
-                SHELL_MODAL_SETTINGS_TITLE,
+                t(st.active_locale_untracked(), I18N_KEY_NAV_SETTINGS),
                 SHELL_OVERLAY_SETTINGS,
                 body,
                 tok,
@@ -7359,7 +7482,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             mount_compact_config_modal(
                 st,
                 OverlayLayer::CommandPalette,
-                PAL_MODAL_TITLE,
+                t(st.active_locale_untracked(), I18N_KEY_PALETTE_TITLE),
                 SHELL_OVERLAY_PALETTE,
                 body,
                 tok,
@@ -7420,8 +7543,10 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         on_download_models: move |_: &Event| {
                             let mut snap: VoiceCallSnapshot =
                                 st_dl_c.get_voice_call_snapshot().get_untracked();
-                            let _: &mut VoiceCallSnapshot =
-                                snap.set_status_hint(SHELL_VCALL_DOWNLOADING_HINT.to_string());
+                            let dl_loc: AppLocale = st_dl_c.active_locale_untracked();
+                            let _: &mut VoiceCallSnapshot = snap.set_status_hint(
+                                t(dl_loc, I18N_KEY_SHELL_VCALL_DOWNLOADING).to_string(),
+                            );
                             let _: bool = st_dl_c.get_voice_call_snapshot().set(snap);
                             st_dl_c.download_default_voice_call_models();
                         }
@@ -7438,7 +7563,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             mount_fullscreen_overlay(
                 st,
                 OverlayLayer::VoiceCallOverlay,
-                SHELL_MODAL_VOICE_CALL_TITLE,
+                t(st.active_locale_untracked(), I18N_KEY_VOICE_BTN_CALL),
                 SHELL_OVERLAY_VOICE_CALL,
                 body,
                 false,

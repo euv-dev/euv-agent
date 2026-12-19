@@ -50,6 +50,65 @@ pub struct TerritoryLease {
     pub(crate) acquired_revision: u64,
 }
 
+/// Retired constraint recorded on a [`TaskCharter`] so workers do not follow invalidated rules after compaction.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct InvalidatedConstraint {
+    /// Original constraint text that was retired.
+    pub(crate) constraint: String,
+    /// Concise reason explaining why the constraint was invalidated.
+    pub(crate) reason: String,
+    /// Charter revision when this constraint was invalidated.
+    #[get(type(copy))]
+    pub(crate) invalidated_at_revision: u64,
+}
+
+/// Retired architectural or workflow decision superseded by a newer choice on a [`TaskCharter`].
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SupersededDecision {
+    /// Prior decision text that is no longer active.
+    pub(crate) previous: String,
+    /// Active replacement decision text.
+    pub(crate) replacement: String,
+    /// Concise reason explaining the supersession.
+    pub(crate) reason: String,
+    /// Charter revision when this decision was superseded.
+    #[get(type(copy))]
+    pub(crate) superseded_at_revision: u64,
+}
+
+/// Effective compaction window and soft-threshold budget derived from `L_max = window - min(max_out, window / 4)` and transcript retrieval availability.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct CompactionWindowBudget {
+    /// Raw configured or fallback context window in tokens.
+    #[get(type(copy))]
+    pub(crate) window_tokens: u64,
+    /// Requested model maximum output tokens.
+    #[get(type(copy))]
+    pub(crate) max_output_tokens: u64,
+    /// Output token reserve deducted from `window_tokens` (`min(max_out, window / 4)`).
+    #[get(type(copy))]
+    pub(crate) output_reserve_tokens: u64,
+    /// Usable input context ceiling `L_max = window - output_reserve`.
+    #[get(type(copy))]
+    pub(crate) l_max_tokens: u64,
+    /// Soft compaction trigger token threshold `L_soft`.
+    #[get(type(copy))]
+    pub(crate) l_soft_tokens: u64,
+    /// Effective soft compaction threshold percentage (`60` when retrieval is active on default, else `75` or explicit override).
+    #[get(type(copy))]
+    pub(crate) soft_threshold_pct: u8,
+    /// Maximum token budget allocated to a background LLM compaction summary (`<= min(0.2 * L_soft, 25_000)`).
+    #[get(type(copy))]
+    pub(crate) summary_budget_tokens: u64,
+    /// Whether archived `transcript_search`/`transcript_read` retrieval is active for this budget.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) retrieval_enabled: bool,
+}
+
 /// Compaction-proof Mission Charter pinning user goals, hard red-line constraints, milestones, decisions, and verified facts across long-running sessions.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 #[serde(default)]
@@ -79,6 +138,18 @@ pub struct TaskCharter {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) revision: u64,
+    /// Retired constraints kept with invalidation reasons so stale rules are not reinstated across compactions.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) invalidated_constraints: Vec<InvalidatedConstraint>,
+    /// Prior decisions superseded by newer choices, preserving rationale across compactions.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) superseded_decisions: Vec<SupersededDecision>,
+    /// Unresolved questions still awaiting investigation or user input.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) open_questions: Vec<String>,
 }
 
 /// Scoped structured work order handed to a sub-agent instead of dumping raw parent chat history.
@@ -111,6 +182,23 @@ pub struct WorkContract {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) token_budget: u32,
+    /// Optional compact (`<= 500` tok) working-state charter summary forwarded to the worker.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) charter_context: String,
+    /// Explicit verifiable completion criteria that must hold before closing this work order.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) done_when: Vec<String>,
+    /// Verbatim user wording preserved for intent fidelity across delegation boundaries.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) user_words: String,
+    /// Delegation depth of this work order (`0` for root, `1` for direct sub-agent worker).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) depth: u8,
 }
 
 /// Compact structured handover report returned by a sub-agent so raw worker logs never bloat parent context.
@@ -135,6 +223,50 @@ pub struct HandoverReport {
     /// Remaining risks, follow-ups, or blockers requiring parent attention.
     #[new(skip)]
     pub(crate) open_risks: Vec<String>,
+    /// Bounded full-detail handover body capped at `HANDOVER_MAX_TOKENS` (`4_000` tok; `800+800` head/tail when truncated).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) body: String,
+    /// Optional pointer to the persisted full transcript when `body` was truncated or archived.
+    #[new(skip)]
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) transcript_ref: Option<String>,
+    /// `true` when `body` exceeded `HANDOVER_MAX_CHARS` and was truncated to head+tail.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) truncated: bool,
+    /// Total uncached/prompt input tokens consumed by the child sub-agent run.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) input_tokens: u64,
+    /// Total cached prompt input tokens read by the child sub-agent run.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cached_tokens: u64,
+    /// Total output/completion tokens generated by the child sub-agent run.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) output_tokens: u64,
+    /// Total upstream model HTTP requests dispatched by the child sub-agent run.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) request_count: u32,
+    /// Total retry attempts performed during the child sub-agent run.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) retry_count: u32,
+    /// Elapsed wall-clock duration of the child sub-agent run in milliseconds.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) duration_ms: u64,
 }
 
 /// Cumulative coordination efficiency and reliability metrics tracked per thread.
@@ -187,6 +319,18 @@ pub struct CoordinationMetrics {
     #[get(type(copy))]
     #[serde(default)]
     pub(crate) prompt_refresh_count: u64,
+    /// Total within-turn prompt prefix breaks where server-reported cached tokens dropped below the prior step's prompt length minus alignment slack.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cache_prefix_breaks: u64,
+    /// Total estimated wasted uncached prompt tokens attributable to detected server-reported prefix-break drops.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cache_wasted_miss_tokens: u64,
+    /// Total consecutive-step checks where the local outgoing wire prefix digest differed from the prior step without compaction.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) cache_local_prefix_breaks: u64,
 }
 
 /// Immutable UI-friendly snapshot of the shared coordination blackboard (active territory leases and verified facts).

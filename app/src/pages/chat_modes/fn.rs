@@ -211,6 +211,7 @@ fn build_mode_action_button(
 /// # Arguments
 ///
 /// - `&SwarmBoardSnapshot` - Live immutable snapshot of the Swarm board.
+/// - `AppLocale` - Active UI locale.
 /// - `ThemePalette` - Active live theme palette tokens.
 /// - `ThemeGeometry` - Active live theme geometry tokens.
 ///
@@ -220,6 +221,7 @@ fn build_mode_action_button(
 #[must_use]
 fn build_inline_swarm_board_card(
     snapshot: &SwarmBoardSnapshot,
+    locale: AppLocale,
     palette: ThemePalette,
     geo: ThemeGeometry,
 ) -> NodeId {
@@ -233,9 +235,9 @@ fn build_inline_swarm_board_card(
     };
     let worker_count: usize = snapshot.get_workers().len();
     let worker_noun: &str = if worker_count == 1 {
-        CHAT_MODE_WORKER_SINGULAR
+        t(locale, I18N_KEY_CHAT_MODES_WORKER_SINGULAR)
     } else {
-        CHAT_MODE_WORKERS_SUFFIX
+        t(locale, I18N_KEY_CHAT_MODES_WORKER_PLURAL)
     };
     let meta_caption: String = format!(
         "#{} · {worker_count} {worker_noun}",
@@ -289,7 +291,7 @@ fn build_inline_swarm_board_card(
         let empty_node: NodeId = view! {
             text {
                 style: empty_workers_style
-                { CHAT_MODE_BOARD_EMPTY_WORKERS }
+                { t(locale, I18N_KEY_CHAT_MODES_EMPTY_WORKERS) }
             }
         };
         roster_children.push(empty_node);
@@ -312,7 +314,7 @@ fn build_inline_swarm_board_card(
                 "@{} · {} · {}",
                 worker.get_name(),
                 worker.get_role(),
-                worker.get_state().display_label()
+                I18nLabels::swarm_worker_state(locale, worker.get_state())
             );
             let txt_style: Style = style! {
                 Text::Size(Length::Number(11.0))
@@ -372,7 +374,7 @@ fn build_inline_swarm_board_card(
         let empty_msg_node: NodeId = view! {
             text {
                 style: empty_msg_style
-                { CHAT_MODE_BOARD_EMPTY_MESSAGES }
+                { t(locale, I18N_KEY_CHAT_MODES_EMPTY_MESSAGES) }
             }
         };
         msg_children.push(empty_msg_node);
@@ -757,7 +759,7 @@ pub(crate) fn render_active_chat_mode_banner(
         let mut out: Vec<NodeId> = vec![strip_node];
         if mode.is_swarm_board_open() {
             let snap: SwarmBoardSnapshot = board_sig.get();
-            out.push(build_inline_swarm_board_card(&snap, lp, lg));
+            out.push(build_inline_swarm_board_card(&snap, mode_loc, lp, lg));
         }
         mark_chat_mode_nodes_theme_owned(&out);
         out

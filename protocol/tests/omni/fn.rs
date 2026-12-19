@@ -90,4 +90,16 @@ fn mcp_server_spec_and_memory_entry_helpers_behave_deterministically() {
     assert!(mem.matches_id_or_key("RUST_STYLE"));
     assert!(!mem.matches_id_or_key(""));
     assert!(!mem.matches_id_or_key("other"));
+    assert_eq!(
+        McpTransportKind::from_label_or_target("streamable-http", ""),
+        McpTransportKind::Http
+    );
+    assert_eq!(
+        McpTransportKind::from_label_or_target("streamableHttp", ""),
+        McpTransportKind::Http
+    );
+    assert_eq!(
+        McpTransportKind::from_label_or_target("remote", ""),
+        McpTransportKind::Http
+    );
 }

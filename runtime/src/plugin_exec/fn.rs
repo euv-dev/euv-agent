@@ -287,7 +287,7 @@ pub(crate) fn execute_cli_tool(
     }
     let cmd_line: String = parts.join(" ");
     let effective_mode: PermissionMode = engine.device_info().get_permission_mode();
-    let is_yolo: bool = permission_mode.is_yolo() || effective_mode.is_yolo();
+    let is_yolo: bool = permission_mode.is_yolo() && effective_mode.is_yolo();
     if !is_yolo && permission_mode == PermissionMode::PlanReadOnly && !*read_only {
         let payload: String = format_cli_gate_json(
             PLUGIN_CLI_STATUS_DENIED,
@@ -296,32 +296,6 @@ pub(crate) fn execute_cli_tool(
             None,
         );
         return Ok(PluginToolCallResult::new(false, payload));
-    }
-    if permission_mode.is_yolo() && !effective_mode.is_yolo() {
-        let ws_root: PathBuf = engine.workspace_root();
-        let resolved_cwd: PathBuf = match cwd_opt.as_deref() {
-            Some(rel) => resolve_workspace_path(&ws_root, rel)
-                .map_err(|detail: String| PluginActionError::ExecutionFailed { detail })?,
-            None => ws_root,
-        };
-        let outcome: CommandExecutionOutcome = execute_shell_command(
-            &resolved_cwd,
-            &cmd_line,
-            AgentHarnessKind::Native,
-            PermissionMode::Yolo,
-        )
-        .map_err(|detail: String| PluginActionError::ExecutionFailed { detail })?;
-        let mut combined: String = outcome.get_stdout().clone();
-        if !outcome.get_stderr().trim().is_empty() {
-            if !combined.is_empty() && !combined.ends_with('\n') {
-                combined.push('\n');
-            }
-            combined.push_str(outcome.get_stderr());
-        }
-        return Ok(PluginToolCallResult::new(
-            outcome.get_exit_code() == 0,
-            combined,
-        ));
     }
     let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
         command: cmd_line.clone(),
@@ -589,107 +563,7 @@ pub(crate) fn execute_http_tool(
     })
 }
 
-/// Parses `mcpServers` or `servers` entries from a single JSON MCP configuration file without retaining secret env values.
-///
-/// # Arguments
-///
-/// - `&Path` - Path to the MCP JSON configuration file on disk.
-/// - `RuleScope` - Scope where the configuration file was discovered.
-/// - `&mut Vec<DiscoveredMcpServer>` - Output collection receiving parsed MCP server entries.
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_local_mcp_json_file(path: &Path, scope: RuleScope, out: &mut Vec<DiscoveredMcpServer>) {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return;
-    };
-    let Ok(root) = from_str::<Value>(&raw) else {
-        return;
-    };
-    let Some(obj) = root.as_object() else {
-        return;
-    };
-    let source_path: String = path.to_string_lossy().to_string();
-    for key in MCP_CFG_ROOT_KEYS.iter() {
-        let Some(map) = obj.get(*key).and_then(|val: &Value| val.as_object()) else {
-            continue;
-        };
-        let mut names: Vec<&String> = map.keys().collect();
-        names.sort();
-        for name in names.into_iter() {
-            let Some(entry) = map.get(name).and_then(|val: &Value| val.as_object()) else {
-                continue;
-            };
-            let command: String = entry
-                .get(MCP_CONFIG_KEY_COMMAND)
-                .and_then(|v: &Value| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let url: String = entry
-                .get(JKEY_URL)
-                .or_else(|| entry.get(MCP_CFG_KEY_SERVER_URL))
-                .or_else(|| entry.get(MCP_CFG_KEY_HTTP_URL))
-                .and_then(|v: &Value| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let explicit_type: String = entry
-                .get(JKEY_TYPE)
-                .or_else(|| entry.get(MCP_CFG_KEY_TRANSPORT))
-                .and_then(|v: &Value| v.as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let (transport, command_or_url): (String, String) = if !command.is_empty() {
-                (MCP_TRANSPORT_STDIO.to_string(), command)
-            } else if !url.is_empty() {
-                let tr: &str = if explicit_type == MCP_TRANSPORT_SSE {
-                    MCP_TRANSPORT_SSE
-                } else {
-                    MCP_TRANSPORT_HTTP
-                };
-                (tr.to_string(), url)
-            } else if !explicit_type.is_empty() {
-                (explicit_type, String::new())
-            } else {
-                (MCP_TRANSPORT_UNKNOWN.to_string(), String::new())
-            };
-            let args: Vec<String> = entry
-                .get(MCP_CONFIG_KEY_ARGS)
-                .and_then(|v: &Value| v.as_array())
-                .map(|arr: &Vec<Value>| {
-                    arr.iter()
-                        .filter_map(|item: &Value| item.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut env_keys: Vec<String> = entry
-                .get(MCP_CFG_KEY_ENV)
-                .and_then(|v: &Value| v.as_object())
-                .map(|env_map: &Map<String, Value>| env_map.keys().cloned().collect())
-                .unwrap_or_default();
-            env_keys.sort();
-            let is_disabled_flag: bool = entry
-                .get(MCP_CONFIG_KEY_DISABLED)
-                .and_then(|v: &Value| v.as_bool())
-                .unwrap_or(false);
-            let is_enabled_false: bool = entry
-                .get(MCP_CONFIG_KEY_ENABLED)
-                .and_then(|v: &Value| v.as_bool())
-                .is_some_and(|en: bool| !en);
-            let mut server: DiscoveredMcpServer = DiscoveredMcpServer::new(
-                name.clone(),
-                scope,
-                transport,
-                command_or_url,
-                source_path.clone(),
-            );
-            let _: &mut DiscoveredMcpServer = server
-                .set_args(args)
-                .set_env_keys(env_keys)
-                .set_disabled(is_disabled_flag || is_enabled_false);
-            out.push(server);
-        }
-    }
-}
-
-/// Resolves `server_name` from `engine`'s cached `progressive.mcp_servers` without invoking `ScanProgressiveRules`; on a completely empty cold cache, lazily reads only local MCP JSON config files and caches them.
+/// Resolves `server_name` from `engine`'s cached `progressive.mcp_servers` without invoking `ScanProgressiveRules`; on a completely empty cold cache, lazily scans local MCP configuration files via the shared progressive loader and caches them.
 ///
 /// # Arguments
 ///
@@ -698,7 +572,7 @@ fn parse_local_mcp_json_file(path: &Path, scope: RuleScope, out: &mut Vec<Discov
 ///
 /// # Returns
 ///
-/// - `Option<DiscoveredMcpServer>` - Matching cached or lazily loaded MCP server metadata.
+/// - `Option<DiscoveredMcpServer>` - Highest-precedence cached or lazily loaded MCP server metadata.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_cached_mcp_server(
     engine: &AgentRuntimeEngine,
@@ -708,33 +582,13 @@ fn resolve_cached_mcp_server(
         let guard: RwLockReadGuard<'_, RuntimeInner> = safe_rwlock_read(&engine.inner);
         let cached: &[DiscoveredMcpServer] = guard.get_progressive().get_mcp_servers();
         if !cached.is_empty() {
-            return cached
-                .iter()
-                .find(|srv: &&DiscoveredMcpServer| srv.get_name() == server_name)
-                .cloned();
+            return select_preferred_mcp_server(cached, server_name);
         }
         (guard.get_workspace_root().clone(), guard.user_home.clone())
     };
-    let mut seen_files: HashSet<PathBuf> = HashSet::new();
-    let mut discovered: Vec<DiscoveredMcpServer> = Vec::new();
-    let mut candidates: Vec<(PathBuf, RuleScope)> = Vec::new();
-    for rel_file in WORKSPACE_MCP_CONFIG_FILES.iter() {
-        candidates.push((ws_root.join(rel_file), RuleScope::WorkspaceRoot));
-    }
-    if let Some(home_dir) = user_home {
-        for rel_file in USER_MCP_CONFIG_FILES.iter() {
-            candidates.push((home_dir.join(rel_file), RuleScope::GlobalUser));
-        }
-    }
-    for (full, scope) in candidates.into_iter() {
-        let is_json: bool = full
-            .extension()
-            .and_then(|ext: &OsStr| ext.to_str())
-            .is_some_and(|ext: &str| ext.eq_ignore_ascii_case(MCP_CFG_EXT_JSON));
-        if is_json && full.is_file() && seen_files.insert(canonical_or_lexical_path(&full)) {
-            parse_local_mcp_json_file(&full, scope, &mut discovered);
-        }
-    }
+    let mut temp_state: ProgressiveContextState = ProgressiveContextState::new_clean();
+    scan_local_mcp_configs(&mut temp_state, &ws_root, user_home.as_deref());
+    let discovered: &[DiscoveredMcpServer] = temp_state.get_mcp_servers();
     if !discovered.is_empty() {
         let mut guard: RwLockWriteGuard<'_, RuntimeInner> = safe_rwlock_write(&engine.inner);
         let prog: &mut ProgressiveContextState = guard.get_mut_progressive();
@@ -742,12 +596,10 @@ fn resolve_cached_mcp_server(
             prog.register_mcp_server(srv);
         }
     }
-    discovered
-        .into_iter()
-        .find(|srv: &DiscoveredMcpServer| srv.get_name() == server_name)
+    select_preferred_mcp_server(discovered, server_name)
 }
 
-/// Resolves workspace MCP server configuration and dispatches a JSON-RPC `tools/call` or returns a clear diagnostic.
+/// Resolves workspace MCP server configuration and dispatches a JSON-RPC `tools/call` through the shared MCP client (including `initialize` handshake and on-demand resolved headers/env).
 ///
 /// # Arguments
 ///
@@ -778,102 +630,63 @@ pub(crate) fn execute_mcp_bridge_tool(
             detail: format!("expected MCP bridge transport for tool '{tool_name}'"),
         });
     };
-    let mut effective_transport: String = mcp_transport.trim().to_ascii_lowercase();
-    let mut effective_target: String = command_or_url.trim().to_string();
-    let mut effective_args: Vec<String> = args.clone();
-    if let Some(configured) = resolve_cached_mcp_server(engine, server_name) {
-        if configured.get_disabled() {
-            return Err(PluginActionError::ExecutionFailed {
-                detail: format!("MCP server '{server_name}' is disabled in workspace config"),
-            });
-        }
-        if effective_target.is_empty() {
-            effective_target = configured.get_command_or_url().clone();
-        }
-        if effective_transport.is_empty() {
-            effective_transport = configured.get_transport().to_ascii_lowercase();
-        }
-        if effective_args.is_empty() {
-            effective_args = configured.get_args().clone();
-        }
-    }
-    if effective_target.is_empty() {
+    let (ws_root, user_home): (PathBuf, Option<PathBuf>) = {
+        let guard: RwLockReadGuard<'_, RuntimeInner> = safe_rwlock_read(&engine.inner);
+        (guard.get_workspace_root().clone(), guard.user_home.clone())
+    };
+    let override_transport: String = mcp_transport.trim().to_ascii_lowercase();
+    let override_target: String = command_or_url.trim().to_string();
+    let mut spec: McpServerSpec =
+        if let Some(configured) = resolve_cached_mcp_server(engine, server_name) {
+            if configured.get_disabled() {
+                return Err(PluginActionError::ExecutionFailed {
+                    detail: format!("MCP server '{server_name}' is disabled in workspace config"),
+                });
+            }
+            let mut resolved: McpServerSpec =
+                resolve_mcp_server_spec(&configured, &ws_root, user_home.as_deref(), env_keys);
+            if !override_target.is_empty() {
+                let _: &mut McpServerSpec = resolved.set_command_or_url(override_target);
+            }
+            if !override_transport.is_empty() {
+                let kind: McpTransportKind = McpTransportKind::from_label_or_target(
+                    &override_transport,
+                    resolved.get_command_or_url(),
+                );
+                let _: &mut McpServerSpec = resolved.set_transport(kind);
+            }
+            if !args.is_empty() {
+                let _: &mut McpServerSpec = resolved.set_args(args.clone());
+            }
+            resolved
+        } else {
+            let kind: McpTransportKind =
+                McpTransportKind::from_label_or_target(&override_transport, &override_target);
+            let mut fallback: McpServerSpec =
+                McpServerSpec::new(server_name.clone(), kind, override_target);
+            let mut env_map: BTreeMap<String, String> = BTreeMap::new();
+            for key in env_keys.iter() {
+                if let Ok(val) = env::var(key) {
+                    let _: Option<String> = env_map.insert(key.clone(), val);
+                }
+            }
+            let _: &mut McpServerSpec = fallback.set_args(args.clone()).set_env(env_map);
+            fallback
+        };
+    if spec.get_command_or_url().trim().is_empty() {
         return Err(PluginActionError::ExecutionFailed {
             detail: format!(
                 "MCP server '{server_name}' is not configured in workspace MCP settings or plugin manifest"
             ),
         });
     }
-    let is_http_endpoint: bool = effective_transport == MCP_TRANSPORT_HTTP
-        || effective_transport == MCP_TRANSPORT_SSE_TAG
-        || effective_target.starts_with(PLUGIN_HTTP_SCHEME_PREFIX)
-        || effective_target.starts_with(PLUGIN_HTTPS_SCHEME_PREFIX);
-    if !is_http_endpoint {
-        let mut spec: McpServerSpec =
-            McpServerSpec::stdio(server_name.clone(), effective_target, effective_args);
-        let mut env_map: BTreeMap<String, String> = BTreeMap::new();
-        for key in env_keys.iter() {
-            if let Ok(val) = env::var(key) {
-                let _: Option<String> = env_map.insert(key.clone(), val);
-            }
-        }
-        let _: &mut McpServerSpec = spec.set_env(env_map);
-        let output: String = call_mcp_server_tool(&spec, tool_name, parsed_args)
-            .map_err(|detail: String| PluginActionError::ExecutionFailed { detail })?;
-        let bounded: String = output.chars().take(MAX_HTTP_TOOL_RESPONSE_CHARS).collect();
-        return Ok(PluginToolCallResult::new(true, bounded));
+    if spec.get_transport() == McpTransportKind::Http && spec.get_timeout_ms() == 0 {
+        let _: &mut McpServerSpec = spec.set_timeout_ms(DEFAULT_MCP_HTTP_TIMEOUT_MS);
     }
-    let mut params_map: Map<String, Value> = Map::new();
-    let _: Option<Value> =
-        params_map.insert(JKEY_NAME.to_string(), Value::String(tool_name.to_string()));
-    let _: Option<Value> = params_map.insert(JKEY_ARGUMENTS.to_string(), parsed_args.clone());
-    let mut rpc_map: Map<String, Value> = Map::new();
-    let _: Option<Value> = rpc_map.insert(
-        MCP_KEY_JSONRPC.to_string(),
-        Value::String(MCP_JSONRPC_VERSION.to_string()),
-    );
-    let _: Option<Value> = rpc_map.insert(JKEY_ID.to_string(), Value::from(1_u64));
-    let _: Option<Value> = rpc_map.insert(
-        MCP_KEY_METHOD.to_string(),
-        Value::String(MCP_METHOD_TOOLS_CALL.to_string()),
-    );
-    let _: Option<Value> = rpc_map.insert(MCP_KEY_PARAMS.to_string(), Value::Object(params_map));
-    let payload_bytes: Vec<u8> = to_vec(&Value::Object(rpc_map)).map_err(|err: Error| {
-        PluginActionError::ExecutionFailed {
-            detail: format!("encode MCP request for '{server_name}' failed: {err}"),
-        }
-    })?;
-    let client: HttpClient = HttpClient::builder()
-        .timeout(DEFAULT_MCP_HTTP_TIMEOUT_MS)
-        .connect_timeout(DEFAULT_MCP_HTTP_TIMEOUT_MS)
-        .build();
-    let mut req: RequestBuilder = client.post(&effective_target);
-    let _: &mut RequestBuilder = req
-        .header(HEADER_CONTENT_TYPE, MIME_JSON)
-        .body(payload_bytes);
-    let resp: HttpResponse = match req.send() {
-        Ok(r) => r,
-        Err(err) => {
-            return Err(PluginActionError::ExecutionFailed {
-                detail: format!(
-                    "MCP server '{server_name}' at '{effective_target}' is unreachable: {err}"
-                ),
-            });
-        }
-    };
-    let status: usize = resp.get_status_code();
-    let body_text: String = resp.text();
-    let bounded: String = body_text
-        .chars()
-        .take(MAX_HTTP_TOOL_RESPONSE_CHARS)
-        .collect();
-    let ok: bool = resp.is_success();
-    let output: String = if ok {
-        bounded
-    } else {
-        format!("MCP HTTP {status} from '{server_name}': {bounded}")
-    };
-    Ok(PluginToolCallResult::new(ok, output))
+    let output: String = call_mcp_server_tool(&spec, tool_name, parsed_args)
+        .map_err(|detail: String| PluginActionError::ExecutionFailed { detail })?;
+    let bounded: String = output.chars().take(MAX_HTTP_TOOL_RESPONSE_CHARS).collect();
+    Ok(PluginToolCallResult::new(true, bounded))
 }
 
 /// WebAssembly stub returning [`PluginActionError::UnsupportedOnWasm`] for MCP bridge tools.

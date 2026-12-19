@@ -208,6 +208,7 @@ fn interleaved_multistep_timeline_preserves_monotonic_y_live_persisted_and_reloa
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     state.set_chat_output_level(ChatOutputLevel::FullProcess);
     let _: FrameStats = settle_app_animations(&mut app);
     let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
@@ -334,6 +335,7 @@ fn interleaved_multistep_timeline_preserves_monotonic_y_live_persisted_and_reloa
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state2.set_ui_locale(AppLocale::En);
     let _: bool = state2
         .get_chat_messages()
         .set(reloaded_thread.get_messages().clone());
@@ -373,6 +375,7 @@ fn approved_command_updates_tool_call_card_in_place_without_code_preview_wall() 
         PermissionMode::AskAlways,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     state.set_chat_output_level(ChatOutputLevel::FullProcess);
     attach_mock_model(&state, &mock_url);
     state.submit_user_input("Run diagnostic command");
@@ -478,6 +481,7 @@ fn manual_run_command_mounts_collapsible_tool_call_card_without_code_wall() {
         PermissionMode::Yolo,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     state.set_chat_output_level(ChatOutputLevel::FullProcess);
     state.push_chat_turn(
         ChatRole::Assistant,
@@ -647,6 +651,7 @@ fn push_to_talk_mic_preserves_node_id_and_stops_on_release_or_drag_off() {
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let (mic_id_initial, mic_x, mic_y): (NodeId, f32, f32) = app
         .get_scene()
@@ -775,6 +780,7 @@ fn stop_button_cancels_blocked_llm_turn_immediately_and_preserves_partial_output
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let active_id: String = state.get_active_thread_id().get_untracked();
     let (tx, rx): (Sender<LlmStreamEvent>, Receiver<LlmStreamEvent>) = channel();
@@ -933,4 +939,498 @@ fn stop_button_cancels_blocked_llm_turn_immediately_and_preserves_partial_output
             .any(|m: &ChatMessageData| m.get_content().contains("DESYNC_FALLBACK_PARTIAL"))
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn tl_scene_contains_text(app: &App, needle: &str) -> bool {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_structurally_visible(nid) {
+                    continue;
+                }
+                if matches!(*node.get_kind(), NodeKind::Text(ref txt) if txt.contains(needle)) {
+                    return true;
+                }
+                if matches!(*node.get_kind(), NodeKind::View) {
+                    let mut line: String = String::new();
+                    for cid in tree.children_iter(nid) {
+                        if let Some(child) = tree.get_node(cid)
+                            && child.get_alive()
+                            && child.style_ref().get_layout().get_display() != Display::None
+                            && let NodeKind::Text(ref txt) = *child.get_kind()
+                        {
+                            line.push_str(txt);
+                        }
+                    }
+                    if line.contains(needle) {
+                        return true;
+                    }
+                }
+            }
+            false
+        },
+        false,
+    )
+}
+
+fn tl_find_visible_copy_buttons(app: &App) -> Vec<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Vec<NodeId> {
+            let mut hits: Vec<(f32, f32, usize, NodeId)> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_structurally_visible(nid) {
+                    continue;
+                }
+                let is_copy: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Button && a.get_label() == "Copy"
+                });
+                if !is_copy {
+                    continue;
+                }
+                if let Some(bounds) = tree.node_screen_bounds(nid)
+                    && bounds.get_width() > 0.0
+                    && bounds.get_height() > 0.0
+                {
+                    hits.push((bounds.get_y(), bounds.get_x(), idx, nid));
+                }
+            }
+            hits.sort_by(
+                |a: &(f32, f32, usize, NodeId), b: &(f32, f32, usize, NodeId)| {
+                    a.0.total_cmp(&b.0)
+                        .then_with(|| a.1.total_cmp(&b.1))
+                        .then_with(|| a.2.cmp(&b.2))
+                },
+            );
+            hits.into_iter()
+                .map(|entry: (f32, f32, usize, NodeId)| entry.3)
+                .collect()
+        },
+        Vec::new(),
+    )
+}
+
+fn tl_scroll_and_click_node(app: &mut App, node_id: NodeId) -> bool {
+    let wid: WindowId = app.get_window_state().get_id();
+    let scroll_ancestors: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Vec<NodeId> {
+            let mut out: Vec<NodeId> = Vec::new();
+            let mut cur: Option<NodeId> = Some(node_id);
+            while let Some(nid) = cur {
+                let Some(node) = tree.get_node(nid) else {
+                    break;
+                };
+                if matches!(node.get_kind(), NodeKind::ScrollView) {
+                    out.push(nid);
+                }
+                cur = node.parent_id();
+            }
+            out.reverse();
+            out
+        },
+        Vec::new(),
+    );
+    for scroll_id in scroll_ancestors {
+        let mut prev_y: Option<f32> = None;
+        for _ in 0..8 {
+            let Some(sb) = app
+                .get_scene()
+                .with_read(|t: &SceneTree| t.node_screen_bounds(scroll_id), None)
+            else {
+                break;
+            };
+            let Some(tb) = app
+                .get_scene()
+                .with_read(|t: &SceneTree| t.node_screen_bounds(node_id), None)
+            else {
+                return false;
+            };
+            if let Some(last_y) = prev_y
+                && (tb.get_y() - last_y).abs() < 0.5
+            {
+                break;
+            }
+            prev_y = Some(tb.get_y());
+            let sx: f32 = sb.get_x() + sb.get_width() * 0.5;
+            let sy: f32 = sb.get_y() + sb.get_height() * 0.45;
+            let dy: f32 = tb.get_y() + tb.get_height() * 0.5 - sy;
+            if dy.abs() <= 4.0 {
+                break;
+            }
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(sx, sy)));
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+            let _: FrameStats = settle_app_animations(app);
+        }
+    }
+    let bounds_opt: Option<Rect> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Rect> {
+            if !tree.is_node_structurally_visible(node_id) {
+                return None;
+            }
+            let bounds: Rect = tree.node_screen_bounds(node_id)?;
+            if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+                Some(bounds)
+            } else {
+                None
+            }
+        },
+        None,
+    );
+    let Some(bounds) = bounds_opt else {
+        return false;
+    };
+    let ev: PointerEvent = PointerEvent::mouse(
+        bounds.get_x() + bounds.get_width() * 0.5,
+        bounds.get_y() + bounds.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, ev));
+    let _: FrameStats = settle_app_animations(app);
+    true
+}
+
+#[test]
+fn chat_topology_builder_and_inspector_empty_disabled_charter_coverage() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let base: PathBuf = make_app_temp_dir("cov-chat-topo");
+    let home: PathBuf = base.join("home");
+    let ws: PathBuf = base.join("ws");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        900,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let loc: AppLocale = AppLocale::En;
+    state.set_ui_locale(loc);
+    let _: bool = state
+        .get_progressive_state()
+        .set(ProgressiveContextState::default());
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(tl_scene_contains_text(
+        &app,
+        t(loc, I18N_KEY_INSPECTOR_EMPTY_SKILLS)
+    ));
+    let skill_meta: SkillMetadata = SkillMetadata::new(
+        "code-audit".to_string(),
+        "code-audit".to_string(),
+        "Audits workspace modules".to_string(),
+        AgentRuleVendor::AgentSkills,
+        RuleScope::WorkspaceRoot,
+        ws.join(".agents/skills/code-audit/SKILL.md")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let mut tier0_prog: ProgressiveContextState = ProgressiveContextState::default();
+    let _: &mut ProgressiveContextState = tier0_prog.set_discovered(vec![skill_meta]);
+    let _: bool = state.get_progressive_state().set(tier0_prog);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        state
+            .loaded_skill_summaries()
+            .iter()
+            .any(|skill: &LoadedSkillSummary| !skill.get_active())
+    );
+    assert!(tl_scene_contains_text(
+        &app,
+        t(loc, I18N_KEY_CHAT_SKILL_BADGE_TIER0)
+    ));
+    assert!(tl_scene_contains_text(
+        &app,
+        t(loc, I18N_KEY_INSPECTOR_BTN_LOAD)
+    ));
+    let mut mcp_srv: DiscoveredMcpServer = DiscoveredMcpServer::default();
+    let _: &mut DiscoveredMcpServer = mcp_srv
+        .set_name("offline-mcp".to_string())
+        .set_transport("stdio".to_string())
+        .set_command_or_url("echo".to_string())
+        .set_source_path("mcp.json".to_string())
+        .set_disabled(true);
+    let mut prog: ProgressiveContextState = state.get_progressive_state().get_untracked();
+    let _: &mut ProgressiveContextState = prog.set_mcp_servers(vec![mcp_srv]);
+    let _: bool = state.get_progressive_state().set(prog);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Mcp);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(tl_scene_contains_text(
+        &app,
+        t(loc, I18N_KEY_SKILLS_BADGE_DISABLED)
+    ));
+    let mut charter: TaskCharter = TaskCharter::new("Ship release".to_string());
+    let _: &mut TaskCharter = charter.set_verified_facts(vec![BlackboardFact::new(
+        "build.cmd".to_string(),
+        "cargo test".to_string(),
+        "verifier".to_string(),
+        1,
+    )]);
+    let _: bool = state.get_task_charter().set(charter);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(tl_scene_contains_text(&app, "build.cmd"));
+    state.close_chat_inspector();
+    let long_brief: String = "x".repeat(200);
+    let _: AsyncSubAgentTaskRecord =
+        state
+            .subagent_scheduler()
+            .spawn_board_task(SubAgentDispatchRequest::new(
+                "anon-worker".to_string(),
+                String::new(),
+                long_brief,
+                SwarmWorkspaceMode::Inherit,
+                false,
+                SWARM_COORDINATOR_NAME.to_string(),
+            ));
+    let mut manifest: PluginManifest = PluginManifest::default();
+    let _: &mut PluginManifest = manifest
+        .set_id("sample.cov-ext".to_string())
+        .set_name("Cov Ext".to_string())
+        .set_commands(vec![PluginSlashCommandSpec::new(
+            "/covping".to_string(),
+            String::new(),
+            "Ping coverage".to_string(),
+        )]);
+    let mut snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
+    snaps.push(PluginStatusSnapshot::new(
+        manifest, true, false, true, false,
+    ));
+    let _: bool = state.get_plugin_snapshots().set(snaps);
+    let graph: AgentCallTopologyGraph = build_session_call_topology_for_state(&state);
+    assert!(
+        graph
+            .get_nodes()
+            .iter()
+            .any(|node: &AgentTopologyNode| node.get_id().starts_with("mcp:"))
+    );
+    assert!(
+        graph
+            .get_nodes()
+            .iter()
+            .any(|node: &AgentTopologyNode| node.get_id().starts_with("plugin:"))
+    );
+    assert!(
+        graph
+            .get_nodes()
+            .iter()
+            .any(|node: &AgentTopologyNode| node.get_id().starts_with("subagent:"))
+    );
+    let _: bool = state.get_composer_draft().set("/covping".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(tl_scene_contains_text(&app, "Ping coverage"));
+    let _: bool = state.get_composer_draft().set("/goal".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(tl_scene_contains_text(&app, "/goal"));
+    let _: bool = state.get_composer_draft().set(String::new());
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs
+        .set_telemetry(TelemetryVisibility::new(true, true, true, true))
+        .set_density(UiDensity::Compact)
+        .set_reduced_motion(true);
+    state.update_preferences(prefs);
+    let raw_tele: String =
+        format!("ctx 12%{CHAT_TELE_SEP}1.4s{CHAT_TELE_SEP}10 20 {CHAT_TELE_TOK_MARKER}");
+    let _: bool = state.get_composer_telemetry().set(raw_tele);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(tl_scene_contains_text(&app, "1.4s"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn chat_call_record_formatting_and_copy_callbacks_coverage() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let base: PathBuf = make_app_temp_dir("cov-chat-copy");
+    let home: PathBuf = base.join("home");
+    let ws: PathBuf = base.join("ws");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        1600,
+        ws,
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let loc: AppLocale = AppLocale::En;
+    state.set_ui_locale(loc);
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs
+        .set_output_level(ChatOutputLevel::FullProcess)
+        .set_reduced_motion(true);
+    state.update_preferences(prefs);
+    let mut call_pending: AgentCallRecord = AgentCallRecord::new(
+        "call-cov-pending".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        "read_file".to_string(),
+        r#"{"path":"a.rs"}"#.to_string(),
+        AgentCallStatus::Running,
+    );
+    let _: &mut AgentCallRecord = call_pending.set_message_id("msg-cov-1".to_string());
+    let mut call_empty: AgentCallRecord = AgentCallRecord::new(
+        "call-cov-empty".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        r#"{"cmd":"true"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_empty
+        .set_message_id("msg-cov-1".to_string())
+        .set_output_text(
+            json!({
+                "exit_code": 0,
+                "duration_ms": 5,
+                "stdout": "",
+                "stderr": ""
+            })
+            .to_string(),
+        );
+    let mut call_cwd: AgentCallRecord = AgentCallRecord::new(
+        "call-cov-cwd".to_string(),
+        AgentCallCategory::ToolCall,
+        "builtin".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        r#"{"cmd":"pwd"}"#.to_string(),
+        AgentCallStatus::Succeeded,
+    );
+    let _: &mut AgentCallRecord = call_cwd
+        .set_message_id("msg-cov-1".to_string())
+        .set_output_text(
+            json!({
+                "exit_code": 0,
+                "duration_ms": 9,
+                "cwd": "/work",
+                "stdout": "ok",
+                "stderr": ""
+            })
+            .to_string(),
+        );
+    let _: bool = state
+        .get_thread_call_records()
+        .set(vec![call_pending, call_empty, call_cwd]);
+    state.toggle_call_record_expanded("call-cov-pending");
+    state.toggle_call_record_expanded("call-cov-empty");
+    state.toggle_call_record_expanded("call-cov-cwd");
+    let primary_md: String = "Primary\n\n```rust\nlet p = 1;\n```\n".to_string();
+    let tail_md: String = "Tail\n\n```rust\nlet c = 2;\n```\n".to_string();
+    let msg: ChatMessageData = ChatMessageData::new(
+        "msg-cov-1".to_string(),
+        ChatRole::Assistant,
+        "Assistant".to_string(),
+        "12:00".to_string(),
+        primary_md.clone(),
+    );
+    let mut timelines: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = timelines.insert(
+        "msg-cov-1".to_string(),
+        vec![
+            ChatTimelineSegment::Text {
+                markdown: primary_md,
+            },
+            ChatTimelineSegment::Call {
+                call_id: "call-cov-pending".to_string(),
+            },
+            ChatTimelineSegment::Text {
+                markdown: "Mid1".to_string(),
+            },
+            ChatTimelineSegment::Call {
+                call_id: "call-cov-empty".to_string(),
+            },
+            ChatTimelineSegment::Text {
+                markdown: "Mid2".to_string(),
+            },
+            ChatTimelineSegment::Call {
+                call_id: "call-cov-cwd".to_string(),
+            },
+            ChatTimelineSegment::Text { markdown: tail_md },
+        ],
+    );
+    let _: bool = state.get_message_timelines().set(timelines);
+    let _: bool = state.get_chat_messages().set(vec![msg]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(tl_scene_contains_text(
+        &app,
+        t(loc, I18N_KEY_INSPECTOR_OUTPUT_PENDING)
+    ));
+    assert!(tl_scene_contains_text(
+        &app,
+        t(loc, I18N_KEY_COMMON_NO_OUTPUT)
+    ));
+    assert!(tl_scene_contains_text(&app, "/work"));
+    let persisted_copy_btns: Vec<NodeId> = tl_find_visible_copy_buttons(&app);
+    assert!(persisted_copy_btns.len() >= 4);
+    for btn_id in persisted_copy_btns {
+        let _: bool = tl_scroll_and_click_node(&mut app, btn_id);
+    }
+    let copied_call_lbl: &str = t(loc, I18N_KEY_CHAT_LOG_COPIED_CALL);
+    let copied_md_lbl: &str = t(loc, I18N_KEY_CHAT_LOG_COPIED_MD);
+    assert!(
+        state
+            .get_log_entries()
+            .get_untracked()
+            .iter()
+            .any(|entry: &LogEntry| entry.get_message().as_str() == copied_call_lbl)
+    );
+    assert!(
+        state
+            .get_log_entries()
+            .get_untracked()
+            .iter()
+            .any(|entry: &LogEntry| entry.get_message().as_str() == copied_md_lbl)
+    );
+    let _: bool = state.get_chat_messages().set(Vec::new());
+    let _: bool = state.get_message_timelines().set(BTreeMap::new());
+    let _: bool = state.get_thread_call_records().set(Vec::new());
+    let live_one: String = "Live1\n\n```rust\nlet a = 1;\n```\n".to_string();
+    let live_two: String = "Live2\n\n```rust\nlet b = 2;\n```\n".to_string();
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_timeline()
+        .set(vec![ChatTimelineSegment::Text {
+            markdown: live_one.clone(),
+        }]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_streaming_timeline().set(vec![
+        ChatTimelineSegment::Text { markdown: live_one },
+        ChatTimelineSegment::Text { markdown: live_two },
+    ]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let logs_before_tl_copy: usize = state.get_log_entries().get_untracked().len();
+    let live_copy_btns: Vec<NodeId> = tl_find_visible_copy_buttons(&app);
+    assert!(!live_copy_btns.is_empty());
+    for btn_id in live_copy_btns {
+        let _: bool = tl_scroll_and_click_node(&mut app, btn_id);
+    }
+    assert!(state.get_log_entries().get_untracked().len() > logs_before_tl_copy);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("Flat\n\n```rust\nlet f = 3;\n```\n".to_string());
+    let _: bool = state.get_streaming_timeline().set(Vec::new());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let logs_before_flat_copy: usize = state.get_log_entries().get_untracked().len();
+    let flat_copy_btns: Vec<NodeId> = tl_find_visible_copy_buttons(&app);
+    assert!(!flat_copy_btns.is_empty());
+    for btn_id in flat_copy_btns {
+        let _: bool = tl_scroll_and_click_node(&mut app, btn_id);
+    }
+    assert!(state.get_log_entries().get_untracked().len() > logs_before_flat_copy);
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }

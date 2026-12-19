@@ -55,6 +55,24 @@ pub const PROMPT_NOTICE_MAX_ITEMS: usize = 12;
 /// Structured error code emitted when a tool present in the frozen prompt snapshot was removed before compaction.
 pub const ERR_CODE_TOOL_UNAVAILABLE_PENDING_COMPACT: &str = "tool_unavailable_pending_compact";
 
+/// Schema version number persisted inside per-thread archived transcript bundles.
+pub const ARCHIVED_TRANSCRIPT_SCHEMA_VERSION: u32 = 1;
+
+/// Default maximum search hits returned by `transcript_search`.
+pub const TRANSCRIPT_SEARCH_DEFAULT_LIMIT: usize = 8;
+
+/// Upper bound on search hits returned by `transcript_search`.
+pub const TRANSCRIPT_SEARCH_MAX_LIMIT: usize = 20;
+
+/// Maximum UTF-8 characters retained per snippet in `transcript_search` results.
+pub const TRANSCRIPT_SNIPPET_MAX_CHARS: usize = 320;
+
+/// Default maximum UTF-8 characters returned by `transcript_read`.
+pub const TRANSCRIPT_READ_DEFAULT_MAX_CHARS: usize = 6_000;
+
+/// Hard upper bound on UTF-8 characters returned by `transcript_read`.
+pub const TRANSCRIPT_READ_MAX_CHARS: usize = 12_000;
+
 pub(crate) const PROMPT_REFRESH_LABEL_SKILLS: &str = "skills";
 pub(crate) const PROMPT_REFRESH_LABEL_MCP: &str = "MCP";
 pub(crate) const PROMPT_REFRESH_LABEL_PLUGINS: &str = "plugins";

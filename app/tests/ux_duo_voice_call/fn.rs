@@ -169,6 +169,7 @@ fn voice_model_download_ignores_repeated_pointer_activation_while_busy() {
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let mut snapshot: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
     let _: &mut VoiceCallSnapshot = snapshot
         .set_models_ready(false)
@@ -286,6 +287,7 @@ fn voice_model_download_failure_allows_retry_and_success_hides_control() {
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let mut snapshot: VoiceCallSnapshot = state.get_voice_call_snapshot().get_untracked();
     let _: &mut VoiceCallSnapshot = snapshot
         .set_models_ready(false)
@@ -493,6 +495,7 @@ fn narrow_voice_call_long_cjk_caption_and_controls_remain_clean_at_2x_and_3x() {
             .set_safe_area(SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0));
         let (mut app, state): (App, AgentClientState) =
             AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+        state.set_ui_locale(AppLocale::En);
         let _: FrameStats = settle_app_animations(&mut app);
         for expected_mode in [ThemeMode::Light, ThemeMode::Dark] {
             if state.get_theme().get_mode().get_untracked() != expected_mode {
@@ -627,6 +630,7 @@ fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multi
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
         state
@@ -741,8 +745,9 @@ fn iphone_duo_portrait_landscape_and_unfolded_safe_area_have_zero_clipping() {
             PermissionMode::AutoSafe,
         );
         let _: &mut AgentBootSpec = spec.set_initial_scale(scale).set_safe_area(safe);
-        let (mut app, _state): (App, AgentClientState) =
+        let (mut app, state): (App, AgentClientState) =
             AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+        state.set_ui_locale(AppLocale::En);
         let _: FrameStats = settle_app_animations(&mut app);
         let mut audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
         if safe.get_top() >= 72.0 {
@@ -1099,6 +1104,7 @@ fn scroll_auto_hide_hides_top_toolbar_removes_reveal_btn_and_preserves_safe_area
     let _: &mut AgentBootSpec = spec.set_initial_scale(3.0).set_safe_area(safe);
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     for idx in 0..12 {
         state.push_chat_turn(
             ChatRole::User,
@@ -2002,7 +2008,11 @@ fn mini_pill_remount_restores_saved_position_and_empty_badge_uses_fallback() {
         fallback_sessions[0].set_thread_title(" \t\n ".to_string());
     let _: bool = state.get_voice_call_sessions().set(fallback_sessions);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(find_text_node_containing(&app, VCALL_SESSION_FALLBACK).is_some());
+    let fallback_label: &str = t(
+        state.active_locale_untracked(),
+        I18N_KEY_VOICE_SESSION_FALLBACK,
+    );
+    assert!(find_text_node_containing(&app, fallback_label).is_some());
     let _: bool = state
         .get_voice_call_mini_pill_pos()
         .set(Some((250.0, 500.0)));
@@ -2173,8 +2183,9 @@ fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_at_zero() {
         PermissionMode::AutoSafe,
     );
     let _: &mut AgentBootSpec = spec.set_initial_scale(3.0).set_safe_area(bottom_only_safe);
-    let (mut app, _state): (App, AgentClientState) =
+    let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);

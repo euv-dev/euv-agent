@@ -120,10 +120,6 @@ pub(crate) const GIT_META_DIR_NAME: &str = ".git";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_GIT_CMD: &str = "git";
 
-/// Git argument for working directory override.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const OMNI_GIT_ARG_C: &str = "-C";
-
 /// Git `status` subcommand.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_GIT_ARG_STATUS: &str = "status";

@@ -37,13 +37,21 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
       - name: Install Rust WebAssembly toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
+
+      - name: Cache Rust dependencies
+        uses: ./euv-agent/.github/actions/cache-cargo
+        env:
+          RUSTFLAGS: '-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+        with:
+          lane: pages-web-wasm32-unknown-unknown-release
 
       - name: Build release WebAssembly Pages bundle
         id: web_bundle

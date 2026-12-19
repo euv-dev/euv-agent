@@ -11,6 +11,17 @@ fn engine_gates_git_clone_promotes_to_yolo_and_runs_shell_commands() {
         DevicePlatform::MacOs,
         PermissionMode::AskAlways,
     );
+    let mut sb_pol: SandboxPolicy = engine.sandbox_engine().policy();
+    sb_pol
+        .get_mut_allowed_read_paths()
+        .push(source_repo.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = sb_pol.set_require_os_isolation(false);
+    }
+    engine.set_sandbox_policy(sb_pol);
     let clone_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::GitClone {
         url: source_repo.to_string_lossy().to_string(),
         target_dir: Some("cloned-demo".to_string()),
@@ -80,6 +91,14 @@ fn yolo_engine_allows_mutating_piped_commands_and_file_writes_unconditionally() 
         DevicePlatform::MacOs,
         PermissionMode::Yolo,
     );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut sb_pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = sb_pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(sb_pol);
+    }
     let write_resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::WriteFile {
         path: "temp.txt".to_string(),
         content: "hello-yolo\n".to_string(),
@@ -115,7 +134,16 @@ fn yolo_engine_allows_mutating_piped_commands_and_file_writes_unconditionally() 
 fn execute_shell_command_with_timeout_reaps_hanging_command_and_returns_124() {
     let workspace: PathBuf = make_temp_dir("cmd-timeout");
     let started: Instant = Instant::now();
-    let outcome: CommandExecutionOutcome = execute_shell_command_with_timeout(
+    let mut sb_pol: SandboxPolicy = SandboxPolicy::workspace_write(workspace.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = sb_pol.set_require_os_isolation(false);
+    }
+    let sandbox: SandboxEngine = SandboxEngine::new(sb_pol);
+    let outcome: CommandExecutionOutcome = execute_shell_command_with_sandbox(
+        &sandbox,
         &workspace,
         "sleep 15",
         AgentHarnessKind::Native,
@@ -141,11 +169,21 @@ fn sensevoice_language_normalizer_and_avfoundation_device_parser_cover_all_varia
     assert_eq!(normalize_sensevoice_language("   "), None);
     let listing_with_mic: &str = "[AVFoundation indev @ 0x1] AVFoundation video devices:\n[AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n[AVFoundation indev @ 0x1] AVFoundation audio devices:\n[AVFoundation indev @ 0x1] [1] MacBook Pro Microphone\n";
     assert_eq!(
-        parse_avfoundation_audio_device_index(listing_with_mic).as_deref(),
+        parse_avfoundation_audio_device_candidates(listing_with_mic)
+            .1
+            .into_iter()
+            .next()
+            .as_deref(),
         Some(":1")
     );
     let listing_no_mic: &str = "[AVFoundation indev @ 0x1] AVFoundation video devices:\n[AVFoundation indev @ 0x1] [0] Capture screen 0\n[AVFoundation indev @ 0x1] AVFoundation audio devices:\n";
-    assert_eq!(parse_avfoundation_audio_device_index(listing_no_mic), None);
+    assert_eq!(
+        parse_avfoundation_audio_device_candidates(listing_no_mic)
+            .1
+            .into_iter()
+            .next(),
+        None
+    );
 }
 
 #[cfg(unix)]
@@ -349,4 +387,324 @@ fn parallel_resumable_download_retries_transient_errors_and_resumes_from_checkpo
     stop_srv.store(true, Ordering::Release);
     let _: bool = srv_handle.join().is_ok();
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sandbox_blocks_git_clone_injection_file_url_and_yolo_escapes() {
+    let base: PathBuf = make_temp_dir("cmd-sb-sec");
+    let ws: PathBuf = base.join("ws");
+    let outside_repo: PathBuf = base.join("outside-repo");
+    fs::create_dir_all(ws.join(".git/hooks")).unwrap();
+    fs::create_dir_all(&outside_repo).unwrap();
+    init_sample_git_repo(&outside_repo);
+    fs::write(ws.join(".env"), "API_KEY=secret\n").unwrap();
+    fs::write(ws.join(".git/config"), "[core]\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(pol);
+    }
+    let bad_urls: [String; 5] = [
+        "--upload-pack=touch pwn".to_string(),
+        "file:///etc/passwd".to_string(),
+        "ext::sh -c id".to_string(),
+        outside_repo.to_string_lossy().into_owned(),
+        format!("{}{}", "https:", "//example.com/repo.git"),
+    ];
+    for bad_url in bad_urls {
+        let resp: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::GitClone {
+            url: bad_url,
+            target_dir: Some("dst".to_string()),
+            origin_device: "pc".to_string(),
+        });
+        assert!(matches!(resp, AgentRpcResponse::Error { .. }));
+    }
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::ReadFile {
+            path: ".env".to_string(),
+            max_bytes: 1024,
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+            path: ".git/hooks/pre-commit".to_string(),
+            content: "pwn".to_string(),
+            origin_device: "pc".to_string(),
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+            path: ".git/config".to_string(),
+            content: "pwn".to_string(),
+            origin_device: "pc".to_string(),
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+            command: "cat /etc/shadow".to_string(),
+            cwd: None,
+            harness: AgentHarnessKind::Native,
+            origin_device: "pc".to_string(),
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+            command: "echo x > /tmp/euv-escape-test".to_string(),
+            cwd: None,
+            harness: AgentHarnessKind::Native,
+            origin_device: "pc".to_string(),
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    #[cfg(unix)]
+    {
+        symlink(&outside_repo, ws.join("escape_link")).unwrap();
+        assert!(matches!(
+            engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+                path: "escape_link/new.txt".to_string(),
+                content: "pwn".to_string(),
+                origin_device: "pc".to_string(),
+            }),
+            AgentRpcResponse::Error { .. }
+        ));
+        assert!(!outside_repo.join("new.txt").exists());
+    }
+    let ro_pol: SandboxPolicy = SandboxPolicy::read_only(ws.clone());
+    engine.set_sandbox_policy(ro_pol);
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+            path: "blocked_under_ro_sandbox.txt".to_string(),
+            content: "nope".to_string(),
+            origin_device: "pc".to_string(),
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    assert!(!ws.join("blocked_under_ro_sandbox.txt").exists());
+    assert!(engine.sandbox_engine().status(10).get_total_denied() >= 1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn command_exec_clone_source_branches_and_engine_rpc_sandbox_guards() {
+    let base: PathBuf = make_temp_dir("cmd-eng-cov");
+    let ws: PathBuf = base.join("ws");
+    let ws_next: PathBuf = base.join("ws-next");
+    let outside: PathBuf = base.join("outside");
+    let allowed_repo: PathBuf = base.join("allowed-repo");
+    fs::create_dir_all(ws.join("sub")).unwrap();
+    fs::create_dir_all(ws.join("sub-dir")).unwrap();
+    fs::create_dir_all(ws.join("vanish")).unwrap();
+    fs::create_dir_all(&ws_next).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(&allowed_repo).unwrap();
+    fs::write(ws.join("sub-dir/child.txt"), "keep").unwrap();
+    fs::write(ws.join(".env"), "TOKEN=secret\n").unwrap();
+    fs::write(ws.join("README.md"), "hello\n").unwrap();
+    init_sample_git_repo(&allowed_repo);
+    let mut ro_pol: SandboxPolicy = SandboxPolicy::read_only(ws.clone());
+    ro_pol
+        .get_mut_allowed_read_paths()
+        .push(allowed_repo.clone());
+    let ro_sb: SandboxEngine = SandboxEngine::new(ro_pol.clone());
+    assert!(
+        execute_shell_command_with_sandbox(
+            &ro_sb,
+            &ws,
+            "ping",
+            AgentHarnessKind::ClaudeCode,
+            PermissionMode::AutoSafe,
+            Duration::from_millis(200),
+        )
+        .is_err()
+    );
+    let allowed_str: String = allowed_repo.to_string_lossy().into_owned();
+    let denied_sources: [String; 8] = [
+        "file://localhost/etc/passwd".to_string(),
+        "file://remote-host/repo.git".to_string(),
+        format!("file://localhost{allowed_str}"),
+        format!("file://{allowed_str}"),
+        "gopher://example.com/repo.git".to_string(),
+        r"C:\nonexistent\repo".to_string(),
+        ":empty-host/repo".to_string(),
+        "host::repo".to_string(),
+    ];
+    for src in denied_sources {
+        assert!(execute_git_clone_with_sandbox(&ro_sb, &ws, &src, Some("dst")).is_err());
+    }
+    assert!(
+        execute_git_clone_with_sandbox(&ro_sb, &ws, "git@example.com:org/repo.git", Some("dst"))
+            .is_err()
+    );
+    let mut allow_host_ro: SandboxPolicy = ro_pol;
+    let _: &mut SandboxPolicy = allow_host_ro.set_network(SandboxNetworkPolicy::AllowHosts(vec![
+        "example.com".to_string(),
+    ]));
+    let allow_host_sb: SandboxEngine = SandboxEngine::new(allow_host_ro);
+    let https_err: String = execute_git_clone_with_sandbox(
+        &allow_host_sb,
+        &ws,
+        "https://example.com/org/repo.git",
+        Some("dst"),
+    )
+    .unwrap_err();
+    assert!(https_err.contains("sandbox denied"));
+    let scp_err: String = execute_git_clone_with_sandbox(
+        &allow_host_sb,
+        &ws,
+        "git@example.com:org/repo.git",
+        Some("dst"),
+    )
+    .unwrap_err();
+    assert!(scp_err.contains("sandbox denied"));
+    let mut deny_git_pol: SandboxPolicy = SandboxPolicy::workspace_write(ws.clone());
+    deny_git_pol
+        .get_mut_allowed_read_paths()
+        .push(allowed_repo.clone());
+    deny_git_pol
+        .get_mut_denied_commands()
+        .push("git".to_string());
+    let deny_git_sb: SandboxEngine = SandboxEngine::new(deny_git_pol);
+    let exec_deny_err: String = execute_git_clone_with_sandbox(
+        &deny_git_sb,
+        &ws,
+        &format!("file://{allowed_str}"),
+        Some("dst"),
+    )
+    .unwrap_err();
+    assert!(exec_deny_err.contains("sandbox denied"));
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AskAlways,
+    );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(pol);
+    }
+    engine.sync_sandbox_workspace_root(&ws_next);
+    assert_eq!(
+        engine.sandbox_engine().policy().get_workspace_root(),
+        &ws_next
+    );
+    engine.sync_sandbox_workspace_root(&ws);
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::ListDirectory {
+            path: ".env".to_string(),
+            max_depth: 1,
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::DiffFile {
+            path: ".env".to_string(),
+            proposed_content: "x".to_string(),
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::DiffFile {
+            path: "README.md".to_string(),
+            proposed_content: "updated\n".to_string(),
+        }),
+        AgentRpcResponse::DiffResult(_)
+    ));
+    let env_write_id: String = match engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+        path: ".env".to_string(),
+        content: "NEW=1\n".to_string(),
+        origin_device: "pc".to_string(),
+    }) {
+        AgentRpcResponse::FileWriteResult(outcome) => {
+            outcome.pending_approval_id().unwrap().to_string()
+        }
+        other => panic!("expected gated FileWriteResult, got {other:?}"),
+    };
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+            approval_id: env_write_id,
+            approve: true,
+            switch_to_yolo: false,
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    let dir_write_id: String = match engine.dispatch_rpc(AgentRpcRequest::WriteFile {
+        path: "sub-dir".to_string(),
+        content: "nope".to_string(),
+        origin_device: "pc".to_string(),
+    }) {
+        AgentRpcResponse::FileWriteResult(outcome) => {
+            outcome.pending_approval_id().unwrap().to_string()
+        }
+        other => panic!("expected gated FileWriteResult, got {other:?}"),
+    };
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+            approval_id: dir_write_id,
+            approve: true,
+            switch_to_yolo: false,
+        }),
+        AgentRpcResponse::Error { .. }
+    ));
+    let ok_cmd_id: String = match engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+        command: "echo ok_sub > ok_sub.txt".to_string(),
+        cwd: Some("sub".to_string()),
+        harness: AgentHarnessKind::Native,
+        origin_device: "pc".to_string(),
+    }) {
+        AgentRpcResponse::CommandResult(outcome) => {
+            outcome.pending_approval_id().unwrap().to_string()
+        }
+        other => panic!("expected gated CommandResult, got {other:?}"),
+    };
+    assert!(matches!(
+        engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+            approval_id: ok_cmd_id,
+            approve: true,
+            switch_to_yolo: false,
+        }),
+        AgentRpcResponse::CommandResult(_)
+    ));
+    #[cfg(unix)]
+    {
+        let vanish_cmd_id: String = match engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
+            command: "echo nope > nope.txt".to_string(),
+            cwd: Some("vanish".to_string()),
+            harness: AgentHarnessKind::Native,
+            origin_device: "pc".to_string(),
+        }) {
+            AgentRpcResponse::CommandResult(outcome) => {
+                outcome.pending_approval_id().unwrap().to_string()
+            }
+            other => panic!("expected gated CommandResult, got {other:?}"),
+        };
+        fs::remove_dir(ws.join("vanish")).unwrap();
+        symlink(&outside, ws.join("vanish")).unwrap();
+        assert!(matches!(
+            engine.dispatch_rpc(AgentRpcRequest::ResolveApproval {
+                approval_id: vanish_cmd_id,
+                approve: true,
+                switch_to_yolo: false,
+            }),
+            AgentRpcResponse::Error { .. }
+        ));
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }

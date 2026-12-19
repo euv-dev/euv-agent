@@ -260,6 +260,7 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
         python_gate(fixture, f"scripts/test/{fixture}", snapshot, test_env)
     python_gate("package-version fixtures", "scripts/test/test-package-version.py", snapshot, test_env)
     python_gate("android fixtures", "scripts/test/test-android-cargo.py", snapshot, test_env)
+    python_gate("mobile host fixtures", "scripts/test/test-mobile-host-scripts.py", snapshot, test_env)
     run_gate(
         "UI interactions",
         [sys.executable, "-B", "../euv/scripts/test/ui_verify.py", "agent", "--agent-root", ".",
@@ -274,7 +275,7 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     print(f"pre-commit (euv-agent): [ci coverage] running crate coverage (base: {base}) ...", flush=True)
     coverage_env = dict(env)
     coverage_env["RUSTUP_TOOLCHAIN"] = "nightly"
-    coverage_env["RUST_MIN_STACK"] = "8388608"
+    coverage_env["RUST_MIN_STACK"] = "16777216"
     run_gate(
         "ci coverage",
         [

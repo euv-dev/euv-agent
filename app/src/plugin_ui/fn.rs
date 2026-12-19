@@ -149,6 +149,7 @@ fn mount_pui_chip(label: String, tokens: ThemeTokens) -> NodeId {
 ///
 /// - `&str` - Human-readable toggle option label.
 /// - `bool` - Current enabled state.
+/// - `AppLocale` - Active UI locale.
 /// - `ThemeTokens` - Active design tokens.
 /// - `F` - Click event handler toggling the option.
 ///
@@ -156,7 +157,13 @@ fn mount_pui_chip(label: String, tokens: ThemeTokens) -> NodeId {
 ///
 /// - `NodeId` - Mounted compact pill toggle handle.
 #[must_use]
-fn mount_voice_bool_toggle<F>(label: &str, is_on: bool, tokens: ThemeTokens, on_toggle: F) -> NodeId
+fn mount_voice_bool_toggle<F>(
+    label: &str,
+    is_on: bool,
+    locale: AppLocale,
+    tokens: ThemeTokens,
+    on_toggle: F,
+) -> NodeId
 where
     F: Fn(&Event) + 'static,
 {
@@ -168,9 +175,9 @@ where
         pal.get_switch_track_off()
     };
     let state_word: &str = if is_on {
-        PUI_VOICE_STATE_ON
+        t(locale, I18N_KEY_PALETTE_PILL_PLUGIN_ON)
     } else {
-        PUI_VOICE_STATE_OFF
+        t(locale, I18N_KEY_PALETTE_PILL_PLUGIN_OFF)
     };
     let idle_bg: Color = if is_on {
         pal.get_muted()
@@ -456,18 +463,23 @@ fn mount_minimal_plugin_scroll_stage(
 /// # Arguments
 ///
 /// - `Signal<String>` - Reactive live download percentage or stage text signal.
+/// - `AppLocale` - Active UI locale.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted compact progress badge slot handle.
 #[must_use]
-fn mount_live_download_progress_badge(dl_prog_sig: Signal<String>, tokens: ThemeTokens) -> NodeId {
+fn mount_live_download_progress_badge(
+    dl_prog_sig: Signal<String>,
+    locale: AppLocale,
+    tokens: ThemeTokens,
+) -> NodeId {
     let build_badge = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let prog: String = dl_prog_sig.get();
         let badge_txt: String = if prog.trim().is_empty() {
-            PUI_VOICE_BADGE_DOWNLOADING.to_string()
+            t(locale, I18N_KEY_COMMON_DOWNLOADING).to_string()
         } else {
             prog
         };
@@ -518,6 +530,7 @@ fn mount_voice_model_card(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let card_loc: AppLocale = state.active_locale_untracked();
     let langs_label: String = spec.get_languages().join(" · ");
     let size_label: String = spec.get_size_label().clone();
     let lang_chip: NodeId = mount_pui_chip(langs_label, tokens);
@@ -526,12 +539,13 @@ fn mount_voice_model_card(
     let needs_download: bool = !spec.get_download_url().is_empty();
     if needs_download {
         if is_downloading {
-            let dl_badge: NodeId = mount_live_download_progress_badge(dl_prog_sig, tokens);
+            let dl_badge: NodeId =
+                mount_live_download_progress_badge(dl_prog_sig, card_loc, tokens);
             right_nodes.push(dl_badge);
         } else if is_installed {
             let inst_badge: NodeId = view! {
                 EuvBadge {
-                    label: PUI_VOICE_BADGE_INSTALLED.to_string()
+                    label: t(card_loc, I18N_KEY_VOICE_RUNTIME_READY).to_string()
                     tone: EuvTone::Success
                     tokens: tokens
                 }
@@ -545,7 +559,7 @@ fn mount_voice_model_card(
             };
             let dl_btn: NodeId = view! {
                 EuvButton {
-                    label: PUI_VOICE_BTN_DOWNLOAD.to_string()
+                    label: t(card_loc, I18N_KEY_COMMON_DOWNLOAD).to_string()
                     tokens: tokens
                     outline()
                     small()
@@ -558,7 +572,7 @@ fn mount_voice_model_card(
     if is_active {
         let active_badge: NodeId = view! {
             EuvBadge {
-                label: PUI_VOICE_BADGE_ACTIVE.to_string()
+                label: t(card_loc, I18N_KEY_VOICE_BADGE_ACTIVE).to_string()
                 tone: EuvTone::Primary
                 tokens: tokens
             }
@@ -574,7 +588,7 @@ fn mount_voice_model_card(
         };
         let use_btn: NodeId = view! {
             EuvButton {
-                label: PUI_VOICE_BTN_USE.to_string()
+                label: t(card_loc, I18N_KEY_VOICE_BTN_USE).to_string()
                 tokens: tokens
                 outline()
                 small()
@@ -624,6 +638,7 @@ fn mount_voice_model_card(
         Space::Gap(Length::Number(6.0))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(120.0))
         Width::Min(Length::Number(120.0))
     };
     let top_row_style: Style = style! {
@@ -699,6 +714,9 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let dl_prog_sig: Signal<String> = state.get_voice_download_progress();
     let notice_sig: Signal<String> = state.get_voice_studio_notice();
     let voice_notice_sig: Signal<String> = state.get_voice_notice();
+    let voice_notice_err_sig: Signal<bool> = state.get_voice_notice_is_error();
+    let studio_notice_severity: Signal<Option<(String, bool)>> = Signal::new(None);
+    let voice_loc: AppLocale = state.active_locale_untracked();
     let init_cfg: VoiceConfig = cfg_sig.get_untracked();
     let title_style: Style = style! {
         Text::Size(Length::Number(geo.get_font_heading() + 1.0))
@@ -720,7 +738,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         let mic_btn: NodeId = if is_rec {
             view! {
                 EuvButton {
-                    label: PUI_VOICE_BTN_STOP_MIC.to_string()
+                    label: t(voice_loc, I18N_KEY_VOICE_BTN_STOP_MIC).to_string()
                     tokens: cur_tok
                     destructive()
                     small()
@@ -730,7 +748,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         } else if is_busy {
             view! {
                 EuvButton {
-                    label: PUI_VOICE_BTN_BUSY.to_string()
+                    label: t(voice_loc, I18N_KEY_CHAT_STREAMING_WORKING).to_string()
                     tokens: cur_tok
                     outline()
                     small()
@@ -740,7 +758,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         } else {
             view! {
                 EuvButton {
-                    label: PUI_VOICE_BTN_RECORD.to_string()
+                    label: t(voice_loc, I18N_KEY_VOICE_BTN_RECORD_MIC).to_string()
                     tokens: cur_tok
                     small()
                     on_click: on_mic
@@ -754,7 +772,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         };
         let call_btn: NodeId = view! {
             EuvButton {
-                label: PUI_VOICE_BTN_CALL.to_string()
+                label: t(voice_loc, I18N_KEY_VOICE_BTN_CALL).to_string()
                 tokens: cur_tok
                 outline()
                 small()
@@ -769,7 +787,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             };
             let stop_btn: NodeId = view! {
                 EuvButton {
-                    label: PUI_VOICE_BTN_STOP_SPEAK.to_string()
+                    label: t(voice_loc, I18N_KEY_COMPOSER_STOP_SPEAKING).to_string()
                     tokens: cur_tok
                     outline()
                     small()
@@ -784,7 +802,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         };
         let ref_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Refresh,
-            PUI_VOICE_BTN_REFRESH,
+            t(voice_loc, I18N_KEY_VOICE_A11Y_REFRESH),
             btn_h,
             cur_tok,
             on_ref,
@@ -807,7 +825,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let voice_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
@@ -834,12 +851,15 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         } else if let Some(latest) = st_speak.latest_speakable_assistant_text() {
             st_speak.speak_text_now(&latest);
         } else {
-            st_speak.speak_text_now(PUI_VOICE_DEFAULT_TEST_TEXT);
+            st_speak.speak_text_now(t(
+                st_speak.active_locale_untracked(),
+                I18N_KEY_VOICE_DEFAULT_TEST_TEXT,
+            ));
         }
     };
     let speak_btn: NodeId = view! {
         EuvButton {
-            label: PUI_VOICE_BTN_SPEAK.to_string()
+            label: t(voice_loc, I18N_KEY_VOICE_BTN_SPEAK).to_string()
             tokens: live_tok
             small()
             on_click: on_speak
@@ -848,7 +868,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let speak_bar: NodeId = view! {
         EuvInput {
             value: speak_sig
-            placeholder: PUI_VOICE_TTS_PLACEHOLDER.to_string()
+            placeholder: t(voice_loc, I18N_KEY_VOICE_TTS_PLACEHOLDER).to_string()
             trailing: speak_btn
             tokens: live_tok
         }
@@ -874,8 +894,9 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             st_t.update_voice_config(next);
         };
         vec![mount_voice_bool_toggle(
-            PUI_VOICE_OPT_AUTO_SPEAK,
+            t(voice_loc, I18N_KEY_VOICE_OPT_AUTO_SPEAK_REPLIES),
             is_on,
+            voice_loc,
             cur_tok,
             on_t,
         )]
@@ -886,14 +907,18 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         if !path_val.trim().is_empty() {
             st_stt.transcribe_voice_file_async(path_val.trim());
         } else {
-            let _: bool = st_stt
-                .get_voice_studio_notice()
-                .set(PUI_VOICE_STT_EMPTY_HINT.to_string());
+            let hint_msg: String = t(
+                st_stt.active_locale_untracked(),
+                I18N_KEY_VOICE_STT_EMPTY_HINT,
+            )
+            .to_string();
+            let _: bool = studio_notice_severity.set(Some((hint_msg.clone(), false)));
+            let _: bool = st_stt.get_voice_studio_notice().set(hint_msg);
         }
     };
     let transcribe_btn: NodeId = view! {
         EuvButton {
-            label: PUI_VOICE_BTN_TRANSCRIBE.to_string()
+            label: t(voice_loc, I18N_KEY_VOICE_BTN_TRANSCRIBE).to_string()
             tokens: live_tok
             secondary()
             small()
@@ -903,7 +928,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
     let stt_bar: NodeId = view! {
         EuvInput {
             value: stt_path_sig
-            placeholder: PUI_VOICE_STT_PLACEHOLDER.to_string()
+            placeholder: t(voice_loc, I18N_KEY_VOICE_STT_PLACEHOLDER).to_string()
             trailing: transcribe_btn
             tokens: live_tok
         }
@@ -929,8 +954,9 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             st_t.update_voice_config(next);
         };
         vec![mount_voice_bool_toggle(
-            PUI_VOICE_OPT_AUTO_SUBMIT,
+            t(voice_loc, I18N_KEY_VOICE_OPT_AUTO_SUBMIT_DICTATION),
             is_on,
+            voice_loc,
             cur_tok,
             on_t,
         )]
@@ -1012,39 +1038,56 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let studio_msg: String = notice_sig.get();
         let runtime_msg: String = voice_notice_sig.get();
+        let runtime_err_flag: bool = voice_notice_err_sig.get();
         let studio_trim: &str = studio_msg.trim();
         let runtime_trim: &str = runtime_msg.trim();
-        let msg: String = if studio_trim.is_empty() && runtime_trim.is_empty() {
+        let studio_is_err: bool = studio_notice_severity
+            .get()
+            .and_then(|(saved, flag): (String, bool)| (saved == studio_trim).then_some(flag))
+            .unwrap_or_else(|| {
+                if !runtime_trim.is_empty() && studio_trim == runtime_trim {
+                    runtime_err_flag
+                } else {
+                    is_voice_error_notice(studio_trim)
+                }
+            });
+        let runtime_is_err: bool = !runtime_trim.is_empty() && runtime_err_flag;
+        let (msg, is_err): (String, bool) = if studio_trim.is_empty() && runtime_trim.is_empty() {
             return Vec::new();
         } else if studio_trim.is_empty() {
-            runtime_trim.to_string()
+            (runtime_trim.to_string(), runtime_is_err)
         } else if runtime_trim.is_empty() || studio_trim == runtime_trim {
-            studio_trim.to_string()
-        } else if is_voice_error_notice(runtime_trim) && !is_voice_error_notice(studio_trim) {
-            runtime_trim.to_string()
+            (studio_trim.to_string(), studio_is_err)
+        } else if runtime_is_err && !studio_is_err {
+            (runtime_trim.to_string(), true)
         } else {
-            format!("{studio_trim} · {runtime_trim}")
+            (
+                format!("{studio_trim} · {runtime_trim}"),
+                studio_is_err || runtime_is_err,
+            )
         };
-        let tone: EuvTone = if is_voice_error_notice(&msg) {
+        let tone: EuvTone = if is_err {
             EuvTone::Destructive
         } else {
             EuvTone::Primary
         };
         let alert: NodeId = view! {
             EuvAlert {
-                title: PUI_VOICE_TITLE.to_string()
+                title: t(voice_loc, I18N_KEY_NAV_VOICE).to_string()
                 description: msg
                 tone: tone
                 tokens: cur_tok
             }
         };
         let on_dismiss = move |_: &Event| {
+            let _: bool = studio_notice_severity.set(None);
             let _: bool = notice_sig.set(String::new());
+            let _: bool = voice_notice_err_sig.set_if_changed(false);
             let _: bool = voice_notice_sig.set(String::new());
         };
         let dismiss_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Close,
-            PUI_VOICE_BTN_DISMISS,
+            t(voice_loc, I18N_KEY_VOICE_A11Y_DISMISS),
             cur_tok.get_geometry().get_control_sm(),
             cur_tok,
             on_dismiss,
@@ -1114,6 +1157,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             Text::Color(cp.get_foreground())
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(120.0))
             Width::Min(Length::Number(120.0))
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
@@ -1130,12 +1174,13 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             Paint::Border(Border::new(cg.get_border_width(), cp.get_border()))
             Paint::Radius(Length::Number(rad))
         };
+        let cat_loc: AppLocale = st_catalog.active_locale_untracked();
         let rt_right: NodeId = if active_dl_id.as_deref() == Some(VOICE_RUNTIME_DOWNLOAD_KEY) {
-            mount_live_download_progress_badge(dl_prog_sig, cur_tok)
+            mount_live_download_progress_badge(dl_prog_sig, cat_loc, cur_tok)
         } else if has_tts_runner {
             view! {
                 EuvBadge {
-                    label: PUI_VOICE_RUNTIME_READY.to_string()
+                    label: t(cat_loc, I18N_KEY_VOICE_RUNTIME_READY_LABEL).to_string()
                     tone: EuvTone::Success
                     tokens: cur_tok
                 }
@@ -1157,12 +1202,12 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
                 row {
                     style: rt_right_row_style
                     EuvBadge {
-                        label: PUI_VOICE_RUNTIME_MISSING.to_string()
+                        label: t(cat_loc, I18N_KEY_VOICE_RUNTIME_MISSING_LABEL).to_string()
                         tone: EuvTone::Neutral
                         tokens: cur_tok
                     }
                     EuvButton {
-                        label: PUI_VOICE_BTN_INSTALL_RUNTIME.to_string()
+                        label: t(cat_loc, I18N_KEY_VOICE_BTN_INSTALL_RUNTIME).to_string()
                         tokens: cur_tok
                         outline()
                         small()
@@ -1171,7 +1216,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
                 }
             }
         };
-        let cat_loc: AppLocale = st_catalog.active_locale_untracked();
         let rt_card: NodeId = view! {
             row {
                 style: rt_card_style
@@ -1356,7 +1400,7 @@ fn mount_minimal_deepsearch_view(
     };
     let search_btn: NodeId = view! {
         EuvButton {
-            label: PUI_DS_BTN_RUN.to_string()
+            label: t(ds_loc, I18N_KEY_WORKBENCH_DEEPSEARCH_RUN).to_string()
             tokens: live_tok
             small()
             on_click: on_run
@@ -1365,7 +1409,7 @@ fn mount_minimal_deepsearch_view(
     let search_bar: NodeId = view! {
         EuvInput {
             value: query_sig
-            placeholder: PUI_DS_QUERY_PLACEHOLDER.to_string()
+            placeholder: t(ds_loc, I18N_KEY_WORKBENCH_DEEPSEARCH_PLACEHOLDER).to_string()
             trailing: search_btn
             tokens: live_tok
         }
@@ -1425,7 +1469,7 @@ fn mount_minimal_deepsearch_view(
         state,
         plugin_id,
         default_blocks,
-        PUI_DS_EMPTY_HINT,
+        t(ds_loc, I18N_KEY_WORKBENCH_DEEPSEARCH_EMPTY_HINT),
         gap_px,
         live_tok,
     );
@@ -1465,13 +1509,14 @@ fn mount_minimal_memory_view(
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
     };
+    let mem_loc: AppLocale = state.active_locale_untracked();
     let st_ref: AgentClientState = state.clone();
     let on_refresh = move |_: &Event| {
         let _: bool = st_ref.dispatch_plugin_command_in_workbench(PUI_CMD_MEMORY_LIST);
     };
     let refresh_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
-        PUI_MEM_BTN_REFRESH,
+        t(mem_loc, I18N_KEY_WORKBENCH_MEMORY_A11Y_REFRESH),
         geo.get_control_sm(),
         live_tok,
         on_refresh,
@@ -1483,7 +1528,6 @@ fn mount_minimal_memory_view(
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let mem_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
@@ -1510,7 +1554,7 @@ fn mount_minimal_memory_view(
     };
     let save_btn: NodeId = view! {
         EuvButton {
-            label: PUI_MEM_BTN_REMEMBER.to_string()
+            label: t(mem_loc, I18N_KEY_MODELS_SAVE).to_string()
             tokens: live_tok
             small()
             on_click: on_remember
@@ -1519,7 +1563,7 @@ fn mount_minimal_memory_view(
     let add_bar: NodeId = view! {
         EuvInput {
             value: fact_sig
-            placeholder: PUI_MEM_ADD_PLACEHOLDER.to_string()
+            placeholder: t(mem_loc, I18N_KEY_WORKBENCH_MEMORY_ADD_PLACEHOLDER).to_string()
             trailing: save_btn
             tokens: live_tok
         }
@@ -1537,7 +1581,7 @@ fn mount_minimal_memory_view(
     };
     let filter_btn: NodeId = view! {
         EuvButton {
-            label: PUI_MEM_BTN_RECALL.to_string()
+            label: t(mem_loc, I18N_KEY_COMMON_FILTER).to_string()
             tokens: live_tok
             secondary()
             small()
@@ -1547,7 +1591,7 @@ fn mount_minimal_memory_view(
     let filter_bar: NodeId = view! {
         EuvInput {
             value: recall_sig
-            placeholder: PUI_MEM_RECALL_PLACEHOLDER.to_string()
+            placeholder: t(mem_loc, I18N_KEY_WORKBENCH_MEMORY_RECALL_PLACEHOLDER).to_string()
             trailing: filter_btn
             tokens: live_tok
         }
@@ -1565,7 +1609,7 @@ fn mount_minimal_memory_view(
     };
     let forget_btn: NodeId = view! {
         EuvButton {
-            label: PUI_MEM_BTN_FORGET.to_string()
+            label: t(mem_loc, I18N_KEY_WORKBENCH_MEMORY_FORGET).to_string()
             tokens: live_tok
             destructive()
             small()
@@ -1575,7 +1619,7 @@ fn mount_minimal_memory_view(
     let forget_bar: NodeId = view! {
         EuvInput {
             value: forget_sig
-            placeholder: PUI_MEM_FORGET_PLACEHOLDER.to_string()
+            placeholder: t(mem_loc, I18N_KEY_WORKBENCH_MEMORY_FORGET_PLACEHOLDER).to_string()
             trailing: forget_btn
             tokens: live_tok
         }
@@ -1584,7 +1628,7 @@ fn mount_minimal_memory_view(
         state,
         plugin_id,
         default_blocks,
-        PUI_MEM_EMPTY_HINT,
+        t(mem_loc, I18N_KEY_WORKBENCH_MEMORY_EMPTY_HINT),
         gap_px,
         live_tok,
     );
@@ -1629,13 +1673,14 @@ fn mount_minimal_replay_view(
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
     };
+    let rpl_loc: AppLocale = state.active_locale_untracked();
     let st_replay: AgentClientState = state.clone();
     let on_replay = move |_: &Event| {
         let _: bool = st_replay.dispatch_plugin_command_in_workbench(PUI_CMD_REPLAY_SHOW);
     };
     let refresh_btn: NodeId = view! {
         EuvButton {
-            label: PUI_RPL_BTN_REFRESH.to_string()
+            label: t(rpl_loc, I18N_KEY_SKILLS_BTN_REFRESH).to_string()
             tokens: live_tok
             small()
             on_click: on_replay
@@ -1647,7 +1692,7 @@ fn mount_minimal_replay_view(
     };
     let evals_btn: NodeId = view! {
         EuvButton {
-            label: PUI_RPL_BTN_EVALS.to_string()
+            label: t(rpl_loc, I18N_KEY_WORKBENCH_REPLAY_EVALS).to_string()
             tokens: live_tok
             outline()
             small()
@@ -1661,9 +1706,9 @@ fn mount_minimal_replay_view(
             let _: bool = record_open.set_if_changed(!is_open);
         };
         let lbl: &str = if is_open {
-            PUI_RPL_BTN_CLOSE_RECORD
+            t(rpl_loc, I18N_KEY_EXPLORER_CLOSE)
         } else {
-            PUI_RPL_BTN_RECORD
+            t(rpl_loc, I18N_KEY_WORKBENCH_REPLAY_BTN_RECORD)
         };
         let btn: NodeId = view! {
             EuvButton {
@@ -1696,7 +1741,6 @@ fn mount_minimal_replay_view(
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let rpl_loc: AppLocale = state.active_locale_untracked();
     let header_row: NodeId = view! {
         row {
             style: hdr_row_style
@@ -1726,7 +1770,7 @@ fn mount_minimal_replay_view(
         let suite_input: NodeId = view! {
             EuvInput {
                 value: suite_sig
-                placeholder: PUI_RPL_SUITE_PLACEHOLDER.to_string()
+                placeholder: t(rpl_loc, I18N_KEY_WORKBENCH_REPLAY_SUITE_PLACEHOLDER).to_string()
                 tokens: cur_tok
             }
         };
@@ -1750,7 +1794,7 @@ fn mount_minimal_replay_view(
         };
         let save_btn: NodeId = view! {
             EuvButton {
-                label: PUI_RPL_BTN_SAVE_EVAL.to_string()
+                label: t(rpl_loc, I18N_KEY_MODELS_SAVE).to_string()
                 tokens: cur_tok
                 small()
                 on_click: on_save
@@ -1759,7 +1803,7 @@ fn mount_minimal_replay_view(
         let score_input: NodeId = view! {
             EuvInput {
                 value: score_sig
-                placeholder: PUI_RPL_SCORE_PLACEHOLDER.to_string()
+                placeholder: t(rpl_loc, I18N_KEY_WORKBENCH_REPLAY_SCORE_PLACEHOLDER).to_string()
                 trailing: save_btn
                 tokens: cur_tok
             }
@@ -1818,7 +1862,7 @@ fn mount_minimal_replay_view(
         state,
         plugin_id,
         default_blocks,
-        PUI_RPL_EMPTY_HINT,
+        t(rpl_loc, I18N_KEY_WORKBENCH_REPLAY_EMPTY_HINT),
         gap_px,
         live_tok,
     );
@@ -1855,17 +1899,18 @@ fn mount_external_dynamic_plugin_view(
     let (_, card_pad, gap_px): (f32, f32, f32) =
         resolve_pui_density_metrics(init_prefs.get_density());
     let card_radius: f32 = resolve_pui_card_radius(geo, init_prefs.get_corner_radius());
+    let view_loc: AppLocale = state.active_locale_untracked();
     let manifest: &PluginManifest = snap.get_manifest();
     let plugin_id: String = manifest.get_id().clone();
     let heading: String = if view_spec.get_title().trim().is_empty() {
-        PUI_FALLBACK_TITLE.to_string()
+        t(view_loc, I18N_KEY_WORKBENCH_FALLBACK_TITLE).to_string()
     } else {
-        view_spec.get_title().clone()
+        localized_plugin_view_title(view_loc, view_spec.get_id(), view_spec.get_title())
     };
     let badge_label: &str = if manifest.is_external() {
-        PUI_BADGE_IMPORTED
+        t(view_loc, I18N_KEY_PLUGINS_BADGE_IMPORTED)
     } else {
-        PUI_BADGE_BUILTIN
+        t(view_loc, I18N_KEY_PLUGINS_ORIGIN_BUILTIN)
     };
     let badge_tone: EuvTone = if manifest.is_external() {
         EuvTone::Primary
@@ -1902,7 +1947,7 @@ fn mount_external_dynamic_plugin_view(
         };
         let reload_btn: NodeId = view! {
             EuvButton {
-                label: PUI_BTN_RELOAD.to_string()
+                label: t(view_loc, I18N_KEY_PLUGINS_BTN_RELOAD).to_string()
                 tokens: live_tok
                 outline()
                 small()
@@ -1963,7 +2008,7 @@ fn mount_external_dynamic_plugin_view(
                 style: cmd_card_style
                 text {
                     style: desc_style
-                    { manifest.get_description().clone() }
+                    { localized_plugin_desc(view_loc, &plugin_id, manifest.get_description().as_str()) }
                 }
             }
         }
@@ -2008,7 +2053,7 @@ fn mount_external_dynamic_plugin_view(
                 style: cmd_card_style
                 text {
                     style: desc_style
-                    { manifest.get_description().clone() }
+                    { localized_plugin_desc(view_loc, &plugin_id, manifest.get_description().as_str()) }
                 }
                 { cmd_bar }
             }
@@ -2018,7 +2063,7 @@ fn mount_external_dynamic_plugin_view(
         state,
         plugin_id,
         view_spec.get_default_blocks().clone(),
-        PUI_EMPTY_HINT,
+        t(view_loc, I18N_KEY_WORKBENCH_EMPTY_HINT),
         gap_px,
         live_tok,
     );
@@ -2352,7 +2397,7 @@ fn mount_minimal_computer_use_view(
     };
     let inspect_btn: NodeId = view! {
         EuvButton {
-            label: PUI_CU_BTN_INSPECT.to_string()
+            label: t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_INSPECT).to_string()
             tokens: live_tok
             small()
             on_click: on_run
@@ -2361,7 +2406,7 @@ fn mount_minimal_computer_use_view(
     let cmd_input: NodeId = view! {
         EuvInput {
             value: cmd_sig
-            placeholder: PUI_CU_INPUT_PLACEHOLDER.to_string()
+            placeholder: t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_PLACEHOLDER).to_string()
             trailing: inspect_btn
             tokens: live_tok
         }
@@ -2372,7 +2417,7 @@ fn mount_minimal_computer_use_view(
     };
     let apps_btn: NodeId = view! {
         EuvButton {
-            label: PUI_CU_BTN_LIST_APPS.to_string()
+            label: t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_LIST_APPS).to_string()
             tokens: live_tok
             secondary()
             small()
@@ -2385,7 +2430,7 @@ fn mount_minimal_computer_use_view(
     };
     let tree_btn: NodeId = view! {
         EuvButton {
-            label: PUI_CU_BTN_FOREGROUND_TREE.to_string()
+            label: t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_FOREGROUND).to_string()
             tokens: live_tok
             outline()
             small()
@@ -2398,7 +2443,7 @@ fn mount_minimal_computer_use_view(
             let st_perm: AgentClientState = state.clone();
             let perm_btn: NodeId = view! {
                 EuvButton {
-                    label: PUI_CU_BTN_A11Y_SETTINGS.to_string()
+                    label: t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_A11Y_SETTINGS).to_string()
                     tokens: live_tok
                     outline()
                     small()
@@ -2429,7 +2474,7 @@ fn mount_minimal_computer_use_view(
         state,
         plugin_id,
         default_blocks,
-        PUI_CU_EMPTY_HINT,
+        t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_EMPTY_HINT),
         gap_px,
         live_tok,
     );

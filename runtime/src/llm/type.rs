@@ -29,3 +29,18 @@ pub type PromptEpochCacheKeyMeta = (u64, u64);
 
 /// Window options tuple `(context_window_tokens, prompt_epoch, is_pending_freeze, now_epoch_ms)` for snapshot creation.
 pub type PromptSnapshotWindowOpts = (u64, u64, bool, u64);
+
+/// Optional frozen prompt snapshot paired with optional sub-agent execution limits.
+pub type SnapshotAndLimits<'a> = (
+    Option<&'a FrozenPromptSnapshot>,
+    Option<&'a SubAgentTurnLimits>,
+);
+
+/// Per-request dispatch control tuple `(request_stream, cancel_flag, epoch_meta, thread_id)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type ProviderDispatchControl<'a> = (
+    bool,
+    &'a AtomicBool,
+    Option<PromptEpochCacheKeyMeta>,
+    Option<&'a str>,
+);

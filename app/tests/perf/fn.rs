@@ -227,6 +227,7 @@ fn benchmark_state_topology_matches_borrowed_base_without_input_copies() {
             AgentCallStatus::Succeeded,
         ));
     }
+    state.set_ui_locale(AppLocale::En);
     let _: bool = state.get_thread_call_records().set(records.clone());
     let swarm: SwarmBoardSnapshot = SwarmBoardSnapshot::default();
     let base_started: Instant = Instant::now();

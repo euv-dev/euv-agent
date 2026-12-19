@@ -2599,6 +2599,7 @@ fn chat_read_aloud_voice_notice_dismiss_and_windowed_load_earlier() {
     let ws: PathBuf = make_app_temp_dir("chat-read-aloud-window");
     seed_sample_workspace(&ws);
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
+    state.set_ui_locale(AppLocale::En);
     let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let mut tele: TelemetryVisibility = prefs.get_telemetry();
     let _: &mut TelemetryVisibility = tele.set_show_message_tokens(true);
@@ -2713,6 +2714,7 @@ fn chat_read_aloud_voice_notice_dismiss_and_windowed_load_earlier() {
     let (mut mobile_app, mobile_state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(mobile_spec, Some(mobile_home))
             .unwrap();
+    mobile_state.set_ui_locale(AppLocale::En);
     let mut mobile_msgs: Vec<ChatMessageData> = Vec::new();
     for idx in 0..33usize {
         mobile_msgs.push(ChatMessageData::new(
@@ -2819,25 +2821,26 @@ fn chat_plus_popover_actions_voice_call_plugin_toggle_and_inspector_chips() {
     let _: FrameStats = settle_app_animations(&mut app);
     let _: bool = state.get_plugin_snapshots().set(orig_snaps);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
+    let more_a11y: &str = t(loc, I18N_KEY_SHELL_BTN_MORE_ACTIONS);
+    assert!(click_visible_chat_btn(&mut app, more_a11y));
     assert!(click_visible_chat_btn(&mut app, CHAT_INSPECTOR_A11Y_MCP));
     assert_eq!(
         state.get_chat_inspector_tab().get_untracked(),
         Some(ChatInspectorTab::Mcp)
     );
-    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
+    assert!(click_visible_chat_btn(&mut app, more_a11y));
     assert!(click_visible_chat_btn(&mut app, CHAT_INSPECTOR_A11Y_CALLS));
     assert_eq!(
         state.get_chat_inspector_tab().get_untracked(),
         Some(ChatInspectorTab::Calls)
     );
-    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
+    assert!(click_visible_chat_btn(&mut app, more_a11y));
     assert!(click_visible_chat_btn(&mut app, topo_a11y));
     assert_eq!(
         state.get_chat_inspector_tab().get_untracked(),
         Some(ChatInspectorTab::Topology)
     );
-    assert!(click_visible_chat_btn(&mut app, SHELL_BTN_MORE_ACTIONS));
+    assert!(click_visible_chat_btn(&mut app, more_a11y));
     assert!(click_visible_chat_btn(
         &mut app,
         CHAT_INSPECTOR_A11Y_CHARTER
@@ -2870,6 +2873,7 @@ fn chat_live_streaming_slot_reasoning_scroll_copy_and_failed_call_card() {
     let ws: PathBuf = make_app_temp_dir("chat-stream-reasoning-failed");
     seed_sample_workspace(&ws);
     let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 860);
+    state.set_ui_locale(AppLocale::En);
     let mut full_prefs: UserPreferences = state.get_user_preferences().get_untracked();
     let _: &mut UserPreferences = full_prefs.set_output_level(ChatOutputLevel::FullProcess);
     let _: bool = state.get_user_preferences().set(full_prefs);
@@ -4118,11 +4122,12 @@ fn round6_three_tier_config_per_session_workspace_keep_ratio_and_thread_hint_rem
             .get_auto_compact_keep_ratio_pct(),
         40
     );
+    let ws_default_canon: String = fs::canonicalize(&ws_default)
+        .unwrap_or_else(|_: io::Error| ws_default.clone())
+        .to_string_lossy()
+        .into_owned();
     let tid_b: String = state.create_new_thread_with_target(ThreadExecutionTarget::Local);
-    assert_eq!(
-        state.get_workspace_path().get_untracked(),
-        ws_default.to_string_lossy().into_owned()
-    );
+    assert_eq!(state.get_workspace_path().get_untracked(), ws_default_canon);
     assert_eq!(
         state
             .resolve_thread_effective_config(&tid_b)
@@ -4132,11 +4137,12 @@ fn round6_three_tier_config_per_session_workspace_keep_ratio_and_thread_hint_rem
     let ws_b_str: String = ws_b.to_string_lossy().into_owned();
     let ws_b_canon: String = state.switch_workspace_root(&ws_b_str).unwrap();
     assert_eq!(state.get_workspace_path().get_untracked(), ws_b_canon);
+    let ws_a_canon: String = fs::canonicalize(&ws_a)
+        .unwrap_or_else(|_: io::Error| ws_a.clone())
+        .to_string_lossy()
+        .into_owned();
     state.select_thread(&tid_a);
-    assert_eq!(
-        state.get_workspace_path().get_untracked(),
-        ws_a.to_string_lossy().into_owned()
-    );
+    assert_eq!(state.get_workspace_path().get_untracked(), ws_a_canon);
     state.select_thread(&tid_b);
     assert_eq!(state.get_workspace_path().get_untracked(), ws_b_canon);
     let resolved_b: ResolvedSessionConfig = state.resolve_thread_effective_config(&tid_b);

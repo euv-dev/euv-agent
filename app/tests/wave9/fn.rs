@@ -157,8 +157,8 @@ fn wave9_voice_download_error_isolation_and_studio_click_stability() {
     let _: FrameStats = settle_app_animations(&mut app);
     state.select_plugin_view(VIEW_ID_VOICE);
     let _: FrameStats = settle_app_animations(&mut app);
-    let dl_before: Option<(NodeId, f32, f32)> =
-        find_visible_text_node_and_center(&app, PUI_VOICE_BTN_DOWNLOAD);
+    let dl_label: &str = t(state.active_locale_untracked(), I18N_KEY_COMMON_DOWNLOAD);
+    let dl_before: Option<(NodeId, f32, f32)> = find_visible_text_node_and_center(&app, dl_label);
     assert!(dl_before.is_some());
     let (dl_nid_before, dl_x, dl_y): (NodeId, f32, f32) = dl_before.unwrap();
     let _: bool = state
@@ -169,8 +169,7 @@ fn wave9_voice_download_error_isolation_and_studio_click_stability() {
         .get_voice_download_progress()
         .set("Downloading kokoro: 77%".to_string());
     let _: FrameStats = app.step_frame().unwrap();
-    let dl_after: Option<(NodeId, f32, f32)> =
-        find_visible_text_node_and_center(&app, PUI_VOICE_BTN_DOWNLOAD);
+    let dl_after: Option<(NodeId, f32, f32)> = find_visible_text_node_and_center(&app, dl_label);
     assert!(dl_after.is_some());
     assert_eq!(dl_after.unwrap().0, dl_nid_before);
     let _: bool = state.get_voice_download_progress().set(String::new());
@@ -259,6 +258,7 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     state.start_voice_call();
     let _: FrameStats = app.step_frame().unwrap();
@@ -692,6 +692,7 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
         );
         let (mut app, state): (App, AgentClientState) =
             AgentClientState::create_app_for_platform(spec).unwrap();
+        state.set_ui_locale(AppLocale::En);
         let _: FrameStats = settle_app_animations(&mut app);
         for view in [
             WorkspaceCenterView::Schedules,
@@ -771,8 +772,14 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
             assert!(!state.get_tablet_history_drawer_open().get_untracked());
             state.push_overlay(OverlayLayer::MobileFilesDrawer);
             let _: FrameStats = settle_app_animations(&mut app);
-            let right_drawer: NodeId =
-                find_node_by_a11y_label(&app, EXP_MOBILE_FILES_A11Y).expect("right files drawer");
+            let right_drawer: NodeId = find_node_by_a11y_label(
+                &app,
+                t(
+                    state.active_locale_untracked(),
+                    I18N_KEY_EXPLORER_A11Y_MOBILE_FILES,
+                ),
+            )
+            .expect("right files drawer");
             assert_eq!(count_close_buttons_in_subtree(&app, right_drawer), 0);
             click_at(&mut app, 8.0, 200.0);
             let _: FrameStats = settle_app_animations(&mut app);
@@ -801,8 +808,14 @@ fn wave9_button_layout_parity_zero_drawer_close_builtin_icons_and_native_workspa
             state.register_android_folder_picker_callback(move || {
                 picker_flag.store(true, Ordering::SeqCst);
             });
-            let switch_btn: NodeId = find_node_by_a11y_label(&app, EXP_WS_A11Y_SWITCH)
-                .expect("Explorer Switch workspace button");
+            let switch_btn: NodeId = find_node_by_a11y_label(
+                &app,
+                t(
+                    state.active_locale_untracked(),
+                    I18N_KEY_EXPLORER_A11Y_SWITCH_WS,
+                ),
+            )
+            .expect("Explorer Switch workspace button");
             let switch_center: (f32, f32) = app
                 .get_scene()
                 .with_read(
@@ -1412,9 +1425,12 @@ fn wave9_scroll_to_node(app: &mut App, node_id: NodeId) {
 }
 
 fn wave9_open_settings_via_history(app: &mut App, state: &AgentClientState, touch: bool) {
-    wave9_click_or_tap_node(app, SHELL_BTN_HISTORY, touch);
+    let loc: AppLocale = state.active_locale_untracked();
+    let history_label: &str = t(loc, I18N_KEY_SHELL_BTN_HISTORY);
+    let settings_label: &str = t(loc, I18N_KEY_NAV_SETTINGS);
+    wave9_click_or_tap_node(app, history_label, touch);
     assert!(state.get_tablet_history_drawer_open().get_untracked());
-    let settings_button: NodeId = wave9_find_visible_a11y_node(app, HIST_BTN_SETTINGS)
+    let settings_button: NodeId = wave9_find_visible_a11y_node(app, settings_label)
         .expect("[wave9-interaction] settings history action");
     let settings_bounds: Rect =
         wave9_node_bounds(app, settings_button).expect("[wave9-interaction] settings bounds");
@@ -1423,7 +1439,7 @@ fn wave9_open_settings_via_history(app: &mut App, state: &AgentClientState, touc
         settings_bounds.get_y() + settings_bounds.get_height()
             <= app.get_window_state().get_logical_height() + 1.0
     );
-    wave9_click_or_tap_node(app, HIST_BTN_SETTINGS, touch);
+    wave9_click_or_tap_node(app, settings_label, touch);
     assert!(state.get_settings_modal_open().get_untracked());
 }
 
@@ -1683,5 +1699,117 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
     println!(
         "[wave9-interaction] navigation/settings/models smoke passed: tap, click, keyboard, reopen, theme, 320x640/568x320/1023/1024/1279/1280, safe areas, overlay hit targets"
     );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn wave9_round10_plugin_ui_voice_replay_and_external_blank_title_cov() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("wave9-r10-pui-cov");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        960,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let mut manifest_val: Value = from_str(&ExternalDynamicPlugin::generate_sample_manifest(
+        SamplePluginKind::Command,
+    ))
+    .unwrap();
+    if let Some(obj) = manifest_val.as_object_mut() {
+        let _: Option<Value> = obj.insert("id".to_string(), json!("ext.r10-blank-title"));
+        let _: Option<Value> = obj.insert("capabilities".to_string(), json!(["sidebar_view"]));
+        let _: Option<Value> = obj.insert("commands".to_string(), json!([]));
+        let _: Option<Value> = obj.insert("tools".to_string(), json!([]));
+        let _: Option<Value> = obj.insert(
+            "views".to_string(),
+            json!([{
+                "id": "ext.r10-blank-title.view",
+                "title": "",
+                "icon": "sparkles",
+                "slot": "center_view",
+                "order": 71,
+                "show_in_sidebar": true,
+                "default_blocks": []
+            }]),
+        );
+    }
+    let custom_json: String = to_string(&manifest_val).unwrap();
+    assert!(state.import_plugin_from_json(&custom_json, false).is_ok());
+    state.select_plugin_view("ext.r10-blank-title.view");
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(scene_visible_text_contains(
+        &app,
+        t(AppLocale::En, I18N_KEY_WORKBENCH_FALLBACK_TITLE)
+    ));
+    state.select_plugin_view(VIEW_ID_REPLAY);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let rec_lbl: &str = t(AppLocale::En, I18N_KEY_WORKBENCH_REPLAY_BTN_RECORD);
+    let rec_nid: NodeId = wave9_find_visible_a11y_node(&app, rec_lbl).expect("replay record btn");
+    if let Some(b) = wave9_node_bounds(&app, rec_nid)
+        && (b.get_y() < 56.0 || b.get_y() + b.get_height() > 900.0)
+    {
+        wave9_scroll_to_node(&mut app, rec_nid);
+    }
+    let _: NodeId = wave9_click_or_tap_node(&mut app, rec_lbl, false);
+    assert!(scene_visible_text_contains(
+        &app,
+        t(AppLocale::En, I18N_KEY_EXPLORER_CLOSE)
+    ));
+    state.select_plugin_view(VIEW_ID_VOICE);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_voice_download_progress().set(String::new());
+    let _: bool = state
+        .get_voice_downloading_model_id()
+        .set(Some(VOICE_MODEL_ID_KOKORO_V1.to_string()));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state
+        .get_voice_downloading_model_id()
+        .set(Some(VOICE_RUNTIME_DOWNLOAD_KEY.to_string()));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_voice_downloading_model_id().set(None);
+    let _: bool = state.get_voice_is_recording().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(scene_visible_text_contains(
+        &app,
+        t(AppLocale::En, I18N_KEY_VOICE_BTN_STOP_MIC)
+    ));
+    let _: bool = state.get_voice_is_recording().set(false);
+    let _: bool = state.get_voice_studio_notice().set(String::new());
+    state.update_voice_notice("rt info".to_string(), false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_voice_studio_notice().set("st info".to_string());
+    state.update_voice_notice("rt err".to_string(), true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let tr_lbl: &str = t(AppLocale::En, I18N_KEY_VOICE_BTN_TRANSCRIBE);
+    let tr_nid: NodeId = wave9_find_visible_a11y_node(&app, tr_lbl).expect("transcribe btn");
+    if let Some(b) = wave9_node_bounds(&app, tr_nid)
+        && (b.get_y() < 56.0 || b.get_y() + b.get_height() > 900.0)
+    {
+        wave9_scroll_to_node(&mut app, tr_nid);
+    }
+    let _: NodeId = wave9_click_or_tap_node(&mut app, tr_lbl, false);
+    assert_eq!(
+        state.get_voice_studio_notice().get_untracked(),
+        t(AppLocale::En, I18N_KEY_VOICE_STT_EMPTY_HINT)
+    );
+    let dis_lbl: &str = t(AppLocale::En, I18N_KEY_VOICE_A11Y_DISMISS);
+    let dis_nid: NodeId = wave9_find_visible_a11y_node(&app, dis_lbl).expect("dismiss notice btn");
+    if let Some(b) = wave9_node_bounds(&app, dis_nid)
+        && (b.get_y() < 56.0 || b.get_y() + b.get_height() > 900.0)
+    {
+        wave9_scroll_to_node(&mut app, dis_nid);
+    }
+    let _: NodeId = wave9_click_or_tap_node(&mut app, dis_lbl, false);
+    assert!(state.get_voice_studio_notice().get_untracked().is_empty());
+    assert!(!state.get_voice_notice_is_error().get_untracked());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

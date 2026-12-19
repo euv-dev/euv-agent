@@ -1103,3 +1103,480 @@ fn deferred_tool_catalog_tool_search_and_mcp_invoke_coercion_work_end_to_end() {
     .expect_err("invalid json string args");
     assert!(invalid_json_str.contains(TOOL_ERR_INVALID_ARGS));
 }
+
+#[test]
+fn round10_transcript_archive_search_read_and_retrieval_gated_budget() {
+    let dir: PathBuf = make_temp_dir("r10-transcript");
+    let path: PathBuf = SessionSnapshotStore::transcript_file_path(&dir, "thread/one");
+    assert!(path.to_string_lossy().contains("transcripts"));
+    assert!(
+        SessionSnapshotStore::append_transcript_segment(&dir, "t1", "manual", Vec::new(), 1)
+            .is_err()
+    );
+    assert!(
+        SessionSnapshotStore::load_transcript_bundle(&dir, "missing")
+            .get_segments()
+            .is_empty()
+    );
+    let corrupt_path: PathBuf = SessionSnapshotStore::transcript_file_path(&dir, "corrupt");
+    fs::create_dir_all(corrupt_path.parent().unwrap()).unwrap();
+    fs::write(&corrupt_path, "{broken json").unwrap();
+    assert!(
+        SessionSnapshotStore::load_transcript_bundle(&dir, "corrupt")
+            .get_segments()
+            .is_empty()
+    );
+    let long_body: String = format!(
+        "{}配置中心关键标记ALPHA_99{}",
+        "甲".repeat(300),
+        "乙".repeat(300)
+    );
+    let seg1_entries: Vec<ArchivedTranscriptEntry> =
+        SessionSnapshotStore::entries_from_llm_messages(
+            &[
+                LlmChatMessage::new(
+                    LlmMessageRole::User,
+                    "line1\nline2\nneedle_token".to_string(),
+                ),
+                LlmChatMessage::new(LlmMessageRole::Assistant, long_body),
+                LlmChatMessage::new(LlmMessageRole::Tool, "tool output ok".to_string()),
+                LlmChatMessage::new(LlmMessageRole::System, "sys note".to_string()),
+            ],
+            0,
+        );
+    let seg1: ArchivedTranscriptSegment =
+        SessionSnapshotStore::append_transcript_segment(&dir, "", "manual", seg1_entries, 100)
+            .unwrap();
+    assert_eq!(seg1.get_segment_id(), "seg-1");
+    assert_eq!(seg1.get_thread_id(), DEFAULT_TRANSCRIPT_THREAD_ID);
+    assert_eq!(seg1.get_start_turn(), 0);
+    assert_eq!(seg1.get_end_turn(), 3);
+    assert!(SessionSnapshotStore::format_archive_pointer(&seg1).contains("seg-1"));
+    let seg2: ArchivedTranscriptSegment = SessionSnapshotStore::append_transcript_segment(
+        &dir,
+        DEFAULT_TRANSCRIPT_THREAD_ID,
+        "auto",
+        vec![ArchivedTranscriptEntry::new(
+            0,
+            "user".to_string(),
+            "user".to_string(),
+            String::new(),
+            "second segment alpha_99 follow up".to_string(),
+        )],
+        200,
+    )
+    .unwrap();
+    assert_eq!(seg2.get_segment_id(), "seg-2");
+    assert_eq!(seg2.get_start_turn(), 4);
+    assert_eq!(seg2.get_end_turn(), 4);
+    let bundle: ArchivedTranscriptBundle =
+        SessionSnapshotStore::load_transcript_bundle(&dir, DEFAULT_TRANSCRIPT_THREAD_ID);
+    assert_eq!(
+        SessionSnapshotStore::list_transcript_segments(&bundle).len(),
+        2
+    );
+    assert!(SessionSnapshotStore::search_transcript(&bundle, "   ", None, 0).is_empty());
+    assert!(
+        SessionSnapshotStore::search_transcript(&bundle, "alpha", Some("seg-99"), 0).is_empty()
+    );
+    let hits_cjk: Vec<TranscriptSearchHit> =
+        SessionSnapshotStore::search_transcript(&bundle, "配置中心", None, 0);
+    assert!(!hits_cjk.is_empty());
+    assert_eq!(hits_cjk[0].get_turn_index(), 1);
+    assert!(hits_cjk[0].get_snippet().contains("..."));
+    let hits_one: Vec<TranscriptSearchHit> =
+        SessionSnapshotStore::search_transcript(&bundle, "ALPHA_99", Some("seg-1"), 1);
+    assert_eq!(hits_one.len(), 1);
+    assert!(hits_one[0].get_snippet().contains("ALPHA_99"));
+    assert!(
+        SessionSnapshotStore::read_transcript(
+            &bundle,
+            Some("seg-missing"),
+            (None, None),
+            (0, 0),
+            0
+        )
+        .is_err()
+    );
+    let read_slice: Value = SessionSnapshotStore::read_transcript(
+        &bundle,
+        Some("seg-1"),
+        (Some(0), Some(1)),
+        (1, 3),
+        0,
+    )
+    .unwrap();
+    assert_eq!(read_slice[JKEY_TRUNCATED], json!(true));
+    assert!(read_slice[JKEY_REMAINING_LINES].as_u64().unwrap() > 0);
+    let read_oob: Value = SessionSnapshotStore::read_transcript(
+        &bundle,
+        Some("seg-2"),
+        (None, None),
+        (999, 1_000),
+        0,
+    )
+    .unwrap();
+    assert_eq!(read_oob[JKEY_CONTENT], json!(""));
+    assert_eq!(read_oob[JKEY_TRUNCATED], json!(false));
+    let read_capped: Value =
+        SessionSnapshotStore::read_transcript(&bundle, None, (None, None), (0, 0), 300).unwrap();
+    assert_eq!(read_capped[JKEY_TRUNCATED], json!(true));
+    assert!(read_capped[JKEY_CONTENT].as_str().unwrap().ends_with("..."));
+    assert!(execute_transcript_search_tool(None, "t", &json!({})).contains("\"ok\":false"));
+    assert!(execute_transcript_read_tool(None, "t", &json!({})).contains("\"ok\":false"));
+    let search_json: Value = from_str::<Value>(&execute_transcript_search_tool(
+        Some(&dir),
+        "",
+        &json!({"query": "needle_token", "limit": 5}),
+    ))
+    .unwrap();
+    assert_eq!(search_json[JKEY_OK], json!(true));
+    assert_eq!(search_json[CKEY_RETURNED], json!(1));
+    let read_err: String =
+        execute_transcript_read_tool(Some(&dir), "default", &json!({"segment_id": "nope"}));
+    assert!(read_err.contains("\"ok\":false"));
+    let read_ok: Value = from_str::<Value>(&execute_transcript_read_tool(
+        Some(&dir),
+        "default",
+        &json!({"segment_id": "seg-2", "start_turn": 4, "end_turn": 4, "start_line": 1, "end_line": 10, "max_chars": 1000}),
+    ))
+    .unwrap();
+    assert!(
+        read_ok[JKEY_CONTENT]
+            .as_str()
+            .unwrap()
+            .contains("second segment")
+    );
+    for idx in 0..66usize {
+        let _: ArchivedTranscriptSegment = SessionSnapshotStore::append_transcript_segment(
+            &dir,
+            "prune",
+            "auto",
+            vec![ArchivedTranscriptEntry::new(
+                0,
+                "user".to_string(),
+                "u".to_string(),
+                String::new(),
+                format!("entry-{idx}"),
+            )],
+            idx as u64,
+        )
+        .unwrap();
+    }
+    let pruned: ArchivedTranscriptBundle =
+        SessionSnapshotStore::load_transcript_bundle(&dir, "prune");
+    assert_eq!(
+        pruned.get_segments().len(),
+        MAX_TRANSCRIPT_SEGMENTS_PER_THREAD
+    );
+    assert_eq!(
+        pruned.get_segments().last().unwrap().get_segment_id(),
+        "seg-66"
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let _: bool = charter.pin_constraint("Legacy rule");
+    let _: bool = charter.record_decision("Old plan");
+    let _: String = execute_update_task_charter_tool(
+        &mut charter,
+        None,
+        &json!({
+            CKEY_INVALIDATE_CONSTRAINT: "Legacy rule",
+            CKEY_INVALIDATION_REASON: "Replaced",
+            CKEY_SUPERSEDE_DECISION: "Old plan",
+            CKEY_REPLACEMENT_DECISION: "New plan",
+            CKEY_SUPERSEDE_REASON: "Better",
+            CKEY_ADD_OPEN_QUESTION: "Q1?"
+        }),
+        "coord",
+    );
+    assert_eq!(charter.get_invalidated_constraints().len(), 1);
+    assert_eq!(charter.get_superseded_decisions().len(), 1);
+    assert_eq!(charter.get_open_questions().len(), 1);
+    let _: String = execute_update_task_charter_tool(
+        &mut charter,
+        None,
+        &json!({CKEY_RESOLVE_OPEN_QUESTION: "Q1?"}),
+        "coord",
+    );
+    assert!(charter.get_open_questions().is_empty());
+    assert_eq!(
+        evaluate_budget_tier_for_retrieval(75, 0, true),
+        BudgetTier::AggressiveFold
+    );
+    assert_eq!(
+        evaluate_budget_tier_for_retrieval(80, 0, true),
+        BudgetTier::CompactRequired
+    );
+    assert_eq!(
+        evaluate_budget_tier_for_retrieval(75, 80, false),
+        BudgetTier::AggressiveFold
+    );
+    assert_eq!(
+        evaluate_budget_tier_for_retrieval(75, 75, true),
+        BudgetTier::CompactRequired
+    );
+    assert_eq!(
+        evaluate_budget_tier_for_retrieval(65, 75, true),
+        BudgetTier::AggressiveFold
+    );
+    assert_eq!(
+        evaluate_budget_tier_for_retrieval(55, 80, true),
+        BudgetTier::Normal
+    );
+    assert_eq!(
+        evaluate_budget_tier_for_retrieval(80, 85, true),
+        BudgetTier::AggressiveFold
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_TRANSCRIPT_SEARCH, &[]),
+        ToolDomain::Core
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_TRANSCRIPT_READ, &[]),
+        ToolDomain::Core
+    );
+    let raw_msgs: Vec<LlmChatMessage> = (0..6usize)
+        .map(|i: usize| LlmChatMessage::new(LlmMessageRole::User, format!("turn payload {i}")))
+        .collect();
+    let (compacted, _): (Vec<LlmChatMessage>, u64) = compact_llm_messages_with_charter_and_archive(
+        &raw_msgs,
+        &mut charter,
+        2,
+        Some((&dir, "inner-t", 999)),
+        "inner",
+    );
+    assert!(
+        compacted[0]
+            .get_content()
+            .contains("Archived transcript segment")
+    );
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let profile: SubAgentProfile = SubAgentProfile::default();
+    let contract: WorkContract =
+        build_subagent_work_contract(&profile, &charter, &bb, "sub-1", "do task", Vec::new());
+    assert!(!contract.get_charter_context().is_empty());
+    assert!(
+        contract.get_charter_context().chars().count()
+            <= DEFAULT_WORKER_CHARTER_MAX_TOKENS * COORD_CHARS_PER_TOKEN
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn round10_preflight_was_repaired_paths_aliases_expand_hint_and_user_contract() {
+    let dir: PathBuf = make_temp_dir("coord_r10_preflight");
+    let src_dir: PathBuf = dir.join("src");
+    fs::create_dir_all(&src_dir).expect("mkdir src");
+    let sample_path: PathBuf = src_dir.join("sample.rs");
+    fs::write(&sample_path, "fn alpha() {}\n").expect("write sample");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        dir.clone(),
+        None,
+        DevicePlatform::default(),
+        PermissionMode::AutoSafe,
+    );
+    let spaced: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_READ_FILE, "{ \"path\" : \"src/sample.rs\" }");
+    assert!(!spaced.get_was_repaired());
+    assert!(spaced.try_get_validation_error().is_none());
+    let unsorted_edit: PreFlightValidationResult = preflight_validate_tool_call(
+        &engine,
+        TOOL_EDIT_FILE,
+        "{ \"path\": \"src/sample.rs\", \"new_text\": \"fn beta() {}\", \"old_text\": \"fn alpha() {}\" }",
+    );
+    assert!(!unsorted_edit.get_was_repaired());
+    assert!(unsorted_edit.try_get_validation_error().is_none());
+    let dot_list: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_LIST_DIRECTORY, r#"{"path":"."}"#);
+    assert!(!dot_list.get_was_repaired());
+    assert!(dot_list.try_get_validation_error().is_none());
+    let dot_slash: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_READ_FILE, r#"{"path":"./src/sample.rs"}"#);
+    assert!(!dot_slash.get_was_repaired());
+    assert_eq!(dot_slash.get_target_key(), "src/sample.rs");
+    let trailing_slash: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_LIST_DIRECTORY, r#"{"path":"src/"}"#);
+    assert!(!trailing_slash.get_was_repaired());
+    assert_eq!(trailing_slash.get_target_key(), "src");
+    let abs_inside_json: String = json!({"path": sample_path.to_string_lossy()}).to_string();
+    let abs_inside: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_READ_FILE, &abs_inside_json);
+    assert!(abs_inside.get_was_repaired());
+    assert!(abs_inside.try_get_validation_error().is_none());
+    assert_eq!(abs_inside.get_target_key(), "src/sample.rs");
+    let abs_outside: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_READ_FILE, r#"{"path":"/etc/passwd"}"#);
+    assert!(!abs_outside.get_was_repaired());
+    assert_eq!(
+        abs_outside.try_get_validation_error(),
+        Some(ERR_PREFLIGHT_UNSAFE_PATH)
+    );
+    assert_eq!(
+        abs_outside
+            .get_repaired_args()
+            .get(JKEY_PATH)
+            .and_then(Value::as_str),
+        Some("/etc/passwd")
+    );
+    let malformed: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_READ_FILE, "{\"path\":\"src/sample.rs\",}");
+    assert!(malformed.get_was_repaired());
+    let double_encoded: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_RUN_COMMAND, r#""{\"command\":\"ls\"}""#);
+    assert!(double_encoded.get_was_repaired());
+    let mcp_raw: &str = r#"{"file_path": "/abs/mcp/a.rs", "pattern": "foo", "target": "bar", "cmd": "run", "path": "/keep/slash"}"#;
+    let mcp_res: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, "mcp__fs__search", mcp_raw);
+    assert!(!mcp_res.get_was_repaired());
+    assert_eq!(
+        mcp_res
+            .get_repaired_args()
+            .get("file_path")
+            .and_then(Value::as_str),
+        Some("/abs/mcp/a.rs")
+    );
+    assert_eq!(
+        mcp_res
+            .get_repaired_args()
+            .get("pattern")
+            .and_then(Value::as_str),
+        Some("foo")
+    );
+    assert_eq!(
+        mcp_res
+            .get_repaired_args()
+            .get("target")
+            .and_then(Value::as_str),
+        Some("bar")
+    );
+    assert_eq!(
+        mcp_res
+            .get_repaired_args()
+            .get("cmd")
+            .and_then(Value::as_str),
+        Some("run")
+    );
+    assert_eq!(
+        mcp_res
+            .get_repaired_args()
+            .get(JKEY_PATH)
+            .and_then(Value::as_str),
+        Some("/keep/slash")
+    );
+    let mut expanded: Vec<ToolDomain> = Vec::new();
+    let expand_raw: String = execute_expand_toolset_tool_at_depth(
+        AgentCoordinationRole::Builder,
+        0,
+        &json!({"domains": "schedule"}),
+        &mut expanded,
+    );
+    let expand_val: Value = from_str(&expand_raw).expect("expand json");
+    let expand_hint: &str = expand_val
+        .get(JKEY_HINT)
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert!(expand_hint.contains(TOOL_TOOL_SEARCH));
+    assert!(expand_hint.contains(TOOL_MCP_INVOKE));
+    let mut sub_profile: SubAgentProfile = SubAgentProfile::new(
+        "rev-u".to_string(),
+        "Reviewer U".to_string(),
+        "Reviewer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+    );
+    let _: &mut SubAgentProfile = sub_profile.set_system_prompt("Check invariants".to_string());
+    let contract: WorkContract = WorkContract::new(
+        "task-u".to_string(),
+        "rev-u".to_string(),
+        AgentCoordinationRole::Reviewer,
+        "Inspect module".to_string(),
+    );
+    let user_msgs: Vec<LlmChatMessage> =
+        build_subagent_user_messages_from_contract(&sub_profile, &contract);
+    assert_eq!(user_msgs.len(), 1);
+    assert_eq!(user_msgs[0].get_role(), LlmMessageRole::User);
+    assert!(user_msgs[0].get_content().contains("Check invariants"));
+    assert!(
+        user_msgs[0]
+            .get_content()
+            .contains("Read-only role enforced")
+    );
+    assert!(user_msgs[0].get_content().contains("Task: task-u\n"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn preflight_strip_workspace_root_handles_symlinked_root_nonexistent_leaf() {
+    let base: PathBuf = make_temp_dir("coord-sym");
+    let real_ws: PathBuf = base.join("real-ws");
+    let link_ws: PathBuf = base.join("link-ws");
+    let outside: PathBuf = base.join("outside");
+    fs::create_dir_all(&real_ws).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    symlink(&real_ws, &link_ws).unwrap();
+    symlink(&outside, real_ws.join("escape_link")).unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        link_ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let inside_args: String = to_string(&json!({
+        "path": link_ws.join("new_dir/file.rs").to_string_lossy().to_string(),
+        "content": "hi"
+    }))
+    .unwrap();
+    let inside_res: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, "write_file", &inside_args);
+    let parsed_inside: Value = from_str(inside_res.get_normalized_json()).unwrap();
+    assert_eq!(
+        parsed_inside["path"],
+        Value::String("new_dir/file.rs".to_string())
+    );
+    assert!(inside_res.get_was_repaired());
+    let escape_args: String = to_string(&json!({
+        "path": link_ws.join("escape_link/new.txt").to_string_lossy().to_string(),
+        "content": "pwn"
+    }))
+    .unwrap();
+    let escape_res: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, "write_file", &escape_args);
+    let parsed_escape: Value = from_str(escape_res.get_normalized_json()).unwrap();
+    assert_ne!(
+        parsed_escape["path"],
+        Value::String("escape_link/new.txt".to_string())
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn round10_coordination_coverage_expand_denied_default_tid_and_repair() {
+    let mut expanded: Vec<ToolDomain> = Vec::new();
+    let raw_denied: String = execute_expand_toolset_tool_at_depth(
+        AgentCoordinationRole::Reviewer,
+        1,
+        &json!({ CKEY_DOMAINS: "nonexistent" }),
+        &mut expanded,
+    );
+    let parsed_denied: Value = from_str(&raw_denied).unwrap();
+    assert_eq!(parsed_denied[JKEY_OK], Value::Bool(false));
+    let dir: PathBuf = make_temp_dir("coord-r10-cov");
+    let raw_read: String =
+        execute_transcript_read_tool(Some(&dir), "   ", &json!({"segment_id": "seg-1"}));
+    let parsed_read: Value = from_str(&raw_read).unwrap();
+    assert!(parsed_read.is_object());
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        dir.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let res: PreFlightValidationResult =
+        preflight_validate_tool_call(&engine, TOOL_READ_FILE, r#"{"path":"a/./b\\c.rs"}"#);
+    let norm: Value = from_str(res.get_normalized_json()).unwrap();
+    assert_eq!(norm["path"], Value::String("a/b/c.rs".to_string()));
+    assert!(res.get_was_repaired());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

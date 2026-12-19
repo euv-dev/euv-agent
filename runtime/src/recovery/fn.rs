@@ -93,7 +93,8 @@ pub(crate) fn load_cold_start_recovery_and_mark_interrupted(
         .unwrap_or_default()
         .sanitized();
     let transitioned: usize = bundle.mark_running_as_interrupted();
-    if transitioned > 0 {
+    let wm_transitioned: usize = bundle.mark_running_watermarks_interrupted();
+    if transitioned > 0 || wm_transitioned > 0 {
         let _: Result<(), String> = save_cold_start_recovery(path, &bundle);
     }
     bundle

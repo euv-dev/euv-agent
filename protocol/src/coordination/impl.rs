@@ -234,6 +234,32 @@ impl BudgetTier {
             Self::CompactRequired => BUDGET_TIER_COMPACT_REQUIRED,
         }
     }
+
+    /// Returns a human-readable label for UI telemetry parameterized by the configured compaction threshold percentage.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Configured compaction threshold percentage (`0` selects [`DEFAULT_AUTO_COMPACT_THRESHOLD_PCT`]).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted budget tier label reflecting `threshold_pct`.
+    #[must_use]
+    pub fn display_label_for_threshold(&self, threshold_pct: u8) -> String {
+        let clean: u8 = if threshold_pct == 0 {
+            DEFAULT_AUTO_COMPACT_THRESHOLD_PCT
+        } else {
+            threshold_pct.clamp(
+                MIN_AUTO_COMPACT_THRESHOLD_PCT,
+                MAX_AUTO_COMPACT_THRESHOLD_PCT,
+            )
+        };
+        match self {
+            Self::Normal => format!("{BUDGET_TIER_NAME_NORMAL} (<{clean}%)"),
+            Self::AggressiveFold => format!("{BUDGET_TIER_NAME_AGGRESSIVE_FOLD} (<{clean}%)"),
+            Self::CompactRequired => format!("{BUDGET_TIER_COMPACT_REQUIRED} (>={clean}%)"),
+        }
+    }
 }
 
 /// Status formatting and loose parsing helpers for [`HandoverStatus`].
@@ -296,6 +322,9 @@ impl TaskCharter {
             || !self.get_decisions_made().is_empty()
             || !self.get_verified_facts().is_empty()
             || !self.get_current_focus().trim().is_empty()
+            || !self.get_invalidated_constraints().is_empty()
+            || !self.get_superseded_decisions().is_empty()
+            || !self.get_open_questions().is_empty()
     }
 
     /// Auto-initializes `goal` from the first substantive user prompt when `goal` is still empty.
@@ -362,6 +391,44 @@ impl TaskCharter {
         }
         self.get_mut_hard_constraints().push(cleaned);
         self.bump_revision();
+        true
+    }
+
+    /// Retires a constraint (removing any case-insensitive match from `hard_constraints`) and records it in `invalidated_constraints` with `reason`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Constraint text to invalidate.
+    /// - `&str` - Concise reason explaining why the constraint no longer applies.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the charter was updated.
+    pub fn invalidate_constraint(&mut self, constraint: &str, reason: &str) -> bool {
+        let cleaned: String = normalize_single_line(constraint, CHARTER_GOAL_MAX_CHARS);
+        if cleaned.is_empty() {
+            return false;
+        }
+        let clean_reason: String = normalize_single_line(reason, 200);
+        let prev_len: usize = self.get_hard_constraints().len();
+        self.get_mut_hard_constraints()
+            .retain(|item: &String| !item.eq_ignore_ascii_case(&cleaned));
+        let removed_active: bool = self.get_hard_constraints().len() < prev_len;
+        let already_recorded: bool =
+            self.get_invalidated_constraints()
+                .iter()
+                .any(|item: &InvalidatedConstraint| {
+                    item.get_constraint().eq_ignore_ascii_case(&cleaned)
+                });
+        if already_recorded && !removed_active {
+            return false;
+        }
+        let next_rev: u64 = self.get_revision().saturating_add(1);
+        if !already_recorded {
+            self.get_mut_invalidated_constraints()
+                .push(InvalidatedConstraint::new(cleaned, clean_reason, next_rev));
+        }
+        let _: &mut Self = self.set_revision(next_rev);
         true
     }
 
@@ -502,6 +569,111 @@ impl TaskCharter {
         self.get_mut_decisions_made().push(cleaned);
         self.bump_revision();
         true
+    }
+
+    /// Replaces `previous` in `decisions_made` with `replacement` and records the transition in `superseded_decisions`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Prior decision text being superseded.
+    /// - `&str` - New active replacement decision text.
+    /// - `&str` - Concise rationale explaining the change.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the decision ledger was updated.
+    pub fn supersede_decision(&mut self, previous: &str, replacement: &str, reason: &str) -> bool {
+        let clean_prev: String = normalize_single_line(previous, CHARTER_GOAL_MAX_CHARS);
+        let clean_next: String = normalize_single_line(replacement, CHARTER_GOAL_MAX_CHARS);
+        if clean_prev.is_empty()
+            || clean_next.is_empty()
+            || clean_prev.eq_ignore_ascii_case(&clean_next)
+        {
+            return false;
+        }
+        let clean_reason: String = normalize_single_line(reason, 200);
+        let prev_len: usize = self.get_decisions_made().len();
+        self.get_mut_decisions_made()
+            .retain(|item: &String| !item.eq_ignore_ascii_case(&clean_prev));
+        let removed_prev: bool = self.get_decisions_made().len() < prev_len;
+        let has_next: bool = self
+            .get_decisions_made()
+            .iter()
+            .any(|item: &String| item.eq_ignore_ascii_case(&clean_next));
+        if !has_next {
+            self.get_mut_decisions_made().push(clean_next.clone());
+        }
+        let already_recorded: bool =
+            self.get_superseded_decisions()
+                .iter()
+                .any(|item: &SupersededDecision| {
+                    item.get_previous().eq_ignore_ascii_case(&clean_prev)
+                        && item.get_replacement().eq_ignore_ascii_case(&clean_next)
+                });
+        if already_recorded && !removed_prev && has_next {
+            return false;
+        }
+        let next_rev: u64 = self.get_revision().saturating_add(1);
+        if !already_recorded {
+            self.get_mut_superseded_decisions()
+                .push(SupersededDecision::new(
+                    clean_prev,
+                    clean_next,
+                    clean_reason,
+                    next_rev,
+                ));
+        }
+        let _: &mut Self = self.set_revision(next_rev);
+        true
+    }
+
+    /// Adds a deduplicated unresolved question to `open_questions`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Open question text.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a new question was added.
+    pub fn add_open_question(&mut self, question: &str) -> bool {
+        let cleaned: String = normalize_single_line(question, CHARTER_GOAL_MAX_CHARS);
+        if cleaned.is_empty()
+            || self
+                .get_open_questions()
+                .iter()
+                .any(|item: &String| item.eq_ignore_ascii_case(&cleaned))
+        {
+            return false;
+        }
+        self.get_mut_open_questions().push(cleaned);
+        self.bump_revision();
+        true
+    }
+
+    /// Removes a resolved question matching `question` (case-insensitive) from `open_questions`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Open question text to resolve.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching question was removed.
+    pub fn resolve_open_question(&mut self, question: &str) -> bool {
+        let cleaned: String = normalize_single_line(question, CHARTER_GOAL_MAX_CHARS);
+        if cleaned.is_empty() {
+            return false;
+        }
+        let prev_len: usize = self.get_open_questions().len();
+        self.get_mut_open_questions()
+            .retain(|item: &String| !item.eq_ignore_ascii_case(&cleaned));
+        if self.get_open_questions().len() < prev_len {
+            self.bump_revision();
+            true
+        } else {
+            false
+        }
     }
 
     /// Inserts or updates a deduplicated verified workspace fact keyed by normalized lowercase key.
@@ -680,30 +852,85 @@ impl TaskCharter {
         if let Some(focus) = focus_line {
             lines.push(focus);
         }
-        let mut body: String = String::new();
-        for line in lines.iter() {
-            let candidate_len: usize = if body.is_empty() {
-                line.chars().count()
-            } else {
-                body.chars().count() + 1 + line.chars().count()
-            };
-            if candidate_len <= inner_budget {
-                if !body.is_empty() {
-                    body.push('\n');
-                }
-                body.push_str(line);
-            } else {
-                let remaining: usize = inner_budget.saturating_sub(body.chars().count() + 1);
-                if remaining >= 16 {
-                    if !body.is_empty() {
-                        body.push('\n');
-                    }
-                    body.push_str(&truncate_chars_utf8(line, remaining));
-                }
-                break;
-            }
-        }
+        let body: String = pack_lines_within_chars(&lines, inner_budget);
         format!("{MISSION_ANCHOR_OPEN_TAG}\n{body}\n{MISSION_ANCHOR_CLOSE_TAG}")
+    }
+
+    /// Renders a compact working-state summary capped strictly to `max_tokens` (defaults to `500`) for forwarding to sub-agent workers.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Maximum token budget (`0` defaults to `DEFAULT_WORKER_CHARTER_MAX_TOKENS`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact plain-text summary within `max_tokens * COORD_CHARS_PER_TOKEN` UTF-8 characters.
+    #[must_use]
+    pub fn render_worker_summary(&self, max_tokens: usize) -> String {
+        if !self.has_active_content() {
+            return String::new();
+        }
+        let budget_tokens: usize = if max_tokens == 0 {
+            DEFAULT_WORKER_CHARTER_MAX_TOKENS
+        } else {
+            max_tokens
+        };
+        let max_chars: usize = budget_tokens.saturating_mul(COORD_CHARS_PER_TOKEN);
+        let mut lines: Vec<String> = Vec::new();
+        if !self.get_goal().trim().is_empty() {
+            lines.push(format!("Goal: {}", self.get_goal().trim()));
+        }
+        if !self.get_hard_constraints().is_empty() {
+            lines.push(format!(
+                "Active Constraints: {}",
+                self.get_hard_constraints().join(" | ")
+            ));
+        }
+        if !self.get_invalidated_constraints().is_empty() {
+            let items: Vec<String> = self
+                .get_invalidated_constraints()
+                .iter()
+                .rev()
+                .take(4)
+                .map(|c: &InvalidatedConstraint| {
+                    if c.get_reason().is_empty() {
+                        c.get_constraint().clone()
+                    } else {
+                        format!("{} ({})", c.get_constraint(), c.get_reason())
+                    }
+                })
+                .collect();
+            lines.push(format!("Invalidated: {}", items.join("; ")));
+        }
+        if !self.get_superseded_decisions().is_empty() {
+            let items: Vec<String> = self
+                .get_superseded_decisions()
+                .iter()
+                .rev()
+                .take(4)
+                .map(|d: &SupersededDecision| {
+                    format!("{} -> {}", d.get_previous(), d.get_replacement())
+                })
+                .collect();
+            lines.push(format!("Superseded: {}", items.join("; ")));
+        }
+        if !self.get_decisions_made().is_empty() {
+            let items: Vec<&str> = self
+                .get_decisions_made()
+                .iter()
+                .rev()
+                .take(4)
+                .map(String::as_str)
+                .collect();
+            lines.push(format!("Decisions: {}", items.join("; ")));
+        }
+        if !self.get_open_questions().is_empty() {
+            lines.push(format!(
+                "Open Questions: {}",
+                self.get_open_questions().join(" | ")
+            ));
+        }
+        pack_lines_within_chars(&lines, max_chars)
     }
 
     /// Renders the full verbatim Mission Charter Markdown block preserved inside compacted conversation summaries.
@@ -732,6 +959,20 @@ impl TaskCharter {
                 lines.push(format!("- {item}"));
             }
         }
+        if !self.get_invalidated_constraints().is_empty() {
+            lines.push(COMPACT_INVALIDATED_HEADING.to_string());
+            for item in self.get_invalidated_constraints().iter() {
+                if item.get_reason().is_empty() {
+                    lines.push(format!("- {}", item.get_constraint()));
+                } else {
+                    lines.push(format!(
+                        "- {} ({})",
+                        item.get_constraint(),
+                        item.get_reason()
+                    ));
+                }
+            }
+        }
         if !self.get_milestones().is_empty() {
             let (done, total): (usize, usize) = self.milestone_progress();
             lines.push(format!("#### Milestones ({done}/{total})"));
@@ -755,6 +996,31 @@ impl TaskCharter {
             lines.push("#### Decisions Made".to_string());
             for dec in self.get_decisions_made().iter() {
                 lines.push(format!("- {dec}"));
+            }
+        }
+        if !self.get_superseded_decisions().is_empty() {
+            lines.push(COMPACT_SUPERSEDED_HEADING.to_string());
+            for item in self.get_superseded_decisions().iter() {
+                if item.get_reason().is_empty() {
+                    lines.push(format!(
+                        "- {} -> {}",
+                        item.get_previous(),
+                        item.get_replacement()
+                    ));
+                } else {
+                    lines.push(format!(
+                        "- {} -> {} ({})",
+                        item.get_previous(),
+                        item.get_replacement(),
+                        item.get_reason()
+                    ));
+                }
+            }
+        }
+        if !self.get_open_questions().is_empty() {
+            lines.push(COMPACT_OPEN_QUESTIONS_HEADING.to_string());
+            for q in self.get_open_questions().iter() {
+                lines.push(format!("- {q}"));
             }
         }
         if !self.get_verified_facts().is_empty() {
@@ -790,6 +1056,15 @@ impl WorkContract {
             ),
             format!("Objective: {}", self.get_objective().trim()),
         ];
+        if !self.get_user_words().trim().is_empty() {
+            lines.push(format!("User Words: {}", self.get_user_words().trim()));
+        }
+        if !self.get_done_when().is_empty() {
+            lines.push(WORK_CONTRACT_DONE_WHEN_HEADING.to_string());
+            for criterion in self.get_done_when().iter() {
+                lines.push(format!("- {criterion}"));
+            }
+        }
         if self.get_owned_paths().is_empty() {
             lines.push(format!("Owned Paths: {WORK_CONTRACT_PATHS_ANY}"));
         } else {
@@ -809,6 +1084,10 @@ impl WorkContract {
             for fact in self.get_relevant_facts().iter() {
                 lines.push(format!("- `{}` = {}", fact.get_key(), fact.get_value()));
             }
+        }
+        if !self.get_charter_context().trim().is_empty() {
+            lines.push(WORK_CONTRACT_CHARTER_HEADING.to_string());
+            lines.push(self.get_charter_context().trim().to_string());
         }
         let max_rounds: usize = if self.get_max_tool_rounds() == 0 {
             DEFAULT_WORK_CONTRACT_MAX_ROUNDS
@@ -890,6 +1169,95 @@ impl HandoverReport {
             distilled,
         )
         .sanitized()
+    }
+
+    /// Returns the optional persisted transcript reference string when attached.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Borrowed transcript reference or `None`.
+    #[must_use]
+    pub fn try_get_transcript_ref(&self) -> Option<&str> {
+        let Self { transcript_ref, .. } = self;
+        transcript_ref.as_deref()
+    }
+
+    /// Truncates `raw` safely at UTF-8 character boundaries, keeping `head_chars` and `tail_chars` separated by a transcript pointer marker whenever `raw` exceeds `max_chars`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw output text to bound.
+    /// - `usize` - Maximum UTF-8 character count before truncation activates.
+    /// - `usize` - Leading UTF-8 character count kept when truncated.
+    /// - `usize` - Trailing UTF-8 character count kept when truncated.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, bool)` - Bounded output text and whether truncation occurred.
+    #[must_use]
+    pub fn truncate_head_tail_utf8(
+        raw: &str,
+        max_chars: usize,
+        head_chars: usize,
+        tail_chars: usize,
+    ) -> (String, bool) {
+        let total_chars: usize = raw.chars().count();
+        if total_chars <= max_chars {
+            return (raw.to_string(), false);
+        }
+        let head_n: usize = head_chars.min(total_chars);
+        let tail_n: usize = tail_chars.min(total_chars.saturating_sub(head_n));
+        let head_end: usize = raw
+            .char_indices()
+            .nth(head_n)
+            .map(|(idx, _): (usize, char)| idx)
+            .unwrap_or(raw.len());
+        let tail_start: usize = raw
+            .char_indices()
+            .nth(total_chars.saturating_sub(tail_n))
+            .map(|(idx, _): (usize, char)| idx)
+            .unwrap_or(raw.len());
+        (
+            format!(
+                "{}{HANDOVER_TRUNCATED_MARKER}{}",
+                &raw[..head_end],
+                &raw[tail_start..]
+            ),
+            true,
+        )
+    }
+
+    /// Builds a sanitized [`HandoverReport`] from `raw_output`, preserving `summary <= 600` chars while capping `body` at `HANDOVER_MAX_CHARS` (`800+800` token head/tail) with an optional `transcript_ref`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Originating task identifier.
+    /// - `&str` - Reporting sub-agent roster name.
+    /// - `&str` - Raw output produced by the sub-agent.
+    /// - `Option<String>` - Optional pointer to the persisted full transcript.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized [`HandoverReport`] with bounded `body`, `truncated`, and `transcript_ref`.
+    #[must_use]
+    pub fn from_raw_output_bounded(
+        task_id: &str,
+        agent_name: &str,
+        raw_output: &str,
+        transcript_ref: Option<String>,
+    ) -> Self {
+        let mut report: Self = Self::from_raw_output(task_id, agent_name, raw_output);
+        let (body, truncated): (String, bool) = Self::truncate_head_tail_utf8(
+            raw_output.trim(),
+            HANDOVER_MAX_CHARS,
+            HANDOVER_HEAD_CHARS,
+            HANDOVER_TAIL_CHARS,
+        );
+        let _: &mut Self = report
+            .set_body(body)
+            .set_truncated(truncated)
+            .set_transcript_ref(transcript_ref);
+        report.sanitized()
     }
 
     /// Formats a concise multi-line handover summary suitable for parent agent consumption.
@@ -1003,6 +1371,15 @@ impl CoordinationMetrics {
         let total_prompt: u64 = self
             .get_total_prompt_tokens()
             .saturating_add(delta.get_total_prompt_tokens());
+        let prefix_breaks: u64 = self
+            .get_cache_prefix_breaks()
+            .saturating_add(delta.get_cache_prefix_breaks());
+        let wasted_miss: u64 = self
+            .get_cache_wasted_miss_tokens()
+            .saturating_add(delta.get_cache_wasted_miss_tokens());
+        let local_breaks: u64 = self
+            .get_cache_local_prefix_breaks()
+            .saturating_add(delta.get_cache_local_prefix_breaks());
         let _: &mut Self = self
             .set_schema_tokens_saved(schema)
             .set_folded_tokens_saved(folded)
@@ -1013,7 +1390,10 @@ impl CoordinationMetrics {
             .set_doom_loops_prevented(loops)
             .set_cache_read_tokens(cache_read)
             .set_cache_creation_tokens(cache_create)
-            .set_total_prompt_tokens(total_prompt);
+            .set_total_prompt_tokens(total_prompt)
+            .set_cache_prefix_breaks(prefix_breaks)
+            .set_cache_wasted_miss_tokens(wasted_miss)
+            .set_cache_local_prefix_breaks(local_breaks);
         if delta.get_total_tool_count() > 0 {
             let _: &mut Self = self
                 .set_active_tool_count(delta.get_active_tool_count())
@@ -1052,5 +1432,86 @@ impl TaskCharter {
     #[must_use]
     pub fn normalize_single_line(raw: &str, max_chars: usize) -> String {
         normalize_single_line(raw, max_chars)
+    }
+}
+
+/// Deterministic compaction window and retrieval-gated soft-threshold computation for [`CompactionWindowBudget`].
+impl CompactionWindowBudget {
+    /// Computes `L_max = window - min(max_out, window / 4)` and `L_soft`, honoring the `80%` default threshold (without lowering to `60%`) while preserving explicit user overrides.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Configured or fallback context window in tokens.
+    /// - `u64` - Requested model maximum output tokens.
+    /// - `bool` - Whether archived `transcript_search`/`transcript_read` retrieval is active.
+    /// - `u8` - Configured auto-compaction threshold percentage (`0` or `80` selects the `80%` default; explicit overrides are preserved).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Computed compaction window budget and summary token cap.
+    #[must_use]
+    pub fn compute(
+        window_tokens: u64,
+        max_output_tokens: u64,
+        retrieval_enabled: bool,
+        configured_threshold_pct: u8,
+    ) -> Self {
+        let safe_window: u64 = window_tokens.max(1);
+        let output_reserve: u64 =
+            max_output_tokens.min(safe_window / COMPACT_OUTPUT_RESERVE_DIVISOR);
+        let l_max: u64 = safe_window.saturating_sub(output_reserve).max(1);
+        let soft_threshold_pct: u8 = if configured_threshold_pct == 0
+            || configured_threshold_pct == DEFAULT_AUTO_COMPACT_THRESHOLD_PCT
+        {
+            if retrieval_enabled {
+                COMPACT_SOFT_THRESHOLD_PCT
+            } else {
+                COMPACT_FALLBACK_THRESHOLD_PCT
+            }
+        } else {
+            configured_threshold_pct.clamp(
+                MIN_AUTO_COMPACT_THRESHOLD_PCT,
+                MAX_AUTO_COMPACT_THRESHOLD_PCT,
+            )
+        };
+        let l_soft: u64 = l_max
+            .saturating_mul(u64::from(soft_threshold_pct))
+            .checked_div(100)
+            .unwrap_or(l_max)
+            .max(1);
+        let summary_budget: u64 = (l_soft / COMPACT_ASYNC_SUMMARY_SOFT_DIVISOR).clamp(
+            COMPACT_ASYNC_SUMMARY_MIN_TOKENS,
+            COMPACT_ASYNC_SUMMARY_MAX_TOKENS,
+        );
+        let mut out: Self = Self::new(
+            safe_window,
+            max_output_tokens,
+            output_reserve,
+            l_max,
+            l_soft,
+            soft_threshold_pct,
+            summary_budget,
+        );
+        let _: &mut Self = out.set_retrieval_enabled(retrieval_enabled);
+        out
+    }
+
+    /// Computes integer occupancy percentage (`0..=100`) of `used_tokens` against `l_max_tokens`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current context token estimate or provider-reported prompt tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Occupancy percentage clamped to `0..=100`.
+    #[must_use]
+    pub fn occupancy_pct(&self, used_tokens: u64) -> u8 {
+        let denom: u64 = self.get_l_max_tokens().max(1);
+        used_tokens
+            .saturating_mul(100)
+            .checked_div(denom)
+            .unwrap_or(0)
+            .min(100) as u8
     }
 }

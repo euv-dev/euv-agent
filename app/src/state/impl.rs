@@ -324,6 +324,7 @@ impl AgentClientState {
             voice_engine.status()
         };
         let initial_prefs: UserPreferences = initial_bundle.get_preferences().sanitized();
+        let init_loc: AppLocale = resolve_effective_locale(initial_prefs.get_ui_locale());
         let initial_scheme: DesignScheme =
             resolve_design_scheme_by_name(initial_prefs.get_design_scheme());
         let initial_pref: ThemeModePreference = if initial_prefs.is_dark_mode() {
@@ -465,7 +466,7 @@ impl AgentClientState {
         let initial_active_model_label: String = initial_model_store
             .active_profile()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-            .unwrap_or_else(|| MODEL_UNCONFIGURED_LABEL.to_string());
+            .unwrap_or_else(|| t(init_loc, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
         let init_form_id: String = String::new();
         let init_form_name: String = String::new();
         let init_form_wire: usize = 0;
@@ -713,9 +714,9 @@ impl AgentClientState {
         let initial_survives_uninstall: bool =
             is_persistent_home_uninstall_proof(initial_user_home.as_deref(), platform);
         let initial_storage_note: String = if initial_survives_uninstall {
-            PERSISTENT_STORAGE_NOTE_SURVIVES.to_string()
+            t(init_loc, I18N_KEY_STATE_STORAGE_NOTE_SURVIVES).to_string()
         } else {
-            PERSISTENT_STORAGE_NOTE_SANDBOX.to_string()
+            t(init_loc, I18N_KEY_STATE_STORAGE_NOTE_SANDBOX).to_string()
         };
         let initial_data_dir_display: String = client_config_path
             .parent()
@@ -750,13 +751,22 @@ impl AgentClientState {
             })
             .map(|t: &AgentConversationThread| t.get_title().clone())
             .unwrap_or_else(|| DEFAULT_THREAD_TITLE.to_string());
-        let sandbox_engine: SandboxEngine = SandboxEngine::new(SandboxPolicy::workspace_write(
-            initial_boot_workspace.clone(),
-        ));
-        let release_ctrl: ReleaseUpdateController = ReleaseUpdateController::new(
-            AGENT_RELEASE_REPO_SLUG.to_string(),
-            env!("CARGO_PKG_VERSION").to_string(),
+        let initial_sb_policy: SandboxPolicy = build_sandbox_policy_from_preferences(
+            &initial_boot_workspace,
+            &initial_prefs,
+            &SandboxPolicy::workspace_write(initial_boot_workspace.clone()),
+            false,
         );
+        let sandbox_engine: SandboxEngine = SandboxEngine::new(initial_sb_policy);
+        engine.set_sandbox_engine(sandbox_engine.clone());
+        let release_version: String = option_env!("EUV_BUILD_VERSION")
+            .map(str::trim)
+            .filter(|ver: &&str| !ver.is_empty())
+            .unwrap_or(env!("CARGO_PKG_VERSION"))
+            .trim()
+            .to_string();
+        let release_ctrl: ReleaseUpdateController =
+            ReleaseUpdateController::new(AGENT_RELEASE_REPO_SLUG.to_string(), release_version);
         let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
             Signal::new(release_ctrl.snapshot());
         #[cfg(not(target_arch = "wasm32"))]
@@ -780,6 +790,7 @@ impl AgentClientState {
             model_form_open: Signal::new(false),
             model_discovered_list: Signal::new(init_discovered),
             model_status_notice: Signal::new(String::new()),
+            model_status_is_error: Signal::new(false),
             #[cfg(not(target_arch = "wasm32"))]
             pending_llm_rx: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -832,6 +843,7 @@ impl AgentClientState {
             local_pair_qr_matrix: Signal::new(None),
             qr_generator_mode: Signal::new(QR_GEN_MODE_CONTROL),
             shared_config_export: Arc::new(RwLock::new(FullConfigTransferEnvelope::default())),
+            shared_active_prompt_snapshot: Arc::new(RwLock::new(None)),
             new_chat_target_picker_open: Signal::new(false),
             android_qr_scanner_cb: Rc::new(RefCell::new(None)),
             pc_bridge_model_profile: Arc::new(RwLock::new(None)),
@@ -861,7 +873,9 @@ impl AgentClientState {
             streaming_timeline: Signal::new(Vec::new()),
             dynamic_webview_open: Signal::new(false),
             dynamic_webview_url: Signal::new(String::new()),
-            dynamic_webview_title: Signal::new(DEFAULT_SHELL_WEBVIEW_TITLE.to_string()),
+            dynamic_webview_title: Signal::new(
+                t(init_loc, I18N_KEY_STATE_DEFAULT_WEBVIEW_TITLE).to_string(),
+            ),
             pending_attachments: Signal::new(Vec::new()),
             #[cfg(not(target_arch = "wasm32"))]
             pending_dynamic_fetches: Rc::new(RefCell::new(Vec::new())),
@@ -913,7 +927,6 @@ impl AgentClientState {
             plugin_snapshots: Signal::new(initial_plugin_snapshots),
             active_plugin_view_id: Signal::new(VIEW_ID_CORE_CHAT.to_string()),
             active_locale: Signal::new({
-                let init_loc: AppLocale = resolve_effective_locale(initial_prefs.get_ui_locale());
                 set_current_ui_locale(init_loc);
                 init_loc
             }),
@@ -943,6 +956,7 @@ impl AgentClientState {
             voice_downloading_model_id: Signal::new(None),
             voice_download_progress: Signal::new(String::new()),
             voice_notice: Signal::new(String::new()),
+            voice_notice_is_error: Signal::new(false),
             voice_studio_notice: Signal::new(String::new()),
             #[cfg(not(target_arch = "wasm32"))]
             pending_voice_rxs: Rc::new(RefCell::new(Vec::new())),
@@ -972,6 +986,10 @@ impl AgentClientState {
             a2a_registry,
             a2a_server_host: Rc::new(RefCell::new(None)),
             a2a_peers: Signal::new(initial_a2a_peers),
+            mcp_client: McpClientManager::create(),
+            configured_mcp_servers: Signal::new(Vec::new()),
+            mcp_discovered_tools: Signal::new(BTreeMap::new()),
+            mcp_probe_errors: Signal::new(BTreeMap::new()),
             a2a_server_running: Signal::new(false),
             a2a_server_url: Signal::new(STATUS_BRIDGE_STOPPED.to_string()),
             a2a_bind_input: Signal::new(initial_a2a_bind),
@@ -1018,6 +1036,7 @@ impl AgentClientState {
             orb_frame_tick: Signal::new(0),
             orb_last_dt_secs: Rc::new(Cell::new(ORB_FRAME_DT_DEFAULT_SECS)),
             threads_persist_dirty: Rc::new(Cell::new(false)),
+            config_persist_dirty: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             threads_last_persisted_at: Rc::new(Cell::new(None)),
             deferred_post_frame1_done: Rc::new(Cell::new(!defer_startup_scans)),
@@ -1039,11 +1058,17 @@ impl AgentClientState {
             #[cfg(not(target_arch = "wasm32"))]
             last_download_frame_pump: Rc::new(Cell::new(None)),
             sandbox_engine,
+            sandbox_revision: Signal::new(1),
             active_workflow_engine: Rc::new(RefCell::new(None)),
             active_prompt_epoch: Signal::new(0),
             active_pending_prompt_refresh: Signal::new(PendingPromptRefresh::default()),
             pending_thread_switch_count: Rc::new(Cell::new(0)),
             last_followup_user_tokens: Rc::new(RefCell::new(BTreeMap::new())),
+            session_mutation_generations: Rc::new(RefCell::new(BTreeMap::new())),
+            staged_async_compactions: Rc::new(RefCell::new(BTreeMap::new())),
+            pending_subagent_billing: Arc::new(RwLock::new(Vec::new())),
+            #[cfg(not(target_arch = "wasm32"))]
+            in_flight_async_compactions: Rc::new(RefCell::new(BTreeMap::new())),
         };
         client.set_release_update_download_dir(
             client
@@ -1055,6 +1080,7 @@ impl AgentClientState {
         client.sync_voice_engine_fallback_credentials();
         client.sync_pc_bridge_active_model();
         client.sync_shared_config_export();
+        client.sync_shared_active_prompt_snapshot();
         client.register_live_subagent_work_executor();
         client.refresh_live_config_fingerprints();
         client.refresh_composer_telemetry();
@@ -1587,33 +1613,76 @@ impl AgentClientState {
         thread_opt: Option<&AgentConversationThread>,
     ) -> PathBuf {
         let fallback: PathBuf = self.get_default_boot_workspace().clone();
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let allowed_roots: &[String] = prefs.get_allowed_workspace_roots();
+        let session_home: Option<PathBuf> = self.active_persistent_home_dir();
+        let safe_fallback: PathBuf = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let has_allowlist: bool =
+                    allowed_roots.iter().any(|r: &String| !r.trim().is_empty());
+                if has_allowlist {
+                    let fb_str: String = fallback.to_string_lossy().into_owned();
+                    if let Ok(valid_fb) = validate_workspace_root_candidate(
+                        &fallback,
+                        &fb_str,
+                        allowed_roots,
+                        session_home.as_deref(),
+                        false,
+                    ) {
+                        valid_fb
+                    } else {
+                        canonicalize_allowed_workspace_roots(&fallback, allowed_roots)
+                            .into_iter()
+                            .find(|p: &PathBuf| p.is_dir())
+                            .unwrap_or(fallback)
+                    }
+                } else {
+                    fallback
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: (&[String], &Option<PathBuf>) = (allowed_roots, &session_home);
+                fallback
+            }
+        };
         if let Some(raw) = thread_opt
             .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
             .filter(|s: &String| !s.trim().is_empty())
         {
-            let cand: PathBuf = PathBuf::from(raw.trim());
             #[cfg(not(target_arch = "wasm32"))]
-            if cand.is_dir() {
-                return cand;
+            if let Ok(valid) = validate_workspace_root_candidate(
+                &safe_fallback,
+                raw.trim(),
+                allowed_roots,
+                session_home.as_deref(),
+                false,
+            ) {
+                return valid;
             }
             #[cfg(target_arch = "wasm32")]
-            return cand;
+            return PathBuf::from(raw.trim());
         }
-        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
         let nsd_raw: &str = prefs
             .get_new_session_defaults()
             .get_default_workspace_path()
             .trim();
         if !nsd_raw.is_empty() {
-            let cand: PathBuf = PathBuf::from(nsd_raw);
             #[cfg(not(target_arch = "wasm32"))]
-            if cand.is_dir() {
-                return cand;
+            if let Ok(valid) = validate_workspace_root_candidate(
+                &safe_fallback,
+                nsd_raw,
+                allowed_roots,
+                session_home.as_deref(),
+                false,
+            ) {
+                return valid;
             }
             #[cfg(target_arch = "wasm32")]
-            return cand;
+            return PathBuf::from(nsd_raw);
         }
-        fallback
+        safe_fallback
     }
 
     /// Restores every session-scoped signal and engine handle strictly for `thread_id` so Swarm, drafts, attachments, telemetry, and inspector tabs never bleed across sessions while preserving the global local permission policy.
@@ -1640,15 +1709,20 @@ impl AgentClientState {
                 let draft: String = thread_opt
                     .map(|t: &AgentConversationThread| t.get_composer_draft().clone())
                     .unwrap_or_default();
-                let ws_opt: Option<String> = thread_opt
-                    .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
-                    .or_else(|| {
-                        Some(
-                            self.resolve_thread_local_workspace(thread_opt)
-                                .to_string_lossy()
-                                .into_owned(),
-                        )
+                let is_remote_thread: bool =
+                    thread_opt.is_some_and(|t: &AgentConversationThread| {
+                        t.get_execution_target().is_remote()
                     });
+                let ws_opt: Option<String> = if is_remote_thread {
+                    thread_opt
+                        .and_then(|t: &AgentConversationThread| t.try_get_workspace_path().clone())
+                } else {
+                    Some(
+                        self.resolve_thread_local_workspace(thread_opt)
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                };
                 let model_opt: Option<String> = thread_opt
                     .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone());
                 let out_lvl_opt: Option<ChatOutputLevel> =
@@ -1703,7 +1777,7 @@ impl AgentClientState {
             .get_chat_inspector_tab()
             .set_if_changed(restored.try_get_chat_inspector_tab());
         let _: bool = self.get_composer_plus_menu_open().set_if_changed(false);
-        let _: bool = self.get_voice_notice().set_if_changed(String::new());
+        self.update_voice_notice(String::new(), false);
         self.get_session_total_tokens()
             .set(restored.get_session_total_tokens());
         self.get_last_turn_elapsed_ms()
@@ -1882,11 +1956,8 @@ impl AgentClientState {
                     .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
             {
                 let raw: &str = first_user.get_content().trim();
-                let compact: String = raw
-                    .chars()
-                    .take(THREAD_TITLE_MAX_CHARS)
-                    .collect::<String>()
-                    .replace('\n', " ");
+                let compact: String =
+                    take_graphemes(raw, THREAD_TITLE_MAX_CHARS).replace('\n', " ");
                 if !compact.is_empty() {
                     entry.set_title(compact.clone());
                     self.sync_active_thread_title(&compact);
@@ -2079,7 +2150,9 @@ impl AgentClientState {
         self.close_overlay(OverlayLayer::TabletHistoryDrawer);
         let ws_changed: bool =
             if !target.is_remote() && self.get_engine().workspace_root() != default_ws_path {
-                self.get_engine().set_workspace_root(default_ws_path);
+                self.get_engine()
+                    .set_workspace_root(default_ws_path.clone());
+                self.sync_sandbox_workspace_root(&default_ws_path);
                 let _: bool = self.get_workspace_path().set_if_changed(default_ws_str);
                 let _: bool = self.get_selected_file_path().set(None);
                 let _: bool = self.get_file_preview().set(None);
@@ -2521,12 +2594,8 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when the target thread was found and renamed.
     pub fn rename_thread(&self, thread_id: &str, new_title: &str) -> bool {
-        let clean_title: String = new_title
-            .trim()
-            .chars()
-            .take(THREAD_TITLE_MAX_CHARS)
-            .collect::<String>()
-            .replace('\n', " ");
+        let clean_title: String =
+            take_graphemes(new_title.trim(), THREAD_TITLE_MAX_CHARS).replace('\n', " ");
         if clean_title.is_empty() {
             return false;
         }
@@ -2716,7 +2785,7 @@ impl AgentClientState {
     /// - `WorkspaceCenterView` - Target center workbench view.
     pub fn switch_center_view(&self, view: WorkspaceCenterView) {
         if view != WorkspaceCenterView::Chat {
-            let _: bool = self.get_voice_notice().set_if_changed(String::new());
+            self.update_voice_notice(String::new(), false);
         }
         let _: bool = self.get_center_view().set_if_changed(view);
         let _: bool = self
@@ -2759,7 +2828,7 @@ impl AgentClientState {
             }
         };
         if pane != MobileWorkspacePane::Chat {
-            let _: bool = self.get_voice_notice().set_if_changed(String::new());
+            self.update_voice_notice(String::new(), false);
         }
         let _: bool = self.get_mobile_pane().set_if_changed(pane);
         let _: bool = self
@@ -2881,11 +2950,14 @@ impl AgentClientState {
             .get_model_form_model_id()
             .set_if_changed(preset.get_default_model_id().clone());
         let _: bool = self.get_model_discovered_list().set(Vec::new());
-        let _: bool = self.get_model_status_notice().set_if_changed(format!(
-            "Loaded preset: {} ({})",
-            preset.get_name(),
-            preset.get_wire_api().display_label()
-        ));
+        self.update_model_status_notice(
+            format!(
+                "Loaded preset: {} ({})",
+                preset.get_name(),
+                preset.get_wire_api().display_label()
+            ),
+            false,
+        );
     }
 
     /// Clears all Model Configuration editor inputs to empty strings and opens the editor form for creating a new provider profile.
@@ -2907,7 +2979,7 @@ impl AgentClientState {
             .set_if_changed(String::new());
         let _: bool = self.get_model_form_effort_idx().set_if_changed(0);
         let _: bool = self.get_model_discovered_list().set(Vec::new());
-        let _: bool = self.get_model_status_notice().set_if_changed(String::new());
+        self.update_model_status_notice(String::new(), false);
         let _: bool = self.get_model_form_open().set_if_changed(true);
     }
 
@@ -2976,10 +3048,11 @@ impl AgentClientState {
     ///
     /// - `ModelConfigStore` - Updated model configuration store.
     fn commit_model_store(&self, store: ModelConfigStore) {
+        let loc: AppLocale = self.active_locale_untracked();
         let active_label: String = store
             .active_profile()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-            .unwrap_or_else(|| MODEL_UNCONFIGURED_LABEL.to_string());
+            .unwrap_or_else(|| t(loc, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
         let active_idx: usize = store
             .get_profiles()
             .iter()
@@ -3027,14 +3100,12 @@ impl AgentClientState {
         let label: String = format!("{} ({})", profile.get_name(), profile.get_model_id());
         let mut store: ModelConfigStore = self.get_model_store().get_untracked();
         if let Err(err_msg) = store.upsert_profile(profile, true) {
-            let _: bool = self
-                .get_model_status_notice()
-                .set_if_changed(err_msg.clone());
+            self.update_model_status_notice(err_msg.clone(), true);
             return Err(err_msg);
         }
         self.commit_model_store(store);
         let msg: String = format!("Saved and activated custom model: {label}");
-        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+        self.update_model_status_notice(msg.clone(), false);
         self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
         Ok(())
     }
@@ -3055,11 +3126,14 @@ impl AgentClientState {
         }
         if let Some(active) = store.active_profile().cloned() {
             self.load_profile_into_form(&active);
-            let _: bool = self.get_model_status_notice().set_if_changed(format!(
-                "Active model: {} ({})",
-                active.get_name(),
-                active.get_model_id()
-            ));
+            self.update_model_status_notice(
+                format!(
+                    "Active model: {} ({})",
+                    active.get_name(),
+                    active.get_model_id()
+                ),
+                false,
+            );
         }
         self.commit_model_store(store);
         true
@@ -3085,9 +3159,10 @@ impl AgentClientState {
                 let _: bool = self.get_model_discovered_list().set(Vec::new());
             }
             self.commit_model_store(store);
-            let _: bool = self
-                .get_model_status_notice()
-                .set_if_changed(format!("Deleted model profile `{profile_id}`."));
+            self.update_model_status_notice(
+                format!("Deleted model profile `{profile_id}`."),
+                false,
+            );
         }
     }
 
@@ -3107,9 +3182,7 @@ impl AgentClientState {
                 pending_voice_rxs.borrow_mut().push(rx);
             }
             let _: bool = self.get_voice_busy().set_if_changed(true);
-            let _: bool = self
-                .get_model_status_notice()
-                .set_if_changed(MSG_MODEL_FETCHING.to_string());
+            self.update_model_status_notice(MSG_MODEL_FETCHING.to_string(), false);
             let _: JoinHandle<()> = spawn(move || {
                 let outcome: Result<Vec<String>, String> =
                     ProviderStepResponse::fetch_provider_models(&profile);
@@ -3138,9 +3211,7 @@ impl AgentClientState {
                 pending_voice_rxs.borrow_mut().push(rx);
             }
             let _: bool = self.get_voice_busy().set_if_changed(true);
-            let _: bool = self
-                .get_model_status_notice()
-                .set_if_changed(MSG_MODEL_TESTING.to_string());
+            self.update_model_status_notice(MSG_MODEL_TESTING.to_string(), false);
             let _: JoinHandle<()> = spawn(move || {
                 let probe: ModelConnectionTestResult =
                     ProviderStepResponse::test_provider_connection(&profile);
@@ -3159,17 +3230,13 @@ impl AgentClientState {
             .active_persistent_home_dir()
             .or_else(AgentConfigStore::resolve_persistent_home_dir);
         let Some(home) = home_dir else {
-            let _: bool = self
-                .get_model_status_notice()
-                .set_if_changed(ERR_IMPORT_HOME_UNAVAILABLE.to_string());
+            self.update_model_status_notice(ERR_IMPORT_HOME_UNAVAILABLE.to_string(), true);
             return;
         };
         let discovered: Vec<ModelProviderProfile> =
             ProviderStepResponse::import_external_agent_model_configs(&home);
         if discovered.is_empty() {
-            let _: bool = self
-                .get_model_status_notice()
-                .set_if_changed(MSG_IMPORT_NO_PROVIDERS.to_string());
+            self.update_model_status_notice(MSG_IMPORT_NO_PROVIDERS.to_string(), false);
             return;
         }
         let imported_count: usize = discovered.len();
@@ -3184,7 +3251,7 @@ impl AgentClientState {
         let msg: String = format!(
             "Imported {imported_count} custom model profile(s) from local Codex/OpenCode/Cline configs."
         );
-        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+        self.update_model_status_notice(msg.clone(), false);
         self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
     }
 
@@ -3197,7 +3264,13 @@ impl AgentClientState {
     pub fn composer_model_labels(&self) -> Vec<String> {
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         if store.get_profiles().is_empty() {
-            return vec![MODEL_UNCONFIGURED_LABEL.to_string()];
+            return vec![
+                t(
+                    self.active_locale_untracked(),
+                    I18N_KEY_STATE_MODEL_UNCONFIGURED,
+                )
+                .to_string(),
+            ];
         }
         store
             .get_profiles()
@@ -3837,9 +3910,10 @@ impl AgentClientState {
         let clean: UserPreferences = prefs.sanitized();
         let _: bool = self.get_user_preferences().set_if_changed(clean);
         self.persist_unified_client_config();
+        let loc: AppLocale = self.active_locale_untracked();
         let mode_label: &str = match mode {
-            SendDispatchMode::Queue => SENDMODE_LABEL_QUEUE,
-            SendDispatchMode::Interrupt => SENDMODE_LABEL_INTERRUPT,
+            SendDispatchMode::Queue => t(loc, I18N_KEY_COMPOSER_QUEUE),
+            SendDispatchMode::Interrupt => t(loc, I18N_KEY_COMPOSER_INTERRUPT),
         };
         let _: bool = self
             .get_status_banner()
@@ -3987,11 +4061,13 @@ impl AgentClientState {
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         if !self.thread_execution_target(&active_id).is_remote() && store.active_profile().is_none()
         {
+            let loc: AppLocale = self.active_locale_untracked();
+            let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
             let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                title: MSG_NO_MODEL_TITLE.to_string(),
-                subtitle: MSG_NO_MODEL_DESC.to_string(),
+                title: t(loc, I18N_KEY_STATE_MSG_NO_MODEL_TITLE).to_string(),
+                subtitle: desc.to_string(),
                 actions: vec![DynamicActionItem::new(
-                    BTN_CONFIGURE_MODEL_NOW.to_string(),
+                    t(loc, I18N_KEY_CHAT_BTN_CONFIG_MODEL).to_string(),
                     CMD_MODELS.to_string(),
                     DynamicButtonVariant::Primary,
                 )],
@@ -3999,7 +4075,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                MSG_NO_MODEL_DESC.to_string(),
+                desc.to_string(),
                 vec![action],
             );
             return true;
@@ -4457,7 +4533,7 @@ impl AgentClientState {
         }
         let _: bool = self
             .get_status_banner()
-            .set_if_changed(MSG_LLM_STREAM_STOPPED.to_string());
+            .set_if_changed(t(self.active_locale_untracked(), I18N_KEY_COMMON_STOPPED).to_string());
         self.persist_threads_store();
         self.refresh_composer_telemetry();
     }
@@ -4555,6 +4631,16 @@ impl AgentClientState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.adopt_legacy_test_llm_slot();
+            let has_bg_compact: bool = {
+                let Self {
+                    in_flight_async_compactions,
+                    ..
+                } = self;
+                !in_flight_async_compactions.borrow().is_empty()
+            };
+            if has_bg_compact {
+                let _: usize = self.poll_background_compaction();
+            }
             let cc_handled: bool = self.poll_client_control_requests();
             let mut live_ticks: Vec<LiveThreadTick> = Vec::new();
             let mut finished_turns: Vec<FinishedThreadTurn> = Vec::new();
@@ -5144,7 +5230,11 @@ impl AgentClientState {
                         if !already_present {
                             extra_blocks.push(DynamicUiBlock::ApprovalGate {
                                 approval_id: pending.get_approval_id().clone(),
-                                title: GATE_TITLE_APPROVAL.to_string(),
+                                title: t(
+                                    self.active_locale_untracked(),
+                                    I18N_KEY_STATE_GATE_TITLE_APPROVAL,
+                                )
+                                .to_string(),
                                 command_or_path: pending.get_command_or_path().clone(),
                                 risk_summary: pending.get_reason().clone(),
                                 allow_yolo_shortcut: true,
@@ -5444,6 +5534,7 @@ impl AgentClientState {
                         .dispatch_ai_subagent_directives_for_thread(&thread_id, &directive_source);
                     if is_foreground {
                         let _: bool = self.maybe_auto_compact_context();
+                        let _: bool = self.trigger_background_compaction_if_due();
                         self.refresh_composer_telemetry();
                     }
                     if !queued_prompts.is_empty() {
@@ -5540,22 +5631,24 @@ impl AgentClientState {
                 if is_foreground {
                     let _: bool = self.get_queued_user_prompts().set(Vec::new());
                 }
+                let loc: AppLocale = self.active_locale_untracked();
+                let err_title: &str = t(loc, I18N_KEY_STATE_MSG_LLM_ERROR_TITLE);
                 let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
-                    title: MSG_LLM_ERROR_TITLE.to_string(),
+                    title: err_title.to_string(),
                     description: err_msg.clone(),
                     tone: DynamicTone::Destructive,
                 };
                 let retry_panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                    title: MSG_LLM_ERROR_TITLE.to_string(),
+                    title: err_title.to_string(),
                     subtitle: err_msg.clone(),
                     actions: vec![
                         DynamicActionItem::new(
-                            BTN_RETRY_REQUEST.to_string(),
+                            t(loc, I18N_KEY_SETTINGS_UPD_BTN_RETRY).to_string(),
                             CMD_RETRY_TRIGGER.to_string(),
                             DynamicButtonVariant::Primary,
                         ),
                         DynamicActionItem::new(
-                            BTN_CONFIGURE_MODEL_NOW.to_string(),
+                            t(loc, I18N_KEY_CHAT_BTN_CONFIG_MODEL).to_string(),
                             CMD_MODELS.to_string(),
                             DynamicButtonVariant::Outline,
                         ),
@@ -5665,9 +5758,26 @@ impl AgentClientState {
         thread_id: &str,
         request: AgentRpcRequest,
     ) -> AgentRpcResponse {
+        let remote_cwd_unsafe: bool = match &request {
+            AgentRpcRequest::ExecuteCommand { cwd: Some(rel), .. } => !is_safe_remote_cwd(rel),
+            AgentRpcRequest::GitClone {
+                target_dir: Some(rel),
+                ..
+            } => !is_safe_remote_cwd(rel),
+            AgentRpcRequest::ScanProgressiveRules {
+                workspace_root: Some(rel),
+            } => !is_safe_remote_cwd(rel),
+            _ => false,
+        };
         if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
             self.thread_execution_target(thread_id)
         {
+            if remote_cwd_unsafe {
+                return AgentRpcResponse::Error {
+                    code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                    message: ERR_REMOTE_CWD_UNSAFE.to_string(),
+                };
+            }
             let Some(peer) = self.find_paired_pc(&pc_id) else {
                 return AgentRpcResponse::Error {
                     code: RPC_ERR_EXECUTION_FAILED.to_string(),
@@ -5692,6 +5802,12 @@ impl AgentClientState {
         }
         let target: ExecutionTarget = self.get_execution_target().get_untracked();
         if target == ExecutionTarget::RemotePeer {
+            if remote_cwd_unsafe {
+                return AgentRpcResponse::Error {
+                    code: RPC_ERR_PERMISSION_DENIED.to_string(),
+                    message: ERR_REMOTE_CWD_UNSAFE.to_string(),
+                };
+            }
             let conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
             if !conn.get_connected() {
                 return AgentRpcResponse::Error {
@@ -5864,11 +5980,11 @@ impl AgentClientState {
             .filter(|line: &&str| !line.is_empty())
             .collect::<Vec<&str>>()
             .join(" ");
-        let count: usize = collapsed.chars().count();
+        let count: usize = grapheme_count(&collapsed);
         if count <= max_chars {
             return collapsed;
         }
-        let prefix: String = collapsed.chars().take(max_chars).collect();
+        let prefix: &str = take_graphemes(&collapsed, max_chars);
         format!("{prefix}…")
     }
 
@@ -6003,14 +6119,14 @@ impl AgentClientState {
     /// - `Option<String>` - Trimmed message text when `raw` exceeded `max_chars`, or `None` when already within budget.
     #[must_use]
     fn trim_oversized_chat_body(raw: &str, max_chars: usize) -> Option<String> {
-        let count: usize = raw.chars().count();
+        let count: usize = grapheme_count(raw);
         if count <= max_chars || max_chars < 256 {
             return None;
         }
         let head_len: usize = (max_chars * 2) / 3;
         let tail_len: usize = max_chars.saturating_sub(head_len);
-        let head: String = raw.chars().take(head_len).collect();
-        let tail: String = raw.chars().skip(count.saturating_sub(tail_len)).collect();
+        let head: &str = take_graphemes(raw, head_len);
+        let tail: &str = take_graphemes_tail(raw, tail_len);
         Some(format!("{head}{COMPACT_BODY_TRUNCATED_NOTE}{tail}"))
     }
 
@@ -6048,7 +6164,7 @@ impl AgentClientState {
         let keep_token_budget: u64 = ctx_limit
             .saturating_mul(u64::from(keep_ratio_pct))
             .checked_div(100)
-            .unwrap_or(ctx_limit / 3)
+            .unwrap_or(ctx_limit / 5)
             .max(1);
         let per_msg_char_budget: usize = ((ctx_limit.saturating_mul(2))
             .checked_div((msgs.len() as u64).max(2))
@@ -6129,6 +6245,8 @@ impl AgentClientState {
             let _: bool = self.get_chat_messages().set(trimmed_msgs);
             self.get_last_context_tokens().set(compacted_tokens);
             let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
+            let active_trim_id: String = self.get_active_thread_id().get_untracked();
+            self.bump_and_cancel_async_compaction(&active_trim_id);
             self.refresh_composer_telemetry();
             self.sync_active_thread_snapshot();
             let new_pct: u8 = self.context_occupancy_pct();
@@ -6161,8 +6279,11 @@ impl AgentClientState {
             recent = msgs[split_idx..].to_vec();
         }
         let older: &[ChatMessageData] = &msgs[..split_idx];
+        let active_compact_id: String = self.get_active_thread_id().get_untracked();
         let _: Option<SessionSnapshotSummary> =
             self.capture_active_session_snapshot("", SessionSnapshotTrigger::AutoBeforeCompact);
+        let archived_ptr: Option<String> =
+            self.archive_older_chat_messages(&active_compact_id, older, trigger_label);
         let mut charter: TaskCharter = self.get_task_charter().get_untracked();
         if charter.get_goal().trim().is_empty()
             && let Some(first_user) = msgs
@@ -6174,6 +6295,9 @@ impl AgentClientState {
         charter.record_compaction();
         let mut summary_md: String =
             Self::build_compacted_summary_markdown(older, recent.len(), trigger_label);
+        if let Some(pointer) = archived_ptr {
+            summary_md = format!("{pointer}\n\n{summary_md}");
+        }
         let charter_block: String = charter.render_compaction_section();
         if !charter_block.is_empty() {
             summary_md = format!("{charter_block}\n\n{summary_md}");
@@ -6258,6 +6382,7 @@ impl AgentClientState {
         let _: bool = self.get_chat_messages().set(compacted);
         self.get_last_context_tokens().set(compacted_tokens);
         let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
+        self.bump_and_cancel_async_compaction(&active_compact_id);
         self.refresh_composer_telemetry();
         self.sync_active_thread_snapshot();
         let new_pct: u8 = self.context_occupancy_pct();
@@ -6277,10 +6402,30 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when automatic context compaction executed.
     pub fn maybe_auto_compact_context(&self) -> bool {
+        if self.apply_staged_compaction_for_active_thread() {
+            return true;
+        }
         let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
         let occupancy: u8 = self.context_occupancy_pct();
-        let threshold: u8 = prefs.get_auto_compact_threshold_pct();
+        let budget: CompactionWindowBudget = self.effective_compaction_window_budget();
+        let threshold: u8 = budget.get_soft_threshold_pct();
         let hard_overflow: bool = occupancy >= COMPACT_OVERFLOW_PROTECT_PCT;
+        let configured_pct: u8 = prefs.get_auto_compact_threshold_pct();
+        let is_default_threshold: bool =
+            configured_pct == 0 || configured_pct == DEFAULT_AUTO_COMPACT_THRESHOLD_PCT;
+        if self.transcript_retrieval_enabled()
+            && prefs.get_auto_compact_enabled()
+            && !hard_overflow
+            && is_default_threshold
+            && occupancy >= threshold
+        {
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            if self.trigger_background_compaction_if_due()
+                || self.has_in_flight_async_compaction(&active_id)
+            {
+                return false;
+            }
+        }
         if !hard_overflow && (!prefs.get_auto_compact_enabled() || occupancy < threshold) {
             return false;
         }
@@ -6561,13 +6706,9 @@ impl AgentClientState {
             if entry.get_title().as_str() == DEFAULT_THREAD_TITLE
                 && msg.get_role() == ChatRole::User
             {
-                let compact: String = msg
-                    .get_content()
-                    .trim()
-                    .chars()
-                    .take(THREAD_TITLE_MAX_CHARS)
-                    .collect::<String>()
-                    .replace('\n', " ");
+                let compact: String =
+                    take_graphemes(msg.get_content().trim(), THREAD_TITLE_MAX_CHARS)
+                        .replace('\n', " ");
                 if !compact.is_empty() {
                     let _: &mut AgentConversationThread = entry.set_title(compact.clone());
                     if self.get_active_thread_id().get_untracked().as_str() == thread_id {
@@ -6980,9 +7121,51 @@ impl AgentClientState {
             .into_iter()
             .map(|(_, spec): (String, PluginToolSpec)| spec)
             .collect();
-        self.get_progressive_state()
+        let mut summaries: Vec<LoadedMcpSummary> = self
+            .get_progressive_state()
             .get_untracked()
-            .mcp_summaries(&plugin_tools)
+            .mcp_summaries(&plugin_tools);
+        let configured: Vec<McpServerSpec> = self.get_configured_mcp_servers().get_untracked();
+        for spec in configured.into_iter() {
+            let name: String = spec.get_name().trim().to_string();
+            if name.is_empty()
+                || summaries
+                    .iter()
+                    .any(|item: &LoadedMcpSummary| item.get_name().as_str() == name.as_str())
+            {
+                continue;
+            }
+            summaries.push(LoadedMcpSummary::new(
+                name,
+                spec.get_transport().as_label().to_string(),
+                spec.get_command_or_url().clone(),
+                MCP_SOURCE_CONFIG.to_string(),
+                true,
+            ));
+        }
+        let discovered_map: BTreeMap<String, Vec<String>> =
+            self.get_mcp_discovered_tools().get_untracked();
+        if !discovered_map.is_empty() {
+            for item in summaries.iter_mut() {
+                if let Some(tools) = discovered_map.get(item.get_name()) {
+                    let exposed: &mut Vec<String> = item.get_mut_exposed_tools();
+                    for tool_name in tools.iter() {
+                        if !exposed.contains(tool_name) {
+                            exposed.push(tool_name.clone());
+                        }
+                    }
+                    exposed.sort();
+                }
+            }
+        }
+        summaries.sort_by(|a: &LoadedMcpSummary, b: &LoadedMcpSummary| {
+            b.get_enabled().cmp(&a.get_enabled()).then_with(|| {
+                a.get_name()
+                    .to_ascii_lowercase()
+                    .cmp(&b.get_name().to_ascii_lowercase())
+            })
+        });
+        summaries
     }
 
     /// Toggles an expandable tab inside the Chat Agent Context & Trace Strip, collapsing if already open.
@@ -7265,7 +7448,12 @@ impl AgentClientState {
                         self.persist_unified_client_config();
                     }
                 }
-                let msg: String = format!("Permission mode: {}", mode.display_label());
+                let loc: AppLocale = self.active_locale_untracked();
+                let msg: String = format!(
+                    "{}: {}",
+                    t(loc, I18N_KEY_PERM_LABEL),
+                    I18nLabels::permission_mode(loc, mode)
+                );
                 let _: bool = self.get_status_banner().set_if_changed(msg.clone());
                 self.recompute_pending_prompt_refresh_for_all_threads();
                 self.push_log(LogLevel::Warn, LOG_SRC_POLICY, msg);
@@ -8334,25 +8522,44 @@ impl AgentClientState {
     ///
     /// - `Result<String, String>` - Canonicalized new workspace path string on success or actionable validation error.
     pub fn switch_workspace_root(&self, path: &str) -> Result<String, String> {
+        self.switch_workspace_root_inner(path, false)
+    }
+
+    /// Internal workspace-root switcher enforcing root/home/allowlist confinement and stricter LLM-initiated escape blocking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target directory path (absolute, relative, `..`, or `~/...`).
+    /// - `bool` - `true` when invoked via assistant-callable `ClientControlAction::SetWorkspace`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Canonicalized new workspace path string on success or actionable validation error.
+    fn switch_workspace_root_inner(
+        &self,
+        path: &str,
+        llm_initiated: bool,
+    ) -> Result<String, String> {
         let trimmed: &str = path.trim();
         if trimmed.is_empty() {
-            return Err(ERR_WORKSPACE_EMPTY_PATH.to_string());
+            return Err(t(
+                self.active_locale_untracked(),
+                I18N_KEY_STATE_ERR_WORKSPACE_EMPTY_PATH,
+            )
+            .to_string());
         }
         #[cfg(target_arch = "wasm32")]
         {
-            Err(ERR_WORKSPACE_WASM_UNSUPPORTED.to_string())
+            let _: bool = llm_initiated;
+            Err(t(
+                self.active_locale_untracked(),
+                I18N_KEY_STATE_ERR_WORKSPACE_WASM_UNSUPPORTED,
+            )
+            .to_string())
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let current_root: PathBuf = self.get_engine().workspace_root();
-            let candidate: PathBuf = resolve_candidate_workspace_path(&current_root, trimmed);
-            if !candidate.exists() {
-                return Err(format!("Directory does not exist: {}", candidate.display()));
-            }
-            if !candidate.is_dir() {
-                return Err(format!("Path is not a directory: {}", candidate.display()));
-            }
-            let canonical: PathBuf = fs::canonicalize(&candidate).unwrap_or(candidate);
+            let canonical: PathBuf = self.validate_local_workspace_path(trimmed, llm_initiated)?;
             let canonical_str: String = canonical.to_string_lossy().into_owned();
             self.get_engine().set_workspace_root(canonical.clone());
             self.sync_sandbox_workspace_root(&canonical);
@@ -8502,9 +8709,13 @@ impl AgentClientState {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(ERR_WORKSPACE_WASM_UNSUPPORTED.to_string());
+            let _: bool = self.get_status_banner().set_if_changed(
+                t(
+                    self.active_locale_untracked(),
+                    I18N_KEY_STATE_ERR_WORKSPACE_WASM_UNSUPPORTED,
+                )
+                .to_string(),
+            );
         }
     }
 
@@ -8870,7 +9081,11 @@ impl AgentClientState {
                 let columns: Vec<EuvKanbanColumn> = build_swarm_kanban_columns(&session);
                 let _: bool = self.get_swarm_kanban_columns().set(columns);
                 let _: bool = self.get_swarm_session().set(session);
-                self.push_log(LogLevel::Info, LOG_SRC_SWARM, DYN_TITLE_SWARM.to_string());
+                self.push_log(
+                    LogLevel::Info,
+                    LOG_SRC_SWARM,
+                    t(self.active_locale_untracked(), I18N_KEY_SWARM_TITLE).to_string(),
+                );
             }
             AgentRpcResponse::Error { message, .. } => {
                 self.push_log(LogLevel::Error, LOG_SRC_SWARM, message);
@@ -9656,7 +9871,15 @@ impl AgentClientState {
         let _: bool = self
             .get_execution_target()
             .set_if_changed(ExecutionTarget::Local);
-        self.push_log(LogLevel::Info, LOG_SRC_PEER, TARGET_LABEL_LOCAL.to_string());
+        self.push_log(
+            LogLevel::Info,
+            LOG_SRC_PEER,
+            t(
+                self.active_locale_untracked(),
+                I18N_KEY_TERMINAL_TARGET_LOCAL,
+            )
+            .to_string(),
+        );
         self.refresh_workspace_tree();
     }
 
@@ -10042,9 +10265,10 @@ impl AgentClientState {
             .get_user_preferences()
             .get_untracked()
             .get_send_dispatch_mode();
+        let loc: AppLocale = self.active_locale_untracked();
         let label: &str = match active {
-            SendDispatchMode::Queue => SENDMODE_LABEL_QUEUE,
-            SendDispatchMode::Interrupt => SENDMODE_LABEL_INTERRUPT,
+            SendDispatchMode::Queue => t(loc, I18N_KEY_COMPOSER_QUEUE),
+            SendDispatchMode::Interrupt => t(loc, I18N_KEY_COMPOSER_INTERRUPT),
         };
         let queued_len: usize = self.get_queued_user_prompts().get_untracked().len();
         self.push_chat_turn(
@@ -10134,11 +10358,13 @@ impl AgentClientState {
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         if !self.thread_execution_target(thread_id).is_remote() && store.active_profile().is_none()
         {
+            let loc: AppLocale = self.active_locale_untracked();
+            let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
             let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                title: MSG_NO_MODEL_TITLE.to_string(),
-                subtitle: MSG_NO_MODEL_DESC.to_string(),
+                title: t(loc, I18N_KEY_STATE_MSG_NO_MODEL_TITLE).to_string(),
+                subtitle: desc.to_string(),
                 actions: vec![DynamicActionItem::new(
-                    BTN_CONFIGURE_MODEL_NOW.to_string(),
+                    t(loc, I18N_KEY_CHAT_BTN_CONFIG_MODEL).to_string(),
                     CMD_MODELS.to_string(),
                     DynamicButtonVariant::Primary,
                 )],
@@ -10147,7 +10373,7 @@ impl AgentClientState {
                 thread_id,
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                (MSG_NO_MODEL_DESC.to_string(), String::new()),
+                (desc.to_string(), String::new()),
                 vec![action],
                 None,
             );
@@ -10166,15 +10392,32 @@ impl AgentClientState {
         match command {
             AgentCommand::Yolo(explicit) => {
                 self.toggle_yolo(explicit);
+                let loc: AppLocale = self.active_locale_untracked();
                 let mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+                let harness: AgentHarnessKind = self.get_active_harness().get_untracked();
+                let mode_label: &'static str = I18nLabels::permission_mode(loc, mode);
+                let harness_label: &'static str = I18nLabels::harness_kind(loc, harness);
+                let flags: Vec<String> = mode.to_cli_flags(harness);
+                let description: String = if flags.is_empty() {
+                    t_replace(
+                        loc,
+                        I18N_KEY_PERM_HARNESS_FLAGS_NONE,
+                        &[(I18N_PH_HARNESS, harness_label)],
+                    )
+                } else {
+                    let flags_text: String = flags.join(" ");
+                    t_replace(
+                        loc,
+                        I18N_KEY_PERM_HARNESS_FLAGS,
+                        &[
+                            (I18N_PH_HARNESS, harness_label),
+                            (I18N_PH_FLAGS, flags_text.as_str()),
+                        ],
+                    )
+                };
                 let block: DynamicUiBlock = DynamicUiBlock::Callout {
-                    title: mode.display_label().to_string(),
-                    description: format!(
-                        "Harness flags ({}): {}",
-                        self.get_active_harness().get_untracked().display_label(),
-                        mode.to_cli_flags(self.get_active_harness().get_untracked())
-                            .join(" ")
-                    ),
+                    title: mode_label.to_string(),
+                    description,
                     tone: if mode.is_yolo() {
                         DynamicTone::Warning
                     } else {
@@ -10184,9 +10427,10 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!(
-                        "Switched permission posture to **{}**.",
-                        mode.display_label()
+                    t_replace(
+                        loc,
+                        I18N_KEY_PERM_SWITCHED_POSTURE,
+                        &[(I18N_PH_MODE, mode_label)],
                     ),
                     vec![block],
                 );
@@ -10195,24 +10439,27 @@ impl AgentClientState {
                 if let Some(mode) = maybe_mode {
                     self.set_permission_mode(mode);
                 }
+                let loc: AppLocale = self.active_locale_untracked();
                 let active: PermissionMode =
                     self.get_permission_policy().get_untracked().get_mode();
+                let active_label: &'static str = I18nLabels::permission_mode(loc, active);
                 let block: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                    title: METRIC_LABEL_PERMISSION.to_string(),
-                    subtitle: format!("Active: {}", active.display_label()),
+                    title: t(loc, I18N_KEY_PERM_LABEL).to_string(),
+                    subtitle: format!("Active: {active_label}"),
                     actions: vec![
                         DynamicActionItem::new(
-                            PERM_LABEL_YOLO.to_string(),
+                            I18nLabels::permission_mode(loc, PermissionMode::Yolo).to_string(),
                             format!("{CMD_YOLO} {BOOL_WORD_ON}"),
                             DynamicButtonVariant::Primary,
                         ),
                         DynamicActionItem::new(
-                            PERM_LABEL_AUTO_SAFE.to_string(),
+                            I18nLabels::permission_mode(loc, PermissionMode::AutoSafe).to_string(),
                             format!("{CMD_PERMISSIONS} {PERM_KEY_AUTO}"),
                             DynamicButtonVariant::Outline,
                         ),
                         DynamicActionItem::new(
-                            PERM_LABEL_PLAN_READ_ONLY.to_string(),
+                            I18nLabels::permission_mode(loc, PermissionMode::PlanReadOnly)
+                                .to_string(),
                             CMD_PLAN.to_string(),
                             DynamicButtonVariant::Outline,
                         ),
@@ -10221,7 +10468,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Active permission mode: **{}**.", active.display_label()),
+                    format!("Active permission mode: **{active_label}**."),
                     vec![block],
                 );
             }
@@ -10230,10 +10477,14 @@ impl AgentClientState {
                     self.handle_plan_orchestrator_command(&spec_text);
                 } else {
                     self.set_permission_mode(PermissionMode::PlanReadOnly);
+                    let loc: AppLocale = self.active_locale_untracked();
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!("Switched to **{}**.", PERM_LABEL_PLAN_READ_ONLY),
+                        format!(
+                            "Switched to **{}**.",
+                            I18nLabels::permission_mode(loc, PermissionMode::PlanReadOnly)
+                        ),
                         Vec::new(),
                     );
                 }
@@ -10374,7 +10625,7 @@ impl AgentClientState {
                     CHAT_AUTHOR_CLIENT,
                     format!(
                         "Active CLI harness: **{}** (`{}`)",
-                        cur.display_label(),
+                        I18nLabels::harness_kind(self.active_locale_untracked(), cur),
                         mode.to_cli_flags(cur).join(" ")
                     ),
                     Vec::new(),
@@ -10426,6 +10677,7 @@ impl AgentClientState {
                 let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
                 let _: bool = self.get_streaming_timeline().set(Vec::new());
                 self.commit_thread_prompt_snapshot(&active_id, None, true);
+                self.bump_and_cancel_async_compaction(&active_id);
                 self.sync_active_thread_snapshot();
             }
             AgentCommand::NewSession => {
@@ -10442,8 +10694,9 @@ impl AgentClientState {
                     None => String::new(),
                 };
                 let epoch_suffix: String = self.format_prompt_epoch_status_suffix();
+                let pairing_suffix: String = self.format_subagent_pairing_status_suffix();
                 let summary: String = format!(
-                    "{STATUS_READY} · {snap_count} snapshot(s) · {} · {epoch_suffix}{wf_suffix}",
+                    "{STATUS_READY} · {snap_count} snapshot(s) · {} · {epoch_suffix}{pairing_suffix}{wf_suffix}",
                     self.sandbox_status_brief()
                 );
                 self.push_chat_turn(
@@ -10459,10 +10712,15 @@ impl AgentClientState {
                 }
                 self.refresh_active_file_git_diff();
                 if let Some(diff) = self.get_latest_diff().get_untracked() {
+                    let loc: AppLocale = self.active_locale_untracked();
                     let block: DynamicUiBlock = DynamicUiBlock::DiffPreview {
-                        title: format!("{DYN_TITLE_FILE_DIFF}: {}", diff.get_rel_path()),
-                        old_title: DIFF_HEADER_BEFORE.to_string(),
-                        new_title: DIFF_HEADER_AFTER.to_string(),
+                        title: format!(
+                            "{}: {}",
+                            t(loc, I18N_KEY_STATE_DYN_TITLE_FILE_DIFF),
+                            diff.get_rel_path()
+                        ),
+                        old_title: t(loc, I18N_KEY_COMMON_BEFORE).to_string(),
+                        new_title: t(loc, I18N_KEY_COMMON_AFTER).to_string(),
                         old_text: diff.get_old_text().clone(),
                         new_text: diff.get_new_text().clone(),
                         side_by_side: false,
@@ -10507,7 +10765,11 @@ impl AgentClientState {
                 self.open_file_preview(&path);
                 if let Some(preview) = self.get_file_preview().get_untracked() {
                     let block: DynamicUiBlock = DynamicUiBlock::CodePreview {
-                        title: DYN_TITLE_CODE_PREVIEW.to_string(),
+                        title: t(
+                            self.active_locale_untracked(),
+                            I18N_KEY_STATE_DYN_TITLE_CODE_PREVIEW,
+                        )
+                        .to_string(),
                         filename: preview.get_rel_path().clone(),
                         language: preview.get_language().clone(),
                         code: preview.get_content().clone(),
@@ -10557,15 +10819,16 @@ impl AgentClientState {
             AgentCommand::Rules | AgentCommand::Skills => {
                 self.rescan_progressive_rules();
                 let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
+                let loc: AppLocale = self.active_locale_untracked();
                 let block: DynamicUiBlock = DynamicUiBlock::KeyValues {
-                    title: DYN_TITLE_PROGRESSIVE.to_string(),
+                    title: t(loc, I18N_KEY_STATE_DYN_TITLE_PROGRESSIVE).to_string(),
                     items: vec![
                         DynamicKeyValue::new(
-                            METRIC_LABEL_BUILTINS.to_string(),
+                            t(loc, I18N_KEY_STATE_METRIC_BUILTINS).to_string(),
                             METRIC_VALUE_ZERO_BUILTINS.to_string(),
                         ),
                         DynamicKeyValue::new(
-                            METRIC_LABEL_RULES.to_string(),
+                            t(loc, I18N_KEY_STATE_METRIC_RULES).to_string(),
                             format!(
                                 "{} discovered / {} loaded",
                                 prog.get_discovered().len(),
@@ -10634,7 +10897,7 @@ impl AgentClientState {
                     .count();
                 let block: DynamicUiBlock = DynamicUiBlock::SwarmSummary {
                     title: if session.get_title().is_empty() {
-                        DYN_TITLE_SWARM.to_string()
+                        t(self.active_locale_untracked(), I18N_KEY_SWARM_TITLE).to_string()
                     } else {
                         session.get_title().clone()
                     },
@@ -10727,7 +10990,8 @@ impl AgentClientState {
                     .collect();
                 let count: usize = rows.len();
                 let block: DynamicUiBlock = DynamicUiBlock::DataTable {
-                    title: DYN_TITLE_MCP.to_string(),
+                    title: t(self.active_locale_untracked(), I18N_KEY_STATE_DYN_TITLE_MCP)
+                        .to_string(),
                     columns: vec![
                         "Server".to_string(),
                         "Transport".to_string(),
@@ -10851,20 +11115,22 @@ impl AgentClientState {
                         ]
                     })
                     .collect();
+                let loc: AppLocale = self.active_locale_untracked();
+                let help_title: String = t(loc, I18N_KEY_STATE_DYN_TITLE_HELP).to_string();
                 let block: DynamicUiBlock = DynamicUiBlock::DataTable {
-                    title: DYN_TITLE_HELP.to_string(),
+                    title: help_title.clone(),
                     columns: vec![
-                        COL_COMMAND.to_string(),
-                        COL_USAGE.to_string(),
-                        COL_CATEGORY.to_string(),
-                        COL_MAINSTREAM.to_string(),
+                        t(loc, I18N_KEY_COMMON_COMMAND).to_string(),
+                        t(loc, I18N_KEY_COMMON_USAGE).to_string(),
+                        t(loc, I18N_KEY_COMMON_CATEGORY).to_string(),
+                        t(loc, I18N_KEY_COMMON_MAINSTREAM).to_string(),
                     ],
                     rows,
                 };
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    DYN_TITLE_HELP.to_string(),
+                    help_title,
                     vec![block],
                 );
             }
@@ -10879,11 +11145,13 @@ impl AgentClientState {
                 if !self.thread_execution_target(&active_id).is_remote()
                     && store.active_profile().is_none()
                 {
+                    let loc: AppLocale = self.active_locale_untracked();
+                    let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
                     let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                        title: MSG_NO_MODEL_TITLE.to_string(),
-                        subtitle: MSG_NO_MODEL_DESC.to_string(),
+                        title: t(loc, I18N_KEY_STATE_MSG_NO_MODEL_TITLE).to_string(),
+                        subtitle: desc.to_string(),
                         actions: vec![DynamicActionItem::new(
-                            BTN_CONFIGURE_MODEL_NOW.to_string(),
+                            t(loc, I18N_KEY_CHAT_BTN_CONFIG_MODEL).to_string(),
                             CMD_MODELS.to_string(),
                             DynamicButtonVariant::Primary,
                         )],
@@ -10891,7 +11159,7 @@ impl AgentClientState {
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        MSG_NO_MODEL_DESC.to_string(),
+                        desc.to_string(),
                         vec![action],
                     );
                     return;
@@ -10909,7 +11177,7 @@ impl AgentClientState {
     /// - `&str` - Target conversation thread identifier.
     /// - `&str` - Fallback user instruction appended when history is empty or ends with an assistant turn.
     /// - `Vec<String>` - Remaining FIFO follow-up user prompts to attach to the spawned thread run.
-    fn spawn_llm_turn_for_thread(
+    pub(crate) fn spawn_llm_turn_for_thread(
         &self,
         thread_id: &str,
         fallback_prompt: &str,
@@ -10934,6 +11202,7 @@ impl AgentClientState {
             let auto_vision: Vec<LlmMediaAttachment> =
                 self.collect_active_live_vision_attachments(&staged_attachments);
             staged_attachments.extend(auto_vision);
+            let mut appended_vision_hints: Vec<&str> = Vec::new();
             if let Some(last_user) = llm_history
                 .iter_mut()
                 .rev()
@@ -10959,6 +11228,32 @@ impl AgentClientState {
                             format!("{}\n\n{hint}", last_user.get_content())
                         };
                         let _: &mut LlmChatMessage = last_user.set_content(updated);
+                        appended_vision_hints.push(hint);
+                    }
+                }
+            }
+            if !appended_vision_hints.is_empty() {
+                let mut persisted_msgs: Vec<ChatMessageData> =
+                    self.get_chat_messages().get_untracked();
+                if let Some(chat_user) = persisted_msgs
+                    .iter_mut()
+                    .rev()
+                    .find(|msg: &&mut ChatMessageData| msg.get_role() == ChatRole::User)
+                {
+                    let mut changed_msg: bool = false;
+                    for hint in appended_vision_hints.into_iter() {
+                        if !chat_user.get_content().contains(hint) {
+                            let updated: String = if chat_user.get_content().trim().is_empty() {
+                                hint.to_string()
+                            } else {
+                                format!("{}\n\n{hint}", chat_user.get_content())
+                            };
+                            let _: &mut ChatMessageData = chat_user.set_content(updated);
+                            changed_msg = true;
+                        }
+                    }
+                    if changed_msg {
+                        let _: bool = self.get_chat_messages().set(persisted_msgs);
                     }
                 }
             }
@@ -11160,7 +11455,25 @@ impl AgentClientState {
             let bg_occupancy: u8 = self.context_occupancy_pct();
             let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
             let bg_prompt_snapshot: Option<FrozenPromptSnapshot> =
-                self.thread_prompt_snapshot(thread_id);
+                match self.thread_prompt_snapshot(thread_id) {
+                    Some(mut snap) => {
+                        if snap.get_transcript_thread_id().is_empty() {
+                            let _: &mut FrozenPromptSnapshot =
+                                snap.set_transcript_thread_id(thread_id.to_string());
+                        }
+                        Some(snap)
+                    }
+                    None => {
+                        let mut seed: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+                        let _: &mut FrozenPromptSnapshot = seed
+                            .set_is_pending_freeze(true)
+                            .set_transcript_thread_id(thread_id.to_string());
+                        Some(seed)
+                    }
+                };
+            if is_foreground {
+                self.sync_shared_active_prompt_snapshot();
+            }
             let _: JoinHandle<()> = spawn(move || {
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
                 let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
@@ -11352,11 +11665,12 @@ impl AgentClientState {
             } else {
                 peer.get_name().clone()
             };
+            let pc_prefix: &str = t(self.active_locale_untracked(), I18N_KEY_COMMON_PC_PREFIX);
             let model_label: String = if peer.get_model_label().trim().is_empty() {
-                format!("{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name}")
+                format!("{pc_prefix} · {display_pc_name}")
             } else {
                 format!(
-                    "{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name} ({})",
+                    "{pc_prefix} · {display_pc_name} ({})",
                     peer.get_model_label()
                 )
             };
@@ -11505,11 +11819,12 @@ impl AgentClientState {
             } else {
                 peer.get_name().clone()
             };
+            let pc_prefix: &str = t(self.active_locale_untracked(), I18N_KEY_COMMON_PC_PREFIX);
             let model_label: String = if peer.get_model_label().trim().is_empty() {
-                format!("{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name}")
+                format!("{pc_prefix} · {display_pc_name}")
             } else {
                 format!(
-                    "{PAIR_REMOTE_AUTHOR_PREFIX} · {display_pc_name} ({})",
+                    "{pc_prefix} · {display_pc_name} ({})",
                     peer.get_model_label()
                 )
             };
@@ -12008,7 +12323,11 @@ impl AgentClientState {
         }
         let gate: DynamicUiBlock = DynamicUiBlock::ApprovalGate {
             approval_id: approval_id.to_string(),
-            title: GATE_TITLE_APPROVAL.to_string(),
+            title: t(
+                self.active_locale_untracked(),
+                I18N_KEY_STATE_GATE_TITLE_APPROVAL,
+            )
+            .to_string(),
             command_or_path: target.to_string(),
             risk_summary: reason.to_string(),
             allow_yolo_shortcut: true,
@@ -12039,31 +12358,36 @@ impl AgentClientState {
     /// - `DynamicUiBlock` - Validated status metric grid payload.
     #[must_use]
     pub fn build_status_metric_grid(&self) -> DynamicUiBlock {
+        let loc: AppLocale = self.active_locale_untracked();
         let mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
         let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
         let conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
         let peer_val: String = if conn.get_connected() {
             conn.remote_device_ref()
                 .map(|dev: &PeerDeviceInfo| dev.get_display_name().clone())
-                .unwrap_or_else(|| TARGET_LABEL_REMOTE.to_string())
+                .unwrap_or_else(|| t(loc, I18N_KEY_PAIR_SEC_REMOTE).to_string())
         } else {
-            TARGET_LABEL_LOCAL.to_string()
+            t(loc, I18N_KEY_TERMINAL_TARGET_LOCAL).to_string()
+        };
+        let bridge_url: String = self.get_host_bridge_url().get_untracked();
+        let peer_caption: String = if bridge_url == STATUS_BRIDGE_STOPPED {
+            t(loc, I18N_KEY_COMMON_STOPPED).to_string()
+        } else {
+            bridge_url
         };
         DynamicUiBlock::MetricGrid {
-            title: DYN_TITLE_STATUS.to_string(),
+            title: t(loc, I18N_KEY_STATE_DYN_TITLE_STATUS).to_string(),
             items: vec![
                 DynamicMetricItem::new(
-                    METRIC_LABEL_BUILTINS.to_string(),
+                    t(loc, I18N_KEY_STATE_METRIC_BUILTINS).to_string(),
                     METRIC_VALUE_ZERO_BUILTINS.to_string(),
-                    METRIC_CAPTION_PROGRESSIVE.to_string(),
+                    t(loc, I18N_KEY_STATE_METRIC_PROGRESSIVE_CAP).to_string(),
                     DynamicTone::Success,
                 ),
                 DynamicMetricItem::new(
-                    METRIC_LABEL_PERMISSION.to_string(),
-                    mode.display_label().to_string(),
-                    self.get_active_harness()
-                        .get_untracked()
-                        .display_label()
+                    t(loc, I18N_KEY_PERM_LABEL).to_string(),
+                    I18nLabels::permission_mode(loc, mode).to_string(),
+                    I18nLabels::harness_kind(loc, self.get_active_harness().get_untracked())
                         .to_string(),
                     if mode.is_yolo() {
                         DynamicTone::Warning
@@ -12072,7 +12396,7 @@ impl AgentClientState {
                     },
                 ),
                 DynamicMetricItem::new(
-                    METRIC_LABEL_RULES.to_string(),
+                    t(loc, I18N_KEY_STATE_METRIC_RULES).to_string(),
                     format!(
                         "{} / {}",
                         prog.get_discovered().len(),
@@ -12086,9 +12410,9 @@ impl AgentClientState {
                     DynamicTone::Neutral,
                 ),
                 DynamicMetricItem::new(
-                    METRIC_LABEL_PEER.to_string(),
+                    t(loc, I18N_KEY_STATE_METRIC_PEER).to_string(),
                     peer_val,
-                    self.get_host_bridge_url().get_untracked(),
+                    peer_caption,
                     if conn.get_connected() {
                         DynamicTone::Success
                     } else {
@@ -12208,10 +12532,13 @@ impl AgentClientState {
             clamped_interval,
             true,
         );
-        let _: &mut ScheduledAgentTask = task.set_last_run_at(SCHEDULE_LAST_RUN_NEVER.to_string());
+        let loc: AppLocale = self.active_locale_untracked();
+        let _: &mut ScheduledAgentTask =
+            task.set_last_run_at(t(loc, I18N_KEY_COMMON_NEVER).to_string());
         let _: &mut ScheduledAgentTask =
             task.set_next_run_epoch_secs(now_epoch.saturating_add(clamped_interval));
-        let _: &mut ScheduledAgentTask = task.set_last_status(SCHEDULE_STATUS_ARMED.to_string());
+        let _: &mut ScheduledAgentTask =
+            task.set_last_status(t(loc, I18N_KEY_SCHEDULES_STATE_ARMED).to_string());
         let mut tasks: Vec<ScheduledAgentTask> = self.get_scheduled_tasks().get_untracked();
         tasks.insert(0, task.clone());
         self.commit_scheduled_tasks(tasks);
@@ -12266,11 +12593,21 @@ impl AgentClientState {
                     let _: &mut ScheduledAgentTask =
                         task.set_next_run_epoch_secs(now_epoch.saturating_add(interval));
                 }
-                let _: &mut ScheduledAgentTask =
-                    task.set_last_status(SCHEDULE_STATUS_ARMED.to_string());
+                let _: &mut ScheduledAgentTask = task.set_last_status(
+                    t(
+                        self.active_locale_untracked(),
+                        I18N_KEY_SCHEDULES_STATE_ARMED,
+                    )
+                    .to_string(),
+                );
             } else {
-                let _: &mut ScheduledAgentTask =
-                    task.set_last_status(SCHEDULE_STATUS_PAUSED.to_string());
+                let _: &mut ScheduledAgentTask = task.set_last_status(
+                    t(
+                        self.active_locale_untracked(),
+                        I18N_KEY_SCHEDULES_BADGE_PAUSED,
+                    )
+                    .to_string(),
+                );
             }
             self.commit_scheduled_tasks(tasks);
         }
@@ -12328,7 +12665,13 @@ impl AgentClientState {
                     .set_last_run_at(ts.clone())
                     .set_next_run_epoch_secs(now_epoch.saturating_add(interval))
                     .set_run_count(run_num)
-                    .set_last_status(SCHEDULE_STATUS_TRIGGERED.to_string());
+                    .set_last_status(
+                        t(
+                            self.active_locale_untracked(),
+                            I18N_KEY_STATE_SCHED_TRIGGERED,
+                        )
+                        .to_string(),
+                    );
                 let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
                     format!("{}-run-{run_num}", task.get_id()),
                     task.get_id().clone(),
@@ -12435,7 +12778,9 @@ impl AgentClientState {
                         .set_last_run_at(ts.clone())
                         .set_next_run_epoch_secs(now_epoch.saturating_add(interval))
                         .set_run_count(run_num)
-                        .set_last_status(SCHEDULE_STATUS_EXECUTED.to_string());
+                        .set_last_status(
+                            t(self.active_locale_untracked(), I18N_KEY_STATE_SCHED_RAN).to_string(),
+                        );
                     let rec: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
                         format!("{}-run-{run_num}", task.get_id()),
                         task.get_id().clone(),
@@ -12669,7 +13014,7 @@ impl AgentClientState {
             view_id.trim().to_string()
         };
         if target != VIEW_ID_CORE_CHAT {
-            let _: bool = self.get_voice_notice().set_if_changed(String::new());
+            self.update_voice_notice(String::new(), false);
         }
         let _: bool = self
             .get_active_plugin_view_id()
@@ -12812,10 +13157,11 @@ impl AgentClientState {
                 }
                 self.refresh_plugin_snapshots();
                 self.persist_unified_client_config();
+                let loc: AppLocale = self.active_locale_untracked();
                 let verb: &str = if enabled {
-                    PLUGIN_VERB_ENABLED
+                    t(loc, I18N_KEY_COMMON_ENABLED)
                 } else {
-                    PLUGIN_VERB_DISABLED
+                    t(loc, I18N_KEY_SKILLS_BADGE_DISABLED)
                 };
                 let notice: String = format!("{verb} plugin '{plugin_id}'.");
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
@@ -12853,9 +13199,14 @@ impl AgentClientState {
             Ok(outcome) => {
                 self.refresh_plugin_snapshots();
                 self.persist_unified_client_config();
-                let notice: String = format!(
-                    "{MSG_PLUGIN_IMPORT_OK}: {} ({})",
+                let loc: AppLocale = self.active_locale_untracked();
+                let display_name: String = localized_plugin_name(
+                    loc,
+                    outcome.get_manifest().get_id(),
                     outcome.get_manifest().get_name(),
+                );
+                let notice: String = format!(
+                    "{MSG_PLUGIN_IMPORT_OK}: {display_name} ({})",
                     outcome.get_manifest().get_id()
                 );
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
@@ -12890,9 +13241,14 @@ impl AgentClientState {
             Ok(outcome) => {
                 self.refresh_plugin_snapshots();
                 self.persist_unified_client_config();
-                let notice: String = format!(
-                    "{MSG_PLUGIN_IMPORT_OK}: {} ({})",
+                let loc: AppLocale = self.active_locale_untracked();
+                let display_name: String = localized_plugin_name(
+                    loc,
+                    outcome.get_manifest().get_id(),
                     outcome.get_manifest().get_name(),
+                );
+                let notice: String = format!(
+                    "{MSG_PLUGIN_IMPORT_OK}: {display_name} ({})",
                     outcome.get_manifest().get_id()
                 );
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
@@ -12943,9 +13299,11 @@ impl AgentClientState {
         self.refresh_plugin_snapshots();
         match res {
             Ok(manifest) => {
+                let loc: AppLocale = self.active_locale_untracked();
+                let display_name: String =
+                    localized_plugin_name(loc, manifest.get_id(), manifest.get_name());
                 let notice: String = format!(
-                    "{MSG_PLUGIN_RELOAD_OK}: {} v{}",
-                    manifest.get_name(),
+                    "{MSG_PLUGIN_RELOAD_OK}: {display_name} v{}",
                     manifest.get_version()
                 );
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
@@ -13027,8 +13385,10 @@ impl AgentClientState {
         let next_locale: AppLocale = resolve_effective_locale(clean.get_ui_locale());
         set_current_ui_locale(next_locale);
         let _: bool = self.get_active_locale().set_if_changed(next_locale);
+        self.sync_locale_dependent_labels(next_locale);
         let auto_hide_enabled: bool = clean.get_auto_hide_chrome_on_scroll();
-        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
         if !auto_hide_enabled {
             self.reveal_chrome();
         }
@@ -13058,6 +13418,35 @@ impl AgentClientState {
         self.get_active_locale().get_untracked()
     }
 
+    /// Synchronizes cached locale-dependent status labels after an active UI locale change.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Newly active resolved UI locale.
+    fn sync_locale_dependent_labels(&self, loc: AppLocale) {
+        let survives: bool = self
+            .get_persistent_storage_survives_uninstall()
+            .get_untracked();
+        let note_key: &str = if survives {
+            I18N_KEY_STATE_STORAGE_NOTE_SURVIVES
+        } else {
+            I18N_KEY_STATE_STORAGE_NOTE_SANDBOX
+        };
+        let _: bool = self
+            .get_persistent_storage_status_note()
+            .set_if_changed(t(loc, note_key).to_string());
+        if self
+            .get_model_store()
+            .get_untracked()
+            .active_profile()
+            .is_none()
+        {
+            let _: bool = self
+                .get_active_model()
+                .set_if_changed(t(loc, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
+        }
+    }
+
     /// Switches the user's preferred UI language (`Auto` or any concrete locale) live with zero restart and persists it atomically.
     ///
     /// # Arguments
@@ -13068,6 +13457,7 @@ impl AgentClientState {
         if next.get_ui_locale() == locale {
             let resolved: AppLocale = resolve_effective_locale(locale);
             let _: bool = self.get_active_locale().set_if_changed(resolved);
+            self.sync_locale_dependent_labels(resolved);
             return;
         }
         let _: &mut UserPreferences = next.set_ui_locale(locale);
@@ -13151,10 +13541,15 @@ impl AgentClientState {
             let bg_scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
             let Self {
                 shared_config_export,
+                shared_active_prompt_snapshot,
+                pending_subagent_billing,
                 ..
             } = self;
             let cfg_export_arc: Arc<RwLock<FullConfigTransferEnvelope>> =
                 Arc::clone(shared_config_export);
+            let prompt_snap_arc: SharedPromptSnapshotSlot =
+                Arc::clone(shared_active_prompt_snapshot);
+            let bg_billing: PendingSubAgentBillingQueue = Arc::clone(pending_subagent_billing);
             let sched_for_lookup: SubAgentProfileLookup = bg_scheduler.profile_lookup();
             bg_scheduler.set_work_executor(
                 move |dispatch_req: SubAgentDispatchRequest,
@@ -13181,7 +13576,7 @@ impl AgentClientState {
                         };
                         let _: &mut ModelProviderProfile = item.set_api_key(resolved);
                     }
-                    let profile: SubAgentProfile = sched_for_lookup
+                    let mut profile: SubAgentProfile = sched_for_lookup
                         .find_profile(dispatch_req.get_agent_name())
                         .unwrap_or_else(|| {
                             let mut fallback: SubAgentProfile = SubAgentProfile::new(
@@ -13196,8 +13591,19 @@ impl AgentClientState {
                                 .set_system_prompt(dispatch_req.get_system_prompt().clone());
                             fallback.sanitized()
                         });
+                    if profile.get_model_profile_id().is_empty() {
+                        let default_worker_id: &str = envelope
+                            .get_client_config()
+                            .get_subagents()
+                            .get_default_worker_model_profile_id()
+                            .as_str();
+                        if !default_worker_id.is_empty() {
+                            let _: &mut SubAgentProfile =
+                                profile.set_model_profile_id(default_worker_id.to_string());
+                        }
+                    }
                     let charter: TaskCharter = TaskCharter::new(dispatch_req.get_brief().clone());
-                    let contract: WorkContract =
+                    let mut contract: WorkContract =
                         CoordinationBlackboard::build_subagent_work_contract(
                             &profile,
                             &charter,
@@ -13206,15 +13612,33 @@ impl AgentClientState {
                             dispatch_req.get_brief(),
                             Vec::new(),
                         );
-                    AsyncSubAgentScheduler::execute_work_contract(
+                    let _: &mut WorkContract = contract
+                        .set_user_words(dispatch_req.get_brief().clone())
+                        .set_depth(1);
+                    let worker_model_id: String = profile.get_model_profile_id().clone();
+                    let bg_parent_snapshot: Option<FrozenPromptSnapshot> = prompt_snap_arc
+                        .try_read()
+                        .ok()
+                        .and_then(|g: RwLockReadGuard<'_, Option<FrozenPromptSnapshot>>| g.clone())
+                        .filter(|snap: &FrozenPromptSnapshot| !snap.get_is_pending_freeze());
+                    AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
                         &bg_engine,
                         &resolved_models,
                         &profile,
                         &contract,
                         &bg_blackboard,
+                        bg_parent_snapshot.as_ref(),
                         &cancel_flag,
                     )
-                    .map(|report: HandoverReport| report.render_compact_markdown())
+                    .map(|report: HandoverReport| {
+                        Self::push_pending_subagent_billing(
+                            &bg_billing,
+                            &resolved_models,
+                            worker_model_id.as_str(),
+                            &report,
+                        );
+                        report.render_compact_markdown()
+                    })
                 },
             );
         }
@@ -13475,15 +13899,16 @@ impl AgentClientState {
             if self.is_plugin_enabled(PLUGIN_ID_BUILTIN_COMMAND_PALETTE) {
                 self.push_overlay(OverlayLayer::CommandPalette);
             } else {
+                let loc: AppLocale = self.active_locale_untracked();
                 let enable_cmd: String =
                     format!("{CMD_PLUGIN_ENABLE_PREFIX}{PLUGIN_ID_BUILTIN_COMMAND_PALETTE}");
                 let block: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                    title: MSG_PLUGIN_DISABLED_TITLE.to_string(),
+                    title: t(loc, I18N_KEY_STATE_MSG_PLUGIN_DISABLED_TITLE).to_string(),
                     subtitle: format!(
                         "Plugin '{PLUGIN_ID_BUILTIN_COMMAND_PALETTE}' is currently disabled."
                     ),
                     actions: vec![DynamicActionItem::new(
-                        BTN_ENABLE_PLUGIN_NOW.to_string(),
+                        t(loc, I18N_KEY_STATE_BTN_ENABLE_PLUGIN).to_string(),
                         enable_cmd,
                         DynamicButtonVariant::Primary,
                     )],
@@ -13503,14 +13928,15 @@ impl AgentClientState {
                 plugin_id,
                 plugin_name,
             } => {
+                let loc: AppLocale = self.active_locale_untracked();
                 let enable_cmd: String = format!("{CMD_PLUGIN_ENABLE_PREFIX}{plugin_id}");
                 let block: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                    title: MSG_PLUGIN_DISABLED_TITLE.to_string(),
+                    title: t(loc, I18N_KEY_STATE_MSG_PLUGIN_DISABLED_TITLE).to_string(),
                     subtitle: format!(
                         "'{plugin_name}' ({plugin_id}) is disabled. Enable it to run `{trigger}`."
                     ),
                     actions: vec![DynamicActionItem::new(
-                        BTN_ENABLE_PLUGIN_NOW.to_string(),
+                        t(loc, I18N_KEY_STATE_BTN_ENABLE_PLUGIN).to_string(),
                         enable_cmd,
                         DynamicButtonVariant::Primary,
                     )],
@@ -13613,14 +14039,48 @@ impl AgentClientState {
         (0, 0, 0)
     }
 
+    /// Updates the Model Configuration modal status notice together with its structured error severity flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable status or error message.
+    /// - `bool` - `true` when the message represents a failure or validation error.
+    pub fn update_model_status_notice(&self, msg: String, is_error: bool) {
+        let has_error: bool = is_error && !msg.trim().is_empty();
+        let _: bool = self.get_model_status_is_error().set_if_changed(has_error);
+        let _: bool = self.get_model_status_notice().set_if_changed(msg);
+    }
+
+    /// Updates the Chat toolbar voice notice together with its structured error severity flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable voice status or error message.
+    /// - `bool` - `true` when the message represents a voice or microphone error.
+    pub fn update_voice_notice(&self, msg: String, is_error: bool) {
+        let has_error: bool = is_error && !msg.trim().is_empty();
+        let _: bool = self.get_voice_notice_is_error().set_if_changed(has_error);
+        let _: bool = self.get_voice_notice().set_if_changed(msg);
+    }
+
+    /// Mirrors a voice status, progress, or error notice and its structured error severity into both `voice_notice` (Chat toolbar) and `voice_studio_notice` (Voice Studio & Settings).
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Human-readable voice status or error message.
+    /// - `bool` - `true` when the message represents a failure or unavailable-backend error.
+    pub fn set_voice_notice_unified_with_severity(&self, msg: String, is_error: bool) {
+        self.update_voice_notice(msg.clone(), is_error);
+        let _: bool = self.get_voice_studio_notice().set_if_changed(msg);
+    }
+
     /// Mirrors a voice status, progress, or error notice into BOTH `voice_notice` (Chat toolbar) and `voice_studio_notice` (Voice Studio & Settings) so errors are never silently swallowed.
     ///
     /// # Arguments
     ///
     /// - `String` - Human-readable voice status or error message.
     pub fn set_voice_notice_unified(&self, msg: String) {
-        let _: bool = self.get_voice_notice().set_if_changed(msg.clone());
-        let _: bool = self.get_voice_studio_notice().set_if_changed(msg);
+        self.set_voice_notice_unified_with_severity(msg, false);
     }
 
     /// Resolves the active LLM provider's base URL and secret-resolved API key as fallback credentials for OpenAI-compatible voice synthesis and transcription.
@@ -14136,7 +14596,7 @@ impl AgentClientState {
                     let _: bool = st_cb.get_speaking_message_id().set_if_changed(None);
                 }
                 if let Some(msg) = notice {
-                    st_cb.set_voice_notice_unified(msg);
+                    st_cb.set_voice_notice_unified_with_severity(msg, !is_speaking);
                 }
                 Context::notify_frame_needed();
             },
@@ -14174,9 +14634,7 @@ impl AgentClientState {
                 *mobile_mic_wav_path.borrow_mut() = Some(wav_path);
                 let _: bool = self.get_voice_is_recording().set_if_changed(true);
                 let loc: AppLocale = self.active_locale_untracked();
-                let _: bool = self
-                    .get_voice_notice()
-                    .set(t(loc, I18N_KEY_VOICE_RECORDING_HOLD).to_string());
+                self.update_voice_notice(t(loc, I18N_KEY_VOICE_RECORDING_HOLD).to_string(), false);
                 return;
             }
         }
@@ -14188,15 +14646,13 @@ impl AgentClientState {
             Ok(_) => {
                 let _: bool = self.get_voice_is_recording().set_if_changed(true);
                 let loc: AppLocale = self.active_locale_untracked();
-                let _: bool = self
-                    .get_voice_notice()
-                    .set(t(loc, I18N_KEY_VOICE_RECORDING_HOLD).to_string());
+                self.update_voice_notice(t(loc, I18N_KEY_VOICE_RECORDING_HOLD).to_string(), false);
                 self.refresh_voice_status();
             }
             Err(err) => {
                 let msg: String = format!("Microphone error: {err}");
                 let _: bool = self.get_voice_is_recording().set_if_changed(false);
-                let _: bool = self.get_voice_notice().set(msg);
+                self.update_voice_notice(msg, true);
                 self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 self.refresh_voice_status();
             }
@@ -14206,9 +14662,7 @@ impl AgentClientState {
     /// WebAssembly stub for `start_voice_recording`.
     #[cfg(target_arch = "wasm32")]
     pub fn start_voice_recording(&self) {
-        let _: bool = self
-            .get_voice_notice()
-            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+        self.update_voice_notice(MSG_VOICE_WASM_UNAVAILABLE.to_string(), true);
     }
 
     /// Stops active microphone dictation idempotently and launches asynchronous STT transcription into `composer_draft` (used by Push-to-Talk pointer release or cancel).
@@ -14249,9 +14703,7 @@ impl AgentClientState {
                 }
                 let _: bool = self.get_voice_is_recording().set_if_changed(false);
                 let _: bool = self.get_voice_busy().set_if_changed(true);
-                let _: bool = self
-                    .get_voice_notice()
-                    .set(MSG_VOICE_TRANSCRIBING.to_string());
+                self.update_voice_notice(MSG_VOICE_TRANSCRIBING.to_string(), false);
                 ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
                     let mut prev_len: u64 = 0;
                     for _ in 0..16 {
@@ -14300,9 +14752,7 @@ impl AgentClientState {
         }
         let _: bool = self.get_voice_is_recording().set_if_changed(false);
         let _: bool = self.get_voice_busy().set_if_changed(true);
-        let _: bool = self
-            .get_voice_notice()
-            .set(MSG_VOICE_TRANSCRIBING.to_string());
+        self.update_voice_notice(MSG_VOICE_TRANSCRIBING.to_string(), false);
         ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
             let outcome: Result<VoiceTranscriptionResult, String> =
                 engine.stop_mic_recording_and_transcribe();
@@ -14649,7 +15099,7 @@ impl AgentClientState {
                             .set_if_changed(String::new());
                     }
                     let msg: String = format!("Voice runtime install failed: {err}");
-                    self.set_voice_notice_unified(msg);
+                    self.set_voice_notice_unified_with_severity(msg, true);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
                 VoiceAsyncEvent::SynthesisFinished {
@@ -14732,7 +15182,7 @@ impl AgentClientState {
                     let _: bool = self.get_voice_is_speaking().set_if_changed(false);
                     let _: bool = self.get_speaking_message_id().set_if_changed(None);
                     let msg: String = format!("TTS failed: {err}");
-                    self.set_voice_notice_unified(msg);
+                    self.set_voice_notice_unified_with_severity(msg, true);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
                 VoiceAsyncEvent::TranscriptionFinished {
@@ -14796,7 +15246,7 @@ impl AgentClientState {
                         continue;
                     }
                     let msg: String = format!("STT failed: {err}");
-                    self.set_voice_notice_unified(msg);
+                    self.set_voice_notice_unified_with_severity(msg, true);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
                 VoiceAsyncEvent::ModelDownloadFinished {
@@ -14855,7 +15305,7 @@ impl AgentClientState {
                             .set_if_changed(String::new());
                     }
                     let msg: String = format!("Download {model_id} failed: {err}");
-                    self.set_voice_notice_unified(msg);
+                    self.set_voice_notice_unified_with_severity(msg, true);
                     self.push_log(LogLevel::Error, LOG_SRC_VOICE, err);
                 }
                 VoiceAsyncEvent::ModelDiscoveryFinished { base_url, outcome } => match outcome {
@@ -14865,19 +15315,17 @@ impl AgentClientState {
                         let msg: String = format!(
                             "Fetched {count} model(s) from {base_url}. Click any model chip below to select it."
                         );
-                        let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+                        self.update_model_status_notice(msg.clone(), false);
                         self.push_log(LogLevel::Info, LOG_SRC_MODEL, msg);
                     }
                     Err(err_msg) => {
-                        let _: bool = self
-                            .get_model_status_notice()
-                            .set_if_changed(err_msg.clone());
+                        self.update_model_status_notice(err_msg.clone(), true);
                         self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
                     }
                 },
                 VoiceAsyncEvent::ModelConnectionTested(probe) => {
                     let msg: String = probe.get_message().clone();
-                    let _: bool = self.get_model_status_notice().set_if_changed(msg.clone());
+                    self.update_model_status_notice(msg.clone(), !probe.get_ok());
                     let level: LogLevel = if probe.get_ok() {
                         LogLevel::Info
                     } else {
@@ -15070,6 +15518,35 @@ impl AgentClientState {
                         response,
                     );
                 }
+                VoiceAsyncEvent::McpToolsDiscovered {
+                    server_name,
+                    outcome,
+                } => match outcome {
+                    Ok(tools) => {
+                        let mut map: BTreeMap<String, Vec<String>> =
+                            self.get_mcp_discovered_tools().get_untracked();
+                        let _: Option<Vec<String>> = map.insert(server_name.clone(), tools);
+                        let _: bool = self.get_mcp_discovered_tools().set(map);
+                        let mut errs: BTreeMap<String, String> =
+                            self.get_mcp_probe_errors().get_untracked();
+                        if errs.remove(&server_name).is_some() {
+                            let _: bool = self.get_mcp_probe_errors().set(errs);
+                        }
+                        Context::notify_frame_needed();
+                    }
+                    Err(err_msg) => {
+                        let mut errs: BTreeMap<String, String> =
+                            self.get_mcp_probe_errors().get_untracked();
+                        let _: Option<String> = errs.insert(server_name.clone(), err_msg.clone());
+                        let _: bool = self.get_mcp_probe_errors().set(errs);
+                        self.push_log(
+                            LogLevel::Warn,
+                            LOG_SRC_PROGRESSIVE,
+                            format!("MCP probe `{server_name}`: {err_msg}"),
+                        );
+                        Context::notify_frame_needed();
+                    }
+                },
             }
         }
         let mut progress_changed: bool = false;
@@ -15396,7 +15873,9 @@ impl AgentClientState {
                 let mut fresh: TerminalSessionCheckpoint = TerminalSessionCheckpoint::default();
                 let _: &mut TerminalSessionCheckpoint = fresh
                     .set_session_id(DEFAULT_TERMINAL_SESSION_ID.to_string())
-                    .set_title(DEFAULT_TERMINAL_SESSION_TITLE.to_string());
+                    .set_title(
+                        t(self.active_locale_untracked(), I18N_KEY_NAV_TERMINAL).to_string(),
+                    );
                 fresh
             });
         let _: &mut TerminalSessionCheckpoint = session
@@ -15439,7 +15918,9 @@ impl AgentClientState {
                 let mut fresh: TerminalSessionCheckpoint = TerminalSessionCheckpoint::default();
                 let _: &mut TerminalSessionCheckpoint = fresh
                     .set_session_id(DEFAULT_TERMINAL_SESSION_ID.to_string())
-                    .set_title(DEFAULT_TERMINAL_SESSION_TITLE.to_string());
+                    .set_title(
+                        t(self.active_locale_untracked(), I18N_KEY_NAV_TERMINAL).to_string(),
+                    );
                 fresh
             });
         let _: &mut TerminalSessionCheckpoint = session
@@ -15828,6 +16309,9 @@ impl AgentClientState {
             (guard.user_home.clone(), data_dir, guard.platform)
         };
         if old_data_dir != target_data_dir {
+            if !self.is_headless_isolated() && !self.is_threads_persist_blocked() {
+                self.sync_active_thread_snapshot_inner(true);
+            }
             let _: usize =
                 AgentConfigStore::copy_dir_non_destructive(&old_data_dir, &target_data_dir)?;
         }
@@ -15975,12 +16459,13 @@ impl AgentClientState {
         let reloaded_locale: AppLocale = resolve_effective_locale(reloaded_prefs.get_ui_locale());
         set_current_ui_locale(reloaded_locale);
         let _: bool = self.get_active_locale().set_if_changed(reloaded_locale);
-        let _: bool = self.get_user_preferences().set(reloaded_prefs);
+        let _: bool = self.get_user_preferences().set(reloaded_prefs.clone());
+        self.apply_sandbox_preferences(&reloaded_prefs, false);
         let reloaded_models: ModelConfigStore = reloaded_bundle.get_models().clone();
         let next_model_label: String = reloaded_models
             .active_profile()
             .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-            .unwrap_or_else(|| MODEL_UNCONFIGURED_LABEL.to_string());
+            .unwrap_or_else(|| t(reloaded_locale, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
         let active_model_idx: usize = reloaded_models
             .get_profiles()
             .iter()
@@ -16183,10 +16668,11 @@ impl AgentClientState {
         let data_dir_str: String = target_data_dir.to_string_lossy().into_owned();
         let survives: bool =
             is_persistent_home_uninstall_proof(Some(target_home.as_path()), platform);
+        let note_loc: AppLocale = self.active_locale_untracked();
         let status_note: String = if survives {
-            PERSISTENT_STORAGE_NOTE_SURVIVES.to_string()
+            t(note_loc, I18N_KEY_STATE_STORAGE_NOTE_SURVIVES).to_string()
         } else {
-            PERSISTENT_STORAGE_NOTE_SANDBOX.to_string()
+            t(note_loc, I18N_KEY_STATE_STORAGE_NOTE_SANDBOX).to_string()
         };
         let _: bool = self
             .get_persistent_home_path()
@@ -16214,6 +16700,7 @@ impl AgentClientState {
         }
         self.set_release_update_download_dir(target_data_dir.join(UPDATER_DOWNLOAD_SUBDIR));
         self.refresh_active_thread_snapshots();
+        self.sync_shared_config_export();
         self.refresh_live_config_fingerprints();
         self.sync_pc_bridge_active_model();
         self.refresh_composer_telemetry();
@@ -16316,6 +16803,13 @@ impl AgentClientState {
         };
         match save_outcome {
             Ok((redacted_bundle, _vault)) => {
+                {
+                    let Self {
+                        config_persist_dirty,
+                        ..
+                    } = self;
+                    config_persist_dirty.set(false);
+                }
                 let redacted_models: ModelConfigStore = redacted_bundle.get_models().clone();
                 if self.get_model_store().get_untracked() != redacted_models {
                     let _: bool = self.get_model_store().set(redacted_models);
@@ -16334,6 +16828,15 @@ impl AgentClientState {
                 }
             }
             Err(err) => {
+                {
+                    let Self {
+                        config_persist_dirty,
+                        ..
+                    } = self;
+                    config_persist_dirty.set(true);
+                }
+                let err_banner: String = format!("Failed to save settings: {err}");
+                let _: bool = self.get_status_banner().set_if_changed(err_banner);
                 self.push_log(
                     LogLevel::Warn,
                     LOG_SRC_PREFS,
@@ -16403,10 +16906,11 @@ impl AgentClientState {
             let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
             let _: &mut UserPreferences = prefs.set_auto_compact_enabled(enabled);
             self.update_preferences(prefs);
+            let loc: AppLocale = self.active_locale_untracked();
             let state_label: &str = if enabled {
-                PLUGIN_VERB_ENABLED
+                t(loc, I18N_KEY_COMMON_ENABLED)
             } else {
-                PLUGIN_VERB_DISABLED
+                t(loc, I18N_KEY_SKILLS_BADGE_DISABLED)
             };
             self.push_chat_turn(
                 ChatRole::Assistant,
@@ -16513,10 +17017,11 @@ impl AgentClientState {
             let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
             let occ: u8 = self.context_occupancy_pct();
             let win: u64 = self.active_context_window_tokens();
+            let loc: AppLocale = self.active_locale_untracked();
             let auto_label: &str = if prefs.get_auto_compact_enabled() {
-                PLUGIN_VERB_ENABLED
+                t(loc, I18N_KEY_COMMON_ENABLED)
             } else {
-                PLUGIN_VERB_DISABLED
+                t(loc, I18N_KEY_SKILLS_BADGE_DISABLED)
             };
             self.push_chat_turn(
                 ChatRole::Assistant,
@@ -16689,7 +17194,12 @@ impl AgentClientState {
                 "- **Active Tools**: {}/{} · **Budget Tier**: {} · **Blackboard**: {} lease(s), {} fact(s)",
                 metrics.get_active_tool_count(),
                 metrics.get_total_tool_count(),
-                metrics.get_budget_tier().display_label(),
+                I18nLabels::budget_tier_for_threshold(
+                    self.active_locale_untracked(),
+                    metrics.get_budget_tier(),
+                    self.effective_compaction_window_budget()
+                        .get_soft_threshold_pct(),
+                ),
                 bb.get_leases().len(),
                 bb.get_facts().len(),
             ),
@@ -16841,6 +17351,15 @@ impl AgentClientState {
         if !directive.get_role().trim().is_empty() {
             let _: &mut SubAgentProfile = profile.set_role(directive.get_role().trim().to_string());
         }
+        let subagent_store: SubAgentConfigStore = scheduler.config_store_snapshot();
+        if profile.get_model_profile_id().is_empty()
+            && !subagent_store
+                .get_default_worker_model_profile_id()
+                .is_empty()
+        {
+            let _: &mut SubAgentProfile = profile
+                .set_model_profile_id(subagent_store.get_default_worker_model_profile_id().clone());
+        }
         let brief: String = directive.get_brief().trim().to_string();
         let req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
             &profile,
@@ -16860,12 +17379,22 @@ impl AgentClientState {
                 let bg_profile: SubAgentProfile = profile.clone();
                 let bg_charter: TaskCharter = self.get_task_charter().get_untracked();
                 let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
+                let active_tid: String = self.get_active_thread_id().get_untracked();
+                let bg_parent_snapshot: Option<FrozenPromptSnapshot> =
+                    self.committed_thread_prompt_snapshot(&active_tid);
+                let bg_billing: PendingSubAgentBillingQueue = {
+                    let Self {
+                        pending_subagent_billing,
+                        ..
+                    } = self;
+                    Arc::clone(pending_subagent_billing)
+                };
                 return scheduler.spawn_async(
                     req,
                     move |dispatch_req: SubAgentDispatchRequest,
                           cancel_flag: Arc<AtomicBool>|
                           -> Result<String, String> {
-                        let contract: WorkContract =
+                        let mut contract: WorkContract =
                             CoordinationBlackboard::build_subagent_work_contract(
                                 &bg_profile,
                                 &bg_charter,
@@ -16874,15 +17403,28 @@ impl AgentClientState {
                                 dispatch_req.get_brief(),
                                 Vec::new(),
                             );
-                        AsyncSubAgentScheduler::execute_work_contract(
+                        let _: &mut WorkContract = contract
+                            .set_user_words(dispatch_req.get_brief().clone())
+                            .set_depth(1);
+                        let worker_model_id: String = bg_profile.get_model_profile_id().clone();
+                        AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
                             &bg_engine,
                             &resolved_models,
                             &bg_profile,
                             &contract,
                             &bg_blackboard,
+                            bg_parent_snapshot.as_ref(),
                             &cancel_flag,
                         )
-                        .map(|report: HandoverReport| report.render_compact_markdown())
+                        .map(|report: HandoverReport| {
+                            Self::push_pending_subagent_billing(
+                                &bg_billing,
+                                &resolved_models,
+                                worker_model_id.as_str(),
+                                &report,
+                            );
+                            report.render_compact_markdown()
+                        })
                     },
                 );
             }
@@ -17010,7 +17552,10 @@ impl AgentClientState {
                     rec.get_agent_name(),
                     rec.get_role(),
                     rec.get_task_id(),
-                    rec.get_state().display_label(),
+                    I18nLabels::async_subagent_task_state(
+                        self.active_locale_untracked(),
+                        rec.get_state(),
+                    ),
                     rec.get_error()
                 )
             };
@@ -17041,17 +17586,38 @@ impl AgentClientState {
                     .unwrap_or_else(|| self.get_active_thread_id().get_untracked())
             };
             let succeeded: bool = rec.get_state() == AsyncSubAgentTaskState::Completed;
-            let est_tokens: u64 = Self::estimate_text_tokens(rec.get_output().as_str());
+            let visible_est: u64 = Self::estimate_text_tokens(rec.get_output().as_str());
             let mut sub_ev: SessionUsageEvent = SessionUsageEvent::default();
+            if let Some(billed) = self.take_pending_subagent_billing(rec.get_agent_name().as_str())
+            {
+                let uncached: u64 = billed.input_tokens.saturating_sub(billed.cached_tokens);
+                let total: u64 = billed.input_tokens.saturating_add(billed.output_tokens);
+                let _: &mut SessionUsageEvent = sub_ev
+                    .set_provider_name(billed.provider_name)
+                    .set_model_id(billed.model_id)
+                    .set_prompt_tokens(billed.input_tokens)
+                    .set_cache_read_tokens(billed.cached_tokens)
+                    .set_uncached_prompt_tokens(uncached)
+                    .set_completion_tokens(billed.output_tokens)
+                    .set_total_tokens(total)
+                    .set_model_request_count(billed.request_count.max(1))
+                    .set_retry_count(billed.retry_count)
+                    .set_elapsed_ms(billed.duration_ms.max(rec.get_duration_ms()))
+                    .set_estimated_cost(billed.estimated_cost);
+            } else {
+                let _: &mut SessionUsageEvent = sub_ev
+                    .set_provider_name(LOG_SRC_SWARM.to_string())
+                    .set_model_id(self.get_active_model().get_untracked())
+                    .set_completion_tokens(visible_est)
+                    .set_total_tokens(visible_est)
+                    .set_elapsed_ms(rec.get_duration_ms());
+            }
             let _: &mut SessionUsageEvent = sub_ev
                 .set_timestamp_epoch_secs(current_epoch_secs())
                 .set_thread_id(origin_thread_id.clone())
                 .set_thread_title(format!("@{}", rec.get_agent_name()))
-                .set_provider_name(LOG_SRC_SWARM.to_string())
-                .set_model_id(self.get_active_model().get_untracked())
-                .set_completion_tokens(est_tokens)
-                .set_total_tokens(est_tokens)
-                .set_elapsed_ms(rec.get_duration_ms())
+                .set_visible_output_tokens(visible_est)
+                .set_parent_thread_id(Some(origin_thread_id.clone()))
                 .set_success(succeeded)
                 .set_source(UsageEventSource::SubAgent);
             self.record_usage_event(sub_ev);
@@ -17250,7 +17816,7 @@ impl AgentClientState {
                         },
                     )?;
                 let md: String = turn.get_assistant_markdown().clone();
-                let ckpt: String = md.chars().take(240).collect();
+                let ckpt: String = take_graphemes(&md, 240).to_string();
                 Ok(ScheduleRunOutput::with_checkpoint(md, ckpt))
             }
             #[cfg(target_arch = "wasm32")]
@@ -17528,7 +18094,15 @@ impl AgentClientState {
             }
             ClientControlAction::UpdatePreferences(patch) => {
                 let cur: UserPreferences = self.get_user_preferences().get_untracked();
-                let next: UserPreferences = patch.apply_to_preferences(&cur);
+                let mut next: UserPreferences = patch.apply_to_preferences(&cur);
+                let _: &mut UserPreferences = next
+                    .set_allowed_workspace_roots(cur.get_allowed_workspace_roots().clone())
+                    .set_sandbox_mode(cur.get_sandbox_mode().clone())
+                    .set_sandbox_allowed_read_paths(cur.get_sandbox_allowed_read_paths().clone())
+                    .set_sandbox_allowed_write_paths(cur.get_sandbox_allowed_write_paths().clone())
+                    .set_sandbox_denied_paths(cur.get_sandbox_denied_paths().clone())
+                    .set_sandbox_network(cur.get_sandbox_network().clone())
+                    .set_sandbox_require_os_isolation(cur.get_sandbox_require_os_isolation());
                 self.update_preferences(next.clone());
                 Ok(json!({ "ok": true, "preferences": next }))
             }
@@ -18075,7 +18649,7 @@ impl AgentClientState {
                 }
             }
             ClientControlAction::SetWorkspace { path } => {
-                let resolved: String = self.switch_workspace_root(&path)?;
+                let resolved: String = self.switch_workspace_root_inner(&path, true)?;
                 Ok(Self::cc_json_obj([
                     (CC_SNAP_KEY_OK, json!(true)),
                     (CC_SNAP_KEY_WORKSPACE_PATH, json!(resolved)),
@@ -18090,7 +18664,7 @@ impl AgentClientState {
                     }
                     CC_CHAT_MODE_SWARM => ChatExecutionMode::Swarm {
                         title: if obj_text.is_empty() {
-                            CC_CHAT_SWARM_DEFAULT_TITLE.to_string()
+                            t(self.active_locale_untracked(), I18N_KEY_NAV_SWARM).to_string()
                         } else {
                             obj_text
                         },
@@ -18356,7 +18930,7 @@ impl AgentClientState {
                 return trimmed.to_string();
             }
         }
-        let short: String = thread_id.chars().take(8).collect();
+        let short: String = take_graphemes(thread_id, 8).to_string();
         if short.is_empty() {
             "Session".to_string()
         } else {
@@ -18980,7 +19554,7 @@ impl AgentClientState {
                 }
                 Err(err_msg) => {
                     ctrl.set_error(&err_msg);
-                    self.set_voice_notice_unified(err_msg.clone());
+                    self.set_voice_notice_unified_with_severity(err_msg.clone(), true);
                     self.push_log(LogLevel::Warn, LOG_SRC_VOICE, err_msg);
                 }
             }
@@ -19153,7 +19727,7 @@ impl AgentClientState {
             if let Err(err) = res {
                 let diag: String = format!("{MSG_VOICE_CALL_MIC_ERROR_PREFIX}{err}");
                 ctrl_err.set_error(&diag);
-                st_cb.set_voice_notice_unified(diag.clone());
+                st_cb.set_voice_notice_unified_with_severity(diag.clone(), true);
                 st_cb.sync_voice_call_snapshot();
                 st_cb.push_log(LogLevel::Warn, LOG_SRC_VOICE, diag);
                 Context::notify_frame_needed();
@@ -19240,6 +19814,7 @@ impl AgentClientState {
             };
             let Some(stdout): Option<ChildStdout> = child.stdout.take() else {
                 let _: Result<(), io::Error> = child.kill();
+                let _: Result<ExitStatus, io::Error> = child.wait();
                 return;
             };
             let mut reader: BufReader<ChildStdout> = BufReader::new(stdout);
@@ -19725,6 +20300,90 @@ impl AgentClientState {
         sandbox_engine.clone()
     }
 
+    /// Validates a candidate local workspace path against root/home rules, `allowed_workspace_roots`, and LLM confinement.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate directory path string.
+    /// - `bool` - `true` when triggered by an assistant tool (`ClientControlAction::SetWorkspace`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PathBuf, String>` - Canonicalized permitted workspace directory or rejection error.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn validate_local_workspace_path(
+        &self,
+        raw_path: &str,
+        llm_initiated: bool,
+    ) -> Result<PathBuf, String> {
+        let current_root: PathBuf = self.get_engine().workspace_root();
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let home_dir: Option<PathBuf> = self.active_persistent_home_dir();
+        validate_workspace_root_candidate(
+            &current_root,
+            raw_path,
+            prefs.get_allowed_workspace_roots(),
+            home_dir.as_deref(),
+            llm_initiated,
+        )
+        .map_err(|err: String| {
+            let loc: AppLocale = self.active_locale_untracked();
+            match err.as_str() {
+                ERR_WORKSPACE_EMPTY_PATH => {
+                    t(loc, I18N_KEY_STATE_ERR_WORKSPACE_EMPTY_PATH).to_string()
+                }
+                ERR_WORKSPACE_INVALID_PATH => {
+                    t(loc, I18N_KEY_STATE_ERR_WORKSPACE_INVALID_PATH).to_string()
+                }
+                ERR_WORKSPACE_ROOT_FORBIDDEN => {
+                    t(loc, I18N_KEY_STATE_ERR_WORKSPACE_ROOT_FORBIDDEN).to_string()
+                }
+                ERR_WORKSPACE_HOME_FORBIDDEN => {
+                    t(loc, I18N_KEY_STATE_ERR_WORKSPACE_HOME_FORBIDDEN).to_string()
+                }
+                ERR_WORKSPACE_LLM_ESCAPE => {
+                    t(loc, I18N_KEY_STATE_ERR_WORKSPACE_LLM_ESCAPE).to_string()
+                }
+                ERR_WORKSPACE_OUTSIDE_ALLOWED_ROOTS => t_replace(
+                    loc,
+                    I18N_KEY_SANDBOX_ERR_WORKSPACE_OUTSIDE_ROOTS,
+                    &[(I18N_PH_PATH, raw_path)],
+                ),
+                _ => err,
+            }
+        })
+    }
+
+    /// Increments the reactive `sandbox_revision` signal so subscribed Settings UI sections refresh.
+    fn bump_sandbox_revision(&self) {
+        let sig: Signal<u64> = self.get_sandbox_revision();
+        let next: u64 = sig.get_untracked().wrapping_add(1);
+        let _: bool = sig.set(next);
+    }
+
+    /// Applies persisted sandbox fields from `prefs` into the shared [`SandboxEngine`] and [`AgentRuntimeEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&UserPreferences` - Sanitized preferences snapshot.
+    /// - `bool` - Whether to preserve an already-confirmed `FullAccess` or `Disabled` posture from the live engine.
+    fn apply_sandbox_preferences(&self, prefs: &UserPreferences, preserve_confirmed_bypass: bool) {
+        let eng: SandboxEngine = self.sandbox_engine();
+        let current_policy: SandboxPolicy = eng.policy();
+        let ws_root: PathBuf = self.get_engine().workspace_root();
+        let next_policy: SandboxPolicy = build_sandbox_policy_from_preferences(
+            &ws_root,
+            prefs,
+            &current_policy,
+            preserve_confirmed_bypass,
+        );
+        if next_policy != current_policy {
+            eng.set_policy(next_policy);
+        }
+        self.get_engine().set_sandbox_engine(eng);
+        self.bump_sandbox_revision();
+    }
+
     /// Updates the active sandbox policy's workspace root to `root` without altering mode or custom rules.
     ///
     /// # Arguments
@@ -19732,9 +20391,350 @@ impl AgentClientState {
     /// - `&Path` - Canonicalized active workspace directory.
     pub fn sync_sandbox_workspace_root(&self, root: &Path) {
         let engine: SandboxEngine = self.sandbox_engine();
-        let mut policy: SandboxPolicy = engine.policy();
-        let _: &mut SandboxPolicy = policy.set_workspace_root(root.to_path_buf());
-        engine.set_policy(policy);
+        engine.sync_workspace_root(root);
+        self.bump_sandbox_revision();
+    }
+
+    /// Returns a point-in-time snapshot of the sandbox policy, backend capabilities, counters, and recent audit entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Maximum number of recent audit entries to include.
+    ///
+    /// # Returns
+    ///
+    /// - `SandboxStatusSnapshot` - Current sandbox status snapshot.
+    #[must_use]
+    pub fn sandbox_status_snapshot(&self, max_audit: usize) -> SandboxStatusSnapshot {
+        self.sandbox_engine().status(max_audit)
+    }
+
+    /// Returns up to `limit` most recent denied (`SandboxVerdict::Deny`) sandbox audit entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Maximum number of denied audit entries to return.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<SandboxAuditEntry>` - Denied audit entries ordered oldest-to-newest.
+    #[must_use]
+    pub fn sandbox_blocked_audit(&self, limit: usize) -> Vec<SandboxAuditEntry> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let eng: SandboxEngine = self.sandbox_engine();
+        let cap: usize = eng.policy().get_audit_capacity().max(limit);
+        let mut denied: Vec<SandboxAuditEntry> = eng
+            .recent_audit(cap)
+            .into_iter()
+            .filter(|entry: &SandboxAuditEntry| entry.get_verdict() == SandboxVerdict::Deny)
+            .collect();
+        if denied.len() > limit {
+            let drop_n: usize = denied.len() - limit;
+            let _: Vec<SandboxAuditEntry> = denied.drain(..drop_n).collect();
+        }
+        denied
+    }
+
+    /// Clears all buffered sandbox audit entries and notifies reactive UI observers.
+    pub fn clear_sandbox_audit(&self) {
+        self.sandbox_engine().clear_audit();
+        self.bump_sandbox_revision();
+    }
+
+    /// Mutates only the sandbox `mode` on the existing policy (preserving all paths, command lists, network rules, and `require_os_isolation`), requiring explicit confirmation for `FullAccess` and `Disabled`, and persists `sandbox_mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `SandboxMode` - Target sandbox confinement mode.
+    /// - `bool` - Explicit user acknowledgement required for [`SandboxMode::FullAccess`] and [`SandboxMode::Disabled`].
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when applied, or actionable error when confirmation is missing.
+    pub fn set_sandbox_mode(&self, mode: SandboxMode, confirmed: bool) -> Result<(), String> {
+        if matches!(mode, SandboxMode::FullAccess | SandboxMode::Disabled) && !confirmed {
+            return Err(format!(
+                "Refusing `{}` without explicit confirmation. Re-run `/sandbox mode {} {SB_MODE_CONFIRM_TOKEN}` to acknowledge reduced isolation.",
+                mode.as_str(),
+                mode.as_str()
+            ));
+        }
+        let eng: SandboxEngine = self.sandbox_engine();
+        let mut policy: SandboxPolicy = eng.policy();
+        let _: &mut SandboxPolicy = policy
+            .set_mode(mode)
+            .set_full_access_confirmed(mode == SandboxMode::FullAccess && confirmed)
+            .set_disabled_override(mode == SandboxMode::Disabled && confirmed);
+        eng.set_policy(policy);
+        self.get_engine().set_sandbox_engine(eng);
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_sandbox_mode(mode.as_str().to_string());
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
+        self.bump_sandbox_revision();
+        Ok(())
+    }
+
+    /// Adds a directory entry to the persisted `UserPreferences::allowed_workspace_roots` list (rejecting empty, NUL, and filesystem-root paths).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate allowed workspace root path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Normalized stored path entry or validation error.
+    pub fn add_allowed_workspace_root(&self, raw_path: &str) -> Result<String, String> {
+        let trimmed: &str = raw_path.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err(ERR_SB_PATH_EMPTY.to_string());
+        }
+        let stored: String = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let cur: PathBuf = self.get_engine().workspace_root();
+                let expanded: PathBuf = resolve_candidate_workspace_path(&cur, trimmed);
+                let canon: PathBuf =
+                    SandboxEngine::canonicalize_path(&cur, &expanded).map_err(|_: String| {
+                        t(
+                            self.active_locale_untracked(),
+                            I18N_KEY_STATE_ERR_WORKSPACE_INVALID_PATH,
+                        )
+                        .to_string()
+                    })?;
+                if path_is_filesystem_root(&canon) {
+                    return Err(ERR_SB_ALLOWED_ROOT_FORBIDDEN.to_string());
+                }
+                canon.to_string_lossy().into_owned()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                if trimmed == "/" {
+                    return Err(ERR_SB_ALLOWED_ROOT_FORBIDDEN.to_string());
+                }
+                trimmed.to_string()
+            }
+        };
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut roots: Vec<String> = prefs.get_allowed_workspace_roots().clone();
+        roots.push(stored.clone());
+        let _: &mut UserPreferences = prefs.set_allowed_workspace_roots(roots);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
+        self.bump_sandbox_revision();
+        Ok(stored)
+    }
+
+    /// Removes a matching entry from the persisted `UserPreferences::allowed_workspace_roots` list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Path entry to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one entry was removed.
+    pub fn remove_allowed_workspace_root(&self, target: &str) -> bool {
+        let needle: &str = target.trim();
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut roots: Vec<String> = prefs.get_allowed_workspace_roots().clone();
+        let before: usize = roots.len();
+        roots.retain(|item: &String| item.trim() != needle);
+        if roots.len() == before {
+            return false;
+        }
+        let _: &mut UserPreferences = prefs.set_allowed_workspace_roots(roots);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
+        self.bump_sandbox_revision();
+        true
+    }
+
+    /// Adds an extra read-only directory path to both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate read-only path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Stored path entry or validation error.
+    pub fn add_sandbox_read_path(&self, raw_path: &str) -> Result<String, String> {
+        let trimmed: &str = raw_path.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err(ERR_SB_PATH_EMPTY.to_string());
+        }
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut list: Vec<String> = prefs.get_sandbox_allowed_read_paths().clone();
+        list.push(trimmed.to_string());
+        let _: &mut UserPreferences = prefs.set_sandbox_allowed_read_paths(list);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
+        Ok(trimmed.to_string())
+    }
+
+    /// Removes a read-only directory path from both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Path entry to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one entry was removed.
+    pub fn remove_sandbox_read_path(&self, target: &str) -> bool {
+        let needle: &str = target.trim();
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut list: Vec<String> = prefs.get_sandbox_allowed_read_paths().clone();
+        let before: usize = list.len();
+        list.retain(|item: &String| item.trim() != needle);
+        if list.len() == before {
+            return false;
+        }
+        let _: &mut UserPreferences = prefs.set_sandbox_allowed_read_paths(list);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
+        true
+    }
+
+    /// Adds an extra writable directory path to both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate writable path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Stored path entry or validation error.
+    pub fn add_sandbox_write_path(&self, raw_path: &str) -> Result<String, String> {
+        let trimmed: &str = raw_path.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err(ERR_SB_PATH_EMPTY.to_string());
+        }
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut list: Vec<String> = prefs.get_sandbox_allowed_write_paths().clone();
+        list.push(trimmed.to_string());
+        let _: &mut UserPreferences = prefs.set_sandbox_allowed_write_paths(list);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
+        Ok(trimmed.to_string())
+    }
+
+    /// Removes a writable directory path from both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Path entry to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one entry was removed.
+    pub fn remove_sandbox_write_path(&self, target: &str) -> bool {
+        let needle: &str = target.trim();
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut list: Vec<String> = prefs.get_sandbox_allowed_write_paths().clone();
+        let before: usize = list.len();
+        list.retain(|item: &String| item.trim() != needle);
+        if list.len() == before {
+            return false;
+        }
+        let _: &mut UserPreferences = prefs.set_sandbox_allowed_write_paths(list);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
+        true
+    }
+
+    /// Adds an explicit denied path to both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate denied path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Stored path entry or validation error.
+    pub fn add_sandbox_denied_path(&self, raw_path: &str) -> Result<String, String> {
+        let trimmed: &str = raw_path.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err(ERR_SB_PATH_EMPTY.to_string());
+        }
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut list: Vec<String> = prefs.get_sandbox_denied_paths().clone();
+        list.push(trimmed.to_string());
+        let _: &mut UserPreferences = prefs.set_sandbox_denied_paths(list);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
+        Ok(trimmed.to_string())
+    }
+
+    /// Removes an explicit denied path from both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Path entry to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one entry was removed.
+    pub fn remove_sandbox_denied_path(&self, target: &str) -> bool {
+        let needle: &str = target.trim();
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut list: Vec<String> = prefs.get_sandbox_denied_paths().clone();
+        let before: usize = list.len();
+        list.retain(|item: &String| item.trim() != needle);
+        if list.len() == before {
+            return false;
+        }
+        let _: &mut UserPreferences = prefs.set_sandbox_denied_paths(list);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
+        true
+    }
+
+    /// Updates and persists the sandbox outbound network egress policy on both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `SandboxNetworkPolicy` - Next network egress policy.
+    pub fn set_sandbox_network_policy(&self, network: SandboxNetworkPolicy) {
+        let encoded: String = format_sandbox_network_preference(&network);
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_sandbox_network(encoded);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
+    }
+
+    /// Updates and persists the fail-closed `require_os_isolation` toggle on both `UserPreferences` and the live [`SandboxEngine`].
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to refuse local command execution when no OS-enforced isolation backend is available.
+    pub fn set_sandbox_require_os_isolation(&self, required: bool) {
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_sandbox_require_os_isolation(required);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean.clone());
+        self.apply_sandbox_preferences(&clean, true);
+        self.persist_unified_client_config();
     }
 
     /// Returns whether the active conversation thread contains any non-empty content worth snapshotting.
@@ -19786,7 +20786,7 @@ impl AgentClientState {
         loaded
     }
 
-    /// Writes `bundle` into the in-memory cache and (outside isolated headless mode) atomically to disk.
+    /// Writes `bundle` (truncated to [`MAX_SESSION_SNAPSHOTS_PER_THREAD`]) into the in-memory cache, atomically to disk outside isolated headless mode, and publishes its summaries when active.
     ///
     /// # Arguments
     ///
@@ -19819,8 +20819,9 @@ impl AgentClientState {
             ..
         } = self;
         if let Ok(mut cache) = thread_snapshot_cache.try_borrow_mut() {
-            let _: Option<SessionSnapshotBundle> = cache.insert(thread_id, bundle);
+            let _: Option<SessionSnapshotBundle> = cache.insert(thread_id, bundle.clone());
         }
+        self.publish_snapshot_summaries(&bundle);
         Ok(())
     }
 
@@ -19845,6 +20846,7 @@ impl AgentClientState {
 
     /// Reloads the reactive newest-first snapshot summary list for the currently active thread.
     pub fn refresh_active_thread_snapshots(&self) {
+        self.sync_shared_active_prompt_snapshot();
         let active_id: String = self.get_active_thread_id().get_untracked();
         if active_id.is_empty() {
             let _: bool = self.get_active_thread_snapshots().set(Vec::new());
@@ -19874,12 +20876,31 @@ impl AgentClientState {
     ///
     /// # Returns
     ///
-    /// - `Option<SessionSnapshotSummary>` - Summary of the committed snapshot, or `None` when no thread is active or persistence failed.
+    /// - `Option<SessionSnapshotSummary>` - Summary of the committed (or unchanged latest) snapshot, or `None` when no thread is active or persistence failed.
     pub fn capture_active_session_snapshot(
         &self,
         raw_label: &str,
         trigger: SessionSnapshotTrigger,
     ) -> Option<SessionSnapshotSummary> {
+        self.capture_active_session_snapshot_checked(raw_label, trigger)
+            .map(|(summary, _): (SessionSnapshotSummary, bool)| summary)
+    }
+
+    /// Captures and atomically persists a point-in-time snapshot of the currently active conversation session, skipping duplicate saves when canonical state matches the latest snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Optional user-supplied label (empty triggers a descriptive automatic label).
+    /// - `SessionSnapshotTrigger` - Trigger classifying manual vs automatic pre-destructive capture.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(SessionSnapshotSummary, bool)>` - `(summary, true)` when a new snapshot was written, `(latest, false)` when skipped as unchanged (without rewriting disk), or `None` when no thread is active or persistence failed.
+    pub fn capture_active_session_snapshot_checked(
+        &self,
+        raw_label: &str,
+        trigger: SessionSnapshotTrigger,
+    ) -> Option<(SessionSnapshotSummary, bool)> {
         let active_id: String = self.get_active_thread_id().get_untracked();
         if active_id.is_empty() {
             return None;
@@ -19887,13 +20908,6 @@ impl AgentClientState {
         self.sync_active_workflow_checkpoint();
         let mut bundle: SessionSnapshotBundle = self.load_thread_snapshot_bundle_cached(&active_id);
         let epoch_ms: u64 = current_epoch_ms();
-        let seq_val: u64 = {
-            let Self { snapshot_seq, .. } = self;
-            let next: u64 = snapshot_seq.get().saturating_add(1);
-            snapshot_seq.set(next);
-            next
-        };
-        let snap_id: String = format!("{SNAPSHOT_ID_PREFIX}{epoch_ms}-{seq_val}");
         let label: String = SessionSnapshotStore::normalize_label(
             raw_label,
             trigger,
@@ -19990,7 +21004,7 @@ impl AgentClientState {
         let snap_prompt: Option<FrozenPromptSnapshot> = self.thread_prompt_snapshot(&active_id);
         let mut record: SessionSnapshotRecord = SessionSnapshotRecord::new(
             SESSION_SNAPSHOT_SCHEMA_VERSION,
-            snap_id,
+            String::new(),
             active_id,
             thread_title,
             label,
@@ -20016,9 +21030,37 @@ impl AgentClientState {
             .set_orchestrator_checkpoint_id(orch_id)
             .set_orchestrator_checkpoint_json(orch_json)
             .set_prompt_snapshot(snap_prompt);
+        if let Some(latest) = bundle.get_snapshots().last()
+            && snapshot_records_share_canonical_state(latest, &record)
+        {
+            let latest_summary: SessionSnapshotSummary = latest.to_summary();
+            let unchanged_msg: &str = t(
+                self.active_locale_untracked(),
+                I18N_KEY_CHAT_SNAPSHOT_UNCHANGED,
+            );
+            if trigger == SessionSnapshotTrigger::Manual {
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(unchanged_msg.to_string());
+            }
+            self.push_log(
+                LogLevel::Info,
+                LOG_SRC_SNAPSHOT,
+                format!("{unchanged_msg} (`{}`)", latest_summary.get_id()),
+            );
+            return Some((latest_summary, false));
+        }
+        let seq_val: u64 = {
+            let Self { snapshot_seq, .. } = self;
+            let next: u64 = snapshot_seq.get().saturating_add(1);
+            snapshot_seq.set(next);
+            next
+        };
+        let _: &mut SessionSnapshotRecord =
+            record.set_id(format!("{SNAPSHOT_ID_PREFIX}{epoch_ms}-{seq_val}"));
         let summary: SessionSnapshotSummary = record.to_summary();
         bundle.get_mut_snapshots().push(record);
-        if let Err(err_msg) = self.commit_thread_snapshot_bundle(bundle.clone()) {
+        if let Err(err_msg) = self.commit_thread_snapshot_bundle(bundle) {
             self.push_log(
                 LogLevel::Error,
                 LOG_SRC_SNAPSHOT,
@@ -20029,7 +21071,6 @@ impl AgentClientState {
             );
             return None;
         }
-        self.publish_snapshot_summaries(&bundle);
         self.push_log(
             LogLevel::Info,
             LOG_SRC_SNAPSHOT,
@@ -20040,7 +21081,7 @@ impl AgentClientState {
                 summary.get_message_count()
             ),
         );
-        Some(summary)
+        Some((summary, true))
     }
 
     /// Safely rolls back the active session to the snapshot matching `selector` (`"latest"`, exact ID, unique prefix, or 1-based newest-first index).
@@ -20088,9 +21129,10 @@ impl AgentClientState {
         let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
         let _: bool = self.get_streaming_timeline().set(Vec::new());
         if self.active_thread_has_snapshot_content() {
-            let guard_label: String = format!(
-                "{SNAPSHOT_LABEL_BEFORE_ROLLBACK_PREFIX} {}",
-                target.get_label()
+            let guard_label: String = t_replace(
+                self.active_locale_untracked(),
+                I18N_KEY_STATE_SNAPSHOT_BEFORE_ROLLBACK,
+                &[(I18N_PH_LABEL, target.get_label().as_str())],
             );
             let _: Option<SessionSnapshotSummary> = self.capture_active_session_snapshot(
                 &guard_label,
@@ -20166,12 +21208,20 @@ impl AgentClientState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(ws_raw) = cfg.workspace_path_str() {
-            let ws_path: PathBuf = PathBuf::from(ws_raw);
-            if ws_path.is_dir() && self.get_engine().workspace_root() != ws_path {
-                self.get_engine().set_workspace_root(ws_path.clone());
-                self.sync_sandbox_workspace_root(&ws_path);
-                let _: bool = self.get_workspace_path().set_if_changed(ws_raw.to_string());
-                self.refresh_workspace_tree();
+            if let Ok(ws_path) = self.validate_local_workspace_path(ws_raw, false) {
+                if self.get_engine().workspace_root() != ws_path {
+                    let ws_canon_str: String = ws_path.to_string_lossy().into_owned();
+                    self.get_engine().set_workspace_root(ws_path.clone());
+                    self.sync_sandbox_workspace_root(&ws_path);
+                    let _: bool = self.get_workspace_path().set_if_changed(ws_canon_str);
+                    self.refresh_workspace_tree();
+                }
+            } else {
+                self.push_log(
+                    LogLevel::Warn,
+                    LOG_SRC_SANDBOX,
+                    format!("Skipped disallowed snapshot workspace `{ws_raw}` during restore."),
+                );
             }
         }
         if !target.get_thread_title().trim().is_empty() {
@@ -20211,6 +21261,7 @@ impl AgentClientState {
             .get_active_pending_prompt_refresh()
             .set_if_changed(PendingPromptRefresh::default());
         self.recompute_pending_prompt_refresh_for_all_threads();
+        self.bump_and_cancel_async_compaction(&active_id);
         self.sync_active_thread_snapshot_inner(true);
         self.refresh_active_thread_snapshots();
         self.refresh_composer_telemetry();
@@ -20247,8 +21298,7 @@ impl AgentClientState {
         let idx: usize = SessionSnapshotStore::resolve_index(bundle.get_snapshots(), selector)?;
         let removed: SessionSnapshotRecord = bundle.get_mut_snapshots().remove(idx);
         let summary: SessionSnapshotSummary = removed.to_summary();
-        self.commit_thread_snapshot_bundle(bundle.clone())?;
-        self.publish_snapshot_summaries(&bundle);
+        self.commit_thread_snapshot_bundle(bundle)?;
         Ok(summary)
     }
 
@@ -20310,8 +21360,8 @@ impl AgentClientState {
         } else {
             trimmed_arg
         };
-        let captured: Option<SessionSnapshotSummary> =
-            self.capture_active_session_snapshot(label_raw, SessionSnapshotTrigger::Manual);
+        let captured: Option<(SessionSnapshotSummary, bool)> =
+            self.capture_active_session_snapshot_checked(label_raw, SessionSnapshotTrigger::Manual);
         if echo_user_after_save {
             self.push_chat_turn(
                 ChatRole::User,
@@ -20320,10 +21370,11 @@ impl AgentClientState {
                 Vec::new(),
             );
         }
+        let loc: AppLocale = self.active_locale_untracked();
         match captured {
-            Some(summary) => {
+            Some((summary, true)) => {
                 let panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                    title: DYN_TITLE_SNAPSHOTS.to_string(),
+                    title: t(loc, I18N_KEY_CHAT_SNAPSHOTS_TITLE).to_string(),
                     subtitle: format!(
                         "`{}` · {} · {} msg(s)",
                         summary.get_id(),
@@ -20331,7 +21382,7 @@ impl AgentClientState {
                         summary.get_message_count()
                     ),
                     actions: vec![DynamicActionItem::new(
-                        BTN_SNAPSHOT_RESTORE.to_string(),
+                        t(loc, I18N_KEY_CHAT_SNAPSHOTS_RESTORE).to_string(),
                         format!("{CMD_ROLLBACK} {}", summary.get_id()),
                         DynamicButtonVariant::Primary,
                     )],
@@ -20348,6 +21399,14 @@ impl AgentClientState {
                     vec![panel],
                 );
             }
+            Some((_, false)) => {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    t(loc, I18N_KEY_CHAT_SNAPSHOT_UNCHANGED).to_string(),
+                    Vec::new(),
+                );
+            }
             None => {
                 self.push_chat_turn(
                     ChatRole::Assistant,
@@ -20361,13 +21420,15 @@ impl AgentClientState {
 
     /// Emits a chat turn listing all persisted snapshots for the active thread with quick restore actions.
     fn emit_snapshots_list_turn(&self) {
+        let loc: AppLocale = self.active_locale_untracked();
+        let snap_title: &str = t(loc, I18N_KEY_CHAT_SNAPSHOTS_TITLE);
         let items: Vec<SessionSnapshotSummary> = self.list_active_session_snapshots();
         if items.is_empty() {
             let panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-                title: DYN_TITLE_SNAPSHOTS.to_string(),
+                title: snap_title.to_string(),
                 subtitle: SNAP_ERR_EMPTY_LIST.to_string(),
                 actions: vec![DynamicActionItem::new(
-                    BTN_SNAPSHOT_SAVE.to_string(),
+                    t(loc, I18N_KEY_STATE_BTN_SNAPSHOT_SAVE).to_string(),
                     CMD_SNAPSHOT.to_string(),
                     DynamicButtonVariant::Primary,
                 )],
@@ -20387,23 +21448,24 @@ impl AgentClientState {
                 vec![
                     format!("{} ({})", s.get_id(), idx.saturating_add(1)),
                     s.get_label().clone(),
-                    s.get_trigger().display_label().to_string(),
+                    I18nLabels::snapshot_trigger(loc, s.get_trigger()).to_string(),
                     s.get_message_count().to_string(),
                     s.get_created_at().clone(),
                 ]
             })
             .collect();
         let table: DynamicUiBlock = DynamicUiBlock::DataTable {
-            title: DYN_TITLE_SNAPSHOTS.to_string(),
+            title: snap_title.to_string(),
             columns: vec![
-                COL_SNAP_ID.to_string(),
-                COL_SNAP_LABEL.to_string(),
-                COL_SNAP_TRIGGER.to_string(),
-                COL_SNAP_MSGS.to_string(),
-                COL_SNAP_TIME.to_string(),
+                t(loc, I18N_KEY_MODELS_FIELD_ID).to_string(),
+                t(loc, I18N_KEY_COMMON_LABEL).to_string(),
+                t(loc, I18N_KEY_COMMON_TRIGGER).to_string(),
+                t(loc, I18N_KEY_COMMON_MESSAGES).to_string(),
+                t(loc, I18N_KEY_COMMON_CREATED).to_string(),
             ],
             rows,
         };
+        let restore_lbl: &str = t(loc, I18N_KEY_CHAT_SNAPSHOTS_RESTORE);
         let mut actions: Vec<DynamicActionItem> = Vec::new();
         for (idx, snap) in items.iter().take(4).enumerate() {
             let variant: DynamicButtonVariant = if idx == 0 {
@@ -20412,13 +21474,13 @@ impl AgentClientState {
                 DynamicButtonVariant::Outline
             };
             actions.push(DynamicActionItem::new(
-                format!("{BTN_SNAPSHOT_RESTORE} #{}", idx.saturating_add(1)),
+                format!("{restore_lbl} #{}", idx.saturating_add(1)),
                 format!("{CMD_ROLLBACK} {}", snap.get_id()),
                 variant,
             ));
         }
         let panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
-            title: DYN_TITLE_SNAPSHOTS.to_string(),
+            title: snap_title.to_string(),
             subtitle: format!("{} snapshot(s) saved for this session.", items.len()),
             actions,
         };
@@ -20525,9 +21587,12 @@ impl AgentClientState {
                 Ok(()) => format!(
                     "Plugin `{pid}` is now **{}**.",
                     if enable {
-                        PLUGIN_STATUS_ENABLED
+                        t(self.active_locale_untracked(), I18N_KEY_COMMON_ENABLED)
                     } else {
-                        PLUGIN_STATUS_DISABLED
+                        t(
+                            self.active_locale_untracked(),
+                            I18N_KEY_SKILLS_BADGE_DISABLED,
+                        )
                     }
                 ),
                 Err(err) => format!("Failed to update plugin `{pid}`: {err:?}"),
@@ -20544,25 +21609,26 @@ impl AgentClientState {
             );
             return;
         }
+        let loc: AppLocale = self.active_locale_untracked();
         let snaps: Vec<PluginStatusSnapshot> = self.get_plugin_snapshots().get_untracked();
         let rows: Vec<Vec<String>> = snaps
             .iter()
             .map(|s: &PluginStatusSnapshot| {
                 let m: &PluginManifest = s.get_manifest();
                 let st: &str = if s.get_enabled() {
-                    PLUGIN_STATUS_ENABLED
+                    t(loc, I18N_KEY_COMMON_ENABLED)
                 } else {
-                    PLUGIN_STATUS_DISABLED
+                    t(loc, I18N_KEY_SKILLS_BADGE_DISABLED)
                 };
                 vec![m.get_id().clone(), st.to_string(), m.get_version().clone()]
             })
             .collect();
         let table: DynamicUiBlock = DynamicUiBlock::DataTable {
-            title: DYN_TITLE_PLUGINS.to_string(),
+            title: t(loc, I18N_KEY_NAV_PLUGINS).to_string(),
             columns: vec![
-                COL_PLUGIN_ID.to_string(),
-                COL_PLUGIN_STATUS.to_string(),
-                COL_PLUGIN_VERSION.to_string(),
+                t(loc, I18N_KEY_COMMON_PLUGIN).to_string(),
+                t(loc, I18N_KEY_MODELS_STATUS_TITLE).to_string(),
+                t(loc, I18N_KEY_COMMON_VERSION).to_string(),
             ],
             rows,
         };
@@ -20625,7 +21691,11 @@ impl AgentClientState {
             format!("{:?}", snap.get_phase())
         };
         let block: DynamicUiBlock = DynamicUiBlock::Callout {
-            title: DYN_TITLE_UPDATES.to_string(),
+            title: t(
+                self.active_locale_untracked(),
+                I18N_KEY_SETTINGS_SEC_UPDATES,
+            )
+            .to_string(),
             description: format!(
                 "v{} -> {latest_str} · {:?} · {detail}",
                 snap.get_current_version(),
@@ -20708,7 +21778,11 @@ impl AgentClientState {
         if sub.eq_ignore_ascii_case(SB_SUBCMD_STATUS) {
             let summary: String = eng.format_status_summary();
             let block: DynamicUiBlock = DynamicUiBlock::Callout {
-                title: DYN_TITLE_SANDBOX.to_string(),
+                title: t(
+                    self.active_locale_untracked(),
+                    I18N_KEY_STATE_DYN_TITLE_SANDBOX,
+                )
+                .to_string(),
                 description: summary.clone(),
                 tone: if eng.capabilities().get_isolation_level().is_os_enforced() {
                     DynamicTone::Success
@@ -20743,18 +21817,50 @@ impl AgentClientState {
                 );
                 return;
             };
-            let ws_root: PathBuf = self.get_engine().workspace_root();
-            let next_policy: SandboxPolicy = match mode {
-                SandboxMode::ReadOnly => SandboxPolicy::read_only(ws_root),
-                SandboxMode::WorkspaceWrite => SandboxPolicy::workspace_write(ws_root),
-                SandboxMode::Restricted => SandboxPolicy::restricted(ws_root, Vec::new()),
-                SandboxMode::FullAccess => SandboxPolicy::full_access_confirmed(ws_root),
-                SandboxMode::Disabled => SandboxPolicy::disabled_with_override(ws_root),
+            let confirm_tok: Option<&str> = parts.next();
+            let confirmed: bool = match confirm_tok {
+                None => false,
+                Some(tok)
+                    if tok.eq_ignore_ascii_case(SB_MODE_CONFIRM_TOKEN)
+                        || tok.eq_ignore_ascii_case(SB_MODE_CONFIRM_FLAG) =>
+                {
+                    true
+                }
+                Some(other) => {
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        format!("Unexpected token `{other}`. {SB_MODE_MISSING_ARG}"),
+                        Vec::new(),
+                    );
+                    return;
+                }
             };
-            eng.set_policy(next_policy);
-            let msg: String = format!("Switched sandbox mode to **{}**.", mode.as_str());
-            self.push_log(LogLevel::Info, LOG_SRC_SANDBOX, msg.clone());
-            self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
+            if parts.next().is_some() {
+                self.push_chat_turn(
+                    ChatRole::Assistant,
+                    CHAT_AUTHOR_CLIENT,
+                    SB_MODE_MISSING_ARG.to_string(),
+                    Vec::new(),
+                );
+                return;
+            }
+            match self.set_sandbox_mode(mode, confirmed) {
+                Ok(()) => {
+                    let msg: String = format!("Switched sandbox mode to **{}**.", mode.as_str());
+                    self.push_log(LogLevel::Info, LOG_SRC_SANDBOX, msg.clone());
+                    self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
+                }
+                Err(err_msg) => {
+                    self.push_log(LogLevel::Warn, LOG_SRC_SANDBOX, err_msg.clone());
+                    self.push_chat_turn(
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        err_msg,
+                        Vec::new(),
+                    );
+                }
+            }
             return;
         }
         if sub.eq_ignore_ascii_case(SB_SUBCMD_AUDIT) {
@@ -20780,14 +21886,15 @@ impl AgentClientState {
                     ]
                 })
                 .collect();
+            let loc: AppLocale = self.active_locale_untracked();
             let table: DynamicUiBlock = DynamicUiBlock::DataTable {
-                title: DYN_TITLE_SANDBOX.to_string(),
+                title: t(loc, I18N_KEY_STATE_DYN_TITLE_SANDBOX).to_string(),
                 columns: vec![
                     COL_SB_SEQ.to_string(),
-                    COL_SB_ACTION.to_string(),
-                    COL_SB_VERDICT.to_string(),
-                    COL_SB_TARGET.to_string(),
-                    COL_SB_RULE.to_string(),
+                    t(loc, I18N_KEY_COMMON_ACTION).to_string(),
+                    t(loc, I18N_KEY_COMMON_VERDICT).to_string(),
+                    t(loc, I18N_KEY_COMMON_TARGET).to_string(),
+                    t(loc, I18N_KEY_COMMON_RULE).to_string(),
                 ],
                 rows,
             };
@@ -20816,7 +21923,11 @@ impl AgentClientState {
             let req: SandboxCommandRequest = SandboxCommandRequest::shell(cmd_str.to_string());
             let dec: SandboxDecision = eng.evaluate_command(&req);
             let block: DynamicUiBlock = DynamicUiBlock::Callout {
-                title: DYN_TITLE_SANDBOX.to_string(),
+                title: t(
+                    self.active_locale_untracked(),
+                    I18N_KEY_STATE_DYN_TITLE_SANDBOX,
+                )
+                .to_string(),
                 description: format!(
                     "{} ({}) — {}",
                     dec.get_verdict().as_str(),
@@ -20842,7 +21953,7 @@ impl AgentClientState {
             return;
         }
         if sub.eq_ignore_ascii_case(SB_SUBCMD_CLEAR) {
-            eng.clear_audit();
+            self.clear_sandbox_audit();
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
@@ -20949,17 +22060,22 @@ impl AgentClientState {
                 .filter(|s: &String| !s.is_empty())
                 .collect()
         } else {
+            let loc: AppLocale = self.active_locale_untracked();
             vec![
-                format!("{ORCH_DEFAULT_STEP_ONE}: {trimmed}"),
-                format!("{ORCH_DEFAULT_STEP_TWO}: {trimmed}"),
-                ORCH_DEFAULT_STEP_THREE.to_string(),
+                format!("{}: {trimmed}", t(loc, I18N_KEY_STATE_ORCH_STEP_ONE)),
+                format!("{}: {trimmed}", t(loc, I18N_KEY_STATE_ORCH_STEP_TWO)),
+                t(loc, I18N_KEY_STATE_ORCH_STEP_THREE).to_string(),
             ]
         };
         let wf_id: String = format!("{ORCH_ID_PREFIX}{}", current_epoch_ms());
         let title: String = if trimmed.is_empty() {
-            ORCH_DEFAULT_TITLE.to_string()
+            t(
+                self.active_locale_untracked(),
+                I18N_KEY_STATE_ORCH_DEFAULT_TITLE,
+            )
+            .to_string()
         } else {
-            trimmed.chars().take(64).collect()
+            take_graphemes(trimmed, 64).to_string()
         };
         let mut graph: WorkflowGraph = WorkflowGraph::new(wf_id.clone(), title);
         let mut prev_id: Option<String> = None;
@@ -21027,12 +22143,13 @@ impl AgentClientState {
                 ]
             })
             .collect();
+        let loc: AppLocale = self.active_locale_untracked();
         let table: DynamicUiBlock = DynamicUiBlock::DataTable {
-            title: DYN_TITLE_ORCHESTRATOR.to_string(),
+            title: t(loc, I18N_KEY_STATE_DYN_TITLE_ORCHESTRATOR).to_string(),
             columns: vec![
-                COL_WF_NODE.to_string(),
-                COL_WF_STATE.to_string(),
-                COL_WF_DETAIL.to_string(),
+                t(loc, I18N_KEY_COMMON_NODE).to_string(),
+                t(loc, I18N_KEY_COMMON_STATE).to_string(),
+                t(loc, I18N_KEY_COMMON_DETAIL).to_string(),
             ],
             rows,
         };
@@ -21167,12 +22284,13 @@ impl AgentClientState {
                 ]
             })
             .collect();
+        let loc: AppLocale = self.active_locale_untracked();
         let table: DynamicUiBlock = DynamicUiBlock::DataTable {
-            title: DYN_TITLE_ORCHESTRATOR.to_string(),
+            title: t(loc, I18N_KEY_STATE_DYN_TITLE_ORCHESTRATOR).to_string(),
             columns: vec![
-                COL_WF_NODE.to_string(),
-                COL_WF_STATE.to_string(),
-                COL_WF_DETAIL.to_string(),
+                t(loc, I18N_KEY_COMMON_NODE).to_string(),
+                t(loc, I18N_KEY_COMMON_STATE).to_string(),
+                t(loc, I18N_KEY_COMMON_DETAIL).to_string(),
             ],
             rows,
         };
@@ -21507,6 +22625,168 @@ impl AgentClientState {
             .set_if_changed(ERR_A2A_UI_WASM_UNSUPPORTED.to_string());
     }
 
+    /// Probes a single MCP server's `tools/list` asynchronously on a background worker and updates `mcp_discovered_tools` or `mcp_probe_errors`.
+    ///
+    /// # Arguments
+    ///
+    /// - `McpServerSpec` - Target MCP server connection specification.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn probe_mcp_server_async(&self, spec: McpServerSpec) {
+        let server_name: String = spec.get_name().trim().to_string();
+        if server_name.is_empty() || spec.get_command_or_url().trim().is_empty() {
+            return;
+        }
+        let Self {
+            mcp_client,
+            pending_voice_rxs,
+            ..
+        } = self;
+        let client: McpClientManager = mcp_client.clone();
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        pending_voice_rxs.borrow_mut().push(rx);
+        ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
+            let outcome: Result<Vec<String>, String> =
+                client
+                    .discover_server_tools(&spec)
+                    .map(|tools: Vec<McpDiscoveredTool>| {
+                        let mut names: Vec<String> = tools
+                            .into_iter()
+                            .map(|tool: McpDiscoveredTool| tool.get_name().clone())
+                            .collect();
+                        names.sort();
+                        names.dedup();
+                        names
+                    });
+            let _: Result<(), SendError<VoiceAsyncEvent>> =
+                tx.send(VoiceAsyncEvent::McpToolsDiscovered {
+                    server_name,
+                    outcome,
+                });
+        });
+    }
+
+    /// WebAssembly no-op stub for `probe_mcp_server_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `McpServerSpec` - Ignored MCP server specification on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn probe_mcp_server_async(&self, spec: McpServerSpec) {
+        let Self { mcp_client, .. } = self;
+        let _: (&McpClientManager, McpServerSpec) = (mcp_client, spec);
+    }
+
+    /// Probes a single discovered MCP server's `tools/list` asynchronously on a background worker, resolving `env` and `headers` on demand without persisting secret values.
+    ///
+    /// # Arguments
+    ///
+    /// - `DiscoveredMcpServer` - Tier-0 discovered MCP server descriptor.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn probe_discovered_mcp_server_async(&self, discovered: DiscoveredMcpServer) {
+        let server_name: String = discovered.get_name().trim().to_string();
+        if server_name.is_empty()
+            || discovered.get_disabled()
+            || discovered.get_command_or_url().trim().is_empty()
+        {
+            return;
+        }
+        let ws_root: PathBuf = PathBuf::from(self.get_workspace_path().get_untracked());
+        let user_home: Option<PathBuf> = if self.is_headless_isolated() {
+            None
+        } else {
+            self.active_persistent_home_dir()
+                .or_else(AgentConfigStore::resolve_persistent_home_dir)
+        };
+        let Self {
+            mcp_client,
+            pending_voice_rxs,
+            ..
+        } = self;
+        let client: McpClientManager = mcp_client.clone();
+        let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+        pending_voice_rxs.borrow_mut().push(rx);
+        ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
+            let outcome: Result<Vec<String>, String> = client
+                .discover_discovered_server_tools(&discovered, &ws_root, user_home.as_deref())
+                .map(|tools: Vec<McpDiscoveredTool>| {
+                    let mut names: Vec<String> = tools
+                        .into_iter()
+                        .map(|tool: McpDiscoveredTool| tool.get_name().clone())
+                        .collect();
+                    names.sort();
+                    names.dedup();
+                    names
+                });
+            let _: Result<(), SendError<VoiceAsyncEvent>> =
+                tx.send(VoiceAsyncEvent::McpToolsDiscovered {
+                    server_name,
+                    outcome,
+                });
+        });
+    }
+
+    /// WebAssembly no-op stub for `probe_discovered_mcp_server_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `DiscoveredMcpServer` - Ignored discovered MCP server descriptor on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn probe_discovered_mcp_server_async(&self, discovered: DiscoveredMcpServer) {
+        let _: DiscoveredMcpServer = discovered;
+    }
+
+    /// Resolves `server_name` from enabled discovered or configured MCP servers and launches a non-blocking `tools/list` probe.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Logical MCP server identifier.
+    pub fn probe_mcp_server_by_name(&self, server_name: &str) {
+        let clean: &str = server_name.trim();
+        if clean.is_empty() {
+            return;
+        }
+        let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
+        if let Some(found) = prog
+            .get_mcp_servers()
+            .iter()
+            .find(|srv: &&DiscoveredMcpServer| {
+                !srv.get_disabled() && srv.get_name().as_str() == clean
+            })
+        {
+            self.probe_discovered_mcp_server_async(found.clone());
+            return;
+        }
+        let configured: Vec<McpServerSpec> = self.get_configured_mcp_servers().get_untracked();
+        if let Some(spec) = configured
+            .into_iter()
+            .find(|item: &McpServerSpec| item.get_name().as_str() == clean)
+        {
+            self.probe_mcp_server_async(spec);
+        }
+    }
+
+    /// Launches non-blocking `tools/list` probes for every enabled discovered and configured MCP server (deduplicated by name).
+    pub fn probe_loaded_mcp_servers_async(&self) {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
+        for srv in prog.get_mcp_servers().iter() {
+            if srv.get_disabled() {
+                continue;
+            }
+            let name: String = srv.get_name().trim().to_string();
+            if !name.is_empty() && seen.insert(name) {
+                self.probe_discovered_mcp_server_async(srv.clone());
+            }
+        }
+        let configured: Vec<McpServerSpec> = self.get_configured_mcp_servers().get_untracked();
+        for spec in configured.into_iter() {
+            let name: String = spec.get_name().trim().to_string();
+            if !name.is_empty() && seen.insert(name) {
+                self.probe_mcp_server_async(spec);
+            }
+        }
+    }
+
     /// Sends a streaming A2A task message to `peer_ref` asynchronously without blocking the UI thread.
     ///
     /// # Arguments
@@ -21603,15 +22883,21 @@ impl AgentClientState {
         let tokens: Vec<&str> = rest.split_whitespace().collect();
         let sub: &str = tokens.first().copied().unwrap_or(A2A_SUBCMD_STATUS);
         if sub.eq_ignore_ascii_case(A2A_SUBCMD_STATUS) {
+            let loc: AppLocale = self.active_locale_untracked();
             let running: bool = self.get_a2a_server_running().get_untracked();
             let srv_url: String = self.get_a2a_server_url().get_untracked();
+            let display_url: String = if srv_url == STATUS_BRIDGE_STOPPED {
+                t(loc, I18N_KEY_COMMON_STOPPED).to_string()
+            } else {
+                srv_url
+            };
             let peers: Vec<A2aPeerProfile> = self.a2a_registry().list_peers();
             let mut lines: Vec<String> = vec![format!(
-                "A2A Server: {} ({srv_url}) | Registered peers: {}",
+                "A2A Server: {} ({display_url}) | Registered peers: {}",
                 if running {
-                    LABEL_A2A_RUNNING
+                    t(loc, I18N_KEY_SIDEBAR_STATUS_RUNNING)
                 } else {
-                    LABEL_A2A_STOPPED
+                    t(loc, I18N_KEY_COMMON_STOPPED)
                 },
                 peers.len()
             )];
@@ -21659,7 +22945,11 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                MSG_A2A_SERVER_STOPPED.to_string(),
+                t(
+                    self.active_locale_untracked(),
+                    I18N_KEY_SETTINGS_MSG_A2A_SERVER_STOPPED,
+                )
+                .to_string(),
                 Vec::new(),
             );
             return;
@@ -21777,7 +23067,11 @@ impl AgentClientState {
             return false;
         }
         let clean_title: String = if title.trim().is_empty() {
-            DEFAULT_SHELL_WEBVIEW_TITLE.to_string()
+            t(
+                self.active_locale_untracked(),
+                I18N_KEY_STATE_DEFAULT_WEBVIEW_TITLE,
+            )
+            .to_string()
         } else {
             title.trim().to_string()
         };
@@ -22389,7 +23683,11 @@ impl AgentClientState {
             _ => {
                 let snap: SwarmBoardSnapshot = self.swarm_board_engine().snapshot();
                 let title: String = if snap.get_title().trim().is_empty() {
-                    DEFAULT_INLINE_SWARM_TITLE.to_string()
+                    t(
+                        self.active_locale_untracked(),
+                        I18N_KEY_STATE_DEFAULT_INLINE_SWARM_TITLE,
+                    )
+                    .to_string()
                 } else {
                     snap.get_title().clone()
                 };
@@ -22663,12 +23961,13 @@ impl AgentClientState {
         match cmd {
             ParsedChatModeCommand::SwarmStart(task) => {
                 let derived_title: String = if task.trim().is_empty() {
-                    DEFAULT_INLINE_SWARM_TITLE.to_string()
+                    t(
+                        self.active_locale_untracked(),
+                        I18N_KEY_STATE_DEFAULT_INLINE_SWARM_TITLE,
+                    )
+                    .to_string()
                 } else {
-                    task.trim()
-                        .chars()
-                        .take(INLINE_SWARM_TITLE_MAX_CHARS)
-                        .collect()
+                    take_graphemes(task.trim(), INLINE_SWARM_TITLE_MAX_CHARS).to_string()
                 };
                 let snap: SwarmBoardSnapshot =
                     self.swarm_board_engine().start_swarm(&derived_title, &task);
@@ -23695,7 +24994,8 @@ impl AgentClientState {
             .set_schedules(schedules)
             .set_paired_pcs(self.get_paired_pcs().get_untracked())
             .set_permission_mode(self.get_permission_policy().get_untracked().get_mode())
-            .set_a2a_peers(self.get_a2a_peers().get_untracked());
+            .set_a2a_peers(self.get_a2a_peers().get_untracked())
+            .set_mcp_servers(self.get_configured_mcp_servers().get_untracked());
         envelope.sanitized()
     }
 
@@ -23799,6 +25099,10 @@ impl AgentClientState {
         let next_a2a: Vec<A2aPeerProfile> = clean_env.get_a2a_peers().clone();
         if !next_a2a.is_empty() {
             let _: bool = self.get_a2a_peers().set(next_a2a);
+        }
+        let next_mcps: Vec<McpServerSpec> = clean_env.get_mcp_servers().clone();
+        if !next_mcps.is_empty() {
+            let _: bool = self.get_configured_mcp_servers().set(next_mcps);
         }
         let cfg_path: PathBuf = self.active_client_config_path();
         #[cfg(not(target_arch = "wasm32"))]
@@ -24004,7 +25308,8 @@ impl AgentClientState {
         set_current_ui_locale(next_locale);
         let _: bool = self.get_active_locale().set_if_changed(next_locale);
         let auto_hide_enabled: bool = prefs.get_auto_hide_chrome_on_scroll();
-        let _: bool = self.get_user_preferences().set_if_changed(prefs);
+        let _: bool = self.get_user_preferences().set_if_changed(prefs.clone());
+        self.apply_sandbox_preferences(&prefs, false);
         if !auto_hide_enabled {
             self.reveal_chrome();
         }
@@ -24019,6 +25324,7 @@ impl AgentClientState {
         if !active_model_label.is_empty() {
             let _: bool = self.get_active_model().set_if_changed(active_model_label);
         }
+        self.sync_locale_dependent_labels(next_locale);
         let next_voice: VoiceConfig = clean_bundle.get_voice().sanitized();
         if self.get_voice_config().get_untracked() != next_voice {
             let _: bool = self.get_voice_config().set(next_voice);
@@ -24579,9 +25885,9 @@ impl AgentClientState {
         on_mobile_persistent_storage_ready(state, path)
     }
 
-    /// Registers `euv-agent`'s `http-request` streaming GET transport on `ReleaseUpdateController` once per native process.
+    /// Registers `euv-agent`'s desktop `http-request` streaming GET transport on `ReleaseUpdateController` once per process without clobbering native Android/iOS HTTP handlers.
     pub fn install_release_update_http_handler() {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         let _: &() = RELEASE_HTTP_HANDLER_INIT.get_or_init(|| {
             ReleaseUpdateController::register_http_handler(Some(Arc::new(
                 HttpRetryPolicy::stream_get,
@@ -24761,6 +26067,42 @@ impl AgentClientState {
                     .get_active_pending_prompt_refresh()
                     .set_if_changed(PendingPromptRefresh::default());
             }
+            self.sync_shared_active_prompt_snapshot();
+        }
+    }
+
+    /// Returns `thread_id`'s committed [`FrozenPromptSnapshot`] when frozen (`!is_pending_freeze`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FrozenPromptSnapshot>` - Committed snapshot safe for sub-agent prefix sharing.
+    #[must_use]
+    pub(crate) fn committed_thread_prompt_snapshot(
+        &self,
+        thread_id: &str,
+    ) -> Option<FrozenPromptSnapshot> {
+        self.thread_prompt_snapshot(thread_id)
+            .filter(|snap: &FrozenPromptSnapshot| !snap.get_is_pending_freeze())
+    }
+
+    /// Mirrors the active thread's committed [`FrozenPromptSnapshot`] into `shared_active_prompt_snapshot` for background sub-agent dispatches.
+    fn sync_shared_active_prompt_snapshot(&self) {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let committed: Option<FrozenPromptSnapshot> = if active_id.is_empty() {
+            None
+        } else {
+            self.committed_thread_prompt_snapshot(&active_id)
+        };
+        let Self {
+            shared_active_prompt_snapshot,
+            ..
+        } = self;
+        if let Ok(mut guard) = shared_active_prompt_snapshot.try_write() {
+            *guard = committed;
         }
     }
 
@@ -24858,13 +26200,15 @@ impl AgentClientState {
         let role: AgentCoordinationRole =
             AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode);
         let ctx_win: u64 = self.active_context_window_tokens().max(1);
-        let next_snap: FrozenPromptSnapshot = ProviderStepResponse::build_frozen_prompt_snapshot(
-            self.get_engine(),
-            &active_plugin_tools,
-            persona_opt,
-            role,
-            (ctx_win, next_epoch, true, current_epoch_ms()),
-        );
+        let mut next_snap: FrozenPromptSnapshot =
+            ProviderStepResponse::build_frozen_prompt_snapshot(
+                self.get_engine(),
+                &active_plugin_tools,
+                persona_opt,
+                role,
+                (ctx_win, next_epoch, true, current_epoch_ms()),
+            );
+        let _: &mut FrozenPromptSnapshot = next_snap.set_transcript_thread_id(active_id.clone());
         let _: bool = self
             .get_progressive_state()
             .set(self.get_engine().progressive_snapshot());
@@ -25009,11 +26353,12 @@ impl AgentClientState {
     /// - `DynamicMetricItem` - Metric item showing the active epoch and pending refresh status.
     #[must_use]
     fn build_prompt_epoch_metric_item(&self) -> DynamicMetricItem {
+        let loc: AppLocale = self.active_locale_untracked();
         let epoch: u64 = self.get_active_prompt_epoch().get_untracked();
         let pending: PendingPromptRefresh =
             self.get_active_pending_prompt_refresh().get_untracked();
         let value: String = if epoch == 0 {
-            PROMPT_EPOCH_VALUE_UNFROZEN.to_string()
+            t(loc, I18N_KEY_COMMON_UNFROZEN).to_string()
         } else {
             format!("#{epoch}")
         };
@@ -25025,11 +26370,16 @@ impl AgentClientState {
             )
         } else {
             (
-                PROMPT_EPOCH_CAPTION_CURRENT.to_string(),
+                t(loc, I18N_KEY_SETTINGS_UPD_PHASE_UP_TO_DATE).to_string(),
                 DynamicTone::Success,
             )
         };
-        DynamicMetricItem::new(METRIC_LABEL_PROMPT_EPOCH.to_string(), value, caption, tone)
+        DynamicMetricItem::new(
+            t(loc, I18N_KEY_STATE_METRIC_PROMPT_EPOCH).to_string(),
+            value,
+            caption,
+            tone,
+        )
     }
 
     /// Drains and resets the accumulated manual thread-switch counter (`n_sw`) since the last recorded turn event.
@@ -25065,6 +26415,790 @@ impl AgentClientState {
             .borrow_mut()
             .remove(thread_id)
             .unwrap_or(0)
+    }
+
+    /// Returns `true` when persistent archived transcript retrieval (`transcript_search`/`transcript_read`) is active for this client state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` on native non-isolated sessions backed by disk storage; `false` on WebAssembly or ephemeral headless sessions.
+    #[must_use]
+    pub fn transcript_retrieval_enabled(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            !self.is_headless_isolated()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Computes the active [`CompactionWindowBudget`] (`L_max = window - min(max_out, window / 4)` and retrieval-gated `L_soft`).
+    ///
+    /// # Returns
+    ///
+    /// - `CompactionWindowBudget` - Current compaction window budget and summary cap.
+    #[must_use]
+    pub fn effective_compaction_window_budget(&self) -> CompactionWindowBudget {
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let (window_tokens, max_out_tokens): (u64, u64) = match store.active_profile() {
+            Some(profile) => {
+                let win: u64 = if profile.get_context_window() > 0 {
+                    u64::from(profile.get_context_window())
+                } else {
+                    u64::from(DEFAULT_MODEL_CONTEXT_WINDOW)
+                };
+                (win, u64::from(profile.get_max_tokens()))
+            }
+            None => (u64::from(DEFAULT_MODEL_CONTEXT_WINDOW), 0),
+        };
+        CompactionWindowBudget::compute(
+            window_tokens,
+            max_out_tokens,
+            self.transcript_retrieval_enabled(),
+            prefs.get_auto_compact_threshold_pct(),
+        )
+    }
+
+    /// Returns the current monotonic mutation generation for `thread_id` used to discard stale background compaction summaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Current generation (`0` before any clear, rollback, or compaction).
+    #[must_use]
+    pub fn thread_session_generation(&self, thread_id: &str) -> u64 {
+        let Self {
+            session_mutation_generations,
+            ..
+        } = self;
+        session_mutation_generations
+            .borrow()
+            .get(thread_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Advances `thread_id`'s mutation generation, drops any staged background summary, and cancels any in-flight background compaction worker.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    pub fn bump_and_cancel_async_compaction(&self, thread_id: &str) {
+        if thread_id.is_empty() {
+            return;
+        }
+        {
+            let Self {
+                session_mutation_generations,
+                ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, u64>> =
+                session_mutation_generations.borrow_mut();
+            let slot: &mut u64 = map.entry(thread_id.to_string()).or_insert(0);
+            *slot = slot.saturating_add(1);
+        }
+        {
+            let Self {
+                staged_async_compactions,
+                ..
+            } = self;
+            let _: Option<StagedAsyncCompaction> =
+                staged_async_compactions.borrow_mut().remove(thread_id);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                in_flight_async_compactions,
+                ..
+            } = self;
+            if let Some(job) = in_flight_async_compactions.borrow_mut().remove(thread_id) {
+                job.cancel_flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    /// Persists `older` UI chat turns into `thread_id`'s disk transcript archive when retrieval is enabled, returning the canonical summary pointer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `&[ChatMessageData]` - Older pre-compaction messages about to be replaced.
+    /// - `&str` - Compaction trigger label.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Formatted retrieval pointer when archived successfully, or `None`.
+    fn archive_older_chat_messages(
+        &self,
+        thread_id: &str,
+        older: &[ChatMessageData],
+        trigger_label: &str,
+    ) -> Option<String> {
+        if older.is_empty() || !self.transcript_retrieval_enabled() {
+            return None;
+        }
+        let entries: Vec<ArchivedTranscriptEntry> = older
+            .iter()
+            .enumerate()
+            .map(|(idx, msg): (usize, &ChatMessageData)| {
+                let role_str: &str = match msg.get_role() {
+                    ChatRole::User => MSG_ROLE_USER,
+                    ChatRole::Assistant => MSG_ROLE_ASSISTANT,
+                    ChatRole::System => MSG_ROLE_SYSTEM,
+                };
+                ArchivedTranscriptEntry::new(
+                    idx,
+                    role_str.to_string(),
+                    msg.get_author().clone(),
+                    msg.get_timestamp().clone(),
+                    msg.get_content().clone(),
+                )
+            })
+            .collect();
+        let data_dir: PathBuf = self.active_persistent_data_dir();
+        SessionSnapshotStore::append_transcript_segment(
+            &data_dir,
+            thread_id,
+            trigger_label,
+            entries,
+            current_epoch_ms(),
+        )
+        .ok()
+        .map(|seg: ArchivedTranscriptSegment| SessionSnapshotStore::format_archive_pointer(&seg))
+    }
+
+    /// Stages a background LLM compaction summary for `thread_id` if `session_generation` is still current and the payload is non-empty.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `u64` - Expected session mutation generation.
+    /// - `usize` - Number of leading messages covered by `summary_markdown`.
+    /// - `String` - Identifier of the final message in the summarized prefix.
+    /// - `String` - Bounded Markdown summary produced asynchronously.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when staged; `false` when discarded as stale or empty.
+    pub fn stage_background_compaction(
+        &self,
+        thread_id: &str,
+        session_generation: u64,
+        archived_count: usize,
+        archived_last_msg_id: String,
+        summary_markdown: String,
+    ) -> bool {
+        let trimmed: &str = summary_markdown.trim();
+        if thread_id.is_empty()
+            || archived_count == 0
+            || trimmed.is_empty()
+            || session_generation != self.thread_session_generation(thread_id)
+        {
+            return false;
+        }
+        let Self {
+            staged_async_compactions,
+            ..
+        } = self;
+        let _: Option<StagedAsyncCompaction> = staged_async_compactions.borrow_mut().insert(
+            thread_id.to_string(),
+            StagedAsyncCompaction {
+                session_generation,
+                archived_count,
+                archived_last_msg_id,
+                summary_markdown: trimmed.to_string(),
+                trigger_label: COMPACT_TRIGGER_ASYNC.to_string(),
+            },
+        );
+        true
+    }
+
+    /// Non-blockingly drains completed background LLM compaction workers and stages valid summaries (discarding stale or failed runs).
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of background summaries newly staged during this poll.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_background_compaction(&self) -> usize {
+        let completed: Vec<CompletedAsyncCompaction> = {
+            let Self {
+                in_flight_async_compactions,
+                ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, InFlightAsyncCompaction>> =
+                in_flight_async_compactions.borrow_mut();
+            if map.is_empty() {
+                return 0;
+            }
+            let mut ready: Vec<CompletedAsyncCompaction> = Vec::new();
+            let mut done_ids: Vec<String> = Vec::new();
+            for (tid, job) in map.iter() {
+                if job.cancel_flag.load(Ordering::Acquire) {
+                    done_ids.push(tid.clone());
+                    continue;
+                }
+                match job.rx.try_recv() {
+                    Ok(res) => {
+                        ready.push((
+                            tid.clone(),
+                            job.session_generation,
+                            job.archived_count,
+                            job.archived_last_msg_id.clone(),
+                            res,
+                        ));
+                        done_ids.push(tid.clone());
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        done_ids.push(tid.clone());
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
+            for tid in done_ids.into_iter() {
+                let _: Option<InFlightAsyncCompaction> = map.remove(&tid);
+            }
+            ready
+        };
+        let mut staged_count: usize = 0;
+        for (tid, gen_id, archived_count, last_id, res) in completed.into_iter() {
+            if let Ok(summary) = res
+                && self.stage_background_compaction(&tid, gen_id, archived_count, last_id, summary)
+            {
+                staged_count = staged_count.saturating_add(1);
+            }
+        }
+        staged_count
+    }
+
+    /// WebAssembly no-op stub for `poll_background_compaction`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Always `0` on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    pub fn poll_background_compaction(&self) -> usize {
+        0
+    }
+
+    /// Starts an asynchronous background LLM compaction worker for the active thread when retrieval is enabled and occupancy against `L_max` reaches `L_soft`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a new background summarization thread was spawned.
+    pub fn trigger_background_compaction_if_due(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.transcript_retrieval_enabled() {
+                return false;
+            }
+            let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+            if !prefs.get_auto_compact_enabled() {
+                return false;
+            }
+            let active_id: String = self.get_active_thread_id().get_untracked();
+            if active_id.is_empty() {
+                return false;
+            }
+            let already_pending: bool = {
+                let Self {
+                    staged_async_compactions,
+                    in_flight_async_compactions,
+                    ..
+                } = self;
+                staged_async_compactions.borrow().contains_key(&active_id)
+                    || in_flight_async_compactions
+                        .borrow()
+                        .contains_key(&active_id)
+            };
+            if already_pending {
+                return false;
+            }
+            let msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+            let keep_recent: usize = prefs
+                .get_auto_compact_keep_recent_turns()
+                .max(COMPACT_MIN_KEEP_TURNS);
+            if msgs.len() <= keep_recent {
+                return false;
+            }
+            let est_ctx: u64 = msgs
+                .iter()
+                .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+                .sum::<u64>()
+                .max(self.get_last_context_tokens().get());
+            let budget: CompactionWindowBudget = self.effective_compaction_window_budget();
+            let occ_pct: u8 = budget.occupancy_pct(est_ctx);
+            if occ_pct < budget.get_soft_threshold_pct() || occ_pct >= COMPACT_OVERFLOW_PROTECT_PCT
+            {
+                return false;
+            }
+            let store: ModelConfigStore = self.get_model_store().get_untracked();
+            let Some(mut profile) = store.active_profile().cloned() else {
+                return false;
+            };
+            let resolved_key: String = self.resolve_runtime_secret(profile.get_api_key());
+            let _: &mut ModelProviderProfile = profile.set_api_key(resolved_key);
+            if profile.validate().is_err() {
+                return false;
+            }
+            let split_idx: usize = msgs.len().saturating_sub(keep_recent);
+            let last_msg_id: String = msgs[split_idx - 1].get_id().clone();
+            let older_llm: Vec<LlmChatMessage> = msgs[..split_idx]
+                .iter()
+                .map(|m: &ChatMessageData| {
+                    let role: LlmMessageRole = match m.get_role() {
+                        ChatRole::User => LlmMessageRole::User,
+                        ChatRole::Assistant => LlmMessageRole::Assistant,
+                        ChatRole::System => LlmMessageRole::System,
+                    };
+                    LlmChatMessage::new(role, m.get_content().clone())
+                })
+                .collect();
+            let charter: TaskCharter = self.get_task_charter().get_untracked();
+            let summary_budget: u64 = budget.get_summary_budget_tokens();
+            let session_generation: u64 = self.thread_session_generation(&active_id);
+            let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            let worker_cancel: Arc<AtomicBool> = Arc::clone(&cancel_flag);
+            let (tx, rx): AsyncCompactionChannel = channel();
+            let _: JoinHandle<()> = spawn(move || {
+                let res: Result<String, String> = ProviderStepResponse::summarize_compaction_slice(
+                    &profile,
+                    &older_llm,
+                    &charter,
+                    summary_budget,
+                    &worker_cancel,
+                );
+                let _: Result<(), SendError<Result<String, String>>> = tx.send(res);
+                Context::notify_frame_needed();
+            });
+            let Self {
+                in_flight_async_compactions,
+                ..
+            } = self;
+            let _: Option<InFlightAsyncCompaction> =
+                in_flight_async_compactions.borrow_mut().insert(
+                    active_id,
+                    InFlightAsyncCompaction {
+                        session_generation,
+                        archived_count: split_idx,
+                        archived_last_msg_id: last_msg_id,
+                        cancel_flag,
+                        rx,
+                    },
+                );
+            true
+        }
+    }
+
+    /// Atomically swaps a ready staged background LLM compaction summary into the active thread at a turn boundary, archiving replaced turns, capturing `AutoBeforeCompact`, and flushing `prompt_epoch`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a valid staged summary was applied; `false` when none was ready or it was discarded as stale.
+    pub fn apply_staged_compaction_for_active_thread(&self) -> bool {
+        let _: usize = self.poll_background_compaction();
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        if active_id.is_empty() {
+            return false;
+        }
+        let staged_opt: Option<StagedAsyncCompaction> = {
+            let Self {
+                staged_async_compactions,
+                ..
+            } = self;
+            staged_async_compactions.borrow_mut().remove(&active_id)
+        };
+        let Some(staged) = staged_opt else {
+            return false;
+        };
+        if staged.session_generation != self.thread_session_generation(&active_id) {
+            return false;
+        }
+        let msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        if staged.archived_count == 0
+            || msgs.len() < staged.archived_count
+            || msgs[staged.archived_count - 1].get_id().as_str()
+                != staged.archived_last_msg_id.as_str()
+        {
+            return false;
+        }
+        let older: &[ChatMessageData] = &msgs[..staged.archived_count];
+        let recent: &[ChatMessageData] = &msgs[staged.archived_count..];
+        let before_tokens: u64 = msgs
+            .iter()
+            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+            .sum::<u64>();
+        let _: Option<SessionSnapshotSummary> =
+            self.capture_active_session_snapshot("", SessionSnapshotTrigger::AutoBeforeCompact);
+        let archived_ptr: Option<String> =
+            self.archive_older_chat_messages(&active_id, older, &staged.trigger_label);
+        let mut charter: TaskCharter = self.get_task_charter().get_untracked();
+        charter.record_compaction();
+        let charter_block: String = charter.render_compaction_section();
+        let mut parts: Vec<String> = vec![format!(
+            "{ASYNC_COMPACT_HEADER} Summarized {} earlier message(s); kept {} recent message(s).",
+            older.len(),
+            recent.len()
+        )];
+        if !charter_block.is_empty() {
+            parts.push(charter_block);
+        }
+        if let Some(pointer) = archived_ptr {
+            parts.push(pointer);
+        }
+        parts.push(staged.summary_markdown);
+        let summary_md: String = parts.join("\n\n");
+        let _: bool = self.get_task_charter().set(charter);
+        let seq: u64 = self.get_next_msg_seq().get();
+        self.get_next_msg_seq().set(seq.saturating_add(1));
+        let summary_est: u64 = Self::estimate_text_tokens(summary_md.as_str());
+        let mut summary_msg: ChatMessageData = ChatMessageData::new(
+            format!("turn-{seq}"),
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT.to_string(),
+            AgentRuntimeEngine::current_timestamp(),
+            summary_md,
+        );
+        let _: &mut ChatMessageData = summary_msg
+            .set_token_usage(format!("~{} tok", Self::format_compact_tokens(summary_est)));
+        let mut compacted: Vec<ChatMessageData> = Vec::with_capacity(recent.len() + 1);
+        compacted.push(summary_msg);
+        compacted.extend_from_slice(recent);
+        let kept_ids: Vec<String> = compacted
+            .iter()
+            .map(|m: &ChatMessageData| m.get_id().clone())
+            .collect();
+        let mut per_msg: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        per_msg.retain(|id: &String, _: &mut Vec<DynamicUiBlock>| {
+            kept_ids.iter().any(|kept: &String| kept == id)
+        });
+        let _: bool = self.get_message_blocks().set(per_msg);
+        let mut per_reason: BTreeMap<String, String> =
+            self.get_message_reasonings().get_untracked();
+        per_reason
+            .retain(|id: &String, _: &mut String| kept_ids.iter().any(|kept: &String| kept == id));
+        let _: bool = self.get_message_reasonings().set(per_reason);
+        let mut per_timeline: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
+        per_timeline.retain(|id: &String, _: &mut Vec<ChatTimelineSegment>| {
+            kept_ids.iter().any(|kept: &String| kept == id)
+        });
+        let _: bool = self.get_message_timelines().set(per_timeline);
+        let compacted_tokens: u64 = compacted
+            .iter()
+            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+            .sum::<u64>();
+        let saved_compact: u64 = before_tokens.saturating_sub(compacted_tokens);
+        if saved_compact > 0 {
+            let mut metrics: CoordinationMetrics = self.get_coordination_metrics().get_untracked();
+            let total_saved: u64 = metrics
+                .get_compaction_tokens_saved()
+                .saturating_add(saved_compact);
+            let _: &mut CoordinationMetrics = metrics.set_compaction_tokens_saved(total_saved);
+            let _: bool = self.get_coordination_metrics().set(metrics);
+        }
+        let _: bool = self.get_chat_messages().set(compacted);
+        self.get_last_context_tokens().set(compacted_tokens);
+        let _: u64 = self.flush_active_thread_prompt_epoch(&staged.trigger_label);
+        self.bump_and_cancel_async_compaction(&active_id);
+        self.refresh_composer_telemetry();
+        self.sync_active_thread_snapshot();
+        true
+    }
+
+    /// Returns `true` when `thread_id` currently has an active background LLM compaction worker running.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an in-flight worker exists for `thread_id` on native targets.
+    #[must_use]
+    fn has_in_flight_async_compaction(&self, thread_id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                in_flight_async_compactions,
+                ..
+            } = self;
+            in_flight_async_compactions.borrow().contains_key(thread_id)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &str = thread_id;
+            false
+        }
+    }
+
+    /// Resolves a configured model profile identifier from `models`, falling back to `active_profile()` when blank or missing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelConfigStore` - Configured model profile store.
+    /// - `&str` - Requested profile identifier (empty selects the active model).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ModelProviderProfile>` - Resolved model profile reference when available.
+    #[must_use]
+    fn resolve_pairing_model_profile<'a>(
+        models: &'a ModelConfigStore,
+        profile_id: &str,
+    ) -> Option<&'a ModelProviderProfile> {
+        let trimmed: &str = profile_id.trim();
+        if !trimmed.is_empty()
+            && let Some(found) = models
+                .get_profiles()
+                .iter()
+                .find(|p: &&ModelProviderProfile| p.get_id().as_str() == trimmed)
+        {
+            return Some(found);
+        }
+        models
+            .active_profile()
+            .or_else(|| models.get_profiles().first())
+    }
+
+    /// Computes and persists the recommended 90/10 Coordinator/Worker model pairing preset into [`SubAgentConfigStore`].
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentModelPairingPreset` - Computed pairing recommendation (applied when at least one model profile exists).
+    pub fn apply_recommended_subagent_pairing_preset(&self) -> SubAgentModelPairingPreset {
+        let models: ModelConfigStore = self.get_model_store().get_untracked();
+        let preset: SubAgentModelPairingPreset =
+            SubAgentModelPairingPreset::recommended_90_10(models.get_profiles());
+        if !preset.get_coordinator_model_id().is_empty() || !preset.get_worker_model_id().is_empty()
+        {
+            let mut store: SubAgentConfigStore = self.subagent_config_store_snapshot();
+            let _: &mut SubAgentConfigStore = store
+                .set_coordinator_model_profile_id(preset.get_coordinator_model_id().clone())
+                .set_default_worker_model_profile_id(preset.get_worker_model_id().clone());
+            self.save_subagent_config_store(store);
+        }
+        preset
+    }
+
+    /// Updates and persists explicit coordinator/worker model profile identifiers and execution regime in [`SubAgentConfigStore`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Coordinator model profile identifier (empty inherits active model).
+    /// - `&str` - Default worker model profile identifier (empty inherits active model).
+    /// - `SubAgentExecutionRegime` - Desired coordinator/worker execution regime (`Auto`, `Solo`, or `Delegated`).
+    pub fn set_subagent_model_pairing(
+        &self,
+        coordinator_id: &str,
+        worker_id: &str,
+        regime: SubAgentExecutionRegime,
+    ) {
+        let mut store: SubAgentConfigStore = self.subagent_config_store_snapshot();
+        let _: &mut SubAgentConfigStore = store
+            .set_coordinator_model_profile_id(coordinator_id.trim().to_string())
+            .set_default_worker_model_profile_id(worker_id.trim().to_string())
+            .set_execution_regime(regime);
+        self.save_subagent_config_store(store);
+    }
+
+    /// Evaluates the active Coordinator/Worker model pairing for cost or capability inversion.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SubAgentPairingCheck>` - Diagnostic pairing check when at least one model profile is configured.
+    #[must_use]
+    pub fn evaluate_subagent_model_pairing(&self) -> Option<SubAgentPairingCheck> {
+        let models: ModelConfigStore = self.get_model_store().get_untracked();
+        let store: SubAgentConfigStore = self.subagent_config_store_snapshot();
+        let coord: &ModelProviderProfile =
+            Self::resolve_pairing_model_profile(&models, store.get_coordinator_model_profile_id())?;
+        let worker: &ModelProviderProfile = Self::resolve_pairing_model_profile(
+            &models,
+            store.get_default_worker_model_profile_id(),
+        )?;
+        Some(SubAgentPairingCheck::evaluate(coord, worker))
+    }
+
+    /// Formats the optional `/status` suffix summarizing an explicit 90/10 model pairing or an active inverted-pairing warning.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted status suffix starting with `" · "`, or empty when using the default unset pairing without inversion.
+    #[must_use]
+    pub fn format_subagent_pairing_status_suffix(&self) -> String {
+        let store: SubAgentConfigStore = self.subagent_config_store_snapshot();
+        let has_explicit: bool = !store.get_coordinator_model_profile_id().trim().is_empty()
+            || !store
+                .get_default_worker_model_profile_id()
+                .trim()
+                .is_empty();
+        if let Some(check) = self.evaluate_subagent_model_pairing()
+            && check.get_inverted()
+        {
+            return format!(" · pairing warning: {}", check.get_warning());
+        }
+        if !has_explicit {
+            return String::new();
+        }
+        let models: ModelConfigStore = self.get_model_store().get_untracked();
+        let coord_label: &str =
+            Self::resolve_pairing_model_profile(&models, store.get_coordinator_model_profile_id())
+                .map_or(
+                    store.get_coordinator_model_profile_id().as_str(),
+                    |p: &ModelProviderProfile| p.get_model_id().as_str(),
+                );
+        let worker_label: &str = Self::resolve_pairing_model_profile(
+            &models,
+            store.get_default_worker_model_profile_id(),
+        )
+        .map_or(
+            store.get_default_worker_model_profile_id().as_str(),
+            |p: &ModelProviderProfile| p.get_model_id().as_str(),
+        );
+        format!(" · pairing 10/90 ({coord_label}/{worker_label})")
+    }
+
+    /// Enqueues exact child-run usage telemetry from `report` for attribution into parent-thread analytics during `poll_async_subagents`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Worker model profile identifier used to run `report` (empty selects the active profile).
+    /// - `&HandoverReport` - Completed sub-agent handover report containing token and request telemetry.
+    pub fn push_subagent_handover_billing(
+        &self,
+        worker_model_profile_id: &str,
+        report: &HandoverReport,
+    ) {
+        let models: ModelConfigStore = self.get_model_store().get_untracked();
+        let Self {
+            pending_subagent_billing,
+            ..
+        } = self;
+        Self::push_pending_subagent_billing(
+            pending_subagent_billing,
+            &models,
+            worker_model_profile_id,
+            report,
+        );
+    }
+
+    /// Extracts exact token, cache, retry, and estimated-cost metrics from `report` into the bounded `queue`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PendingSubAgentBillingQueue` - Thread-safe queue drained by `poll_async_subagents`.
+    /// - `&ModelConfigStore` - Model store containing pricing and display metadata for `worker_model_profile_id`.
+    /// - `&str` - Worker model profile identifier used to execute the sub-agent turn.
+    /// - `&HandoverReport` - Completed sub-agent handover report.
+    fn push_pending_subagent_billing(
+        queue: &PendingSubAgentBillingQueue,
+        models: &ModelConfigStore,
+        worker_model_profile_id: &str,
+        report: &HandoverReport,
+    ) {
+        let profile_opt: Option<&ModelProviderProfile> =
+            Self::resolve_pairing_model_profile(models, worker_model_profile_id);
+        let provider_name: String = profile_opt.map_or_else(
+            || LOG_SRC_SWARM.to_string(),
+            |p: &ModelProviderProfile| p.get_name().clone(),
+        );
+        let model_id: String = profile_opt.map_or_else(String::new, |p: &ModelProviderProfile| {
+            p.get_model_id().clone()
+        });
+        let input_tokens: u64 = report.get_input_tokens();
+        let cached_tokens: u64 = report.get_cached_tokens().min(input_tokens);
+        let uncached_tokens: u64 = input_tokens.saturating_sub(cached_tokens);
+        let output_tokens: u64 = report.get_output_tokens();
+        let estimated_cost: f64 = profile_opt
+            .and_then(ModelProviderProfile::try_get_pricing)
+            .map_or(0.0, |pricing: &ModelPricingPerMillion| {
+                AnalyticsStore::estimate_turn_cost(
+                    pricing,
+                    uncached_tokens,
+                    cached_tokens,
+                    0,
+                    output_tokens,
+                )
+            });
+        let mut guard: RwLockWriteGuard<'_, Vec<PendingSubAgentBilling>> =
+            AgentSafeSync::rwlock_write(queue);
+        if guard.len() >= SUBAGENT_BILLING_QUEUE_MAX {
+            let excess: usize = guard.len().saturating_sub(SUBAGENT_BILLING_QUEUE_MAX - 1);
+            let _: Vec<PendingSubAgentBilling> = guard.drain(..excess).collect();
+        }
+        guard.push(PendingSubAgentBilling {
+            agent_name: report.get_agent_name().clone(),
+            provider_name,
+            model_id,
+            input_tokens,
+            cached_tokens,
+            output_tokens,
+            request_count: report.get_request_count(),
+            retry_count: report.get_retry_count(),
+            duration_ms: report.get_duration_ms(),
+            estimated_cost,
+        });
+    }
+
+    /// Returns `true` when the last unified `config.json` persist failed and awaits retry on the next lifecycle flush.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when unsaved unified configuration retry is pending.
+    #[must_use]
+    pub fn is_config_persist_dirty(&self) -> bool {
+        let Self {
+            config_persist_dirty,
+            ..
+        } = self;
+        config_persist_dirty.get()
+    }
+
+    /// Synchronously drains pending thread writes and retries any dirty unified configuration write before the OS suspends or terminates the process.
+    pub fn flush_persistent_state_for_lifecycle(&self) {
+        if !self.is_headless_isolated() && !self.is_threads_persist_blocked() {
+            self.sync_active_thread_snapshot_inner(true);
+        }
+        if !self.is_headless_isolated()
+            && !self.is_config_persist_blocked()
+            && self.is_config_persist_dirty()
+        {
+            self.persist_unified_client_config();
+        }
+        self.sync_shared_config_export();
+    }
+
+    /// Pops the oldest staged [`PendingSubAgentBilling`] record matching `agent_name`, if one was recorded.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sub-agent roster name from the completed task record.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PendingSubAgentBilling>` - Matching exact billing record, or `None` for non-LLM board completions.
+    fn take_pending_subagent_billing(&self, agent_name: &str) -> Option<PendingSubAgentBilling> {
+        let Self {
+            pending_subagent_billing,
+            ..
+        } = self;
+        let mut guard: RwLockWriteGuard<'_, Vec<PendingSubAgentBilling>> =
+            AgentSafeSync::rwlock_write(pending_subagent_billing);
+        let idx: usize = guard
+            .iter()
+            .position(|item: &PendingSubAgentBilling| item.agent_name.as_str() == agent_name)?;
+        Some(guard.remove(idx))
     }
 }
 
