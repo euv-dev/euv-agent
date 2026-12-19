@@ -9,6 +9,12 @@ pub(crate) struct CoordinationBlackboardInner {
     pub(crate) facts: BTreeMap<String, BlackboardFact>,
     /// Monotonic blackboard revision counter.
     pub(crate) revision: u64,
+    /// Shared associative memory index supporting grounded fact pre-checks and conflict detection.
+    pub(crate) engram: EngramMemoryIndex,
+    /// Shared sparse SDR index over `(key, value)` pairs supporting semantic and CJK fact recall.
+    pub(crate) sparse_router: SparseIndexRouter,
+    /// Shared sparse SDR index over clean fact values supporting key-independent finding deduplication.
+    pub(crate) finding_router: SparseIndexRouter,
 }
 
 /// Thread-safe shared property-rights and verified-fact blackboard backed strictly by `tokio::sync::RwLock` (zero `std::sync::Mutex`).

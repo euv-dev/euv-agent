@@ -212,3 +212,150 @@ fn snapshot_store_covers_edge_stems_labels_and_selectors() {
     assert_eq!(after.get_snapshots().len(), 1);
     let _: io::Result<()> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn verified_insight_ledger_persists_recalls_detects_conflicts_and_grounds_across_sessions() {
+    let dir: PathBuf = make_temp_dir("snap-insight-ledger");
+    assert!(SessionSnapshotStore::record_verified_insight(&dir, "t1", "build", "   ").is_err());
+    assert!(SessionSnapshotStore::recall_verified_insights(&dir, "rust", 5).is_empty());
+    let unknown_before: GroundedPreCheckResult =
+        SessionSnapshotStore::ask_verified_insight_grounded(&dir, "rust_edition is ?");
+    assert_eq!(unknown_before.get_verdict(), GroundedVerdictKind::Unknown);
+    let c1: Option<String> = SessionSnapshotStore::record_verified_insight(
+        &dir,
+        "thread-session-1",
+        "toolchain",
+        "rust_edition is 2024",
+    )
+    .unwrap();
+    assert!(c1.is_none());
+    let c2: Option<String> = SessionSnapshotStore::record_verified_insight(
+        &dir,
+        "thread-session-2",
+        "preferences",
+        "默认主题 是 深色模式",
+    )
+    .unwrap();
+    assert!(c2.is_none());
+    let c3: Option<String> = SessionSnapshotStore::record_verified_insight(
+        &dir,
+        "",
+        "",
+        "Always run wasm32 target check before cutting release artifacts",
+    )
+    .unwrap();
+    assert!(c3.is_none());
+    let ledger_path: PathBuf = SessionSnapshotStore::experience_ledger_path(&dir);
+    assert!(ledger_path.is_file());
+    assert!(SessionSnapshotStore::recall_verified_insights(&dir, "wasm32", 0).is_empty());
+    assert!(SessionSnapshotStore::recall_verified_insights(&dir, "   ", 3).is_empty());
+    let en_hits: Vec<EngramRecallHit> =
+        SessionSnapshotStore::recall_verified_insights(&dir, "wasm32 target release artifacts", 3);
+    assert!(!en_hits.is_empty());
+    assert!(
+        en_hits
+            .iter()
+            .any(|hit: &EngramRecallHit| hit.get_text().contains("wasm32"))
+    );
+    let zh_hits: Vec<EngramRecallHit> =
+        SessionSnapshotStore::recall_verified_insights(&dir, "默认主题 深色模式", 3);
+    assert!(!zh_hits.is_empty());
+    assert!(
+        zh_hits
+            .iter()
+            .any(|hit: &EngramRecallHit| hit.get_text().contains("深色模式"))
+    );
+    let grounded_en: GroundedPreCheckResult =
+        SessionSnapshotStore::ask_verified_insight_grounded(&dir, "rust_edition is ?");
+    assert_eq!(grounded_en.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(grounded_en.get_answer(), "2024");
+    let conflict: Option<String> = SessionSnapshotStore::record_verified_insight(
+        &dir,
+        "thread-session-3",
+        "toolchain",
+        "rust_edition is 2021",
+    )
+    .unwrap();
+    assert!(conflict.is_some());
+    let contradicted: GroundedPreCheckResult =
+        SessionSnapshotStore::ask_verified_insight_grounded(&dir, "rust_edition is ?");
+    assert_eq!(
+        contradicted.get_verdict(),
+        GroundedVerdictKind::Contradicted
+    );
+    fs::write(&ledger_path, b"corrupt-eng-payload").unwrap();
+    let recovered: GroundedPreCheckResult =
+        SessionSnapshotStore::ask_verified_insight_grounded(&dir, "rust_edition is ?");
+    assert_eq!(recovered.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(recovered.get_answer(), "2024");
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn archived_transcript_search_sparse_fallback_recalls_cjk_and_paraphrase_without_breaking_bm25() {
+    let seg: ArchivedTranscriptSegment = ArchivedTranscriptSegment::new(
+        "seg-1".to_string(),
+        "thread-search".to_string(),
+        1_700_000_000_000,
+        "auto".to_string(),
+        0,
+        3,
+        vec![
+            ArchivedTranscriptEntry::new(
+                0,
+                "user".to_string(),
+                "user".to_string(),
+                String::new(),
+                "exact_bm25_marker appears twice exact_bm25_marker in rollout notes".to_string(),
+            ),
+            ArchivedTranscriptEntry::new(
+                1,
+                "assistant".to_string(),
+                "assistant".to_string(),
+                String::new(),
+                "exact_bm25_marker mentioned once".to_string(),
+            ),
+            ArchivedTranscriptEntry::new(
+                2,
+                "assistant".to_string(),
+                "assistant".to_string(),
+                String::new(),
+                "分布式向量检索索引增量压缩与稀疏编码优化方案".to_string(),
+            ),
+            ArchivedTranscriptEntry::new(
+                3,
+                "user".to_string(),
+                "user".to_string(),
+                String::new(),
+                "architecture microservice deployment pipeline checklist".to_string(),
+            ),
+        ],
+    );
+    let bundle: ArchivedTranscriptBundle = ArchivedTranscriptBundle::new(
+        ARCHIVED_TRANSCRIPT_SCHEMA_VERSION,
+        "thread-search".to_string(),
+        vec![seg],
+    );
+    let exact_hits: Vec<TranscriptSearchHit> =
+        SessionSnapshotStore::search_transcript(&bundle, "exact_bm25_marker", None, 5);
+    assert_eq!(exact_hits.len(), 2);
+    assert_eq!(exact_hits[0].get_turn_index(), 0);
+    assert_eq!(exact_hits[1].get_turn_index(), 1);
+    let morph_hits: Vec<TranscriptSearchHit> = SessionSnapshotStore::search_transcript(
+        &bundle,
+        "architectural microservices deployments",
+        None,
+        3,
+    );
+    assert!(!morph_hits.is_empty());
+    assert_eq!(morph_hits[0].get_turn_index(), 3);
+    let cjk_paraphrase_hits: Vec<TranscriptSearchHit> =
+        SessionSnapshotStore::search_transcript(&bundle, "分布式稀疏编码检索优化", None, 3);
+    assert!(!cjk_paraphrase_hits.is_empty());
+    assert_eq!(cjk_paraphrase_hits[0].get_turn_index(), 2);
+    assert!(SessionSnapshotStore::search_transcript(&bundle, "   ", None, 5).is_empty());
+    assert!(
+        SessionSnapshotStore::search_transcript(&bundle, "exact_bm25_marker", Some("seg-99"), 5)
+            .is_empty()
+    );
+}

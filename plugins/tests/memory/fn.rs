@@ -423,3 +423,140 @@ fn memory_no_match_recall_and_forget_do_not_require_persistence() {
     assert_eq!(removed, 0);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn memory_engram_cjk_and_english_recall_with_grounded_citations() {
+    let root: PathBuf = make_memory_tmp_dir("engram-cjk-grounded");
+    let storage_path: PathBuf = root.join(MEMORY_STORE_FILE_NAME);
+    let mut host: PluginHostContext = create_memory_host(&root);
+    let mut plugin: MemoryPlugin = MemoryPlugin::with_storage_path(storage_path);
+    let zh_entry: MemoryEntry = plugin
+        .remember_entry(
+            CATEGORY_PREFERENCE.to_string(),
+            "用户偏好使用深色主题并开启本地语音识别功能".to_string(),
+        )
+        .unwrap();
+    let fact_entry: MemoryEntry = plugin
+        .remember_entry(CATEGORY_FACT.to_string(), "rust_edition: 2024".to_string())
+        .unwrap();
+    let _: MemoryEntry = plugin
+        .remember_entry(
+            CATEGORY_PLAYBOOK.to_string(),
+            "Run cargo clippy and wasm32 check before publishing".to_string(),
+        )
+        .unwrap();
+    let zh_matches: Vec<(u32, MemoryEntry)> = plugin.recall_entries("深色主题 本地语音").unwrap();
+    assert!(!zh_matches.is_empty());
+    assert_eq!(zh_matches[0].1.get_id(), zh_entry.get_id());
+    let id_matches: Vec<(u32, MemoryEntry)> = plugin.recall_entries(fact_entry.get_id()).unwrap();
+    assert!(!id_matches.is_empty());
+    assert_eq!(id_matches[0].1.get_id(), fact_entry.get_id());
+    let grounded: GroundedPreCheckResult = plugin.ask_grounded("rust_edition is ?");
+    assert_eq!(grounded.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(grounded.get_answer(), "2024");
+    assert!(!grounded.get_citations().is_empty());
+    let cmd_res: PluginCommandResult =
+        dispatch_memory_command(&mut plugin, &mut host, CMD_RECALL, "rust_edition is ?");
+    assert!(cmd_res.get_ok());
+    let has_grounded_callout: bool = cmd_res.get_blocks().iter().any(|block: &DynamicUiBlock| {
+        matches!(
+            block,
+            DynamicUiBlock::Callout { title, description, .. }
+                if title == CALLOUT_MEMORY_GROUNDED_TITLE && description.contains("2024")
+        )
+    });
+    assert!(has_grounded_callout);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn memory_engram_conflict_warning_and_sleep_consolidation() {
+    let root: PathBuf = make_memory_tmp_dir("engram-conflict-sleep");
+    let storage_path: PathBuf = root.join(MEMORY_STORE_FILE_NAME);
+    let mut host: PluginHostContext = create_memory_host(&root);
+    let mut plugin: MemoryPlugin = MemoryPlugin::with_storage_path(storage_path);
+    let first: PluginCommandResult = dispatch_memory_command(
+        &mut plugin,
+        &mut host,
+        CMD_REMEMBER,
+        "fact: rust_edition: 2024",
+    );
+    assert!(first.get_ok());
+    assert!(plugin.last_conflict_note().is_none());
+    assert_eq!(first.get_blocks().len(), 2);
+    let second: PluginCommandResult = dispatch_memory_command(
+        &mut plugin,
+        &mut host,
+        CMD_REMEMBER,
+        "fact: rust_edition = 2021",
+    );
+    assert!(second.get_ok());
+    assert!(plugin.last_conflict_note().is_some());
+    let has_conflict_callout: bool = second.get_blocks().iter().any(|block: &DynamicUiBlock| {
+        matches!(
+            block,
+            DynamicUiBlock::Callout { title, tone, .. }
+                if title == CALLOUT_MEMORY_CONFLICT_TITLE && *tone == DynamicTone::Warning
+        )
+    });
+    assert!(has_conflict_callout);
+    let sleep_cmd: PluginCommandResult =
+        dispatch_memory_command(&mut plugin, &mut host, "/memory", "sleep");
+    assert!(sleep_cmd.get_ok());
+    assert!(sleep_cmd.get_markdown().contains("Consolidated"));
+    assert_eq!(sleep_cmd.get_blocks().len(), 3);
+    let consolidated_again: usize = plugin.consolidate_memories();
+    assert_eq!(consolidated_again, 0);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn memory_engram_sidecar_persistence_fallback_and_rollback_preservation() {
+    let root: PathBuf = make_memory_tmp_dir("engram-sidecar");
+    let storage_path: PathBuf = root.join(MEMORY_STORE_FILE_NAME);
+    let sidecar_path: PathBuf = storage_path.with_extension(MEMORY_ENGRAM_EXTENSION);
+    let mut plugin: MemoryPlugin = MemoryPlugin::with_storage_path(storage_path.clone());
+    let entry: MemoryEntry = plugin
+        .remember_entry(
+            CATEGORY_FACT.to_string(),
+            "workspace_tool: cargo".to_string(),
+        )
+        .unwrap();
+    assert!(sidecar_path.is_file());
+    let sidecar_bytes: Vec<u8> = fs::read(&sidecar_path).unwrap();
+    assert!(!sidecar_bytes.is_empty());
+    let hydrated: MemoryPlugin = MemoryPlugin::with_storage_path(storage_path.clone());
+    let hydrated_verdict: GroundedPreCheckResult = hydrated.ask_grounded("workspace_tool is ?");
+    assert_eq!(
+        hydrated_verdict.get_verdict(),
+        GroundedVerdictKind::Grounded
+    );
+    assert_eq!(hydrated_verdict.get_answer(), "cargo");
+    fs::write(&sidecar_path, b"corrupt-engram-sidecar").unwrap();
+    let rebuilt: MemoryPlugin = MemoryPlugin::with_storage_path(storage_path.clone());
+    let rebuilt_verdict: GroundedPreCheckResult = rebuilt.ask_grounded("workspace_tool is ?");
+    assert_eq!(rebuilt_verdict.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(rebuilt_verdict.get_answer(), "cargo");
+    let _: &mut MemoryPlugin = plugin.set_storage_path(blocked_memory_path(&root));
+    let failed: PluginActionError = plugin
+        .remember_entry(
+            CATEGORY_FACT.to_string(),
+            "workspace_tool: bazel".to_string(),
+        )
+        .unwrap_err();
+    assert!(matches!(failed, PluginActionError::IoFailure { .. }));
+    assert!(plugin.last_conflict_note().is_none());
+    let unchanged_verdict: GroundedPreCheckResult = plugin.ask_grounded("workspace_tool is ?");
+    assert_eq!(
+        unchanged_verdict.get_verdict(),
+        GroundedVerdictKind::Grounded
+    );
+    assert_eq!(unchanged_verdict.get_answer(), "cargo");
+    let _: &mut MemoryPlugin = plugin.set_storage_path(storage_path);
+    let removed: usize = plugin.forget_entry(entry.get_id()).unwrap();
+    assert_eq!(removed, 1);
+    assert!(!sidecar_path.exists());
+    let post_forget: GroundedPreCheckResult = plugin.ask_grounded("workspace_tool is ?");
+    assert_eq!(post_forget.get_verdict(), GroundedVerdictKind::Unknown);
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -735,6 +735,33 @@ pub(crate) fn search_archived_transcript(
             *slot += TRANSCRIPT_EXACT_MATCH_BOOST;
         }
     }
+    let cap: usize = if limit == 0 {
+        TRANSCRIPT_SEARCH_DEFAULT_LIMIT
+    } else {
+        limit.clamp(1, TRANSCRIPT_SEARCH_MAX_LIMIT)
+    };
+    let best_bm25_score: f64 = scores.values().copied().fold(0.0_f64, f64::max);
+    if scores.is_empty() || best_bm25_score < TRANSCRIPT_BM25_WEAK_SCORE_THRESHOLD {
+        let mut router: SparseIndexRouter = SparseIndexRouter::new();
+        for (idx, (_, entry)) in flat.iter().enumerate() {
+            let slot_id: String = idx.to_string();
+            router.upsert(&slot_id, entry.get_content());
+        }
+        let sparse_hits: Vec<SparseSearchHit> =
+            router.query(trimmed_query, TRANSCRIPT_SPARSE_MIN_OVERLAP, cap);
+        for hit in sparse_hits.into_iter() {
+            if hit.get_score_bps() < TRANSCRIPT_SPARSE_MIN_SCORE_BPS {
+                continue;
+            }
+            if let Ok(idx) = hit.get_id().parse::<usize>() {
+                let sparse_score: f64 = (f64::from(hit.get_score_bps())
+                    / TRANSCRIPT_SPARSE_BPS_SCALE)
+                    * TRANSCRIPT_SPARSE_FALLBACK_WEIGHT;
+                let slot: &mut f64 = scores.entry(idx).or_insert(0.0);
+                *slot += sparse_score;
+            }
+        }
+    }
     let mut ranked: Vec<(usize, f64)> = scores.into_iter().collect();
     ranked.sort_by(|lhs: &(usize, f64), rhs: &(usize, f64)| {
         rhs.1.total_cmp(&lhs.1).then_with(|| {
@@ -744,11 +771,6 @@ pub(crate) fn search_archived_transcript(
                 .cmp(&flat[rhs.0].1.get_turn_index())
         })
     });
-    let cap: usize = if limit == 0 {
-        TRANSCRIPT_SEARCH_DEFAULT_LIMIT
-    } else {
-        limit.clamp(1, TRANSCRIPT_SEARCH_MAX_LIMIT)
-    };
     ranked
         .into_iter()
         .take(cap)
@@ -920,4 +942,227 @@ pub(crate) fn read_archived_transcript(
         Value::from(bundle.get_segments().len()),
     );
     Ok(Value::Object(map))
+}
+
+/// Computes the persistent cross-session verified insight ledger path `<data_dir>/experience.eng`.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+///
+/// # Returns
+///
+/// - `PathBuf` - Destination `.eng` ledger file path.
+#[must_use]
+pub(crate) fn experience_ledger_file_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(EXPERIENCE_LEDGER_FILE_NAME)
+}
+
+/// Loads the sibling `.bak` verified insight ledger when the primary `.eng` file is missing or corrupt.
+///
+/// # Arguments
+///
+/// - `&Path` - Primary `<data_dir>/experience.eng` file path.
+///
+/// # Returns
+///
+/// - `EngramMemoryIndex` - Recovered backup memory index or an empty index.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn load_backup_experience_ledger(primary_path: &Path) -> EngramMemoryIndex {
+    let bak_path: PathBuf = AgentConfigStore::backup_path_for(primary_path);
+    if let Ok(bak_bytes) = fs::read(&bak_path)
+        && let Some(restored) = EngramMemoryIndex::from_bytes(&bak_bytes)
+    {
+        return restored;
+    }
+    EngramMemoryIndex::new()
+}
+
+/// Loads the verified insight [`EngramMemoryIndex`] from `path` with `.bak` fallback and corrupt-file quarantine while the caller holds `snapshot_io_lock()`.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to `<data_dir>/experience.eng`.
+///
+/// # Returns
+///
+/// - `EngramMemoryIndex` - Decoded memory index or a clean empty index.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn load_experience_ledger_unlocked(path: &Path) -> EngramMemoryIndex {
+    let bytes: Vec<u8> = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == ErrorKind::NotFound => return EngramMemoryIndex::new(),
+        Err(_) => return load_backup_experience_ledger(path),
+    };
+    if let Some(restored) = EngramMemoryIndex::from_bytes(&bytes) {
+        return restored;
+    }
+    let recovered: EngramMemoryIndex = load_backup_experience_ledger(path);
+    let _: Option<PathBuf> = AgentConfigStore::quarantine_corrupt_file(path);
+    recovered
+}
+
+/// Records a verified cross-session insight into `<data_dir>/experience.eng`, returning any contradiction warning and persisting atomically.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&str` - Originating conversation thread identifier.
+/// - `&str` - Logical topic or category tag for the insight.
+/// - `&str` - Verified insight text or structured claim (`subject is object`, `key: value`, or CJK equivalent).
+///
+/// # Returns
+///
+/// - `Result<Option<String>, String>` - Optional contradiction warning if a prior insight conflicts, or validation/persistence error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn record_verified_insight(
+    data_dir: &Path,
+    thread_id: &str,
+    topic: &str,
+    insight: &str,
+) -> Result<Option<String>, String> {
+    let clean_insight: &str = insight.trim();
+    if clean_insight.is_empty() {
+        return Err(ERR_INSIGHT_EMPTY.to_string());
+    }
+    let clean_tid: &str = if thread_id.trim().is_empty() {
+        DEFAULT_TRANSCRIPT_THREAD_ID
+    } else {
+        thread_id.trim()
+    };
+    let clean_topic: &str = if topic.trim().is_empty() {
+        EXPERIENCE_DEFAULT_TOPIC
+    } else {
+        topic.trim()
+    };
+    let path: PathBuf = experience_ledger_file_path(data_dir);
+    let _guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(snapshot_io_lock());
+    let mut index: EngramMemoryIndex = load_experience_ledger_unlocked(&path);
+    let entry_key: String = format!("{clean_tid}:{clean_topic}");
+    let conflict: Option<String> = index.observe_entry(&entry_key, clean_topic, clean_insight);
+    let bytes: Vec<u8> = index.to_bytes();
+    if bytes.is_empty() {
+        return Err(ERR_EXPERIENCE_SERIALIZE.to_string());
+    }
+    AgentConfigStore::write_file_atomically(&path, &bytes, None, true)?;
+    Ok(conflict)
+}
+
+/// WebAssembly no-op stub for recording a cross-session verified insight without host filesystem I/O.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored data directory on WebAssembly.
+/// - `&str` - Ignored thread identifier on WebAssembly.
+/// - `&str` - Ignored topic label on WebAssembly.
+/// - `&str` - Verified insight text validated for non-emptiness.
+///
+/// # Returns
+///
+/// - `Result<Option<String>, String>` - `Ok(None)` when non-empty or validation error.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn record_verified_insight(
+    data_dir: &Path,
+    thread_id: &str,
+    topic: &str,
+    insight: &str,
+) -> Result<Option<String>, String> {
+    let _: (&Path, &str, &str) = (data_dir, thread_id, topic);
+    if insight.trim().is_empty() {
+        return Err(ERR_INSIGHT_EMPTY.to_string());
+    }
+    Ok(None)
+}
+
+/// Recalls top-ranked cross-session verified insights from `<data_dir>/experience.eng`.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&str` - Natural-language or CJK/English recall query.
+/// - `usize` - Maximum number of hits to return.
+///
+/// # Returns
+///
+/// - `Vec<EngramRecallHit>` - Ranked cross-session insight recall hits.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn recall_verified_insights(
+    data_dir: &Path,
+    query: &str,
+    top_k: usize,
+) -> Vec<EngramRecallHit> {
+    if top_k == 0 || query.trim().is_empty() {
+        return Vec::new();
+    }
+    let path: PathBuf = experience_ledger_file_path(data_dir);
+    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(snapshot_io_lock());
+    let index: EngramMemoryIndex = load_experience_ledger_unlocked(&path);
+    index.recall_text(query, top_k)
+}
+
+/// WebAssembly stub returning empty verified insight hits without host filesystem I/O.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored data directory on WebAssembly.
+/// - `&str` - Ignored recall query on WebAssembly.
+/// - `usize` - Ignored result limit on WebAssembly.
+///
+/// # Returns
+///
+/// - `Vec<EngramRecallHit>` - Always empty on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn recall_verified_insights(
+    data_dir: &Path,
+    query: &str,
+    top_k: usize,
+) -> Vec<EngramRecallHit> {
+    let _: (&Path, &str, usize) = (data_dir, query, top_k);
+    Vec::new()
+}
+
+/// Evaluates a strict closed-world grounded query against the cross-session verified insight ledger `<data_dir>/experience.eng`.
+///
+/// # Arguments
+///
+/// - `&Path` - Persistent agent data directory.
+/// - `&str` - Wildcard triple (`S R ?`), claim (`S R O`), or natural-language query.
+///
+/// # Returns
+///
+/// - `GroundedPreCheckResult` - Grounded answer or explicit abstention/conflict diagnostics.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn ask_verified_insight_grounded(
+    data_dir: &Path,
+    query: &str,
+) -> GroundedPreCheckResult {
+    let path: PathBuf = experience_ledger_file_path(data_dir);
+    let _guard: RwLockReadGuard<'_, ()> = AgentSafeSync::rwlock_read(snapshot_io_lock());
+    let index: EngramMemoryIndex = load_experience_ledger_unlocked(&path);
+    index.ask_grounded(query)
+}
+
+/// WebAssembly stub evaluating a grounded insight query against an empty in-memory ledger.
+///
+/// # Arguments
+///
+/// - `&Path` - Ignored data directory on WebAssembly.
+/// - `&str` - Grounded query string.
+///
+/// # Returns
+///
+/// - `GroundedPreCheckResult` - Closed-world abstention result on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn ask_verified_insight_grounded(
+    data_dir: &Path,
+    query: &str,
+) -> GroundedPreCheckResult {
+    let _: &Path = data_dir;
+    EngramMemoryIndex::new().ask_grounded(query)
 }

@@ -1795,3 +1795,9 @@ pub(crate) const PROMPT_CACHE_KEY_REJECT_MARKERS: [&str; 10] = [
     "additional properties",
     "not allowed",
 ];
+
+/// Prefix tagging concise grounded-memory context notes emitted strictly for verified `Grounded` verdicts.
+pub(crate) const GROUNDED_MEMORY_NOTE_PREFIX: &str = "[Grounded Memory]";
+
+/// Delimiter separating citation snippets inside a formatted `[Grounded Memory]` context note.
+pub(crate) const GROUNDED_CITATION_SEP: &str = "; ";

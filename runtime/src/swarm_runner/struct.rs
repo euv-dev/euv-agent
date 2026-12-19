@@ -74,3 +74,7 @@ pub struct SubAgentContractGuard {
     #[get(type(copy))]
     pub(crate) tokens_used: u64,
 }
+
+/// Namespace entry point exposing deterministic swarm handover ingestion and blackboard coordination helpers.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SwarmRunner;

@@ -1827,6 +1827,24 @@ impl AsyncSubAgentScheduler {
         report
     }
 
+    /// Deduplicates and records verified findings from `report` into `blackboard`, returning newly recorded count and conflict warnings without altering `report`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CoordinationBlackboard` - Shared thread blackboard receiving newly verified findings.
+    /// - `&HandoverReport` - Completed sub-agent handover report supplying verified evidence or summary text.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, Vec<String>)` - Count of newly recorded findings and any conflict warnings detected against grounded facts.
+    #[must_use]
+    pub fn record_handover_findings(
+        blackboard: &CoordinationBlackboard,
+        report: &HandoverReport,
+    ) -> (usize, Vec<String>) {
+        record_handover_findings_to_blackboard(blackboard, report)
+    }
+
     /// Loads persisted sub-agent configurations from `path`, returning a clean empty store when absent or invalid.
     ///
     /// # Arguments
@@ -2030,5 +2048,26 @@ impl SubAgentContractGuard {
             return Err(ERR_SUBAGENT_TOKEN_BUDGET_EXCEEDED.to_string());
         }
         Ok(())
+    }
+}
+
+/// Static handover ingestion and deduplication helpers on [`SwarmRunner`].
+impl SwarmRunner {
+    /// Deduplicates and records verified findings from `report` into `blackboard`, returning newly recorded count and conflict warnings without altering `report`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CoordinationBlackboard` - Shared thread blackboard receiving newly verified findings.
+    /// - `&HandoverReport` - Completed sub-agent handover report supplying verified evidence or summary text.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, Vec<String>)` - Count of newly recorded findings and any conflict warnings detected against grounded facts.
+    #[must_use]
+    pub fn record_handover_findings(
+        blackboard: &CoordinationBlackboard,
+        report: &HandoverReport,
+    ) -> (usize, Vec<String>) {
+        record_handover_findings_to_blackboard(blackboard, report)
     }
 }

@@ -319,3 +319,89 @@ fn privacy_export_writes_atomically_to_exports_dir_and_is_idempotent() {
     assert_eq!(second_stats.total(), 0);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn privacy_redactor_exports_redacted_engram_pack_jsonl_and_tsv_and_reimports_cleanly() {
+    let vault_secret: String = "engram-vault-secret-998877".to_string();
+    let provider_tok: &str = "sk-ant-api03-abcdef1234567890ABCDEF";
+    let github_tok: &str = "ghp_1234567890abcdefABCDEF1234567890";
+    let email_addr: &str = "security.owner@corp-example.com";
+    let home_path: &str = "/Users/alice/code/euv-agent/secret.env";
+    let lan_ip: &str = "192.168.50.12";
+    let mut index: EngramMemoryIndex = EngramMemoryIndex::new();
+    let _: Option<String> = index.observe_fact("client", "renders_with", "euv");
+    let _: Option<String> = index.observe_fact("vault_token", "is", &vault_secret);
+    let _: Option<String> = index.observe_entry(
+        "note-clean",
+        "architecture",
+        "本地稀疏记忆索引支持离线知识打包与脱敏导出",
+    );
+    let _: Option<String> = index.observe_entry(
+        "note-secret",
+        "ops",
+        &format!(
+            "Deploy {home_path} to {lan_ip} by {email_addr} using {provider_tok} and {github_tok} with {vault_secret} and -----BEGIN RSA PRIVATE KEY-----"
+        ),
+    );
+    let known_secrets: Vec<String> = vec![vault_secret.clone()];
+    let redactor: PrivacyRedactor = PrivacyRedactor::from_known_secrets(&known_secrets);
+    let jsonl: String = redactor
+        .export_redacted_engram_pack(&index, EngramExchangeFormat::Jsonl)
+        .unwrap();
+    let tsv: String = redactor
+        .export_redacted_engram_pack(&index, EngramExchangeFormat::Tsv)
+        .unwrap();
+    let forbidden: [&str; 7] = [
+        vault_secret.as_str(),
+        provider_tok,
+        github_tok,
+        email_addr,
+        "/Users/alice",
+        lan_ip,
+        "BEGIN RSA PRIVATE KEY",
+    ];
+    for &(label, raw) in &[("jsonl", jsonl.as_str()), ("tsv", tsv.as_str())] {
+        for secret in forbidden.iter() {
+            assert!(
+                !raw.contains(secret),
+                "{label} engram pack leaked sensitive value: {secret}"
+            );
+        }
+        assert!(raw.contains(REDACTED_SECRET_MARKER));
+        assert!(raw.contains(REDACTED_TOKEN_MARKER));
+        assert!(raw.contains(REDACTED_EMAIL_MARKER));
+        assert!(raw.contains(REDACTED_IP_MARKER));
+        assert!(raw.contains("~/code/euv-agent"));
+        assert!(raw.contains("renders_with"));
+        assert!(raw.contains("本地稀疏记忆索引"));
+    }
+    let imported_jsonl: EngramMemoryIndex =
+        PrivacyRedactor::import_engram_pack(&jsonl, EngramExchangeFormat::Jsonl);
+    assert!(!imported_jsonl.is_empty());
+    let grounded_jsonl: GroundedPreCheckResult =
+        imported_jsonl.ask_grounded("client renders_with ?");
+    assert_eq!(grounded_jsonl.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(grounded_jsonl.get_answer(), "euv");
+    let recalled_zh: Vec<EngramRecallHit> = imported_jsonl.recall_text("稀疏记忆索引 脱敏导出", 3);
+    assert!(!recalled_zh.is_empty());
+    assert!(
+        recalled_zh
+            .iter()
+            .any(|hit: &EngramRecallHit| hit.get_text().contains("脱敏导出"))
+    );
+    let imported_tsv: EngramMemoryIndex =
+        PrivacyRedactor::import_engram_pack(&tsv, EngramExchangeFormat::Tsv);
+    assert!(!imported_tsv.is_empty());
+    let grounded_tsv: GroundedPreCheckResult = imported_tsv.ask_grounded("client renders_with ?");
+    assert_eq!(grounded_tsv.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(grounded_tsv.get_answer(), "euv");
+    let reexported_jsonl: String = imported_jsonl
+        .export_exchange_string(EngramExchangeFormat::Jsonl)
+        .unwrap();
+    for secret in forbidden.iter() {
+        assert!(!reexported_jsonl.contains(secret));
+    }
+    let empty_import: EngramMemoryIndex =
+        PrivacyRedactor::import_engram_pack("", EngramExchangeFormat::Jsonl);
+    assert!(empty_import.is_empty());
+}

@@ -244,6 +244,9 @@ pub(crate) const EXPORT_TMP_SUFFIX: &str = ".tmp";
 /// Post-condition failure message when a PEM private key header remains in rendered output.
 pub(crate) const ERR_POSTCONDITION_PEM_REMAINED: &str =
     "privacy post-condition failed: PEM private key header remained in output";
+/// Diagnostic returned when serializing redacted Engram export records fails.
+pub(crate) const ERR_ENGRAM_PACK_SERIALIZE: &str =
+    "failed to serialize redacted engram knowledge pack";
 /// Ordered `(prefix, min_suffix_len, allow_dash)` table of provider, cloud, and VCS token prefixes.
 pub(crate) const PROVIDER_TOKEN_RULES: &[(&str, usize, bool)] = &[
     ("github_pat_", 16, false),

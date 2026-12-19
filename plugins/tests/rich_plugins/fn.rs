@@ -1455,3 +1455,116 @@ fn computer_use_snapshot_cache_diff_compact_tree_zoom_safety_and_batch_work() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn deepsearch_incremental_cache_handles_add_update_delete_punctuation_and_batch() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-deepsearch-cache");
+    let ws: PathBuf = tmp.join("ws");
+    let src_dir: PathBuf = ws.join("src");
+    let _: Result<(), io::Error> = fs::create_dir_all(&src_dir);
+    let alpha_path: PathBuf = src_dir.join("alpha.rs");
+    let beta_path: PathBuf = src_dir.join("beta.rs");
+    let delta_path: PathBuf = src_dir.join("delta.rs");
+    let _: Result<(), io::Error> = fs::write(
+        &alpha_path,
+        "pub fn alpha_router() { let mut counter: u32 = 1; counter += 2; }\n",
+    );
+    let _: Result<(), io::Error> = fs::write(&beta_path, "pub fn beta_engine() {}\n");
+    let mut plugin: DeepSearchPlugin = DeepSearchPlugin::create();
+    let first: DeepSearchReport = plugin.run_workspace_deepsearch_cached(&ws, "alpha router", 8);
+    assert_eq!(plugin.cached_file_count(), 2);
+    assert_eq!(first.get_files_scanned(), 2);
+    assert!(!first.get_hits().is_empty());
+    assert_eq!(first.get_hits()[0].get_relative_path(), "src/alpha.rs");
+    let cached_second: DeepSearchReport =
+        plugin.run_workspace_deepsearch_cached(&ws, "beta engine", 8);
+    assert_eq!(plugin.cached_file_count(), 2);
+    assert_eq!(cached_second.get_files_scanned(), 2);
+    assert!(!cached_second.get_hits().is_empty());
+    assert_eq!(
+        cached_second.get_hits()[0].get_relative_path(),
+        "src/beta.rs"
+    );
+    let _: Result<(), io::Error> = fs::write(
+        &beta_path,
+        "pub fn beta_engine() {}\npub fn gamma_quantum_kernel() {}\n",
+    );
+    let _: Result<(), io::Error> = fs::write(&delta_path, "pub fn delta_bridge_service() {}\n");
+    let updated: DeepSearchReport = plugin.run_workspace_deepsearch_cached(&ws, "gamma quantum", 8);
+    assert_eq!(plugin.cached_file_count(), 3);
+    assert_eq!(updated.get_files_scanned(), 3);
+    assert!(!updated.get_hits().is_empty());
+    assert_eq!(updated.get_hits()[0].get_relative_path(), "src/beta.rs");
+    let _: Result<(), io::Error> = fs::remove_file(&delta_path);
+    let after_delete: DeepSearchReport =
+        plugin.run_workspace_deepsearch_cached(&ws, "delta bridge", 8);
+    assert_eq!(plugin.cached_file_count(), 2);
+    assert_eq!(after_delete.get_files_scanned(), 2);
+    assert!(after_delete.get_hits().is_empty());
+    let punct_fallback: DeepSearchReport = plugin.run_workspace_deepsearch_cached(&ws, "+=", 8);
+    assert_eq!(punct_fallback.get_files_scanned(), 2);
+    assert!(!punct_fallback.get_hits().is_empty());
+    assert_eq!(
+        punct_fallback.get_hits()[0].get_relative_path(),
+        "src/alpha.rs"
+    );
+    let batch_queries: [&str; 4] = ["alpha router", "gamma quantum", "+=", ""];
+    let (batch_reports, backend): (Vec<DeepSearchReport>, SparseBackendKind) =
+        plugin.run_workspace_deepsearch_batch(&ws, &batch_queries, 5);
+    assert_eq!(batch_reports.len(), 4);
+    assert_eq!(
+        batch_reports[0].get_hits()[0].get_relative_path(),
+        "src/alpha.rs"
+    );
+    assert_eq!(
+        batch_reports[1].get_hits()[0].get_relative_path(),
+        "src/beta.rs"
+    );
+    assert_eq!(
+        batch_reports[2].get_hits()[0].get_relative_path(),
+        "src/alpha.rs"
+    );
+    assert!(batch_reports[3].get_hits().is_empty());
+    assert!(matches!(
+        backend,
+        SparseBackendKind::CpuSingle | SparseBackendKind::CpuMulti | SparseBackendKind::Gpu
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn command_palette_plugin_matches_bilingual_cjk_and_english_queries() {
+    let candidates: [(&str, &str, &str); 3] = [
+        (
+            "toggle_theme",
+            "Toggle Light/Dark Theme",
+            "switch light dark theme appearance mode",
+        ),
+        (
+            "/remember",
+            "/remember",
+            "long-term memory remember recall preference fact playbook",
+        ),
+        (
+            "/deepsearch",
+            "/deepsearch",
+            "deepsearch workspace code search evidence synthesis",
+        ),
+    ];
+    let theme_hits: Vec<SparseSearchHit> =
+        CommandPalettePlugin::match_natural_language_command("深色模式", &candidates, 3);
+    assert!(!theme_hits.is_empty());
+    assert_eq!(theme_hits[0].get_id(), "toggle_theme");
+    let mem_hits: Vec<SparseSearchHit> =
+        CommandPalettePlugin::match_natural_language_command("长期记忆", &candidates, 3);
+    assert!(!mem_hits.is_empty());
+    assert_eq!(mem_hits[0].get_id(), "/remember");
+    let search_hits: Vec<SparseSearchHit> =
+        CommandPalettePlugin::match_natural_language_command("代码搜索", &candidates, 3);
+    assert!(!search_hits.is_empty());
+    assert_eq!(search_hits[0].get_id(), "/deepsearch");
+    assert!(CommandPalettePlugin::match_natural_language_command("", &candidates, 3).is_empty());
+    assert!(
+        CommandPalettePlugin::match_natural_language_command("theme", &candidates, 0).is_empty()
+    );
+}

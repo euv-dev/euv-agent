@@ -2786,4 +2786,22 @@ impl WorkflowEngine {
             flags: state.flags.clone(),
         }
     }
+
+    /// Performs a deterministic closed-world grounded-fact pre-check against `blackboard` for workflow node short-circuiting or guardrails.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CoordinationBlackboard` - Shared blackboard holding verified workspace facts and associative memory.
+    /// - `&str` - Structured wildcard triple (`S R ?`), claim (`S R O`), or natural-language query to evaluate.
+    ///
+    /// # Returns
+    ///
+    /// - `GroundedPreCheckResult` - Closed-world verdict (`Grounded`, `Uncertain`, `Unknown`, or `Contradicted`) with answer, citations, or conflict diagnostics.
+    #[must_use]
+    pub fn precheck_grounded_fact(
+        blackboard: &CoordinationBlackboard,
+        query: &str,
+    ) -> GroundedPreCheckResult {
+        blackboard.precheck_grounded_fact(query)
+    }
 }

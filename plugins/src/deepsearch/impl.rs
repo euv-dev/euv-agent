@@ -46,7 +46,147 @@ impl DeepSearchPlugin {
         Self {
             manifest,
             last_report: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            cache: DeepSearchWorkspaceCache::default(),
         }
+    }
+
+    /// Returns the number of readable workspace text files currently cached in the incremental index.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Count of cached workspace text files.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn cached_file_count(&self) -> usize {
+        self.get_cache().get_files().len()
+    }
+
+    /// Returns `0` on WebAssembly where local workspace file caching is unavailable.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Always `0` on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn cached_file_count(&self) -> usize {
+        0
+    }
+
+    /// Runs an incrementally cached single-query workspace DeepSearch backed by [`SparseIndexRouter`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Workspace root directory to synchronize and search.
+    /// - `&str` - Search query string.
+    /// - `usize` - Maximum number of deduplicated hits to return.
+    ///
+    /// # Returns
+    ///
+    /// - `DeepSearchReport` - Complete DeepSearch telemetry and ranked evidence citations.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn run_workspace_deepsearch_cached(
+        &mut self,
+        root: &Path,
+        query: &str,
+        max_results: usize,
+    ) -> DeepSearchReport {
+        sync_deepsearch_cache(self.get_mut_cache(), root);
+        let coarse_top_k: usize = max_results
+            .saturating_mul(DEEPSEARCH_COARSE_MULTIPLIER)
+            .max(DEEPSEARCH_COARSE_MIN_CANDIDATES);
+        let shortlist: Vec<SparseSearchHit> = self.get_cache().get_router().query(
+            query.trim(),
+            DEEPSEARCH_COARSE_MIN_OVERLAP,
+            coarse_top_k,
+        );
+        scan_cached_files_for_query(self.get_cache(), query, Some(&shortlist), max_results)
+    }
+
+    /// Runs a zero-I/O DeepSearch stub on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored workspace root path.
+    /// - `&str` - Search query string.
+    /// - `usize` - Maximum number of deduplicated hits requested.
+    ///
+    /// # Returns
+    ///
+    /// - `DeepSearchReport` - Empty-scan report on WebAssembly.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn run_workspace_deepsearch_cached(
+        &mut self,
+        root: &Path,
+        query: &str,
+        max_results: usize,
+    ) -> DeepSearchReport {
+        run_workspace_deepsearch_wasm_stub(root, query, max_results)
+    }
+
+    /// Runs a batch of workspace DeepSearch queries against the incremental sparse index, using desktop GPU acceleration when eligible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Workspace root directory to synchronize once for the batch.
+    /// - `&[&str]` - Ordered slice of query strings.
+    /// - `usize` - Maximum number of deduplicated hits per query.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec<DeepSearchReport>, SparseBackendKind)` - Per-query DeepSearch reports paired with the executed sparse backend.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn run_workspace_deepsearch_batch(
+        &mut self,
+        root: &Path,
+        queries: &[&str],
+        max_results: usize,
+    ) -> (Vec<DeepSearchReport>, SparseBackendKind) {
+        sync_deepsearch_cache(self.get_mut_cache(), root);
+        let coarse_top_k: usize = max_results
+            .saturating_mul(DEEPSEARCH_COARSE_MULTIPLIER)
+            .max(DEEPSEARCH_COARSE_MIN_CANDIDATES);
+        let (batch_hits, backend): (Vec<Vec<SparseSearchHit>>, SparseBackendKind) = self
+            .get_cache()
+            .get_router()
+            .query_batch(queries, DEEPSEARCH_COARSE_MIN_OVERLAP, coarse_top_k);
+        let reports: Vec<DeepSearchReport> = queries
+            .iter()
+            .zip(batch_hits.iter())
+            .map(|(query, hits): (&&str, &Vec<SparseSearchHit>)| {
+                scan_cached_files_for_query(self.get_cache(), query, Some(hits), max_results)
+            })
+            .collect();
+        (reports, backend)
+    }
+
+    /// Runs a zero-I/O batch DeepSearch stub on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Ignored workspace root path.
+    /// - `&[&str]` - Ordered slice of query strings.
+    /// - `usize` - Maximum number of deduplicated hits requested per query.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec<DeepSearchReport>, SparseBackendKind)` - Empty-scan reports paired with [`SparseBackendKind::CpuSingle`].
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn run_workspace_deepsearch_batch(
+        &mut self,
+        root: &Path,
+        queries: &[&str],
+        max_results: usize,
+    ) -> (Vec<DeepSearchReport>, SparseBackendKind) {
+        let reports: Vec<DeepSearchReport> = queries
+            .iter()
+            .map(|query: &&str| run_workspace_deepsearch_wasm_stub(root, query, max_results))
+            .collect();
+        (reports, SparseBackendKind::CpuSingle)
     }
 
     /// Returns a reference to the most recent [`DeepSearchReport`] produced by this plugin.
@@ -210,7 +350,7 @@ impl AgentPlugin for DeepSearchPlugin {
                 Some(VIEW_ID_DEEPSEARCH),
             ));
         }
-        let report: DeepSearchReport = run_workspace_deepsearch(
+        let report: DeepSearchReport = self.run_workspace_deepsearch_cached(
             host.get_workspace_root(),
             query,
             DEFAULT_DEEPSEARCH_MAX_RESULTS,
@@ -257,7 +397,7 @@ impl AgentPlugin for DeepSearchPlugin {
         let max_results: usize = extract_json_usize(args_json, JSON_KEY_DS_MAX_RESULTS)
             .unwrap_or(DEFAULT_DEEPSEARCH_MAX_RESULTS);
         let report: DeepSearchReport =
-            run_workspace_deepsearch(host.get_workspace_root(), &query, max_results);
+            self.run_workspace_deepsearch_cached(host.get_workspace_root(), &query, max_results);
         let blocks: Vec<DynamicUiBlock> = Self::build_report_blocks(&report);
         let payload: String = to_string(&report).unwrap_or_default();
         let _: &mut Self = self.set_last_report(Some(report));

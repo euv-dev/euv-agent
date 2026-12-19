@@ -57,4 +57,9 @@ pub struct ReplayPlugin {
     /// Next monotonic eval sequence number.
     #[get(type(copy))]
     pub(crate) next_eval_seq: u64,
+    /// Associative memory index capturing verified passing evaluations and successful tool spans.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) engram_index: EngramMemoryIndex,
 }

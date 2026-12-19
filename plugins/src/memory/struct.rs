@@ -41,4 +41,14 @@ pub struct MemoryPlugin {
     pub(crate) storage_path: PathBuf,
     /// Active in-memory mirror of persisted memory entries.
     pub(crate) store: MemoryStoreFile,
+    /// Associative sparse-engram memory index synchronized with `store`.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) engram_index: EngramMemoryIndex,
+    /// Most recent contradiction warning produced while storing a memory entry.
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) last_conflict_note: Option<String>,
 }

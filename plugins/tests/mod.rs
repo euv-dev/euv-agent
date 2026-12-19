@@ -23,7 +23,10 @@ use {
         PluginRegistry, SharedToolExecutor,
     },
     euv_agent_protocol::*,
-    euv_agent_runtime::AnalyticsStore,
+    euv_agent_runtime::{
+        AnalyticsStore, EngramRecallHit, GroundedPreCheckResult, GroundedVerdictKind,
+        SparseBackendKind, SparseSearchHit,
+    },
     serde_json::from_str,
 };
 

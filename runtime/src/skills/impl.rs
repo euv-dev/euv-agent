@@ -786,4 +786,34 @@ impl DotAgentsSkillStore {
     ) -> Vec<String> {
         format_budgeted_skill_catalog(discovered, usage, now_epoch_secs, context_window_tokens)
     }
+
+    /// Formats ranked, budgeted Tier 0 skill catalog bullet lines with optional query-aware sparse boosting via [`SparseIndexRouter`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&[SkillMetadata]` - Discovered external Tier 0 skill descriptors.
+    /// - `&SkillUsageStore` - 30-day half-life usage scores and pinned identifiers.
+    /// - `u64` - Reference Unix UTC timestamp in seconds.
+    /// - `u64` - Effective model context window size in tokens.
+    /// - `Option<&str>` - Optional user query or task cue used to prioritize relevant skill descriptions within budget.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Formatted bullet lines preserving overflow entries as name+ID lines.
+    #[must_use]
+    pub fn format_query_routed_skill_catalog(
+        discovered: &[SkillMetadata],
+        usage: &SkillUsageStore,
+        now_epoch_secs: u64,
+        context_window_tokens: u64,
+        query_hint: Option<&str>,
+    ) -> Vec<String> {
+        format_query_routed_skill_catalog(
+            discovered,
+            usage,
+            now_epoch_secs,
+            context_window_tokens,
+            query_hint,
+        )
+    }
 }

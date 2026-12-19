@@ -150,7 +150,7 @@ impl CoordinationBlackboard {
             .cloned()
     }
 
-    /// Publishes or updates a deduplicated verified workspace fact keyed by normalized lowercase key.
+    /// Internal helper publishing a deduplicated fact while observing it into the shared associative memory and sparse SDR index.
     ///
     /// # Arguments
     ///
@@ -160,8 +160,13 @@ impl CoordinationBlackboard {
     ///
     /// # Returns
     ///
-    /// - `BlackboardFact` - Stored deduplicated fact record with assigned revision.
-    pub fn publish_fact(&self, key: &str, value: &str, source_agent: &str) -> BlackboardFact {
+    /// - `(BlackboardFact, Option<String>)` - Stored fact record paired with an optional conflict diagnostic when contradicting an existing grounded fact.
+    fn publish_fact_inner(
+        &self,
+        key: &str,
+        value: &str,
+        source_agent: &str,
+    ) -> (BlackboardFact, Option<String>) {
         let norm_key: String = key.trim().to_ascii_lowercase();
         let clean_val: String = TaskCharter::normalize_single_line(value, 220);
         let clean_src: String = if source_agent.trim().is_empty() {
@@ -174,13 +179,136 @@ impl CoordinationBlackboard {
             && existing.get_value() == &clean_val
             && existing.get_source_agent() == &clean_src
         {
-            return existing.clone();
+            return (existing.clone(), None);
         }
+        let pre_conflict: Option<String> =
+            guard
+                .engram
+                .check_claim_conflict(&norm_key, COORD_FACT_RELATION_IS, &clean_val);
+        let entry_conflict: Option<String> = guard
+            .engram
+            .observe_entry(&norm_key, &clean_src, &clean_val);
+        let _: Option<String> =
+            guard
+                .engram
+                .observe_fact(&norm_key, COORD_FACT_RELATION_IS, &clean_val);
+        let conflict: Option<String> = pre_conflict.or(entry_conflict);
+        let sparse_doc: String = format!("{norm_key} {clean_val}");
+        guard.sparse_router.upsert(&norm_key, &sparse_doc);
+        guard.finding_router.upsert(&norm_key, &clean_val);
         guard.revision = guard.revision.saturating_add(1);
         let rev: u64 = guard.revision;
         let fact: BlackboardFact = BlackboardFact::new(norm_key.clone(), clean_val, clean_src, rev);
         let _: Option<BlackboardFact> = guard.facts.insert(norm_key, fact.clone());
-        fact
+        (fact, conflict)
+    }
+
+    /// Publishes or updates a deduplicated verified workspace fact keyed by normalized lowercase key.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical fact key.
+    /// - `&str` - Compact verified fact value.
+    /// - `&str` - Source agent roster handle.
+    ///
+    /// # Returns
+    ///
+    /// - `BlackboardFact` - Stored deduplicated fact record with assigned revision.
+    pub fn publish_fact(&self, key: &str, value: &str, source_agent: &str) -> BlackboardFact {
+        self.publish_fact_inner(key, value, source_agent).0
+    }
+
+    /// Publishes or updates a verified workspace fact while checking for contradictions against existing grounded blackboard facts.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Canonical fact key.
+    /// - `String` - Compact verified fact value.
+    /// - `String` - Source agent roster handle.
+    ///
+    /// # Returns
+    ///
+    /// - `(BlackboardFact, Option<String>)` - Stored fact record and optional conflict diagnostic when contradicting an existing grounded fact.
+    pub fn publish_fact_guarded(
+        &self,
+        key: String,
+        value: String,
+        source_agent: String,
+    ) -> (BlackboardFact, Option<String>) {
+        self.publish_fact_inner(&key, &value, &source_agent)
+    }
+
+    /// Checks whether a candidate `(subject, relation, object)` claim contradicts an existing grounded fact on this blackboard.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Subject symbol.
+    /// - `&str` - Relation symbol.
+    /// - `&str` - Proposed object symbol.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Conflict description when an existing grounded fact contradicts the claim.
+    #[must_use]
+    pub fn check_claim_conflict(
+        &self,
+        subject: &str,
+        relation: &str,
+        object: &str,
+    ) -> Option<String> {
+        let guard: RwLockReadGuard<'_, CoordinationBlackboardInner> = self.read_inner();
+        guard.engram.check_claim_conflict(subject, relation, object)
+    }
+
+    /// Evaluates a batch of worker findings against published blackboard facts via sparse SDR batch retrieval, flagging strong duplicates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[&str]` - Candidate finding strings reported by one or more workers.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<bool>` - Per-finding boolean flags where `true` indicates a strong duplicate of an already-published blackboard fact.
+    #[must_use]
+    pub fn deduplicate_findings_batch(&self, findings: &[&str]) -> Vec<bool> {
+        if findings.is_empty() {
+            return Vec::new();
+        }
+        let guard: RwLockReadGuard<'_, CoordinationBlackboardInner> = self.read_inner();
+        if guard.finding_router.is_empty() {
+            return vec![false; findings.len()];
+        }
+        let (batch_hits, _): (Vec<Vec<SparseSearchHit>>, SparseBackendKind) = guard
+            .finding_router
+            .query_batch(findings, COORD_DEDUP_MIN_OVERLAP, 1);
+        batch_hits
+            .iter()
+            .zip(findings.iter())
+            .map(|(hits, finding): (&Vec<SparseSearchHit>, &&str)| {
+                if finding.trim().is_empty() {
+                    return false;
+                }
+                hits.first().is_some_and(|hit: &SparseSearchHit| {
+                    hit.get_overlap() >= COORD_DEDUP_MIN_OVERLAP
+                        && hit.get_score_bps() >= COORD_DEDUP_MIN_SCORE_BPS
+                })
+            })
+            .collect()
+    }
+
+    /// Runs a strict closed-world grounded fact pre-check against the shared blackboard memory index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Structured wildcard triple (`S R ?`), claim (`S R O`), or natural-language query.
+    ///
+    /// # Returns
+    ///
+    /// - `GroundedPreCheckResult` - Closed-world verdict (`Grounded`, `Uncertain`, `Unknown`, or `Contradicted`) with answer, citations, or conflict diagnostics.
+    #[must_use]
+    pub fn precheck_grounded_fact(&self, query: &str) -> GroundedPreCheckResult {
+        let guard: RwLockReadGuard<'_, CoordinationBlackboardInner> = self.read_inner();
+        guard.engram.ask_grounded(query)
     }
 
     /// Retrieves a verified fact by key (case-insensitive).
@@ -199,7 +327,7 @@ impl CoordinationBlackboard {
         guard.facts.get(&norm_key).cloned()
     }
 
-    /// Returns up to `limit` relevant facts prioritized by keyword overlap with `query` and recency revision.
+    /// Returns up to `limit` relevant facts prioritized by keyword overlap fused with sparse SDR semantic/CJK overlap and recency revision.
     ///
     /// # Arguments
     ///
@@ -221,7 +349,15 @@ impl CoordinationBlackboard {
             .filter(|w: &&str| w.len() >= 3)
             .map(str::to_string)
             .collect();
-        let mut scored: Vec<(usize, u64, BlackboardFact)> = guard
+        let sparse_hits: Vec<SparseSearchHit> =
+            guard
+                .sparse_router
+                .query(query, COORD_RELEVANT_SPARSE_MIN_OVERLAP, guard.facts.len());
+        let mut sparse_scores: HashMap<String, u16> = HashMap::with_capacity(sparse_hits.len());
+        for hit in sparse_hits.into_iter() {
+            let _: Option<u16> = sparse_scores.insert(hit.get_id().clone(), hit.get_score_bps());
+        }
+        let mut scored: Vec<(u64, u64, BlackboardFact)> = guard
             .facts
             .values()
             .map(|fact: &BlackboardFact| {
@@ -234,11 +370,15 @@ impl CoordinationBlackboard {
                     .iter()
                     .filter(|term: &&String| hay.contains(term.as_str()))
                     .count();
-                (hits, fact.get_revision(), fact.clone())
+                let sparse_bps: u16 = sparse_scores.get(fact.get_key()).copied().unwrap_or(0);
+                let fused_score: u64 = (hits as u64)
+                    .saturating_mul(COORD_RELEVANT_KEYWORD_WEIGHT)
+                    .saturating_add(u64::from(sparse_bps));
+                (fused_score, fact.get_revision(), fact.clone())
             })
             .collect();
         scored.sort_by(
-            |a: &(usize, u64, BlackboardFact), b: &(usize, u64, BlackboardFact)| {
+            |a: &(u64, u64, BlackboardFact), b: &(u64, u64, BlackboardFact)| {
                 b.0.cmp(&a.0)
                     .then_with(|| b.1.cmp(&a.1))
                     .then_with(|| a.2.get_key().cmp(b.2.get_key()))
@@ -247,7 +387,7 @@ impl CoordinationBlackboard {
         scored
             .into_iter()
             .take(limit)
-            .map(|(_, _, fact): (usize, u64, BlackboardFact)| fact)
+            .map(|(_, _, fact): (u64, u64, BlackboardFact)| fact)
             .collect()
     }
 
@@ -268,6 +408,9 @@ impl CoordinationBlackboard {
         let mut guard: RwLockWriteGuard<'_, CoordinationBlackboardInner> = self.write_inner();
         guard.leases.clear();
         guard.facts.clear();
+        guard.engram.clear();
+        guard.sparse_router.clear();
+        guard.finding_router.clear();
         guard.revision = guard.revision.saturating_add(1);
     }
 }

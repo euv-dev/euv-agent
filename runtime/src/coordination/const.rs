@@ -699,3 +699,34 @@ pub(crate) const ERR_TRANSCRIPT_ARCHIVE_UNAVAILABLE: &str =
 /// Guidance returned by `expand_toolset` explaining that top-level `tools` remain frozen and deferred tools are accessed via `tool_search` and `mcp_invoke`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HINT_EXPAND_TOOLSET_DEFERRED: &str = "Top-level tool schemas remain frozen to preserve KV prompt cache; call `tool_search` to inspect schemas and `mcp_invoke` to invoke deferred tools.";
+
+/// Minimum active-bit SDR overlap required before sparse fusion contributes to `tool_search` ranking.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_SPARSE_MIN_OVERLAP: u16 = 5;
+
+/// Minimum basis-point sparse score required before sparse fusion contributes to `tool_search` ranking.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_SPARSE_MIN_SCORE_BPS: u16 = 1_600;
+
+/// Maximum score contribution added by sparse SDR overlap fusion inside `tool_search`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_WEIGHT_SPARSE: f64 = 2.0;
+
+/// Basis-point denominator normalizing `SparseSearchHit::get_score_bps` into `[0.0, 1.0]`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOOL_SEARCH_SPARSE_BPS_DIVISOR: f64 = 10_000.0;
+
+/// Canonical relation symbol used when observing blackboard `(key, value)` facts as grounded triples.
+pub(crate) const COORD_FACT_RELATION_IS: &str = "is";
+
+/// Minimum active-bit SDR overlap required to flag a worker finding as a duplicate of a published fact.
+pub(crate) const COORD_DEDUP_MIN_OVERLAP: u16 = 12;
+
+/// Minimum basis-point sparse score (`65%`) required to flag a worker finding as a duplicate of a published fact.
+pub(crate) const COORD_DEDUP_MIN_SCORE_BPS: u16 = 6_500;
+
+/// Minimum active-bit SDR overlap required for sparse semantic recall inside `relevant_facts`.
+pub(crate) const COORD_RELEVANT_SPARSE_MIN_OVERLAP: u16 = 3;
+
+/// Scaling weight preserving exact keyword-hit precedence over sparse SDR overlap in `relevant_facts`.
+pub(crate) const COORD_RELEVANT_KEYWORD_WEIGHT: u64 = 100_000;

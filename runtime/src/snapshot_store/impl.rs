@@ -269,4 +269,74 @@ impl SessionSnapshotStore {
     pub fn list_transcript_segments(bundle: &ArchivedTranscriptBundle) -> Vec<Value> {
         list_archived_transcript_segments(bundle)
     }
+
+    /// Returns the persistent cross-session verified insight ledger path `<data_dir>/experience.eng`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Persistent agent data directory.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Destination `.eng` ledger path.
+    #[must_use]
+    pub fn experience_ledger_path(data_dir: &Path) -> PathBuf {
+        experience_ledger_file_path(data_dir)
+    }
+
+    /// Observes a verified cross-session insight into `<data_dir>/experience.eng`, returning any contradiction warning and persisting atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Persistent agent data directory.
+    /// - `&str` - Originating conversation thread identifier.
+    /// - `&str` - Logical topic or category label.
+    /// - `&str` - Verified insight text or structured claim.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<String>, String>` - Optional conflict warning when contradicting a prior insight, or validation/persistence error.
+    pub fn record_verified_insight(
+        data_dir: &Path,
+        thread_id: &str,
+        topic: &str,
+        insight: &str,
+    ) -> Result<Option<String>, String> {
+        record_verified_insight(data_dir, thread_id, topic, insight)
+    }
+
+    /// Recalls top-ranked cross-session verified insights persisted in `<data_dir>/experience.eng`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Persistent agent data directory.
+    /// - `&str` - CJK or English recall query.
+    /// - `usize` - Maximum number of hits to return.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EngramRecallHit>` - Ranked cross-session recall hits.
+    #[must_use]
+    pub fn recall_verified_insights(
+        data_dir: &Path,
+        query: &str,
+        top_k: usize,
+    ) -> Vec<EngramRecallHit> {
+        recall_verified_insights(data_dir, query, top_k)
+    }
+
+    /// Evaluates a strict closed-world grounded query against `<data_dir>/experience.eng`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Persistent agent data directory.
+    /// - `&str` - Wildcard triple (`S R ?`), claim (`S R O`), or natural-language query.
+    ///
+    /// # Returns
+    ///
+    /// - `GroundedPreCheckResult` - Grounded answer or explicit abstention/conflict diagnostics.
+    #[must_use]
+    pub fn ask_verified_insight_grounded(data_dir: &Path, query: &str) -> GroundedPreCheckResult {
+        ask_verified_insight_grounded(data_dir, query)
+    }
 }

@@ -323,6 +323,60 @@ impl PrivacyRedactor {
         }
         Ok(())
     }
+
+    /// Exports all facts and episodes from `index` in `format`, scrubbing every field and serialized output with two-pass redaction and strict post-condition verification.
+    ///
+    /// # Arguments
+    ///
+    /// - `&EngramMemoryIndex` - Source associative memory index to export.
+    /// - `EngramExchangeFormat` - Target line-oriented wire format (`Jsonl` or `Tsv`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Verified redacted JSONL or TSV knowledge pack free of configured secrets and private key headers.
+    pub fn export_redacted_engram_pack(
+        &self,
+        index: &EngramMemoryIndex,
+        format: EngramExchangeFormat,
+    ) -> Result<String, String> {
+        let records: Vec<EngramExportRecord> = index.export_records();
+        let mut stats: RedactionStats = RedactionStats::default();
+        let redacted_records: Vec<EngramExportRecord> = records
+            .iter()
+            .map(|record: &EngramExportRecord| {
+                let subject: String = self.redact_text(record.get_subject(), &mut stats);
+                let relation: String = self.redact_text(record.get_relation(), &mut stats);
+                let object: String = self.redact_text(record.get_object(), &mut stats);
+                let text: String = self.redact_text(record.get_text(), &mut stats);
+                let tag: String = self.redact_text(record.get_tag(), &mut stats);
+                EngramExportRecord::new(subject, relation, object, text, tag)
+            })
+            .collect();
+        let serialized: String =
+            EngramMemoryIndex::serialize_export_records(&redacted_records, format)
+                .ok_or_else(|| ERR_ENGRAM_PACK_SERIALIZE.to_string())?;
+        let mut pass2_stats: RedactionStats = RedactionStats::default();
+        let final_output: String = self.redact_text(&serialized, &mut pass2_stats);
+        self.verify_no_known_secrets_remain(&final_output)?;
+        Ok(final_output)
+    }
+
+    /// Imports a JSONL or TSV Engram knowledge pack string into a fresh [`EngramMemoryIndex`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw UTF-8 JSONL or TSV Engram exchange payload.
+    /// - `EngramExchangeFormat` - Wire format of `raw` (`Jsonl` or `Tsv`).
+    ///
+    /// # Returns
+    ///
+    /// - `EngramMemoryIndex` - Populated memory index containing all valid imported records.
+    #[must_use]
+    pub fn import_engram_pack(raw: &str, format: EngramExchangeFormat) -> EngramMemoryIndex {
+        let mut index: EngramMemoryIndex = EngramMemoryIndex::new();
+        let _: usize = index.import_exchange_str(raw, format);
+        index
+    }
 }
 
 /// Static associated API wrappers on `SanitizedExportPayload`.

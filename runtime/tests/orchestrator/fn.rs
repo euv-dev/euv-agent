@@ -1159,3 +1159,56 @@ fn orchestrator_coverage_trait_defaults_conditions_checkpoints_and_runtime() {
         assert_eq!(ret_snap.get_status(), WorkflowStatus::Cancelled);
     }
 }
+
+#[test]
+fn workflow_engine_precheck_grounded_fact_short_circuits_grounded_and_flags_contradictions() {
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let unknown: GroundedPreCheckResult =
+        WorkflowEngine::precheck_grounded_fact(&bb, "release_channel is ?");
+    assert_eq!(unknown.get_verdict(), GroundedVerdictKind::Unknown);
+    let _: BlackboardFact = bb.publish_fact("release_channel", "stable", "ci-bot");
+    let grounded: GroundedPreCheckResult =
+        WorkflowEngine::precheck_grounded_fact(&bb, "release_channel is ?");
+    assert_eq!(grounded.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(grounded.get_answer(), "stable");
+    assert!(!grounded.get_citations().is_empty());
+    let mut graph: WorkflowGraph = WorkflowGraph::new(
+        "wf-grounded-precheck".to_string(),
+        "Grounded Precheck".to_string(),
+    );
+    let _: &mut WorkflowGraph = graph.add_node(text_node("guard"));
+    let engine: WorkflowEngine =
+        WorkflowEngine::new(graph, WorkflowSchedulerConfig::default()).expect("valid graph");
+    let bb_clone: CoordinationBlackboard = bb.clone();
+    let snap: WorkflowSnapshot = engine.run_blocking(WorkflowSyncFnExecutor::shared(
+        move |_: WorkflowExecutionContext| {
+            let check: GroundedPreCheckResult =
+                WorkflowEngine::precheck_grounded_fact(&bb_clone, "release_channel is ?");
+            if check.get_verdict() == GroundedVerdictKind::Grounded {
+                Ok(WorkflowNodeOutput::text(check.get_answer().clone()))
+            } else {
+                Err("ungrounded".to_string())
+            }
+        },
+    ));
+    assert_eq!(snap.get_status(), WorkflowStatus::Succeeded);
+    assert_eq!(
+        snap.node_record("guard")
+            .expect("guard record")
+            .get_output_text(),
+        "stable"
+    );
+    let (_, conflict): (BlackboardFact, Option<String>) = bb.publish_fact_guarded(
+        "release_channel".to_string(),
+        "nightly".to_string(),
+        "ci-bot-2".to_string(),
+    );
+    assert!(conflict.is_some());
+    let contradicted: GroundedPreCheckResult =
+        WorkflowEngine::precheck_grounded_fact(&bb, "release_channel is ?");
+    assert_eq!(
+        contradicted.get_verdict(),
+        GroundedVerdictKind::Contradicted
+    );
+    assert!(!contradicted.get_conflict_detail().is_empty());
+}

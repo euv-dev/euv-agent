@@ -6219,3 +6219,30 @@ fn round10_llm_coverage_repair_wire_tails_compaction_and_subagent_mcp_invoke() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn provider_step_response_precheck_grounded_context_note_emits_only_for_grounded_facts() {
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    assert!(ProviderStepResponse::precheck_grounded_context_note(&bb, "").is_none());
+    assert!(ProviderStepResponse::precheck_grounded_context_note(&bb, "   ").is_none());
+    assert!(
+        ProviderStepResponse::precheck_grounded_context_note(&bb, "deploy_region is ?").is_none()
+    );
+    let _: BlackboardFact = bb.publish_fact("deploy_region", "us-west-2", "ops-agent");
+    let note: String =
+        ProviderStepResponse::precheck_grounded_context_note(&bb, "deploy_region is ?")
+            .expect("grounded fact should produce a cited note");
+    assert!(note.starts_with("[Grounded Memory]"));
+    assert!(note.contains("us-west-2"));
+    assert!(note.contains("bps"));
+    assert!(note.contains("citations:"));
+    let (_, conflict): (BlackboardFact, Option<String>) = bb.publish_fact_guarded(
+        "deploy_region".to_string(),
+        "eu-central-1".to_string(),
+        "ops-agent-2".to_string(),
+    );
+    assert!(conflict.is_some());
+    assert!(
+        ProviderStepResponse::precheck_grounded_context_note(&bb, "deploy_region is ?").is_none()
+    );
+}

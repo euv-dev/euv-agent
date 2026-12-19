@@ -49,6 +49,33 @@ impl CommandPalettePlugin {
             build_first_party_manifest(seed, capabilities, views, commands, Vec::new());
         Self { manifest }
     }
+
+    /// Matches a natural-language or bilingual CJK/English query against `(id, label, keywords)` candidates using [`PaletteSparseMatcher`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - User natural-language command palette query.
+    /// - `&[(&str, &str, &str)]` - Candidate `(id, label, keywords)` tuples.
+    /// - `usize` - Maximum number of top-ranked hits to return.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<SparseSearchHit>` - Ranked candidate hits ordered by sparse overlap relevance.
+    #[must_use]
+    pub fn match_natural_language_command(
+        query: &str,
+        candidates: &[(&str, &str, &str)],
+        top_k: usize,
+    ) -> Vec<SparseSearchHit> {
+        if query.trim().is_empty() || candidates.is_empty() || top_k == 0 {
+            return Vec::new();
+        }
+        let mut matcher: PaletteSparseMatcher = PaletteSparseMatcher::new();
+        for &(id, label, keywords) in candidates.iter() {
+            matcher.register(id, label, keywords);
+        }
+        matcher.match_query(query, top_k)
+    }
 }
 
 /// [`AgentPlugin`] implementation for [`CommandPalettePlugin`].

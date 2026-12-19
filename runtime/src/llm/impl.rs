@@ -1677,6 +1677,24 @@ impl ProviderStepResponse {
     pub fn test_provider_connection(_profile: &ModelProviderProfile) -> ModelConnectionTestResult {
         test_provider_connection(_profile)
     }
+
+    /// Pre-checks `query` against `blackboard`'s grounded memory index and formats a concise cited `[Grounded Memory]` note strictly when verified.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CoordinationBlackboard` - Shared thread blackboard holding verified workspace facts.
+    /// - `&str` - User query or claim to verify against grounded memory.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Cited `[Grounded Memory]` context note strictly for `Grounded` verdicts, or `None` for `Unknown`, `Uncertain`, and `Contradicted`.
+    #[must_use]
+    pub fn precheck_grounded_context_note(
+        blackboard: &CoordinationBlackboard,
+        query: &str,
+    ) -> Option<String> {
+        precheck_grounded_context_note(blackboard, query)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

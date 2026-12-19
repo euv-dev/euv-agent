@@ -669,3 +669,74 @@ fn local_mcp_parser_and_resolver_cover_edge_branches_across_json_yaml_and_toml()
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn progressive_loader_route_tier0_for_query_ranks_en_cjk_skills_rules_and_mcp_without_loading_bodies()
+ {
+    let empty_state: ProgressiveContextState = ProgressiveContextState::new_clean();
+    assert!(ProgressiveLoader::route_tier0_for_query(&empty_state, "rust", 5).is_empty());
+    let ws: PathBuf = make_temp_dir("prog-tier0-route");
+    fs::create_dir_all(ws.join(".cursor/rules")).unwrap();
+    fs::write(
+        ws.join(".cursor/rules/wasm-guide.mdc"),
+        "---\ndescription: WebAssembly wasm32 bulk memory compilation guardrails\nglobs:\n  - \"**/*.rs\"\n---\nNever use inline attributes on cdylib targets.\n",
+    )
+    .unwrap();
+    let en_skill_dir: PathBuf = ws.join(".agents/skills/k8s-deploy");
+    fs::create_dir_all(&en_skill_dir).unwrap();
+    fs::write(
+        en_skill_dir.join("SKILL.md"),
+        "---\nname: k8s-deploy\ndescription: Kubernetes helm rollout cluster deployment verification\n---\n# Body Never Loaded At Tier 0\n",
+    )
+    .unwrap();
+    let zh_skill_dir: PathBuf = ws.join(".agents/skills/db-tuning");
+    fs::create_dir_all(&zh_skill_dir).unwrap();
+    fs::write(
+        zh_skill_dir.join("SKILL.md"),
+        "---\nname: db-tuning\ndescription: 数据库慢查询分析索引优化与事务锁排查\n---\n# Tier 1 CJK Body\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join(".mcp.json"),
+        r#"{"mcpServers":{"blender-lab":{"command":"uvx","args":["blender-mcp","--scene","3d-mesh"]},"disabled-srv":{"command":"node","args":["disabled-only.js"],"disabled":true}}}"#,
+    )
+    .unwrap();
+    let state: ProgressiveContextState = ProgressiveLoader::scan_tier0_metadata(&ws, None);
+    assert_eq!(state.get_total_loaded_tokens(), 0);
+    assert!(state.get_active_skills().is_empty());
+    assert!(ProgressiveLoader::route_tier0_for_query(&state, "   ", 5).is_empty());
+    assert!(ProgressiveLoader::route_tier0_for_query(&state, "kubernetes", 0).is_empty());
+    let en_hits: Vec<SparseSearchHit> =
+        ProgressiveLoader::route_tier0_for_query(&state, "kubernetes helm deployment", 3);
+    assert!(!en_hits.is_empty());
+    assert_eq!(en_hits[0].get_id(), "k8s-deploy");
+    assert!(en_hits[0].get_score_bps() > 0);
+    let zh_hits: Vec<SparseSearchHit> =
+        ProgressiveLoader::route_tier0_for_query(&state, "数据库慢查询索引优化", 3);
+    assert!(!zh_hits.is_empty());
+    assert_eq!(zh_hits[0].get_id(), "db-tuning");
+    let rule_hits: Vec<SparseSearchHit> =
+        ProgressiveLoader::route_tier0_for_query(&state, "wasm32 bulk memory guardrails", 3);
+    assert!(!rule_hits.is_empty());
+    assert!(
+        rule_hits
+            .iter()
+            .any(|hit: &SparseSearchHit| hit.get_id().contains("wasm-guide"))
+    );
+    let mcp_hits: Vec<SparseSearchHit> =
+        ProgressiveLoader::route_tier0_for_query(&state, "blender 3d-mesh scene", 3);
+    assert!(!mcp_hits.is_empty());
+    let expected_mcp_id: String = format!("{TIER0_MCP_ID_PREFIX}blender-lab");
+    assert_eq!(mcp_hits[0].get_id(), &expected_mcp_id);
+    let disabled_mcp_id: String = format!("{TIER0_MCP_ID_PREFIX}disabled-srv");
+    let disabled_hits: Vec<SparseSearchHit> =
+        ProgressiveLoader::route_tier0_for_query(&state, "disabled-only", 5);
+    assert!(
+        disabled_hits
+            .iter()
+            .all(|hit: &SparseSearchHit| hit.get_id() != &disabled_mcp_id)
+    );
+    assert_eq!(state.get_total_loaded_tokens(), 0);
+    assert!(state.get_active_skills().is_empty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

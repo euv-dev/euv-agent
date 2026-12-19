@@ -59,4 +59,24 @@ impl ProgressiveLoader {
     ) -> McpServerSpec {
         resolve_mcp_server_spec(discovered, workspace_root, user_home, &[])
     }
+
+    /// Routes a natural-language or CJK/English query against Tier 0 skill, rule, and MCP metadata without loading Tier 1 bodies.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ProgressiveContextState` - Progressive context state containing Tier 0 skills, rules, and discovered MCP servers.
+    /// - `&str` - User query or task cue in English or CJK.
+    /// - `usize` - Maximum number of top-ranked hits to return.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<SparseSearchHit>` - Ranked Tier 0 skill/rule IDs and `mcp:<name>` server hits ordered by descending overlap.
+    #[must_use]
+    pub fn route_tier0_for_query(
+        state: &ProgressiveContextState,
+        query: &str,
+        top_k: usize,
+    ) -> Vec<SparseSearchHit> {
+        route_tier0_for_query(state, query, top_k)
+    }
 }

@@ -37,6 +37,9 @@ pub const MCP_TOML_BOOL_FALSE: &str = "false";
 /// TOML boolean value that enables an MCP server.
 pub const MCP_TOML_BOOL_TRUE: &str = "true";
 
+/// Namespace prefix applied to discovered MCP server identifiers returned by Tier 0 sparse routing.
+pub const TIER0_MCP_ID_PREFIX: &str = "mcp:";
+
 /// TOML file extension for MCP server configuration files.
 pub(crate) const MCP_EXT_TOML: &str = "toml";
 
@@ -147,3 +150,6 @@ pub(crate) const MCP_HEADER_AUTH: &str = "Authorization";
 
 /// Prefix for bearer authorization header values.
 pub(crate) const MCP_BEARER_PREFIX: &str = "Bearer ";
+
+/// Minimum active-bit overlap required for Tier 0 sparse routing hits.
+pub(crate) const TIER0_ROUTE_MIN_OVERLAP: u16 = 1;

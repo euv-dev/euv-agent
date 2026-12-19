@@ -13,6 +13,7 @@ mod command_exec;
 mod config_store;
 mod coordination;
 mod engine;
+mod engram_index;
 mod http_retry;
 mod llm;
 mod mcp_client;
@@ -40,11 +41,13 @@ mod tests;
 
 pub use {
     a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
-    coordination::*, engine::*, http_retry::*, llm::*, mcp_client::*, omni_tools::*,
-    orchestrator::*, pairing::*, plugin_exec::*, preferences_store::*, privacy_export::*,
-    progressive_loader::*, recovery::*, sandbox::*, scheduler::*, skills::*, snapshot_store::*,
-    swarm_runner::*, sync_lock::*, vision_capture::*, voice::*, workspace::*,
+    coordination::*, engine::*, engram_index::*, http_retry::*, llm::*, mcp_client::*,
+    omni_tools::*, orchestrator::*, pairing::*, plugin_exec::*, preferences_store::*,
+    privacy_export::*, progressive_loader::*, recovery::*, sandbox::*, scheduler::*, skills::*,
+    snapshot_store::*, swarm_runner::*, sync_lock::*, vision_capture::*, voice::*, workspace::*,
 };
+
+pub use sparse_engram::{GroundedVerdictKind, SparseSearchHit};
 
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 use std::ffi::c_int;
@@ -110,9 +113,14 @@ use {
         VAR_ARGS_JSON, VAR_PLUGIN_ID, VAR_WORKSPACE, VAR_WORKSPACE_NAME,
     },
     euv_agent_protocol::*,
-    lombok_macros::{Data, New},
+    lombok_macros::{Data, Getter, GetterMut, New},
     serde::{Deserialize, Serialize},
     serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty, to_value},
+    sparse_engram::{
+        AliasRouter, ComputeBackend, DataFormat, GroundedMemory, GroundedMemoryResult,
+        MemoryExchangeRecord, MemoryRecallHit, TextSparseRouter,
+    },
+    sparse_engram_gpu::WgpuSdrAccelerator,
     tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 #[cfg(not(target_arch = "wasm32"))]
