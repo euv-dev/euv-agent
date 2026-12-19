@@ -1,3 +1,6 @@
+#[cfg(not(target_arch = "wasm32"))]
+use super::*;
+
 /// JSON-RPC protocol version literal `"2.0"`.
 pub const MCP_CLIENT_JSONRPC_VERSION: &str = "2.0";
 
@@ -42,6 +45,92 @@ pub(crate) const MCP_HTTP_HEADER_ACCEPT: &str = "Accept";
 /// HTTP `Mcp-Session-Id` header name used by Streamable HTTP MCP servers.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_HTTP_HEADER_SESSION_ID: &str = "Mcp-Session-Id";
+
+/// HTTP `MCP-Protocol-Version` header name sent after Streamable HTTP negotiation.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_HTTP_HEADER_PROTOCOL_VERSION: &str = "MCP-Protocol-Version";
+
+/// MCP `tools/list` request parameter key for pagination cursor.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CLI_KEY_CURSOR: &str = "cursor";
+
+/// MCP `tools/list` response key returning the next pagination cursor.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_CLI_KEY_NEXT_CURSOR: &str = "nextCursor";
+
+/// Lowercase header name for LSP-style `Content-Length` stdio JSON-RPC framing.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_HEADER_CONTENT_LENGTH: &str = "content-length";
+
+/// Maximum `tools/list` pages followed per discovery call to guard against cyclic cursors.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_TOOLS_LIST_MAX_PAGES: usize = 64;
+
+/// Maximum trailing stderr bytes retained per stdio MCP child process for error diagnostics.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_STDIO_STDERR_TAIL_BYTES: usize = 2_048;
+
+/// Maximum `Content-Length` payload accepted for a single stdio JSON-RPC message (`16 MiB`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_STDIO_MAX_CONTENT_LENGTH: usize = 16 * 1024 * 1024;
+
+/// Environment variable name holding the executable search path.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_ENV_PATH: &str = "PATH";
+
+/// Unix environment variable name holding the user home directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_ENV_HOME: &str = "HOME";
+
+/// Windows environment variable name holding the user home directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_ENV_USERPROFILE: &str = "USERPROFILE";
+
+/// Ordered MCP protocol revisions attempted during `initialize` handshake negotiation.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_PROTO_VERSIONS: [&str; 2] =
+    [MCP_PROTOCOL_VERSION_LATEST, MCP_PROTOCOL_VERSION];
+
+/// Standard Unix system binary directories appended when launching GUI-spawned stdio MCP servers.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const MCP_EXTRA_SYS_BIN_DIRS: [&str; 4] = [
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+];
+
+/// Standard user-home binary directories appended when resolving stdio MCP executables.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_EXTRA_HOME_BIN_DIRS: [&str; 7] = [
+    ".local/bin",
+    ".cargo/bin",
+    ".bun/bin",
+    ".deno/bin",
+    ".docker/bin",
+    ".volta/bin",
+    ".nodenv/shims",
+];
+
+/// Version-manager roots `(root_rel, bin_suffix)` scanned in descending version order.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_VERSIONED_BIN_ROOTS: [(&str, &str); 2] = [
+    (".nvm/versions/node", "bin"),
+    (".fnm/node-versions", "installation/bin"),
+];
+
+/// Executable file extensions checked on Windows when resolving bare MCP commands.
+#[cfg(all(not(target_arch = "wasm32"), windows))]
+pub(crate) const MCP_WIN_CMD_EXTS: [&str; 3] = [".exe", ".cmd", ".bat"];
+
+/// Diagnostic error returned when a stdio MCP server does not reply before the RPC timeout elapses.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_MCP_STDIO_TIMEOUT: &str = "MCP stdio server timed out waiting for response";
+
+/// Diagnostic error returned when a stdio `Content-Length` frame exceeds [`MCP_STDIO_MAX_CONTENT_LENGTH`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_MCP_STDIO_FRAME_TOO_LARGE: &str =
+    "MCP stdio Content-Length frame exceeds maximum allowed size";
 
 /// HTTP `Content-Type` value for JSON-RPC requests.
 #[cfg(not(target_arch = "wasm32"))]
@@ -181,6 +270,36 @@ pub(crate) const MCP_HASH_FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 /// FNV-1a 64-bit prime multiplier used to hash [`McpServerSpec`] transport configuration.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MCP_HASH_FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// Host environment variables safe to inherit into local `stdio` MCP server subprocesses after `env_clear()` (all host secrets are excluded unless explicitly configured in `spec.env`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MCP_STDIO_INHERITED_ENV_ALLOWLIST: [&str; 25] = [
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "TZ",
+    "NO_COLOR",
+    "COLORTERM",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_RUNTIME_DIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "SystemRoot",
+    "COMSPEC",
+    "PATHEXT",
+];
 
 /// Field separator byte injected between hashed [`McpServerSpec`] components.
 #[cfg(not(target_arch = "wasm32"))]

@@ -83,3 +83,52 @@ pub enum AiSubAgentDirectiveAction {
     /// Wait for one or more previously dispatched task IDs.
     Wait,
 }
+
+/// Execution delegation regime selecting solo (`K=1`) vs delegated coordinator/worker routing.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SubAgentExecutionRegime {
+    /// Runs `Solo` when `task_count <= 1` and `Delegated` when `task_count >= 2`.
+    #[default]
+    Auto,
+    /// Executes directly without coordinator/worker indirection overhead.
+    Solo,
+    /// Routes work through the coordinator and scoped sub-agent workers.
+    Delegated,
+}
+
+/// Coarse capability/cost tier inferred from a model identifier for 90/10 pairing recommendations.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SubAgentModelTier {
+    /// Balanced/general-purpose tier when neither small nor frontier markers match.
+    #[default]
+    Standard,
+    /// Lightweight, low-cost, high-throughput tier suited for the ~90% worker volume.
+    Small,
+    /// High-reasoning frontier tier suited for the ~10% coordinator volume.
+    Frontier,
+}
+
+/// Durable delivery watermark state ensuring exactly-once restart delivery of sub-agent outcomes.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SubAgentDeliveryState {
+    /// Task was queued before shutdown and can be recovered cleanly.
+    #[default]
+    Queued,
+    /// Task was actively running when checkpointed.
+    Running,
+    /// Task completed before shutdown and has not yet been delivered to the parent coordinator.
+    CompletedUndelivered,
+    /// Task was interrupted on cold start and has not yet been reported failed once.
+    InterruptedUndelivered,
+    /// Terminal outcome was delivered to the parent coordinator (must never be delivered again).
+    Delivered,
+}

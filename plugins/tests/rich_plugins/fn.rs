@@ -932,3 +932,526 @@ fn computer_use_formats_typed_xa11y_errors_and_executes_without_registry_lock() 
         ComputerUsePlugin::execute_command(&bad_verb, PermissionMode::AutoSafe).unwrap();
     assert!(!verb_res.get_ok());
 }
+
+#[test]
+fn computer_use_snapshot_cache_diff_compact_tree_zoom_safety_and_batch_work() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-cu-p1");
+    let mut plugin: ComputerUsePlugin = ComputerUsePlugin::create();
+    let tools: &[PluginToolSpec] = plugin.manifest().get_tools();
+    assert!(
+        tools
+            .iter()
+            .any(|t: &PluginToolSpec| t.get_name() == TOOL_COMPUTER_USE_BATCH)
+    );
+    assert!(
+        tools
+            .iter()
+            .any(|t: &PluginToolSpec| t.get_name() == TOOL_COMPUTER_USE_ZOOM)
+    );
+    for (kind, wire) in [
+        (ComputerUseActionKind::Press, "press"),
+        (ComputerUseActionKind::Focus, "focus"),
+        (ComputerUseActionKind::Blur, "blur"),
+        (ComputerUseActionKind::Toggle, "toggle"),
+        (ComputerUseActionKind::Select, "select"),
+        (ComputerUseActionKind::Expand, "expand"),
+        (ComputerUseActionKind::Collapse, "collapse"),
+        (ComputerUseActionKind::ShowMenu, "show_menu"),
+        (ComputerUseActionKind::Increment, "increment"),
+        (ComputerUseActionKind::Decrement, "decrement"),
+        (ComputerUseActionKind::ScrollIntoView, "scroll_into_view"),
+        (ComputerUseActionKind::Activate, "activate"),
+        (ComputerUseActionKind::SetValue, "set_value"),
+        (ComputerUseActionKind::TypeText, "type_text"),
+    ] {
+        assert_eq!(kind.as_str(), wire);
+    }
+    let long_val: String = format!("line1\n{}", "x".repeat(MAX_CU_COMPACT_VALUE_CHARS + 10));
+    let initial_nodes: Vec<ComputerUseNodeInfo> = vec![
+        ComputerUseNodeInfo::new(
+            0,
+            "Button".to_string(),
+            "Save's Draft".to_string(),
+            String::new(),
+            vec!["press".to_string()],
+            vec!["ENABLED | FOCUSED".to_string()],
+        ),
+        ComputerUseNodeInfo::new(
+            1,
+            "text_field".to_string(),
+            "Notes".to_string(),
+            long_val,
+            Vec::new(),
+            vec!["required".to_string(), "visible".to_string()],
+        ),
+        ComputerUseNodeInfo::new(
+            1,
+            "button".to_string(),
+            String::new(),
+            String::new(),
+            Vec::new(),
+            vec!["disabled".to_string()],
+        ),
+        ComputerUseNodeInfo::new(
+            1,
+            "button".to_string(),
+            String::new(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+        ),
+    ];
+    let mut cache: ComputerUseSnapshotCache = ComputerUseSnapshotCache::with_capacity(2);
+    let (compact_1, diff_1): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        cache.update_and_diff(42, "Editor", &initial_nodes, DEFAULT_CU_DIFF_MAX_LINES);
+    assert_eq!(compact_1.len(), 4);
+    assert_eq!(compact_1[0].get_ref_id(), "e1");
+    assert_eq!(compact_1[0].get_states(), &vec!["focused".to_string()]);
+    assert_eq!(compact_1[1].get_states(), &vec!["required".to_string()]);
+    assert!(!compact_1[1].get_value().contains('\n'));
+    assert!(compact_1[1].get_value().ends_with("..."));
+    assert_eq!(compact_1[2].get_ref_id(), "e3");
+    assert_eq!(compact_1[3].get_ref_id(), "e4");
+    assert_ne!(
+        compact_1[2].get_fingerprint(),
+        compact_1[3].get_fingerprint()
+    );
+    assert!(diff_1.get_entries().is_empty());
+    assert_eq!(
+        cache.resolve_ref_selector(42, "editor", "e1"),
+        Some("button[name='Save\\'s Draft']".to_string())
+    );
+    assert_eq!(
+        cache.resolve_ref_selector(42, "editor", "E3"),
+        Some("button".to_string())
+    );
+    assert!(cache.resolve_ref_selector(42, "editor", "e99").is_none());
+    assert!(cache.resolve_ref_selector(99, "editor", "e1").is_none());
+    let (tree_text, tree_trunc, tree_rem): (String, bool, usize) =
+        ComputerUseSnapshotCache::render_compact_tree(&compact_1, 2);
+    assert!(tree_trunc);
+    assert_eq!(tree_rem, 2);
+    assert_eq!(tree_text.lines().count(), 2);
+    assert!(tree_text.contains("e1 button \"Save's Draft\" [focused]"));
+    let updated_nodes: Vec<ComputerUseNodeInfo> = vec![
+        initial_nodes[0].clone(),
+        ComputerUseNodeInfo::new(
+            1,
+            "text_field".to_string(),
+            "Notes".to_string(),
+            "Updated".to_string(),
+            Vec::new(),
+            vec!["required".to_string()],
+        ),
+        ComputerUseNodeInfo::new(
+            1,
+            "button".to_string(),
+            "Close".to_string(),
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+        ),
+    ];
+    let (compact_2, diff_2): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        cache.update_and_diff(42, "editor", &updated_nodes, 2);
+    assert_eq!(compact_2[0].get_ref_id(), "e1");
+    assert_eq!(compact_2[1].get_ref_id(), "e2");
+    assert_eq!(compact_2[2].get_ref_id(), "e5");
+    assert!(diff_2.get_truncated());
+    assert_eq!(diff_2.get_remaining_count(), 2);
+    assert!(diff_2.get_text().contains("- "));
+    let (_, _): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        cache.update_and_diff(43, "Browser", &[], DEFAULT_CU_DIFF_MAX_LINES);
+    let (_, _): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        cache.update_and_diff(44, "Terminal", &[], DEFAULT_CU_DIFF_MAX_LINES);
+    assert_eq!(cache.get_entries().len(), 2);
+    assert!(cache.resolve_ref_selector(42, "editor", "e1").is_none());
+    let auth_node: ComputerUseNodeInfo = ComputerUseNodeInfo::new(
+        1,
+        "text_field".to_string(),
+        "PIN".to_string(),
+        String::new(),
+        Vec::new(),
+        vec!["password".to_string()],
+    );
+    let auth_esc: ComputerUseEscalation = ComputerUsePlugin::classify_safety_boundary(
+        "text_field[name='PIN']",
+        ComputerUseActionKind::TypeText,
+        Some(&auth_node),
+    )
+    .expect("password field escalates");
+    assert_eq!(
+        auth_esc.get_boundary(),
+        ComputerUseSafetyBoundary::Authentication
+    );
+    assert_eq!(auth_esc.get_status(), CU_STATUS_REQUIRES_CONFIRMATION);
+    let pay_esc: ComputerUseEscalation = ComputerUsePlugin::classify_safety_boundary(
+        "button[name='Proceed to Checkout']",
+        ComputerUseActionKind::Press,
+        None,
+    )
+    .expect("checkout escalates");
+    assert_eq!(pay_esc.get_boundary(), ComputerUseSafetyBoundary::Payment);
+    let del_esc: ComputerUseEscalation = ComputerUsePlugin::classify_safety_boundary(
+        "button[name='Delete Account']",
+        ComputerUseActionKind::Press,
+        None,
+    )
+    .expect("delete escalates");
+    assert_eq!(
+        del_esc.get_boundary(),
+        ComputerUseSafetyBoundary::IrreversibleAction
+    );
+    assert!(
+        ComputerUsePlugin::classify_safety_boundary(
+            "text_field[name='Password']",
+            ComputerUseActionKind::Focus,
+            None,
+        )
+        .is_none()
+    );
+    assert!(
+        ComputerUsePlugin::classify_safety_boundary(
+            "text_field[name='Submit query']",
+            ComputerUseActionKind::TypeText,
+            None,
+        )
+        .is_none()
+    );
+    assert!(
+        ComputerUsePlugin::classify_safety_boundary(
+            "button[name='Cancel']",
+            ComputerUseActionKind::Press,
+            None,
+        )
+        .is_none()
+    );
+    let (_, _): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        plugin.get_mut_snapshot_cache().update_and_diff(
+            7,
+            "Demo",
+            &[
+                ComputerUseNodeInfo::new(
+                    0,
+                    "button".to_string(),
+                    "Next".to_string(),
+                    String::new(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                auth_node,
+            ],
+            DEFAULT_CU_DIFF_MAX_LINES,
+        );
+    let empty_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &[],
+        PermissionMode::AutoSafe,
+        |_: &str, _: ComputerUseActionKind, _: Option<&str>| Ok(()),
+        || None,
+    );
+    assert!(!empty_batch.get_ok());
+    assert_eq!(empty_batch.get_total_count(), 0);
+    let ro_step: ComputerUseBatchStep = ComputerUseBatchStep::new(
+        "button[name='Next']".to_string(),
+        String::new(),
+        ComputerUseActionKind::Press,
+    );
+    let ro_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &[ro_step],
+        PermissionMode::PlanReadOnly,
+        |_: &str, _: ComputerUseActionKind, _: Option<&str>| Ok(()),
+        || None,
+    );
+    assert!(!ro_batch.get_ok());
+    assert_eq!(ro_batch.get_executed_count(), 0);
+    assert_eq!(ro_batch.try_get_failed_index(), Some(0));
+    let mut ran: Vec<String> = Vec::new();
+    let ref_step: ComputerUseBatchStep = ComputerUseBatchStep::new(
+        String::new(),
+        "e1".to_string(),
+        ComputerUseActionKind::Press,
+    );
+    let ok_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &[ref_step],
+        PermissionMode::AutoSafe,
+        |sel: &str, _: ComputerUseActionKind, _: Option<&str>| {
+            ran.push(sel.to_string());
+            Ok(())
+        },
+        || {
+            Some(vec![ComputerUseNodeInfo::new(
+                0,
+                "button".to_string(),
+                "Next".to_string(),
+                "done".to_string(),
+                Vec::new(),
+                Vec::new(),
+            )])
+        },
+    );
+    assert!(ok_batch.get_ok());
+    assert_eq!(ok_batch.get_executed_count(), 1);
+    assert_eq!(ran, vec!["button[name='Next']".to_string()]);
+    assert!(ok_batch.get_diff_text().contains("~ e1"));
+    assert!(ok_batch.try_get_failed_index().is_none());
+    let mut stop_ran: Vec<String> = Vec::new();
+    let stop_steps: Vec<ComputerUseBatchStep> = vec![
+        ComputerUseBatchStep::new(
+            "b1".to_string(),
+            String::new(),
+            ComputerUseActionKind::Press,
+        ),
+        ComputerUseBatchStep::new(
+            "b2".to_string(),
+            String::new(),
+            ComputerUseActionKind::Press,
+        ),
+        ComputerUseBatchStep::new(
+            "b3".to_string(),
+            String::new(),
+            ComputerUseActionKind::Press,
+        ),
+    ];
+    let stop_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &stop_steps,
+        PermissionMode::AutoSafe,
+        |sel: &str, _: ComputerUseActionKind, _: Option<&str>| {
+            stop_ran.push(sel.to_string());
+            if sel == "b2" {
+                Err("boom".to_string())
+            } else {
+                Ok(())
+            }
+        },
+        || None,
+    );
+    assert!(!stop_batch.get_ok());
+    assert_eq!(stop_batch.get_executed_count(), 2);
+    assert_eq!(stop_batch.try_get_failed_index(), Some(1));
+    assert_eq!(stop_ran, vec!["b1".to_string(), "b2".to_string()]);
+    let mut esc_ran: Vec<String> = Vec::new();
+    let esc_steps: Vec<ComputerUseBatchStep> = vec![
+        ComputerUseBatchStep::new(
+            "b1".to_string(),
+            String::new(),
+            ComputerUseActionKind::Press,
+        ),
+        ComputerUseBatchStep::new(
+            "button[name='Delete Account']".to_string(),
+            String::new(),
+            ComputerUseActionKind::Press,
+        ),
+        ComputerUseBatchStep::new(
+            "b3".to_string(),
+            String::new(),
+            ComputerUseActionKind::Press,
+        ),
+    ];
+    let esc_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &esc_steps,
+        PermissionMode::AutoSafe,
+        |sel: &str, _: ComputerUseActionKind, _: Option<&str>| {
+            esc_ran.push(sel.to_string());
+            Ok(())
+        },
+        || None,
+    );
+    assert!(!esc_batch.get_ok());
+    assert!(esc_batch.get_requires_confirmation());
+    assert_eq!(esc_batch.get_executed_count(), 1);
+    assert_eq!(esc_batch.try_get_failed_index(), Some(1));
+    assert!(esc_batch.try_get_escalation().is_some());
+    assert_eq!(esc_ran, vec!["b1".to_string()]);
+    let mut confirmed_step: ComputerUseBatchStep = ComputerUseBatchStep::new(
+        "button[name='Delete Account']".to_string(),
+        String::new(),
+        ComputerUseActionKind::Press,
+    );
+    let _: &mut ComputerUseBatchStep = confirmed_step
+        .set_value(Some("ok".to_string()))
+        .set_confirmed(true);
+    let conf_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &[confirmed_step],
+        PermissionMode::AutoSafe,
+        |_: &str, _: ComputerUseActionKind, _: Option<&str>| Ok(()),
+        || None,
+    );
+    assert!(conf_batch.get_ok());
+    let bad_ref_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &[ComputerUseBatchStep::new(
+            String::new(),
+            "e404".to_string(),
+            ComputerUseActionKind::Press,
+        )],
+        PermissionMode::AutoSafe,
+        |_: &str, _: ComputerUseActionKind, _: Option<&str>| Ok(()),
+        || None,
+    );
+    assert!(!bad_ref_batch.get_ok());
+    let empty_sel_batch: ComputerUseBatchOutcome = plugin.execute_batch_with(
+        (7, "Demo"),
+        &[ComputerUseBatchStep::new(
+            String::new(),
+            String::new(),
+            ComputerUseActionKind::Press,
+        )],
+        PermissionMode::AutoSafe,
+        |_: &str, _: ComputerUseActionKind, _: Option<&str>| Ok(()),
+        || None,
+    );
+    assert!(!empty_sel_batch.get_ok());
+    assert!(ComputerUseZoomBounds::clamp((0, 0, 10, 10), (0, 100), 2).is_none());
+    assert!(ComputerUseZoomBounds::clamp((0, 0, 10, 10), (100, 0), 2).is_none());
+    let zb: ComputerUseZoomBounds =
+        ComputerUseZoomBounds::clamp((10, 20, 50, 40), (200, 100), 2).expect("valid zoom bounds");
+    assert_eq!(zb.get_output_width(), 100);
+    assert_eq!(zb.get_output_height(), 80);
+    assert_eq!(zb.map_point_to_source(5, 7), (12, 23));
+    assert_eq!(zb.map_point_to_source(999, 999), (59, 59));
+    let zb_max: ComputerUseZoomBounds =
+        ComputerUseZoomBounds::clamp((u32::MAX, u32::MAX, u32::MAX, u32::MAX), (100, 80), 99)
+            .expect("clamped overflow bounds");
+    assert_eq!(zb_max.get_x(), 99);
+    assert_eq!(zb_max.get_y(), 79);
+    assert_eq!(zb_max.get_width(), 1);
+    assert_eq!(zb_max.get_height(), 1);
+    assert_eq!(zb_max.get_scale(), CU_ZOOM_MAX_SCALE);
+    let zb_step: ComputerUseZoomBounds =
+        ComputerUseZoomBounds::clamp((0, 0, 0, 0), (1500, 100), 4).expect("step down zoom");
+    assert_eq!(zb_step.get_scale(), 1);
+    let mut host: PluginHostContext = PluginHostContext::create(
+        tmp.clone(),
+        PermissionMode::AutoSafe,
+        Arc::new(NoopExternalToolExecutor),
+    );
+    let zoom_req: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_ZOOM_ALIAS.to_string(),
+        r#"{"x":10,"y":20,"width":40,"height":30,"frame_width":200,"frame_height":100,"scale":3}"#
+            .to_string(),
+    );
+    let zoom_res: PluginToolCallResult = plugin.handle_tool_call(&zoom_req, &mut host).unwrap();
+    assert!(zoom_res.get_ok());
+    let parsed_zoom: ComputerUseZoomBounds = from_str(zoom_res.get_output()).unwrap();
+    assert_eq!(parsed_zoom.get_scale(), 3);
+    assert_eq!(parsed_zoom.get_output_width(), 120);
+    let zoom_bad: PluginToolCallResult = plugin
+        .handle_tool_call(
+            &PluginToolCallRequest::new(
+                TOOL_COMPUTER_USE_ZOOM.to_string(),
+                r#"{"frame_width":0,"frame_height":100}"#.to_string(),
+            ),
+            &mut host,
+        )
+        .unwrap();
+    assert!(!zoom_bad.get_ok());
+    let zoom_bad_json: PluginToolCallResult = plugin
+        .handle_tool_call(
+            &PluginToolCallRequest::new(TOOL_COMPUTER_USE_ZOOM.to_string(), "{".to_string()),
+            &mut host,
+        )
+        .unwrap();
+    assert!(!zoom_bad_json.get_ok());
+    let batch_esc_req: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_BATCH_ALIAS.to_string(),
+        r#"{"steps":[{"selector":"button[name='Delete Account']","action":"press"}]}"#.to_string(),
+    );
+    let batch_esc_res: PluginToolCallResult =
+        plugin.handle_tool_call(&batch_esc_req, &mut host).unwrap();
+    assert!(!batch_esc_res.get_ok());
+    let parsed_batch: ComputerUseBatchOutcome = from_str(batch_esc_res.get_output()).unwrap();
+    assert!(parsed_batch.get_requires_confirmation());
+    assert!(
+        plugin
+            .last_report_ref()
+            .and_then(ComputerUseReport::try_get_escalation)
+            .is_some()
+    );
+    for bad_args in [
+        "{",
+        "{}",
+        r#"{"steps":[]}"#,
+        r#"{"steps":[{}]}"#,
+        r#"{"steps":[{"action":"nope"}]}"#,
+    ] {
+        let res: PluginToolCallResult = plugin
+            .handle_tool_call(
+                &PluginToolCallRequest::new(
+                    TOOL_COMPUTER_USE_BATCH.to_string(),
+                    bad_args.to_string(),
+                ),
+                &mut host,
+            )
+            .unwrap();
+        assert!(!res.get_ok());
+    }
+    let act_esc_req: PluginToolCallRequest = PluginToolCallRequest::new(
+        TOOL_COMPUTER_USE_ACT.to_string(),
+        r#"{"selector":"button[name='Delete Account']","action":"press"}"#.to_string(),
+    );
+    let act_esc_res: PluginToolCallResult =
+        plugin.handle_tool_call(&act_esc_req, &mut host).unwrap();
+    assert!(!act_esc_res.get_ok());
+    let parsed_act: ComputerUseReport = from_str(act_esc_res.get_output()).unwrap();
+    assert!(parsed_act.get_requires_confirmation());
+    assert_eq!(
+        parsed_act.try_get_escalation().unwrap().get_boundary(),
+        ComputerUseSafetyBoundary::IrreversibleAction
+    );
+    let (_, _): (Vec<ComputerUseCompactNode>, ComputerUseSemanticDiff) =
+        plugin.get_mut_snapshot_cache().update_and_diff(
+            77,
+            "Vault",
+            &[ComputerUseNodeInfo::new(
+                0,
+                "text_field".to_string(),
+                "PIN".to_string(),
+                String::new(),
+                Vec::new(),
+                vec!["password".to_string()],
+            )],
+            DEFAULT_CU_DIFF_MAX_LINES,
+        );
+    let act_ref_esc: PluginToolCallResult = plugin
+        .handle_tool_call(
+            &PluginToolCallRequest::new(
+                TOOL_COMPUTER_USE_ACT.to_string(),
+                r#"{"app_name":"Vault","pid":77,"ref":"e1","action":"type_text","value":"1234"}"#
+                    .to_string(),
+            ),
+            &mut host,
+        )
+        .unwrap();
+    assert!(!act_ref_esc.get_ok());
+    let parsed_ref_act: ComputerUseReport = from_str(act_ref_esc.get_output()).unwrap();
+    assert!(parsed_ref_act.get_requires_confirmation());
+    assert_eq!(
+        parsed_ref_act.try_get_escalation().unwrap().get_boundary(),
+        ComputerUseSafetyBoundary::Authentication
+    );
+    let act_bad_ref: PluginToolCallResult = plugin
+        .handle_tool_call(
+            &PluginToolCallRequest::new(
+                TOOL_COMPUTER_USE_ACT.to_string(),
+                r#"{"ref":"e999","action":"press"}"#.to_string(),
+            ),
+            &mut host,
+        )
+        .unwrap();
+    assert!(!act_bad_ref.get_ok());
+    assert!(
+        plugin
+            .handle_tool_call(
+                &PluginToolCallRequest::new("unrelated_tool".to_string(), "{}".to_string()),
+                &mut host,
+            )
+            .is_none()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}

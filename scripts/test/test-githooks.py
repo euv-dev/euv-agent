@@ -115,7 +115,7 @@ class AgentGitHooksTests(unittest.TestCase):
         self.write("../hyperlane/.gitignore", "ignored/\n")
         self.write("../hyperlane/constant/src/common/const.rs", "pub const GB_4: u64 = 4294967296;\n")
         self.write("../hyperlane/constant/src/common/sibling-fixture.txt", "hyperlane committed\n")
-        for script in ("scripts/test/test-githooks.py", "scripts/test/test-package-version.py", "scripts/test/test-android-cargo.py", "scripts/test/test-cache-cargo.py", "scripts/test/test-staged-snapshot.py", "scripts/test/test-workspace-tests.py"):
+        for script in ("scripts/test/test-githooks.py", "scripts/test/test-package-version.py", "scripts/test/test-android-cargo.py", "scripts/test/test-mobile-host-scripts.py", "scripts/test/test-cache-cargo.py", "scripts/test/test-staged-snapshot.py", "scripts/test/test-workspace-tests.py"):
             name = Path(script).name
             self.write(
                 script,
@@ -271,8 +271,8 @@ class AgentGitHooksTests(unittest.TestCase):
             "package-android",
             "package-native",
             "package-web-wasm",
-            "package-ios-sim",
-            "package-ios-targets",
+            "package-macos",
+            "package-ios",
             "release",
         ):
             job = re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
@@ -280,6 +280,8 @@ class AgentGitHooksTests(unittest.TestCase):
             self.assertNotIn("ref: ${{ github.ref }}", job, name)
         for wf in sorted(RUST_WORKFLOW.parent.glob("*.yml")):
             self.assertNotIn("fail-fast: false", wf.read_text(encoding="utf-8"), wf.name)
+        self.assertEqual(workflow.count("runs-on: macos-latest"), 2)
+        self.assertNotIn("os: macos-latest", workflow)
 
     def test_release_never_replaces_an_existing_version(self) -> None:
         repo = "euv-agent"
@@ -487,6 +489,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-githooks.py",
             "test-package-version.py",
             "test-android-cargo.py",
+            "test-mobile-host-scripts.py",
             "ui_verify.py agent --agent-root . --suite quick",
             "cargo clippy --workspace --all-targets -- -D warnings",
             "cargo test --profile fast -p euv-agent-app --lib -- --nocapture --test-threads=1",
@@ -518,6 +521,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-githooks.py",
             "test-package-version.py",
             "test-android-cargo.py",
+            "test-mobile-host-scripts.py",
             "ui_verify.py agent --agent-root . --suite quick",
             "cargo clippy --workspace --all-targets",
             "cargo test --profile fast -p euv-agent-app --lib",
@@ -758,7 +762,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "python3 -B scripts/package_version.py",
             "bash -n .githooks/pre-commit",
             "bash -n .githooks/commit-msg",
-            "python3 scripts/test/test-githooks.py",
+            "python3 -B scripts/test/test-githooks.py",
             "python3 -B scripts/test/test-package-version.py",
             "cargo clippy --workspace --all-targets -- -D warnings",
             "python3 -B scripts/test/workspace_tests.py fast",
@@ -770,6 +774,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "--inc-branch-threshold 70",
             "-- --test-threads=1",
             "python3 -B scripts/test/test-android-cargo.py",
+            "python3 -B scripts/test/test-mobile-host-scripts.py",
             "timeout-minutes: 20\n        run: python3 -B ../euv/scripts/test/ui_verify.py agent",
             "python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json --timeout 900",
             "path: euv-agent/target/ui/quick.json",
@@ -781,7 +786,7 @@ class AgentGitHooksTests(unittest.TestCase):
         )
         for fragment in required:
             self.assertIn(fragment, workflow, f"workflow missing {fragment}")
-        for fragment in ("package_version.py", "test-package-version.py", "test-android-cargo.py", "android_cargo.py", "armv7-linux-androideabi", "wasm32-unknown-unknown"):
+        for fragment in ("package_version.py", "test-package-version.py", "test-android-cargo.py", "test-mobile-host-scripts.py", "android_cargo.py", "armv7-linux-androideabi", "wasm32-unknown-unknown"):
             self.assertIn(fragment, hook)
         self.assertIn("cargo install --force crate-cli", workflow)
         self.assertIn("\n  build:\n", workflow)

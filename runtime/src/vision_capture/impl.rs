@@ -371,4 +371,82 @@ impl LiveVisionFrame {
     pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
         decode_base64_standard(input)
     }
+
+    /// Crops and magnifies a straight-RGBA8 frame buffer using bounds-clamped coordinates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source straight-RGBA8 pixel buffer (`frame_w * frame_h * 4` bytes).
+    /// - `u32` - Source frame width in pixels.
+    /// - `u32` - Source frame height in pixels.
+    /// - `VisionZoomRegion` - Requested crop rectangle in source pixels.
+    /// - `u32` - Requested integer magnification factor (`1..=4`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VisionZoomResult>` - Magnified RGBA8 crop with reverse-mapping metadata, or `None` when invalid.
+    #[must_use]
+    pub fn crop_and_zoom_rgba(
+        rgba: &[u8],
+        frame_w: u32,
+        frame_h: u32,
+        region: VisionZoomRegion,
+        requested_scale: u32,
+    ) -> Option<VisionZoomResult> {
+        crop_and_zoom_rgba(rgba, frame_w, frame_h, region, requested_scale)
+    }
+
+    /// Crops and magnifies this frame's `rgba_preview` buffer when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `VisionZoomRegion` - Requested crop rectangle in preview pixel coordinates.
+    /// - `u32` - Requested integer magnification factor (`1..=4`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VisionZoomResult>` - Magnified crop or `None` when `rgba_preview` is unavailable.
+    #[must_use]
+    pub fn crop_and_zoom(
+        &self,
+        region: VisionZoomRegion,
+        requested_scale: u32,
+    ) -> Option<VisionZoomResult> {
+        if !self.has_rgba_preview() {
+            return None;
+        }
+        crop_and_zoom_rgba(
+            self.get_rgba_preview(),
+            self.get_preview_width(),
+            self.get_preview_height(),
+            region,
+            requested_scale,
+        )
+    }
+}
+
+/// Coordinate reverse-mapping helpers for [`VisionZoomResult`].
+impl VisionZoomResult {
+    /// Maps a pixel coordinate inside the magnified crop back to the source frame without panicking.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Horizontal pixel offset inside the zoomed image.
+    /// - `u32` - Vertical pixel offset inside the zoomed image.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - Clamped `(source_x, source_y)` coordinate inside the original frame.
+    #[must_use]
+    pub fn map_point_to_source(&self, zoom_x: u32, zoom_y: u32) -> (u32, u32) {
+        let eff_scale: u32 = self.get_scale().max(1);
+        let max_dx: u32 = self.get_source_width().saturating_sub(1);
+        let max_dy: u32 = self.get_source_height().saturating_sub(1);
+        let dx: u32 = (zoom_x / eff_scale).min(max_dx);
+        let dy: u32 = (zoom_y / eff_scale).min(max_dy);
+        (
+            self.get_source_x().saturating_add(dx),
+            self.get_source_y().saturating_add(dy),
+        )
+    }
 }

@@ -398,6 +398,26 @@ pub(crate) fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> 
     }
 }
 
+/// Translates `key` in `locale` and substitutes ordered `(placeholder, value)` pairs.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active or preferred UI locale.
+/// - `&str` - Dotted translation key present in `app/assets/locales/*.json`.
+/// - `&[(&str, &str)]` - Placeholder tokens (such as `I18N_PH_COUNT`) and replacement slices.
+///
+/// # Returns
+///
+/// - `String` - Localized template string with all provided placeholder tokens replaced.
+#[must_use]
+pub(crate) fn t_replace(locale: AppLocale, key: &str, pairs: &[(&str, &str)]) -> String {
+    let mut rendered: String = t(locale, key).to_string();
+    for (token, value) in pairs {
+        rendered = rendered.replace(token, value);
+    }
+    rendered
+}
+
 /// Returns the native-script display name of a concrete [`AppLocale`] loaded from embedded JSON.
 ///
 /// # Arguments
@@ -480,6 +500,15 @@ pub(crate) fn localized_plugin_view_title(
         VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS => Some(I18N_KEY_NAV_PEER_BRIDGE),
         VIEW_ID_REPLAY => Some(I18N_KEY_NAV_REPLAY),
         VIEW_ID_COMPUTER_USE => Some(I18N_KEY_NAV_COMPUTER_USE),
+        VIEW_ID_BUILTIN_COMMAND_PALETTE_MODAL => Some(I18N_KEY_PALETTE_TITLE),
+        VIEW_ID_BUILTIN_COMMAND_PALETTE_HEADER => Some(I18N_KEY_VIEW_PALETTE_HEADER),
+        VIEW_ID_BUILTIN_EXPLORER_PANE => Some(I18N_KEY_VIEW_EXPLORER_PANE),
+        VIEW_ID_BUILTIN_EXPLORER_VIEWER => Some(I18N_KEY_VIEW_EXPLORER_VIEWER),
+        VIEW_ID_CORE_MODELS_MODAL => Some(I18N_KEY_PLUGIN_NAME_CORE_MODELS),
+        VIEW_ID_CORE_MODELS_HEADER => Some(I18N_KEY_VIEW_MODELS_HEADER),
+        VIEW_ID_CORE_PERMISSIONS_HEADER => Some(I18N_KEY_PERM_LABEL),
+        VIEW_ID_CORE_THEME_SETTINGS => Some(I18N_KEY_VIEW_THEME_SETTINGS),
+        VIEW_ID_CORE_THEME_HEADER => Some(I18N_KEY_VIEW_THEME_HEADER),
         _ => None,
     };
     if let Some(lookup_key) = key {

@@ -120,11 +120,11 @@ fn end_to_end_pc_mobile_interop_progressive_yolo_clone_edit_and_swarm() {
             .disclosure_tier_of("code-audit"),
         Some(DisclosureTier::Tier2Resource)
     );
-    mobile_state.clone_repository(
-        &bare_repo.to_string_lossy(),
-        Some("cloned-by-mobile".to_string()),
-    );
+    let bare_repo_str: String = bare_repo.to_string_lossy().into_owned();
+    let _: String = pc_state.add_sandbox_read_path(&bare_repo_str).unwrap();
+    mobile_state.clone_repository(&bare_repo_str, Some("cloned-by-mobile".to_string()));
     assert!(pc_ws.join("cloned-by-mobile/README.md").is_file());
+    assert!(pc_state.remove_sandbox_read_path(&bare_repo_str));
     mobile_state.open_file_preview("src/lib.rs");
     assert!(mobile_state.get_code_modal_open().get_untracked());
     assert!(!mobile_state.get_mobile_files_drawer_open().get_untracked());

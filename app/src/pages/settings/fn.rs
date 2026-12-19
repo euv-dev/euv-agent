@@ -5,11 +5,12 @@ use super::*;
 /// # Arguments
 ///
 /// - `DesignScheme` - Built-in `euv-ui` design scheme variant.
+/// - `AppLocale` - Active UI locale for translatable scheme names.
 ///
 /// # Returns
 ///
 /// - `&'static str` - Polished human-readable scheme name.
-fn settings_scheme_label(scheme: DesignScheme) -> &'static str {
+fn settings_scheme_label(scheme: DesignScheme, loc: AppLocale) -> &'static str {
     match scheme {
         DesignScheme::Shadcn => SET_SCHEME_SHADCN,
         DesignScheme::Cupertino => SET_SCHEME_CUPERTINO,
@@ -22,7 +23,7 @@ fn settings_scheme_label(scheme: DesignScheme) -> &'static str {
         DesignScheme::HeroUi => SET_SCHEME_HEROUI,
         DesignScheme::Linear => SET_SCHEME_LINEAR,
         DesignScheme::Mantine => SET_SCHEME_MANTINE,
-        DesignScheme::Monochrome => SET_SCHEME_MONOCHROME,
+        DesignScheme::Monochrome => t(loc, I18N_KEY_COMMON_MONOCHROME),
         DesignScheme::Notion => SET_SCHEME_NOTION,
         DesignScheme::Park => SET_SCHEME_PARK,
         DesignScheme::Radix => SET_SCHEME_RADIX,
@@ -243,9 +244,10 @@ fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeToken
         Width::Size(Length::FitContent)
         Flex::Shrink(FlexFactor::None)
     };
+    let loc: AppLocale = state.active_locale_untracked();
     let switch_btn: NodeId = view! {
         EuvButton {
-            label: SET_BTN_WS_SWITCH.to_string()
+            label: t(loc, I18N_KEY_EXPLORER_SWITCH).to_string()
             tokens: tokens
             small()
             style: switch_btn_style
@@ -263,12 +265,11 @@ fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeToken
     let ws_row: NodeId = view! {
         row {
             style: row_style
-            a11y_label: SET_WS_SWITCH_A11Y.to_string()
+            a11y_label: t(loc, I18N_KEY_EXPLORER_A11Y_SWITCH_WS).to_string()
             { path_host }
             { switch_btn }
         }
     };
-    let loc: AppLocale = state.active_locale_untracked();
     let no_shrink_style: Style = settings_no_shrink_style();
     view! {
         EuvSection {
@@ -399,7 +400,8 @@ fn mount_scheme_swatch_card(
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let label_str: String = settings_scheme_label(scheme).to_string();
+    let loc: AppLocale = state.active_locale_untracked();
+    let label_str: String = settings_scheme_label(scheme, loc).to_string();
     let a11y_str: String = label_str.clone();
     let st_pick: AgentClientState = state.clone();
     let on_pick = move |_: &Event| {
@@ -832,7 +834,7 @@ fn mount_general_tab(
     };
     let reset_icon_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
-        SET_BTN_RESET_DEFAULTS,
+        t(loc, I18N_KEY_SET_BTN_RESET),
         SET_ICON_BTN_PX,
         tokens,
         on_reset,
@@ -927,35 +929,7 @@ fn mount_general_tab(
     }
 }
 
-/// Maps a [`ReleaseUpdatePhase`] to its localized i18n key and semantic badge tone.
-///
-/// # Arguments
-///
-/// - `ReleaseUpdatePhase` - Current updater lifecycle phase.
-///
-/// # Returns
-///
-/// - `(&'static str, EuvTone)` - Translation key and badge tone.
-fn release_phase_badge_spec(phase: ReleaseUpdatePhase) -> (&'static str, EuvTone) {
-    match phase {
-        ReleaseUpdatePhase::Idle => (I18N_KEY_SETTINGS_UPD_PHASE_IDLE, EuvTone::Primary),
-        ReleaseUpdatePhase::Checking => (I18N_KEY_SETTINGS_UPD_PHASE_CHECKING, EuvTone::Primary),
-        ReleaseUpdatePhase::UpToDate => (I18N_KEY_SETTINGS_UPD_PHASE_UP_TO_DATE, EuvTone::Success),
-        ReleaseUpdatePhase::Available => (I18N_KEY_SETTINGS_UPD_PHASE_AVAILABLE, EuvTone::Warning),
-        ReleaseUpdatePhase::Downloading => {
-            (I18N_KEY_SETTINGS_UPD_PHASE_DOWNLOADING, EuvTone::Primary)
-        }
-        ReleaseUpdatePhase::Verifying => (I18N_KEY_SETTINGS_UPD_PHASE_VERIFYING, EuvTone::Primary),
-        ReleaseUpdatePhase::ReadyToInstall => (I18N_KEY_SETTINGS_UPD_PHASE_READY, EuvTone::Success),
-        ReleaseUpdatePhase::AppliedWasm => (I18N_KEY_SETTINGS_UPD_PHASE_APPLIED, EuvTone::Success),
-        ReleaseUpdatePhase::Installing => {
-            (I18N_KEY_SETTINGS_UPD_PHASE_INSTALLING, EuvTone::Success)
-        }
-        ReleaseUpdatePhase::Failed => (I18N_KEY_SETTINGS_UPD_PHASE_FAILED, EuvTone::Destructive),
-    }
-}
-
-/// Builds the reactive status, progress bar, and action buttons for the Settings App Updates section.
+/// Builds the reactive status detail, progress bar, and state-labeled action buttons for the Settings App Updates section.
 ///
 /// # Arguments
 ///
@@ -974,12 +948,12 @@ fn build_settings_update_body(
     loc: AppLocale,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
-    let cur_label: String = format!("v{}", snap.get_current_version());
+    let cur_label: String = format!("v{}", snap.get_current_version().trim_start_matches('v'));
     let target_label: String = ReleaseTarget::current().label();
     let latest_label: String = if snap.get_latest_version().is_empty() {
         t(loc, I18N_KEY_SETTINGS_UPD_NOT_CHECKED).to_string()
     } else {
-        format!("v{}", snap.get_latest_version())
+        format!("v{}", snap.get_latest_version().trim_start_matches('v'))
     };
     let wasm_label: String = if snap.get_wasm_version() == 0 {
         t(loc, I18N_KEY_SETTINGS_UPD_BUILTIN).to_string()
@@ -1005,23 +979,24 @@ fn build_settings_update_body(
     .bordered(true)
     .mount();
     let phase: ReleaseUpdatePhase = snap.get_phase();
-    let (badge_key, badge_tone): (&'static str, EuvTone) = release_phase_badge_spec(phase);
-    let mut status_nodes: Vec<NodeId> =
-        vec![EuvBadge::new(t(loc, badge_key).to_string(), badge_tone, tokens).mount()];
-    if snap.get_sha256_verified() {
-        status_nodes.push(
-            EuvBadge::new(
-                t(loc, I18N_KEY_SETTINGS_UPD_SHA256_OK).to_string(),
-                EuvTone::Success,
-                tokens,
-            )
-            .mount(),
-        );
-    }
-    let summary_text: String = if !snap.get_error().is_empty() {
-        snap.get_error().clone()
+    let mut status_nodes: Vec<NodeId> = Vec::new();
+    let raw_summary: &str = if !snap.get_error().trim().is_empty() {
+        snap.get_error().trim()
     } else {
-        snap.get_detail().clone()
+        snap.get_detail().trim()
+    };
+    let summary_text: String = if snap.get_sha256_verified() && phase != ReleaseUpdatePhase::Failed
+    {
+        let verified_lbl: &str = t(loc, I18N_KEY_SETTINGS_UPD_SHA256_OK);
+        if raw_summary.is_empty() {
+            verified_lbl.to_string()
+        } else if raw_summary.contains(verified_lbl) {
+            raw_summary.to_string()
+        } else {
+            format!("{raw_summary} · {verified_lbl}")
+        }
+    } else {
+        raw_summary.to_string()
     };
     let summary_style: Style = style! {
         Text::Size(Length::Number(12.5))
@@ -1093,6 +1068,8 @@ fn build_settings_update_body(
         };
         let check_label: &str = if phase == ReleaseUpdatePhase::Failed && snap.release().is_none() {
             t(loc, I18N_KEY_SETTINGS_UPD_BTN_RETRY)
+        } else if phase == ReleaseUpdatePhase::UpToDate {
+            t(loc, I18N_KEY_SETTINGS_UPD_PHASE_UP_TO_DATE)
         } else {
             t(loc, I18N_KEY_SETTINGS_UPD_BTN_CHECK)
         };
@@ -1117,7 +1094,15 @@ fn build_settings_update_body(
             }
         };
         action_buttons.push(check_btn);
-        if snap.get_selection().wasm().is_some() {
+        let can_download_update: bool = snap.has_update()
+            && !matches!(
+                phase,
+                ReleaseUpdatePhase::Idle | ReleaseUpdatePhase::UpToDate
+            );
+        if can_download_update
+            && phase != ReleaseUpdatePhase::AppliedWasm
+            && snap.get_selection().wasm().is_some()
+        {
             let st_wasm: AgentClientState = state.clone();
             let on_wasm = move |_: &Event| {
                 st_wasm.start_release_download(ReleaseUpdateKind::WasmDynamic);
@@ -1132,7 +1117,10 @@ fn build_settings_update_body(
                 }
             });
         }
-        if let Some(inst) = snap.get_selection().installer() {
+        if can_download_update
+            && !install_ready
+            && let Some(inst) = snap.get_selection().installer()
+        {
             let st_inst: AgentClientState = state.clone();
             let on_inst = move |_: &Event| {
                 st_inst.start_release_download(ReleaseUpdateKind::Installer);
@@ -1153,6 +1141,32 @@ fn build_settings_update_body(
             });
         }
     } else {
+        let busy_label: String = match phase {
+            ReleaseUpdatePhase::Checking => {
+                format!("{}…", t(loc, I18N_KEY_SETTINGS_UPD_PHASE_CHECKING))
+            }
+            ReleaseUpdatePhase::Verifying => {
+                format!("{}…", t(loc, I18N_KEY_SETTINGS_UPD_PHASE_VERIFYING))
+            }
+            ReleaseUpdatePhase::Downloading => {
+                let base: &str = t(loc, I18N_KEY_SETTINGS_UPD_PHASE_DOWNLOADING);
+                if let Some(pct) = snap.progress_percent() {
+                    format!("{base} {pct}%")
+                } else {
+                    format!("{base}…")
+                }
+            }
+            _ => t(loc, I18N_KEY_SETTINGS_UPD_PHASE_CHECKING).to_string(),
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: busy_label
+                tokens: tokens
+                secondary()
+                small()
+                disabled: true
+            }
+        });
         let st_cancel: AgentClientState = state.clone();
         let on_cancel = move |_: &Event| {
             st_cancel.cancel_release_download();
@@ -1217,24 +1231,32 @@ fn build_settings_update_body(
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let status_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::AlignItems(AlignItems::Center)
-        Flex::Wrap(FlexWrap::Wrap)
-        Space::Gap(Length::Number(SPACE_XS))
-    };
-    let mut actions_row: EuvActionRow = EuvActionRow::new();
-    let _: &mut EuvActionRow = actions_row.set_children(action_buttons);
-    let actions_node: NodeId = actions_row.mount();
-    view! {
-        column {
-            style: body_style
-            { meta_desc }
+    let status_row_nodes: Vec<NodeId> = if status_nodes.is_empty() {
+        Vec::new()
+    } else {
+        let status_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Wrap(FlexWrap::Wrap)
+            Space::Gap(Length::Number(SPACE_XS))
+        };
+        vec![view! {
             row {
                 style: status_row_style
                 ..status_nodes
             }
-            ..progress_nodes
+        }]
+    };
+    let mut actions_row: EuvActionRow = EuvActionRow::new();
+    let _: &mut EuvActionRow = actions_row.set_children(action_buttons);
+    let actions_node: NodeId = actions_row.mount();
+    let mut detail_nodes: Vec<NodeId> = status_row_nodes;
+    detail_nodes.extend(progress_nodes);
+    view! {
+        column {
+            style: body_style
+            { meta_desc }
+            ..detail_nodes
             { actions_node }
         }
     }
@@ -1318,6 +1340,36 @@ fn settings_no_shrink_style() -> Style {
     }
 }
 
+/// Returns a responsive wrapping 2-column `(row_style, cell_style)` pair whose cells stack on narrow viewports below `min_px`.
+///
+/// # Arguments
+///
+/// - `f32` - Minimum logical cell width in pixels before wrapping to a single column.
+///
+/// # Returns
+///
+/// - `(Style, Style)` - Outer flex-wrap row style and inner responsive column cell style.
+#[must_use]
+fn settings_pair_row_styles(min_px: f32) -> (Style, Style) {
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Start)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let cell_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(min_px))
+        Width::Min(Length::Number(min_px))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    (row_style, cell_style)
+}
+
 /// Mounts the Tier-2 New-Session Defaults section configuring workspace, permission mode, and model defaults applied to newly created conversations without mutating existing sessions.
 ///
 /// # Arguments
@@ -1376,7 +1428,7 @@ fn mount_new_session_defaults_section(state: &AgentClientState, tokens: ThemeTok
     let ws_input: NodeId = view! {
         EuvInput {
             value: ws_draft
-            placeholder: SET_NEW_SESSION_WS_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_SETTINGS_NEW_SESSION_WS_PLACEHOLDER).to_string()
             tokens: tokens
             trailing: save_btn
         }
@@ -1392,7 +1444,7 @@ fn mount_new_session_defaults_section(state: &AgentClientState, tokens: ThemeTok
     let model_input: NodeId = view! {
         EuvInput {
             value: model_draft
-            placeholder: SET_NEW_SESSION_MODEL_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_SETTINGS_NEW_SESSION_MODEL_PLACEHOLDER).to_string()
             tokens: tokens
         }
     };
@@ -1407,9 +1459,9 @@ fn mount_new_session_defaults_section(state: &AgentClientState, tokens: ThemeTok
     let perm_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
-                SET_PERM_OPT_ASK.to_string(),
-                SET_PERM_OPT_PLAN.to_string(),
-                SET_PERM_OPT_YOLO.to_string(),
+                t(loc, I18N_KEY_APPROVAL_ASK).to_string(),
+                t(loc, I18N_KEY_PERM_OPT_PLAN).to_string(),
+                t(loc, I18N_KEY_APPROVAL_YOLO).to_string(),
             ]
             selected: perm_idx
             tokens: tokens
@@ -1423,6 +1475,21 @@ fn mount_new_session_defaults_section(state: &AgentClientState, tokens: ThemeTok
             tokens: tokens
         }
     };
+    let (defaults_row_style, defaults_cell_style): (Style, Style) =
+        settings_pair_row_styles(SET_PAIR_WIDE_FIELD_MIN_PX);
+    let model_perm_row: NodeId = view! {
+        row {
+            style: defaults_row_style
+            column {
+                style: defaults_cell_style
+                { model_field }
+            }
+            column {
+                style: defaults_cell_style
+                { perm_field }
+            }
+        }
+    };
     let no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
@@ -1431,8 +1498,7 @@ fn mount_new_session_defaults_section(state: &AgentClientState, tokens: ThemeTok
             tokens: tokens
             style: no_shrink
             { ws_field }
-            { model_field }
-            { perm_field }
+            { model_perm_row }
         }
     }
 }
@@ -1627,10 +1693,17 @@ fn mount_agent_safety_tab(
         } else {
             EuvTone::Neutral
         };
-        let label: String = t(loc, I18N_KEY_SETTINGS_COMPACT_SUMMARY)
-            .replace("{pct}", &pct.to_string())
-            .replace("{thresh}", &thresh.to_string())
-            .replace("{window}", &win_str);
+        let pct_str: String = pct.to_string();
+        let thresh_str: String = thresh.to_string();
+        let label: String = t_replace(
+            loc,
+            I18N_KEY_SETTINGS_COMPACT_SUMMARY,
+            &[
+                (I18N_PH_PCT, pct_str.as_str()),
+                (I18N_PH_THRESH, thresh_str.as_str()),
+                (I18N_PH_WINDOW, win_str.as_str()),
+            ],
+        );
         let badge: NodeId = view! {
             EuvBadge {
                 label: label
@@ -1724,7 +1797,7 @@ fn mount_agent_safety_tab(
     };
     let compact_now_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Replay,
-        SET_BTN_COMPACT_NOW,
+        t(loc, I18N_KEY_SETTINGS_BTN_COMPACT_NOW),
         SET_ICON_BTN_PX,
         tokens,
         on_compact_now,
@@ -1733,10 +1806,9 @@ fn mount_agent_safety_tab(
     let compact_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_SET_SEC_COMPACT).to_string()
-            trailing_actions: vec![compact_now_btn]
+            trailing_actions: vec![ctx_status_host, compact_now_btn]
             tokens: tokens
             style: compact_no_shrink
-            { ctx_status_host }
             { auto_compact_row }
             { numeric_tuning_row }
         }
@@ -1748,7 +1820,7 @@ fn mount_agent_safety_tab(
     let persona_area: NodeId = view! {
         EuvTextarea {
             value: persona_draft
-            placeholder: SET_FIELD_PERSONA_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_SETTINGS_FIELD_PERSONA_PLACEHOLDER).to_string()
             tokens: tokens
             style: area_style
         }
@@ -1771,9 +1843,13 @@ fn mount_agent_safety_tab(
                 EuvTone::Success,
             )
         } else {
+            let count_str: String = trimmed_len.to_string();
             (
-                t(loc, I18N_KEY_SETTINGS_PERSONA_ACTIVE_CHARS)
-                    .replace("{count}", &trimmed_len.to_string()),
+                t_replace(
+                    loc,
+                    I18N_KEY_SETTINGS_PERSONA_ACTIVE_CHARS,
+                    &[(I18N_PH_COUNT, count_str.as_str())],
+                ),
                 EuvTone::Primary,
             )
         };
@@ -1806,7 +1882,7 @@ fn mount_agent_safety_tab(
     };
     let clear_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Trash,
-        SET_BTN_CLEAR_PERSONA,
+        t(loc, I18N_KEY_SETTINGS_BTN_CLEAR_PERSONA),
         SET_ICON_BTN_PX,
         tokens,
         on_clear,
@@ -1815,14 +1891,14 @@ fn mount_agent_safety_tab(
     let persona_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_SET_SEC_PERSONA).to_string()
-            trailing_actions: vec![clear_btn]
+            trailing_actions: vec![status_host, clear_btn]
             tokens: tokens
             style: persona_no_shrink
-            { status_host }
             { persona_field }
         }
     };
     let roles_section: NodeId = mount_subagent_roles_section(state, tokens);
+    let sandbox_section: NodeId = mount_sandbox_workspace_section(state, tokens);
     let col_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -1835,11 +1911,1339 @@ fn mount_agent_safety_tab(
             { persona_section }
             { compact_section }
             { roles_section }
+            { sandbox_section }
         }
     }
 }
 
-/// Mounts the Sub-Agent Role Profiles configuration section inside Settings -> Agent & Safety, enabling creation, editing, toggling, and deletion of multi-role identities callable as sub-agents.
+/// Maps a [`SandboxMode`] variant to its localized `sandbox.mode_*` i18n key.
+///
+/// # Arguments
+///
+/// - `SandboxMode` - Sandbox confinement mode.
+///
+/// # Returns
+///
+/// - `&'static str` - Localization key from `app/src/i18n/const.rs`.
+#[must_use]
+fn sandbox_mode_i18n_key(mode: SandboxMode) -> &'static str {
+    match mode {
+        SandboxMode::ReadOnly => I18N_KEY_SANDBOX_MODE_READ_ONLY,
+        SandboxMode::WorkspaceWrite => I18N_KEY_SANDBOX_MODE_WORKSPACE_WRITE,
+        SandboxMode::Restricted => I18N_KEY_SANDBOX_MODE_RESTRICTED,
+        SandboxMode::FullAccess => I18N_KEY_SANDBOX_MODE_FULL_ACCESS,
+        SandboxMode::Disabled => I18N_KEY_SANDBOX_MODE_DISABLED,
+    }
+}
+
+/// Maps a [`SandboxIsolationLevel`] variant to its localized `sandbox.isolation_*` i18n key.
+///
+/// # Arguments
+///
+/// - `SandboxIsolationLevel` - Honest host isolation boundary reported by the active backend.
+///
+/// # Returns
+///
+/// - `&'static str` - Localization key from `app/src/i18n/const.rs`.
+#[must_use]
+fn sandbox_isolation_i18n_key(level: SandboxIsolationLevel) -> &'static str {
+    match level {
+        SandboxIsolationLevel::OsKernelContainer => I18N_KEY_SANDBOX_ISOLATION_OS_CONTAINER,
+        SandboxIsolationLevel::OsProfile => I18N_KEY_SANDBOX_ISOLATION_OS_PROFILE,
+        SandboxIsolationLevel::ProcessRlimit => I18N_KEY_SANDBOX_ISOLATION_RLIMIT,
+        SandboxIsolationLevel::PolicyOnly => I18N_KEY_SANDBOX_ISOLATION_POLICY_ONLY,
+        SandboxIsolationLevel::None => I18N_KEY_SANDBOX_ISOLATION_NONE,
+    }
+}
+
+/// Returns the 0-based selector pill index matching `policy` (`0=DenyAll`, `1=LoopbackOnly`, `2=AllowHosts`, `3=AllowAll`).
+///
+/// # Arguments
+///
+/// - `&SandboxNetworkPolicy` - Active outbound network egress policy.
+///
+/// # Returns
+///
+/// - `usize` - Selector pill index in `0..=3`.
+#[must_use]
+fn sandbox_network_mode_index(policy: &SandboxNetworkPolicy) -> usize {
+    match policy {
+        SandboxNetworkPolicy::DenyAll => 0,
+        SandboxNetworkPolicy::LoopbackOnly => 1,
+        SandboxNetworkPolicy::AllowHosts(_) => 2,
+        SandboxNetworkPolicy::AllowAll => 3,
+    }
+}
+
+/// Formats the host list of [`SandboxNetworkPolicy::AllowHosts`] as a comma-separated draft string.
+///
+/// # Arguments
+///
+/// - `&SandboxNetworkPolicy` - Active outbound network egress policy.
+///
+/// # Returns
+///
+/// - `String` - Comma-separated hosts or an empty string for other variants.
+#[must_use]
+fn sandbox_network_hosts_text(policy: &SandboxNetworkPolicy) -> String {
+    match policy {
+        SandboxNetworkPolicy::AllowHosts(hosts) => hosts.join(", "),
+        _ => String::new(),
+    }
+}
+
+/// Mounts one editable sandbox path list consisting of a labeled [`EuvInput`] with an inline trailing `Add` button and a reactive list of removable rows.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale for labels, placeholders, and accessibility strings.
+/// - `(&'static str, &'static str, Option<&'static str>)` - Tuple of `(label_key, placeholder_key, optional_empty_key)`.
+/// - `(Signal<String>, Signal<u64>, Signal<String>)` - Tuple of `(draft_input, sandbox_revision, shared_error_notice)`.
+/// - `ThemeTokens` - Active design tokens.
+/// - `(FA, FR, FG)` - Callbacks for `(add_entry, remove_entry, read_entries)`.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted vertical container handle holding the input field and reactive path rows.
+#[must_use]
+fn mount_sandbox_path_list_group<FA, FR, FG>(
+    loc: AppLocale,
+    keys: (&'static str, &'static str, Option<&'static str>),
+    signals: (Signal<String>, Signal<u64>, Signal<String>),
+    tokens: ThemeTokens,
+    ops: (FA, FR, FG),
+) -> NodeId
+where
+    FA: Fn(&str) -> Result<String, String> + 'static,
+    FR: Fn(&str) -> bool + 'static,
+    FG: Fn() -> Vec<String> + 'static,
+{
+    let (label_key, placeholder_key, empty_key): (
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+    ) = keys;
+    let (draft, rev_sig, error_sig): (Signal<String>, Signal<u64>, Signal<String>) = signals;
+    let (add_fn, remove_fn, read_fn): (FA, FR, FG) = ops;
+    let field_lbl: &str = t(loc, label_key);
+    let placeholder_lbl: &str = t(loc, placeholder_key);
+    let add_lbl: &str = t(loc, I18N_KEY_SANDBOX_BTN_ADD);
+    let remove_lbl: &str = t(loc, I18N_KEY_SANDBOX_BTN_REMOVE);
+    let add_rc: Rc<FA> = Rc::new(add_fn);
+    let remove_rc: Rc<FR> = Rc::new(remove_fn);
+    let read_rc: Rc<FG> = Rc::new(read_fn);
+    let on_add = move |_: &Event| {
+        let raw: String = draft.get_untracked();
+        match add_rc(&raw) {
+            Ok(_) => {
+                let _: bool = draft.set_if_changed(String::new());
+                let _: bool = error_sig.set_if_changed(String::new());
+            }
+            Err(err_msg) => {
+                let display_err: String = if err_msg == ERR_WORKSPACE_OUTSIDE_ALLOWED_ROOTS {
+                    t_replace(
+                        loc,
+                        I18N_KEY_SANDBOX_ERR_WORKSPACE_OUTSIDE_ROOTS,
+                        &[(I18N_PH_PATH, raw.trim())],
+                    )
+                } else {
+                    err_msg
+                };
+                let _: bool = error_sig.set_if_changed(display_err);
+            }
+        }
+    };
+    let add_btn: NodeId = mount_pair_fit_pill_btn_with_border(
+        add_lbl.to_string(),
+        format!("{add_lbl}: {field_lbl}"),
+        EuvTone::Primary,
+        tokens,
+        false,
+        on_add,
+    );
+    let input_node: NodeId = view! {
+        EuvInput {
+            value: draft
+            placeholder: placeholder_lbl.to_string()
+            tokens: tokens
+            trailing: add_btn
+        }
+    };
+    let field_node: NodeId = view! {
+        EuvField {
+            label: field_lbl.to_string()
+            error: String::new()
+            control: input_node
+            tokens: tokens
+        }
+    };
+    let build_list = move || -> Vec<NodeId> {
+        let _: u64 = rev_sig.get();
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let pal: ThemePalette = cur_tok.get_palette();
+        let geo: ThemeGeometry = cur_tok.get_geometry();
+        let items: Vec<String> = read_rc();
+        if items.is_empty() {
+            let Some(ek) = empty_key else {
+                return Vec::new();
+            };
+            let empty_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(12.0))
+                Text::Overflow(TextOverflow::Wrap)
+                Text::Color(pal.get_muted_foreground())
+            };
+            return vec![view! {
+                text {
+                    style: empty_style
+                    { t(loc, ek) }
+                }
+            }];
+        }
+        let row_bg: Color = pal.get_secondary();
+        let row_fg: Color = pal.readable_foreground_with(pal.get_foreground(), row_bg);
+        let border_col: Color = pal.get_border();
+        let border_w: f32 = geo.get_border_width();
+        let radius_sm: f32 = geo.get_radius_sm();
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(items.len());
+        for item in items {
+            let item_rm: String = item.clone();
+            let rm_handler: Rc<FR> = Rc::clone(&remove_rc);
+            let rm_a11y: String = format!("{remove_lbl}: {item}");
+            let rm_btn: NodeId = mount_icon_action_btn(
+                AppIconGlyph::Close,
+                &rm_a11y,
+                SET_ICON_BTN_PX,
+                cur_tok,
+                move |_: &Event| {
+                    let _: bool = rm_handler(&item_rm);
+                    let _: bool = error_sig.set_if_changed(String::new());
+                },
+            );
+            let item_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::new(SPACE_XS, SPACE_XS, SPACE_XS, SPACE_SM))
+                Paint::Background(row_bg)
+                Paint::Border(Border::new(border_w, border_col))
+                Paint::Radius(Length::Number(radius_sm))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let item_txt_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Layout::Overflow(Overflow::Hidden)
+                Text::Size(Length::Number(12.0))
+                Text::Overflow(TextOverflow::Ellipsis)
+                Text::Color(row_fg)
+            };
+            nodes.push(view! {
+                row {
+                    style: item_row_style
+                    text {
+                        style: item_txt_style
+                        { item }
+                    }
+                    { rm_btn }
+                }
+            });
+        }
+        nodes
+    };
+    let list_col_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let list_host: NodeId = view! {
+        column {
+            style: list_col_style
+            bind_children: build_list
+        }
+    };
+    let group_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    view! {
+        column {
+            style: group_style
+            { field_node }
+            { list_host }
+        }
+    }
+}
+
+/// Mounts the localized inner [`EuvSection`] for Sandbox & Workspace controls while preserving caller-owned reactive draft signals across locale and theme changes.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `AppLocale` - Active UI locale snapshot.
+/// - `ThemeTokens` - Active design tokens.
+/// - `[Signal<String>; 6]` - Draft signals `[roots, read_only, read_write, denied, allow_hosts, error_notice]`.
+/// - `Signal<Option<SandboxMode>>` - Pending unconfirmed `FullAccess` or `Disabled` mode selection.
+/// - `(Signal<bool>, Signal<bool>)` - Tuple of `(allow_hosts_input_open, require_os_isolation_checked)`.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted `EuvSection` handle.
+#[must_use]
+fn mount_sandbox_workspace_body(
+    state: &AgentClientState,
+    loc: AppLocale,
+    tokens: ThemeTokens,
+    drafts: [Signal<String>; 6],
+    pending_confirm: Signal<Option<SandboxMode>>,
+    flags: (Signal<bool>, Signal<bool>),
+) -> NodeId {
+    let [
+        roots_draft,
+        ro_draft,
+        rw_draft,
+        denied_draft,
+        hosts_draft,
+        error_sig,
+    ]: [Signal<String>; 6] = drafts;
+    let (allow_hosts_open, require_os_checked): (Signal<bool>, Signal<bool>) = flags;
+    let rev_sig: Signal<u64> = state.get_sandbox_revision();
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+    let heading_fg: Color = init_tok.get_palette().readable_foreground_with(
+        init_tok.get_palette().get_foreground(),
+        init_tok.get_palette().get_card(),
+    );
+    let heading_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::Medium)
+        Text::Overflow(TextOverflow::Wrap)
+        Text::Color(heading_fg)
+    };
+    let st_badge: AgentClientState = state.clone();
+    let build_backend_badge = move || -> Vec<NodeId> {
+        let _: u64 = rev_sig.get();
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let snap: SandboxStatusSnapshot = st_badge.sandbox_status_snapshot(0);
+        let caps: &SandboxCapabilities = snap.get_capabilities();
+        let iso: SandboxIsolationLevel = caps.get_isolation_level();
+        let backend_str: &str = caps.get_backend().as_str();
+        let iso_str: &str = t(loc, sandbox_isolation_i18n_key(iso));
+        let cur_mode: SandboxMode = snap.get_policy().get_mode();
+        let tone: EuvTone = if matches!(cur_mode, SandboxMode::FullAccess | SandboxMode::Disabled) {
+            EuvTone::Destructive
+        } else if iso.is_os_enforced() {
+            EuvTone::Success
+        } else {
+            EuvTone::Warning
+        };
+        let label: String = format!("{backend_str} · {iso_str}");
+        vec![view! {
+            EuvBadge {
+                label: label
+                tone: tone
+                tokens: cur_tok
+            }
+        }]
+    };
+    let badge_host_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::One)
+    };
+    let backend_badge_host: NodeId = view! {
+        row {
+            style: badge_host_style
+            a11y_label: t(loc, I18N_KEY_SANDBOX_BACKEND_LABEL).to_string()
+            bind_children: build_backend_badge
+        }
+    };
+    let mode_group_lbl: &str = t(loc, I18N_KEY_SANDBOX_MODE_LABEL);
+    let apply_lbl: &str = t(loc, I18N_KEY_SETTINGS_BTN_APPLY);
+    let cancel_lbl: &str = t(loc, I18N_KEY_SETTINGS_UPD_BTN_CANCEL);
+    let st_mode: AgentClientState = state.clone();
+    let build_mode_panel = move || -> Vec<NodeId> {
+        let _: u64 = rev_sig.get();
+        let pending: Option<SandboxMode> = pending_confirm.get();
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_mode: SandboxMode = st_mode.sandbox_engine().policy().get_mode();
+        let all_modes: [SandboxMode; 5] = [
+            SandboxMode::ReadOnly,
+            SandboxMode::WorkspaceWrite,
+            SandboxMode::Restricted,
+            SandboxMode::FullAccess,
+            SandboxMode::Disabled,
+        ];
+        let mut pills: Vec<NodeId> = Vec::with_capacity(all_modes.len());
+        for mode in all_modes {
+            let is_active: bool = cur_mode == mode;
+            let is_pending: bool = pending == Some(mode);
+            let is_risky: bool = matches!(mode, SandboxMode::FullAccess | SandboxMode::Disabled);
+            let tone: EuvTone = if is_active || is_pending {
+                if is_risky {
+                    EuvTone::Destructive
+                } else {
+                    EuvTone::Primary
+                }
+            } else {
+                EuvTone::Neutral
+            };
+            let mode_lbl: &str = t(loc, sandbox_mode_i18n_key(mode));
+            let a11y: String = format!("{mode_group_lbl}: {mode_lbl}");
+            let st_pick: AgentClientState = st_mode.clone();
+            pills.push(mount_pair_fit_pill_btn(
+                mode_lbl.to_string(),
+                a11y,
+                tone,
+                cur_tok,
+                move |_: &Event| {
+                    let live_mode: SandboxMode = st_pick.sandbox_engine().policy().get_mode();
+                    if is_risky && live_mode != mode {
+                        let _: bool = pending_confirm.set_if_changed(Some(mode));
+                        let _: bool = error_sig.set_if_changed(String::new());
+                        return;
+                    }
+                    let _: bool = pending_confirm.set_if_changed(None);
+                    if live_mode == mode {
+                        return;
+                    }
+                    match st_pick.set_sandbox_mode(mode, false) {
+                        Ok(()) => {
+                            let _: bool = error_sig.set_if_changed(String::new());
+                        }
+                        Err(err_msg) => {
+                            let _: bool = error_sig.set_if_changed(err_msg);
+                        }
+                    }
+                },
+            ));
+        }
+        let pills_wrap_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let mut pills_row_ref: NodeId = NodeId::default();
+        let pills_row: NodeId = view! {
+            row {
+                node_ref: pills_row_ref
+                style: pills_wrap_style
+            }
+        };
+        Context::current().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_children(pills_row_ref, &pills);
+            },
+            (),
+        );
+        let mut out: Vec<NodeId> = vec![pills_row];
+        if let Some(target_mode) = pending {
+            let pal: ThemePalette = cur_tok.get_palette();
+            let geo: ThemeGeometry = cur_tok.get_geometry();
+            let box_bg: Color = pal.get_muted();
+            let box_fg: Color = pal.readable_foreground_with(pal.get_foreground(), box_bg);
+            let target_lbl: &str = t(loc, sandbox_mode_i18n_key(target_mode));
+            let confirm_lbl: String = format!("{apply_lbl}: {target_lbl}");
+            let st_confirm: AgentClientState = st_mode.clone();
+            let confirm_btn: NodeId = mount_pair_fit_pill_btn(
+                confirm_lbl.clone(),
+                confirm_lbl,
+                EuvTone::Destructive,
+                cur_tok,
+                move |_: &Event| {
+                    let _: bool = pending_confirm.set_if_changed(None);
+                    match st_confirm.set_sandbox_mode(target_mode, true) {
+                        Ok(()) => {
+                            let _: bool = error_sig.set_if_changed(String::new());
+                        }
+                        Err(err_msg) => {
+                            let _: bool = error_sig.set_if_changed(err_msg);
+                        }
+                    }
+                },
+            );
+            let cancel_btn: NodeId = mount_pair_fit_pill_btn(
+                cancel_lbl.to_string(),
+                cancel_lbl.to_string(),
+                EuvTone::Neutral,
+                cur_tok,
+                move |_: &Event| {
+                    let _: bool = pending_confirm.set_if_changed(None);
+                },
+            );
+            let hint_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(12.0))
+                Text::Overflow(TextOverflow::Wrap)
+                Text::Color(box_fg)
+            };
+            let btn_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let box_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::all(SPACE_SM))
+                Paint::Background(box_bg)
+                Paint::Border(Border::new(geo.get_border_width(), pal.get_destructive()))
+                Paint::Radius(Length::Number(geo.get_radius_md()))
+                Flex::Shrink(FlexFactor::None)
+            };
+            out.push(view! {
+                column {
+                    style: box_style
+                    text {
+                        style: hint_style
+                        { t(loc, I18N_KEY_SANDBOX_CONFIRM_REQUIRED_HINT) }
+                    }
+                    row {
+                        style: btn_row_style
+                        { confirm_btn }
+                        { cancel_btn }
+                    }
+                }
+            });
+        }
+        out
+    };
+    let group_col_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let mode_group: NodeId = view! {
+        column {
+            style: group_col_style
+            text {
+                style: heading_style
+                { mode_group_lbl }
+            }
+            column {
+                style: group_col_style
+                bind_children: build_mode_panel
+            }
+        }
+    };
+    let st_r_add: AgentClientState = state.clone();
+    let st_r_rm: AgentClientState = state.clone();
+    let st_r_get: AgentClientState = state.clone();
+    let roots_group: NodeId = mount_sandbox_path_list_group(
+        loc,
+        (
+            I18N_KEY_SANDBOX_ALLOWED_ROOTS_LABEL,
+            I18N_KEY_SANDBOX_ALLOWED_ROOTS_PLACEHOLDER,
+            Some(I18N_KEY_SANDBOX_ALLOWED_ROOTS_EMPTY),
+        ),
+        (roots_draft, rev_sig, error_sig),
+        tokens,
+        (
+            move |p: &str| st_r_add.add_allowed_workspace_root(p),
+            move |p: &str| st_r_rm.remove_allowed_workspace_root(p),
+            move || {
+                st_r_get
+                    .get_user_preferences()
+                    .get_untracked()
+                    .get_allowed_workspace_roots()
+                    .clone()
+            },
+        ),
+    );
+    let st_ro_add: AgentClientState = state.clone();
+    let st_ro_rm: AgentClientState = state.clone();
+    let st_ro_get: AgentClientState = state.clone();
+    let ro_group: NodeId = mount_sandbox_path_list_group(
+        loc,
+        (
+            I18N_KEY_SANDBOX_EXTRA_RO_LABEL,
+            I18N_KEY_SANDBOX_EXTRA_RO_PLACEHOLDER,
+            Some(I18N_KEY_SANDBOX_EXTRA_RO_EMPTY),
+        ),
+        (ro_draft, rev_sig, error_sig),
+        tokens,
+        (
+            move |p: &str| st_ro_add.add_sandbox_read_path(p),
+            move |p: &str| st_ro_rm.remove_sandbox_read_path(p),
+            move || {
+                st_ro_get
+                    .get_user_preferences()
+                    .get_untracked()
+                    .get_sandbox_allowed_read_paths()
+                    .clone()
+            },
+        ),
+    );
+    let st_rw_add: AgentClientState = state.clone();
+    let st_rw_rm: AgentClientState = state.clone();
+    let st_rw_get: AgentClientState = state.clone();
+    let rw_group: NodeId = mount_sandbox_path_list_group(
+        loc,
+        (
+            I18N_KEY_SANDBOX_EXTRA_RW_LABEL,
+            I18N_KEY_SANDBOX_EXTRA_RW_PLACEHOLDER,
+            Some(I18N_KEY_SANDBOX_EXTRA_RW_EMPTY),
+        ),
+        (rw_draft, rev_sig, error_sig),
+        tokens,
+        (
+            move |p: &str| st_rw_add.add_sandbox_write_path(p),
+            move |p: &str| st_rw_rm.remove_sandbox_write_path(p),
+            move || {
+                st_rw_get
+                    .get_user_preferences()
+                    .get_untracked()
+                    .get_sandbox_allowed_write_paths()
+                    .clone()
+            },
+        ),
+    );
+    let st_dn_add: AgentClientState = state.clone();
+    let st_dn_rm: AgentClientState = state.clone();
+    let st_dn_get: AgentClientState = state.clone();
+    let denied_group: NodeId = mount_sandbox_path_list_group(
+        loc,
+        (
+            I18N_KEY_SANDBOX_DENIED_PATHS_LABEL,
+            I18N_KEY_SANDBOX_DENIED_PATHS_PLACEHOLDER,
+            None,
+        ),
+        (denied_draft, rev_sig, error_sig),
+        tokens,
+        (
+            move |p: &str| st_dn_add.add_sandbox_denied_path(p),
+            move |p: &str| st_dn_rm.remove_sandbox_denied_path(p),
+            move || {
+                st_dn_get
+                    .get_user_preferences()
+                    .get_untracked()
+                    .get_sandbox_denied_paths()
+                    .clone()
+            },
+        ),
+    );
+    let net_group_lbl: &str = t(loc, I18N_KEY_SANDBOX_NET_LABEL);
+    let st_net: AgentClientState = state.clone();
+    let build_net_pills = move || -> Vec<NodeId> {
+        let _: u64 = rev_sig.get();
+        let hosts_open: bool = allow_hosts_open.get();
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_pol: SandboxPolicy = st_net.sandbox_engine().policy();
+        let selected_idx: usize = if hosts_open {
+            2
+        } else {
+            sandbox_network_mode_index(cur_pol.get_network())
+        };
+        let net_keys: [&'static str; 4] = [
+            I18N_KEY_SANDBOX_NET_DISABLED,
+            I18N_KEY_SANDBOX_NET_LOOPBACK_ONLY,
+            I18N_KEY_SANDBOX_NET_ALLOW_HOSTS,
+            I18N_KEY_SANDBOX_NET_ENABLED,
+        ];
+        let mut pills: Vec<NodeId> = Vec::with_capacity(net_keys.len());
+        for (idx, key) in net_keys.into_iter().enumerate() {
+            let opt_lbl: &str = t(loc, key);
+            let tone: EuvTone = if idx == selected_idx {
+                EuvTone::Primary
+            } else {
+                EuvTone::Neutral
+            };
+            let st_pick: AgentClientState = st_net.clone();
+            pills.push(mount_pair_fit_pill_btn(
+                opt_lbl.to_string(),
+                format!("{net_group_lbl}: {opt_lbl}"),
+                tone,
+                cur_tok,
+                move |_: &Event| match idx {
+                    0 => {
+                        let _: bool = allow_hosts_open.set_if_changed(false);
+                        st_pick.set_sandbox_network_policy(SandboxNetworkPolicy::DenyAll);
+                    }
+                    1 => {
+                        let _: bool = allow_hosts_open.set_if_changed(false);
+                        st_pick.set_sandbox_network_policy(SandboxNetworkPolicy::LoopbackOnly);
+                    }
+                    2 => {
+                        if hosts_draft.get_untracked().trim().is_empty() {
+                            let pol_now: SandboxPolicy = st_pick.sandbox_engine().policy();
+                            let existing: String =
+                                sandbox_network_hosts_text(pol_now.get_network());
+                            if !existing.is_empty() {
+                                let _: bool = hosts_draft.set_if_changed(existing);
+                            }
+                        }
+                        let _: bool = allow_hosts_open.set_if_changed(true);
+                    }
+                    _ => {
+                        let _: bool = allow_hosts_open.set_if_changed(false);
+                        st_pick.set_sandbox_network_policy(SandboxNetworkPolicy::AllowAll);
+                    }
+                },
+            ));
+        }
+        pills
+    };
+    let net_pills_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let hosts_wrap_style = move || -> Style {
+        let show: bool = allow_hosts_open.get();
+        style! {
+            Layout::Display(if show { Display::Flex } else { Display::None })
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Flex::Shrink(FlexFactor::None)
+        }
+    };
+    let st_hosts: AgentClientState = state.clone();
+    let build_hosts_input = move || -> Vec<NodeId> {
+        if !allow_hosts_open.get() {
+            return Vec::new();
+        }
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let st_apply: AgentClientState = st_hosts.clone();
+        let apply_btn: NodeId = mount_pair_fit_pill_btn_with_border(
+            apply_lbl.to_string(),
+            format!("{apply_lbl}: {net_group_lbl}"),
+            EuvTone::Primary,
+            cur_tok,
+            false,
+            move |_: &Event| {
+                let raw_hosts: String = hosts_draft.get_untracked();
+                let encoded: String = format!("{SB_NET_PREFIX_ALLOW_HOSTS}{raw_hosts}");
+                let next_net: SandboxNetworkPolicy = parse_sandbox_network_preference(&encoded);
+                st_apply.set_sandbox_network_policy(next_net);
+            },
+        );
+        vec![view! {
+            EuvInput {
+                value: hosts_draft
+                placeholder: t(loc, I18N_KEY_SANDBOX_NET_HOSTS_PLACEHOLDER).to_string()
+                tokens: cur_tok
+                trailing: apply_btn
+            }
+        }]
+    };
+    let net_group: NodeId = view! {
+        column {
+            style: group_col_style
+            text {
+                style: heading_style
+                { net_group_lbl }
+            }
+            row {
+                style: net_pills_style
+                bind_children: build_net_pills
+            }
+            column {
+                bind_style: hosts_wrap_style
+                bind_children: build_hosts_input
+            }
+        }
+    };
+    let sec_lbl: &str = t(loc, I18N_KEY_SANDBOX_SEC_TITLE);
+    let req_lbl: &str = t(loc, I18N_KEY_SANDBOX_REQUIRE_OS_LABEL);
+    let switch_node: NodeId = view! {
+        EuvSwitch {
+            checked: require_os_checked
+            label: String::new()
+            tokens: tokens
+        }
+    };
+    let switch_wrap_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let switch_wrap: NodeId = view! {
+        row {
+            style: switch_wrap_style
+            a11y_label: format!("{req_lbl}: {sec_lbl}")
+            { switch_node }
+        }
+    };
+    let req_no_shrink: Style = settings_no_shrink_style();
+    let require_os_row: NodeId = view! {
+        EuvSettingRow {
+            title: req_lbl.to_string()
+            description: t(loc, I18N_KEY_SANDBOX_REQUIRE_OS_DESC).to_string()
+            control: switch_wrap
+            divider: false
+            tokens: tokens
+            style: req_no_shrink
+        }
+    };
+    let err_wrap_style = move || -> Style {
+        let show: bool = error_sig.with_ref(|s: &String| !s.trim().is_empty());
+        style! {
+            Layout::Display(if show { Display::Flex } else { Display::None })
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Flex::Shrink(FlexFactor::None)
+        }
+    };
+    let build_error = move || -> Vec<NodeId> {
+        let msg: String = error_sig.get();
+        if msg.trim().is_empty() {
+            return Vec::new();
+        }
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let alert_no_shrink: Style = settings_no_shrink_style();
+        vec![view! {
+            EuvAlert {
+                title: sec_lbl.to_string()
+                description: msg
+                tone: EuvTone::Destructive
+                tokens: cur_tok
+                style: alert_no_shrink
+            }
+        }]
+    };
+    let error_host: NodeId = view! {
+        column {
+            bind_style: err_wrap_style
+            bind_children: build_error
+        }
+    };
+    let audit_title_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::Medium)
+        Text::Overflow(TextOverflow::Wrap)
+        Text::Color(heading_fg)
+    };
+    let clear_lbl: &str = t(loc, I18N_KEY_SANDBOX_AUDIT_CLEAR);
+    let st_clr_audit: AgentClientState = state.clone();
+    let clear_audit_btn: NodeId = mount_pair_fit_pill_btn(
+        clear_lbl.to_string(),
+        clear_lbl.to_string(),
+        EuvTone::Neutral,
+        tokens,
+        move |_: &Event| {
+            st_clr_audit.clear_sandbox_audit();
+        },
+    );
+    let audit_hdr_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let modal_open_sig: Signal<bool> = state.get_settings_modal_open();
+    let st_audit: AgentClientState = state.clone();
+    let build_audit = move || -> Vec<NodeId> {
+        let _: u64 = rev_sig.get();
+        let _: bool = modal_open_sig.get();
+        let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let pal: ThemePalette = cur_tok.get_palette();
+        let geo: ThemeGeometry = cur_tok.get_geometry();
+        let entries: Vec<SandboxAuditEntry> = st_audit.sandbox_blocked_audit(SB_AUDIT_LIMIT);
+        if entries.is_empty() {
+            let empty_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(12.0))
+                Text::Overflow(TextOverflow::Wrap)
+                Text::Color(pal.get_muted_foreground())
+            };
+            return vec![view! {
+                text {
+                    style: empty_style
+                    { t(loc, I18N_KEY_SANDBOX_AUDIT_EMPTY) }
+                }
+            }];
+        }
+        let row_bg: Color = pal.get_secondary();
+        let row_fg: Color = pal.readable_foreground_with(pal.get_foreground(), row_bg);
+        let border_col: Color = pal.get_border();
+        let border_w: f32 = geo.get_border_width();
+        let radius_sm: f32 = geo.get_radius_sm();
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(entries.len());
+        for entry in entries.into_iter().rev() {
+            let summary: String = format!(
+                "{} · {} · {}",
+                entry.get_action(),
+                entry.get_rule(),
+                entry.get_target()
+            );
+            let row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, SPACE_SM))
+                Paint::Background(row_bg)
+                Paint::Border(Border::new(border_w, border_col))
+                Paint::Radius(Length::Number(radius_sm))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let txt_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(11.5))
+                Text::Overflow(TextOverflow::Wrap)
+                Text::Color(row_fg)
+            };
+            nodes.push(view! {
+                row {
+                    style: row_style
+                    text {
+                        style: txt_style
+                        { summary }
+                    }
+                }
+            });
+        }
+        nodes
+    };
+    let audit_group: NodeId = view! {
+        column {
+            style: group_col_style
+            row {
+                style: audit_hdr_style
+                text {
+                    style: audit_title_style
+                    { t(loc, I18N_KEY_SANDBOX_AUDIT_TITLE) }
+                }
+                { clear_audit_btn }
+            }
+            column {
+                style: group_col_style
+                bind_children: build_audit
+            }
+        }
+    };
+    let sec_no_shrink: Style = settings_no_shrink_style();
+    view! {
+        EuvSection {
+            title: sec_lbl.to_string()
+            subtitle: t(loc, I18N_KEY_SANDBOX_SEC_SUBTITLE).to_string()
+            trailing_actions: vec![backend_badge_host]
+            tokens: tokens
+            style: sec_no_shrink
+            { mode_group }
+            { roots_group }
+            { ro_group }
+            { rw_group }
+            { denied_group }
+            { net_group }
+            { require_os_row }
+            { error_host }
+            { audit_group }
+        }
+    }
+}
+
+/// Mounts the Sandbox & Workspace security policy section inside the Agent & Safety settings tab, reactively subscribed to `sandbox_revision` and `active_locale`.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted outer reactive host handle with attached effect scope.
+#[must_use]
+fn mount_sandbox_workspace_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let init_pol: SandboxPolicy = state.sandbox_engine().policy();
+    let drafts: [Signal<String>; 6] = [
+        Signal::new(String::new()),
+        Signal::new(String::new()),
+        Signal::new(String::new()),
+        Signal::new(String::new()),
+        Signal::new(sandbox_network_hosts_text(init_pol.get_network())),
+        Signal::new(String::new()),
+    ];
+    let pending_confirm: Signal<Option<SandboxMode>> = Signal::new(None);
+    let allow_hosts_open: Signal<bool> = Signal::new(matches!(
+        init_pol.get_network(),
+        SandboxNetworkPolicy::AllowHosts(_)
+    ));
+    let require_os_checked: Signal<bool> = Signal::new(init_pol.get_require_os_isolation());
+    let rev_sig: Signal<u64> = state.get_sandbox_revision();
+    let loc_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_sync: AgentClientState = state.clone();
+    let st_write: AgentClientState = state.clone();
+    let (sb_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let _: u64 = rev_sig.get();
+            let actual: bool = st_sync.sandbox_engine().policy().get_require_os_isolation();
+            let _: bool = require_os_checked.set_if_changed(actual);
+        });
+        Effect::new(move || {
+            let want: bool = require_os_checked.get();
+            let current: bool = st_write
+                .sandbox_engine()
+                .policy()
+                .get_require_os_isolation();
+            if current != want {
+                st_write.set_sandbox_require_os_isolation(want);
+            }
+        })
+    });
+    let st_body: AgentClientState = state.clone();
+    let build_section = move || -> Vec<NodeId> {
+        let cur_loc: AppLocale = loc_sig.get();
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        vec![mount_sandbox_workspace_body(
+            &st_body,
+            cur_loc,
+            live_tok,
+            drafts,
+            pending_confirm,
+            (allow_hosts_open, require_os_checked),
+        )]
+    };
+    let outer_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let outer_host: NodeId = view! {
+        column {
+            style: outer_style
+            bind_children: build_section
+        }
+    };
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(outer_host, sb_scope);
+        },
+        (),
+    );
+    outer_host
+}
+
+/// Returns the concise display label and next cycle target for a [`SubAgentExecutionRegime`].
+///
+/// # Arguments
+///
+/// - `SubAgentExecutionRegime` - Current execution regime.
+/// - `AppLocale` - Active UI locale for translatable regime labels.
+///
+/// # Returns
+///
+/// - `(&'static str, SubAgentExecutionRegime)` - Label text and next regime on click.
+#[must_use]
+fn subagent_regime_spec(
+    regime: SubAgentExecutionRegime,
+    loc: AppLocale,
+) -> (&'static str, SubAgentExecutionRegime) {
+    match regime {
+        SubAgentExecutionRegime::Auto => {
+            (t(loc, I18N_KEY_COMMON_AUTO), SubAgentExecutionRegime::Solo)
+        }
+        SubAgentExecutionRegime::Solo => (
+            t(loc, I18N_KEY_COMMON_SOLO),
+            SubAgentExecutionRegime::Delegated,
+        ),
+        SubAgentExecutionRegime::Delegated => (
+            t(loc, I18N_KEY_COMMON_DELEGATED),
+            SubAgentExecutionRegime::Auto,
+        ),
+    }
+}
+
+/// Resolves a readable display label for a configured pairing model profile identifier.
+///
+/// # Arguments
+///
+/// - `&ModelConfigStore` - Active model profile store.
+/// - `&str` - Configured profile identifier (`""` means inherit active model).
+/// - `AppLocale` - Active UI locale for the fallback label.
+///
+/// # Returns
+///
+/// - `String` - Profile display label or localized active-model fallback.
+#[must_use]
+fn subagent_pairing_profile_label(
+    models: &ModelConfigStore,
+    profile_id: &str,
+    loc: AppLocale,
+) -> String {
+    let trimmed: &str = profile_id.trim();
+    if !trimmed.is_empty()
+        && let Some(prof) = models
+            .get_profiles()
+            .iter()
+            .find(|p: &&ModelProviderProfile| p.get_id().as_str() == trimmed)
+    {
+        return prof.get_model_id().clone();
+    }
+    models.active_profile().map_or_else(
+        || t(loc, I18N_KEY_SETTINGS_PAIRING_UNSET).to_string(),
+        |p: &ModelProviderProfile| p.get_model_id().clone(),
+    )
+}
+
+/// Builds the reactive 90/10 Coordinator/Worker pairing body inside Settings -> Roles.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<SubAgentConfigStore>` - Reactive sub-agent configuration store signal.
+/// - `&SubAgentConfigStore` - Current sub-agent store snapshot.
+/// - `&ModelConfigStore` - Current model store snapshot.
+/// - `ThemeTokens` - Active resolved design tokens.
+/// - `AppLocale` - Active UI locale.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted column containing pairing descriptions, inversion warning, and preset actions.
+fn build_subagent_pairing_body(
+    state: &AgentClientState,
+    profiles_sig: Signal<SubAgentConfigStore>,
+    store: &SubAgentConfigStore,
+    models: &ModelConfigStore,
+    tokens: ThemeTokens,
+    loc: AppLocale,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let coord_label: String =
+        subagent_pairing_profile_label(models, store.get_coordinator_model_profile_id(), loc);
+    let worker_label: String =
+        subagent_pairing_profile_label(models, store.get_default_worker_model_profile_id(), loc);
+    let (regime_label, next_regime): (&'static str, SubAgentExecutionRegime) =
+        subagent_regime_spec(store.get_execution_regime(), loc);
+    let desc_node: NodeId = EuvDescriptions::new(
+        vec![
+            EuvDescriptionItem::new(
+                t(loc, I18N_KEY_SETTINGS_PAIRING_COORD).to_string(),
+                coord_label,
+            ),
+            EuvDescriptionItem::new(
+                t(loc, I18N_KEY_SETTINGS_PAIRING_WORKER).to_string(),
+                worker_label,
+            ),
+        ],
+        tokens,
+    )
+    .columns(2)
+    .bordered(true)
+    .mount();
+    let mut status_nodes: Vec<NodeId> = vec![
+        EuvBadge::new(
+            format!(
+                "{}: {regime_label}",
+                t(loc, I18N_KEY_SETTINGS_PAIRING_REGIME)
+            ),
+            EuvTone::Primary,
+            tokens,
+        )
+        .mount(),
+    ];
+    if let Some(check) = state.evaluate_subagent_model_pairing()
+        && check.get_inverted()
+    {
+        status_nodes.push(
+            EuvBadge::new(
+                t(loc, I18N_KEY_SETTINGS_PAIRING_INVERTED).to_string(),
+                EuvTone::Warning,
+                tokens,
+            )
+            .mount(),
+        );
+        let warn_style: Style = style! {
+            Text::Size(Length::Number(12.5))
+            Text::Color(pal.readable_foreground_with(pal.get_muted_foreground(), pal.get_card()))
+            Text::Overflow(TextOverflow::Wrap)
+        };
+        let warn_text: String = check.get_warning().clone();
+        status_nodes.push(view! {
+            text {
+                style: warn_style
+                { warn_text }
+            }
+        });
+    }
+    let st_apply: AgentClientState = state.clone();
+    let on_apply = move |_: &Event| {
+        let _: SubAgentModelPairingPreset = st_apply.apply_recommended_subagent_pairing_preset();
+        let _: bool = profiles_sig.set(st_apply.subagent_config_store_snapshot());
+    };
+    let st_regime: AgentClientState = state.clone();
+    let cur_coord: String = store.get_coordinator_model_profile_id().clone();
+    let cur_worker: String = store.get_default_worker_model_profile_id().clone();
+    let on_regime = move |_: &Event| {
+        st_regime.set_subagent_model_pairing(&cur_coord, &cur_worker, next_regime);
+        let _: bool = profiles_sig.set(st_regime.subagent_config_store_snapshot());
+    };
+    let apply_btn: NodeId = view! {
+        EuvButton {
+            label: t(loc, I18N_KEY_SETTINGS_PAIRING_APPLY).to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_apply
+        }
+    };
+    let regime_btn: NodeId = view! {
+        EuvButton {
+            label: regime_label.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_regime
+        }
+    };
+    let hdr_actions_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let pairing_hdr_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let title_style: Style = style! {
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(pal.get_foreground())
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(140.0))
+        Width::Max(Length::Percent(100.0))
+    };
+    let title_text: String = t(loc, I18N_KEY_SETTINGS_PAIRING_TITLE).to_string();
+    let card_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Space::Gap(Length::Number(SPACE_SM))
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
+    };
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    view! {
+        column {
+            style: card_style
+            row {
+                style: pairing_hdr_style
+                text {
+                    style: title_style
+                    { title_text }
+                }
+                row {
+                    style: hdr_actions_style
+                    { apply_btn }
+                    { regime_btn }
+                }
+            }
+            { desc_node }
+            row {
+                style: row_style
+                ..status_nodes
+            }
+        }
+    }
+}
+
+/// Mounts the reactive 90/10 model pairing card for Settings -> Roles.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<SubAgentConfigStore>` - Reactive sub-agent configuration store signal.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted reactive container node.
+#[must_use]
+fn mount_subagent_pairing_card(
+    state: &AgentClientState,
+    profiles_sig: Signal<SubAgentConfigStore>,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let mut ctx: Context = Context::current();
+    let host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Margin(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
+    };
+    let host: NodeId = ctx.view(host_style);
+    let models_sig: Signal<ModelConfigStore> = state.get_model_store();
+    let loc_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_bind: AgentClientState = state.clone();
+    ctx.bind_children(host, move || {
+        let store: SubAgentConfigStore = profiles_sig.get();
+        let models: ModelConfigStore = models_sig.get();
+        let cur_loc: AppLocale = loc_sig.get();
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        vec![build_subagent_pairing_body(
+            &st_bind,
+            profiles_sig,
+            &store,
+            &models,
+            live_tok,
+            cur_loc,
+        )]
+    });
+    host
+}
+
+/// Mounts the Sub-Agent Roles section inside Settings.
 ///
 /// # Arguments
 ///
@@ -1856,6 +3260,7 @@ fn mount_subagent_roles_section(state: &AgentClientState, tokens: ThemeTokens) -
     let profiles_sig: Signal<SubAgentConfigStore> = Signal::new(scheduler.config_store_snapshot());
     let tasks_sig: Signal<Vec<AsyncSubAgentTaskRecord>> = Signal::new(scheduler.list_tasks());
     let notice_sig: Signal<String> = Signal::new(String::new());
+    let pairing_card: NodeId = mount_subagent_pairing_card(state, profiles_sig, tokens);
     let profiles_body: NodeId = mount_profiles_tab(
         state,
         profiles_sig,
@@ -1871,6 +3276,7 @@ fn mount_subagent_roles_section(state: &AgentClientState, tokens: ThemeTokens) -
             subtitle: t(loc, I18N_KEY_SETTINGS_ROLES_SUB)
             tokens: tokens
             style: no_shrink
+            { pairing_card }
             { profiles_body }
         }
     }
@@ -1913,6 +3319,7 @@ fn mount_storage_path_row(
             tokens: tokens
         }
     };
+    let loc: AppLocale = state.active_locale_untracked();
     let st_copy: AgentClientState = state.clone();
     let on_copy = move |_: &Event| {
         let current_path: String = path_sig.get_untracked();
@@ -1920,12 +3327,12 @@ fn mount_storage_path_row(
         st_copy.push_log(
             LogLevel::Info,
             SET_LOG_SRC_SETTINGS,
-            SET_LOG_PATH_COPIED.to_string(),
+            t(loc, I18N_KEY_SETTINGS_LOG_PATH_COPIED).to_string(),
         );
     };
     let copy_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Files,
-        SET_BTN_COPY_PATH,
+        t(loc, I18N_KEY_SETTINGS_BTN_COPY_PATH),
         SET_ICON_BTN_PX,
         tokens,
         on_copy,
@@ -2024,6 +3431,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
     let home_sig: Signal<String> = state.get_persistent_home_path();
     let survives_sig: Signal<bool> = state.get_persistent_storage_survives_uninstall();
     let note_sig: Signal<String> = state.get_persistent_storage_status_note();
+    let loc: AppLocale = state.active_locale_untracked();
     let st_card: AgentClientState = state.clone();
     let build_card = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -2033,9 +3441,9 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
         let survives: bool = survives_sig.get();
         let note_text: String = note_sig.get();
         let badge_label: &str = if survives {
-            SET_BADGE_SURVIVES_UNINSTALL
+            t(loc, I18N_KEY_SETTINGS_BADGE_SURVIVES)
         } else {
-            SET_BADGE_APP_SANDBOX
+            t(loc, I18N_KEY_SETTINGS_BADGE_SANDBOX)
         };
         let badge_tone: EuvTone = if survives {
             EuvTone::Success
@@ -2079,12 +3487,12 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
             st_copy.push_log(
                 LogLevel::Info,
                 SET_LOG_SRC_SETTINGS,
-                SET_LOG_PATH_COPIED.to_string(),
+                t(loc, I18N_KEY_SETTINGS_LOG_PATH_COPIED).to_string(),
             );
         };
         let copy_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Files,
-            SET_BTN_COPY_PATH,
+            t(loc, I18N_KEY_SETTINGS_BTN_COPY_PATH),
             SET_ICON_BTN_PX,
             live_tok,
             on_copy,
@@ -2124,7 +3532,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
                 st_grant.request_persistent_storage_access_native();
             };
             let grant_btn: NodeId = mount_a2a_pill_btn(
-                SET_BTN_GRANT_STORAGE.to_string(),
+                t(loc, I18N_KEY_SETTINGS_BTN_GRANT_STORAGE).to_string(),
                 SET_A11Y_GRANT_STORAGE.to_string(),
                 EuvTone::Primary,
                 SET_A2A_FORM_BTN_H,
@@ -2152,7 +3560,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
                     style: head_style
                     text {
                         style: label_style
-                        { SET_ROW_PERSISTENT_HOME_LABEL.to_string() }
+                        { t(loc, I18N_KEY_SETTINGS_ROW_PERSISTENT_HOME) }
                     }
                     { badge_node }
                 }
@@ -2385,6 +3793,7 @@ fn mount_a2a_protocol_section(
     pair_row_style: Style,
     pair_cell_style: Style,
 ) -> NodeId {
+    let loc: AppLocale = state.active_locale_untracked();
     let srv_running_sig: Signal<bool> = state.get_a2a_server_running();
     let srv_url_sig: Signal<String> = state.get_a2a_server_url();
     let build_a2a_status = move || -> Vec<NodeId> {
@@ -2398,9 +3807,14 @@ fn mount_a2a_protocol_section(
             EuvTone::Neutral
         };
         let badge_lbl: String = if running {
-            LABEL_A2A_RUNNING.to_string()
+            t(loc, I18N_KEY_SIDEBAR_STATUS_RUNNING).to_string()
         } else {
-            LABEL_A2A_STOPPED.to_string()
+            t(loc, I18N_KEY_COMMON_STOPPED).to_string()
+        };
+        let display_url: String = if url_text == STATUS_BRIDGE_STOPPED {
+            t(loc, I18N_KEY_COMMON_STOPPED).to_string()
+        } else {
+            url_text
         };
         let badge: NodeId = view! {
             EuvBadge {
@@ -2413,24 +3827,28 @@ fn mount_a2a_protocol_section(
             Text::Size(Length::Number(12.0))
             Text::Color(lp.get_muted_foreground())
             Text::Overflow(TextOverflow::Wrap)
-            Flex::Grow(FlexFactor::One)
+            Width::Size(Length::FitContent)
+            Width::Max(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
         };
         let url_node: NodeId = view! {
             text {
                 style: url_style
-                { url_text }
+                { display_url }
             }
         };
         vec![badge, url_node]
     };
     let status_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
+        Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_SM))
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let status_row: NodeId = view! {
         row {
@@ -2447,7 +3865,7 @@ fn mount_a2a_protocol_section(
     };
     let a2a_bind_field: NodeId = view! {
         EuvField {
-            label: SET_A2A_BIND_LABEL.to_string()
+            label: t(loc, I18N_KEY_SETTINGS_A2A_BIND_LABEL).to_string()
             error: String::new()
             control: a2a_bind_input
             tokens: tokens
@@ -2456,13 +3874,13 @@ fn mount_a2a_protocol_section(
     let a2a_token_input: NodeId = view! {
         EuvInput {
             value: state.get_a2a_token_input()
-            placeholder: SET_A2A_TOKEN_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_SETTINGS_A2A_TOKEN_PLACEHOLDER).to_string()
             tokens: tokens
         }
     };
     let a2a_token_field: NodeId = view! {
         EuvField {
-            label: SET_A2A_TOKEN_LABEL.to_string()
+            label: t(loc, I18N_KEY_SETTINGS_A2A_TOKEN_LABEL).to_string()
             error: String::new()
             control: a2a_token_input
             tokens: tokens
@@ -2497,9 +3915,10 @@ fn mount_a2a_protocol_section(
             st_toggle.push_log(LogLevel::Error, LOG_SRC_A2A, err_msg);
         }
     };
+    let start_a2a_lbl: String = t(loc, I18N_KEY_SETTINGS_A2A_BTN_START).to_string();
     let start_a2a_btn: NodeId = mount_a2a_pill_btn(
-        SET_A2A_BTN_START.to_string(),
-        SET_A2A_BTN_START.to_string(),
+        start_a2a_lbl.clone(),
+        start_a2a_lbl,
         EuvTone::Primary,
         SET_A2A_FORM_BTN_H,
         tokens,
@@ -2508,13 +3927,19 @@ fn mount_a2a_protocol_section(
     let st_stop_a2a: AgentClientState = state.clone();
     let on_stop_a2a = move |_: &Event| {
         st_stop_a2a.stop_local_a2a_server();
+        let stopped_msg: String = t(
+            st_stop_a2a.active_locale_untracked(),
+            I18N_KEY_SETTINGS_MSG_A2A_SERVER_STOPPED,
+        )
+        .to_string();
         let _: bool = st_stop_a2a
             .get_a2a_status_notice()
-            .set_if_changed(MSG_A2A_SERVER_STOPPED.to_string());
+            .set_if_changed(stopped_msg);
     };
+    let stop_a2a_lbl: String = t(loc, I18N_KEY_SETTINGS_A2A_BTN_STOP).to_string();
     let stop_a2a_btn: NodeId = mount_a2a_pill_btn(
-        SET_A2A_BTN_STOP.to_string(),
-        SET_A2A_BTN_STOP.to_string(),
+        stop_a2a_lbl.clone(),
+        stop_a2a_lbl,
         EuvTone::Neutral,
         SET_A2A_FORM_BTN_H,
         tokens,
@@ -2543,7 +3968,7 @@ fn mount_a2a_protocol_section(
     };
     let peer_name_field: NodeId = view! {
         EuvField {
-            label: SET_A2A_PEER_NAME_LABEL.to_string()
+            label: t(loc, I18N_KEY_SETTINGS_A2A_PEER_NAME_LABEL).to_string()
             error: String::new()
             control: peer_name_input
             tokens: tokens
@@ -2558,7 +3983,7 @@ fn mount_a2a_protocol_section(
     };
     let peer_url_field: NodeId = view! {
         EuvField {
-            label: SET_A2A_PEER_URL_LABEL.to_string()
+            label: t(loc, I18N_KEY_SETTINGS_A2A_PEER_URL_LABEL).to_string()
             error: String::new()
             control: peer_url_input
             tokens: tokens
@@ -2580,13 +4005,13 @@ fn mount_a2a_protocol_section(
     let peer_tok_input: NodeId = view! {
         EuvInput {
             value: state.get_a2a_peer_token_input()
-            placeholder: SET_A2A_TOKEN_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_SETTINGS_A2A_TOKEN_PLACEHOLDER).to_string()
             tokens: tokens
         }
     };
     let peer_tok_field: NodeId = view! {
         EuvField {
-            label: SET_A2A_PEER_TOKEN_LABEL.to_string()
+            label: t(loc, I18N_KEY_SETTINGS_A2A_PEER_TOKEN_LABEL).to_string()
             error: String::new()
             control: peer_tok_input
             tokens: tokens
@@ -2595,13 +4020,13 @@ fn mount_a2a_protocol_section(
     let msg_input: NodeId = view! {
         EuvInput {
             value: state.get_a2a_send_msg_input()
-            placeholder: SET_A2A_MSG_PLACEHOLDER.to_string()
+            placeholder: t(loc, I18N_KEY_SETTINGS_A2A_MSG_PLACEHOLDER).to_string()
             tokens: tokens
         }
     };
     let msg_field: NodeId = view! {
         EuvField {
-            label: SET_A2A_MSG_LABEL.to_string()
+            label: t(loc, I18N_KEY_SETTINGS_A2A_MSG_LABEL).to_string()
             error: String::new()
             control: msg_input
             tokens: tokens
@@ -2637,9 +4062,10 @@ fn mount_a2a_protocol_section(
         };
         st_discover.discover_a2a_peer_async(&url, tok_opt, save_opt);
     };
+    let discover_lbl: String = t(loc, I18N_KEY_PAIR_BTN_DISCOVER).to_string();
     let discover_btn: NodeId = mount_a2a_pill_btn(
-        SET_A2A_BTN_DISCOVER.to_string(),
-        SET_A2A_BTN_DISCOVER.to_string(),
+        discover_lbl.clone(),
+        discover_lbl,
         EuvTone::Primary,
         SET_A2A_FORM_BTN_H,
         tokens,
@@ -2670,9 +4096,10 @@ fn mount_a2a_protocol_section(
             }
         }
     };
+    let add_peer_lbl: String = t(loc, I18N_KEY_PAIR_BTN_ADD_PEER).to_string();
     let add_peer_btn: NodeId = mount_a2a_pill_btn(
-        SET_A2A_BTN_ADD.to_string(),
-        SET_A2A_BTN_ADD.to_string(),
+        add_peer_lbl.clone(),
+        add_peer_lbl,
         EuvTone::Neutral,
         SET_A2A_FORM_BTN_H,
         tokens,
@@ -2733,7 +4160,7 @@ fn mount_a2a_protocol_section(
             let empty_node: NodeId = view! {
                 text {
                     style: empty_style
-                    { SET_A2A_EMPTY_PEERS }
+                    { t(loc, I18N_KEY_SETTINGS_A2A_EMPTY_PEERS) }
                 }
             };
             return vec![empty_node];
@@ -2745,8 +4172,18 @@ fn mount_a2a_protocol_section(
             let peer_url: String = peer.get_url().clone();
             let peer_tok: String = peer.get_bearer_token().clone();
             let card_meta: String = match peer.try_get_card() {
-                Some(c) => format!("v{} · {} skill(s)", c.get_version(), c.get_skills().len()),
-                None => LABEL_A2A_STOPPED.to_string(),
+                Some(c) => {
+                    let skills_count: String = c.get_skills().len().to_string();
+                    t_replace(
+                        loc,
+                        I18N_KEY_SETTINGS_A2A_SKILLS_META,
+                        &[
+                            (I18N_PH_VERSION, c.get_version().as_str()),
+                            (I18N_PH_COUNT, skills_count.as_str()),
+                        ],
+                    )
+                }
+                None => t(loc, I18N_KEY_COMMON_STOPPED).to_string(),
             };
             let card_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -2797,8 +4234,12 @@ fn mount_a2a_protocol_section(
                 st_test.discover_a2a_peer_async(&test_url, tok_opt, Some(test_name.clone()));
             };
             let test_btn: NodeId = mount_a2a_pill_btn(
-                SET_A2A_BTN_TEST.to_string(),
-                format!("Test A2A peer {peer_name}"),
+                t(loc, I18N_KEY_COMMON_TEST).to_string(),
+                t_replace(
+                    loc,
+                    I18N_KEY_SETTINGS_A2A_A11Y_TEST,
+                    &[(I18N_PH_NAME, peer_name.as_str())],
+                ),
                 EuvTone::Neutral,
                 SET_ICON_BTN_PX,
                 live_tok,
@@ -2811,8 +4252,12 @@ fn mount_a2a_protocol_section(
                 st_send.send_a2a_task_async(&send_id, &draft);
             };
             let send_btn: NodeId = mount_a2a_pill_btn(
-                SET_A2A_BTN_SEND.to_string(),
-                format!("Send A2A task to {peer_name}"),
+                t(loc, I18N_KEY_CHAT_BTN_SEND).to_string(),
+                t_replace(
+                    loc,
+                    I18N_KEY_SETTINGS_A2A_A11Y_SEND,
+                    &[(I18N_PH_NAME, peer_name.as_str())],
+                ),
                 EuvTone::Primary,
                 SET_ICON_BTN_PX,
                 live_tok,
@@ -2824,8 +4269,12 @@ fn mount_a2a_protocol_section(
                 let _: bool = st_rm.remove_a2a_peer(&rm_id);
             };
             let rm_btn: NodeId = mount_a2a_pill_btn(
-                SET_A2A_BTN_REMOVE.to_string(),
-                format!("Remove A2A peer {peer_name}"),
+                t(loc, I18N_KEY_PLUGINS_BTN_REMOVE).to_string(),
+                t_replace(
+                    loc,
+                    I18N_KEY_SETTINGS_A2A_A11Y_REMOVE,
+                    &[(I18N_PH_NAME, peer_name.as_str())],
+                ),
                 EuvTone::Destructive,
                 SET_ICON_BTN_PX,
                 live_tok,
@@ -2879,10 +4328,10 @@ fn mount_a2a_protocol_section(
     let a2a_no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
-            title: SET_SEC_A2A_TITLE.to_string()
+            title: t(loc, I18N_KEY_PAIR_SEC_A2A).to_string()
+            trailing_actions: vec![status_row]
             tokens: tokens
             style: a2a_no_shrink
-            { status_row }
             { srv_fields_row }
             { srv_actions_row }
             { peer_fields_row }
@@ -2975,9 +4424,43 @@ fn mount_pair_fit_pill_btn<F>(
 where
     F: Fn(&Event) + 'static,
 {
+    mount_pair_fit_pill_btn_with_border(label, a11y_label, tone, tokens, true, on_click)
+}
+
+/// Mounts a fit-content pill button with optional outer border width (omitted inside bordered `EuvInput` trailing slots to avoid flush-inset border crowding).
+///
+/// # Arguments
+///
+/// - `String` - Visible button label.
+/// - `String` - Accessible button label.
+/// - `EuvTone` - Visual fill/foreground tone.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - Whether to paint the theme border width (`false` keeps `0.0px` border across idle, hover, and live theme switches).
+/// - `F` - Click event handler.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted fit-content pill button handle.
+#[must_use]
+fn mount_pair_fit_pill_btn_with_border<F>(
+    label: String,
+    a11y_label: String,
+    tone: EuvTone,
+    tokens: ThemeTokens,
+    show_border: bool,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&Event) + 'static,
+{
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
+    let border_w: f32 = if show_border {
+        geo.get_border_width()
+    } else {
+        0.0
+    };
     let (idle_bg, hover_bg, fg, border_col): (Color, Color, Color, Color) = match tone {
         EuvTone::Primary => {
             let bg: Color = pal.get_primary();
@@ -3014,14 +4497,14 @@ where
         Flex::JustifyContent(JustifyContent::Center)
         Space::Padding(Edges::new(0.0, SET_PAIR_PILL_PAD_X_PX, 0.0, SET_PAIR_PILL_PAD_X_PX))
         Paint::Background(idle_bg)
-        Paint::Border(Border::new(geo.get_border_width(), border_col))
+        Paint::Border(Border::new(border_w, border_col))
         Paint::Radius(Length::Number(geo.get_radius_md()))
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
     let hover_paint: PaintStyle = style! {
         Paint::Background(hover_bg)
-        Paint::Border(Border::new(geo.get_border_width(), border_col))
+        Paint::Border(Border::new(border_w, border_col))
         Paint::Radius(Length::Number(geo.get_radius_md()))
     }
     .get_paint();
@@ -3075,9 +4558,14 @@ where
                         lp.get_border(),
                     ),
                 };
+            let next_border_w: f32 = if show_border {
+                lg.get_border_width()
+            } else {
+                0.0
+            };
             let next_hover: PaintStyle = style! {
                 Paint::Background(next_hov)
-                Paint::Border(Border::new(lg.get_border_width(), next_border))
+                Paint::Border(Border::new(next_border_w, next_border))
                 Paint::Radius(Length::Number(lg.get_radius_md()))
             }
             .get_paint();
@@ -3088,7 +4576,7 @@ where
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(next_idle))
-                            .set_border(Border::new(lg.get_border_width(), next_border))
+                            .set_border(Border::new(next_border_w, next_border))
                             .set_radius(CornerRadius::all(lg.get_radius_md()));
                         let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
                         tree.mark_dirty(btn, DIRTY_PAINT);
@@ -3128,16 +4616,20 @@ where
 /// - `NodeId` - Mounted `EuvSection` for PC QR pairing hosting.
 #[must_use]
 fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let qr_loc: AppLocale = state.active_locale_untracked();
+    let qr_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let qr_matrix_hdr_sig: Signal<Option<QrCodeMatrix>> = state.get_local_pair_qr_matrix();
     let st_hdr_action: AgentClientState = state.clone();
     let build_hdr_action = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let hdr_loc: AppLocale = qr_locale_sig.get();
         let running: bool = qr_matrix_hdr_sig.get().is_some();
         if running {
             let st_stop: AgentClientState = st_hdr_action.clone();
+            let stop_lbl: String = t(hdr_loc, I18N_KEY_CHAT_BTN_STOP).to_string();
             let stop_btn: NodeId = mount_pair_fit_pill_btn(
-                SET_QR_BTN_STOP.to_string(),
-                SET_QR_BTN_STOP.to_string(),
+                stop_lbl.clone(),
+                stop_lbl,
                 EuvTone::Neutral,
                 live_tok,
                 move |_: &Event| {
@@ -3147,9 +4639,10 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             vec![stop_btn]
         } else {
             let st_start: AgentClientState = st_hdr_action.clone();
+            let start_lbl: String = t(hdr_loc, I18N_KEY_PAIR_BTN_START_BRIDGE).to_string();
             let start_btn: NodeId = mount_pair_fit_pill_btn(
-                SET_QR_BTN_START.to_string(),
-                SET_QR_BTN_START.to_string(),
+                start_lbl.clone(),
+                start_lbl,
                 EuvTone::Primary,
                 live_tok,
                 move |_: &Event| {
@@ -3176,7 +4669,6 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
     let qr_uri_sig: Signal<String> = state.get_local_pair_qr_uri();
     let host_url_sig: Signal<String> = state.get_host_bridge_url();
     let qr_mode_sig: Signal<usize> = state.get_qr_generator_mode();
-    let qr_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let st_qr_body: AgentClientState = state.clone();
     let build_qr_body = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -3222,7 +4714,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             };
             let badge: NodeId = view! {
                 EuvBadge {
-                    label: SET_QR_STATUS_STOPPED.to_string()
+                    label: t(loc, I18N_KEY_PAIR_STATUS_STOPPED).to_string()
                     tone: EuvTone::Neutral
                     tokens: live_tok
                 }
@@ -3232,14 +4724,37 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
                 Text::Color(lp.get_muted_foreground())
                 Text::Overflow(TextOverflow::Wrap)
             };
+            let idle_hdr_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_SM))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let mode_cell_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(SET_PAIR_WIDE_FIELD_MIN_PX))
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+            };
             let idle_col: NodeId = view! {
                 column {
                     style: idle_row_style
-                    { mode_wrap }
-                    { badge }
+                    row {
+                        style: idle_hdr_style
+                        column {
+                            style: mode_cell_style
+                            { mode_wrap }
+                        }
+                        { badge }
+                    }
                     text {
                         style: hint_style
-                        { SET_QR_IDLE_HINT }
+                        { t(loc, I18N_KEY_PAIR_QR_IDLE_HINT) }
                     }
                 }
             };
@@ -3254,7 +4769,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             active_uri.chars().take(72).collect()
         };
         let hint_text: &str = if active_mode == QR_GEN_MODE_CONTROL {
-            SET_QR_LIVE_HINT
+            t(loc, I18N_KEY_PAIR_QR_LIVE_HINT)
         } else if is_lan_mode {
             t(loc, I18N_KEY_QR_HINT_CONFIG_LAN)
         } else if active_matrix_opt.is_some() {
@@ -3263,7 +4778,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             t(loc, I18N_KEY_QR_HINT_CONFIG_TOO_LARGE)
         };
         let badge_label: String = if active_mode == QR_GEN_MODE_CONTROL {
-            SET_QR_STATUS_LIVE.to_string()
+            t(loc, I18N_KEY_PAIR_STATUS_LIVE).to_string()
         } else {
             t(loc, I18N_KEY_QR_MODE_CONFIG_SYNC).to_string()
         };
@@ -3284,11 +4799,16 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             Text::Color(lp.get_foreground())
             Text::Overflow(TextOverflow::Wrap)
         };
-        let url_style: Style = style! {
+        let url_flex_style: Style = style! {
             Text::Family(FontFamily::Monospace)
             Text::Size(Length::Number(11.5))
             Text::Color(lp.get_muted_foreground())
             Text::Overflow(TextOverflow::Wrap)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(SET_PAIR_FIELD_MIN_PX))
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
         };
         let hint_style: Style = style! {
             Text::Size(Length::Number(12.0))
@@ -3305,14 +4825,11 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             live_tok,
             move |_: &Event| {
                 let _: bool = Context::current().copy_to_clipboard(uri_to_copy.as_str());
+                let copied_msg: String = t(loc, I18N_KEY_SETTINGS_LOG_QR_COPIED).to_string();
                 let _: bool = st_copy
                     .get_status_banner()
-                    .set_if_changed(SET_QR_LOG_URI_COPIED.to_string());
-                st_copy.push_log(
-                    LogLevel::Info,
-                    SET_LOG_SRC_SETTINGS,
-                    SET_QR_LOG_URI_COPIED.to_string(),
-                );
+                    .set_if_changed(copied_msg.clone());
+                st_copy.push_log(LogLevel::Info, SET_LOG_SRC_SETTINGS, copied_msg);
             },
         );
         let info_col_style: Style = style! {
@@ -3330,6 +4847,26 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_MD))
             Flex::Shrink(FlexFactor::None)
+        };
+        let meta_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let meta_lead_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(SET_PAIR_FIELD_MIN_PX))
+            Width::Max(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let content_row: NodeId = if let Some(matrix) = active_matrix_opt {
             let canvas_style: Style = style! {
@@ -3368,37 +4905,59 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
                     { qr_box }
                     column {
                         style: info_col_style
-                        { live_badge }
-                        text {
-                            style: dev_style
-                            { dev_meta }
+                        row {
+                            style: meta_row_style
+                            row {
+                                style: meta_lead_style
+                                text {
+                                    style: dev_style
+                                    { dev_meta }
+                                }
+                                { live_badge }
+                            }
                         }
-                        text {
-                            style: url_style
-                            { url_caption }
+                        row {
+                            style: meta_row_style
+                            text {
+                                style: url_flex_style
+                                { url_caption }
+                            }
+                            { copy_btn }
                         }
                         text {
                             style: hint_style
                             { hint_text }
                         }
-                        { copy_btn }
                     }
                 }
             }
         } else {
+            let solo_info_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+                Flex::Shrink(FlexFactor::None)
+                Space::Gap(Length::Number(SPACE_XS))
+            };
             view! {
                 column {
-                    style: info_col_style
-                    { live_badge }
-                    text {
-                        style: dev_style
-                        { dev_meta }
+                    style: solo_info_style
+                    row {
+                        style: meta_row_style
+                        row {
+                            style: meta_lead_style
+                            text {
+                                style: dev_style
+                                { dev_meta }
+                            }
+                            { live_badge }
+                        }
+                        { copy_btn }
                     }
                     text {
                         style: hint_style
                         { hint_text }
                     }
-                    { copy_btn }
                 }
             }
         };
@@ -3431,7 +4990,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
     let qr_no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
-            title: SET_SEC_QR_HOST_TITLE.to_string()
+            title: t(qr_loc, I18N_KEY_PAIR_QR_HOST).to_string()
             trailing_actions: vec![hdr_action_slot]
             tokens: tokens
             style: qr_no_shrink
@@ -3531,7 +5090,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             let empty_node: NodeId = view! {
                 text {
                     style: empty_style
-                    { SET_PAIR_EMPTY_PCS }
+                    { t(loc, I18N_KEY_PAIR_EMPTY_PCS) }
                 }
             };
             return vec![empty_node];
@@ -3591,9 +5150,10 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             let st_chat: AgentClientState = st_cards.clone();
             let chat_pc_id: String = pc_id.clone();
             let chat_pc_name: String = pc_name.clone();
+            let new_chat_lbl: &str = t(loc, I18N_KEY_SHELL_BTN_NEW_CHAT);
             let new_chat_btn: NodeId = mount_a2a_pill_btn(
-                SET_PAIR_BTN_NEW_CHAT.to_string(),
-                format!("{SET_PAIR_BTN_NEW_CHAT} {pc_name}"),
+                new_chat_lbl.to_string(),
+                format!("{new_chat_lbl} {pc_name}"),
                 EuvTone::Primary,
                 SET_ICON_BTN_PX,
                 live_tok,
@@ -3613,9 +5173,10 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
             );
             let st_rm: AgentClientState = st_cards.clone();
             let rm_pc_id: String = pc_id;
+            let rm_lbl: &str = t(loc, I18N_KEY_PLUGINS_BTN_REMOVE);
             let rm_btn: NodeId = mount_a2a_pill_btn(
-                SET_PAIR_BTN_REMOVE.to_string(),
-                format!("{SET_PAIR_BTN_REMOVE} {pc_name}"),
+                rm_lbl.to_string(),
+                format!("{rm_lbl} {pc_name}"),
                 EuvTone::Destructive,
                 SET_ICON_BTN_PX,
                 live_tok,
@@ -3728,7 +5289,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
     let pair_no_shrink: Style = settings_no_shrink_style();
     view! {
         EuvSection {
-            title: SET_SEC_PAIR_PC_TITLE.to_string()
+            title: t(loc, I18N_KEY_PAIR_PC_TITLE).to_string()
             tokens: tokens
             style: pair_no_shrink
             { input_row }
@@ -3767,16 +5328,17 @@ fn settings_voice_engine_to_index(model_id: &str) -> usize {
 /// # Arguments
 ///
 /// - `usize` - Selected TTS engine segmented index.
+/// - `AppLocale` - Active UI locale for the guidance caption.
 ///
 /// # Returns
 ///
 /// - `&'static str` - Concise engine guidance text.
 #[must_use]
-fn settings_voice_engine_hint(idx: usize) -> &'static str {
+fn settings_voice_engine_hint(idx: usize, loc: AppLocale) -> &'static str {
     match idx {
-        1 => SET_VOICE_HINT_API,
-        2 => SET_VOICE_HINT_LOCAL,
-        _ => SET_VOICE_HINT_NATIVE,
+        1 => t(loc, I18N_KEY_SETTINGS_VOICE_HINT_API),
+        2 => t(loc, I18N_KEY_SETTINGS_VOICE_HINT_LOCAL),
+        _ => t(loc, I18N_KEY_SETTINGS_VOICE_HINT_NATIVE),
     }
 }
 
@@ -3820,27 +5382,6 @@ fn settings_voice_lang_to_index(lang: &str) -> usize {
         }
     }
     0
-}
-
-/// Returns `true` when `notice` contains a diagnostic voice error marker.
-///
-/// # Arguments
-///
-/// - `&str` - Status or error notice text from voice signals.
-///
-/// # Returns
-///
-/// - `bool` - `true` when the alert should render in destructive tone.
-#[must_use]
-fn is_settings_voice_error(notice: &str) -> bool {
-    let lower: String = notice.to_ascii_lowercase();
-    lower.contains(SET_VOICE_ERR_FAILED)
-        || lower.contains(SET_VOICE_ERR_ERROR)
-        || lower.contains(SET_VOICE_ERR_DENIED)
-        || lower.contains(SET_VOICE_ERR_UNAVAILABLE)
-        || lower.contains(SET_VOICE_ERR_MISSING)
-        || lower.contains(SET_VOICE_ERR_UNSUPPORTED)
-        || lower.contains(SET_VOICE_ERR_INVALID)
 }
 
 /// Persists modified Voice API text drafts (`api_base_url`, `api_key`, `api_tts_model`, `tts_voice_name`) on explicit Save or Test Speak without per-keystroke redaction feedback loops.
@@ -4023,7 +5564,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let build_engine_hint = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = cur_tok.get_palette();
-        let hint_text: &'static str = settings_voice_engine_hint(engine_idx.get());
+        let hint_text: &'static str = settings_voice_engine_hint(engine_idx.get(), v_loc);
         let hint_style: Style = style! {
             Text::Size(Length::Number(12.0))
             Text::Color(lp.get_muted_foreground())
@@ -4060,13 +5601,13 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let base_url_input: NodeId = view! {
         EuvInput {
             value: base_url_draft
-            placeholder: SET_VOICE_PLACEHOLDER_BASE_URL.to_string()
+            placeholder: t(v_loc, I18N_KEY_SETTINGS_VOICE_INHERIT_PLACEHOLDER).to_string()
             tokens: tokens
         }
     };
     let base_url_field: NodeId = view! {
         EuvField {
-            label: SET_VOICE_FIELD_BASE_URL.to_string()
+            label: t(v_loc, I18N_KEY_SETTINGS_VOICE_FIELD_BASE_URL).to_string()
             error: String::new()
             control: base_url_input
             tokens: tokens
@@ -4075,14 +5616,14 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let api_key_input: NodeId = view! {
         EuvInput {
             value: api_key_draft
-            placeholder: SET_VOICE_PLACEHOLDER_API_KEY.to_string()
+            placeholder: t(v_loc, I18N_KEY_SETTINGS_VOICE_INHERIT_PLACEHOLDER).to_string()
             password: true
             tokens: tokens
         }
     };
     let api_key_field: NodeId = view! {
         EuvField {
-            label: SET_VOICE_FIELD_API_KEY.to_string()
+            label: t(v_loc, I18N_KEY_MODELS_FIELD_KEY).to_string()
             error: String::new()
             control: api_key_input
             tokens: tokens
@@ -4097,7 +5638,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     let inherit_hint: NodeId = view! {
         text {
             style: inherit_hint_style
-            { SET_VOICE_API_INHERIT_HINT }
+            { t(v_loc, I18N_KEY_SETTINGS_VOICE_API_INHERIT_HINT) }
         }
     };
     let tts_model_input: NodeId = view! {
@@ -4109,7 +5650,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     };
     let tts_model_field: NodeId = view! {
         EuvField {
-            label: SET_VOICE_FIELD_TTS_MODEL.to_string()
+            label: t(v_loc, I18N_KEY_SETTINGS_VOICE_FIELD_TTS_MODEL).to_string()
             error: String::new()
             control: tts_model_input
             tokens: tokens
@@ -4124,27 +5665,28 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
     };
     let voice_name_field: NodeId = view! {
         EuvField {
-            label: SET_VOICE_FIELD_VOICE_NAME.to_string()
+            label: t(v_loc, I18N_KEY_SETTINGS_VOICE_FIELD_VOICE_NAME).to_string()
             error: String::new()
             control: voice_name_input
             tokens: tokens
         }
     };
-    let pair_cell_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(SET_PAIR_FIELD_MIN_PX))
-        Width::Min(Length::Number(SET_PAIR_FIELD_MIN_PX))
-        Width::Max(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Column)
-    };
-    let pair_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Start)
-        Space::Gap(Length::Number(SPACE_SM))
-        Flex::Shrink(FlexFactor::None)
+    let (pair_row_style, pair_cell_style): (Style, Style) =
+        settings_pair_row_styles(SET_PAIR_FIELD_MIN_PX);
+    let (_, wide_pair_cell_style): (Style, Style) =
+        settings_pair_row_styles(SET_PAIR_WIDE_FIELD_MIN_PX);
+    let api_creds_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: wide_pair_cell_style
+                { base_url_field }
+            }
+            column {
+                style: wide_pair_cell_style
+                { api_key_field }
+            }
+        }
     };
     let model_voice_row: NodeId = view! {
         row {
@@ -4173,8 +5715,9 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         let _: bool = api_key_draft.set_if_changed(persisted.get_api_key().clone());
         let _: bool = tts_model_draft.set_if_changed(persisted.get_api_tts_model().clone());
         let _: bool = voice_name_draft.set_if_changed(persisted.get_tts_voice_name().clone());
-        let _: bool = voice_notice_sig.set(SET_VOICE_API_SAVED_OK.to_string());
-        let _: bool = studio_notice_sig.set(SET_VOICE_API_SAVED_OK.to_string());
+        let saved_msg: String = t(v_loc, I18N_KEY_SETTINGS_MSG_VOICE_API_SAVED).to_string();
+        let _: bool = voice_notice_sig.set(saved_msg.clone());
+        let _: bool = studio_notice_sig.set(saved_msg);
     };
     let save_api_btn_style: Style = style! {
         Width::Size(Length::FitContent)
@@ -4196,8 +5739,7 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             trailing_actions: vec![save_api_btn]
             tokens: tokens
             style: api_no_shrink
-            { base_url_field }
-            { api_key_field }
+            { api_creds_row }
             { inherit_hint }
             { model_voice_row }
         }
@@ -4220,15 +5762,27 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
         stt_lang_idx,
         tokens,
     );
+    let rate_lang_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: wide_pair_cell_style
+                { rate_field }
+            }
+            column {
+                style: wide_pair_cell_style
+                { stt_lang_field }
+            }
+        }
+    };
     let playback_no_shrink: Style = settings_no_shrink_style();
     let playback_section: NodeId = view! {
         EuvSection {
             title: t(v_loc, I18N_KEY_SETTINGS_VOICE_SEC_PLAYBACK).to_string()
             tokens: tokens
             style: playback_no_shrink
-            { rate_field }
+            { rate_lang_row }
             { auto_read_row }
-            { stt_lang_field }
         }
     };
     let col_style: Style = style! {
@@ -4399,26 +5953,24 @@ pub(crate) fn mount_peer_sync_plugin_view(state: &AgentClientState, tokens: Them
 ///
 /// - `NodeId` - Mounted Peer & Sync content column handle.
 fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
-    let pair_cell_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(SET_PAIR_FIELD_MIN_PX))
-        Width::Min(Length::Number(SET_PAIR_FIELD_MIN_PX))
-        Width::Max(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Column)
-    };
-    let pair_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Start)
-        Space::Gap(Length::Number(SPACE_SM))
-        Flex::Shrink(FlexFactor::None)
-    };
+    let ext_loc: AppLocale = state.active_locale_untracked();
+    let (pair_row_style, pair_cell_style): (Style, Style) =
+        settings_pair_row_styles(SET_PAIR_FIELD_MIN_PX);
     let mcp_refresh_sig: Signal<u64> = Signal::new(0);
+    let mcp_prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
+    let mcp_cfg_sig: Signal<Vec<McpServerSpec>> = state.get_configured_mcp_servers();
+    let mcp_tools_sig: Signal<BTreeMap<String, Vec<String>>> = state.get_mcp_discovered_tools();
+    let mcp_errs_sig: Signal<BTreeMap<String, String>> = state.get_mcp_probe_errors();
+    let mcp_snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
     let st_mcp: AgentClientState = state.clone();
     let build_mcp_list = move || -> Vec<NodeId> {
         let _tick: u64 = mcp_refresh_sig.get();
+        let _prog_len: usize =
+            mcp_prog_sig.with_ref(|p: &ProgressiveContextState| p.get_mcp_servers().len());
+        let _cfg_len: usize = mcp_cfg_sig.with_ref(Vec::len);
+        let _tools_len: usize = mcp_tools_sig.with_ref(BTreeMap::len);
+        let _snaps_len: usize = mcp_snaps_sig.with_ref(Vec::len);
+        let probe_errs: BTreeMap<String, String> = mcp_errs_sig.get();
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let servers: Vec<LoadedMcpSummary> = st_mcp.loaded_mcp_summaries();
         if servers.is_empty() {
@@ -4429,21 +5981,23 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             return vec![view! {
                 text {
                     style: empty_style
-                    { SET_MCP_EMPTY }
+                    { t(ext_loc, I18N_KEY_SETTINGS_MCP_EMPTY) }
                 }
             }];
         }
         let mut nodes: Vec<NodeId> = Vec::with_capacity(servers.len());
         let total: usize = servers.len();
         for (idx, srv) in servers.into_iter().enumerate() {
+            let srv_name: String = srv.get_name().clone();
+            let is_enabled: bool = srv.get_enabled();
             let badge: NodeId = view! {
                 EuvBadge {
-                    label: if srv.get_enabled() {
-                        SET_MCP_BADGE_ENABLED.to_string()
+                    label: if is_enabled {
+                        t(ext_loc, I18N_KEY_COMMON_ENABLED).to_string()
                     } else {
-                        SET_MCP_BADGE_DISABLED.to_string()
+                        t(ext_loc, I18N_KEY_SKILLS_BADGE_DISABLED).to_string()
                     }
-                    tone: if srv.get_enabled() {
+                    tone: if is_enabled {
                         EuvTone::Success
                     } else {
                         EuvTone::Neutral
@@ -4451,20 +6005,59 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
                     tokens: cur_tok
                 }
             };
-            let desc: String = format!(
-                "{} · {} ({} tools)",
-                srv.get_transport(),
-                srv.get_endpoint(),
-                srv.get_exposed_tools().len()
+            let control_node: NodeId = if is_enabled {
+                let st_probe: AgentClientState = st_mcp.clone();
+                let probe_name: String = srv_name.clone();
+                let probe_lbl: &str = t(ext_loc, I18N_KEY_COMMON_TEST);
+                let probe_a11y: String = format!("{probe_lbl} {srv_name}");
+                let probe_btn: NodeId = mount_icon_action_btn(
+                    AppIconGlyph::Replay,
+                    &probe_a11y,
+                    SET_ICON_BTN_PX,
+                    cur_tok,
+                    move |_: &Event| {
+                        st_probe.probe_mcp_server_by_name(&probe_name);
+                    },
+                );
+                let ctrl_row_style: Style = style! {
+                    Width::Size(Length::FitContent)
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                view! {
+                    row {
+                        style: ctrl_row_style
+                        { badge }
+                        { probe_btn }
+                    }
+                }
+            } else {
+                badge
+            };
+            let tool_count: String = srv.get_exposed_tools().len().to_string();
+            let base_desc: String = t_replace(
+                ext_loc,
+                I18N_KEY_SETTINGS_MCP_ITEM_META,
+                &[
+                    (I18N_PH_TRANSPORT, srv.get_transport().as_str()),
+                    (I18N_PH_SOURCE, srv.get_endpoint().as_str()),
+                    (I18N_PH_COUNT, tool_count.as_str()),
+                ],
             );
+            let desc: String = match probe_errs.get(&srv_name) {
+                Some(err_msg) if !err_msg.trim().is_empty() => format!("{base_desc} · {err_msg}"),
+                _ => base_desc,
+            };
             let no_shrink: Style = style! {
                 Flex::Shrink(FlexFactor::None)
             };
             nodes.push(view! {
                 EuvSettingRow {
-                    title: srv.get_name().clone()
+                    title: srv_name
                     description: desc
-                    control: badge
+                    control: control_node
                     divider: idx + 1 < total
                     tokens: cur_tok
                     style: no_shrink
@@ -4487,6 +6080,8 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let st_imp_mcp: AgentClientState = state.clone();
     let on_import_mcp = move |_: &Event| {
         st_imp_mcp.import_local_agent_configs();
+        st_imp_mcp.rescan_progressive_rules();
+        st_imp_mcp.probe_loaded_mcp_servers_async();
         let next_tick: u64 = mcp_refresh_sig.get_untracked().wrapping_add(1);
         let _: bool = mcp_refresh_sig.set(next_tick);
     };
@@ -4496,7 +6091,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let imp_mcp_btn: NodeId = view! {
         EuvButton {
-            label: SET_MCP_BTN_IMPORT.to_string()
+            label: t(ext_loc, I18N_KEY_SETTINGS_MCP_BTN_IMPORT).to_string()
             tokens: tokens
             outline()
             small()
@@ -4507,7 +6102,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let mcp_no_shrink: Style = settings_no_shrink_style();
     let mcp_section: NodeId = view! {
         EuvSection {
-            title: SET_MCP_SUBTITLE.to_string()
+            title: t(ext_loc, I18N_KEY_SETTINGS_MCP_SUBTITLE).to_string()
             trailing_actions: vec![imp_mcp_btn]
             tokens: tokens
             style: mcp_no_shrink
@@ -4532,7 +6127,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let mcp_a2a_collapse: NodeId = view! {
         EuvCollapsible {
             open: mcp_a2a_open
-            title: SET_SEC_MCP_A2A_TITLE.to_string()
+            title: t(ext_loc, I18N_KEY_SETTINGS_SEC_MCP_A2A_PEERS).to_string()
             content: mcp_a2a_body
             tokens: tokens
         }
@@ -4546,7 +6141,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let bind_field: NodeId = view! {
         EuvField {
-            label: SET_FIELD_BIND_LABEL.to_string()
+            label: t(ext_loc, I18N_KEY_PAIR_FIELD_BIND).to_string()
             error: String::new()
             control: bind_input
             tokens: tokens
@@ -4555,13 +6150,13 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let token_input: NodeId = view! {
         EuvInput {
             value: state.get_peer_token_input()
-            placeholder: SET_FIELD_TOKEN_PLACEHOLDER.to_string()
+            placeholder: t(ext_loc, I18N_KEY_SETTINGS_FIELD_TOKEN_PLACEHOLDER).to_string()
             tokens: tokens
         }
     };
     let token_field: NodeId = view! {
         EuvField {
-            label: SET_FIELD_TOKEN_LABEL.to_string()
+            label: t(ext_loc, I18N_KEY_PAIR_FIELD_TOKEN).to_string()
             error: String::new()
             control: token_input
             tokens: tokens
@@ -4581,7 +6176,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let start_btn: NodeId = view! {
         EuvButton {
-            label: SET_BTN_START_HOST.to_string()
+            label: t(ext_loc, I18N_KEY_PAIR_BTN_START).to_string()
             tokens: tokens
             small()
             style: start_btn_style
@@ -4594,7 +6189,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let stop_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Close,
-        SET_BTN_STOP_HOST,
+        t(ext_loc, I18N_KEY_PAIR_BTN_STOP),
         SET_ICON_BTN_PX,
         tokens,
         on_stop_host,
@@ -4603,14 +6198,20 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let build_host_badge = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let url_text: String = host_url_sig.get();
-        let tone: EuvTone = if url_text == STATUS_BRIDGE_STOPPED {
+        let is_stopped: bool = url_text == STATUS_BRIDGE_STOPPED;
+        let tone: EuvTone = if is_stopped {
             EuvTone::Neutral
         } else {
             EuvTone::Success
         };
+        let badge_lbl: String = if is_stopped {
+            t(ext_loc, I18N_KEY_COMMON_STOPPED).to_string()
+        } else {
+            url_text
+        };
         let badge: NodeId = view! {
             EuvBadge {
-                label: url_text
+                label: badge_lbl
                 tone: tone
                 tokens: live_tok
             }
@@ -4618,9 +6219,12 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         vec![badge]
     };
     let badge_row_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let host_badge_host: NodeId = view! {
         row {
@@ -4641,14 +6245,28 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             }
         }
     };
+    let host_btns_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let host_btns_row: NodeId = view! {
+        row {
+            style: host_btns_style
+            { start_btn }
+            { stop_btn }
+        }
+    };
     let host_no_shrink: Style = settings_no_shrink_style();
     let host_section: NodeId = view! {
         EuvSection {
-            title: SET_SEC_HOST_TITLE.to_string()
-            trailing_actions: vec![start_btn, stop_btn]
+            title: t(ext_loc, I18N_KEY_PAIR_SEC_HOST).to_string()
+            trailing_actions: vec![host_badge_host, host_btns_row]
             tokens: tokens
             style: host_no_shrink
-            { host_badge_host }
             { host_fields_row }
         }
     };
@@ -4666,7 +6284,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let connect_btn: NodeId = view! {
         EuvButton {
-            label: SET_BTN_CONNECT.to_string()
+            label: t(ext_loc, I18N_KEY_PAIR_BTN_CONNECT).to_string()
             tokens: tokens
             small()
             style: connect_btn_style
@@ -4683,7 +6301,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let endpoint_field: NodeId = view! {
         EuvField {
-            label: SET_FIELD_ENDPOINT_LABEL.to_string()
+            label: t(ext_loc, I18N_KEY_PAIR_FIELD_URL).to_string()
             error: String::new()
             control: endpoint_control_row
             tokens: tokens
@@ -4695,7 +6313,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let sync_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
-        SET_BTN_SYNC,
+        t(ext_loc, I18N_KEY_PAIR_BTN_SYNC),
         SET_ICON_BTN_PX,
         tokens,
         on_sync,
@@ -4706,13 +6324,12 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let disc_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Close,
-        SET_BTN_DISCONNECT,
+        t(ext_loc, I18N_KEY_PAIR_BTN_DISCONNECT),
         SET_ICON_BTN_PX,
         tokens,
         on_disconnect,
     );
     let remote_no_shrink: Style = settings_no_shrink_style();
-    let ext_loc: AppLocale = state.active_locale_untracked();
     let remote_section: NodeId = view! {
         EuvSection {
             title: t(ext_loc, I18N_KEY_PAIR_SEC_REMOTE).to_string()
@@ -4751,7 +6368,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let cfg_path_row: NodeId = mount_storage_path_row(
         SET_ROW_CONFIG_PATH_LABEL,
         state.get_client_config_display_path(),
-        SET_BADGE_CONFIG_REDACTED,
+        t(ext_loc, I18N_KEY_COMMON_PORTABLE),
         EuvTone::Primary,
         state,
         tokens,
@@ -4765,7 +6382,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         tokens,
     );
     let transfer_json_sig: Signal<String> = Signal::new(String::new());
-    let transfer_notice_sig: Signal<String> = Signal::new(String::new());
+    let transfer_notice_sig: Signal<(bool, String)> = Signal::new((false, String::new()));
     let transfer_area_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Number(112.0))
@@ -4777,10 +6394,21 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
             Ok(json_text) => {
                 let _: bool = Context::current().copy_to_clipboard(json_text.as_str());
                 let _: bool = transfer_json_sig.set(json_text);
-                let _: bool = transfer_notice_sig.set(SET_STORAGE_EXPORT_OK.to_string());
+                let _: bool = transfer_notice_sig.set((
+                    false,
+                    t(ext_loc, I18N_KEY_SETTINGS_MSG_STORAGE_EXPORT_OK).to_string(),
+                ));
             }
             Err(err) => {
-                let _: bool = transfer_notice_sig.set(format!("Export failed: {err}"));
+                let err_text: String = err.to_string();
+                let _: bool = transfer_notice_sig.set((
+                    true,
+                    t_replace(
+                        ext_loc,
+                        I18N_KEY_SETTINGS_ERR_EXPORT_FAILED,
+                        &[(I18N_PH_ERR, err_text.as_str())],
+                    ),
+                ));
             }
         }
     };
@@ -4789,20 +6417,41 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         let raw: String = transfer_json_sig.get_untracked();
         let trimmed: &str = raw.trim();
         if trimmed.is_empty() {
-            let _: bool = transfer_notice_sig.set(SET_STORAGE_IMPORT_EMPTY.to_string());
+            let _: bool = transfer_notice_sig.set((
+                true,
+                t(ext_loc, I18N_KEY_SETTINGS_MSG_STORAGE_IMPORT_EMPTY).to_string(),
+            ));
             return;
         }
         match from_str::<FullConfigTransferEnvelope>(trimmed) {
             Ok(env) => match st_import.apply_full_config_overwrite(env) {
                 Ok(()) => {
-                    let _: bool = transfer_notice_sig.set(SET_STORAGE_IMPORT_OK.to_string());
+                    let _: bool = transfer_notice_sig.set((
+                        false,
+                        t(ext_loc, I18N_KEY_SETTINGS_MSG_STORAGE_IMPORT_OK).to_string(),
+                    ));
                 }
                 Err(err) => {
-                    let _: bool = transfer_notice_sig.set(format!("Import failed: {err}"));
+                    let _: bool = transfer_notice_sig.set((
+                        true,
+                        t_replace(
+                            ext_loc,
+                            I18N_KEY_SETTINGS_ERR_IMPORT_FAILED,
+                            &[(I18N_PH_ERR, err.as_str())],
+                        ),
+                    ));
                 }
             },
             Err(err) => {
-                let _: bool = transfer_notice_sig.set(format!("Invalid JSON bundle: {err}"));
+                let err_text: String = err.to_string();
+                let _: bool = transfer_notice_sig.set((
+                    true,
+                    t_replace(
+                        ext_loc,
+                        I18N_KEY_SETTINGS_ERR_INVALID_BUNDLE,
+                        &[(I18N_PH_ERR, err_text.as_str())],
+                    ),
+                ));
             }
         }
     };
@@ -4826,7 +6475,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     let transfer_area: NodeId = view! {
         EuvTextarea {
             value: transfer_json_sig
-            placeholder: SET_STORAGE_TRANSFER_PLACEHOLDER.to_string()
+            placeholder: t(ext_loc, I18N_KEY_SETTINGS_STORAGE_TRANSFER_PLACEHOLDER).to_string()
             tokens: tokens
             style: transfer_area_style
             trailing_actions: vec![export_btn, import_btn]
@@ -4834,7 +6483,7 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let transfer_field: NodeId = view! {
         EuvField {
-            label: SET_STORAGE_TRANSFER_LABEL.to_string()
+            label: t(ext_loc, I18N_KEY_SETTINGS_STORAGE_TRANSFER_LABEL).to_string()
             error: String::new()
             control: transfer_area
             tokens: tokens
@@ -4842,18 +6491,18 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
     };
     let build_xfer_notice = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let msg: String = transfer_notice_sig.get();
+        let (is_error, msg): (bool, String) = transfer_notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
         }
-        let tone: EuvTone = if is_settings_voice_error(&msg) {
+        let tone: EuvTone = if is_error {
             EuvTone::Destructive
         } else {
             EuvTone::Success
         };
         vec![view! {
             EuvAlert {
-                title: SET_SEC_STORAGE_SYNC_TITLE.to_string()
+                title: t(ext_loc, I18N_KEY_SETTINGS_SEC_STORAGE_TRANSFER).to_string()
                 description: msg
                 tone: tone
                 tokens: cur_tok

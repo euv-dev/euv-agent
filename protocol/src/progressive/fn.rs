@@ -247,3 +247,28 @@ fn glob_match_slice(pat: &[char], text: &[char]) -> bool {
     }
     false
 }
+
+/// Extracts the first MCP server mapping from a YAML configuration document as a JSON object string.
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 YAML configuration text.
+///
+/// # Returns
+///
+/// - `Option<String>` - Serialized JSON object mapping server names to raw config objects when present.
+#[must_use]
+pub(crate) fn extract_yaml_mcp_json(raw_yaml: &str) -> Option<String> {
+    let parsed: Value = serde_yaml::from_str::<Value>(raw_yaml).ok()?;
+    if let Some(mapping) = parsed.as_mapping() {
+        for key_name in YAML_MCP_ROOT_KEYS.iter() {
+            let lookup: Value = Value::String((*key_name).to_string());
+            if let Some(sub) = mapping.get(&lookup)
+                && sub.is_mapping()
+            {
+                return to_string(sub).ok();
+            }
+        }
+    }
+    None
+}

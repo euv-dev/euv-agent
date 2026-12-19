@@ -1,5 +1,16 @@
 use super::*;
 
+pub(crate) fn lock_voice_native_hooks() -> MutexGuard<'static, ()> {
+    static HOOK_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let guard: MutexGuard<'static, ()> = HOOK_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e: PoisonError<MutexGuard<'static, ()>>| e.into_inner());
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
+    guard
+}
+
 #[test]
 fn open_source_voice_catalog_includes_system_native_and_migrates_legacy_config() {
     let catalog: Vec<BuiltInVoiceModelSpec> = VoiceEngineHandle::builtin_model_catalog();
@@ -796,6 +807,7 @@ fn voice_helpers_parse_range_headers_sherpa_stt_and_check_tts_readiness() {
 
 #[test]
 fn voice_runner_search_walks_three_levels_deep_and_fixes_bin_and_lib_permissions() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let dir: PathBuf = make_temp_dir("voice-deep-perm");
     let deep_bin_dir: PathBuf = dir.join("lvl1").join("lvl2").join("bin");
     let sibling_lib_dir: PathBuf = dir.join("lvl1").join("lvl2").join("lib");
@@ -1032,6 +1044,7 @@ fn sherpa_tts_cli_args_normalize_non_finite_rates() {
 
 #[test]
 fn local_synthesis_reaches_safe_rate_fallback_for_non_finite_config() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let dir: PathBuf = make_temp_dir("voice-local-rate-fallback");
     let spec: BuiltInVoiceModelSpec =
         VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_PIPER_ZH).unwrap();
@@ -1060,6 +1073,7 @@ fn local_synthesis_reaches_safe_rate_fallback_for_non_finite_config() {
 
 #[test]
 fn live_kokoro_tts_synthesis_produces_playable_wav_when_local_model_is_installed() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let models_dir: PathBuf = VoiceEngineHandle::default_models_dir();
     let kokoro_spec: BuiltInVoiceModelSpec =
         VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_KOKORO_V1).unwrap();
@@ -1301,6 +1315,7 @@ fn resolve_sherpa_capi_library_in_dir_discovers_sibling_lib_shared_library() {
 
 #[test]
 fn live_breeze2_tw_warm_capi_synthesis_is_fast_and_produces_non_silent_audio_for_tw_and_cn() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let models_dir: PathBuf = VoiceEngineHandle::default_models_dir();
     let breeze_spec: BuiltInVoiceModelSpec =
         VoiceEngineHandle::find_model_spec(VOICE_MODEL_ID_BREEZE2_TW).unwrap();
@@ -1589,14 +1604,6 @@ fn voice_audio_meter_computes_bands_and_protects_tts_from_mic_silence_during_spe
         VoiceAudioMeterSource::Silent
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
-}
-
-fn lock_voice_native_hooks() -> MutexGuard<'static, ()> {
-    static HOOK_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    HOOK_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|e: PoisonError<MutexGuard<'static, ()>>| e.into_inner())
 }
 
 #[test]
@@ -1958,6 +1965,8 @@ fn voice_openai_tts_and_stt_fallback_credentials_and_speak_branches() {
 #[test]
 fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("voice-os-native-fallback");
     let mut os_cfg: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = os_cfg
@@ -2066,8 +2075,13 @@ fn voice_os_native_and_local_neural_fallback_speak_and_meter_pacing() {
     assert!(os_speak_hook_err.is_err());
     assert!(os_playback_err.is_err());
     if cfg!(target_os = "macos") {
-        assert!(os_playback_ok.is_ok());
-        assert!(os_direct.is_ok());
+        let os_playback_err_opt: Option<&String> = os_playback_ok.as_ref().err();
+        let os_direct_err_opt: Option<&String> = os_direct.as_ref().err();
+        assert!(
+            os_playback_ok.is_ok(),
+            "os_playback_ok failed: {os_playback_err_opt:?}"
+        );
+        assert!(os_direct.is_ok(), "os_direct failed: {os_direct_err_opt:?}");
     } else {
         assert!(
             os_playback_ok.is_ok()
@@ -2290,6 +2304,7 @@ fn voice_call_controller_playback_worker_streams_audio_meter_and_finishes_cleanl
 
 #[test]
 fn voice_pcm_player_piper_daemon_and_cancellable_capture_helpers() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let player: PersistentRawPcmPlayer = PersistentRawPcmPlayer::new();
     assert!(player.write_pcm(16_000, &[]).is_ok());
     let write_res: Result<(), String> = player.write_pcm(16_000, &[0u8; 64]);
@@ -2748,6 +2763,7 @@ fn voice_e2e_openai_tts_stt_native_bridge_and_parallel_race_isolation() {
 
 #[test]
 fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
     let pcm: Vec<u8> = vec![0x00, 0x40, 0x00, 0xC0, 0xFF, 0x7F, 0x00, 0x80];
     let wav: Vec<u8> = encode_pcm_le_to_wav_bytes(16_000, &pcm);
     let (sr, samples): (i32, Vec<f32>) = decode_wav_pcm16_mono_f32(&wav).unwrap();
@@ -2859,6 +2875,7 @@ fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
     fs::create_dir_all(&fake_lib_dir).unwrap();
     let fake_lib_path: PathBuf = fake_lib_dir.join(VOICE_SHERPA_CAPI_LIB_NAMES[0]);
     fs::write(&fake_lib_path, b"not-a-real-dylib").unwrap();
+    let prev_native_lib_dir: Option<OsString> = env::var_os(VOICE_ENV_NATIVE_LIB_DIR);
     unsafe {
         env::set_var(VOICE_ENV_NATIVE_LIB_DIR, &fake_lib_dir);
     }
@@ -2869,7 +2886,10 @@ fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
             .is_err()
     );
     unsafe {
-        env::remove_var(VOICE_ENV_NATIVE_LIB_DIR);
+        match prev_native_lib_dir {
+            Some(val) => env::set_var(VOICE_ENV_NATIVE_LIB_DIR, val),
+            None => env::remove_var(VOICE_ENV_NATIVE_LIB_DIR),
+        }
     }
 
     static MOCK_TEXT: &[u8] = b"  hello sensevoice  \0";
@@ -3000,6 +3020,8 @@ fn mobile_voice_timbre_wav_decoder_and_subpath_404_fallback() {
 #[test]
 fn native_stt_hook_detection_and_turn_dispatch_work_cleanly() {
     let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
     let dir: PathBuf = make_temp_dir("native-stt-turn");
     let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
     VoiceEngineHandle::register_native_extended_hooks(None, None);
@@ -3089,7 +3111,10 @@ fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() 
         "[AVFoundation indev @ 0x1] [2] MacBook Pro Microphone\n"
     );
     assert_eq!(
-        parse_avfoundation_audio_device_index(listing_virtual_first),
+        parse_avfoundation_audio_device_candidates(listing_virtual_first)
+            .1
+            .into_iter()
+            .next(),
         Some(":2".to_string())
     );
     let listing_neutral: &str = concat!(
@@ -3098,7 +3123,10 @@ fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() 
         "[AVFoundation indev @ 0x1] [1] Studio Interface\n"
     );
     assert_eq!(
-        parse_avfoundation_audio_device_index(listing_neutral),
+        parse_avfoundation_audio_device_candidates(listing_neutral)
+            .1
+            .into_iter()
+            .next(),
         Some(":1".to_string())
     );
     let listing_virtual_only: &str = concat!(
@@ -3106,11 +3134,17 @@ fn multilingual_language_detection_voice_mapping_and_avfoundation_mic_ranking() 
         "[AVFoundation indev @ 0x1] [0] BlackHole 16ch\n"
     );
     assert_eq!(
-        parse_avfoundation_audio_device_index(listing_virtual_only),
+        parse_avfoundation_audio_device_candidates(listing_virtual_only)
+            .1
+            .into_iter()
+            .next(),
         Some(":0".to_string())
     );
     assert_eq!(
-        parse_avfoundation_audio_device_index("no audio devices"),
+        parse_avfoundation_audio_device_candidates("no audio devices")
+            .1
+            .into_iter()
+            .next(),
         None
     );
     let wav_linux: Vec<&'static str> = build_ffmpeg_capture_prefix_args(true, true);

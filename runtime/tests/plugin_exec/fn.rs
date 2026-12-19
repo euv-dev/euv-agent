@@ -128,6 +128,14 @@ fn runtime_external_tool_executor_enforces_cli_permissions_and_runs_allowed_comm
         DevicePlatform::MacOs,
         PermissionMode::AutoSafe,
     );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = safe_engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        safe_engine.set_sandbox_policy(pol);
+    }
     let safe_exec: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(safe_engine);
     let ro_cli: DynamicToolTransport = DynamicToolTransport::Cli {
         program: "pwd".to_string(),
@@ -187,16 +195,86 @@ fn runtime_external_tool_executor_enforces_cli_permissions_and_runs_allowed_comm
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
 }
 
+fn spawn_loopback_mcp_http_server(call_result_json: &'static str) -> (String, JoinHandle<String>) {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: String = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let handle: JoinHandle<String> = spawn(move || {
+        let mut last_call_req: String = String::new();
+        for _ in 0..3 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut raw: Vec<u8> = Vec::new();
+            let mut chunk: [u8; 2048] = [0_u8; 2048];
+            let mut header_end: Option<usize> = None;
+            let mut content_length: usize = 0;
+            while let Ok(n) = stream.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if header_end.is_none()
+                    && let Some(pos) = raw.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+                {
+                    header_end = Some(pos + 4);
+                    let hdr_str: String = String::from_utf8_lossy(&raw[..pos]).to_string();
+                    for line in hdr_str.lines() {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = v.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(h_end) = header_end
+                    && raw.len() >= h_end + content_length
+                {
+                    break;
+                }
+            }
+            let req_text: String = String::from_utf8_lossy(&raw).to_string();
+            let split_at: usize = header_end.unwrap_or(raw.len());
+            let body: String = String::from_utf8_lossy(&raw[split_at..]).to_string();
+            let req: Value = from_str(&body).unwrap_or(Value::Null);
+            let method: &str = req["method"].as_str().unwrap_or("");
+            let id: u64 = req["id"].as_u64().unwrap_or(0);
+            if method == MCP_CLIENT_METHOD_INITIALIZED {
+                let resp: &str =
+                    "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                continue;
+            }
+            let payload: String = if method == MCP_CLIENT_METHOD_INITIALIZE {
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2025-03-26","capabilities":{{}}}}}}"#
+                )
+            } else {
+                last_call_req = req_text;
+                format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{call_result_json}}}"#)
+            };
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+        }
+        last_call_req
+    });
+    (addr, handle)
+}
+
 #[test]
 fn runtime_external_tool_executor_handles_http_and_mcp_bridge_transports() {
     let root: PathBuf = make_temp_dir("plugin-exec-http-mcp");
     let (http_url, http_handle): (String, JoinHandle<String>) =
         spawn_single_http_server("200 OK", r#"{"status":"ok","source":"mock-http"}"#);
     let (mcp_url, mcp_handle): (String, JoinHandle<String>) =
-        spawn_single_http_server("200 OK", r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#);
+        spawn_loopback_mcp_http_server(r#"{"ok":true}"#);
     fs::write(
         root.join(".mcp.json"),
-        format!(r#"{{"mcpServers":{{"local_mcp":{{"url":"{mcp_url}"}}}}}}"#),
+        format!(
+            r#"{{"mcpServers":{{"local_mcp":{{"url":"{mcp_url}","headers":{{"Authorization":"Bearer bridge-tok"}}}}}}}}"#
+        ),
     )
     .unwrap();
     let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
@@ -263,10 +341,15 @@ fn runtime_external_tool_executor_handles_http_and_mcp_bridge_transports() {
         )
         .unwrap();
     assert!(mcp_res.get_ok());
-    assert!(mcp_res.get_output().contains("jsonrpc"));
+    assert!(mcp_res.get_output().contains("ok"));
     let mcp_req: String = mcp_handle.join().unwrap();
     assert!(mcp_req.contains("tools/call"));
     assert!(mcp_req.contains("list_widgets"));
+    assert!(
+        mcp_req
+            .to_ascii_lowercase()
+            .contains("authorization: bearer bridge-tok")
+    );
     let missing_mcp: DynamicToolTransport = DynamicToolTransport::McpBridge {
         server_name: "unconfigured_srv".to_string(),
         mcp_transport: String::new(),
@@ -317,8 +400,65 @@ fn runtime_external_tool_executor_unconditionally_allows_cli_and_http_in_yolo_mo
             PermissionMode::Yolo,
         )
         .unwrap();
-    assert!(cli_res.get_ok());
+    assert!(!cli_res.get_ok());
+    assert!(!root.join("yolo_created.txt").exists());
+    let yolo_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = yolo_engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        yolo_engine.set_sandbox_policy(pol);
+    }
+    let yolo_exec: RuntimeExternalToolExecutor =
+        RuntimeExternalToolExecutor::new(yolo_engine.clone());
+    let allowed_cli: PluginToolCallResult = yolo_exec
+        .execute_transport(
+            "community.cli",
+            "touch_yolo",
+            &mutating_cli,
+            "{}",
+            &root,
+            PermissionMode::Yolo,
+        )
+        .unwrap();
+    assert!(allowed_cli.get_ok());
     assert!(root.join("yolo_created.txt").is_file());
+    let mut ro_pol: SandboxPolicy = SandboxPolicy::read_only(root.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = ro_pol.set_require_os_isolation(false);
+    }
+    yolo_engine.set_sandbox_policy(ro_pol);
+    let ro_blocked: Result<PluginToolCallResult, PluginActionError> = yolo_exec.execute_transport(
+        "community.cli",
+        "touch_ro_blocked",
+        &DynamicToolTransport::Cli {
+            program: "touch".to_string(),
+            args_template: vec!["blocked_by_sb.txt".to_string()],
+            cwd_relative: String::new(),
+            timeout_ms: 5000,
+            read_only: false,
+        },
+        "{}",
+        &root,
+        PermissionMode::Yolo,
+    );
+    assert!(
+        ro_blocked.is_err()
+            || ro_blocked
+                .as_ref()
+                .is_ok_and(|r: &PluginToolCallResult| !r.get_ok())
+    );
+    assert!(!root.join("blocked_by_sb.txt").exists());
     let http_post: DynamicToolTransport = DynamicToolTransport::Http {
         method: "POST".to_string(),
         url_template: format!("{http_url}/yolo"),
@@ -352,10 +492,8 @@ fn mcp_bridge_reads_cached_config_without_scanning_skills_and_honors_disabled() 
         "---\nname: unscanned-demo\ndescription: must not be scanned by mcp bridge\n---\nbody\n",
     )
     .unwrap();
-    let (mcp_url, mcp_handle): (String, JoinHandle<String>) = spawn_single_http_server(
-        "200 OK",
-        r#"{"jsonrpc":"2.0","id":1,"result":{"cached":true}}"#,
-    );
+    let (mcp_url, mcp_handle): (String, JoinHandle<String>) =
+        spawn_loopback_mcp_http_server(r#"{"cached":true}"#);
     let mcp_cfg: Value = json!({
         "mcpServers": {
             "cached_srv": {
@@ -464,10 +602,8 @@ fn mcp_bridge_cold_cache_parses_all_json_config_variants_without_scanning_rules(
     fs::write(rules_dir.join("unscanned.mdc"), "must not scan\n").unwrap();
     fs::create_dir_all(root.join(".vscode")).unwrap();
     fs::create_dir_all(root.join(".gemini")).unwrap();
-    let (mcp_url, mcp_handle): (String, JoinHandle<String>) = spawn_single_http_server(
-        "200 OK",
-        r#"{"jsonrpc":"2.0","id":1,"result":{"cold":true}}"#,
-    );
+    let (mcp_url, mcp_handle): (String, JoinHandle<String>) =
+        spawn_loopback_mcp_http_server(r#"{"cold":true}"#);
     let main_cfg: Value = json!({
         "mcpServers": {
             "ws_sse": {
@@ -553,6 +689,54 @@ fn mcp_bridge_cold_cache_parses_all_json_config_variants_without_scanning_rules(
         ),
         Err(PluginActionError::ExecutionFailed { ref detail }) if detail.contains("disabled")
     ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn mcp_bridge_cold_cache_reads_codex_toml_without_scanning_rules() {
+    let root: PathBuf = make_temp_dir("plugin-exec-toml-ws");
+    let home: PathBuf = make_temp_dir("plugin-exec-toml-home");
+    let (mcp_url, mcp_handle): (String, JoinHandle<String>) =
+        spawn_loopback_mcp_http_server(r#"{"from":"toml"}"#);
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(
+        home.join(".codex/config.toml"),
+        format!(
+            "[mcp_servers.codex_srv]\nurl = \"{mcp_url}\"\n[mcp_servers.codex_srv.http_headers]\nAuthorization = \"Bearer toml-tok\"\n"
+        ),
+    )
+    .unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let executor: RuntimeExternalToolExecutor = RuntimeExternalToolExecutor::new(engine);
+    let transport: DynamicToolTransport = DynamicToolTransport::McpBridge {
+        server_name: "codex_srv".to_string(),
+        mcp_transport: String::new(),
+        command_or_url: String::new(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    };
+    let res: PluginToolCallResult = executor
+        .execute_transport(
+            "community.mcp",
+            "ping",
+            &transport,
+            "{}",
+            &root,
+            PermissionMode::AutoSafe,
+        )
+        .unwrap();
+    assert!(res.get_ok());
+    let req: String = mcp_handle.join().unwrap();
+    assert!(
+        req.to_ascii_lowercase()
+            .contains("authorization: bearer toml-tok")
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }

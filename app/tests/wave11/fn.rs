@@ -878,6 +878,7 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
         spec.set_safe_area(safe_area);
         let (mut app, state): (App, AgentClientState) =
             AgentClientState::create_app_for_platform(spec).unwrap();
+        state.set_ui_locale(AppLocale::En);
         let _: bool = state
             .get_paired_pcs()
             .set(vec![peer_a.clone(), peer_b.clone()]);
@@ -1146,6 +1147,7 @@ fn state_voice_config_setters_secret_resolution_read_aloud_and_events() {
         DevicePlatform::MacOs,
         PermissionMode::AutoSafe,
     );
+    state.set_ui_locale(AppLocale::En);
     state.speak_latest_assistant_reply();
     assert_eq!(
         state.get_voice_notice().get_untracked(),
@@ -1669,6 +1671,7 @@ fn chat_bubble_shrink_wraps_and_sidebar_footer_stays_pinned_outside_scroll() {
         DevicePlatform::MacOs,
         PermissionMode::AutoSafe,
     );
+    state.set_ui_locale(AppLocale::En);
     for idx in 0..24usize {
         state.create_new_thread();
         state.push_chat_turn(ChatRole::User, "You", format!("Thread {idx}"), Vec::new());
@@ -1839,6 +1842,7 @@ fn round7_session_isolation_yolo_swarm_subagent_sticky_and_toolbar_overflow() {
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let presets: Vec<ProviderPresetSpec> = ModelConfigStore::default_provider_presets();
     state.apply_provider_preset(&presets[0]);
     assert!(
@@ -2722,9 +2726,32 @@ fn round8_ai_full_client_control_memory_and_ui_layout_invariants() {
     assert_eq!(set_ws.tool_name(), TOOL_CLIENT_SET_WORKSPACE);
     assert!(
         state
+            .execute_client_control_action_for_thread(&active_tid, set_ws.clone())
+            .is_err()
+    );
+    let added_ws_root: String = state
+        .add_allowed_workspace_root(&ws.to_string_lossy())
+        .unwrap();
+    let added_alt_root: String = state.add_allowed_workspace_root(&alt_ws_str).unwrap();
+    assert!(
+        state
             .execute_client_control_action_for_thread(&active_tid, set_ws)
             .is_ok()
     );
+    let blocked_ws: PathBuf = make_app_temp_dir("round8_ai_ctrl_blocked");
+    let blocked_set_ws: ClientControlAction = ClientControlAction::from_tool_call(
+        TOOL_CLIENT_SET_WORKSPACE,
+        &json!({ "path": blocked_ws.to_string_lossy().to_string() }).to_string(),
+    )
+    .unwrap();
+    assert!(
+        state
+            .execute_client_control_action_for_thread(&active_tid, blocked_set_ws)
+            .is_err()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&blocked_ws);
+    let _: bool = state.remove_allowed_workspace_root(&added_ws_root);
+    let _: bool = state.remove_allowed_workspace_root(&added_alt_root);
     for (mode_raw, obj_json) in [
         ("swarm_default", r#"{"mode":"swarm"}"#),
         ("swarm", r#"{"mode":"swarm","objective":"Ship R8"}"#),
@@ -3126,12 +3153,19 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
                     normalize_computer_use_command("tree Finder 3"),
                     format!("{PUI_CMD_COMPUTER_PREFIX}tree Finder 3")
                 );
-                let _: Result<FrameStats, AutomationError> =
-                    bot.click(&UiSelector::text(PUI_CU_BTN_LIST_APPS));
-                let _: Result<FrameStats, AutomationError> =
-                    bot.click(&UiSelector::text(PUI_CU_BTN_FOREGROUND_TREE));
-                let _: Result<FrameStats, AutomationError> =
-                    bot.click(&UiSelector::text(PUI_CU_BTN_INSPECT));
+                let cu_loc: AppLocale = state.active_locale_untracked();
+                let _: Result<FrameStats, AutomationError> = bot.click(&UiSelector::text(t(
+                    cu_loc,
+                    I18N_KEY_WORKBENCH_COMPUTER_USE_LIST_APPS,
+                )));
+                let _: Result<FrameStats, AutomationError> = bot.click(&UiSelector::text(t(
+                    cu_loc,
+                    I18N_KEY_WORKBENCH_COMPUTER_USE_FOREGROUND,
+                )));
+                let _: Result<FrameStats, AutomationError> = bot.click(&UiSelector::text(t(
+                    cu_loc,
+                    I18N_KEY_WORKBENCH_COMPUTER_USE_INSPECT,
+                )));
                 let _: FrameStats = bot.app_mut().step_frame().unwrap();
             }
             let _: FrameStats = bot.pointer_leave().unwrap();

@@ -868,3 +868,102 @@ fn active_screen_share_injects_system_context_and_attaches_frame_on_user_turn() 
         0
     );
 }
+
+#[test]
+fn vision_capture_crop_and_zoom_clamps_bounds_magnifies_pixels_and_maps_coordinates() {
+    let mut rgba: Vec<u8> = Vec::with_capacity(4 * 4 * 4);
+    for y in 0u8..4 {
+        for x in 0u8..4 {
+            rgba.push(x * 40);
+            rgba.push(y * 50);
+            rgba.push((x + y) * 20);
+            rgba.push(255);
+        }
+    }
+    assert!(
+        LiveVisionFrame::crop_and_zoom_rgba(&rgba, 0, 4, VisionZoomRegion::new(0, 0, 1, 1), 2)
+            .is_none()
+    );
+    assert!(
+        LiveVisionFrame::crop_and_zoom_rgba(&rgba, 4, 0, VisionZoomRegion::new(0, 0, 1, 1), 2)
+            .is_none()
+    );
+    assert!(
+        LiveVisionFrame::crop_and_zoom_rgba(
+            &rgba[..12],
+            4,
+            4,
+            VisionZoomRegion::new(0, 0, 1, 1),
+            2
+        )
+        .is_none()
+    );
+    let zoomed: VisionZoomResult =
+        LiveVisionFrame::crop_and_zoom_rgba(&rgba, 4, 4, VisionZoomRegion::new(1, 2, 2, 1), 2)
+            .expect("valid 2x zoom");
+    assert_eq!(zoomed.get_output_width(), 4);
+    assert_eq!(zoomed.get_output_height(), 2);
+    assert_eq!(zoomed.get_source_x(), 1);
+    assert_eq!(zoomed.get_source_y(), 2);
+    assert_eq!(zoomed.get_source_width(), 2);
+    assert_eq!(zoomed.get_source_height(), 1);
+    assert_eq!(zoomed.get_scale(), 2);
+    let bytes: &[u8] = zoomed.get_rgba_bytes();
+    assert_eq!(bytes.len(), 4 * 2 * 4);
+    assert_eq!(&bytes[0..4], &[40, 100, 60, 255]);
+    assert_eq!(&bytes[4..8], &[40, 100, 60, 255]);
+    assert_eq!(&bytes[8..12], &[80, 100, 80, 255]);
+    assert_eq!(&bytes[16..20], &[40, 100, 60, 255]);
+    assert_eq!(zoomed.map_point_to_source(0, 0), (1, 2));
+    assert_eq!(zoomed.map_point_to_source(1, 1), (1, 2));
+    assert_eq!(zoomed.map_point_to_source(3, 0), (2, 2));
+    assert_eq!(zoomed.map_point_to_source(999, 999), (2, 2));
+    let overflow: VisionZoomResult = LiveVisionFrame::crop_and_zoom_rgba(
+        &rgba,
+        4,
+        4,
+        VisionZoomRegion::new(u32::MAX, u32::MAX, u32::MAX, u32::MAX),
+        99,
+    )
+    .expect("overflow region clamped");
+    assert_eq!(overflow.get_source_x(), 3);
+    assert_eq!(overflow.get_source_y(), 3);
+    assert_eq!(overflow.get_source_width(), 1);
+    assert_eq!(overflow.get_source_height(), 1);
+    assert_eq!(overflow.get_scale(), VISION_ZOOM_MAX_SCALE);
+    let full_extent: VisionZoomResult =
+        LiveVisionFrame::crop_and_zoom_rgba(&rgba, 4, 4, VisionZoomRegion::new(2, 1, 0, 0), 0)
+            .expect("zero extent clamps to remaining frame");
+    assert_eq!(full_extent.get_source_width(), 2);
+    assert_eq!(full_extent.get_source_height(), 3);
+    assert_eq!(full_extent.get_scale(), VISION_ZOOM_MIN_SCALE);
+    let wide_rgba: Vec<u8> = vec![7; 1200 * 4];
+    let stepped: VisionZoomResult = LiveVisionFrame::crop_and_zoom_rgba(
+        &wide_rgba,
+        1200,
+        1,
+        VisionZoomRegion::new(0, 0, 1200, 1),
+        4,
+    )
+    .expect("scale steps down to satisfy output edge cap");
+    assert_eq!(stepped.get_scale(), 1);
+    assert_eq!(stepped.get_output_width(), 1200);
+    let mut frame: LiveVisionFrame = LiveVisionFrame::default();
+    assert!(
+        frame
+            .crop_and_zoom(VisionZoomRegion::new(0, 0, 1, 1), 2)
+            .is_none()
+    );
+    let _: &mut LiveVisionFrame = frame
+        .set_rgba_preview(rgba)
+        .set_preview_width(4)
+        .set_preview_height(4);
+    let frame_zoom: VisionZoomResult = frame
+        .crop_and_zoom(VisionZoomRegion::new(1, 1, 1, 1), 2)
+        .expect("frame preview zoom");
+    assert_eq!(frame_zoom.get_output_width(), 2);
+    assert_eq!(frame_zoom.get_output_height(), 2);
+    let zero_scale: VisionZoomResult = VisionZoomResult::new(Vec::new(), 0, 0, 5, 6, 3, 2);
+    assert_eq!(zero_scale.map_point_to_source(1, 1), (6, 7));
+    assert_eq!(zero_scale.map_point_to_source(50, 50), (7, 7));
+}

@@ -5075,3 +5075,1147 @@ fn round9_coverage_wrapup_mcp_invoke_pending_freeze_and_edge_helpers() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn round10_async_summarize_transcript_tools_and_subagent_limits() {
+    let root: PathBuf = make_temp_dir("r10-llm-root");
+    let home: PathBuf = make_temp_dir("r10-llm-home");
+    let data_dir: PathBuf = home.join(AGENT_CONFIG_DIR_NAME);
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let (sum_url, _, sum_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"Concise handover summary"}}]})
+                    .to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"   "}}]}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"X".repeat(2_000)}}]})
+                    .to_string(),
+            ),
+        ]);
+    let sum_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-sum".to_string(),
+        "R10 Sum".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{sum_url}/v1"),
+        "sk-sum".to_string(),
+        "gpt-5-mini".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let _: bool = charter.update_goal("Summarize archived turns");
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let older: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Earlier fact XYZ".to_string(),
+    )];
+    let ok_sum: String = ProviderStepResponse::summarize_compaction_slice(
+        &sum_profile,
+        &older,
+        &charter,
+        256,
+        &cancel,
+    )
+    .expect("valid summary");
+    assert_eq!(ok_sum, "Concise handover summary");
+    assert!(
+        ProviderStepResponse::summarize_compaction_slice(
+            &sum_profile,
+            &older,
+            &charter,
+            256,
+            &cancel
+        )
+        .is_err()
+    );
+    let cap_sum: String = ProviderStepResponse::summarize_compaction_slice(
+        &sum_profile,
+        &older,
+        &charter,
+        256,
+        &cancel,
+    )
+    .expect("capped summary");
+    assert!(cap_sum.ends_with("..."));
+    sum_srv.join().unwrap();
+    let _: ArchivedTranscriptSegment = SessionSnapshotStore::append_transcript_segment(
+        &data_dir,
+        "r10-tid",
+        "manual",
+        vec![ArchivedTranscriptEntry::new(
+            0,
+            "user".to_string(),
+            "user".to_string(),
+            String::new(),
+            "remember secret_anchor_42".to_string(),
+        )],
+        500,
+    )
+    .unwrap();
+    let (tr_url, tr_reqs, tr_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"ts1","type":"function","function":{"name":TOOL_TRANSCRIPT_SEARCH,"arguments":"{\"query\":\"secret_anchor_42\"}"}}]}}]}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"tr1","type":"function","function":{"name":TOOL_TRANSCRIPT_READ,"arguments":"{\"segment_id\":\"seg-1\"}"}}]}}]}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"found secret_anchor_42"}}]}).to_string(),
+            ),
+        ]);
+    let tr_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-tr".to_string(),
+        "R10 Tr".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{tr_url}/v1"),
+        "sk-tr".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut seed_snap: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+    let _: &mut FrozenPromptSnapshot = seed_snap
+        .set_is_pending_freeze(true)
+        .set_transcript_thread_id("r10-tid".to_string());
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let tr_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
+        &engine,
+        &tr_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "recall anchor".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        Some(&seed_snap),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("transcript retrieval turn");
+    tr_srv.join().unwrap();
+    assert!(
+        tr_turn
+            .get_assistant_markdown()
+            .contains("secret_anchor_42")
+    );
+    assert!(tr_reqs.blocking_read()[1].contains("secret_anchor_42"));
+    let (lim_url, lim_reqs, lim_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"l1","type":"function","function":{"name":TOOL_LIST_DIRECTORY,"arguments":"{}"}}]}}],"usage":{"prompt_tokens":20,"completion_tokens":10}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"l2","type":"function","function":{"name":TOOL_READ_FILE,"arguments":"{\"path\":\"missing.rs\"}"}}]}}],"usage":{"prompt_tokens":20,"completion_tokens":10}}).to_string(),
+            ),
+        ]);
+    let lim_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-lim".to_string(),
+        "R10 Lim".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{lim_url}/v1"),
+        "sk-lim".to_string(),
+        "gpt-5".to_string(),
+    );
+    let limits: SubAgentTurnLimits =
+        SubAgentTurnLimits::new(vec![TOOL_READ_FILE.to_string()], 2, 10_000, 1);
+    let lim_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_limits(
+        &engine,
+        &lim_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "work".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        (None, Some(&limits)),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("limited turn");
+    lim_srv.join().unwrap();
+    assert_eq!(lim_turn.get_model_request_count(), 2);
+    let lim_req0: Value = from_str::<Value>(&lim_reqs.blocking_read()[0]).unwrap();
+    assert_eq!(lim_req0[JKEY_TOOLS].as_array().unwrap().len(), 1);
+    assert!(lim_reqs.blocking_read()[1].contains("tool_not_allowed"));
+    let (bud_url, _, bud_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![(
+            200,
+            json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"b1","type":"function","function":{"name":TOOL_READ_FILE,"arguments":"{\"path\":\"x\"}"}}]}}],"usage":{"prompt_tokens":80,"completion_tokens":30}}).to_string(),
+        )]);
+    let bud_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-bud".to_string(),
+        "R10 Bud".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{bud_url}/v1"),
+        "sk-bud".to_string(),
+        "gpt-5".to_string(),
+    );
+    let bud_limits: SubAgentTurnLimits = SubAgentTurnLimits::new(Vec::new(), 0, 100, 0);
+    let bud_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_limits(
+        &engine,
+        &bud_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "work".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        (None, Some(&bud_limits)),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("budget turn");
+    bud_srv.join().unwrap();
+    assert_eq!(bud_turn.get_model_request_count(), 1);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn round10_prompt_cache_prefix_stability_and_non_leading_system_across_four_wire_apis() {
+    fn strip_cache_control(val: &Value) -> Value {
+        match val {
+            Value::Object(map) => {
+                let mut out: Map<String, Value> = Map::new();
+                for (k, v) in map.iter() {
+                    if k != JKEY_CACHE_CONTROL {
+                        let _: Option<Value> = out.insert(k.clone(), strip_cache_control(v));
+                    }
+                }
+                Value::Object(out)
+            }
+            Value::Array(items) => Value::Array(items.iter().map(strip_cache_control).collect()),
+            other => other.clone(),
+        }
+    }
+    let root: PathBuf = make_temp_dir("r10-cache-wire");
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let mut snap: FrozenPromptSnapshot = ProviderStepResponse::build_frozen_prompt_snapshot(
+        &engine,
+        &[],
+        Some("Stable persona"),
+        AgentCoordinationRole::Builder,
+        (128_000, 1, false, 1_000),
+    );
+    let _: &mut FrozenPromptSnapshot = snap.set_transcript_thread_id("thread-alpha".to_string());
+    let tools: &[Value] = snap.get_frozen_tool_schemas();
+    let epoch_meta: Option<PromptEpochCacheKeyMeta> =
+        Some((snap.get_prompt_epoch(), snap.get_prefix_fingerprint()));
+    let base_sys: Vec<LlmChatMessage> =
+        ProviderStepResponse::compose_system_context_from_snapshot(&snap);
+    let mut steps: Vec<Vec<LlmChatMessage>> = Vec::new();
+    let mut convo: Vec<LlmChatMessage> = base_sys.clone();
+    convo.push(LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Run 5 tool steps".to_string(),
+    ));
+    steps.push(convo.clone());
+    let scripted_calls: [(&str, &str, &str); 4] = [
+        (
+            TOOL_TOOL_SEARCH,
+            "c1",
+            "{ \"limit\": 3, \"query\": \"sched\" }",
+        ),
+        (
+            TOOL_MCP_INVOKE,
+            "c2",
+            "{ \"tool\": \"demo\", \"arguments\": { \"b\": 2, \"a\": 1 } }",
+        ),
+        (TOOL_EXPAND_TOOLSET, "c3", "{ \"domains\": \"schedule\" }"),
+        (
+            TOOL_UPDATE_TASK_CHARTER,
+            "c4",
+            "{ \"current_focus\": \"verify\", \"goal\": \"ship\" }",
+        ),
+    ];
+    for (tool_name, call_id, raw_args) in scripted_calls.into_iter() {
+        let mut assistant: LlmChatMessage =
+            LlmChatMessage::new(LlmMessageRole::Assistant, String::new());
+        let _: &mut LlmChatMessage = assistant.set_tool_calls(vec![LlmToolCall::new(
+            call_id.to_string(),
+            tool_name.to_string(),
+            raw_args.to_string(),
+        )]);
+        convo.push(assistant);
+        let mut tool_msg: LlmChatMessage =
+            LlmChatMessage::new(LlmMessageRole::Tool, "{\"ok\":true}".to_string());
+        let _: &mut LlmChatMessage = tool_msg
+            .set_tool_call_id(call_id.to_string())
+            .set_tool_name(tool_name.to_string());
+        convo.push(tool_msg);
+        steps.push(convo.clone());
+    }
+    let mut wrapup: Vec<LlmChatMessage> = convo.clone();
+    wrapup.push(LlmChatMessage::new(
+        LlmMessageRole::User,
+        "Summarize final progress.".to_string(),
+    ));
+    steps.push(wrapup);
+    for wire_api in [
+        ProviderWireApi::OpenAiChat,
+        ProviderWireApi::OpenAiResponses,
+        ProviderWireApi::AnthropicMessages,
+        ProviderWireApi::GeminiGenerateContent,
+    ] {
+        let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+            "r10-w".to_string(),
+            "R10 W".to_string(),
+            wire_api,
+            "https://example.invalid/v1".to_string(),
+            "sk-r10".to_string(),
+            "gpt-5".to_string(),
+        );
+        let (list_key, sys_key, block_key): (&str, Option<&str>, &str) = match wire_api {
+            ProviderWireApi::OpenAiChat => ("messages", None, "content"),
+            ProviderWireApi::OpenAiResponses => ("input", Some("instructions"), "content"),
+            ProviderWireApi::AnthropicMessages => ("messages", Some("system"), "content"),
+            ProviderWireApi::GeminiGenerateContent => {
+                ("contents", Some("systemInstruction"), "parts")
+            }
+        };
+        let mut prev_payload: Option<Value> = None;
+        for history in steps.iter() {
+            let (_, payload): (String, Value) = build_provider_request_payload_with_scope(
+                &profile,
+                history,
+                tools,
+                true,
+                epoch_meta,
+                Some("thread-alpha"),
+            );
+            assert!(payload.get("prompt_cache_retention").is_none());
+            if let Some(ref prev) = prev_payload {
+                assert_eq!(
+                    to_string(&prev[JKEY_TOOLS]).unwrap(),
+                    to_string(&payload[JKEY_TOOLS]).unwrap()
+                );
+                if let Some(sk) = sys_key {
+                    assert_eq!(
+                        to_string(&prev[sk]).unwrap(),
+                        to_string(&payload[sk]).unwrap()
+                    );
+                }
+                if matches!(
+                    wire_api,
+                    ProviderWireApi::OpenAiChat | ProviderWireApi::OpenAiResponses
+                ) {
+                    assert_eq!(prev[JKEY_PROMPT_CACHE_KEY], payload[JKEY_PROMPT_CACHE_KEY]);
+                }
+                let prev_list: &[Value] = prev[list_key].as_array().unwrap();
+                let curr_list: &[Value] = payload[list_key].as_array().unwrap();
+                assert!(curr_list.len() >= prev_list.len());
+                if curr_list.len() == prev_list.len() {
+                    for idx in 0..prev_list.len().saturating_sub(1) {
+                        assert_eq!(
+                            to_string(&strip_cache_control(&prev_list[idx])).unwrap(),
+                            to_string(&strip_cache_control(&curr_list[idx])).unwrap()
+                        );
+                    }
+                    let prev_blocks: &[Value] =
+                        prev_list.last().unwrap()[block_key].as_array().unwrap();
+                    let curr_blocks: &[Value] =
+                        curr_list.last().unwrap()[block_key].as_array().unwrap();
+                    assert!(curr_blocks.len() > prev_blocks.len());
+                    for b_idx in 0..prev_blocks.len() {
+                        assert_eq!(
+                            to_string(&strip_cache_control(&prev_blocks[b_idx])).unwrap(),
+                            to_string(&strip_cache_control(&curr_blocks[b_idx])).unwrap()
+                        );
+                    }
+                } else {
+                    for idx in 0..prev_list.len() {
+                        assert_eq!(
+                            to_string(&strip_cache_control(&prev_list[idx])).unwrap(),
+                            to_string(&strip_cache_control(&curr_list[idx])).unwrap()
+                        );
+                    }
+                }
+            }
+            prev_payload = Some(payload);
+        }
+        let mut with_mid_sys: Vec<LlmChatMessage> = steps[1].clone();
+        with_mid_sys.push(LlmChatMessage::new(
+            LlmMessageRole::System,
+            "Mid-turn directive".to_string(),
+        ));
+        let (_, base_p): (String, Value) = build_provider_request_payload_with_scope(
+            &profile,
+            &steps[1],
+            tools,
+            true,
+            epoch_meta,
+            Some("thread-alpha"),
+        );
+        let (_, mid_p): (String, Value) = build_provider_request_payload_with_scope(
+            &profile,
+            &with_mid_sys,
+            tools,
+            true,
+            epoch_meta,
+            Some("thread-alpha"),
+        );
+        match wire_api {
+            ProviderWireApi::OpenAiResponses => {
+                assert_eq!(base_p["instructions"], mid_p["instructions"]);
+                let last_item: &Value = mid_p["input"].as_array().unwrap().last().unwrap();
+                assert_eq!(last_item["role"].as_str(), Some(JVAL_DEVELOPER));
+                assert_eq!(last_item["content"].as_str(), Some("Mid-turn directive"));
+            }
+            ProviderWireApi::AnthropicMessages => {
+                assert_eq!(base_p["system"], mid_p["system"]);
+                assert!(
+                    to_string(&mid_p["messages"])
+                        .unwrap()
+                        .contains(SYSTEM_NOTE_OPEN_TAG)
+                );
+            }
+            ProviderWireApi::GeminiGenerateContent => {
+                assert_eq!(base_p["systemInstruction"], mid_p["systemInstruction"]);
+                assert!(
+                    to_string(&mid_p["contents"])
+                        .unwrap()
+                        .contains(SYSTEM_NOTE_OPEN_TAG)
+                );
+            }
+            ProviderWireApi::OpenAiChat => {
+                assert_eq!(base_p["messages"][0], mid_p["messages"][0]);
+                assert_eq!(base_p["messages"][1], mid_p["messages"][1]);
+            }
+        }
+    }
+    let anth_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-a".to_string(),
+        "R10 A".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://example.invalid/v1".to_string(),
+        "sk-a".to_string(),
+        "claude-sonnet".to_string(),
+    );
+    let empty_anth_msgs: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "   ".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "   ".to_string()),
+    ];
+    let (_, anth_empty): (String, Value) = ProviderStepResponse::build_provider_request_payload(
+        &anth_profile,
+        &empty_anth_msgs,
+        &[],
+        true,
+    );
+    assert_eq!(count_cache_control_markers(&anth_empty), 0);
+    let key_base: String =
+        ProviderStepResponse::derive_prompt_cache_key_for_epoch(&anth_profile, &base_sys, 1, 77);
+    let key_empty_tid: String =
+        derive_prompt_cache_key_for_epoch_and_thread(&anth_profile, &base_sys, 1, 77, "   ");
+    let key_t1: String =
+        derive_prompt_cache_key_for_epoch_and_thread(&anth_profile, &base_sys, 1, 77, "t-1");
+    let key_t2: String =
+        derive_prompt_cache_key_for_epoch_and_thread(&anth_profile, &base_sys, 1, 77, "t-2");
+    assert_eq!(key_base, key_empty_tid);
+    assert_ne!(key_t1, key_base);
+    assert_ne!(key_t1, key_t2);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn round10_prompt_cache_key_http_400_and_422_fallback_and_prefix_break_telemetry() {
+    assert!(is_prompt_cache_key_rejected_error(
+        "Upstream HTTP 400 from `https://x`: Unknown parameter: 'prompt_cache_key'"
+    ));
+    assert!(is_prompt_cache_key_rejected_error(
+        "Upstream HTTP 422 from `https://x`: Extra inputs are not permitted (prompt_cache_key)"
+    ));
+    assert!(!is_prompt_cache_key_rejected_error(
+        "Upstream HTTP 400 from `https://x`: maximum context length exceeded"
+    ));
+    assert!(!is_prompt_cache_key_rejected_error(
+        "Upstream HTTP 401 from `https://x`: invalid prompt_cache_key auth"
+    ));
+    let root: PathBuf = make_temp_dir("r10-cache-400");
+    fs::write(root.join("a.rs"), "fn ok() {}\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let (url_400, reqs_400, srv_400): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                400,
+                r#"{"error":{"message":"Unknown parameter: 'prompt_cache_key'"}}"#.to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"r1","type":"function","function":{"name":TOOL_READ_FILE,"arguments":"{ \"path\": \"./a.rs\" }"}}]}}],"usage":{"prompt_tokens":10000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"r2","type":"function","function":{"name":TOOL_EXPAND_TOOLSET,"arguments":"{ \"domains\": \"schedule\" }"}}]}}],"usage":{"prompt_tokens":11000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":9800}}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"all done"}}],"usage":{"prompt_tokens":12000,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":2000}}}).to_string(),
+            ),
+        ]);
+    let profile_400: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-400".to_string(),
+        "R10 400".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{url_400}/v1"),
+        "sk-400".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
+        &engine,
+        &profile_400,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "inspect".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        None,
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("turn succeeds after 400 fallback");
+    srv_400.join().unwrap();
+    let recorded: Vec<String> = reqs_400.blocking_read().clone();
+    assert_eq!(recorded.len(), 4);
+    let r0: Value = from_str::<Value>(&recorded[0]).unwrap();
+    let r1: Value = from_str::<Value>(&recorded[1]).unwrap();
+    let r2: Value = from_str::<Value>(&recorded[2]).unwrap();
+    let r3: Value = from_str::<Value>(&recorded[3]).unwrap();
+    assert!(r0.get(JKEY_PROMPT_CACHE_KEY).is_some());
+    assert!(r1.get(JKEY_PROMPT_CACHE_KEY).is_none());
+    assert!(r2.get(JKEY_PROMPT_CACHE_KEY).is_none());
+    assert!(r3.get(JKEY_PROMPT_CACHE_KEY).is_none());
+    assert!(recorded[3].contains(TOOL_TOOL_SEARCH));
+    let m: &CoordinationMetrics = turn.get_coordination_metrics();
+    assert_eq!(m.get_tool_calls_repaired(), 0);
+    assert_eq!(m.get_cache_read_tokens(), 11_800);
+    assert_eq!(m.get_total_prompt_tokens(), 33_000);
+    assert_eq!(m.cache_hit_rate_pct(), 35);
+    assert_eq!(m.get_cache_prefix_breaks(), 1);
+    assert_eq!(
+        m.get_cache_wasted_miss_tokens(),
+        11_000 - CACHE_PREFIX_BREAK_ALIGN_SLACK_TOKENS - 2_000
+    );
+    assert_eq!(m.get_cache_local_prefix_breaks(), 0);
+    let (url_422, reqs_422, srv_422): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                422,
+                r#"{"detail":"Extra inputs are not permitted: prompt_cache_key"}"#.to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"ok 422"}}],"usage":{"prompt_tokens":100,"completion_tokens":5}}).to_string(),
+            ),
+        ]);
+    let profile_422: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-422".to_string(),
+        "R10 422".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{url_422}/v1"),
+        "sk-422".to_string(),
+        "gpt-5".to_string(),
+    );
+    let _: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
+        &engine,
+        &profile_422,
+        &[LlmChatMessage::new(LlmMessageRole::User, "hi".to_string())],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        None,
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("turn succeeds after 422 fallback");
+    srv_422.join().unwrap();
+    let rec_422: Vec<String> = reqs_422.blocking_read().clone();
+    assert_eq!(rec_422.len(), 2);
+    assert!(
+        from_str::<Value>(&rec_422[0])
+            .unwrap()
+            .get(JKEY_PROMPT_CACHE_KEY)
+            .is_some()
+    );
+    assert!(
+        from_str::<Value>(&rec_422[1])
+            .unwrap()
+            .get(JKEY_PROMPT_CACHE_KEY)
+            .is_none()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn round10_prompt_cache_zero_breaks_at_ceiling_and_subagent_shares_parent_prefix() {
+    let root: PathBuf = make_temp_dir("r10-cache-sub-root");
+    let home: PathBuf = make_temp_dir("r10-cache-sub-home");
+    fs::write(root.join("lib.rs"), "pub fn v() {}\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let (parent_url, parent_reqs, parent_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"p1","type":"function","function":{"name":TOOL_READ_FILE,"arguments":"{\"path\":\"lib.rs\"}"}}]}}],"usage":{"prompt_tokens":10000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"p2","type":"function","function":{"name":TOOL_LIST_DIRECTORY,"arguments":"{\"path\":\".\"}"}}]}}],"usage":{"prompt_tokens":11000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":9800}}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"parent done"}}],"usage":{"prompt_tokens":11500,"completion_tokens":15,"prompt_tokens_details":{"cached_tokens":10800}}}).to_string(),
+            ),
+        ]);
+    let parent_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-parent".to_string(),
+        "R10 Parent".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{parent_url}/v1"),
+        "sk-parent".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut seed: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+    let _: &mut FrozenPromptSnapshot = seed
+        .set_is_pending_freeze(true)
+        .set_transcript_thread_id("thread-parent-1".to_string());
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let parent_turn: LlmAgentTurnResult =
+        ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
+            &engine,
+            &parent_profile,
+            &[LlmChatMessage::new(
+                LlmMessageRole::User,
+                "parent task".to_string(),
+            )],
+            (&[], None, None),
+            (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+            Some(&seed),
+            (
+                &cancel,
+                |_: LlmStreamEvent| {},
+                |_: &PluginToolCallRequest| None,
+            ),
+        )
+        .expect("parent turn");
+    parent_srv.join().unwrap();
+    let pm: &CoordinationMetrics = parent_turn.get_coordination_metrics();
+    assert_eq!(pm.get_cache_prefix_breaks(), 0);
+    assert_eq!(pm.get_cache_wasted_miss_tokens(), 0);
+    assert_eq!(pm.get_cache_local_prefix_breaks(), 0);
+    let parent_snap: FrozenPromptSnapshot = parent_turn
+        .try_get_committed_prompt_snapshot()
+        .expect("committed parent snapshot")
+        .clone();
+    let parent_req0: Value = from_str::<Value>(&parent_reqs.blocking_read()[0]).unwrap();
+    let (child_url, child_reqs, child_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":TOOL_WRITE_FILE,"arguments":"{\"path\":\"x.rs\",\"content\":\"no\"}"}}]}}],"usage":{"prompt_tokens":10100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":9900}}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"blocked as expected"}}],"usage":{"prompt_tokens":10300,"completion_tokens":15,"prompt_tokens_details":{"cached_tokens":10050}}}).to_string(),
+            ),
+        ]);
+    let child_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-child".to_string(),
+        "R10 Child".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{child_url}/v1"),
+        "sk-child".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut child_store: ModelConfigStore = ModelConfigStore::default();
+    child_store.upsert_profile(child_profile, true).unwrap();
+    let mut sub_profile: SubAgentProfile = SubAgentProfile::new(
+        "rev-share".to_string(),
+        "Reviewer Share".to_string(),
+        "Reviewer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+    );
+    let _: &mut SubAgentProfile = sub_profile.set_allowed_tools(vec![TOOL_READ_FILE.to_string()]);
+    let contract: WorkContract = WorkContract::new(
+        "sub-task-1".to_string(),
+        "rev-share".to_string(),
+        AgentCoordinationRole::Reviewer,
+        "Audit lib.rs".to_string(),
+    );
+    let _report: HandoverReport = AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
+        &engine,
+        &child_store,
+        &sub_profile,
+        &contract,
+        &bb,
+        Some(&parent_snap),
+        &cancel,
+    )
+    .expect("child handover");
+    child_srv.join().unwrap();
+    let child_raw: Vec<String> = child_reqs.blocking_read().clone();
+    assert_eq!(child_raw.len(), 2);
+    let child_req0: Value = from_str::<Value>(&child_raw[0]).unwrap();
+    assert_eq!(
+        to_string(&parent_req0[JKEY_TOOLS]).unwrap(),
+        to_string(&child_req0[JKEY_TOOLS]).unwrap()
+    );
+    assert_eq!(
+        to_string(&parent_req0[JKEY_MESSAGES][0]).unwrap(),
+        to_string(&child_req0[JKEY_MESSAGES][0]).unwrap()
+    );
+    assert_eq!(
+        to_string(&parent_req0[JKEY_MESSAGES][1]).unwrap(),
+        to_string(&child_req0[JKEY_MESSAGES][1]).unwrap()
+    );
+    assert_eq!(
+        parent_req0[JKEY_PROMPT_CACHE_KEY],
+        child_req0[JKEY_PROMPT_CACHE_KEY]
+    );
+    assert_eq!(child_req0[JKEY_MESSAGES].as_array().unwrap().len(), 3);
+    assert_eq!(
+        child_req0[JKEY_MESSAGES][2]["role"].as_str(),
+        Some(JVAL_USER)
+    );
+    assert!(child_raw[1].contains(ERR_CODE_TOOL_NOT_ALLOWED));
+    assert!(!root.join("x.rs").exists());
+    let (other_url, other_reqs, other_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![(
+            200,
+            json!({"choices":[{"message":{"role":"assistant","content":"other"}}],"usage":{"prompt_tokens":100,"completion_tokens":5}}).to_string(),
+        )]);
+    let other_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-other".to_string(),
+        "R10 Other".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{other_url}/v1"),
+        "sk-other".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut seed_other: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+    let _: &mut FrozenPromptSnapshot = seed_other
+        .set_is_pending_freeze(true)
+        .set_transcript_thread_id("thread-parent-2".to_string());
+    let _: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
+        &engine,
+        &other_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "other task".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        Some(&seed_other),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("other turn");
+    other_srv.join().unwrap();
+    let other_req0: Value = from_str::<Value>(&other_reqs.blocking_read()[0]).unwrap();
+    assert_ne!(
+        parent_req0[JKEY_PROMPT_CACHE_KEY],
+        other_req0[JKEY_PROMPT_CACHE_KEY]
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn round10_llm_coverage_repair_wire_tails_compaction_and_subagent_mcp_invoke() {
+    let (_, _, rep_empty): (Value, String, bool) =
+        repair_tool_call_arguments_tracked(TOOL_READ_FILE, "   ");
+    assert!(!rep_empty);
+    let (_, _, rep_arr): (Value, String, bool) =
+        repair_tool_call_arguments_tracked(TOOL_READ_FILE, "[1, 2, 3]");
+    assert!(rep_arr);
+    let tail_msgs: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(LlmMessageRole::System, "lead".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "hi".to_string()),
+        LlmChatMessage::new(LlmMessageRole::Assistant, "ok".to_string()),
+        LlmChatMessage::new(LlmMessageRole::System, "tail note".to_string()),
+        LlmChatMessage::new(LlmMessageRole::System, "   ".to_string()),
+        LlmChatMessage::new(LlmMessageRole::User, "   ".to_string()),
+    ];
+    let resp_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-resp".to_string(),
+        "R10 Resp".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        "https://api.example/v1".to_string(),
+        "sk-resp".to_string(),
+        "gpt-5".to_string(),
+    );
+    let (_, resp_payload): (String, Value) =
+        build_provider_request_payload(&resp_profile, &tail_msgs, &[], false);
+    assert!(resp_payload["input"].is_array());
+    let anth_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-anth".to_string(),
+        "R10 Anth".to_string(),
+        ProviderWireApi::AnthropicMessages,
+        "https://api.example/v1".to_string(),
+        "sk-anth".to_string(),
+        "claude-sonnet-4-5".to_string(),
+    );
+    let (_, anth_payload): (String, Value) =
+        build_provider_request_payload(&anth_profile, &tail_msgs, &[], false);
+    assert!(anth_payload["messages"].is_array());
+    let gem_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-gem".to_string(),
+        "R10 Gem".to_string(),
+        ProviderWireApi::GeminiGenerateContent,
+        "https://api.example/v1beta".to_string(),
+        "sk-gem".to_string(),
+        "gemini-2.5-pro".to_string(),
+    );
+    let (_, gem_payload): (String, Value) =
+        build_provider_request_payload(&gem_profile, &tail_msgs, &[], false);
+    let gem_contents: &Vec<Value> = gem_payload["contents"].as_array().unwrap();
+    assert!(gem_contents.iter().any(|entry: &Value| {
+        entry["role"].as_str() == Some(JVAL_USER)
+            && to_string(entry).unwrap_or_default().contains("tail note")
+    }));
+    let root: PathBuf = make_temp_dir("r10-llm-cov-root");
+    let home: PathBuf = make_temp_dir("r10-llm-cov-home");
+    fs::write(root.join("ok.rs"), "pub fn ok() {}\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        Some(home.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let enforce_os: bool = SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced();
+    if !enforce_os {
+        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(pol);
+    }
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut charter: TaskCharter = TaskCharter::default();
+    let _: bool = charter.init_goal_if_empty("Cover compaction and subagent paths");
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let (err_url, _, err_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![(
+            400,
+            r#"{"error":{"message":"bad summarize request"}}"#.to_string(),
+        )]);
+    let err_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-sum-err".to_string(),
+        "R10 Sum Err".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{err_url}/v1"),
+        "sk-err".to_string(),
+        "gpt-5".to_string(),
+    );
+    assert!(
+        ProviderStepResponse::summarize_compaction_slice(
+            &err_profile,
+            &[LlmChatMessage::new(LlmMessageRole::User, "old".to_string())],
+            &charter,
+            128,
+            &cancel,
+        )
+        .is_err()
+    );
+    err_srv.join().unwrap();
+    let (lim_url, _, lim_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"ok-d0"}}],"usage":{"prompt_tokens":20,"completion_tokens":5}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"ok-d1"}}],"usage":{"prompt_tokens":20,"completion_tokens":5}}).to_string(),
+            ),
+        ]);
+    let lim_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-lim-edge".to_string(),
+        "R10 Lim Edge".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{lim_url}/v1"),
+        "sk-lim".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut att_msg: LlmChatMessage =
+        LlmChatMessage::new(LlmMessageRole::User, "check attachment".to_string());
+    let _: &mut LlmChatMessage = att_msg.set_attachments(vec![LlmMediaAttachment::new(
+        "text/plain".to_string(),
+        "note.txt".to_string(),
+        "YWJj".to_string(),
+        "hello".to_string(),
+    )]);
+    let limits_d0: SubAgentTurnLimits =
+        SubAgentTurnLimits::new(vec![TOOL_READ_FILE.to_string()], 1, 0, 0);
+    let res_d0: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_limits(
+        &engine,
+        &lim_profile,
+        &[att_msg],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        (None, Some(&limits_d0)),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("depth 0 allowlist turn");
+    assert_eq!(res_d0.get_assistant_markdown(), "ok-d0");
+    let limits_d1: SubAgentTurnLimits = SubAgentTurnLimits::new(Vec::new(), 1, 0, 1);
+    let res_d1: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_limits(
+        &engine,
+        &lim_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "depth one".to_string(),
+        )],
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 0, 80),
+        (None, Some(&limits_d1)),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("depth 1 empty allowlist turn");
+    assert_eq!(res_d1.get_assistant_markdown(), "ok-d1");
+    lim_srv.join().unwrap();
+    let mcp_call_resp: String = json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{
+                    "id": "mi-deny-1",
+                    "type": "function",
+                    "function": {
+                        "name": TOOL_MCP_INVOKE,
+                        "arguments": json!({
+                            "tool": TOOL_WRITE_FILE,
+                            "arguments": {"path": "blocked.rs", "content": "nope"}
+                        }).to_string()
+                    }
+                }]
+            }
+        }],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 15}
+    })
+    .to_string();
+    let (cmp_url, cmp_reqs, cmp_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                400,
+                json!({"error": {"message": "This model's maximum context length exceeded"}})
+                    .to_string(),
+            ),
+            (200, mcp_call_resp),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"all done"}}],"usage":{"prompt_tokens":120,"completion_tokens":10}}).to_string(),
+            ),
+        ]);
+    let cmp_profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-cmp".to_string(),
+        "R10 Cmp".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{cmp_url}/v1"),
+        "sk-cmp".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut seed: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+    let _: &mut FrozenPromptSnapshot = seed
+        .set_is_pending_freeze(true)
+        .set_transcript_thread_id("r10-cov-tid".to_string());
+    let mut long_history: Vec<LlmChatMessage> = Vec::with_capacity(10);
+    for idx in 0..5_usize {
+        long_history.push(LlmChatMessage::new(
+            LlmMessageRole::User,
+            format!("user turn {idx} {}", "u".repeat(400)),
+        ));
+        long_history.push(LlmChatMessage::new(
+            LlmMessageRole::Assistant,
+            format!("assistant turn {idx} {}", "a".repeat(400)),
+        ));
+    }
+    let limits_cmp: SubAgentTurnLimits = SubAgentTurnLimits::new(
+        vec![TOOL_READ_FILE.to_string(), TOOL_MCP_INVOKE.to_string()],
+        3,
+        0,
+        1,
+    );
+    let cmp_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_limits(
+        &engine,
+        &cmp_profile,
+        &long_history,
+        (&[], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 98, 80),
+        (Some(&seed), Some(&limits_cmp)),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("compaction overflow and mcp_invoke allowlist turn");
+    cmp_srv.join().unwrap();
+    let cmp_raw: Vec<String> = cmp_reqs.blocking_read().clone();
+    assert_eq!(cmp_raw.len(), 3);
+    assert!(cmp_raw[2].contains(ERR_CODE_TOOL_NOT_ALLOWED));
+    assert!(!root.join("blocked.rs").exists());
+    assert_eq!(cmp_turn.get_assistant_markdown(), "all done");
+    let (sub_url, _, sub_srv): (String, Arc<RwLock<Vec<String>>>, JoinHandle<()>) =
+        spawn_status_recording_mock_server(vec![
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"builder-ok"}}],"usage":{"prompt_tokens":30,"completion_tokens":5}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"reviewer-ro-ok"}}],"usage":{"prompt_tokens":30,"completion_tokens":5}}).to_string(),
+            ),
+            (
+                200,
+                json!({"choices":[{"message":{"role":"assistant","content":"reviewer-ww-ok"}}],"usage":{"prompt_tokens":30,"completion_tokens":5}}).to_string(),
+            ),
+        ]);
+    let sub_model: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "r10-sub".to_string(),
+        "R10 Sub".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("{sub_url}/v1"),
+        "sk-sub".to_string(),
+        "gpt-5".to_string(),
+    );
+    let mut sub_store: ModelConfigStore = ModelConfigStore::default();
+    sub_store.upsert_profile(sub_model, true).unwrap();
+    let b_prof: SubAgentProfile = SubAgentProfile::new(
+        "b-nosnap".to_string(),
+        "Builder NoSnap".to_string(),
+        "Builder".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        false,
+    );
+    let b_contract: WorkContract = WorkContract::new(
+        "t-b".to_string(),
+        "b-nosnap".to_string(),
+        AgentCoordinationRole::Builder,
+        "Build".to_string(),
+    );
+    let _: HandoverReport = AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
+        &engine,
+        &sub_store,
+        &b_prof,
+        &b_contract,
+        &bb,
+        None,
+        &cancel,
+    )
+    .expect("builder handover");
+    let r_prof: SubAgentProfile = SubAgentProfile::new(
+        "r-nosnap".to_string(),
+        "Reviewer NoSnap".to_string(),
+        "Reviewer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+    );
+    let r_contract: WorkContract = WorkContract::new(
+        "t-r".to_string(),
+        "r-nosnap".to_string(),
+        AgentCoordinationRole::Reviewer,
+        "Review".to_string(),
+    );
+    let ro_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        root.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let mut ro_pol: SandboxPolicy = SandboxPolicy::read_only(root.clone());
+    if !enforce_os {
+        let _: &mut SandboxPolicy = ro_pol.set_require_os_isolation(false);
+    }
+    ro_engine.set_sandbox_policy(ro_pol);
+    let _: HandoverReport = AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
+        &ro_engine,
+        &sub_store,
+        &r_prof,
+        &r_contract,
+        &bb,
+        None,
+        &cancel,
+    )
+    .expect("reviewer ro handover");
+    let mut ww_pol: SandboxPolicy = SandboxPolicy::workspace_write(root.clone());
+    if !enforce_os {
+        let _: &mut SandboxPolicy = ww_pol.set_require_os_isolation(false);
+    }
+    ro_engine.set_sandbox_policy(ww_pol);
+    let _: HandoverReport = AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
+        &ro_engine,
+        &sub_store,
+        &r_prof,
+        &r_contract,
+        &bb,
+        None,
+        &cancel,
+    )
+    .expect("reviewer ww handover");
+    sub_srv.join().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

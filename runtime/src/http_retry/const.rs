@@ -162,7 +162,7 @@ pub(crate) const STREAM_GET_MAX_IDLE_TIMEOUTS: usize = 240;
 
 /// Default `User-Agent` header sent by streaming HTTP GET requests (required by GitHub Releases API).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const STREAM_GET_USER_AGENT: &str = "euv-agent/0.6";
+pub(crate) const STREAM_GET_USER_AGENT: &str = "euv-updater/1.0";
 
 /// Lowercase header name indicating `chunked` transfer encoding.
 #[cfg(not(target_arch = "wasm32"))]
@@ -192,9 +192,41 @@ pub(crate) const HTTP_ACCEPT_ANY: &str = "*/*";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTTP_ACCEPT_GITHUB_JSON: &str = "application/vnd.github+json";
 
+/// GitHub REST API binary asset `Accept` header value.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_ACCEPT_GITHUB_ASSET: &str = "application/octet-stream";
+
+/// URL host marker identifying GitHub REST API endpoints.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_GITHUB_API_HOST: &str = "api.github.com";
+
 /// URL path marker identifying GitHub REST API endpoints.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const STREAM_GET_GITHUB_API_MARKER: &str = "/repos/";
+
+/// URL path marker identifying release metadata endpoints.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_RELEASES_MARKER: &str = "/releases/";
+
+/// URL path marker identifying direct release asset downloads (must not request API JSON).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_DOWNLOAD_MARKER: &str = "/releases/download/";
+
+/// URL path marker identifying GitHub API release asset endpoints.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_ASSETS_MARKER: &str = "/releases/assets/";
+
+/// Prefix identifying protocol-relative redirect `Location` targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_PROTOCOL_REL_PREFIX: &str = "//";
+
+/// HTTPS URL scheme prefix used when resolving protocol-relative redirects.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_SCHEME_HTTPS: &str = "https";
+
+/// HTTP URL scheme prefix used when resolving protocol-relative redirects.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_GET_SCHEME_HTTP: &str = "http";
 
 /// Suffix appended to temporary partial files during atomic streaming downloads.
 #[cfg(not(target_arch = "wasm32"))]

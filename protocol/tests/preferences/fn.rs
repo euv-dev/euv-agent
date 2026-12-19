@@ -47,6 +47,10 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     assert!(partial.is_dark_mode());
     assert_eq!(partial.get_sidebar_width_px(), DEFAULT_SIDEBAR_WIDTH_PX);
     assert!(partial.get_default_left_pane_open());
+    assert_eq!(DEFAULT_AUTO_COMPACT_THRESHOLD_PCT, 80);
+    assert_eq!(DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT, 20);
+    assert_eq!(defaults.get_auto_compact_threshold_pct(), 80);
+    assert_eq!(defaults.get_auto_compact_keep_ratio_pct(), 20);
     assert_eq!(
         partial.get_auto_compact_enabled(),
         DEFAULT_AUTO_COMPACT_ENABLED
@@ -54,6 +58,10 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     assert_eq!(
         partial.get_auto_compact_threshold_pct(),
         DEFAULT_AUTO_COMPACT_THRESHOLD_PCT
+    );
+    assert_eq!(
+        partial.get_auto_compact_keep_ratio_pct(),
+        DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT
     );
     assert_eq!(
         partial.get_auto_compact_keep_recent_turns(),
@@ -68,7 +76,8 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     let mut bounds_low: UserPreferences = defaults.clone();
     let _: &mut UserPreferences = bounds_low
         .set_auto_compact_threshold_pct(5)
-        .set_auto_compact_keep_recent_turns(0);
+        .set_auto_compact_keep_recent_turns(0)
+        .set_auto_compact_keep_ratio_pct(1);
     let clean_low: UserPreferences = bounds_low.sanitized();
     assert_eq!(
         clean_low.get_auto_compact_threshold_pct(),
@@ -78,10 +87,15 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
         clean_low.get_auto_compact_keep_recent_turns(),
         MIN_AUTO_COMPACT_KEEP_RECENT_TURNS
     );
+    assert_eq!(
+        clean_low.get_auto_compact_keep_ratio_pct(),
+        MIN_AUTO_COMPACT_KEEP_RATIO_PCT
+    );
     let mut bounds_high: UserPreferences = defaults;
     let _: &mut UserPreferences = bounds_high
         .set_auto_compact_threshold_pct(100)
-        .set_auto_compact_keep_recent_turns(999);
+        .set_auto_compact_keep_recent_turns(999)
+        .set_auto_compact_keep_ratio_pct(100);
     let clean_high: UserPreferences = bounds_high.sanitized();
     assert_eq!(
         clean_high.get_auto_compact_threshold_pct(),
@@ -90,6 +104,10 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
     assert_eq!(
         clean_high.get_auto_compact_keep_recent_turns(),
         MAX_AUTO_COMPACT_KEEP_RECENT_TURNS
+    );
+    assert_eq!(
+        clean_high.get_auto_compact_keep_ratio_pct(),
+        MAX_AUTO_COMPACT_KEEP_RATIO_PCT
     );
 }
 
@@ -311,4 +329,64 @@ fn client_control_set_theme_accepts_system_light_dark_toggle_and_rejects_invalid
         r#"{"theme_mode":"system"}"#,
     );
     assert!(patch_ok.is_ok());
+}
+
+#[test]
+fn user_preferences_sandbox_fields_default_sanitize_and_roundtrip() {
+    let defaults: UserPreferences = UserPreferences::default();
+    assert!(defaults.get_allowed_workspace_roots().is_empty());
+    assert_eq!(defaults.get_sandbox_mode(), DEFAULT_SANDBOX_MODE);
+    assert!(defaults.get_sandbox_allowed_read_paths().is_empty());
+    assert!(defaults.get_sandbox_allowed_write_paths().is_empty());
+    assert!(defaults.get_sandbox_denied_paths().is_empty());
+    assert_eq!(defaults.get_sandbox_network(), DEFAULT_SANDBOX_NETWORK);
+    assert!(defaults.get_sandbox_require_os_isolation());
+    let legacy: UserPreferences = from_str::<UserPreferences>(r#"{"theme_mode":"dark"}"#).unwrap();
+    assert_eq!(legacy.get_sandbox_mode(), DEFAULT_SANDBOX_MODE);
+    assert_eq!(legacy.get_sandbox_network(), DEFAULT_SANDBOX_NETWORK);
+    assert!(legacy.get_sandbox_require_os_isolation());
+    let mut dirty: UserPreferences = defaults;
+    let _: &mut UserPreferences = dirty
+        .set_allowed_workspace_roots(vec![
+            " /tmp/ws ".to_string(),
+            String::new(),
+            "/tmp/bad\0root".to_string(),
+            "/tmp/ws".to_string(),
+        ])
+        .set_sandbox_mode(" READ-ONLY ".to_string())
+        .set_sandbox_allowed_read_paths(vec![" /tmp/ro ".to_string(), "/tmp/ro".to_string()])
+        .set_sandbox_allowed_write_paths(vec![" /tmp/rw ".to_string()])
+        .set_sandbox_denied_paths(vec![" /tmp/ws/secret ".to_string()])
+        .set_sandbox_network("  loopback_only  ".to_string())
+        .set_sandbox_require_os_isolation(false);
+    let clean: UserPreferences = dirty.sanitized();
+    assert_eq!(
+        clean.get_allowed_workspace_roots(),
+        &vec!["/tmp/ws".to_string()]
+    );
+    assert_eq!(clean.get_sandbox_mode(), "read_only");
+    assert_eq!(
+        clean.get_sandbox_allowed_read_paths(),
+        &vec!["/tmp/ro".to_string()]
+    );
+    assert_eq!(
+        clean.get_sandbox_allowed_write_paths(),
+        &vec!["/tmp/rw".to_string()]
+    );
+    assert_eq!(
+        clean.get_sandbox_denied_paths(),
+        &vec!["/tmp/ws/secret".to_string()]
+    );
+    assert_eq!(clean.get_sandbox_network(), "loopback_only");
+    assert!(!clean.get_sandbox_require_os_isolation());
+    let encoded: String = to_string(&clean).unwrap();
+    let decoded: UserPreferences = from_str::<UserPreferences>(&encoded).unwrap();
+    assert_eq!(decoded, clean);
+    let mut invalid: UserPreferences = clean;
+    let _: &mut UserPreferences = invalid
+        .set_sandbox_mode("bogus_mode".to_string())
+        .set_sandbox_network("   ".to_string());
+    let reset: UserPreferences = invalid.sanitized();
+    assert_eq!(reset.get_sandbox_mode(), DEFAULT_SANDBOX_MODE);
+    assert_eq!(reset.get_sandbox_network(), DEFAULT_SANDBOX_NETWORK);
 }

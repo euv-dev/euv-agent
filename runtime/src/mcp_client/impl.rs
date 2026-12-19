@@ -16,27 +16,54 @@ impl Drop for PooledStdioSession {
 /// Handshake, liveness, and JSON-RPC request helpers for [`PooledStdioSession`].
 #[cfg(not(target_arch = "wasm32"))]
 impl PooledStdioSession {
-    /// Runs `initialize` followed by `notifications/initialized` over this freshly spawned session.
+    /// Runs `initialize` (with protocol-version negotiation) followed by `notifications/initialized` over this freshly spawned session.
     ///
     /// # Arguments
     ///
     /// - `&str` - Logical MCP server name for diagnostic messages.
+    /// - `Duration` - Maximum wait duration per handshake attempt.
     ///
     /// # Returns
     ///
     /// - `Result<(), String>` - `Ok(())` once the server acknowledges initialization.
-    pub(crate) fn handshake(&mut self, server_name: &str) -> Result<(), String> {
-        let Self { stdin, reader, .. } = self;
-        let init_req: Value = build_mcp_jsonrpc_request(
-            MCP_REQ_ID_INITIALIZE,
-            MCP_CLIENT_METHOD_INITIALIZE,
-            build_mcp_initialize_params(),
-        );
-        write_stdio_jsonrpc_line(stdin, &init_req)?;
-        let init_resp: Value = read_stdio_jsonrpc_response(reader, MCP_REQ_ID_INITIALIZE)?;
-        let _: Value = unwrap_mcp_jsonrpc_result(&init_resp, &format!("{server_name} initialize"))?;
-        let notif: Value = build_mcp_initialized_notification();
-        write_stdio_jsonrpc_line(stdin, &notif)
+    pub(crate) fn handshake(
+        &mut self,
+        server_name: &str,
+        rpc_timeout: Duration,
+    ) -> Result<(), String> {
+        let Self {
+            stdin,
+            responses,
+            stderr_tail,
+            next_req_id,
+            ..
+        } = self;
+        let mut last_err: String = ERR_MCP_INVALID_RESPONSE.to_string();
+        for (idx, proto) in MCP_PROTO_VERSIONS.iter().enumerate() {
+            let req_id: u64 = MCP_REQ_ID_INITIALIZE.wrapping_add(idx as u64);
+            *next_req_id = req_id.wrapping_add(1).max(MCP_REQ_ID_OPERATION);
+            let init_req: Value = build_mcp_jsonrpc_request(
+                req_id,
+                MCP_CLIENT_METHOD_INITIALIZE,
+                build_mcp_initialize_params(proto),
+            );
+            if let Err(err) = write_stdio_jsonrpc_line(stdin, &init_req) {
+                return Err(format_mcp_err_with_stderr(err, stderr_tail));
+            }
+            let init_resp: Value = recv_stdio_jsonrpc_response(responses, req_id, rpc_timeout)
+                .map_err(|err: String| format_mcp_err_with_stderr(err, stderr_tail))?;
+            match unwrap_mcp_jsonrpc_result(&init_resp, &format!("{server_name} initialize")) {
+                Ok(_) => {
+                    let notif: Value = build_mcp_initialized_notification();
+                    return write_stdio_jsonrpc_line(stdin, &notif)
+                        .map_err(|err: String| format_mcp_err_with_stderr(err, stderr_tail));
+                }
+                Err(err) => {
+                    last_err = err;
+                }
+            }
+        }
+        Err(format_mcp_err_with_stderr(last_err, stderr_tail))
     }
 
     /// Returns `true` when the child process has not yet exited.
@@ -56,6 +83,7 @@ impl PooledStdioSession {
     /// - `&str` - Logical MCP server name for diagnostic messages.
     /// - `&str` - JSON-RPC method (`tools/list` or `tools/call`).
     /// - `&Value` - Method parameters JSON object.
+    /// - `Duration` - Maximum wait duration for the matching response.
     ///
     /// # Returns
     ///
@@ -65,19 +93,24 @@ impl PooledStdioSession {
         server_name: &str,
         method: &str,
         params: &Value,
+        rpc_timeout: Duration,
     ) -> Result<Value, StdioRpcError> {
         let Self {
             stdin,
-            reader,
+            responses,
+            stderr_tail,
             next_req_id,
             ..
         } = self;
         let req_id: u64 = *next_req_id;
         *next_req_id = next_req_id.wrapping_add(1).max(MCP_REQ_ID_OPERATION);
         let op_req: Value = build_mcp_jsonrpc_request(req_id, method, params.clone());
-        write_stdio_jsonrpc_line(stdin, &op_req).map_err(StdioRpcError::Transport)?;
-        let op_resp: Value =
-            read_stdio_jsonrpc_response(reader, req_id).map_err(StdioRpcError::Transport)?;
+        write_stdio_jsonrpc_line(stdin, &op_req).map_err(|err: String| {
+            StdioRpcError::Transport(format_mcp_err_with_stderr(err, stderr_tail))
+        })?;
+        let op_resp: Value = recv_stdio_jsonrpc_response(responses, req_id, rpc_timeout).map_err(
+            |err: String| StdioRpcError::Transport(format_mcp_err_with_stderr(err, stderr_tail)),
+        )?;
         unwrap_mcp_jsonrpc_result(&op_resp, &format!("{server_name} {method}"))
             .map_err(StdioRpcError::Protocol)
     }
@@ -273,12 +306,13 @@ impl McpStdioPool {
             (matched, dropped)
         };
         drop(evicted);
+        let rpc_timeout: Duration = Duration::from_millis(spec.effective_timeout_ms());
         if let Some(session_arc) = existing_arc {
             let attempt: Option<Result<Value, StdioRpcError>> = {
                 let mut session_guard: RwLockWriteGuard<'_, PooledStdioSession> =
                     safe_rwlock_write(&session_arc);
                 if session_guard.is_alive() {
-                    Some(session_guard.send_rpc(spec.get_name(), method, &params))
+                    Some(session_guard.send_rpc(spec.get_name(), method, &params, rpc_timeout))
                 } else {
                     None
                 }
@@ -300,12 +334,12 @@ impl McpStdioPool {
         }
         let mut fresh: PooledStdioSession = spawn_and_init_stdio_session(spec)?;
         let fresh_pid: u32 = fresh.pid;
-        let outcome: Result<Value, String> = match fresh.send_rpc(spec.get_name(), method, &params)
-        {
-            Ok(val) => Ok(val),
-            Err(StdioRpcError::Protocol(msg)) => Err(msg),
-            Err(StdioRpcError::Transport(msg)) => return Err(msg),
-        };
+        let outcome: Result<Value, String> =
+            match fresh.send_rpc(spec.get_name(), method, &params, rpc_timeout) {
+                Ok(val) => Ok(val),
+                Err(StdioRpcError::Protocol(msg)) => Err(msg),
+                Err(StdioRpcError::Transport(msg)) => return Err(msg),
+            };
         let (rejected_shutdown, displaced): (bool, Vec<StdioPoolSlot>) = {
             let mut guard: RwLockWriteGuard<'_, McpStdioPoolState> = safe_rwlock_write(state);
             if guard.is_shutdown {
@@ -660,6 +694,28 @@ impl McpClientManager {
                 guard.insert(spec.get_name().clone(), tools.clone());
         }
         Ok(tools)
+    }
+
+    /// Resolves `discovered` on demand from its source configuration (including headers, env, and placeholder expansion) and runs `tools/list`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DiscoveredMcpServer` - Redacted MCP server descriptor returned by local discovery.
+    /// - `&Path` - Workspace root directory for placeholder expansion.
+    /// - `Option<&Path>` - Optional user home directory for placeholder expansion and plugin-root lookup.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<McpDiscoveredTool>, String>` - Discovered server tools or transport/protocol error.
+    pub fn discover_discovered_server_tools(
+        &self,
+        discovered: &DiscoveredMcpServer,
+        workspace_root: &Path,
+        user_home: Option<&Path>,
+    ) -> Result<Vec<McpDiscoveredTool>, String> {
+        let spec: McpServerSpec =
+            resolve_mcp_server_spec(discovered, workspace_root, user_home, &[]);
+        self.discover_server_tools(&spec)
     }
 
     /// Invokes `tool_name` on the MCP server described by `spec` (reusing the persistent `stdio` pool when `Stdio`) and returns the extracted result string.

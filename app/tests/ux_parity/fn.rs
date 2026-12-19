@@ -431,6 +431,7 @@ fn settings_decluttered_three_tabs_and_output_level_persisted() {
             .get_output_level(),
         ChatOutputLevel::ToolCalls
     );
+    let _: FrameStats = settle_app_animations(&mut app);
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
     assert_eq!(report.get_error_count(), 0);
@@ -454,6 +455,7 @@ fn chat_output_level_filters_timeline_and_streaming_while_preserving_approval_ga
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     state.push_chat_turn(
         ChatRole::Assistant,
@@ -662,6 +664,7 @@ fn export_modal_format_switch_copy_save_fallback_and_share() {
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let secret_tok: &str = "sk-ant-api03-secretTokenNeverExported99999999";
     state.push_chat_turn(
@@ -914,6 +917,7 @@ fn topbar_icon_buttons_and_theme_toggle_zero_remount_parity() {
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
         find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT).is_none(),
@@ -1366,6 +1370,7 @@ fn chat_run_details_defaults_collapsed_and_toggles_all_six_inspector_controls() 
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let loc: AppLocale = state.active_locale_untracked();
     let inspector_labels: [&str; 6] = [
@@ -1429,6 +1434,7 @@ fn chat_run_details_toggle_shows_concise_active_call_summary() {
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let record: AgentCallRecord = AgentCallRecord::new(
         "run-details-summary-call".to_string(),
         AgentCallCategory::ToolCall,
@@ -1593,6 +1599,7 @@ fn narrow_desktop_keeps_sidebars_drawer_driven() {
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
             .unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
     assert!(!state.get_right_pane_open().get_untracked());
@@ -1747,6 +1754,7 @@ fn wide_desktop_hides_mobile_bottom_nav_and_keeps_explorer_collapsed() {
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
             .unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
     assert!(!state.get_right_pane_open().get_untracked());

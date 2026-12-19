@@ -13,6 +13,12 @@ pub const TOOL_TOOL_SEARCH: &str = "tool_search";
 /// Built-in proxy tool name invoking a deferred authorized MCP or extended tool without mutating top-level `tools`.
 pub const TOOL_MCP_INVOKE: &str = "mcp_invoke";
 
+/// Built-in retrieval tool name searching persisted pre-compaction transcript archives using BM25 and exact matching.
+pub const TOOL_TRANSCRIPT_SEARCH: &str = "transcript_search";
+
+/// Built-in retrieval tool name reading bounded turn/line ranges from persisted pre-compaction transcript archives.
+pub const TOOL_TRANSCRIPT_READ: &str = "transcript_read";
+
 /// Description emitted in the JSON schema for `update_task_charter`.
 pub const TOOL_DESC_UPDATE_TASK_CHARTER: &str = "Pin or update the active TaskCharter goal, hard constraints, milestones, settled decisions, verified facts, or immediate focus so attention survives context compaction.";
 
@@ -26,6 +32,12 @@ pub const TOOL_DESC_TOOL_SEARCH: &str = "Search deferred authorized tools by key
 /// Description emitted in the JSON schema for `mcp_invoke`.
 pub const TOOL_DESC_MCP_INVOKE: &str =
     "Invoke a deferred authorized MCP or extended tool by exact name with JSON arguments.";
+
+/// Description emitted in the JSON schema for `transcript_search`.
+pub const TOOL_DESC_TRANSCRIPT_SEARCH: &str = "Search persisted pre-compaction transcript archives for this thread using BM25 and exact matching, returning bounded snippets and segment IDs.";
+
+/// Description emitted in the JSON schema for `transcript_read`.
+pub const TOOL_DESC_TRANSCRIPT_READ: &str = "Read a bounded turn or 1-based line slice from a persisted pre-compaction transcript archive segment for this thread.";
 
 /// Default number of most recent tool-calling rounds retained at full fidelity during observation folding.
 pub const DEFAULT_OBSERVATION_KEEP_ROUNDS: usize = 8;
@@ -188,6 +200,66 @@ pub const CKEY_SCHEMA: &str = "schema";
 
 /// JSON Schema key `items` describing array element schemas during lossless argument coercion.
 pub const CKEY_ITEMS: &str = "items";
+
+/// JSON key `invalidate_constraint` retiring a hard constraint inside `update_task_charter`.
+pub const CKEY_INVALIDATE_CONSTRAINT: &str = "invalidate_constraint";
+
+/// JSON key `invalidation_reason` supplying why a constraint was retired inside `update_task_charter`.
+pub const CKEY_INVALIDATION_REASON: &str = "invalidation_reason";
+
+/// JSON key `supersede_decision` naming a prior decision replaced inside `update_task_charter`.
+pub const CKEY_SUPERSEDE_DECISION: &str = "supersede_decision";
+
+/// JSON key `replacement_decision` supplying the replacement decision inside `update_task_charter`.
+pub const CKEY_REPLACEMENT_DECISION: &str = "replacement_decision";
+
+/// JSON key `supersede_reason` supplying rationale for superseding a decision inside `update_task_charter`.
+pub const CKEY_SUPERSEDE_REASON: &str = "supersede_reason";
+
+/// JSON key `add_open_question` adding an unresolved question inside `update_task_charter`.
+pub const CKEY_ADD_OPEN_QUESTION: &str = "add_open_question";
+
+/// JSON key `resolve_open_question` removing a resolved question inside `update_task_charter`.
+pub const CKEY_RESOLVE_OPEN_QUESTION: &str = "resolve_open_question";
+
+/// JSON key `segment_id` identifying an archived transcript segment.
+pub const CKEY_SEGMENT_ID: &str = "segment_id";
+
+/// JSON key `start_turn` specifying the inclusive starting zero-based turn index for transcript reads.
+pub const CKEY_START_TURN: &str = "start_turn";
+
+/// JSON key `end_turn` specifying the inclusive ending zero-based turn index for transcript reads.
+pub const CKEY_END_TURN: &str = "end_turn";
+
+/// JSON key `max_chars` bounding returned character count in `transcript_read`.
+pub const CKEY_MAX_CHARS: &str = "max_chars";
+
+/// JSON key `hits` carrying ranked search matches in `transcript_search`.
+pub const CKEY_HITS: &str = "hits";
+
+/// JSON key `segments` carrying archived segment metadata in `transcript_search`.
+pub const CKEY_SEGMENTS: &str = "segments";
+
+/// JSON key `total_turns` reporting matched turn count in transcript payloads.
+pub const CKEY_TOTAL_TURNS: &str = "total_turns";
+
+/// JSON key `segments_available` reporting total archived segments in `transcript_read`.
+pub const CKEY_SEGMENTS_AVAILABLE: &str = "segments_available";
+
+/// JSON key `trigger` recording the compaction trigger label in archived transcript metadata.
+pub const CKEY_TRIGGER: &str = "trigger";
+
+/// JSON key `turn_index` identifying a matching archived turn in `transcript_search`.
+pub const CKEY_TURN_INDEX: &str = "turn_index";
+
+/// JSON key `role` identifying a matching archived turn's role in `transcript_search`.
+pub const CKEY_ROLE: &str = "role";
+
+/// JSON key `score` identifying a matching archived turn's relevance score in `transcript_search`.
+pub const CKEY_SCORE: &str = "score";
+
+/// JSON key `snippet` carrying a bounded excerpt in `transcript_search`.
+pub const CKEY_SNIPPET: &str = "snippet";
 
 /// Tool prefix identifying client schedule tools.
 #[cfg(not(target_arch = "wasm32"))]
@@ -543,3 +615,87 @@ pub(crate) const TOOL_SEARCH_WEIGHT_DESC: f64 = 1.5;
 /// BM25 field weight for tool parameter names during `tool_search`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const TOOL_SEARCH_WEIGHT_PARAMS: f64 = 1.0;
+
+/// Parameter description for `update_task_charter.invalidate_constraint`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_CHARTER_INVALIDATE_CONSTRAINT: &str =
+    "Optional existing hard constraint text to retire into invalidated_constraints.";
+
+/// Parameter description for `update_task_charter.invalidation_reason`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_CHARTER_INVALIDATION_REASON: &str =
+    "Optional concise reason explaining why the constraint was invalidated.";
+
+/// Parameter description for `update_task_charter.supersede_decision`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_CHARTER_SUPERSEDE_DECISION: &str =
+    "Optional prior decision text replaced by replacement_decision.";
+
+/// Parameter description for `update_task_charter.replacement_decision`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_CHARTER_REPLACEMENT_DECISION: &str =
+    "Optional replacement decision text paired with supersede_decision.";
+
+/// Parameter description for `update_task_charter.supersede_reason`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_CHARTER_SUPERSEDE_REASON: &str =
+    "Optional concise reason explaining why the prior decision was superseded.";
+
+/// Parameter description for `update_task_charter.add_open_question`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_CHARTER_ADD_OPEN_QUESTION: &str =
+    "Optional unresolved question to record on the charter.";
+
+/// Parameter description for `update_task_charter.resolve_open_question`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_CHARTER_RESOLVE_OPEN_QUESTION: &str =
+    "Optional resolved question text to remove from open_questions.";
+
+/// Parameter description for `transcript_search.query`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_QUERY: &str =
+    "Optional search query (omit or leave empty to list available archived segments).";
+
+/// Parameter description for `transcript_search` / `transcript_read` `segment_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_SEGMENT_ID: &str =
+    "Optional archived transcript segment identifier (for example seg-1).";
+
+/// Parameter description for `transcript_search.limit`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_LIMIT: &str =
+    "Optional maximum number of ranked search hits to return (default 8, max 20).";
+
+/// Parameter description for `transcript_read.start_turn`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_START_TURN: &str =
+    "Optional inclusive 0-based starting archived turn index.";
+
+/// Parameter description for `transcript_read.end_turn`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_END_TURN: &str =
+    "Optional inclusive 0-based ending archived turn index.";
+
+/// Parameter description for `transcript_read.start_line`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_START_LINE: &str =
+    "Optional inclusive 1-based starting line number within the rendered slice.";
+
+/// Parameter description for `transcript_read.end_line`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_END_LINE: &str =
+    "Optional inclusive 1-based ending line number within the rendered slice.";
+
+/// Parameter description for `transcript_read.max_chars`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_TRANSCRIPT_MAX_CHARS: &str =
+    "Optional maximum UTF-8 characters to return (default 6000, max 12000).";
+
+/// Error diagnostic returned when transcript retrieval tools are invoked without a persistent archive directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_TRANSCRIPT_ARCHIVE_UNAVAILABLE: &str =
+    "archived transcript retrieval is unavailable for this ephemeral session";
+
+/// Guidance returned by `expand_toolset` explaining that top-level `tools` remain frozen and deferred tools are accessed via `tool_search` and `mcp_invoke`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HINT_EXPAND_TOOLSET_DEFERRED: &str = "Top-level tool schemas remain frozen to preserve KV prompt cache; call `tool_search` to inspect schemas and `mcp_invoke` to invoke deferred tools.";

@@ -220,3 +220,27 @@ pub(crate) type WasmDynamicManagerSlot = Rc<RefCell<Option<WasmDynamicManager>>>
 
 /// UI-thread shared optional [`WorkflowEngine`] for `/plan`, `/run workflow`, `/cancel`, and snapshot checkpoints.
 pub(crate) type WorkflowEngineSlot = Rc<RefCell<Option<WorkflowEngine>>>;
+
+/// UI-thread map holding staged background LLM compaction summaries keyed by `thread_id` awaiting turn-boundary swap.
+pub(crate) type StagedAsyncCompactionMap = Rc<RefCell<BTreeMap<String, StagedAsyncCompaction>>>;
+
+/// Thread-safe queue staging exact child-run [`PendingSubAgentBilling`] records until `poll_async_subagents` drains completions.
+pub(crate) type PendingSubAgentBillingQueue = Arc<RwLock<Vec<PendingSubAgentBilling>>>;
+
+/// UI-thread map holding in-flight background LLM compaction worker handles keyed by `thread_id`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type InFlightAsyncCompactionMap = Rc<RefCell<BTreeMap<String, InFlightAsyncCompaction>>>;
+
+/// Completed background LLM compaction payload drained from a worker channel `(thread_id, generation, archived_count, last_msg_id, result)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type CompletedAsyncCompaction = (String, u64, usize, String, Result<String, String>);
+
+/// One-shot channel pair delivering a background LLM compaction summary or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type AsyncCompactionChannel = (
+    Sender<Result<String, String>>,
+    Receiver<Result<String, String>>,
+);
+
+/// Thread-safe shared slot mirroring the active thread's committed [`FrozenPromptSnapshot`] for sub-agent prefix sharing.
+pub(crate) type SharedPromptSnapshotSlot = Arc<RwLock<Option<FrozenPromptSnapshot>>>;

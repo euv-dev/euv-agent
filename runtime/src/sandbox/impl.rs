@@ -273,7 +273,7 @@ impl SandboxPolicy {
             mode: SandboxMode::WorkspaceWrite,
             full_access_confirmed: false,
             disabled_override: false,
-            require_os_isolation: false,
+            require_os_isolation: default_require_os_isolation(),
             enforce_sensitive_defaults: true,
             workspace_root,
             allowed_read_paths: Vec::new(),
@@ -339,6 +339,7 @@ impl SandboxPolicy {
         let mut policy: Self = Self::workspace_write(workspace_root);
         let _: &mut Self = policy.set_mode(SandboxMode::FullAccess);
         let _: &mut Self = policy.set_full_access_confirmed(true);
+        let _: &mut Self = policy.set_require_os_isolation(false);
         let _: &mut Self = policy.set_network(SandboxNetworkPolicy::AllowAll);
         policy
     }
@@ -357,6 +358,7 @@ impl SandboxPolicy {
         let mut policy: Self = Self::workspace_write(workspace_root);
         let _: &mut Self = policy.set_mode(SandboxMode::Disabled);
         let _: &mut Self = policy.set_disabled_override(true);
+        let _: &mut Self = policy.set_require_os_isolation(false);
         let _: &mut Self = policy.set_network(SandboxNetworkPolicy::AllowAll);
         policy
     }
@@ -888,6 +890,17 @@ impl SandboxEngine {
         guard.capabilities.clone()
     }
 
+    /// Updates only the active `workspace_root` on the current policy while preserving all other confinement rules.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Replacement workspace root directory.
+    pub fn sync_workspace_root(&self, root: &Path) {
+        let mut next_policy: SandboxPolicy = self.policy();
+        let _: &mut SandboxPolicy = next_policy.set_workspace_root(root.to_path_buf());
+        self.set_policy(next_policy);
+    }
+
     /// Replaces the active sandbox policy, trims the audit buffer if needed, and records an audit event.
     ///
     /// # Arguments
@@ -1173,6 +1186,23 @@ impl SandboxEngine {
         (clean, scrubbed)
     }
 
+    /// Inserts every strict ancestor directory of `path` into `ancestors` for scoped `file-read-metadata` traversal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Canonicalized path whose ancestors must be traversable.
+    /// - `&mut BTreeSet<String>` - Deduplicated sorted set of ancestor literal paths.
+    fn collect_ancestor_literals(path: &Path, ancestors: &mut BTreeSet<String>) {
+        let mut cursor: Option<&Path> = path.parent();
+        while let Some(parent) = cursor {
+            let text: String = parent.to_string_lossy().into_owned();
+            if !text.is_empty() {
+                let _: bool = ancestors.insert(text);
+            }
+            cursor = parent.parent();
+        }
+    }
+
     /// Generates a strict default-deny macOS Seatbelt SBPL profile for `policy` and `canonical_workspace`.
     ///
     /// # Arguments
@@ -1187,7 +1217,60 @@ impl SandboxEngine {
         policy: &SandboxPolicy,
         canonical_workspace: &Path,
     ) -> Result<String, String> {
+        Self::generate_seatbelt_profile_with_temp(policy, canonical_workspace, None)
+    }
+
+    /// Generates a strict default-deny macOS Seatbelt SBPL profile with an optional private per-invocation temporary directory.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SandboxPolicy` - Active sandbox policy.
+    /// - `&Path` - Canonicalized workspace root path.
+    /// - `Option<&Path>` - Optional canonicalized private temporary directory mounted read-write.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - SBPL profile text or fail-closed error.
+    pub(crate) fn generate_seatbelt_profile_with_temp(
+        policy: &SandboxPolicy,
+        canonical_workspace: &Path,
+        private_temp: Option<&Path>,
+    ) -> Result<String, String> {
         let mut profile: String = String::from(SB_SBPL_HEADER);
+        profile.push_str(SB_SBPL_ALLOW_MACH_OPEN);
+        for svc in SB_SBPL_MACH_SERVICES {
+            let esc: String = escape_sbpl_literal(svc)?;
+            profile.push_str(&format!("  (global-name \"{esc}\")\n"));
+        }
+        profile.push_str(")\n");
+        let mut meta_ancestors: BTreeSet<String> = SB_SBPL_META_LITERALS
+            .iter()
+            .map(|lit: &&str| (*lit).to_string())
+            .collect();
+        let mut extra_reads: Vec<PathBuf> = Vec::new();
+        for extra in policy.get_allowed_read_paths() {
+            if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
+                Self::collect_ancestor_literals(&canon, &mut meta_ancestors);
+                extra_reads.push(canon);
+            }
+        }
+        let mut extra_writes: Vec<PathBuf> = Vec::new();
+        for extra in policy.get_allowed_write_paths() {
+            if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
+                Self::collect_ancestor_literals(&canon, &mut meta_ancestors);
+                extra_writes.push(canon);
+            }
+        }
+        Self::collect_ancestor_literals(canonical_workspace, &mut meta_ancestors);
+        if let Some(tmp_dir) = private_temp {
+            Self::collect_ancestor_literals(tmp_dir, &mut meta_ancestors);
+        }
+        profile.push_str(SB_SBPL_ALLOW_META_OPEN);
+        for anc in &meta_ancestors {
+            let esc: String = escape_sbpl_literal(anc)?;
+            profile.push_str(&format!("  (literal \"{esc}\")\n"));
+        }
+        profile.push_str(")\n");
         profile.push_str(SB_SBPL_ALLOW_READ_OPEN);
         for lit in SB_SBPL_READ_LITERALS {
             let esc: String = escape_sbpl_literal(lit)?;
@@ -1200,17 +1283,13 @@ impl SandboxEngine {
         let ws_str: String = canonical_workspace.to_string_lossy().into_owned();
         let ws_esc: String = escape_sbpl_literal(&ws_str)?;
         profile.push_str(&format!("  (subpath \"{ws_esc}\")\n"));
-        for extra in policy.get_allowed_read_paths() {
-            if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
-                let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
-                profile.push_str(&format!("  (subpath \"{esc}\")\n"));
-            }
+        if let Some(tmp_dir) = private_temp {
+            let esc: String = escape_sbpl_literal(&tmp_dir.to_string_lossy())?;
+            profile.push_str(&format!("  (subpath \"{esc}\")\n"));
         }
-        for extra in policy.get_allowed_write_paths() {
-            if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
-                let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
-                profile.push_str(&format!("  (subpath \"{esc}\")\n"));
-            }
+        for canon in extra_reads.iter().chain(extra_writes.iter()) {
+            let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
+            profile.push_str(&format!("  (subpath \"{esc}\")\n"));
         }
         profile.push_str(")\n");
         profile.push_str(SB_SBPL_ALLOW_WRITE_OPEN);
@@ -1218,19 +1297,22 @@ impl SandboxEngine {
             let esc: String = escape_sbpl_literal(lit)?;
             profile.push_str(&format!("  (literal \"{esc}\")\n"));
         }
+        if let Some(tmp_dir) = private_temp {
+            let esc: String = escape_sbpl_literal(&tmp_dir.to_string_lossy())?;
+            profile.push_str(&format!("  (subpath \"{esc}\")\n"));
+        }
         if matches!(
             policy.get_mode(),
             SandboxMode::WorkspaceWrite | SandboxMode::FullAccess
         ) {
             profile.push_str(&format!("  (subpath \"{ws_esc}\")\n"));
-            for extra in policy.get_allowed_write_paths() {
-                if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
-                    let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
-                    profile.push_str(&format!("  (subpath \"{esc}\")\n"));
-                }
+            for canon in &extra_writes {
+                let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
+                profile.push_str(&format!("  (subpath \"{esc}\")\n"));
             }
         }
         profile.push_str(")\n");
+        profile.push_str(SB_SBPL_ALLOW_IOCTL);
         let denied_list: Vec<PathBuf> = Self::collect_denied_paths(policy, canonical_workspace);
         if !denied_list.is_empty() || policy.get_enforce_sensitive_defaults() {
             profile.push_str(SB_SBPL_DENY_RW_OPEN);
@@ -1243,12 +1325,32 @@ impl SandboxEngine {
             }
             profile.push_str(")\n");
         }
+        if policy.get_enforce_sensitive_defaults() {
+            profile.push_str(SB_SBPL_DENY_WRITE_OPEN);
+            let mut git_cfgs: BTreeSet<String> = BTreeSet::new();
+            let _: bool = git_cfgs.insert(
+                canonical_workspace
+                    .join(SB_GIT_CONFIG_REL)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            for canon in extra_reads.iter().chain(extra_writes.iter()) {
+                let _: bool =
+                    git_cfgs.insert(canon.join(SB_GIT_CONFIG_REL).to_string_lossy().into_owned());
+            }
+            for cfg_path in git_cfgs {
+                let esc: String = escape_sbpl_literal(&cfg_path)?;
+                profile.push_str(&format!("  (literal \"{esc}\")\n"));
+            }
+            profile.push_str(")\n");
+        }
         match policy.effective_network() {
             SandboxNetworkPolicy::DenyAll => profile.push_str(SB_SBPL_NET_DENY),
             SandboxNetworkPolicy::LoopbackOnly => profile.push_str(SB_SBPL_NET_LOOPBACK),
-            SandboxNetworkPolicy::AllowHosts(_) | SandboxNetworkPolicy::AllowAll => {
-                profile.push_str(SB_SBPL_NET_ALLOW);
+            SandboxNetworkPolicy::AllowHosts(_) => {
+                return Err(SB_ERR_ALLOW_HOSTS_UNSUPPORTED.to_string());
             }
+            SandboxNetworkPolicy::AllowAll => profile.push_str(SB_SBPL_NET_ALLOW),
         }
         Ok(profile)
     }
@@ -1290,6 +1392,29 @@ impl SandboxEngine {
         backend: SandboxBackend,
         request: &SandboxCommandRequest,
     ) -> Result<SandboxCommandPlan, SandboxDecision> {
+        Self::plan_command_for_backend_with_temp(policy, capabilities, backend, request, None)
+    }
+
+    /// Deterministically validates `request` and builds a [`SandboxCommandPlan`] with an optional private per-invocation temporary directory.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SandboxPolicy` - Active policy.
+    /// - `&SandboxCapabilities` - Probed capability metadata providing wrapper binary paths.
+    /// - `SandboxBackend` - Target backend for wrapper generation.
+    /// - `&SandboxCommandRequest` - Command request to plan.
+    /// - `Option<&Path>` - Optional private temporary directory mounted read-write on macOS Seatbelt.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<SandboxCommandPlan, SandboxDecision>` - Launch plan or fail-closed deny decision.
+    pub(crate) fn plan_command_for_backend_with_temp(
+        policy: &SandboxPolicy,
+        capabilities: &SandboxCapabilities,
+        backend: SandboxBackend,
+        request: &SandboxCommandRequest,
+        private_temp: Option<&Path>,
+    ) -> Result<SandboxCommandPlan, SandboxDecision> {
         let decision: SandboxDecision = Self::eval_command(policy, backend, request);
         if !decision.is_allowed() {
             return Err(decision);
@@ -1309,7 +1434,7 @@ impl SandboxEngine {
         } else {
             backend.isolation_level()
         };
-        if policy.get_require_os_isolation() && !iso.is_os_enforced() {
+        if !bypass_wrapper && policy.get_require_os_isolation() && !iso.is_os_enforced() {
             return Err(SandboxDecision::deny(
                 backend,
                 SB_RULE_OS_ISO_REQUIRED,
@@ -1361,10 +1486,11 @@ impl SandboxEngine {
         let (launch_program, launch_args, seatbelt_profile): (String, Vec<String>, Option<String>) =
             match backend {
                 SandboxBackend::MacosSeatbelt => {
-                    let profile: String = Self::generate_seatbelt_profile(policy, &canon_ws)
-                        .map_err(|err: String| {
-                            SandboxDecision::deny(backend, SB_RULE_PLAN_FAILED, err)
-                        })?;
+                    let profile: String =
+                        Self::generate_seatbelt_profile_with_temp(policy, &canon_ws, private_temp)
+                            .map_err(|err: String| {
+                                SandboxDecision::deny(backend, SB_RULE_PLAN_FAILED, err)
+                            })?;
                     let mut args: Vec<String> = vec![
                         "-p".to_string(),
                         profile.clone(),
@@ -1378,21 +1504,33 @@ impl SandboxEngine {
                     let args: Vec<String> = Self::build_bwrap_args(
                         policy,
                         capabilities,
+                        backend,
                         &canon_ws,
                         &working_dir,
-                        &clean_env,
                         &inner_program,
                         &inner_args,
-                    );
+                    )?;
                     (capabilities.bwrap_program(), args, None)
                 }
                 SandboxBackend::LinuxUnsharePrlimit => {
                     let mut args: Vec<String> = vec!["-Ur".to_string()];
-                    if matches!(
-                        policy.effective_network(),
-                        SandboxNetworkPolicy::DenyAll | SandboxNetworkPolicy::LoopbackOnly
-                    ) {
-                        args.push("-n".to_string());
+                    match policy.effective_network() {
+                        SandboxNetworkPolicy::DenyAll => args.push("-n".to_string()),
+                        SandboxNetworkPolicy::LoopbackOnly => {
+                            return Err(SandboxDecision::deny(
+                                backend,
+                                SB_RULE_NETWORK_DENIED,
+                                SB_ERR_BWRAP_LOOPBACK_UNSUPPORTED.to_string(),
+                            ));
+                        }
+                        SandboxNetworkPolicy::AllowHosts(_) => {
+                            return Err(SandboxDecision::deny(
+                                backend,
+                                SB_RULE_NETWORK_DENIED,
+                                SB_ERR_ALLOW_HOSTS_UNSUPPORTED.to_string(),
+                            ));
+                        }
+                        SandboxNetworkPolicy::AllowAll => {}
                     }
                     args.push("--".to_string());
                     Self::append_prlimit_command(
@@ -1472,16 +1610,16 @@ impl SandboxEngine {
         cancel_flag: &AtomicBool,
     ) -> Result<SandboxCommandOutput, SandboxDecision> {
         let target: String = request.audit_target();
-        let plan: SandboxCommandPlan = match self.plan_command(request) {
-            Ok(plan) => plan,
-            Err(deny) => {
-                self.record_audit(SB_ACT_CMD_EXEC, &target, &deny, None, 0, false);
-                return Err(deny);
-            }
-        };
         #[cfg(target_arch = "wasm32")]
         {
             let _: &AtomicBool = cancel_flag;
+            let plan: SandboxCommandPlan = match self.plan_command(request) {
+                Ok(plan) => plan,
+                Err(deny) => {
+                    self.record_audit(SB_ACT_CMD_EXEC, &target, &deny, None, 0, false);
+                    return Err(deny);
+                }
+            };
             let deny: SandboxDecision = SandboxDecision::deny(
                 plan.get_backend(),
                 SB_RULE_EXEC_UNSUPPORTED,
@@ -1493,6 +1631,50 @@ impl SandboxEngine {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let policy: SandboxPolicy = self.policy();
+            let caps: SandboxCapabilities = self.capabilities();
+            let backend: SandboxBackend = caps.get_backend();
+            let bypass_wrapper: bool = (policy.get_mode() == SandboxMode::Disabled
+                && policy.get_disabled_override())
+                || (policy.get_mode() == SandboxMode::FullAccess
+                    && policy.get_full_access_confirmed());
+            let private_tmp: Option<PathBuf> = {
+                #[cfg(target_os = "macos")]
+                {
+                    if backend == SandboxBackend::MacosSeatbelt && !bypass_wrapper {
+                        match create_private_sandbox_temp_dir() {
+                            Ok(dir) => Some(dir),
+                            Err(err) => {
+                                let deny: SandboxDecision =
+                                    SandboxDecision::deny(backend, SB_RULE_PLAN_FAILED, err);
+                                self.record_audit(SB_ACT_CMD_EXEC, &target, &deny, None, 0, false);
+                                return Err(deny);
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    None
+                }
+            };
+            let plan: SandboxCommandPlan = match Self::plan_command_for_backend_with_temp(
+                &policy,
+                &caps,
+                backend,
+                request,
+                private_tmp.as_deref(),
+            ) {
+                Ok(plan) => plan,
+                Err(deny) => {
+                    if let Some(ref tmp_dir) = private_tmp {
+                        let _: Result<(), io::Error> = fs::remove_dir_all(tmp_dir);
+                    }
+                    self.record_audit(SB_ACT_CMD_EXEC, &target, &deny, None, 0, false);
+                    return Err(deny);
+                }
+            };
             let limits: SandboxResourceLimits = *policy.get_limits();
             let max_timeout: u64 = limits.get_timeout_ms().max(1);
             let effective_timeout_ms: u64 = match request.try_get_timeout_override_ms() {
@@ -1509,14 +1691,47 @@ impl SandboxEngine {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
+            if let Some(ref tmp_dir) = private_tmp {
+                let _: &mut Command = cmd
+                    .env(SB_ENV_TMPDIR, tmp_dir)
+                    .env(SB_ENV_TEMP, tmp_dir)
+                    .env("TMP", tmp_dir);
+                if !plan.get_env().contains_key(SB_ENV_HOME) {
+                    let _: &mut Command = cmd.env(SB_ENV_HOME, tmp_dir);
+                }
+            }
+            #[cfg(unix)]
+            {
+                if !bypass_wrapper {
+                    if !request
+                        .get_env_overrides()
+                        .contains_key(SB_ENV_GIT_CONFIG_GLOBAL)
+                    {
+                        let _: &mut Command = cmd.env(SB_ENV_GIT_CONFIG_GLOBAL, SB_PATH_DEV_NULL);
+                    }
+                    if !request
+                        .get_env_overrides()
+                        .contains_key(SB_ENV_GIT_CONFIG_NOSYSTEM)
+                    {
+                        let _: &mut Command = cmd.env(SB_ENV_GIT_CONFIG_NOSYSTEM, "1");
+                    }
+                }
+                let _: &mut Command = CommandExt::process_group(&mut cmd, 0);
+            }
             #[cfg(target_os = "windows")]
             {
+                let _: bool = bypass_wrapper;
                 let _: &mut Command =
                     cmd.creation_flags(SB_WIN_CREATE_NO_WINDOW | SB_WIN_CREATE_NEW_PROCESS_GROUP);
             }
+            #[cfg(not(any(unix, target_os = "windows")))]
+            let _: bool = bypass_wrapper;
             let mut child: Child = match cmd.spawn() {
                 Ok(child) => child,
                 Err(err) => {
+                    if let Some(ref tmp_dir) = private_tmp {
+                        let _: Result<(), io::Error> = fs::remove_dir_all(tmp_dir);
+                    }
                     let deny: SandboxDecision = SandboxDecision::deny(
                         plan.get_backend(),
                         SB_RULE_SPAWN_FAILED,
@@ -1588,6 +1803,9 @@ impl SandboxEngine {
                 Some(plan.get_working_dir().clone()),
                 plan.get_warnings().clone(),
             );
+            if let Some(ref tmp_dir) = private_tmp {
+                let _: Result<(), io::Error> = fs::remove_dir_all(tmp_dir);
+            }
             self.record_audit(
                 SB_ACT_CMD_EXEC,
                 &target,
@@ -1689,7 +1907,7 @@ impl SandboxEngine {
         }
         for denied in policy.get_denied_paths() {
             if let Ok(canon_denied) = canonicalize_with_leaf(&canon_ws, denied)
-                && canon_target.starts_with(&canon_denied)
+                && path_starts_with_normalized(&canon_target, &canon_denied)
             {
                 return SandboxDecision::deny(
                     backend,
@@ -1698,7 +1916,10 @@ impl SandboxEngine {
                 );
             }
         }
-        if policy.get_enforce_sensitive_defaults() && is_default_sensitive_path(&canon_target) {
+        if policy.get_enforce_sensitive_defaults()
+            && (is_default_sensitive_path(&canon_target)
+                || (access == SandboxAccessKind::Write && is_git_config_path(&canon_target)))
+        {
             return SandboxDecision::deny(
                 backend,
                 SB_RULE_SENSITIVE_PATH,
@@ -1720,7 +1941,7 @@ impl SandboxEngine {
                 SB_ERR_READ_ONLY_WRITE.to_string(),
             );
         }
-        if canon_target.starts_with(&canon_ws) {
+        if path_starts_with_normalized(&canon_target, &canon_ws) {
             return SandboxDecision::allow(backend, Some(canon_target), Vec::new());
         }
         let extra_roots: &[PathBuf] = match access {
@@ -1729,7 +1950,7 @@ impl SandboxEngine {
         };
         for root in extra_roots {
             if let Ok(canon_root) = canonicalize_with_leaf(&canon_ws, root)
-                && canon_target.starts_with(&canon_root)
+                && path_starts_with_normalized(&canon_target, &canon_root)
             {
                 return SandboxDecision::allow(backend, Some(canon_target), Vec::new());
             }
@@ -1737,7 +1958,7 @@ impl SandboxEngine {
         if access != SandboxAccessKind::Write {
             for root in policy.get_allowed_write_paths() {
                 if let Ok(canon_root) = canonicalize_with_leaf(&canon_ws, root)
-                    && canon_target.starts_with(&canon_root)
+                    && path_starts_with_normalized(&canon_target, &canon_root)
                 {
                     return SandboxDecision::allow(backend, Some(canon_target), Vec::new());
                 }
@@ -1823,7 +2044,12 @@ impl SandboxEngine {
         if let Some(deny) = Self::check_dangerous_patterns(policy, backend, &joined) {
             return deny;
         }
-        if let Some(deny) = Self::check_command_name(policy, backend, &cmd_name) {
+        let is_readonly_git: bool = cmd_name == GIT_BIN
+            && policy.get_mode() == SandboxMode::ReadOnly
+            && Self::is_read_only_git_invocation(request.get_args());
+        if let Some(deny) = Self::check_command_name(policy, backend, &cmd_name)
+            && !(is_readonly_git && deny.get_rule() == SB_RULE_READ_ONLY)
+        {
             return deny;
         }
         if let Some(deny) = Self::check_network_command(
@@ -1885,14 +2111,12 @@ impl SandboxEngine {
             return SandboxDecision::deny(backend, SB_RULE_NULL_BYTE, SB_ERR_NUL_BYTE.to_string());
         }
         if policy.get_mode() != SandboxMode::FullAccess {
-            for tok in SB_SHELL_INJECTION_TOKENS {
-                if trimmed.contains(tok) {
-                    return SandboxDecision::deny(
-                        backend,
-                        SB_RULE_SHELL_INJECTION,
-                        format!("forbidden shell injection token `{tok}` detected"),
-                    );
-                }
+            if let Some(tok) = find_shell_injection_token(trimmed) {
+                return SandboxDecision::deny(
+                    backend,
+                    SB_RULE_SHELL_INJECTION,
+                    format!("forbidden shell injection token `{tok}` detected"),
+                );
             }
             if policy.get_mode() == SandboxMode::ReadOnly {
                 for op in SB_READ_ONLY_SHELL_OPS {
@@ -1981,6 +2205,36 @@ impl SandboxEngine {
             return deny;
         }
         SandboxDecision::allow(backend, None, warnings.clone())
+    }
+
+    /// Checks whether a direct `git` argument list invokes only a read-only inspection subcommand (never `clone`, `commit`, or `-c` overrides).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[String]` - Argument vector passed to `git`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the first non-flag subcommand is a known read-only Git query.
+    #[must_use]
+    fn is_read_only_git_invocation(args: &[String]) -> bool {
+        let mut idx: usize = 0;
+        while idx < args.len() {
+            let tok: &str = args[idx].as_str();
+            if tok == "-C" {
+                idx += 2;
+                continue;
+            }
+            if tok.starts_with('-') {
+                return false;
+            }
+            return tok == GIT_SUBCMD_STATUS
+                || tok == GIT_SUBCMD_DIFF
+                || tok == GIT_SUBCMD_LOG
+                || tok == GIT_SUBCMD_SHOW
+                || tok == GIT_SUBCMD_REV_PARSE;
+        }
+        false
     }
 
     /// Checks a command basename against deny lists, allow lists, and read-only rules.
@@ -2175,6 +2429,19 @@ impl SandboxEngine {
             for abs in SB_DEFAULT_DENIED_ABS_PATHS {
                 let _: bool = seen.insert(PathBuf::from(abs));
             }
+            if let Some(data_dir) = resolve_agent_data_dir() {
+                let _: bool = seen.insert(data_dir);
+            }
+            let _: bool = seen.insert(canonical_workspace.join(SB_GIT_HOOKS_REL));
+            for extra in policy
+                .get_allowed_read_paths()
+                .iter()
+                .chain(policy.get_allowed_write_paths().iter())
+            {
+                if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
+                    let _: bool = seen.insert(canon.join(SB_GIT_HOOKS_REL));
+                }
+            }
             if let Some(home) = resolve_home_dir() {
                 let base_home: PathBuf =
                     canonicalize_with_leaf(&home, Path::new("")).unwrap_or(home);
@@ -2194,31 +2461,42 @@ impl SandboxEngine {
     ///
     /// - `&SandboxPolicy` - Active policy.
     /// - `&SandboxCapabilities` - Probed capabilities (used to detect `prlimit`).
+    /// - `SandboxBackend` - Active backend used for fail-closed error decisions.
     /// - `&Path` - Canonicalized workspace root.
     /// - `&Path` - Canonicalized child working directory.
-    /// - `&BTreeMap<String, String>` - Sanitized environment map.
     /// - `&str` - Target program to execute inside the container.
     /// - `&[String]` - Target program arguments.
     ///
     /// # Returns
     ///
-    /// - `Vec<String>` - Argument list for `bwrap`.
-    #[must_use]
+    /// - `Result<Vec<String>, SandboxDecision>` - Argument list for `bwrap` or fail-closed denial.
     fn build_bwrap_args(
         policy: &SandboxPolicy,
         capabilities: &SandboxCapabilities,
+        backend: SandboxBackend,
         canonical_workspace: &Path,
         working_dir: &Path,
-        clean_env: &BTreeMap<String, String>,
         inner_program: &str,
         inner_args: &[String],
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, SandboxDecision> {
         let mut args: Vec<String> = to_owned_list(&SB_BWRAP_BASE_FLAGS);
-        if matches!(
-            policy.effective_network(),
-            SandboxNetworkPolicy::DenyAll | SandboxNetworkPolicy::LoopbackOnly
-        ) {
-            args.push(SB_BWRAP_UNSHARE_NET.to_string());
+        match policy.effective_network() {
+            SandboxNetworkPolicy::DenyAll => args.push(SB_BWRAP_UNSHARE_NET.to_string()),
+            SandboxNetworkPolicy::LoopbackOnly => {
+                return Err(SandboxDecision::deny(
+                    backend,
+                    SB_RULE_NETWORK_DENIED,
+                    SB_ERR_BWRAP_LOOPBACK_UNSUPPORTED.to_string(),
+                ));
+            }
+            SandboxNetworkPolicy::AllowHosts(_) => {
+                return Err(SandboxDecision::deny(
+                    backend,
+                    SB_RULE_NETWORK_DENIED,
+                    SB_ERR_ALLOW_HOSTS_UNSUPPORTED.to_string(),
+                ));
+            }
+            SandboxNetworkPolicy::AllowAll => {}
         }
         for dir in SB_BWRAP_RO_SYSTEM_DIRS {
             args.push(SB_BWRAP_RO_BIND_TRY.to_string());
@@ -2243,12 +2521,14 @@ impl SandboxEngine {
         args.push(ws_flag.to_string());
         args.push(ws_str.clone());
         args.push(ws_str);
+        let mut mounted_roots: Vec<PathBuf> = vec![canonical_workspace.to_path_buf()];
         for extra in policy.get_allowed_read_paths() {
             if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
                 let s: String = canon.to_string_lossy().into_owned();
                 args.push(SB_BWRAP_RO_BIND_TRY.to_string());
                 args.push(s.clone());
                 args.push(s);
+                mounted_roots.push(canon);
             }
         }
         if matches!(
@@ -2261,31 +2541,45 @@ impl SandboxEngine {
                     args.push(SB_BWRAP_BIND_TRY.to_string());
                     args.push(s.clone());
                     args.push(s);
+                    mounted_roots.push(canon);
                 }
             }
         }
+        let mut masked_paths: HashSet<PathBuf> = HashSet::new();
         for denied in Self::collect_denied_paths(policy, canonical_workspace) {
-            if denied.starts_with(canonical_workspace)
-                && let Ok(meta) = fs::symlink_metadata(&denied)
-            {
-                let s: String = denied.to_string_lossy().into_owned();
-                if meta.is_dir() {
-                    args.push(SB_BWRAP_TMPFS.to_string());
-                    args.push(s);
-                } else {
+            let under_mounted: bool = mounted_roots
+                .iter()
+                .any(|root: &PathBuf| path_starts_with_normalized(&denied, root));
+            if under_mounted && masked_paths.insert(denied.clone()) {
+                Self::append_bwrap_mask(&denied, &mut args);
+            }
+        }
+        if policy.get_enforce_sensitive_defaults() {
+            for root in &mounted_roots {
+                let git_cfg: PathBuf = root.join(SB_GIT_CONFIG_REL);
+                if let Ok(meta) = fs::symlink_metadata(&git_cfg)
+                    && meta.is_file()
+                    && masked_paths.insert(git_cfg.clone())
+                {
+                    let s: String = git_cfg.to_string_lossy().into_owned();
                     args.push(SB_BWRAP_RO_BIND.to_string());
-                    args.push(SB_PATH_DEV_NULL.to_string());
+                    args.push(s.clone());
                     args.push(s);
+                }
+                if let Ok(entries) = fs::read_dir(root) {
+                    for entry in entries.flatten() {
+                        let name: String = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        if (name == SB_DOTENV_NAME || name.starts_with(SB_DOTENV_PREFIX))
+                            && masked_paths.insert(entry.path())
+                        {
+                            Self::append_bwrap_mask(&entry.path(), &mut args);
+                        }
+                    }
                 }
             }
         }
         args.push(SB_BWRAP_CHDIR.to_string());
         args.push(working_dir.to_string_lossy().into_owned());
-        for (key, val) in clean_env {
-            args.push(SB_BWRAP_SETENV.to_string());
-            args.push(key.clone());
-            args.push(val.clone());
-        }
         args.push("--".to_string());
         if capabilities.get_has_prlimit() && Self::has_any_rlimit(policy.get_limits()) {
             Self::append_prlimit_command(
@@ -2299,7 +2593,27 @@ impl SandboxEngine {
             args.push(inner_program.to_string());
             args.extend(inner_args.iter().cloned());
         }
-        args
+        Ok(args)
+    }
+
+    /// Masks an existing denied file or directory inside a `bwrap` mount namespace.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Canonicalized denied path located inside a mounted root.
+    /// - `&mut Vec<String>` - Output `bwrap` argument list.
+    fn append_bwrap_mask(denied: &Path, args: &mut Vec<String>) {
+        if let Ok(meta) = fs::symlink_metadata(denied) {
+            let s: String = denied.to_string_lossy().into_owned();
+            if meta.is_dir() {
+                args.push(SB_BWRAP_TMPFS.to_string());
+                args.push(s);
+            } else {
+                args.push(SB_BWRAP_RO_BIND.to_string());
+                args.push(SB_PATH_DEV_NULL.to_string());
+                args.push(s);
+            }
+        }
     }
 
     /// Reports whether any Linux `prlimit`-enforceable resource cap is non-zero.

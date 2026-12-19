@@ -7,6 +7,7 @@ use super::*;
 /// - `&str` - Skill display name used in accessibility labels.
 /// - `usize` - Number of nested skill resource files.
 /// - `bool` - Whether the skill resource drawer is currently expanded.
+/// - `AppLocale` - Active UI locale for unit labels and accessibility text.
 /// - `ThemeTokens` - Active design tokens.
 /// - `F` - Click event handler toggling expanded state.
 ///
@@ -18,6 +19,7 @@ fn mount_skill_files_toggle_btn<F>(
     skill_name: &str,
     sub_count: usize,
     is_expanded: bool,
+    locale: AppLocale,
     tokens: ThemeTokens,
     on_toggle: F,
 ) -> NodeId
@@ -33,17 +35,17 @@ where
         pal.get_muted()
     };
     let unit_word: &str = if sub_count == 1 {
-        PROG_FILES_SINGULAR
+        t(locale, I18N_KEY_COMMON_FILE_SINGULAR)
     } else {
-        PROG_FILES_PLURAL
+        t(locale, I18N_KEY_COMMON_FILE_PLURAL)
     };
     let label_text: String = format!("{sub_count} {unit_word}");
-    let a11y_prefix: &str = if is_expanded {
-        PROG_TOGGLE_A11Y_COLLAPSE
+    let a11y_key: &str = if is_expanded {
+        I18N_KEY_PROGRESSIVE_A11Y_COLLAPSE
     } else {
-        PROG_TOGGLE_A11Y_EXPAND
+        I18N_KEY_PROGRESSIVE_A11Y_EXPAND
     };
-    let a11y_text: String = format!("{a11y_prefix} {skill_name}");
+    let a11y_text: String = t_replace(locale, a11y_key, &[(I18N_PH_NAME, skill_name)]);
     let chev_style: Style = style! {
         Width::Size(Length::Number(PROG_FILES_CHEVRON_PX))
         Height::Size(Length::Number(PROG_FILES_CHEVRON_PX))
@@ -272,12 +274,14 @@ fn mount_expanded_skill_files_drawer(
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(well_radius))
     };
+    let drawer_loc: AppLocale = state.active_locale_untracked();
+    let files_hdr_lbl: &str = t(drawer_loc, I18N_KEY_PROGRESSIVE_FILES_HEADER);
     view! {
         column {
             style: well_style
             text {
                 style: hdr_style
-                { PROG_FILES_WELL_HEADER }
+                { files_hdr_lbl }
             }
             row {
                 style: inner_row_style
@@ -344,7 +348,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
     };
     let rescan_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
-        PROG_BTN_RESCAN,
+        t(prog_loc, I18N_KEY_PROGRESSIVE_A11Y_RESCAN),
         SHELL_ICON_BTN_SIZE_PX,
         tokens,
         on_rescan,
@@ -434,8 +438,8 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
             if prog.get_mcp_servers().is_empty() {
                 let empty: NodeId = view! {
                     EuvEmpty {
-                        title: PROG_MCP_EMPTY_TITLE.to_string()
-                        description: PROG_MCP_EMPTY_DESC.to_string()
+                        title: t(prog_loc, I18N_KEY_SKILLS_MCP_EMPTY_TITLE).to_string()
+                        description: t(prog_loc, I18N_KEY_PROGRESSIVE_MCP_EMPTY_DESC).to_string()
                         tokens: live_tok
                     }
                 };
@@ -444,8 +448,8 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
             let mut nodes: Vec<NodeId> = Vec::with_capacity(prog.get_mcp_servers().len());
             for srv in prog.get_mcp_servers().iter() {
                 let scope_text: &str = match srv.get_scope() {
-                    RuleScope::GlobalUser => PROG_SCOPE_USER,
-                    _ => PROG_SCOPE_WORKSPACE,
+                    RuleScope::GlobalUser => t(prog_loc, I18N_KEY_SKILLS_SCOPE_USER),
+                    _ => t(prog_loc, I18N_KEY_SKILLS_SCOPE_WORKSPACE),
                 };
                 let target_line: String = if srv.get_args().is_empty() {
                     srv.get_command_or_url().clone()
@@ -530,7 +534,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 let top_row: NodeId = if srv.get_disabled() {
                     let dis_badge: NodeId = view! {
                         EuvBadge {
-                            label: PROG_BADGE_DISABLED.to_string()
+                            label: t(prog_loc, I18N_KEY_SKILLS_BADGE_DISABLED).to_string()
                             tone: EuvTone::Warning
                             tokens: live_tok
                         }
@@ -613,8 +617,8 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         if prog.get_discovered().is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
-                    title: PROG_EMPTY_TITLE.to_string()
-                    description: PROG_EMPTY_DESC.to_string()
+                    title: t(prog_loc, I18N_KEY_SKILLS_EMPTY_TITLE).to_string()
+                    description: t(prog_loc, I18N_KEY_PROGRESSIVE_EMPTY_DESC).to_string()
                     tokens: live_tok
                 }
             };
@@ -625,8 +629,8 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
         let row_ctx: Context = Context::current();
         for meta in prog.get_discovered().iter() {
             let scope_text: &str = match meta.get_scope() {
-                RuleScope::GlobalUser => PROG_SCOPE_USER,
-                _ => PROG_SCOPE_WORKSPACE,
+                RuleScope::GlobalUser => t(prog_loc, I18N_KEY_SKILLS_SCOPE_USER),
+                _ => t(prog_loc, I18N_KEY_SKILLS_SCOPE_WORKSPACE),
             };
             let vendor_badge: NodeId = view! {
                 EuvBadge {
@@ -722,7 +726,11 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 Paint::Radius(Length::Number(lg.get_radius_sm()))
             }
             .get_paint();
-            let open_a11y: String = format!("{PROG_OPEN_SKILL_A11Y} {}", meta.get_name());
+            let open_a11y: String = t_replace(
+                prog_loc,
+                I18N_KEY_PROGRESSIVE_A11Y_OPEN_SKILL,
+                &[(I18N_PH_NAME, meta.get_name().as_str())],
+            );
             let title_btn: NodeId = view! {
                 row {
                     style: title_btn_style
@@ -757,6 +765,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                     meta.get_name(),
                     sub_count,
                     is_expanded,
+                    prog_loc,
                     live_tok,
                     on_toggle_files,
                 );

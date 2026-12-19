@@ -35,7 +35,7 @@ use std::fs::Metadata;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Output};
 #[cfg(any(test, target_arch = "wasm32"))]
-use std::str::from_utf8;
+use std::str::{Split, from_utf8};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
@@ -67,7 +67,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     slice,
-    str::{Chars, SplitWhitespace},
+    str::SplitWhitespace,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},

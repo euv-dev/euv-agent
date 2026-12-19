@@ -9,6 +9,8 @@ thread_local! {
     pub(crate) static WEB_AGENT_NEEDS_FRAME: Cell<bool> = const { Cell::new(true) };
     /// Hidden DOM `<input>` element bridging browser soft keyboards and CJK/IME composition.
     pub(crate) static WEB_AGENT_IME_ELEMENT: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
+    /// Retained DOM event listeners attached to the hidden browser IME proxy element.
+    pub(crate) static WEB_AGENT_IME_LISTENERS: RefCell<Vec<WebEventCallback>> = const { RefCell::new(Vec::new()) };
     /// Tracks whether a browser IME composition session is currently in progress.
     pub(crate) static WEB_AGENT_IME_COMPOSING: Cell<bool> = const { Cell::new(false) };
     /// Tracks whether the hidden browser IME proxy `<input>` is currently focused.

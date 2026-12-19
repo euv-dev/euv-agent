@@ -257,7 +257,7 @@ pub(crate) const VOICE_MIC_PREFERRED_KEYWORDS: [&str; 7] = [
 
 /// Virtual or loopback audio device name keywords deprioritized when selecting a macOS AVFoundation microphone.
 #[cfg(any(test, target_os = "macos"))]
-pub(crate) const VOICE_MIC_VIRTUAL_KEYWORDS: [&str; 7] = [
+pub(crate) const VOICE_MIC_VIRTUAL_KEYWORDS: [&str; 9] = [
     "blackhole",
     "zoom",
     "teams",
@@ -265,7 +265,72 @@ pub(crate) const VOICE_MIC_VIRTUAL_KEYWORDS: [&str; 7] = [
     "soundflower",
     "virtual",
     "background music",
+    "iphone",
+    "continuity",
 ];
+
+/// Lowercase header identifying the macOS AVFoundation audio input section in `ffmpeg -list_devices` stderr.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_AVFOUNDATION_AUDIO_HDR: &str = "avfoundation audio devices";
+
+/// Lowercase header identifying the macOS AVFoundation video input section in `ffmpeg -list_devices` stderr.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_AVFOUNDATION_VIDEO_HDR: &str = "avfoundation video devices";
+
+/// Lowercase prefix identifying any macOS AVFoundation device section marker in `ffmpeg -list_devices` stderr.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_AVFOUNDATION_SECTION_PREFIX: &str = "avfoundation ";
+
+/// Lowercase section suffix identifying a macOS AVFoundation device listing header.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_AVFOUNDATION_DEVICES_WORD: &str = "devices";
+
+/// Lowercase `ffmpeg` error marker terminating the active AVFoundation audio device listing section.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_AVFOUNDATION_ERR_OPEN: &str = "error opening";
+
+/// Lowercase `ffmpeg` stderr patterns indicating a macOS AVFoundation audio input selector should advance to the next candidate.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_AVFOUNDATION_RETRYABLE_PATTERNS: [&str; 6] = [
+    "invalid audio device index",
+    "error opening input",
+    "input/output error",
+    "device not found",
+    "cannot open",
+    "exited immediately",
+];
+
+/// Default macOS AVFoundation audio input selector used after probing confirms at least one audio device exists.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const VOICE_FFMPEG_INPUT_MACOS_DEFAULT: &str = ":default";
+
+/// Maximum wait duration in milliseconds when probing macOS AVFoundation devices with `ffmpeg -list_devices`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_FFMPEG_LIST_TIMEOUT_MS: u64 = 3_000;
+
+/// Polling interval in milliseconds while awaiting `ffmpeg -list_devices` exit on macOS.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_FFMPEG_LIST_POLL_MS: u64 = 15;
+
+/// CLI flag passed to `ffmpeg` to suppress the startup version banner during device discovery.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_FFMPEG_ARG_HIDE_BANNER: &str = "-hide_banner";
+
+/// CLI flag passed to `ffmpeg` to enumerate AVFoundation capture devices.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_FFMPEG_ARG_LIST_DEVICES: &str = "-list_devices";
+
+/// Boolean value enabling `ffmpeg -list_devices`.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const VOICE_FFMPEG_VAL_TRUE: &str = "true";
+
+/// Diagnostic returned when `ffmpeg -list_devices` hangs past [`VOICE_FFMPEG_LIST_TIMEOUT_MS`] on macOS.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const ERR_VOICE_MACOS_PROBE_TIMEOUT: &str = "ffmpeg avfoundation device probe timed out";
+
+/// Actionable diagnostic returned when macOS exposes zero usable AVFoundation microphones or permission is denied.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const ERR_VOICE_MACOS_NO_MIC: &str = "No macOS microphone input detected. Connect a microphone and allow access in System Settings -> Privacy & Security -> Microphone.";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
 pub(crate) const VOICE_CMD_ESPEAK_NG: &str = "espeak-ng";
@@ -366,9 +431,6 @@ pub(crate) const VOICE_UI_SAFE_MAX_CPU_THREADS: usize = 4;
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const VOICE_FFMPEG_FMT_MACOS: &str = "avfoundation";
-
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-pub(crate) const VOICE_FFMPEG_INPUT_MACOS: &str = ":0";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
 pub(crate) const VOICE_FFMPEG_FMT_LINUX: &str = "pulse";

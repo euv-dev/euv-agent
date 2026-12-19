@@ -2257,6 +2257,1925 @@ pub const I18N_KEY_CHAT_PROMPT_REFRESH_PILL: &str = "chat.prompt_refresh_pill";
 /// Translation key for `chat.prompt_refresh_a11y`.
 pub const I18N_KEY_CHAT_PROMPT_REFRESH_A11Y: &str = "chat.prompt_refresh_a11y";
 
+/// Translation key for `settings.pairing_title`.
+pub const I18N_KEY_SETTINGS_PAIRING_TITLE: &str = "settings.pairing_title";
+
+/// Translation key for `settings.pairing_coord`.
+pub const I18N_KEY_SETTINGS_PAIRING_COORD: &str = "settings.pairing_coord";
+
+/// Translation key for `settings.pairing_worker`.
+pub const I18N_KEY_SETTINGS_PAIRING_WORKER: &str = "settings.pairing_worker";
+
+/// Translation key for `settings.pairing_regime`.
+pub const I18N_KEY_SETTINGS_PAIRING_REGIME: &str = "settings.pairing_regime";
+
+/// Translation key for `settings.pairing_apply`.
+pub const I18N_KEY_SETTINGS_PAIRING_APPLY: &str = "settings.pairing_apply";
+
+/// Translation key for `settings.pairing_inverted`.
+pub const I18N_KEY_SETTINGS_PAIRING_INVERTED: &str = "settings.pairing_inverted";
+
+/// Translation key for `settings.pairing_unset`.
+pub const I18N_KEY_SETTINGS_PAIRING_UNSET: &str = "settings.pairing_unset";
+
+/// Translation key for `view.palette_header`.
+pub const I18N_KEY_VIEW_PALETTE_HEADER: &str = "view.palette_header";
+
+/// Translation key for `view.explorer_pane`.
+pub const I18N_KEY_VIEW_EXPLORER_PANE: &str = "view.explorer_pane";
+
+/// Translation key for `view.explorer_viewer`.
+pub const I18N_KEY_VIEW_EXPLORER_VIEWER: &str = "view.explorer_viewer";
+
+/// Translation key for `view.theme_settings`.
+pub const I18N_KEY_VIEW_THEME_SETTINGS: &str = "view.theme_settings";
+
+/// Translation key for `view.theme_header`.
+pub const I18N_KEY_VIEW_THEME_HEADER: &str = "view.theme_header";
+
+/// Translation key for `view.models_header`.
+pub const I18N_KEY_VIEW_MODELS_HEADER: &str = "view.models_header";
+
+/// Translation key for `perm.label`.
+pub const I18N_KEY_PERM_LABEL: &str = "perm.label";
+
+/// Translation key for `perm.ask_always`.
+pub const I18N_KEY_PERM_ASK_ALWAYS: &str = "perm.ask_always";
+
+/// Translation key for `perm.accept_edits`.
+pub const I18N_KEY_PERM_ACCEPT_EDITS: &str = "perm.accept_edits";
+
+/// Translation key for `perm.auto_safe`.
+pub const I18N_KEY_PERM_AUTO_SAFE: &str = "perm.auto_safe";
+
+/// Translation key for `perm.yolo_full`.
+pub const I18N_KEY_PERM_YOLO_FULL: &str = "perm.yolo_full";
+
+/// Translation key for `perm.opt_plan`.
+pub const I18N_KEY_PERM_OPT_PLAN: &str = "perm.opt_plan";
+
+/// Translation key for `perm.switched_posture`.
+pub const I18N_KEY_PERM_SWITCHED_POSTURE: &str = "perm.switched_posture";
+
+/// Translation key for `perm.harness_flags`.
+pub const I18N_KEY_PERM_HARNESS_FLAGS: &str = "perm.harness_flags";
+
+/// Translation key for `perm.harness_flags_none`.
+pub const I18N_KEY_PERM_HARNESS_FLAGS_NONE: &str = "perm.harness_flags_none";
+
+/// Translation key for `harness.native_shell`.
+pub const I18N_KEY_HARNESS_NATIVE_SHELL: &str = "harness.native_shell";
+
+/// Translation key for `budget.normal`.
+pub const I18N_KEY_BUDGET_NORMAL: &str = "budget.normal";
+
+/// Translation key for `budget.aggressive_fold`.
+pub const I18N_KEY_BUDGET_AGGRESSIVE_FOLD: &str = "budget.aggressive_fold";
+
+/// Translation key for `budget.compact_required`.
+pub const I18N_KEY_BUDGET_COMPACT_REQUIRED: &str = "budget.compact_required";
+
+/// Translation key for `budget.normal_fmt`.
+pub const I18N_KEY_BUDGET_NORMAL_FMT: &str = "budget.normal_fmt";
+
+/// Translation key for `budget.aggressive_fold_fmt`.
+pub const I18N_KEY_BUDGET_AGGRESSIVE_FOLD_FMT: &str = "budget.aggressive_fold_fmt";
+
+/// Translation key for `budget.compact_required_fmt`.
+pub const I18N_KEY_BUDGET_COMPACT_REQUIRED_FMT: &str = "budget.compact_required_fmt";
+
+/// Translation key for `common.action`.
+pub const I18N_KEY_COMMON_ACTION: &str = "common.action";
+
+/// Translation key for `common.copied_clipboard`.
+pub const I18N_KEY_COMMON_COPIED_CLIPBOARD: &str = "common.copied_clipboard";
+
+/// Translation key for `common.no_output`.
+pub const I18N_KEY_COMMON_NO_OUTPUT: &str = "common.no_output";
+
+/// Translation key for `common.never`.
+pub const I18N_KEY_COMMON_NEVER: &str = "common.never";
+
+/// Translation key for `common.before`.
+pub const I18N_KEY_COMMON_BEFORE: &str = "common.before";
+
+/// Translation key for `common.after`.
+pub const I18N_KEY_COMMON_AFTER: &str = "common.after";
+
+/// Translation key for `common.input`.
+pub const I18N_KEY_COMMON_INPUT: &str = "common.input";
+
+/// Translation key for `common.output`.
+pub const I18N_KEY_COMMON_OUTPUT: &str = "common.output";
+
+/// Translation key for `common.label`.
+pub const I18N_KEY_COMMON_LABEL: &str = "common.label";
+
+/// Translation key for `common.created`.
+pub const I18N_KEY_COMMON_CREATED: &str = "common.created";
+
+/// Translation key for `common.version`.
+pub const I18N_KEY_COMMON_VERSION: &str = "common.version";
+
+/// Translation key for `common.state`.
+pub const I18N_KEY_COMMON_STATE: &str = "common.state";
+
+/// Translation key for `common.detail`.
+pub const I18N_KEY_COMMON_DETAIL: &str = "common.detail";
+
+/// Translation key for `common.node`.
+pub const I18N_KEY_COMMON_NODE: &str = "common.node";
+
+/// Translation key for `common.rule`.
+pub const I18N_KEY_COMMON_RULE: &str = "common.rule";
+
+/// Translation key for `common.verdict`.
+pub const I18N_KEY_COMMON_VERDICT: &str = "common.verdict";
+
+/// Translation key for `common.messages`.
+pub const I18N_KEY_COMMON_MESSAGES: &str = "common.messages";
+
+/// Translation key for `common.plugin`.
+pub const I18N_KEY_COMMON_PLUGIN: &str = "common.plugin";
+
+/// Translation key for `common.command`.
+pub const I18N_KEY_COMMON_COMMAND: &str = "common.command";
+
+/// Translation key for `common.usage`.
+pub const I18N_KEY_COMMON_USAGE: &str = "common.usage";
+
+/// Translation key for `common.category`.
+pub const I18N_KEY_COMMON_CATEGORY: &str = "common.category";
+
+/// Translation key for `common.mainstream`.
+pub const I18N_KEY_COMMON_MAINSTREAM: &str = "common.mainstream";
+
+/// Translation key for `common.trigger`.
+pub const I18N_KEY_COMMON_TRIGGER: &str = "common.trigger";
+
+/// Translation key for `common.enabled`.
+pub const I18N_KEY_COMMON_ENABLED: &str = "common.enabled";
+
+/// Translation key for `common.stopped`.
+pub const I18N_KEY_COMMON_STOPPED: &str = "common.stopped";
+
+/// Translation key for `common.filter`.
+pub const I18N_KEY_COMMON_FILTER: &str = "common.filter";
+
+/// Translation key for `common.test`.
+pub const I18N_KEY_COMMON_TEST: &str = "common.test";
+
+/// Translation key for `common.play`.
+pub const I18N_KEY_COMMON_PLAY: &str = "common.play";
+
+/// Translation key for `common.reset`.
+pub const I18N_KEY_COMMON_RESET: &str = "common.reset";
+
+/// Translation key for `common.download`.
+pub const I18N_KEY_COMMON_DOWNLOAD: &str = "common.download";
+
+/// Translation key for `common.downloading`.
+pub const I18N_KEY_COMMON_DOWNLOADING: &str = "common.downloading";
+
+/// Translation key for `common.role`.
+pub const I18N_KEY_COMMON_ROLE: &str = "common.role";
+
+/// Translation key for `common.tool`.
+pub const I18N_KEY_COMMON_TOOL: &str = "common.tool";
+
+/// Translation key for `common.skill`.
+pub const I18N_KEY_COMMON_SKILL: &str = "common.skill";
+
+/// Translation key for `common.schedule`.
+pub const I18N_KEY_COMMON_SCHEDULE: &str = "common.schedule";
+
+/// Translation key for `common.client`.
+pub const I18N_KEY_COMMON_CLIENT: &str = "common.client";
+
+/// Translation key for `common.web`.
+pub const I18N_KEY_COMMON_WEB: &str = "common.web";
+
+/// Translation key for `common.vision`.
+pub const I18N_KEY_COMMON_VISION: &str = "common.vision";
+
+/// Translation key for `common.shell`.
+pub const I18N_KEY_COMMON_SHELL: &str = "common.shell";
+
+/// Translation key for `common.filesystem`.
+pub const I18N_KEY_COMMON_FILESYSTEM: &str = "common.filesystem";
+
+/// Translation key for `common.read_write`.
+pub const I18N_KEY_COMMON_READ_WRITE: &str = "common.read_write";
+
+/// Translation key for `common.portable`.
+pub const I18N_KEY_COMMON_PORTABLE: &str = "common.portable";
+
+/// Translation key for `common.monochrome`.
+pub const I18N_KEY_COMMON_MONOCHROME: &str = "common.monochrome";
+
+/// Translation key for `common.solo`.
+pub const I18N_KEY_COMMON_SOLO: &str = "common.solo";
+
+/// Translation key for `common.delegated`.
+pub const I18N_KEY_COMMON_DELEGATED: &str = "common.delegated";
+
+/// Translation key for `common.unfrozen`.
+pub const I18N_KEY_COMMON_UNFROZEN: &str = "common.unfrozen";
+
+/// Translation key for `common.builder`.
+pub const I18N_KEY_COMMON_BUILDER: &str = "common.builder";
+
+/// Translation key for `common.specialist`.
+pub const I18N_KEY_COMMON_SPECIALIST: &str = "common.specialist";
+
+/// Translation key for `common.thinking`.
+pub const I18N_KEY_COMMON_THINKING: &str = "common.thinking";
+
+/// Translation key for `common.you`.
+pub const I18N_KEY_COMMON_YOU: &str = "common.you";
+
+/// Translation key for `common.agent_client`.
+pub const I18N_KEY_COMMON_AGENT_CLIENT: &str = "common.agent_client";
+
+/// Translation key for `common.pc_prefix`.
+pub const I18N_KEY_COMMON_PC_PREFIX: &str = "common.pc_prefix";
+
+/// Translation key for `common.remote_pc`.
+pub const I18N_KEY_COMMON_REMOTE_PC: &str = "common.remote_pc";
+
+/// Translation key for `common.paired_pc`.
+pub const I18N_KEY_COMMON_PAIRED_PC: &str = "common.paired_pc";
+
+/// Translation key for `common.subagent`.
+pub const I18N_KEY_COMMON_SUBAGENT: &str = "common.subagent";
+
+/// Translation key for `common.file_singular`.
+pub const I18N_KEY_COMMON_FILE_SINGULAR: &str = "common.file_singular";
+
+/// Translation key for `common.file_plural`.
+pub const I18N_KEY_COMMON_FILE_PLURAL: &str = "common.file_plural";
+
+/// Translation key for `common.duration_ms`.
+pub const I18N_KEY_COMMON_DURATION_MS: &str = "common.duration_ms";
+
+/// Translation key for `common.exit_code`.
+pub const I18N_KEY_COMMON_EXIT_CODE: &str = "common.exit_code";
+
+/// Translation key for `common.exit_code_cwd`.
+pub const I18N_KEY_COMMON_EXIT_CODE_CWD: &str = "common.exit_code_cwd";
+
+/// Translation key for `common.every_hours`.
+pub const I18N_KEY_COMMON_EVERY_HOURS: &str = "common.every_hours";
+
+/// Translation key for `common.every_minutes`.
+pub const I18N_KEY_COMMON_EVERY_MINUTES: &str = "common.every_minutes";
+
+/// Translation key for `common.every_seconds`.
+pub const I18N_KEY_COMMON_EVERY_SECONDS: &str = "common.every_seconds";
+
+/// Translation key for `dyn.swarm_working`.
+pub const I18N_KEY_DYN_SWARM_WORKING: &str = "dyn.swarm_working";
+
+/// Translation key for `dyn.swarm_waiting`.
+pub const I18N_KEY_DYN_SWARM_WAITING: &str = "dyn.swarm_waiting";
+
+/// Translation key for `dyn.swarm_finished`.
+pub const I18N_KEY_DYN_SWARM_FINISHED: &str = "dyn.swarm_finished";
+
+/// Translation key for `dyn.swarm_working_cap`.
+pub const I18N_KEY_DYN_SWARM_WORKING_CAP: &str = "dyn.swarm_working_cap";
+
+/// Translation key for `dyn.swarm_waiting_cap`.
+pub const I18N_KEY_DYN_SWARM_WAITING_CAP: &str = "dyn.swarm_waiting_cap";
+
+/// Translation key for `dyn.swarm_finished_cap`.
+pub const I18N_KEY_DYN_SWARM_FINISHED_CAP: &str = "dyn.swarm_finished_cap";
+
+/// Translation key for `dyn.streaming_title`.
+pub const I18N_KEY_DYN_STREAMING_TITLE: &str = "dyn.streaming_title";
+
+/// Translation key for `dyn.streaming_bytes`.
+pub const I18N_KEY_DYN_STREAMING_BYTES: &str = "dyn.streaming_bytes";
+
+/// Translation key for `dyn.progress_complete`.
+pub const I18N_KEY_DYN_PROGRESS_COMPLETE: &str = "dyn.progress_complete";
+
+/// Translation key for `dyn.progress_running`.
+pub const I18N_KEY_DYN_PROGRESS_RUNNING: &str = "dyn.progress_running";
+
+/// Translation key for `dyn.btn_open_webview`.
+pub const I18N_KEY_DYN_BTN_OPEN_WEBVIEW: &str = "dyn.btn_open_webview";
+
+/// Translation key for `dyn.badge_live_webview`.
+pub const I18N_KEY_DYN_BADGE_LIVE_WEBVIEW: &str = "dyn.badge_live_webview";
+
+/// Translation key for `dyn.badge_live_euv_app`.
+pub const I18N_KEY_DYN_BADGE_LIVE_EUV_APP: &str = "dyn.badge_live_euv_app";
+
+/// Translation key for `dyn.webview_caption`.
+pub const I18N_KEY_DYN_WEBVIEW_CAPTION: &str = "dyn.webview_caption";
+
+/// Translation key for `dyn.gate_fallback_title`.
+pub const I18N_KEY_DYN_GATE_FALLBACK_TITLE: &str = "dyn.gate_fallback_title";
+
+/// Translation key for `dyn.gate_default_risk`.
+pub const I18N_KEY_DYN_GATE_DEFAULT_RISK: &str = "dyn.gate_default_risk";
+
+/// Translation key for `dyn.gate_dock_multi`.
+pub const I18N_KEY_DYN_GATE_DOCK_MULTI: &str = "dyn.gate_dock_multi";
+
+/// Translation key for `dyn.gate_dock_more`.
+pub const I18N_KEY_DYN_GATE_DOCK_MORE: &str = "dyn.gate_dock_more";
+
+/// Translation key for `dyn.gate_dock_a11y`.
+pub const I18N_KEY_DYN_GATE_DOCK_A11Y: &str = "dyn.gate_dock_a11y";
+
+/// Translation key for `dyn.webview_a11y`.
+pub const I18N_KEY_DYN_WEBVIEW_A11Y: &str = "dyn.webview_a11y";
+
+/// Translation key for `dyn.live_app_a11y`.
+pub const I18N_KEY_DYN_LIVE_APP_A11Y: &str = "dyn.live_app_a11y";
+
+/// Translation key for `dyn.viewport3d_title`.
+pub const I18N_KEY_DYN_VIEWPORT3D_TITLE: &str = "dyn.viewport3d_title";
+
+/// Translation key for `dyn.btn_reset_3d_view`.
+pub const I18N_KEY_DYN_BTN_RESET_3D_VIEW: &str = "dyn.btn_reset_3d_view";
+
+/// Translation key for `dyn.viewport3d_drag_hint`.
+pub const I18N_KEY_DYN_VIEWPORT3D_DRAG_HINT: &str = "dyn.viewport3d_drag_hint";
+
+/// Translation key for `dyn.shape_cube`.
+pub const I18N_KEY_DYN_SHAPE_CUBE: &str = "dyn.shape_cube";
+
+/// Translation key for `dyn.shape_octahedron`.
+pub const I18N_KEY_DYN_SHAPE_OCTAHEDRON: &str = "dyn.shape_octahedron";
+
+/// Translation key for `dyn.shape_sphere`.
+pub const I18N_KEY_DYN_SHAPE_SPHERE: &str = "dyn.shape_sphere";
+
+/// Translation key for `dyn.shape_torus`.
+pub const I18N_KEY_DYN_SHAPE_TORUS: &str = "dyn.shape_torus";
+
+/// Translation key for `dyn.shape_pyramid`.
+pub const I18N_KEY_DYN_SHAPE_PYRAMID: &str = "dyn.shape_pyramid";
+
+/// Translation key for `dyn.err_http_fetch_wasm`.
+pub const I18N_KEY_DYN_ERR_HTTP_FETCH_WASM: &str = "dyn.err_http_fetch_wasm";
+
+/// Translation key for `dyn.err_logic_prefix`.
+pub const I18N_KEY_DYN_ERR_LOGIC_PREFIX: &str = "dyn.err_logic_prefix";
+
+/// Translation key for `dyn.questionnaire_selected`.
+pub const I18N_KEY_DYN_QUESTIONNAIRE_SELECTED: &str = "dyn.questionnaire_selected";
+
+/// Translation key for `explorer.a11y_code_modal`.
+pub const I18N_KEY_EXPLORER_A11Y_CODE_MODAL: &str = "explorer.a11y_code_modal";
+
+/// Translation key for `explorer.a11y_mobile_files`.
+pub const I18N_KEY_EXPLORER_A11Y_MOBILE_FILES: &str = "explorer.a11y_mobile_files";
+
+/// Translation key for `explorer.a11y_switch_ws`.
+pub const I18N_KEY_EXPLORER_A11Y_SWITCH_WS: &str = "explorer.a11y_switch_ws";
+
+/// Translation key for `palette.empty_sub`.
+pub const I18N_KEY_PALETTE_EMPTY_SUB: &str = "palette.empty_sub";
+
+/// Translation key for `palette.hint_keys`.
+pub const I18N_KEY_PALETTE_HINT_KEYS: &str = "palette.hint_keys";
+
+/// Translation key for `palette.act_new_thread_desc`.
+pub const I18N_KEY_PALETTE_ACT_NEW_THREAD_DESC: &str = "palette.act_new_thread_desc";
+
+/// Translation key for `palette.act_toggle_theme_desc`.
+pub const I18N_KEY_PALETTE_ACT_TOGGLE_THEME_DESC: &str = "palette.act_toggle_theme_desc";
+
+/// Translation key for `palette.act_open_models_desc`.
+pub const I18N_KEY_PALETTE_ACT_OPEN_MODELS_DESC: &str = "palette.act_open_models_desc";
+
+/// Translation key for `palette.act_open_settings_desc`.
+pub const I18N_KEY_PALETTE_ACT_OPEN_SETTINGS_DESC: &str = "palette.act_open_settings_desc";
+
+/// Translation key for `palette.act_import_sample`.
+pub const I18N_KEY_PALETTE_ACT_IMPORT_SAMPLE: &str = "palette.act_import_sample";
+
+/// Translation key for `palette.act_import_sample_desc`.
+pub const I18N_KEY_PALETTE_ACT_IMPORT_SAMPLE_DESC: &str = "palette.act_import_sample_desc";
+
+/// Translation key for `plugins.btn_sample_cmd`.
+pub const I18N_KEY_PLUGINS_BTN_SAMPLE_CMD: &str = "plugins.btn_sample_cmd";
+
+/// Translation key for `plugins.btn_sample_cli`.
+pub const I18N_KEY_PLUGINS_BTN_SAMPLE_CLI: &str = "plugins.btn_sample_cli";
+
+/// Translation key for `plugins.btn_sample_skill`.
+pub const I18N_KEY_PLUGINS_BTN_SAMPLE_SKILL: &str = "plugins.btn_sample_skill";
+
+/// Translation key for `plugins.field_path_label`.
+pub const I18N_KEY_PLUGINS_FIELD_PATH_LABEL: &str = "plugins.field_path_label";
+
+/// Translation key for `plugins.field_path_placeholder`.
+pub const I18N_KEY_PLUGINS_FIELD_PATH_PLACEHOLDER: &str = "plugins.field_path_placeholder";
+
+/// Translation key for `plugins.field_json_label`.
+pub const I18N_KEY_PLUGINS_FIELD_JSON_LABEL: &str = "plugins.field_json_label";
+
+/// Translation key for `plugins.field_json_placeholder`.
+pub const I18N_KEY_PLUGINS_FIELD_JSON_PLACEHOLDER: &str = "plugins.field_json_placeholder";
+
+/// Translation key for `plugins.chip_theme_pack`.
+pub const I18N_KEY_PLUGINS_CHIP_THEME_PACK: &str = "plugins.chip_theme_pack";
+
+/// Translation key for `plugins.err_empty_path`.
+pub const I18N_KEY_PLUGINS_ERR_EMPTY_PATH: &str = "plugins.err_empty_path";
+
+/// Translation key for `plugins.err_empty_json`.
+pub const I18N_KEY_PLUGINS_ERR_EMPTY_JSON: &str = "plugins.err_empty_json";
+
+/// Translation key for `plugins.a11y_locked_core`.
+pub const I18N_KEY_PLUGINS_A11Y_LOCKED_CORE: &str = "plugins.a11y_locked_core";
+
+/// Translation key for `progressive.empty_desc`.
+pub const I18N_KEY_PROGRESSIVE_EMPTY_DESC: &str = "progressive.empty_desc";
+
+/// Translation key for `progressive.mcp_empty_desc`.
+pub const I18N_KEY_PROGRESSIVE_MCP_EMPTY_DESC: &str = "progressive.mcp_empty_desc";
+
+/// Translation key for `progressive.files_header`.
+pub const I18N_KEY_PROGRESSIVE_FILES_HEADER: &str = "progressive.files_header";
+
+/// Translation key for `progressive.a11y_rescan`.
+pub const I18N_KEY_PROGRESSIVE_A11Y_RESCAN: &str = "progressive.a11y_rescan";
+
+/// Translation key for `progressive.a11y_expand`.
+pub const I18N_KEY_PROGRESSIVE_A11Y_EXPAND: &str = "progressive.a11y_expand";
+
+/// Translation key for `progressive.a11y_collapse`.
+pub const I18N_KEY_PROGRESSIVE_A11Y_COLLAPSE: &str = "progressive.a11y_collapse";
+
+/// Translation key for `progressive.a11y_open_skill`.
+pub const I18N_KEY_PROGRESSIVE_A11Y_OPEN_SKILL: &str = "progressive.a11y_open_skill";
+
+/// Translation key for `schedules.empty_desc`.
+pub const I18N_KEY_SCHEDULES_EMPTY_DESC: &str = "schedules.empty_desc";
+
+/// Translation key for `schedules.sec_create_sub`.
+pub const I18N_KEY_SCHEDULES_SEC_CREATE_SUB: &str = "schedules.sec_create_sub";
+
+/// Translation key for `schedules.field_name_placeholder`.
+pub const I18N_KEY_SCHEDULES_FIELD_NAME_PLACEHOLDER: &str = "schedules.field_name_placeholder";
+
+/// Translation key for `schedules.field_prompt_placeholder`.
+pub const I18N_KEY_SCHEDULES_FIELD_PROMPT_PLACEHOLDER: &str = "schedules.field_prompt_placeholder";
+
+/// Translation key for `schedules.state_armed`.
+pub const I18N_KEY_SCHEDULES_STATE_ARMED: &str = "schedules.state_armed";
+
+/// Translation key for `schedules.state_queued`.
+pub const I18N_KEY_SCHEDULES_STATE_QUEUED: &str = "schedules.state_queued";
+
+/// Translation key for `schedules.state_retrying`.
+pub const I18N_KEY_SCHEDULES_STATE_RETRYING: &str = "schedules.state_retrying";
+
+/// Translation key for `schedules.label_prompt`.
+pub const I18N_KEY_SCHEDULES_LABEL_PROMPT: &str = "schedules.label_prompt";
+
+/// Translation key for `schedules.label_due_now`.
+pub const I18N_KEY_SCHEDULES_LABEL_DUE_NOW: &str = "schedules.label_due_now";
+
+/// Translation key for `schedules.label_overlap`.
+pub const I18N_KEY_SCHEDULES_LABEL_OVERLAP: &str = "schedules.label_overlap";
+
+/// Translation key for `schedules.label_retries`.
+pub const I18N_KEY_SCHEDULES_LABEL_RETRIES: &str = "schedules.label_retries";
+
+/// Translation key for `schedules.label_timeout`.
+pub const I18N_KEY_SCHEDULES_LABEL_TIMEOUT: &str = "schedules.label_timeout";
+
+/// Translation key for `schedules.label_interval`.
+pub const I18N_KEY_SCHEDULES_LABEL_INTERVAL: &str = "schedules.label_interval";
+
+/// Translation key for `schedules.btn_hide_full`.
+pub const I18N_KEY_SCHEDULES_BTN_HIDE_FULL: &str = "schedules.btn_hide_full";
+
+/// Translation key for `schedules.label_checkpoint`.
+pub const I18N_KEY_SCHEDULES_LABEL_CHECKPOINT: &str = "schedules.label_checkpoint";
+
+/// Translation key for `schedules.empty_run_history`.
+pub const I18N_KEY_SCHEDULES_EMPTY_RUN_HISTORY: &str = "schedules.empty_run_history";
+
+/// Translation key for `schedules.empty_run_payload`.
+pub const I18N_KEY_SCHEDULES_EMPTY_RUN_PAYLOAD: &str = "schedules.empty_run_payload";
+
+/// Translation key for `schedules.retry_suffix`.
+pub const I18N_KEY_SCHEDULES_RETRY_SUFFIX: &str = "schedules.retry_suffix";
+
+/// Translation key for `schedules.run_summary_header`.
+pub const I18N_KEY_SCHEDULES_RUN_SUMMARY_HEADER: &str = "schedules.run_summary_header";
+
+/// Translation key for `schedules.thread_suffix`.
+pub const I18N_KEY_SCHEDULES_THREAD_SUFFIX: &str = "schedules.thread_suffix";
+
+/// Translation key for `schedules.detail_meta`.
+pub const I18N_KEY_SCHEDULES_DETAIL_META: &str = "schedules.detail_meta";
+
+/// Translation key for `schedules.msg_added`.
+pub const I18N_KEY_SCHEDULES_MSG_ADDED: &str = "schedules.msg_added";
+
+/// Translation key for `schedules.chip_retries`.
+pub const I18N_KEY_SCHEDULES_CHIP_RETRIES: &str = "schedules.chip_retries";
+
+/// Translation key for `schedules.runs_heading`.
+pub const I18N_KEY_SCHEDULES_RUNS_HEADING: &str = "schedules.runs_heading";
+
+/// Translation key for `schedules.next_in_ms`.
+pub const I18N_KEY_SCHEDULES_NEXT_IN_MS: &str = "schedules.next_in_ms";
+
+/// Translation key for `schedules.next_in_s`.
+pub const I18N_KEY_SCHEDULES_NEXT_IN_S: &str = "schedules.next_in_s";
+
+/// Translation key for `schedules.fail_suffix`.
+pub const I18N_KEY_SCHEDULES_FAIL_SUFFIX: &str = "schedules.fail_suffix";
+
+/// Translation key for `schedules.card_meta`.
+pub const I18N_KEY_SCHEDULES_CARD_META: &str = "schedules.card_meta";
+
+/// Translation key for `schedules.checkpoint_line`.
+pub const I18N_KEY_SCHEDULES_CHECKPOINT_LINE: &str = "schedules.checkpoint_line";
+
+/// Translation key for `skills.url_placeholder`.
+pub const I18N_KEY_SKILLS_URL_PLACEHOLDER: &str = "skills.url_placeholder";
+
+/// Translation key for `skills.scope_btn_workspace`.
+pub const I18N_KEY_SKILLS_SCOPE_BTN_WORKSPACE: &str = "skills.scope_btn_workspace";
+
+/// Translation key for `skills.scope_btn_global`.
+pub const I18N_KEY_SKILLS_SCOPE_BTN_GLOBAL: &str = "skills.scope_btn_global";
+
+/// Translation key for `skills.conflict_subtitle`.
+pub const I18N_KEY_SKILLS_CONFLICT_SUBTITLE: &str = "skills.conflict_subtitle";
+
+/// Translation key for `skills.conflict_existing_hdr`.
+pub const I18N_KEY_SKILLS_CONFLICT_EXISTING_HDR: &str = "skills.conflict_existing_hdr";
+
+/// Translation key for `skills.conflict_incoming_hdr`.
+pub const I18N_KEY_SKILLS_CONFLICT_INCOMING_HDR: &str = "skills.conflict_incoming_hdr";
+
+/// Translation key for `skills.dup_title`.
+pub const I18N_KEY_SKILLS_DUP_TITLE: &str = "skills.dup_title";
+
+/// Translation key for `skills.mgr_empty_title`.
+pub const I18N_KEY_SKILLS_MGR_EMPTY_TITLE: &str = "skills.mgr_empty_title";
+
+/// Translation key for `skills.mgr_empty_desc`.
+pub const I18N_KEY_SKILLS_MGR_EMPTY_DESC: &str = "skills.mgr_empty_desc";
+
+/// Translation key for `skills.notice_title`.
+pub const I18N_KEY_SKILLS_NOTICE_TITLE: &str = "skills.notice_title";
+
+/// Translation key for `skills.err_empty_url`.
+pub const I18N_KEY_SKILLS_ERR_EMPTY_URL: &str = "skills.err_empty_url";
+
+/// Translation key for `skills.err_wasm_fetch`.
+pub const I18N_KEY_SKILLS_ERR_WASM_FETCH: &str = "skills.err_wasm_fetch";
+
+/// Translation key for `skills.msg_kept_existing`.
+pub const I18N_KEY_SKILLS_MSG_KEPT_EXISTING: &str = "skills.msg_kept_existing";
+
+/// Translation key for `skills.msg_fetching_remote`.
+pub const I18N_KEY_SKILLS_MSG_FETCHING_REMOTE: &str = "skills.msg_fetching_remote";
+
+/// Translation key for `skills.msg_refetching_remote`.
+pub const I18N_KEY_SKILLS_MSG_REFETCHING_REMOTE: &str = "skills.msg_refetching_remote";
+
+/// Translation key for `skills.msg_worker_closed`.
+pub const I18N_KEY_SKILLS_MSG_WORKER_CLOSED: &str = "skills.msg_worker_closed";
+
+/// Translation key for `skills.msg_installed`.
+pub const I18N_KEY_SKILLS_MSG_INSTALLED: &str = "skills.msg_installed";
+
+/// Translation key for `skills.msg_overwrote_in`.
+pub const I18N_KEY_SKILLS_MSG_OVERWROTE_IN: &str = "skills.msg_overwrote_in";
+
+/// Translation key for `skills.msg_collision`.
+pub const I18N_KEY_SKILLS_MSG_COLLISION: &str = "skills.msg_collision";
+
+/// Translation key for `skills.msg_refetched`.
+pub const I18N_KEY_SKILLS_MSG_REFETCHED: &str = "skills.msg_refetched";
+
+/// Translation key for `skills.msg_overwrote_short`.
+pub const I18N_KEY_SKILLS_MSG_OVERWROTE_SHORT: &str = "skills.msg_overwrote_short";
+
+/// Translation key for `skills.msg_autorename_installed`.
+pub const I18N_KEY_SKILLS_MSG_AUTORENAME_INSTALLED: &str = "skills.msg_autorename_installed";
+
+/// Translation key for `skills.msg_kept_ws_dup`.
+pub const I18N_KEY_SKILLS_MSG_KEPT_WS_DUP: &str = "skills.msg_kept_ws_dup";
+
+/// Translation key for `skills.msg_kept_global_dup`.
+pub const I18N_KEY_SKILLS_MSG_KEPT_GLOBAL_DUP: &str = "skills.msg_kept_global_dup";
+
+/// Translation key for `skills.msg_renamed_global_dup`.
+pub const I18N_KEY_SKILLS_MSG_RENAMED_GLOBAL_DUP: &str = "skills.msg_renamed_global_dup";
+
+/// Translation key for `skills.msg_refetching_name`.
+pub const I18N_KEY_SKILLS_MSG_REFETCHING_NAME: &str = "skills.msg_refetching_name";
+
+/// Translation key for `skills.a11y_toggle_scope`.
+pub const I18N_KEY_SKILLS_A11Y_TOGGLE_SCOPE: &str = "skills.a11y_toggle_scope";
+
+/// Translation key for `skills.a11y_refresh`.
+pub const I18N_KEY_SKILLS_A11Y_REFRESH: &str = "skills.a11y_refresh";
+
+/// Translation key for `skills.a11y_open_skill`.
+pub const I18N_KEY_SKILLS_A11Y_OPEN_SKILL: &str = "skills.a11y_open_skill";
+
+/// Translation key for `skills.a11y_keep_existing`.
+pub const I18N_KEY_SKILLS_A11Y_KEEP_EXISTING: &str = "skills.a11y_keep_existing";
+
+/// Translation key for `skills.a11y_overwrite`.
+pub const I18N_KEY_SKILLS_A11Y_OVERWRITE: &str = "skills.a11y_overwrite";
+
+/// Translation key for `skills.a11y_autorename`.
+pub const I18N_KEY_SKILLS_A11Y_AUTORENAME: &str = "skills.a11y_autorename";
+
+/// Translation key for `skills.a11y_refetch`.
+pub const I18N_KEY_SKILLS_A11Y_REFETCH: &str = "skills.a11y_refetch";
+
+/// Translation key for `skills.a11y_load`.
+pub const I18N_KEY_SKILLS_A11Y_LOAD: &str = "skills.a11y_load";
+
+/// Translation key for `skills.a11y_unload`.
+pub const I18N_KEY_SKILLS_A11Y_UNLOAD: &str = "skills.a11y_unload";
+
+/// Translation key for `workbench.fallback_title`.
+pub const I18N_KEY_WORKBENCH_FALLBACK_TITLE: &str = "workbench.fallback_title";
+
+/// Translation key for `workbench.empty_hint`.
+pub const I18N_KEY_WORKBENCH_EMPTY_HINT: &str = "workbench.empty_hint";
+
+/// Translation key for `workbench.memory_add_placeholder`.
+pub const I18N_KEY_WORKBENCH_MEMORY_ADD_PLACEHOLDER: &str = "workbench.memory_add_placeholder";
+
+/// Translation key for `workbench.memory_recall_placeholder`.
+pub const I18N_KEY_WORKBENCH_MEMORY_RECALL_PLACEHOLDER: &str =
+    "workbench.memory_recall_placeholder";
+
+/// Translation key for `workbench.memory_forget_placeholder`.
+pub const I18N_KEY_WORKBENCH_MEMORY_FORGET_PLACEHOLDER: &str =
+    "workbench.memory_forget_placeholder";
+
+/// Translation key for `workbench.memory_empty_hint`.
+pub const I18N_KEY_WORKBENCH_MEMORY_EMPTY_HINT: &str = "workbench.memory_empty_hint";
+
+/// Translation key for `workbench.memory_a11y_refresh`.
+pub const I18N_KEY_WORKBENCH_MEMORY_A11Y_REFRESH: &str = "workbench.memory_a11y_refresh";
+
+/// Translation key for `workbench.deepsearch_placeholder`.
+pub const I18N_KEY_WORKBENCH_DEEPSEARCH_PLACEHOLDER: &str = "workbench.deepsearch_placeholder";
+
+/// Translation key for `workbench.deepsearch_empty_hint`.
+pub const I18N_KEY_WORKBENCH_DEEPSEARCH_EMPTY_HINT: &str = "workbench.deepsearch_empty_hint";
+
+/// Translation key for `workbench.replay_btn_record`.
+pub const I18N_KEY_WORKBENCH_REPLAY_BTN_RECORD: &str = "workbench.replay_btn_record";
+
+/// Translation key for `workbench.replay_suite_placeholder`.
+pub const I18N_KEY_WORKBENCH_REPLAY_SUITE_PLACEHOLDER: &str = "workbench.replay_suite_placeholder";
+
+/// Translation key for `workbench.replay_score_placeholder`.
+pub const I18N_KEY_WORKBENCH_REPLAY_SCORE_PLACEHOLDER: &str = "workbench.replay_score_placeholder";
+
+/// Translation key for `workbench.replay_empty_hint`.
+pub const I18N_KEY_WORKBENCH_REPLAY_EMPTY_HINT: &str = "workbench.replay_empty_hint";
+
+/// Translation key for `workbench.computer_use_placeholder`.
+pub const I18N_KEY_WORKBENCH_COMPUTER_USE_PLACEHOLDER: &str = "workbench.computer_use_placeholder";
+
+/// Translation key for `workbench.computer_use_empty_hint`.
+pub const I18N_KEY_WORKBENCH_COMPUTER_USE_EMPTY_HINT: &str = "workbench.computer_use_empty_hint";
+
+/// Translation key for `workbench.computer_use_a11y_settings`.
+pub const I18N_KEY_WORKBENCH_COMPUTER_USE_A11Y_SETTINGS: &str =
+    "workbench.computer_use_a11y_settings";
+
+/// Translation key for `voice.btn_record_mic`.
+pub const I18N_KEY_VOICE_BTN_RECORD_MIC: &str = "voice.btn_record_mic";
+
+/// Translation key for `voice.tts_placeholder`.
+pub const I18N_KEY_VOICE_TTS_PLACEHOLDER: &str = "voice.tts_placeholder";
+
+/// Translation key for `voice.stt_placeholder`.
+pub const I18N_KEY_VOICE_STT_PLACEHOLDER: &str = "voice.stt_placeholder";
+
+/// Translation key for `voice.opt_auto_speak_replies`.
+pub const I18N_KEY_VOICE_OPT_AUTO_SPEAK_REPLIES: &str = "voice.opt_auto_speak_replies";
+
+/// Translation key for `voice.opt_auto_submit_dictation`.
+pub const I18N_KEY_VOICE_OPT_AUTO_SUBMIT_DICTATION: &str = "voice.opt_auto_submit_dictation";
+
+/// Translation key for `voice.runtime_ready_label`.
+pub const I18N_KEY_VOICE_RUNTIME_READY_LABEL: &str = "voice.runtime_ready_label";
+
+/// Translation key for `voice.runtime_missing_label`.
+pub const I18N_KEY_VOICE_RUNTIME_MISSING_LABEL: &str = "voice.runtime_missing_label";
+
+/// Translation key for `voice.default_test_text`.
+pub const I18N_KEY_VOICE_DEFAULT_TEST_TEXT: &str = "voice.default_test_text";
+
+/// Translation key for `voice.stt_empty_hint`.
+pub const I18N_KEY_VOICE_STT_EMPTY_HINT: &str = "voice.stt_empty_hint";
+
+/// Translation key for `voice.a11y_refresh`.
+pub const I18N_KEY_VOICE_A11Y_REFRESH: &str = "voice.a11y_refresh";
+
+/// Translation key for `voice.a11y_dismiss`.
+pub const I18N_KEY_VOICE_A11Y_DISMISS: &str = "voice.a11y_dismiss";
+
+/// Translation key for `chat.voice_recording`.
+pub const I18N_KEY_CHAT_VOICE_RECORDING: &str = "chat.voice_recording";
+
+/// Translation key for `chat.voice_transcribing`.
+pub const I18N_KEY_CHAT_VOICE_TRANSCRIBING: &str = "chat.voice_transcribing";
+
+/// Translation key for `chat.run_details_label`.
+pub const I18N_KEY_CHAT_RUN_DETAILS_LABEL: &str = "chat.run_details_label";
+
+/// Translation key for `chat.run_details_calls_suffix`.
+pub const I18N_KEY_CHAT_RUN_DETAILS_CALLS_SUFFIX: &str = "chat.run_details_calls_suffix";
+
+/// Translation key for `chat.run_details_calls`.
+pub const I18N_KEY_CHAT_RUN_DETAILS_CALLS: &str = "chat.run_details_calls";
+
+/// Translation key for `chat.run_details_topology`.
+pub const I18N_KEY_CHAT_RUN_DETAILS_TOPOLOGY: &str = "chat.run_details_topology";
+
+/// Translation key for `chat.run_details_charter`.
+pub const I18N_KEY_CHAT_RUN_DETAILS_CHARTER: &str = "chat.run_details_charter";
+
+/// Translation key for `chat.skill_badge_tier0`.
+pub const I18N_KEY_CHAT_SKILL_BADGE_TIER0: &str = "chat.skill_badge_tier0";
+
+/// Translation key for `chat.charter_empty_hint`.
+pub const I18N_KEY_CHAT_CHARTER_EMPTY_HINT: &str = "chat.charter_empty_hint";
+
+/// Translation key for `chat.charter_sec_goal`.
+pub const I18N_KEY_CHAT_CHARTER_SEC_GOAL: &str = "chat.charter_sec_goal";
+
+/// Translation key for `chat.charter_sec_focus`.
+pub const I18N_KEY_CHAT_CHARTER_SEC_FOCUS: &str = "chat.charter_sec_focus";
+
+/// Translation key for `chat.charter_sec_constraints`.
+pub const I18N_KEY_CHAT_CHARTER_SEC_CONSTRAINTS: &str = "chat.charter_sec_constraints";
+
+/// Translation key for `chat.charter_sec_decisions`.
+pub const I18N_KEY_CHAT_CHARTER_SEC_DECISIONS: &str = "chat.charter_sec_decisions";
+
+/// Translation key for `chat.charter_sec_blackboard`.
+pub const I18N_KEY_CHAT_CHARTER_SEC_BLACKBOARD: &str = "chat.charter_sec_blackboard";
+
+/// Translation key for `chat.charter_saved_pill`.
+pub const I18N_KEY_CHAT_CHARTER_SAVED_PILL: &str = "chat.charter_saved_pill";
+
+/// Translation key for `chat.charter_tool_success_pill`.
+pub const I18N_KEY_CHAT_CHARTER_TOOL_SUCCESS_PILL: &str = "chat.charter_tool_success_pill";
+
+/// Translation key for `chat.charter_cache_hit_pill`.
+pub const I18N_KEY_CHAT_CHARTER_CACHE_HIT_PILL: &str = "chat.charter_cache_hit_pill";
+
+/// Translation key for `chat.charter_cache_hit_empty`.
+pub const I18N_KEY_CHAT_CHARTER_CACHE_HIT_EMPTY: &str = "chat.charter_cache_hit_empty";
+
+/// Translation key for `chat.charter_tools_pill`.
+pub const I18N_KEY_CHAT_CHARTER_TOOLS_PILL: &str = "chat.charter_tools_pill";
+
+/// Translation key for `chat.charter_budget_pill`.
+pub const I18N_KEY_CHAT_CHARTER_BUDGET_PILL: &str = "chat.charter_budget_pill";
+
+/// Translation key for `chat.charter_milestones`.
+pub const I18N_KEY_CHAT_CHARTER_MILESTONES: &str = "chat.charter_milestones";
+
+/// Translation key for `chat.charter_lease`.
+pub const I18N_KEY_CHAT_CHARTER_LEASE: &str = "chat.charter_lease";
+
+/// Translation key for `chat.charter_fact`.
+pub const I18N_KEY_CHAT_CHARTER_FACT: &str = "chat.charter_fact";
+
+/// Translation key for `chat.reasoning_chars_suffix`.
+pub const I18N_KEY_CHAT_REASONING_CHARS_SUFFIX: &str = "chat.reasoning_chars_suffix";
+
+/// Translation key for `chat.remote_pc_prefix`.
+pub const I18N_KEY_CHAT_REMOTE_PC_PREFIX: &str = "chat.remote_pc_prefix";
+
+/// Translation key for `chat.topology_ui`.
+pub const I18N_KEY_CHAT_TOPOLOGY_UI: &str = "chat.topology_ui";
+
+/// Translation key for `chat.topology_mcp_server`.
+pub const I18N_KEY_CHAT_TOPOLOGY_MCP_SERVER: &str = "chat.topology_mcp_server";
+
+/// Translation key for `chat.topology_swarm_board`.
+pub const I18N_KEY_CHAT_TOPOLOGY_SWARM_BOARD: &str = "chat.topology_swarm_board";
+
+/// Translation key for `chat.topology_a2a_peer`.
+pub const I18N_KEY_CHAT_TOPOLOGY_A2A_PEER: &str = "chat.topology_a2a_peer";
+
+/// Translation key for `chat.log_copied_md`.
+pub const I18N_KEY_CHAT_LOG_COPIED_MD: &str = "chat.log_copied_md";
+
+/// Translation key for `chat.log_copied_call`.
+pub const I18N_KEY_CHAT_LOG_COPIED_CALL: &str = "chat.log_copied_call";
+
+/// Translation key for `chat.log_copied_reasoning`.
+pub const I18N_KEY_CHAT_LOG_COPIED_REASONING: &str = "chat.log_copied_reasoning";
+
+/// Translation key for `chat.status_compact`.
+pub const I18N_KEY_CHAT_STATUS_COMPACT: &str = "chat.status_compact";
+
+/// Translation key for `chat.status_full`.
+pub const I18N_KEY_CHAT_STATUS_FULL: &str = "chat.status_full";
+
+/// Translation key for `slash.swarm`.
+pub const I18N_KEY_SLASH_SWARM: &str = "slash.swarm";
+
+/// Translation key for `slash.goal`.
+pub const I18N_KEY_SLASH_GOAL: &str = "slash.goal";
+
+/// Translation key for `slash.loop`.
+pub const I18N_KEY_SLASH_LOOP: &str = "slash.loop";
+
+/// Translation key for `slash.plan`.
+pub const I18N_KEY_SLASH_PLAN: &str = "slash.plan";
+
+/// Translation key for `slash.yolo`.
+pub const I18N_KEY_SLASH_YOLO: &str = "slash.yolo";
+
+/// Translation key for `slash.sendmode`.
+pub const I18N_KEY_SLASH_SENDMODE: &str = "slash.sendmode";
+
+/// Translation key for `slash.mode`.
+pub const I18N_KEY_SLASH_MODE: &str = "slash.mode";
+
+/// Translation key for `slash.ask`.
+pub const I18N_KEY_SLASH_ASK: &str = "slash.ask";
+
+/// Translation key for `slash.auto`.
+pub const I18N_KEY_SLASH_AUTO: &str = "slash.auto";
+
+/// Translation key for `slash.model`.
+pub const I18N_KEY_SLASH_MODEL: &str = "slash.model";
+
+/// Translation key for `slash.models`.
+pub const I18N_KEY_SLASH_MODELS: &str = "slash.models";
+
+/// Translation key for `slash.attach`.
+pub const I18N_KEY_SLASH_ATTACH: &str = "slash.attach";
+
+/// Translation key for `slash.export`.
+pub const I18N_KEY_SLASH_EXPORT: &str = "slash.export";
+
+/// Translation key for `slash.mcp`.
+pub const I18N_KEY_SLASH_MCP: &str = "slash.mcp";
+
+/// Translation key for `slash.skills`.
+pub const I18N_KEY_SLASH_SKILLS: &str = "slash.skills";
+
+/// Translation key for `slash.clear`.
+pub const I18N_KEY_SLASH_CLEAR: &str = "slash.clear";
+
+/// Translation key for `slash.new`.
+pub const I18N_KEY_SLASH_NEW: &str = "slash.new";
+
+/// Translation key for `slash.status`.
+pub const I18N_KEY_SLASH_STATUS: &str = "slash.status";
+
+/// Translation key for `slash.diff`.
+pub const I18N_KEY_SLASH_DIFF: &str = "slash.diff";
+
+/// Translation key for `slash.run`.
+pub const I18N_KEY_SLASH_RUN: &str = "slash.run";
+
+/// Translation key for `slash.clone`.
+pub const I18N_KEY_SLASH_CLONE: &str = "slash.clone";
+
+/// Translation key for `slash.charter`.
+pub const I18N_KEY_SLASH_CHARTER: &str = "slash.charter";
+
+/// Translation key for `slash.coord`.
+pub const I18N_KEY_SLASH_COORD: &str = "slash.coord";
+
+/// Translation key for `slash.settings`.
+pub const I18N_KEY_SLASH_SETTINGS: &str = "slash.settings";
+
+/// Translation key for `slash.help`.
+pub const I18N_KEY_SLASH_HELP: &str = "slash.help";
+
+/// Translation key for `chat_modes.empty_workers`.
+pub const I18N_KEY_CHAT_MODES_EMPTY_WORKERS: &str = "chat_modes.empty_workers";
+
+/// Translation key for `chat_modes.empty_messages`.
+pub const I18N_KEY_CHAT_MODES_EMPTY_MESSAGES: &str = "chat_modes.empty_messages";
+
+/// Translation key for `models.field_name_placeholder`.
+pub const I18N_KEY_MODELS_FIELD_NAME_PLACEHOLDER: &str = "models.field_name_placeholder";
+
+/// Translation key for `models.field_key_placeholder`.
+pub const I18N_KEY_MODELS_FIELD_KEY_PLACEHOLDER: &str = "models.field_key_placeholder";
+
+/// Translation key for `models.ctx_m`.
+pub const I18N_KEY_MODELS_CTX_M: &str = "models.ctx_m";
+
+/// Translation key for `models.ctx_k`.
+pub const I18N_KEY_MODELS_CTX_K: &str = "models.ctx_k";
+
+/// Translation key for `models.ctx_n`.
+pub const I18N_KEY_MODELS_CTX_N: &str = "models.ctx_n";
+
+/// Translation key for `settings.field_token_placeholder`.
+pub const I18N_KEY_SETTINGS_FIELD_TOKEN_PLACEHOLDER: &str = "settings.field_token_placeholder";
+
+/// Translation key for `settings.field_persona_placeholder`.
+pub const I18N_KEY_SETTINGS_FIELD_PERSONA_PLACEHOLDER: &str = "settings.field_persona_placeholder";
+
+/// Translation key for `settings.a2a_bind_label`.
+pub const I18N_KEY_SETTINGS_A2A_BIND_LABEL: &str = "settings.a2a_bind_label";
+
+/// Translation key for `settings.a2a_token_label`.
+pub const I18N_KEY_SETTINGS_A2A_TOKEN_LABEL: &str = "settings.a2a_token_label";
+
+/// Translation key for `settings.a2a_token_placeholder`.
+pub const I18N_KEY_SETTINGS_A2A_TOKEN_PLACEHOLDER: &str = "settings.a2a_token_placeholder";
+
+/// Translation key for `settings.a2a_btn_start`.
+pub const I18N_KEY_SETTINGS_A2A_BTN_START: &str = "settings.a2a_btn_start";
+
+/// Translation key for `settings.a2a_btn_stop`.
+pub const I18N_KEY_SETTINGS_A2A_BTN_STOP: &str = "settings.a2a_btn_stop";
+
+/// Translation key for `settings.a2a_peer_name_label`.
+pub const I18N_KEY_SETTINGS_A2A_PEER_NAME_LABEL: &str = "settings.a2a_peer_name_label";
+
+/// Translation key for `settings.a2a_peer_url_label`.
+pub const I18N_KEY_SETTINGS_A2A_PEER_URL_LABEL: &str = "settings.a2a_peer_url_label";
+
+/// Translation key for `settings.a2a_peer_token_label`.
+pub const I18N_KEY_SETTINGS_A2A_PEER_TOKEN_LABEL: &str = "settings.a2a_peer_token_label";
+
+/// Translation key for `settings.a2a_empty_peers`.
+pub const I18N_KEY_SETTINGS_A2A_EMPTY_PEERS: &str = "settings.a2a_empty_peers";
+
+/// Translation key for `settings.a2a_msg_label`.
+pub const I18N_KEY_SETTINGS_A2A_MSG_LABEL: &str = "settings.a2a_msg_label";
+
+/// Translation key for `settings.a2a_msg_placeholder`.
+pub const I18N_KEY_SETTINGS_A2A_MSG_PLACEHOLDER: &str = "settings.a2a_msg_placeholder";
+
+/// Translation key for `settings.a2a_skills_meta`.
+pub const I18N_KEY_SETTINGS_A2A_SKILLS_META: &str = "settings.a2a_skills_meta";
+
+/// Translation key for `settings.a2a_a11y_test`.
+pub const I18N_KEY_SETTINGS_A2A_A11Y_TEST: &str = "settings.a2a_a11y_test";
+
+/// Translation key for `settings.a2a_a11y_send`.
+pub const I18N_KEY_SETTINGS_A2A_A11Y_SEND: &str = "settings.a2a_a11y_send";
+
+/// Translation key for `settings.a2a_a11y_remove`.
+pub const I18N_KEY_SETTINGS_A2A_A11Y_REMOVE: &str = "settings.a2a_a11y_remove";
+
+/// Translation key for `settings.voice_hint_native`.
+pub const I18N_KEY_SETTINGS_VOICE_HINT_NATIVE: &str = "settings.voice_hint_native";
+
+/// Translation key for `settings.voice_hint_api`.
+pub const I18N_KEY_SETTINGS_VOICE_HINT_API: &str = "settings.voice_hint_api";
+
+/// Translation key for `settings.voice_hint_local`.
+pub const I18N_KEY_SETTINGS_VOICE_HINT_LOCAL: &str = "settings.voice_hint_local";
+
+/// Translation key for `settings.voice_field_base_url`.
+pub const I18N_KEY_SETTINGS_VOICE_FIELD_BASE_URL: &str = "settings.voice_field_base_url";
+
+/// Translation key for `settings.voice_inherit_placeholder`.
+pub const I18N_KEY_SETTINGS_VOICE_INHERIT_PLACEHOLDER: &str = "settings.voice_inherit_placeholder";
+
+/// Translation key for `settings.voice_field_tts_model`.
+pub const I18N_KEY_SETTINGS_VOICE_FIELD_TTS_MODEL: &str = "settings.voice_field_tts_model";
+
+/// Translation key for `settings.voice_field_voice_name`.
+pub const I18N_KEY_SETTINGS_VOICE_FIELD_VOICE_NAME: &str = "settings.voice_field_voice_name";
+
+/// Translation key for `settings.voice_api_inherit_hint`.
+pub const I18N_KEY_SETTINGS_VOICE_API_INHERIT_HINT: &str = "settings.voice_api_inherit_hint";
+
+/// Translation key for `settings.sec_mcp_a2a_peers`.
+pub const I18N_KEY_SETTINGS_SEC_MCP_A2A_PEERS: &str = "settings.sec_mcp_a2a_peers";
+
+/// Translation key for `settings.mcp_subtitle`.
+pub const I18N_KEY_SETTINGS_MCP_SUBTITLE: &str = "settings.mcp_subtitle";
+
+/// Translation key for `settings.mcp_empty`.
+pub const I18N_KEY_SETTINGS_MCP_EMPTY: &str = "settings.mcp_empty";
+
+/// Translation key for `settings.mcp_btn_import`.
+pub const I18N_KEY_SETTINGS_MCP_BTN_IMPORT: &str = "settings.mcp_btn_import";
+
+/// Translation key for `settings.mcp_item_meta`.
+pub const I18N_KEY_SETTINGS_MCP_ITEM_META: &str = "settings.mcp_item_meta";
+
+/// Translation key for `settings.sec_storage_transfer`.
+pub const I18N_KEY_SETTINGS_SEC_STORAGE_TRANSFER: &str = "settings.sec_storage_transfer";
+
+/// Translation key for `settings.storage_transfer_label`.
+pub const I18N_KEY_SETTINGS_STORAGE_TRANSFER_LABEL: &str = "settings.storage_transfer_label";
+
+/// Translation key for `settings.storage_transfer_placeholder`.
+pub const I18N_KEY_SETTINGS_STORAGE_TRANSFER_PLACEHOLDER: &str =
+    "settings.storage_transfer_placeholder";
+
+/// Translation key for `settings.new_session_ws_placeholder`.
+pub const I18N_KEY_SETTINGS_NEW_SESSION_WS_PLACEHOLDER: &str =
+    "settings.new_session_ws_placeholder";
+
+/// Translation key for `settings.new_session_model_placeholder`.
+pub const I18N_KEY_SETTINGS_NEW_SESSION_MODEL_PLACEHOLDER: &str =
+    "settings.new_session_model_placeholder";
+
+/// Translation key for `settings.log_path_copied`.
+pub const I18N_KEY_SETTINGS_LOG_PATH_COPIED: &str = "settings.log_path_copied";
+
+/// Translation key for `settings.log_qr_copied`.
+pub const I18N_KEY_SETTINGS_LOG_QR_COPIED: &str = "settings.log_qr_copied";
+
+/// Translation key for `settings.msg_voice_api_saved`.
+pub const I18N_KEY_SETTINGS_MSG_VOICE_API_SAVED: &str = "settings.msg_voice_api_saved";
+
+/// Translation key for `settings.msg_storage_export_ok`.
+pub const I18N_KEY_SETTINGS_MSG_STORAGE_EXPORT_OK: &str = "settings.msg_storage_export_ok";
+
+/// Translation key for `settings.msg_storage_import_ok`.
+pub const I18N_KEY_SETTINGS_MSG_STORAGE_IMPORT_OK: &str = "settings.msg_storage_import_ok";
+
+/// Translation key for `settings.msg_storage_import_empty`.
+pub const I18N_KEY_SETTINGS_MSG_STORAGE_IMPORT_EMPTY: &str = "settings.msg_storage_import_empty";
+
+/// Translation key for `settings.err_export_failed`.
+pub const I18N_KEY_SETTINGS_ERR_EXPORT_FAILED: &str = "settings.err_export_failed";
+
+/// Translation key for `settings.err_import_failed`.
+pub const I18N_KEY_SETTINGS_ERR_IMPORT_FAILED: &str = "settings.err_import_failed";
+
+/// Translation key for `settings.err_invalid_bundle`.
+pub const I18N_KEY_SETTINGS_ERR_INVALID_BUNDLE: &str = "settings.err_invalid_bundle";
+
+/// Translation key for `shell.vcall_downloading`.
+pub const I18N_KEY_SHELL_VCALL_DOWNLOADING: &str = "shell.vcall_downloading";
+
+/// Translation key for `shell.btn_more_actions`.
+pub const I18N_KEY_SHELL_BTN_MORE_ACTIONS: &str = "shell.btn_more_actions";
+
+/// Translation key for `shell.status_zero_secrets`.
+pub const I18N_KEY_SHELL_STATUS_ZERO_SECRETS: &str = "shell.status_zero_secrets";
+
+/// Translation key for `swarm.sec_spawn_title`.
+pub const I18N_KEY_SWARM_SEC_SPAWN_TITLE: &str = "swarm.sec_spawn_title";
+
+/// Translation key for `swarm.sec_spawn_sub`.
+pub const I18N_KEY_SWARM_SEC_SPAWN_SUB: &str = "swarm.sec_spawn_sub";
+
+/// Translation key for `swarm.field_name`.
+pub const I18N_KEY_SWARM_FIELD_NAME: &str = "swarm.field_name";
+
+/// Translation key for `swarm.placeholder_name`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_NAME: &str = "swarm.placeholder_name";
+
+/// Translation key for `swarm.field_brief`.
+pub const I18N_KEY_SWARM_FIELD_BRIEF: &str = "swarm.field_brief";
+
+/// Translation key for `swarm.placeholder_brief`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_BRIEF: &str = "swarm.placeholder_brief";
+
+/// Translation key for `swarm.field_tasks`.
+pub const I18N_KEY_SWARM_FIELD_TASKS: &str = "swarm.field_tasks";
+
+/// Translation key for `swarm.row_ws_label`.
+pub const I18N_KEY_SWARM_ROW_WS_LABEL: &str = "swarm.row_ws_label";
+
+/// Translation key for `swarm.sec_kanban_title`.
+pub const I18N_KEY_SWARM_SEC_KANBAN_TITLE: &str = "swarm.sec_kanban_title";
+
+/// Translation key for `swarm.sec_kanban_sub`.
+pub const I18N_KEY_SWARM_SEC_KANBAN_SUB: &str = "swarm.sec_kanban_sub";
+
+/// Translation key for `swarm.sec_board_title`.
+pub const I18N_KEY_SWARM_SEC_BOARD_TITLE: &str = "swarm.sec_board_title";
+
+/// Translation key for `swarm.sec_board_sub`.
+pub const I18N_KEY_SWARM_SEC_BOARD_SUB: &str = "swarm.sec_board_sub";
+
+/// Translation key for `swarm.post_placeholder`.
+pub const I18N_KEY_SWARM_POST_PLACEHOLDER: &str = "swarm.post_placeholder";
+
+/// Translation key for `swarm.board_empty_desc`.
+pub const I18N_KEY_SWARM_BOARD_EMPTY_DESC: &str = "swarm.board_empty_desc";
+
+/// Translation key for `swarm.sec_profiles_title`.
+pub const I18N_KEY_SWARM_SEC_PROFILES_TITLE: &str = "swarm.sec_profiles_title";
+
+/// Translation key for `swarm.sec_profiles_sub`.
+pub const I18N_KEY_SWARM_SEC_PROFILES_SUB: &str = "swarm.sec_profiles_sub";
+
+/// Translation key for `swarm.sec_new_profile_title`.
+pub const I18N_KEY_SWARM_SEC_NEW_PROFILE_TITLE: &str = "swarm.sec_new_profile_title";
+
+/// Translation key for `swarm.sec_new_profile_sub`.
+pub const I18N_KEY_SWARM_SEC_NEW_PROFILE_SUB: &str = "swarm.sec_new_profile_sub";
+
+/// Translation key for `swarm.btn_tpl_researcher`.
+pub const I18N_KEY_SWARM_BTN_TPL_RESEARCHER: &str = "swarm.btn_tpl_researcher";
+
+/// Translation key for `swarm.btn_tpl_coder`.
+pub const I18N_KEY_SWARM_BTN_TPL_CODER: &str = "swarm.btn_tpl_coder";
+
+/// Translation key for `swarm.btn_tpl_reviewer`.
+pub const I18N_KEY_SWARM_BTN_TPL_REVIEWER: &str = "swarm.btn_tpl_reviewer";
+
+/// Translation key for `swarm.btn_tpl_verifier`.
+pub const I18N_KEY_SWARM_BTN_TPL_VERIFIER: &str = "swarm.btn_tpl_verifier";
+
+/// Translation key for `swarm.field_prof_name`.
+pub const I18N_KEY_SWARM_FIELD_PROF_NAME: &str = "swarm.field_prof_name";
+
+/// Translation key for `swarm.placeholder_prof_name`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_PROF_NAME: &str = "swarm.placeholder_prof_name";
+
+/// Translation key for `swarm.placeholder_prof_role`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_PROF_ROLE: &str = "swarm.placeholder_prof_role";
+
+/// Translation key for `swarm.field_prof_model`.
+pub const I18N_KEY_SWARM_FIELD_PROF_MODEL: &str = "swarm.field_prof_model";
+
+/// Translation key for `swarm.placeholder_prof_model`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_PROF_MODEL: &str = "swarm.placeholder_prof_model";
+
+/// Translation key for `swarm.field_prof_prompt`.
+pub const I18N_KEY_SWARM_FIELD_PROF_PROMPT: &str = "swarm.field_prof_prompt";
+
+/// Translation key for `swarm.placeholder_prof_prompt`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_PROF_PROMPT: &str = "swarm.placeholder_prof_prompt";
+
+/// Translation key for `swarm.row_readonly_label`.
+pub const I18N_KEY_SWARM_ROW_READONLY_LABEL: &str = "swarm.row_readonly_label";
+
+/// Translation key for `swarm.row_readonly_desc`.
+pub const I18N_KEY_SWARM_ROW_READONLY_DESC: &str = "swarm.row_readonly_desc";
+
+/// Translation key for `swarm.btn_save_profile`.
+pub const I18N_KEY_SWARM_BTN_SAVE_PROFILE: &str = "swarm.btn_save_profile";
+
+/// Translation key for `swarm.btn_spawn_short`.
+pub const I18N_KEY_SWARM_BTN_SPAWN_SHORT: &str = "swarm.btn_spawn_short";
+
+/// Translation key for `swarm.profiles_empty_title`.
+pub const I18N_KEY_SWARM_PROFILES_EMPTY_TITLE: &str = "swarm.profiles_empty_title";
+
+/// Translation key for `swarm.profiles_empty_desc`.
+pub const I18N_KEY_SWARM_PROFILES_EMPTY_DESC: &str = "swarm.profiles_empty_desc";
+
+/// Translation key for `swarm.label_inherit_model`.
+pub const I18N_KEY_SWARM_LABEL_INHERIT_MODEL: &str = "swarm.label_inherit_model";
+
+/// Translation key for `swarm.sec_collab_title`.
+pub const I18N_KEY_SWARM_SEC_COLLAB_TITLE: &str = "swarm.sec_collab_title";
+
+/// Translation key for `swarm.sec_collab_sub`.
+pub const I18N_KEY_SWARM_SEC_COLLAB_SUB: &str = "swarm.sec_collab_sub";
+
+/// Translation key for `swarm.field_collab_targets`.
+pub const I18N_KEY_SWARM_FIELD_COLLAB_TARGETS: &str = "swarm.field_collab_targets";
+
+/// Translation key for `swarm.placeholder_collab_targets`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_COLLAB_TARGETS: &str = "swarm.placeholder_collab_targets";
+
+/// Translation key for `swarm.field_collab_goal`.
+pub const I18N_KEY_SWARM_FIELD_COLLAB_GOAL: &str = "swarm.field_collab_goal";
+
+/// Translation key for `swarm.placeholder_collab_goal`.
+pub const I18N_KEY_SWARM_PLACEHOLDER_COLLAB_GOAL: &str = "swarm.placeholder_collab_goal";
+
+/// Translation key for `swarm.btn_collaborate`.
+pub const I18N_KEY_SWARM_BTN_COLLABORATE: &str = "swarm.btn_collaborate";
+
+/// Translation key for `swarm.sec_tasks_title`.
+pub const I18N_KEY_SWARM_SEC_TASKS_TITLE: &str = "swarm.sec_tasks_title";
+
+/// Translation key for `swarm.sec_tasks_sub`.
+pub const I18N_KEY_SWARM_SEC_TASKS_SUB: &str = "swarm.sec_tasks_sub";
+
+/// Translation key for `swarm.tasks_empty_title`.
+pub const I18N_KEY_SWARM_TASKS_EMPTY_TITLE: &str = "swarm.tasks_empty_title";
+
+/// Translation key for `swarm.tasks_empty_desc`.
+pub const I18N_KEY_SWARM_TASKS_EMPTY_DESC: &str = "swarm.tasks_empty_desc";
+
+/// Translation key for `swarm.default_spawn_brief`.
+pub const I18N_KEY_SWARM_DEFAULT_SPAWN_BRIEF: &str = "swarm.default_spawn_brief";
+
+/// Translation key for `swarm.err_name_required`.
+pub const I18N_KEY_SWARM_ERR_NAME_REQUIRED: &str = "swarm.err_name_required";
+
+/// Translation key for `swarm.err_goal_required`.
+pub const I18N_KEY_SWARM_ERR_GOAL_REQUIRED: &str = "swarm.err_goal_required";
+
+/// Translation key for `swarm.err_no_targets`.
+pub const I18N_KEY_SWARM_ERR_NO_TARGETS: &str = "swarm.err_no_targets";
+
+/// Translation key for `swarm.msg_added_profile`.
+pub const I18N_KEY_SWARM_MSG_ADDED_PROFILE: &str = "swarm.msg_added_profile";
+
+/// Translation key for `swarm.msg_spawned`.
+pub const I18N_KEY_SWARM_MSG_SPAWNED: &str = "swarm.msg_spawned";
+
+/// Translation key for `swarm.msg_editing`.
+pub const I18N_KEY_SWARM_MSG_EDITING: &str = "swarm.msg_editing";
+
+/// Translation key for `swarm.msg_removed_profile`.
+pub const I18N_KEY_SWARM_MSG_REMOVED_PROFILE: &str = "swarm.msg_removed_profile";
+
+/// Translation key for `swarm.model_line`.
+pub const I18N_KEY_SWARM_MODEL_LINE: &str = "swarm.model_line";
+
+/// Translation key for `swarm.model_line_extra`.
+pub const I18N_KEY_SWARM_MODEL_LINE_EXTRA: &str = "swarm.model_line_extra";
+
+/// Translation key for `swarm.msg_saved_profile`.
+pub const I18N_KEY_SWARM_MSG_SAVED_PROFILE: &str = "swarm.msg_saved_profile";
+
+/// Translation key for `swarm.msg_dispatched_collab`.
+pub const I18N_KEY_SWARM_MSG_DISPATCHED_COLLAB: &str = "swarm.msg_dispatched_collab";
+
+/// Translation key for `terminal.cmd_placeholder`.
+pub const I18N_KEY_TERMINAL_CMD_PLACEHOLDER: &str = "terminal.cmd_placeholder";
+
+/// Translation key for `terminal.empty_filtered`.
+pub const I18N_KEY_TERMINAL_EMPTY_FILTERED: &str = "terminal.empty_filtered";
+
+/// Translation key for `analytics.turns_count`.
+pub const I18N_KEY_ANALYTICS_TURNS_COUNT: &str = "analytics.turns_count";
+
+/// Translation key for `analytics.threads_count`.
+pub const I18N_KEY_ANALYTICS_THREADS_COUNT: &str = "analytics.threads_count";
+
+/// Translation key for `analytics.tools_count`.
+pub const I18N_KEY_ANALYTICS_TOOLS_COUNT: &str = "analytics.tools_count";
+
+/// Translation key for `analytics.avg_value`.
+pub const I18N_KEY_ANALYTICS_AVG_VALUE: &str = "analytics.avg_value";
+
+/// Translation key for `analytics.pct_ok`.
+pub const I18N_KEY_ANALYTICS_PCT_OK: &str = "analytics.pct_ok";
+
+/// Translation key for `state.gate_title_approval`.
+pub const I18N_KEY_STATE_GATE_TITLE_APPROVAL: &str = "state.gate_title_approval";
+
+/// Translation key for `state.dyn_title_status`.
+pub const I18N_KEY_STATE_DYN_TITLE_STATUS: &str = "state.dyn_title_status";
+
+/// Translation key for `state.dyn_title_help`.
+pub const I18N_KEY_STATE_DYN_TITLE_HELP: &str = "state.dyn_title_help";
+
+/// Translation key for `state.dyn_title_progressive`.
+pub const I18N_KEY_STATE_DYN_TITLE_PROGRESSIVE: &str = "state.dyn_title_progressive";
+
+/// Translation key for `state.dyn_title_mcp`.
+pub const I18N_KEY_STATE_DYN_TITLE_MCP: &str = "state.dyn_title_mcp";
+
+/// Translation key for `state.dyn_title_code_preview`.
+pub const I18N_KEY_STATE_DYN_TITLE_CODE_PREVIEW: &str = "state.dyn_title_code_preview";
+
+/// Translation key for `state.dyn_title_file_diff`.
+pub const I18N_KEY_STATE_DYN_TITLE_FILE_DIFF: &str = "state.dyn_title_file_diff";
+
+/// Translation key for `state.dyn_title_sandbox`.
+pub const I18N_KEY_STATE_DYN_TITLE_SANDBOX: &str = "state.dyn_title_sandbox";
+
+/// Translation key for `state.dyn_title_orchestrator`.
+pub const I18N_KEY_STATE_DYN_TITLE_ORCHESTRATOR: &str = "state.dyn_title_orchestrator";
+
+/// Translation key for `state.metric_builtins`.
+pub const I18N_KEY_STATE_METRIC_BUILTINS: &str = "state.metric_builtins";
+
+/// Translation key for `state.metric_progressive_cap`.
+pub const I18N_KEY_STATE_METRIC_PROGRESSIVE_CAP: &str = "state.metric_progressive_cap";
+
+/// Translation key for `state.metric_rules`.
+pub const I18N_KEY_STATE_METRIC_RULES: &str = "state.metric_rules";
+
+/// Translation key for `state.metric_peer`.
+pub const I18N_KEY_STATE_METRIC_PEER: &str = "state.metric_peer";
+
+/// Translation key for `state.metric_prompt_epoch`.
+pub const I18N_KEY_STATE_METRIC_PROMPT_EPOCH: &str = "state.metric_prompt_epoch";
+
+/// Translation key for `state.default_thread_title`.
+pub const I18N_KEY_STATE_DEFAULT_THREAD_TITLE: &str = "state.default_thread_title";
+
+/// Translation key for `state.model_unconfigured`.
+pub const I18N_KEY_STATE_MODEL_UNCONFIGURED: &str = "state.model_unconfigured";
+
+/// Translation key for `state.sched_ran`.
+pub const I18N_KEY_STATE_SCHED_RAN: &str = "state.sched_ran";
+
+/// Translation key for `state.sched_triggered`.
+pub const I18N_KEY_STATE_SCHED_TRIGGERED: &str = "state.sched_triggered";
+
+/// Translation key for `state.btn_enable_plugin`.
+pub const I18N_KEY_STATE_BTN_ENABLE_PLUGIN: &str = "state.btn_enable_plugin";
+
+/// Translation key for `state.default_webview_title`.
+pub const I18N_KEY_STATE_DEFAULT_WEBVIEW_TITLE: &str = "state.default_webview_title";
+
+/// Translation key for `state.default_inline_swarm_title`.
+pub const I18N_KEY_STATE_DEFAULT_INLINE_SWARM_TITLE: &str = "state.default_inline_swarm_title";
+
+/// Translation key for `state.storage_note_survives`.
+pub const I18N_KEY_STATE_STORAGE_NOTE_SURVIVES: &str = "state.storage_note_survives";
+
+/// Translation key for `state.storage_note_sandbox`.
+pub const I18N_KEY_STATE_STORAGE_NOTE_SANDBOX: &str = "state.storage_note_sandbox";
+
+/// Translation key for `state.snapshot_before_rollback`.
+pub const I18N_KEY_STATE_SNAPSHOT_BEFORE_ROLLBACK: &str = "state.snapshot_before_rollback";
+
+/// Translation key for `state.btn_snapshot_save`.
+pub const I18N_KEY_STATE_BTN_SNAPSHOT_SAVE: &str = "state.btn_snapshot_save";
+
+/// Translation key for `state.orch_default_title`.
+pub const I18N_KEY_STATE_ORCH_DEFAULT_TITLE: &str = "state.orch_default_title";
+
+/// Translation key for `state.orch_step_one`.
+pub const I18N_KEY_STATE_ORCH_STEP_ONE: &str = "state.orch_step_one";
+
+/// Translation key for `state.orch_step_two`.
+pub const I18N_KEY_STATE_ORCH_STEP_TWO: &str = "state.orch_step_two";
+
+/// Translation key for `state.orch_step_three`.
+pub const I18N_KEY_STATE_ORCH_STEP_THREE: &str = "state.orch_step_three";
+
+/// Translation key for `chat.snapshot_trigger_manual`.
+pub const I18N_KEY_CHAT_SNAPSHOT_TRIGGER_MANUAL: &str = "chat.snapshot_trigger_manual";
+
+/// Translation key for `chat.snapshot_trigger_clear`.
+pub const I18N_KEY_CHAT_SNAPSHOT_TRIGGER_CLEAR: &str = "chat.snapshot_trigger_clear";
+
+/// Translation key for `chat.snapshot_trigger_compact`.
+pub const I18N_KEY_CHAT_SNAPSHOT_TRIGGER_COMPACT: &str = "chat.snapshot_trigger_compact";
+
+/// Translation key for `chat.snapshot_trigger_rollback`.
+pub const I18N_KEY_CHAT_SNAPSHOT_TRIGGER_ROLLBACK: &str = "chat.snapshot_trigger_rollback";
+
+/// Translation key for `chat.snapshot_unchanged`.
+pub const I18N_KEY_CHAT_SNAPSHOT_UNCHANGED: &str = "chat.snapshot_unchanged";
+
+/// Translation key for `skills.resolution_keep`.
+pub const I18N_KEY_SKILLS_RESOLUTION_KEEP: &str = "skills.resolution_keep";
+
+/// Translation key for `skills.resolution_overwrite`.
+pub const I18N_KEY_SKILLS_RESOLUTION_OVERWRITE: &str = "skills.resolution_overwrite";
+
+/// Translation key for `skills.resolution_rename`.
+pub const I18N_KEY_SKILLS_RESOLUTION_RENAME: &str = "skills.resolution_rename";
+
+/// Translation key for `skills.source_url`.
+pub const I18N_KEY_SKILLS_SOURCE_URL: &str = "skills.source_url";
+
+/// Translation key for `skills.scope_global`.
+pub const I18N_KEY_SKILLS_SCOPE_GLOBAL: &str = "skills.scope_global";
+
+/// Translation key for `sandbox.sec_title`.
+pub const I18N_KEY_SANDBOX_SEC_TITLE: &str = "sandbox.sec_title";
+
+/// Translation key for `sandbox.sec_subtitle`.
+pub const I18N_KEY_SANDBOX_SEC_SUBTITLE: &str = "sandbox.sec_subtitle";
+
+/// Translation key for `sandbox.mode_label`.
+pub const I18N_KEY_SANDBOX_MODE_LABEL: &str = "sandbox.mode_label";
+
+/// Translation key for `sandbox.mode_read_only`.
+pub const I18N_KEY_SANDBOX_MODE_READ_ONLY: &str = "sandbox.mode_read_only";
+
+/// Translation key for `sandbox.mode_workspace_write`.
+pub const I18N_KEY_SANDBOX_MODE_WORKSPACE_WRITE: &str = "sandbox.mode_workspace_write";
+
+/// Translation key for `sandbox.mode_restricted`.
+pub const I18N_KEY_SANDBOX_MODE_RESTRICTED: &str = "sandbox.mode_restricted";
+
+/// Translation key for `sandbox.mode_full_access`.
+pub const I18N_KEY_SANDBOX_MODE_FULL_ACCESS: &str = "sandbox.mode_full_access";
+
+/// Translation key for `sandbox.mode_disabled`.
+pub const I18N_KEY_SANDBOX_MODE_DISABLED: &str = "sandbox.mode_disabled";
+
+/// Translation key for `sandbox.allowed_roots_label`.
+pub const I18N_KEY_SANDBOX_ALLOWED_ROOTS_LABEL: &str = "sandbox.allowed_roots_label";
+
+/// Translation key for `sandbox.allowed_roots_placeholder`.
+pub const I18N_KEY_SANDBOX_ALLOWED_ROOTS_PLACEHOLDER: &str = "sandbox.allowed_roots_placeholder";
+
+/// Translation key for `sandbox.btn_add`.
+pub const I18N_KEY_SANDBOX_BTN_ADD: &str = "sandbox.btn_add";
+
+/// Translation key for `sandbox.btn_remove`.
+pub const I18N_KEY_SANDBOX_BTN_REMOVE: &str = "sandbox.btn_remove";
+
+/// Translation key for `sandbox.allowed_roots_empty`.
+pub const I18N_KEY_SANDBOX_ALLOWED_ROOTS_EMPTY: &str = "sandbox.allowed_roots_empty";
+
+/// Translation key for `sandbox.extra_ro_label`.
+pub const I18N_KEY_SANDBOX_EXTRA_RO_LABEL: &str = "sandbox.extra_ro_label";
+
+/// Translation key for `sandbox.extra_ro_placeholder`.
+pub const I18N_KEY_SANDBOX_EXTRA_RO_PLACEHOLDER: &str = "sandbox.extra_ro_placeholder";
+
+/// Translation key for `sandbox.extra_ro_empty`.
+pub const I18N_KEY_SANDBOX_EXTRA_RO_EMPTY: &str = "sandbox.extra_ro_empty";
+
+/// Translation key for `sandbox.extra_rw_label`.
+pub const I18N_KEY_SANDBOX_EXTRA_RW_LABEL: &str = "sandbox.extra_rw_label";
+
+/// Translation key for `sandbox.extra_rw_placeholder`.
+pub const I18N_KEY_SANDBOX_EXTRA_RW_PLACEHOLDER: &str = "sandbox.extra_rw_placeholder";
+
+/// Translation key for `sandbox.extra_rw_empty`.
+pub const I18N_KEY_SANDBOX_EXTRA_RW_EMPTY: &str = "sandbox.extra_rw_empty";
+
+/// Translation key for `sandbox.denied_paths_label`.
+pub const I18N_KEY_SANDBOX_DENIED_PATHS_LABEL: &str = "sandbox.denied_paths_label";
+
+/// Translation key for `sandbox.denied_paths_placeholder`.
+pub const I18N_KEY_SANDBOX_DENIED_PATHS_PLACEHOLDER: &str = "sandbox.denied_paths_placeholder";
+
+/// Translation key for `sandbox.net_label`.
+pub const I18N_KEY_SANDBOX_NET_LABEL: &str = "sandbox.net_label";
+
+/// Translation key for `sandbox.net_disabled`.
+pub const I18N_KEY_SANDBOX_NET_DISABLED: &str = "sandbox.net_disabled";
+
+/// Translation key for `sandbox.net_loopback_only`.
+pub const I18N_KEY_SANDBOX_NET_LOOPBACK_ONLY: &str = "sandbox.net_loopback_only";
+
+/// Translation key for `sandbox.net_allow_hosts`.
+pub const I18N_KEY_SANDBOX_NET_ALLOW_HOSTS: &str = "sandbox.net_allow_hosts";
+
+/// Translation key for `sandbox.net_enabled`.
+pub const I18N_KEY_SANDBOX_NET_ENABLED: &str = "sandbox.net_enabled";
+
+/// Translation key for `sandbox.net_hosts_placeholder`.
+pub const I18N_KEY_SANDBOX_NET_HOSTS_PLACEHOLDER: &str = "sandbox.net_hosts_placeholder";
+
+/// Translation key for `sandbox.require_os_label`.
+pub const I18N_KEY_SANDBOX_REQUIRE_OS_LABEL: &str = "sandbox.require_os_label";
+
+/// Translation key for `sandbox.require_os_desc`.
+pub const I18N_KEY_SANDBOX_REQUIRE_OS_DESC: &str = "sandbox.require_os_desc";
+
+/// Translation key for `sandbox.backend_label`.
+pub const I18N_KEY_SANDBOX_BACKEND_LABEL: &str = "sandbox.backend_label";
+
+/// Translation key for `sandbox.isolation_os_container`.
+pub const I18N_KEY_SANDBOX_ISOLATION_OS_CONTAINER: &str = "sandbox.isolation_os_container";
+
+/// Translation key for `sandbox.isolation_os_profile`.
+pub const I18N_KEY_SANDBOX_ISOLATION_OS_PROFILE: &str = "sandbox.isolation_os_profile";
+
+/// Translation key for `sandbox.isolation_rlimit`.
+pub const I18N_KEY_SANDBOX_ISOLATION_RLIMIT: &str = "sandbox.isolation_rlimit";
+
+/// Translation key for `sandbox.isolation_policy_only`.
+pub const I18N_KEY_SANDBOX_ISOLATION_POLICY_ONLY: &str = "sandbox.isolation_policy_only";
+
+/// Translation key for `sandbox.isolation_none`.
+pub const I18N_KEY_SANDBOX_ISOLATION_NONE: &str = "sandbox.isolation_none";
+
+/// Translation key for `sandbox.audit_title`.
+pub const I18N_KEY_SANDBOX_AUDIT_TITLE: &str = "sandbox.audit_title";
+
+/// Translation key for `sandbox.audit_empty`.
+pub const I18N_KEY_SANDBOX_AUDIT_EMPTY: &str = "sandbox.audit_empty";
+
+/// Translation key for `sandbox.audit_clear`.
+pub const I18N_KEY_SANDBOX_AUDIT_CLEAR: &str = "sandbox.audit_clear";
+
+/// Translation key for `sandbox.confirm_required_hint`.
+pub const I18N_KEY_SANDBOX_CONFIRM_REQUIRED_HINT: &str = "sandbox.confirm_required_hint";
+
+/// Translation key for `sandbox.err_workspace_outside_roots`.
+pub const I18N_KEY_SANDBOX_ERR_WORKSPACE_OUTSIDE_ROOTS: &str =
+    "sandbox.err_workspace_outside_roots";
+
+/// Translation key for `slash.agent`.
+pub const I18N_KEY_SLASH_AGENT: &str = "slash.agent";
+
+/// Translation key for `slash.analytics`.
+pub const I18N_KEY_SLASH_ANALYTICS: &str = "slash.analytics";
+
+/// Translation key for `slash.compact`.
+pub const I18N_KEY_SLASH_COMPACT: &str = "slash.compact";
+
+/// Translation key for `slash.computer`.
+pub const I18N_KEY_SLASH_COMPUTER: &str = "slash.computer";
+
+/// Translation key for `slash.connect`.
+pub const I18N_KEY_SLASH_CONNECT: &str = "slash.connect";
+
+/// Translation key for `slash.deepsearch`.
+pub const I18N_KEY_SLASH_DEEPSEARCH: &str = "slash.deepsearch";
+
+/// Translation key for `slash.disconnect`.
+pub const I18N_KEY_SLASH_DISCONNECT: &str = "slash.disconnect";
+
+/// Translation key for `slash.edit`.
+pub const I18N_KEY_SLASH_EDIT: &str = "slash.edit";
+
+/// Translation key for `slash.effort`.
+pub const I18N_KEY_SLASH_EFFORT: &str = "slash.effort";
+
+/// Translation key for `slash.evals`.
+pub const I18N_KEY_SLASH_EVALS: &str = "slash.evals";
+
+/// Translation key for `slash.exec`.
+pub const I18N_KEY_SLASH_EXEC: &str = "slash.exec";
+
+/// Translation key for `slash.forget`.
+pub const I18N_KEY_SLASH_FORGET: &str = "slash.forget";
+
+/// Translation key for `slash.git`.
+pub const I18N_KEY_SLASH_GIT: &str = "slash.git";
+
+/// Translation key for `slash.harness`.
+pub const I18N_KEY_SLASH_HARNESS: &str = "slash.harness";
+
+/// Translation key for `slash.host`.
+pub const I18N_KEY_SLASH_HOST: &str = "slash.host";
+
+/// Translation key for `slash.listen`.
+pub const I18N_KEY_SLASH_LISTEN: &str = "slash.listen";
+
+/// Translation key for `slash.load`.
+pub const I18N_KEY_SLASH_LOAD: &str = "slash.load";
+
+/// Translation key for `slash.ls`.
+pub const I18N_KEY_SLASH_LS: &str = "slash.ls";
+
+/// Translation key for `slash.memory`.
+pub const I18N_KEY_SLASH_MEMORY: &str = "slash.memory";
+
+/// Translation key for `slash.palette`.
+pub const I18N_KEY_SLASH_PALETTE: &str = "slash.palette";
+
+/// Translation key for `slash.peers`.
+pub const I18N_KEY_SLASH_PEERS: &str = "slash.peers";
+
+/// Translation key for `slash.permissions`.
+pub const I18N_KEY_SLASH_PERMISSIONS: &str = "slash.permissions";
+
+/// Translation key for `slash.plugins`.
+pub const I18N_KEY_SLASH_PLUGINS: &str = "slash.plugins";
+
+/// Translation key for `slash.read`.
+pub const I18N_KEY_SLASH_READ: &str = "slash.read";
+
+/// Translation key for `slash.recall`.
+pub const I18N_KEY_SLASH_RECALL: &str = "slash.recall";
+
+/// Translation key for `slash.reload`.
+pub const I18N_KEY_SLASH_RELOAD: &str = "slash.reload";
+
+/// Translation key for `slash.remember`.
+pub const I18N_KEY_SLASH_REMEMBER: &str = "slash.remember";
+
+/// Translation key for `slash.replay`.
+pub const I18N_KEY_SLASH_REPLAY: &str = "slash.replay";
+
+/// Translation key for `slash.rules`.
+pub const I18N_KEY_SLASH_RULES: &str = "slash.rules";
+
+/// Translation key for `slash.schedule`.
+pub const I18N_KEY_SLASH_SCHEDULE: &str = "slash.schedule";
+
+/// Translation key for `slash.search`.
+pub const I18N_KEY_SLASH_SEARCH: &str = "slash.search";
+
+/// Translation key for `slash.speak`.
+pub const I18N_KEY_SLASH_SPEAK: &str = "slash.speak";
+
+/// Translation key for `slash.stats`.
+pub const I18N_KEY_SLASH_STATS: &str = "slash.stats";
+
+/// Translation key for `slash.stt`.
+pub const I18N_KEY_SLASH_STT: &str = "slash.stt";
+
+/// Translation key for `slash.theme`.
+pub const I18N_KEY_SLASH_THEME: &str = "slash.theme";
+
+/// Translation key for `slash.unload`.
+pub const I18N_KEY_SLASH_UNLOAD: &str = "slash.unload";
+
+/// Translation key for `slash.voice`.
+pub const I18N_KEY_SLASH_VOICE: &str = "slash.voice";
+
+/// Translation key for `common.auto`.
+pub const I18N_KEY_COMMON_AUTO: &str = "common.auto";
+
+/// Translation key for `settings.msg_a2a_server_stopped`.
+pub const I18N_KEY_SETTINGS_MSG_A2A_SERVER_STOPPED: &str = "settings.msg_a2a_server_stopped";
+
+/// Translation key for `swarm.row_ws_desc`.
+pub const I18N_KEY_SWARM_ROW_WS_DESC: &str = "swarm.row_ws_desc";
+
+/// Translation key for `swarm.task_state_completed`.
+pub const I18N_KEY_SWARM_TASK_STATE_COMPLETED: &str = "swarm.task_state_completed";
+
+/// Translation key for `swarm.task_state_timed_out`.
+pub const I18N_KEY_SWARM_TASK_STATE_TIMED_OUT: &str = "swarm.task_state_timed_out";
+
+/// Translation key for `swarm.task_state_cancelled`.
+pub const I18N_KEY_SWARM_TASK_STATE_CANCELLED: &str = "swarm.task_state_cancelled";
+
+/// Translation key for `explorer.empty_workspace`.
+pub const I18N_KEY_EXPLORER_EMPTY_WORKSPACE: &str = "explorer.empty_workspace";
+
+/// Translation key for `chat_modes.worker_singular`.
+pub const I18N_KEY_CHAT_MODES_WORKER_SINGULAR: &str = "chat_modes.worker_singular";
+
+/// Translation key for `chat_modes.worker_plural`.
+pub const I18N_KEY_CHAT_MODES_WORKER_PLURAL: &str = "chat_modes.worker_plural";
+
+/// Translation key for `chat_modes.worker_killed`.
+pub const I18N_KEY_CHAT_MODES_WORKER_KILLED: &str = "chat_modes.worker_killed";
+
+/// Translation key for `call.cat_badge_skill`.
+pub const I18N_KEY_CALL_CAT_BADGE_SKILL: &str = "call.cat_badge_skill";
+
+/// Translation key for `call.cat_badge_tool`.
+pub const I18N_KEY_CALL_CAT_BADGE_TOOL: &str = "call.cat_badge_tool";
+
+/// Translation key for `call.cat_badge_client`.
+pub const I18N_KEY_CALL_CAT_BADGE_CLIENT: &str = "call.cat_badge_client";
+
+/// Translation key for `call.cat_display_skill`.
+pub const I18N_KEY_CALL_CAT_DISPLAY_SKILL: &str = "call.cat_display_skill";
+
+/// Translation key for `call.cat_display_mcp`.
+pub const I18N_KEY_CALL_CAT_DISPLAY_MCP: &str = "call.cat_display_mcp";
+
+/// Translation key for `call.cat_display_tool`.
+pub const I18N_KEY_CALL_CAT_DISPLAY_TOOL: &str = "call.cat_display_tool";
+
+/// Translation key for `call.cat_display_client`.
+pub const I18N_KEY_CALL_CAT_DISPLAY_CLIENT: &str = "call.cat_display_client";
+
+/// Translation key for `call.status_ok`.
+pub const I18N_KEY_CALL_STATUS_OK: &str = "call.status_ok";
+
+/// Translation key for `call.status_err`.
+pub const I18N_KEY_CALL_STATUS_ERR: &str = "call.status_err";
+
+/// Translation key for `common.target`.
+pub const I18N_KEY_COMMON_TARGET: &str = "common.target";
+
+/// Translation key for `state.err_workspace_empty_path`.
+pub const I18N_KEY_STATE_ERR_WORKSPACE_EMPTY_PATH: &str = "state.err_workspace_empty_path";
+
+/// Translation key for `state.err_workspace_wasm_unsupported`.
+pub const I18N_KEY_STATE_ERR_WORKSPACE_WASM_UNSUPPORTED: &str =
+    "state.err_workspace_wasm_unsupported";
+
+/// Translation key for `state.err_workspace_invalid_path`.
+pub const I18N_KEY_STATE_ERR_WORKSPACE_INVALID_PATH: &str = "state.err_workspace_invalid_path";
+
+/// Translation key for `state.err_workspace_root_forbidden`.
+pub const I18N_KEY_STATE_ERR_WORKSPACE_ROOT_FORBIDDEN: &str = "state.err_workspace_root_forbidden";
+
+/// Translation key for `state.err_workspace_home_forbidden`.
+pub const I18N_KEY_STATE_ERR_WORKSPACE_HOME_FORBIDDEN: &str = "state.err_workspace_home_forbidden";
+
+/// Translation key for `state.err_workspace_llm_escape`.
+pub const I18N_KEY_STATE_ERR_WORKSPACE_LLM_ESCAPE: &str = "state.err_workspace_llm_escape";
+
+/// Translation key for `state.msg_no_model_title`.
+pub const I18N_KEY_STATE_MSG_NO_MODEL_TITLE: &str = "state.msg_no_model_title";
+
+/// Translation key for `state.msg_no_model_desc`.
+pub const I18N_KEY_STATE_MSG_NO_MODEL_DESC: &str = "state.msg_no_model_desc";
+
+/// Translation key for `state.msg_llm_error_title`.
+pub const I18N_KEY_STATE_MSG_LLM_ERROR_TITLE: &str = "state.msg_llm_error_title";
+
+/// Translation key for `state.msg_plugin_disabled_title`.
+pub const I18N_KEY_STATE_MSG_PLUGIN_DISABLED_TITLE: &str = "state.msg_plugin_disabled_title";
+
+/// Template placeholder token for `active`.
+pub const I18N_PH_ACTIVE: &str = "{active}";
+
+/// Template placeholder token for `backoff`.
+pub const I18N_PH_BACKOFF: &str = "{backoff}";
+
+/// Template placeholder token for `bytes`.
+pub const I18N_PH_BYTES: &str = "{bytes}";
+
+/// Template placeholder token for `choice`.
+pub const I18N_PH_CHOICE: &str = "{choice}";
+
+/// Template placeholder token for `cmd`.
+pub const I18N_PH_CMD: &str = "{cmd}";
+
+/// Template placeholder token for `code`.
+pub const I18N_PH_CODE: &str = "{code}";
+
+/// Template placeholder token for `compact`.
+pub const I18N_PH_COMPACT: &str = "{compact}";
+
+/// Template placeholder token for `count`.
+pub const I18N_PH_COUNT: &str = "{count}";
+
+/// Template placeholder token for `cwd`.
+pub const I18N_PH_CWD: &str = "{cwd}";
+
+/// Template placeholder token for `detail`.
+pub const I18N_PH_DETAIL: &str = "{detail}";
+
+/// Template placeholder token for `done`.
+pub const I18N_PH_DONE: &str = "{done}";
+
+/// Template placeholder token for `duration`.
+pub const I18N_PH_DURATION: &str = "{duration}";
+
+/// Template placeholder token for `edges`.
+pub const I18N_PH_EDGES: &str = "{edges}";
+
+/// Template placeholder token for `end`.
+pub const I18N_PH_END: &str = "{end}";
+
+/// Template placeholder token for `err`.
+pub const I18N_PH_ERR: &str = "{err}";
+
+/// Template placeholder token for `extra`.
+pub const I18N_PH_EXTRA: &str = "{extra}";
+
+/// Template placeholder token for `failed`.
+pub const I18N_PH_FAILED: &str = "{failed}";
+
+/// Template placeholder token for `fails`.
+pub const I18N_PH_FAILS: &str = "{fails}";
+
+/// Template placeholder token for `failures`.
+pub const I18N_PH_FAILURES: &str = "{failures}";
+
+/// Template placeholder token for `flags`.
+pub const I18N_PH_FLAGS: &str = "{flags}";
+
+/// Template placeholder token for `folded`.
+pub const I18N_PH_FOLDED: &str = "{folded}";
+
+/// Template placeholder token for `harness`.
+pub const I18N_PH_HARNESS: &str = "{harness}";
+
+/// Template placeholder token for `id`.
+pub const I18N_PH_ID: &str = "{id}";
+
+/// Template placeholder token for `interval`.
+pub const I18N_PH_INTERVAL: &str = "{interval}";
+
+/// Template placeholder token for `key`.
+pub const I18N_PH_KEY: &str = "{key}";
+
+/// Template placeholder token for `label`.
+pub const I18N_PH_LABEL: &str = "{label}";
+
+/// Template placeholder token for `last`.
+pub const I18N_PH_LAST: &str = "{last}";
+
+/// Template placeholder token for `loops`.
+pub const I18N_PH_LOOPS: &str = "{loops}";
+
+/// Template placeholder token for `mentions`.
+pub const I18N_PH_MENTIONS: &str = "{mentions}";
+
+/// Template placeholder token for `mins`.
+pub const I18N_PH_MINS: &str = "{mins}";
+
+/// Template placeholder token for `mode`.
+pub const I18N_PH_MODE: &str = "{mode}";
+
+/// Template placeholder token for `model`.
+pub const I18N_PH_MODEL: &str = "{model}";
+
+/// Template placeholder token for `ms`.
+pub const I18N_PH_MS: &str = "{ms}";
+
+/// Template placeholder token for `name`.
+pub const I18N_PH_NAME: &str = "{name}";
+
+/// Template placeholder token for `next`.
+pub const I18N_PH_NEXT: &str = "{next}";
+
+/// Template placeholder token for `nodes`.
+pub const I18N_PH_NODES: &str = "{nodes}";
+
+/// Template placeholder token for `ok`.
+pub const I18N_PH_OK: &str = "{ok}";
+
+/// Template placeholder token for `overlap`.
+pub const I18N_PH_OVERLAP: &str = "{overlap}";
+
+/// Template placeholder token for `owner`.
+pub const I18N_PH_OWNER: &str = "{owner}";
+
+/// Template placeholder token for `path`.
+pub const I18N_PH_PATH: &str = "{path}";
+
+/// Template placeholder token for `pct`.
+pub const I18N_PH_PCT: &str = "{pct}";
+
+/// Template placeholder token for `read`.
+pub const I18N_PH_READ: &str = "{read}";
+
+/// Template placeholder token for `repaired`.
+pub const I18N_PH_REPAIRED: &str = "{repaired}";
+
+/// Template placeholder token for `retries`.
+pub const I18N_PH_RETRIES: &str = "{retries}";
+
+/// Template placeholder token for `retry`.
+pub const I18N_PH_RETRY: &str = "{retry}";
+
+/// Template placeholder token for `role`.
+pub const I18N_PH_ROLE: &str = "{role}";
+
+/// Template placeholder token for `runs`.
+pub const I18N_PH_RUNS: &str = "{runs}";
+
+/// Template placeholder token for `schema`.
+pub const I18N_PH_SCHEMA: &str = "{schema}";
+
+/// Template placeholder token for `scope`.
+pub const I18N_PH_SCOPE: &str = "{scope}";
+
+/// Template placeholder token for `secs`.
+pub const I18N_PH_SECS: &str = "{secs}";
+
+/// Template placeholder token for `source`.
+pub const I18N_PH_SOURCE: &str = "{source}";
+
+/// Template placeholder token for `start`.
+pub const I18N_PH_START: &str = "{start}";
+
+/// Template placeholder token for `state`.
+pub const I18N_PH_STATE: &str = "{state}";
+
+/// Template placeholder token for `steps`.
+pub const I18N_PH_STEPS: &str = "{steps}";
+
+/// Template placeholder token for `tag`.
+pub const I18N_PH_TAG: &str = "{tag}";
+
+/// Template placeholder token for `text`.
+pub const I18N_PH_TEXT: &str = "{text}";
+
+/// Template placeholder token for `thread`.
+pub const I18N_PH_THREAD: &str = "{thread}";
+
+/// Template placeholder token for `thresh`.
+pub const I18N_PH_THRESH: &str = "{thresh}";
+
+/// Template placeholder token for `tier`.
+pub const I18N_PH_TIER: &str = "{tier}";
+
+/// Template placeholder token for `timeout`.
+pub const I18N_PH_TIMEOUT: &str = "{timeout}";
+
+/// Template placeholder token for `tool`.
+pub const I18N_PH_TOOL: &str = "{tool}";
+
+/// Template placeholder token for `total`.
+pub const I18N_PH_TOTAL: &str = "{total}";
+
+/// Template placeholder token for `transport`.
+pub const I18N_PH_TRANSPORT: &str = "{transport}";
+
+/// Template placeholder token for `val`.
+pub const I18N_PH_VAL: &str = "{val}";
+
+/// Template placeholder token for `value`.
+pub const I18N_PH_VALUE: &str = "{value}";
+
+/// Template placeholder token for `version`.
+pub const I18N_PH_VERSION: &str = "{version}";
+
+/// Template placeholder token for `window`.
+pub const I18N_PH_WINDOW: &str = "{window}";
+
+/// Template placeholder token for `ws`.
+pub const I18N_PH_WS: &str = "{ws}";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 pub(crate) const I18N_LANG_EN: &str = "en";
 pub(crate) const I18N_LANG_ZH: &str = "zh";
@@ -2275,6 +4194,69 @@ pub(crate) const I18N_REGION_MO: &str = "mo";
 pub(crate) const I18N_TAG_CHT: &str = "cht";
 pub(crate) const I18N_LOCALE_C: &str = "c";
 pub(crate) const I18N_LOCALE_POSIX: &str = "posix";
+pub(crate) const I18N_SLASH_SWARM: &str = "/swarm";
+pub(crate) const I18N_SLASH_GOAL: &str = "/goal";
+pub(crate) const I18N_SLASH_LOOP: &str = "/loop";
+pub(crate) const I18N_SLASH_PLAN: &str = "/plan";
+pub(crate) const I18N_SLASH_YOLO: &str = "/yolo";
+pub(crate) const I18N_SLASH_SENDMODE: &str = "/sendmode";
+pub(crate) const I18N_SLASH_MODE: &str = "/mode";
+pub(crate) const I18N_SLASH_ASK: &str = "/ask";
+pub(crate) const I18N_SLASH_AUTO: &str = "/auto";
+pub(crate) const I18N_SLASH_MODEL: &str = "/model";
+pub(crate) const I18N_SLASH_MODELS: &str = "/models";
+pub(crate) const I18N_SLASH_ATTACH: &str = "/attach";
+pub(crate) const I18N_SLASH_EXPORT: &str = "/export";
+pub(crate) const I18N_SLASH_MCP: &str = "/mcp";
+pub(crate) const I18N_SLASH_SKILLS: &str = "/skills";
+pub(crate) const I18N_SLASH_CLEAR: &str = "/clear";
+pub(crate) const I18N_SLASH_NEW: &str = "/new";
+pub(crate) const I18N_SLASH_STATUS: &str = "/status";
+pub(crate) const I18N_SLASH_DIFF: &str = "/diff";
+pub(crate) const I18N_SLASH_RUN: &str = "/run";
+pub(crate) const I18N_SLASH_CLONE: &str = "/clone";
+pub(crate) const I18N_SLASH_CHARTER: &str = "/charter";
+pub(crate) const I18N_SLASH_COORD: &str = "/coord";
+pub(crate) const I18N_SLASH_SETTINGS: &str = "/settings";
+pub(crate) const I18N_SLASH_HELP: &str = "/help";
+pub(crate) const I18N_SLASH_DESC_SEP: &str = " — ";
+pub(crate) const I18N_SLASH_AGENT: &str = "/agent";
+pub(crate) const I18N_SLASH_ANALYTICS: &str = "/analytics";
+pub(crate) const I18N_SLASH_COMPACT: &str = "/compact";
+pub(crate) const I18N_SLASH_COMPUTER: &str = "/computer";
+pub(crate) const I18N_SLASH_CONNECT: &str = "/connect";
+pub(crate) const I18N_SLASH_DEEPSEARCH: &str = "/deepsearch";
+pub(crate) const I18N_SLASH_DISCONNECT: &str = "/disconnect";
+pub(crate) const I18N_SLASH_EDIT: &str = "/edit";
+pub(crate) const I18N_SLASH_EFFORT: &str = "/effort";
+pub(crate) const I18N_SLASH_EVALS: &str = "/evals";
+pub(crate) const I18N_SLASH_EXEC: &str = "/exec";
+pub(crate) const I18N_SLASH_FORGET: &str = "/forget";
+pub(crate) const I18N_SLASH_GIT: &str = "/git";
+pub(crate) const I18N_SLASH_HARNESS: &str = "/harness";
+pub(crate) const I18N_SLASH_HOST: &str = "/host";
+pub(crate) const I18N_SLASH_LISTEN: &str = "/listen";
+pub(crate) const I18N_SLASH_LOAD: &str = "/load";
+pub(crate) const I18N_SLASH_LS: &str = "/ls";
+pub(crate) const I18N_SLASH_MEMORY: &str = "/memory";
+pub(crate) const I18N_SLASH_PALETTE: &str = "/palette";
+pub(crate) const I18N_SLASH_PEERS: &str = "/peers";
+pub(crate) const I18N_SLASH_PERMISSIONS: &str = "/permissions";
+pub(crate) const I18N_SLASH_PLUGINS: &str = "/plugins";
+pub(crate) const I18N_SLASH_READ: &str = "/read";
+pub(crate) const I18N_SLASH_RECALL: &str = "/recall";
+pub(crate) const I18N_SLASH_RELOAD: &str = "/reload";
+pub(crate) const I18N_SLASH_REMEMBER: &str = "/remember";
+pub(crate) const I18N_SLASH_REPLAY: &str = "/replay";
+pub(crate) const I18N_SLASH_RULES: &str = "/rules";
+pub(crate) const I18N_SLASH_SCHEDULE: &str = "/schedule";
+pub(crate) const I18N_SLASH_SEARCH: &str = "/search";
+pub(crate) const I18N_SLASH_SPEAK: &str = "/speak";
+pub(crate) const I18N_SLASH_STATS: &str = "/stats";
+pub(crate) const I18N_SLASH_STT: &str = "/stt";
+pub(crate) const I18N_SLASH_THEME: &str = "/theme";
+pub(crate) const I18N_SLASH_UNLOAD: &str = "/unload";
+pub(crate) const I18N_SLASH_VOICE: &str = "/voice";
 
 #[cfg(target_os = "macos")]
 pub(crate) const I18N_MACOS_DEFAULTS_BIN: &str = "defaults";

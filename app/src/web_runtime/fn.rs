@@ -809,14 +809,12 @@ async fn web_response_text(resp: &Response) -> Result<String, String> {
 /// - `ModelProviderProfile` - Target custom model profile with resolved API key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProviderProfile) {
-    let _: bool = state
-        .get_model_status_notice()
-        .set_if_changed(MSG_MODEL_FETCHING.to_string());
+    state.update_model_status_notice(MSG_MODEL_FETCHING.to_string(), false);
     spawn_local(async move {
         let url: String = match ProviderStepResponse::build_provider_models_url(&profile) {
             Ok(u) => u,
             Err(err_msg) => {
-                let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
+                state.update_model_status_notice(err_msg, true);
                 return;
             }
         };
@@ -829,7 +827,7 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
             {
                 Ok(r) => r,
                 Err(err_msg) => {
-                    let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
+                    state.update_model_status_notice(err_msg, true);
                     return;
                 }
             };
@@ -842,10 +840,10 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
                     "Fetched {count} model(s) from {}.",
                     profile.normalized_base_url()
                 );
-                let _: bool = state.get_model_status_notice().set_if_changed(msg);
+                state.update_model_status_notice(msg, false);
             }
             Err(err_msg) => {
-                let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
+                state.update_model_status_notice(err_msg, true);
             }
         }
     });
@@ -859,15 +857,13 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
 /// - `ModelProviderProfile` - Target custom model profile with resolved API key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelProviderProfile) {
-    let _: bool = state
-        .get_model_status_notice()
-        .set_if_changed(MSG_MODEL_TESTING.to_string());
+    state.update_model_status_notice(MSG_MODEL_TESTING.to_string(), false);
     spawn_local(async move {
         let started_ms: u64 = current_epoch_ms();
         let url: String = match ProviderStepResponse::build_provider_models_url(&profile) {
             Ok(u) => u,
             Err(err_msg) => {
-                let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
+                state.update_model_status_notice(err_msg, true);
                 return;
             }
         };
@@ -880,7 +876,7 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
             {
                 Ok(r) => r,
                 Err(err_msg) => {
-                    let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
+                    state.update_model_status_notice(err_msg, true);
                     return;
                 }
             };
@@ -892,10 +888,10 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
                 let _: bool = state.get_model_discovered_list().set(models);
                 let summary: String =
                     format_web_connection_test_summary(profile.get_name(), latency_ms, count);
-                let _: bool = state.get_model_status_notice().set_if_changed(summary);
+                state.update_model_status_notice(summary, false);
             }
             Err(err_msg) => {
-                let _: bool = state.get_model_status_notice().set_if_changed(err_msg);
+                state.update_model_status_notice(err_msg, true);
             }
         }
     });

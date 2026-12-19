@@ -1,4 +1,4 @@
-mod r#fn;
+pub(crate) mod r#fn;
 mod r#static;
 
 use super::*;

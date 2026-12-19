@@ -601,11 +601,51 @@ pub(crate) fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code
 ///
 /// # Returns
 ///
-/// - `bool` - `true` only for unmodified printable single-character keys while the IME proxy is inactive.
+/// - `bool` - `true` only for unmodified printable keys (including multi-scalar emoji/combining clusters) while the IME proxy is inactive.
 #[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
-    !ime_active && !mods.get_ctrl() && !mods.get_meta() && key.chars().count() == 1
+    if ime_active || mods.get_ctrl() || mods.get_meta() || key.is_empty() {
+        return false;
+    }
+    if key.chars().any(char::is_control) {
+        return false;
+    }
+    let count: usize = key.chars().count();
+    count == 1 || !key.is_ascii()
+}
+
+/// Parses a `x,y,width,height` CSV rectangle emitted by `NATIVE_ACTION_IME` into clamped CSS pixel coordinates.
+///
+/// # Arguments
+///
+/// - `&str` - Comma-separated `x,y,w,h` string.
+///
+/// # Returns
+///
+/// - `Option<(f32, f32, f32, f32)>` - Clamped `(x, y, width, height)` in CSS pixels when all four values are finite.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn parse_web_ime_rect_csv(rect_csv: &str) -> Option<(f32, f32, f32, f32)> {
+    let mut parts: Split<'_, char> = rect_csv.split(',');
+    let x: f32 = parts.next()?.trim().parse::<f32>().ok()?;
+    let y: f32 = parts.next()?.trim().parse::<f32>().ok()?;
+    let w: f32 = parts.next()?.trim().parse::<f32>().ok()?;
+    let h: f32 = parts.next()?.trim().parse::<f32>().ok()?;
+    if parts.next().is_some()
+        || !x.is_finite()
+        || !y.is_finite()
+        || !w.is_finite()
+        || !h.is_finite()
+    {
+        return None;
+    }
+    Some((
+        x.max(0.0),
+        y.max(0.0),
+        w.clamp(1.0, 4096.0),
+        h.clamp(1.0, 4096.0),
+    ))
 }
 
 /// Normalizes a single browser `WheelEvent` scroll axis delta across pixel, line, and page delta modes.
@@ -1728,6 +1768,71 @@ fn web_agent_extract_paste_text(ev: &JsValue) -> Option<String> {
         .filter(|text_val: &String| !text_val.is_empty())
 }
 
+/// Dispatches an [`ImeEvent`] into the active WebAssembly runtime and schedules a repaint.
+///
+/// # Arguments
+///
+/// - `ImeEvent` - IME lifecycle or pre-edit event payload.
+#[cfg(target_arch = "wasm32")]
+fn web_agent_queue_ime_event(event: ImeEvent) {
+    let mut queued: bool = false;
+    WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut()
+            && let Some((app, _)) = borrow.as_mut()
+        {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::Ime(wid, event));
+            queued = true;
+        }
+    });
+    if queued {
+        web_agent_mark_needs_frame();
+    }
+}
+
+/// Positions the hidden browser IME proxy `<input>` at the parsed caret rectangle in fixed CSS pixels.
+///
+/// # Arguments
+///
+/// - `&HtmlElement` - Hidden browser IME proxy element.
+/// - `&str` - Comma-separated `x,y,width,height` logical CSS rectangle.
+#[cfg(target_arch = "wasm32")]
+fn web_agent_position_ime_element(el: &HtmlElement, rect_csv: &str) {
+    let Some((x, y, w, h)) = parse_web_ime_rect_csv(rect_csv) else {
+        return;
+    };
+    let (vp_left, vp_top, _, _, _): (f64, f64, f64, f64, f32) =
+        WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
+    let left: f32 = (vp_left as f32 + x).max(0.0);
+    let top: f32 = (vp_top as f32 + y).max(0.0);
+    let style_str: String = format!(
+        "position:fixed;left:{left:.1}px;top:{top:.1}px;width:{w:.1}px;height:{h:.1}px;opacity:0;border:0;padding:0;margin:0;pointer-events:none;font-size:16px;z-index:-1;"
+    );
+    drop(el.set_attribute(WEB_IME_ATTR_STYLE, &style_str));
+}
+
+/// Focuses the hidden browser IME proxy element with `{ preventScroll: true }` when supported.
+///
+/// # Arguments
+///
+/// - `&HtmlElement` - Hidden browser IME proxy element.
+#[cfg(target_arch = "wasm32")]
+fn web_agent_focus_no_scroll(el: &HtmlElement) {
+    let opts: Object = Object::new();
+    let _: Result<bool, JsValue> = Reflect::set(
+        opts.as_ref(),
+        &JsValue::from_str(WEB_PROP_PREVENT_SCROLL),
+        &JsValue::TRUE,
+    );
+    if let Ok(focus_val) = Reflect::get(el.as_ref(), &JsValue::from_str(WEB_PROP_FOCUS))
+        && let Ok(focus_fn) = focus_val.dyn_into::<Function>()
+        && focus_fn.call1(el.as_ref(), opts.as_ref()).is_ok()
+    {
+        return;
+    }
+    drop(el.focus());
+}
+
 /// Reads and clears the hidden browser IME proxy `<input>` value and dispatches any committed text into `App`.
 ///
 /// # Arguments
@@ -1822,36 +1927,36 @@ fn web_agent_attach_ime_proxy(doc: &Document) {
     if let Some(body) = doc.body() {
         drop(body.append_child(&html_el));
     }
-    let on_ime_focus: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+    let on_ime_focus: WebEventCallback = Closure::wrap(Box::new(move |_: JsValue| {
         WEB_AGENT_IME_ACTIVE.with(|flag: &Cell<bool>| flag.set(true));
-    })
-        as Box<dyn FnMut(JsValue)>);
+    }) as Box<dyn FnMut(JsValue)>);
     drop(
         html_el.add_event_listener_with_callback(
             WEB_EVENT_FOCUS,
             on_ime_focus.as_ref().unchecked_ref(),
         ),
     );
-    on_ime_focus.forget();
-    let comp_start: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+    let comp_start: WebEventCallback = Closure::wrap(Box::new(move |_: JsValue| {
         WEB_AGENT_IME_COMPOSING.with(|flag: &Cell<bool>| flag.set(true));
     }) as Box<dyn FnMut(JsValue)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_START,
         comp_start.as_ref().unchecked_ref(),
     ));
-    comp_start.forget();
-    let comp_update: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+    let comp_update: WebEventCallback = Closure::wrap(Box::new(move |ev: JsValue| {
         WEB_AGENT_IME_COMPOSING.with(|flag: &Cell<bool>| flag.set(true));
+        let preedit: String = web_agent_event_data_string(&ev).unwrap_or_default();
+        let end_bytes: usize = preedit.len();
+        web_agent_queue_ime_event(ImeEvent::Preedit(preedit, Some((end_bytes, end_bytes))));
     }) as Box<dyn FnMut(JsValue)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_UPDATE,
         comp_update.as_ref().unchecked_ref(),
     ));
-    comp_update.forget();
     let comp_el: HtmlElement = html_el.clone();
-    let comp_end: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
+    let comp_end: WebEventCallback = Closure::wrap(Box::new(move |ev: JsValue| {
         WEB_AGENT_IME_COMPOSING.with(|flag: &Cell<bool>| flag.set(false));
+        web_agent_queue_ime_event(ImeEvent::Preedit(String::new(), None));
         let fallback: Option<String> = web_agent_event_data_string(&ev);
         web_agent_flush_ime_element(&comp_el, fallback);
     }) as Box<dyn FnMut(JsValue)>);
@@ -1859,9 +1964,8 @@ fn web_agent_attach_ime_proxy(doc: &Document) {
         WEB_EVENT_COMPOSITION_END,
         comp_end.as_ref().unchecked_ref(),
     ));
-    comp_end.forget();
     let inp_el: HtmlElement = html_el.clone();
-    let on_input: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
+    let on_input: WebEventCallback = Closure::wrap(Box::new(move |ev: JsValue| {
         if !WEB_AGENT_IME_COMPOSING.with(Cell::get) && !web_agent_event_is_composing(&ev) {
             web_agent_flush_ime_element(&inp_el, None);
         }
@@ -1870,24 +1974,26 @@ fn web_agent_attach_ime_proxy(doc: &Document) {
         html_el
             .add_event_listener_with_callback(WEB_EVENT_INPUT, on_input.as_ref().unchecked_ref()),
     );
-    on_input.forget();
-    let on_ime_blur: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+    let on_ime_blur: WebEventCallback = Closure::wrap(Box::new(move |_: JsValue| {
         WEB_AGENT_IME_ACTIVE.with(|flag: &Cell<bool>| flag.set(false));
         WEB_AGENT_IME_COMPOSING.with(|flag: &Cell<bool>| flag.set(false));
-        WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
-            if let Ok(mut borrow) = slot.try_borrow_mut()
-                && let Some((app, _)) = borrow.as_mut()
-            {
-                let wid: WindowId = app.get_window_state().get_id();
-                app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
-            }
-        });
+        web_agent_queue_ime_event(ImeEvent::Disabled);
     }) as Box<dyn FnMut(JsValue)>);
     drop(
         html_el
             .add_event_listener_with_callback(WEB_EVENT_BLUR, on_ime_blur.as_ref().unchecked_ref()),
     );
-    on_ime_blur.forget();
+    WEB_AGENT_IME_LISTENERS.with(|slot: &RefCell<Vec<WebEventCallback>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            guard.clear();
+            guard.push(on_ime_focus);
+            guard.push(comp_start);
+            guard.push(comp_update);
+            guard.push(comp_end);
+            guard.push(on_input);
+            guard.push(on_ime_blur);
+        }
+    });
     WEB_AGENT_IME_ELEMENT.with(|slot: &RefCell<Option<HtmlElement>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Some(html_el);
@@ -1907,7 +2013,7 @@ fn web_agent_attach_ime_proxy(doc: &Document) {
 ///
 /// - `bool` - `true` when handled by the browser bridge.
 #[cfg(target_arch = "wasm32")]
-fn web_agent_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
+fn web_agent_native_action_bridge(kind: &str, arg1: &str, rect_csv: &str) -> bool {
     if kind == NATIVE_ACTION_FULLSCREEN {
         if arg1 == WEB_FS_ACTION_ON {
             WebPlatform::set_fullscreen(true);
@@ -1946,13 +2052,14 @@ fn web_agent_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
         };
         if arg1 == WEB_IME_ACTION_SHOW {
             WEB_AGENT_IME_ACTIVE.with(|flag: &Cell<bool>| flag.set(true));
+            web_agent_position_ime_element(el, rect_csv);
             let already_focused: bool = window()
                 .and_then(|win: Window| win.document())
                 .and_then(|doc: Document| doc.active_element())
                 .map(|active_el: Element| active_el.id() == WEB_IME_INPUT_ID)
                 .unwrap_or(false);
             if !already_focused {
-                drop(el.focus());
+                web_agent_focus_no_scroll(el);
             }
             true
         } else if arg1 == WEB_IME_ACTION_HIDE {

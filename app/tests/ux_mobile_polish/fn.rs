@@ -192,6 +192,7 @@ fn mobile_buttons_remain_compact_and_well_proportioned() {
     let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let (_, hist_rect): (NodeId, Rect) =
         find_visible_node_by_a11y(&app, SHELL_BTN_HISTORY).expect("history topbar button");
@@ -264,6 +265,7 @@ fn chrome_scroll_auto_hide_and_reveal_animate_smoothly() {
     let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     for idx in 0..14 {
         state.push_chat_turn(
             ChatRole::User,
@@ -378,6 +380,7 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
     let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(24.0, 0.0, 20.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let mut extra_threads: Vec<AgentConversationThread> = Vec::new();
     for idx in 0..16 {
         extra_threads.push(AgentConversationThread::new(
@@ -434,6 +437,7 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
     let loc: AppLocale = state.active_locale_untracked();
     let export_title: &str = t(loc, I18N_KEY_EXPORT_MODAL_TITLE);
     let attach_title: &str = t(loc, I18N_KEY_ATTACH_MODAL_TITLE);
+    let files_drawer_title: &str = t(loc, I18N_KEY_EXPLORER_A11Y_MOBILE_FILES);
     let mut broken_views: Vec<String> = Vec::new();
     for (layer, dialog_label) in [
         (OverlayLayer::SettingsModal, SHELL_MODAL_SETTINGS_TITLE),
@@ -444,7 +448,7 @@ fn all_pages_and_modals_scroll_when_content_overflows_viewport() {
             OverlayLayer::TabletHistoryDrawer,
             SHELL_DRAWER_HISTORY_TITLE,
         ),
-        (OverlayLayer::MobileFilesDrawer, EXP_MOBILE_FILES_A11Y),
+        (OverlayLayer::MobileFilesDrawer, files_drawer_title),
     ] {
         state.push_overlay(layer);
         let _: FrameStats = settle_app_animations(&mut app);
@@ -792,6 +796,7 @@ fn run_details_removed_from_chat_height_reclaimed_and_options_moved_to_overflow_
         .set_safe_area(SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
     settle_app_animations(&mut app);
     assert!(
         find_visible_node_by_a11y(&app, CHAT_RUN_DETAILS_TOGGLE_A11Y).is_none(),
@@ -996,6 +1001,7 @@ fn overflow_menu_and_sticky_inspector_keep_standard_gap_below_header_and_transpa
         .set_safe_area(SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0));
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).expect("create android app");
+    state.set_ui_locale(AppLocale::En);
     settle_app_animations(&mut app);
     let (hdr_h, _, _, _): (f32, Edges, f32, f32) = compute_workspace_header_geometry_for_platform(
         Size::new(390.0, 844.0),

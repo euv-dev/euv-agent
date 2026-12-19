@@ -168,7 +168,7 @@ pub struct SubAgentProfile {
 pub struct SubAgentConfigStore {
     /// Ordered user-configured or dynamically registered sub-agent profiles.
     pub(crate) profiles: Vec<SubAgentProfile>,
-    /// Maximum concurrent background sub-agents (`1..=16`, default `4`).
+    /// Maximum concurrent background sub-agents (`1..=20`, default `4`).
     #[get(type(copy))]
     pub(crate) max_concurrent_agents: usize,
     /// Maximum peer-to-peer `@mention` collaboration hops per round (`1..=20`, default `6`).
@@ -177,6 +177,19 @@ pub struct SubAgentConfigStore {
     /// Whether board posts automatically wake and route `@mentioned` sub-agents (default `true`).
     #[get(type(copy))]
     pub(crate) auto_route_mentions: bool,
+    /// Optional preferred [`ModelProviderProfile`] ID for the ~10% coordinator role (empty inherits active model).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) coordinator_model_profile_id: String,
+    /// Optional default [`ModelProviderProfile`] ID for the ~90% worker role (empty inherits active model).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) default_worker_model_profile_id: String,
+    /// Execution delegation regime (`Auto`, `Solo`, or `Delegated`; default `Auto`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) execution_regime: SubAgentExecutionRegime,
 }
 
 /// Recorded peer-to-peer `@mention` handoff event emitted during a multi-agent collaboration round.
@@ -341,4 +354,114 @@ pub struct AiSubAgentDirective {
     /// Nested child directives when `action == AiSubAgentDirectiveAction::DispatchBatch`.
     #[new(skip)]
     pub(crate) agents: Vec<AiSubAgentDirective>,
+}
+
+/// Hard execution guardrails enforced by the LLM turn loop for a scoped sub-agent [`WorkContract`].
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubAgentTurnLimits {
+    /// Optional allowlist of tool names permitted for this sub-agent turn (empty inherits role filtering).
+    pub(crate) allowed_tools: Vec<String>,
+    /// Maximum tool-calling rounds permitted (`0` inherits default loop ceiling).
+    #[get(type(copy))]
+    pub(crate) max_tool_rounds: usize,
+    /// Total prompt+completion token budget ceiling (`0` disables early token-budget stop).
+    #[get(type(copy))]
+    pub(crate) token_budget: u32,
+    /// Sub-agent delegation depth passed to `filter_tools_for_turn_at_depth` (`0` = root, `>= 1` denies `SubAgent`).
+    #[get(type(copy))]
+    pub(crate) depth: u8,
+}
+
+/// Recommended 90/10 Coordinator/Worker model pairing preset derived from available provider profiles.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubAgentModelPairingPreset {
+    /// Human-readable preset display title.
+    pub(crate) name: String,
+    /// Selected model profile identifier for the ~10% coordinator role.
+    pub(crate) coordinator_model_id: String,
+    /// Selected model profile identifier for the ~90% worker role.
+    pub(crate) worker_model_id: String,
+    /// Expected coordinator token share percentage (`10`).
+    #[get(type(copy))]
+    pub(crate) coordinator_traffic_pct: u8,
+    /// Expected worker token share percentage (`90`).
+    #[get(type(copy))]
+    pub(crate) worker_traffic_pct: u8,
+    /// Concise rationale explaining the selected pairing.
+    pub(crate) rationale: String,
+}
+
+/// Result of inspecting a Coordinator/Worker model pairing for cost/capability inversion.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubAgentPairingCheck {
+    /// `true` when the worker model is significantly stronger or costlier than the coordinator.
+    #[get(type(copy))]
+    pub(crate) inverted: bool,
+    /// Classified tier of the coordinator model.
+    #[get(type(copy))]
+    pub(crate) coordinator_tier: SubAgentModelTier,
+    /// Classified tier of the worker model.
+    #[get(type(copy))]
+    pub(crate) worker_tier: SubAgentModelTier,
+    /// Worker-to-coordinator weighted unit-cost ratio in percent (`100` = equal, `0` when pricing unavailable).
+    #[get(type(copy))]
+    pub(crate) estimated_cost_ratio_pct: u32,
+    /// Gentle advisory warning when `inverted` is `true` (empty otherwise).
+    pub(crate) warning: String,
+}
+
+/// Immutable snapshot copied directly from a worker's [`WorkContract`] and raw persisted output for independent reviewer handoff.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ReviewerImmutableSnapshot {
+    /// Originating sub-agent task identifier.
+    pub(crate) task_id: String,
+    /// Roster name of the worker that produced the output.
+    pub(crate) worker_agent: String,
+    /// Verbatim task goal copied from the originating contract.
+    pub(crate) goal: String,
+    /// Verbatim acceptance criteria copied from `WorkContract::done_when`.
+    pub(crate) done_when: Vec<String>,
+    /// Verbatim user wording copied from `WorkContract::user_words`.
+    pub(crate) user_words: String,
+    /// Unparaphrased raw worker output captured from the persisted turn record.
+    pub(crate) raw_output: String,
+    /// Artifact or file path references produced by the worker.
+    pub(crate) artifact_refs: Vec<String>,
+    /// Optional archived transcript pointer for full log inspection.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) transcript_ref: Option<String>,
+    /// Unix epoch timestamp in milliseconds when this snapshot was frozen.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) captured_at_ms: u64,
+}
+
+/// Persistent disk delivery watermark ensuring exactly-once parent delivery of sub-agent outcomes across restarts.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubAgentDeliveryWatermark {
+    /// Unique sub-agent task identifier.
+    pub(crate) task_id: String,
+    /// Owning parent conversation thread identifier.
+    pub(crate) thread_id: String,
+    /// Sub-agent roster name.
+    pub(crate) agent_name: String,
+    /// Current durable delivery watermark state.
+    #[get(type(copy))]
+    pub(crate) state: SubAgentDeliveryState,
+    /// Unix epoch timestamp in milliseconds of the last watermark transition.
+    #[get(type(copy))]
+    pub(crate) updated_at_ms: u64,
+    /// Unix epoch timestamp in milliseconds when delivered (`0` while undelivered).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) delivered_at_ms: u64,
+    /// Short bounded preview carried for restart reporting.
+    #[new(skip)]
+    pub(crate) summary_preview: String,
 }

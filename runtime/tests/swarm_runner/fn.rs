@@ -10,6 +10,14 @@ fn swarm_runner_creates_and_cleans_isolated_git_worktrees() {
         DevicePlatform::MacOs,
         PermissionMode::Yolo,
     );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(pol);
+    }
     let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::SwarmDispatch {
         command: SwarmCommand::Title("Parallel Refactor".to_string()),
         actor: SWARM_COORDINATOR_NAME.to_string(),
@@ -472,4 +480,930 @@ fn async_subagent_scheduler_drops_with_weak_lookup_and_shares_runtime() {
         let rt_b: Arc<Runtime> = shared_subagent_runtime().expect("shared subagent runtime");
         assert!(Arc::ptr_eq(&rt_a, &rt_b));
     }
+}
+
+#[test]
+fn subagent_pairing_preset_inversion_regime_snapshot_guard_and_telemetry() {
+    assert_eq!(SUBAGENT_MAX_CONCURRENT, 20);
+    let mut store: SubAgentConfigStore = SubAgentConfigStore::default();
+    let _: &mut SubAgentConfigStore = store
+        .set_max_concurrent_agents(99)
+        .set_coordinator_model_profile_id("coord-opus".to_string())
+        .set_default_worker_model_profile_id("worker-flash".to_string())
+        .set_execution_regime(SubAgentExecutionRegime::Auto);
+    let clean: SubAgentConfigStore = store.sanitized();
+    assert_eq!(clean.get_max_concurrent_agents(), SUBAGENT_MAX_CONCURRENT);
+    assert_eq!(clean.get_coordinator_model_profile_id(), "coord-opus");
+    assert_eq!(clean.get_default_worker_model_profile_id(), "worker-flash");
+    assert_eq!(clean.effective_regime(0), SubAgentExecutionRegime::Solo);
+    assert_eq!(clean.effective_regime(1), SubAgentExecutionRegime::Solo);
+    assert_eq!(
+        clean.effective_regime(2),
+        SubAgentExecutionRegime::Delegated
+    );
+    let mut forced_solo: SubAgentConfigStore = clean.clone();
+    let _: &mut SubAgentConfigStore =
+        forced_solo.set_execution_regime(SubAgentExecutionRegime::Solo);
+    assert_eq!(
+        forced_solo.effective_regime(8),
+        SubAgentExecutionRegime::Solo
+    );
+    let mut forced_del: SubAgentConfigStore = clean;
+    let _: &mut SubAgentConfigStore =
+        forced_del.set_execution_regime(SubAgentExecutionRegime::Delegated);
+    assert_eq!(
+        forced_del.effective_regime(1),
+        SubAgentExecutionRegime::Delegated
+    );
+    let empty_preset: SubAgentModelPairingPreset =
+        SubAgentModelPairingPreset::recommended_90_10(&[]);
+    assert!(empty_preset.get_coordinator_model_id().is_empty());
+    assert!(empty_preset.get_worker_model_id().is_empty());
+    assert_eq!(empty_preset.get_coordinator_traffic_pct(), 10);
+    assert_eq!(empty_preset.get_worker_traffic_pct(), 90);
+    let mut frontier: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = frontier
+        .set_id("p-opus".to_string())
+        .set_name("Frontier Opus".to_string())
+        .set_model_id("claude-opus-4".to_string())
+        .set_pricing(Some(ModelPricingPerMillion::new(
+            15.0,
+            1.5,
+            18.0,
+            75.0,
+            "USD".to_string(),
+        )));
+    let mut flash: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = flash
+        .set_id("p-flash".to_string())
+        .set_name("Fast Flash".to_string())
+        .set_model_id("gemini-2.5-flash".to_string())
+        .set_pricing(Some(ModelPricingPerMillion::new(
+            0.3,
+            0.05,
+            0.4,
+            2.5,
+            "USD".to_string(),
+        )));
+    let single_preset: SubAgentModelPairingPreset =
+        SubAgentModelPairingPreset::recommended_90_10(&[flash.clone()]);
+    assert_eq!(single_preset.get_coordinator_model_id(), "p-flash");
+    assert_eq!(single_preset.get_worker_model_id(), "p-flash");
+    let pair_preset: SubAgentModelPairingPreset =
+        SubAgentModelPairingPreset::recommended_90_10(&[flash.clone(), frontier.clone()]);
+    assert_eq!(pair_preset.get_coordinator_model_id(), "p-opus");
+    assert_eq!(pair_preset.get_worker_model_id(), "p-flash");
+    let valid_check: SubAgentPairingCheck = SubAgentPairingCheck::evaluate(&frontier, &flash);
+    assert!(!valid_check.get_inverted());
+    assert!(valid_check.get_warning().is_empty());
+    let inverted_check: SubAgentPairingCheck = SubAgentPairingCheck::evaluate(&flash, &frontier);
+    assert!(inverted_check.get_inverted());
+    assert!(inverted_check.get_warning().contains("Inverted"));
+    let mut cheap_std: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = cheap_std
+        .set_id("std-cheap".to_string())
+        .set_name("Custom A".to_string())
+        .set_model_id("custom-model-a".to_string())
+        .set_pricing(Some(ModelPricingPerMillion::new(
+            1.0,
+            0.1,
+            1.0,
+            2.0,
+            "USD".to_string(),
+        )));
+    let mut pricey_std: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = pricey_std
+        .set_id("std-pricey".to_string())
+        .set_name("Custom B".to_string())
+        .set_model_id("custom-model-b".to_string())
+        .set_pricing(Some(ModelPricingPerMillion::new(
+            5.0,
+            0.5,
+            5.0,
+            10.0,
+            "USD".to_string(),
+        )));
+    let cost_inv: SubAgentPairingCheck = SubAgentPairingCheck::evaluate(&cheap_std, &pricey_std);
+    assert!(cost_inv.get_inverted());
+    assert!(cost_inv.get_estimated_cost_ratio_pct() >= SUBAGENT_PAIRING_INVERSION_PCT);
+    let mut contract: WorkContract = WorkContract::new(
+        "task-42".to_string(),
+        "coder".to_string(),
+        AgentCoordinationRole::Builder,
+        "Add bounded handover telemetry".to_string(),
+    );
+    let _: &mut WorkContract = contract
+        .set_done_when(vec![
+            "All 6 telemetry fields copied".to_string(),
+            "UTF-8 truncation safe".to_string(),
+        ])
+        .set_user_words("Keep child tokens and trim huge handovers".to_string())
+        .set_max_tool_rounds(6)
+        .set_token_budget(1_000)
+        .set_depth(0);
+    let snap: ReviewerImmutableSnapshot = ReviewerImmutableSnapshot::from_contract_and_output(
+        &contract,
+        "Raw worker stdout",
+        vec!["runtime/src/swarm_runner/fn.rs".to_string()],
+        Some("transcripts/task-42.jsonl".to_string()),
+        1_700_000_000_000,
+    );
+    assert_eq!(
+        snap.try_get_transcript_ref(),
+        Some("transcripts/task-42.jsonl")
+    );
+    let prompt: String = snap.render_review_prompt();
+    assert!(prompt.contains("task-42"));
+    assert!(prompt.contains("Keep child tokens and trim huge handovers"));
+    assert!(prompt.contains("All 6 telemetry fields copied"));
+    assert!(prompt.contains("runtime/src/swarm_runner/fn.rs"));
+    assert!(prompt.contains("transcripts/task-42.jsonl"));
+    assert!(prompt.contains("Raw worker stdout"));
+    let mut profile: SubAgentProfile = SubAgentProfile::new(
+        "coder".to_string(),
+        "Coder".to_string(),
+        "Implementer".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        false,
+    );
+    let _: &mut SubAgentProfile = profile
+        .set_allowed_tools(vec!["Read_File".to_string(), "edit_file".to_string()])
+        .set_max_tool_steps(4);
+    let mut guard: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&contract, &profile);
+    assert_eq!(guard.get_max_tool_rounds(), 4);
+    assert_eq!(guard.get_token_budget(), 1_000);
+    assert_eq!(guard.get_depth(), 1);
+    assert!(!guard.can_spawn_child());
+    let root_guard: SubAgentContractGuard = SubAgentContractGuard::new(Vec::new(), 0, 0, 0);
+    assert!(root_guard.can_spawn_child());
+    assert!(root_guard.check_tool_call("anything").is_ok());
+    let limits: SubAgentTurnLimits = guard.limits();
+    assert_eq!(limits.get_max_tool_rounds(), 4);
+    assert_eq!(limits.get_token_budget(), 1_000);
+    assert_eq!(limits.get_depth(), 1);
+    assert!(guard.check_tool_call("read_file").is_ok());
+    assert!(guard.check_tool_call("run_command").is_err());
+    assert!(guard.record_round_and_tokens(400).is_ok());
+    assert!(guard.record_round_and_tokens(400).is_ok());
+    assert!(guard.record_round_and_tokens(300).is_err());
+    let mut round_guard: SubAgentContractGuard = SubAgentContractGuard::new(Vec::new(), 1, 0, 1);
+    assert!(round_guard.record_round_and_tokens(10).is_ok());
+    assert!(round_guard.record_round_and_tokens(10).is_err());
+    let mut zero_round_contract: WorkContract = WorkContract::new(
+        "t-z".to_string(),
+        "coder".to_string(),
+        AgentCoordinationRole::Builder,
+        "obj".to_string(),
+    );
+    let _: &mut WorkContract = zero_round_contract.set_depth(2);
+    let from_profile_only: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&zero_round_contract, &profile);
+    assert_eq!(from_profile_only.get_max_tool_rounds(), 4);
+    assert_eq!(from_profile_only.get_depth(), 2);
+    let mut zero_step_profile: SubAgentProfile = profile;
+    let _: &mut SubAgentProfile = zero_step_profile.set_max_tool_steps(0);
+    let from_contract_only: SubAgentContractGuard =
+        SubAgentContractGuard::from_contract_and_profile(&contract, &zero_step_profile);
+    assert_eq!(from_contract_only.get_max_tool_rounds(), 6);
+    let mut huge_raw: String = "HEAD-\u{4e2d}\u{1f680}-".to_string();
+    for _ in 0..(HANDOVER_MAX_CHARS + 500) {
+        huge_raw.push('\u{4e2d}');
+    }
+    huge_raw.push_str("-TAIL-\u{1f680}");
+    let mut turn_res: LlmAgentTurnResult = LlmAgentTurnResult::new(
+        huge_raw,
+        "gemini-2.5-flash".to_string(),
+        3,
+        2_450,
+        1_200,
+        350,
+    );
+    let _: &mut LlmAgentTurnResult = turn_res
+        .set_cache_read_tokens(900)
+        .set_model_request_count(4)
+        .set_retry_count(1);
+    let report: HandoverReport = AsyncSubAgentScheduler::build_handover_from_turn_result(
+        &contract,
+        &turn_res,
+        Some("logs/t42.txt".to_string()),
+    );
+    assert!(report.get_truncated());
+    assert!(report.get_summary().chars().count() <= HANDOVER_SUMMARY_MAX_CHARS);
+    assert!(report.get_body().starts_with("HEAD-\u{4e2d}\u{1f680}-"));
+    assert!(report.get_body().ends_with("-TAIL-\u{1f680}"));
+    assert_eq!(report.try_get_transcript_ref(), Some("logs/t42.txt"));
+    assert_eq!(report.get_input_tokens(), 1_200);
+    assert_eq!(report.get_cached_tokens(), 900);
+    assert_eq!(report.get_output_tokens(), 350);
+    assert_eq!(report.get_request_count(), 4);
+    assert_eq!(report.get_retry_count(), 1);
+    assert_eq!(report.get_duration_ms(), 2_450);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn async_subagent_scheduler_slot_release_coalescing_handoff_supersede_and_review_guard() {
+    let mut store: SubAgentConfigStore = SubAgentConfigStore::default();
+    let _: &mut SubAgentConfigStore = store.set_max_concurrent_agents(1);
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(store);
+    assert_eq!(scheduler.available_slots(), 1);
+    let step_counter: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let step_counter_bg: Arc<AtomicUsize> = Arc::clone(&step_counter);
+    let req_1: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "worker-a".to_string(),
+        "Implementer".to_string(),
+        "Wait for approval".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        false,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t1: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_1,
+        move |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| -> SubAgentStepOutcome {
+            let n: usize = step_counter_bg.fetch_add(1, Ordering::AcqRel);
+            if n == 0 {
+                SubAgentStepOutcome::WaitingForHuman("Approve release".to_string())
+            } else {
+                SubAgentStepOutcome::Done("release-done".to_string())
+            }
+        },
+    );
+    let mut saw_waiting: bool = false;
+    for _ in 0..400 {
+        let waiting: bool = scheduler
+            .list_tasks()
+            .iter()
+            .any(|t: &AsyncSubAgentTaskRecord| {
+                t.get_task_id() == t1.get_task_id()
+                    && t.get_state() == AsyncSubAgentTaskState::Waiting
+            });
+        if waiting {
+            saw_waiting = true;
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    assert!(saw_waiting);
+    assert_eq!(
+        scheduler.waiting_reason(t1.get_task_id()),
+        Some("Approve release".to_string())
+    );
+    assert_eq!(scheduler.available_slots(), 1);
+    let req_2: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "worker-b".to_string(),
+        "Scout".to_string(),
+        "Run while worker-a waits".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t2: AsyncSubAgentTaskRecord = scheduler
+        .spawn_async(req_2, |_: SubAgentDispatchRequest, _: Arc<AtomicBool>| {
+            Ok("second-done".to_string())
+        });
+    let wait_2: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(t2.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(!wait_2.get_timed_out());
+    assert_eq!(wait_2.get_completed()[0].get_output(), "second-done");
+    assert!(scheduler.resume_waiting_task(t1.get_task_id()));
+    assert!(!scheduler.resume_waiting_task(t1.get_task_id()));
+    let wait_1: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(t1.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(!wait_1.get_timed_out());
+    assert_eq!(wait_1.get_completed()[0].get_output(), "release-done");
+    assert!(scheduler.waiting_reason(t1.get_task_id()).is_none());
+    let _: Vec<AsyncSubAgentTaskRecord> = scheduler.try_flush_coalesced_reports(1_000, true);
+    scheduler.begin_coordinator_turn();
+    let req_ok: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "alpha".to_string(),
+        "Scout".to_string(),
+        "ok".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let req_fail: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "beta".to_string(),
+        "Scout".to_string(),
+        "fail".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_ok: AsyncSubAgentTaskRecord = scheduler
+        .spawn_async(req_ok, |_: SubAgentDispatchRequest, _: Arc<AtomicBool>| {
+            Ok("ok".to_string())
+        });
+    let t_fail: AsyncSubAgentTaskRecord = scheduler.spawn_async(
+        req_fail,
+        |_: SubAgentDispatchRequest, _: Arc<AtomicBool>| Err("boom".to_string()),
+    );
+    let _: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        &[t_ok.get_task_id().clone(), t_fail.get_task_id().clone()],
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(
+        scheduler
+            .try_flush_coalesced_reports(100_000, false)
+            .is_empty()
+    );
+    let flushed: Vec<AsyncSubAgentTaskRecord> = scheduler.end_coordinator_turn(100_000);
+    assert_eq!(flushed.len(), 2);
+    assert_eq!(flushed[0].get_state(), AsyncSubAgentTaskState::Failed);
+    assert_eq!(flushed[1].get_state(), AsyncSubAgentTaskState::Completed);
+    let req_later: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "gamma".to_string(),
+        "Scout".to_string(),
+        "later".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_later: AsyncSubAgentTaskRecord = scheduler.spawn_async(
+        req_later,
+        |_: SubAgentDispatchRequest, _: Arc<AtomicBool>| Ok("later".to_string()),
+    );
+    let _: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(t_later.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(
+        scheduler
+            .try_flush_coalesced_reports(130_000, false)
+            .is_empty()
+    );
+    let after_window: Vec<AsyncSubAgentTaskRecord> =
+        scheduler.try_flush_coalesced_reports(160_000, false);
+    assert_eq!(after_window.len(), 1);
+    let req_forced: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "delta".to_string(),
+        "Scout".to_string(),
+        "forced".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_forced: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_forced,
+        |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            SubAgentStepOutcome::Failed("step-err".to_string())
+        },
+    );
+    let _: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(t_forced.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    let forced_flush: Vec<AsyncSubAgentTaskRecord> =
+        scheduler.try_flush_coalesced_reports(161_000, true);
+    assert_eq!(forced_flush.len(), 1);
+    assert_eq!(forced_flush[0].get_error(), "step-err");
+    assert!(!scheduler.try_acquire_handoff("   "));
+    assert!(!scheduler.release_handoff("   "));
+    assert!(scheduler.try_acquire_handoff("handoff-1"));
+    assert!(!scheduler.try_acquire_handoff("handoff-1"));
+    assert!(scheduler.release_handoff("handoff-1"));
+    assert!(!scheduler.release_handoff("handoff-1"));
+    assert!(scheduler.try_acquire_handoff("handoff-1"));
+    let req_old: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "old-worker".to_string(),
+        "Scout".to_string(),
+        "old".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_old: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_old,
+        |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            SubAgentStepOutcome::WaitingForHuman("hold".to_string())
+        },
+    );
+    for _ in 0..400 {
+        if scheduler
+            .list_tasks()
+            .iter()
+            .any(|t: &AsyncSubAgentTaskRecord| {
+                t.get_task_id() == t_old.get_task_id()
+                    && t.get_state() == AsyncSubAgentTaskState::Waiting
+            })
+        {
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    let req_new: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "new-worker".to_string(),
+        "Scout".to_string(),
+        "new".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_new: AsyncSubAgentTaskRecord = scheduler.supersede_task(
+        t_old.get_task_id(),
+        req_new,
+        |_: SubAgentDispatchRequest, _: Arc<AtomicBool>| Ok("replaced".to_string()),
+    );
+    let wait_sup: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        &[t_old.get_task_id().clone(), t_new.get_task_id().clone()],
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(!wait_sup.get_timed_out());
+    assert!(
+        wait_sup
+            .get_completed()
+            .iter()
+            .any(|t: &AsyncSubAgentTaskRecord| {
+                t.get_task_id() == t_old.get_task_id()
+                    && t.get_state() == AsyncSubAgentTaskState::Cancelled
+            })
+    );
+    assert!(
+        wait_sup
+            .get_completed()
+            .iter()
+            .any(|t: &AsyncSubAgentTaskRecord| {
+                t.get_task_id() == t_new.get_task_id() && t.get_output() == "replaced"
+            })
+    );
+    assert!(scheduler.can_close_task());
+    assert_eq!(scheduler.begin_foreground_review(), 1);
+    assert!(!scheduler.can_close_task());
+    assert_eq!(scheduler.begin_foreground_review(), 2);
+    assert!(!scheduler.can_close_task());
+    assert_eq!(scheduler.end_foreground_review(), 1);
+    assert!(!scheduler.can_close_task());
+    assert_eq!(scheduler.end_foreground_review(), 0);
+    assert!(scheduler.can_close_task());
+    assert_eq!(scheduler.end_foreground_review(), 0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn swarm_workspace_rejects_unsafe_member_names_and_symlink_escape() {
+    let base: PathBuf = make_temp_dir("swarm-sec");
+    let ws: PathBuf = base.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let sandbox: SandboxEngine = SandboxEngine::new(SandboxPolicy::workspace_write(ws.clone()));
+    for bad_name in ["", ".", "..", "../escape", "a/b", "a\\b", "-flag", "bad\0x"] {
+        let member: SwarmMember = SwarmMember::new(
+            bad_name.to_string(),
+            "coordinator".to_string(),
+            DEFAULT_SWARM_MODEL.to_string(),
+            SwarmMemberState::Working,
+            SwarmWorkspaceMode::Share,
+            String::new(),
+        );
+        assert!(prepare_swarm_workspace_with_sandbox(&sandbox, &ws, &member).is_err());
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn round10_resumable_scheduler_cancel_panic_closed_sem_and_coalesce_edges() {
+    assert_eq!(coalesced_state_rank(AsyncSubAgentTaskState::Queued), 3);
+    assert_eq!(coalesced_state_rank(AsyncSubAgentTaskState::Running), 3);
+    let mut empty_inner: AsyncSubAgentSchedulerInner = AsyncSubAgentSchedulerInner::default();
+    assert!(try_flush_coalesced_locked(&mut empty_inner, 1_000, false).is_empty());
+    let mut store: SubAgentConfigStore = SubAgentConfigStore::default();
+    let _: &mut SubAgentConfigStore = store.set_max_concurrent_agents(1);
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::with_store(store);
+    let rt: Arc<Runtime> = shared_subagent_runtime().expect("subagent runtime");
+    let AsyncSubAgentScheduler {
+        inner,
+        state_notify,
+        concurrency_sem,
+        ..
+    } = &scheduler;
+    rt.block_on(async {
+        let mut g: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> = inner.write().await;
+        let _: Option<Arc<Notify>> = g
+            .resume_notifiers
+            .insert("manual-resume".to_string(), Arc::new(Notify::new()));
+    });
+    rt.block_on(finalize_async_task(
+        inner,
+        state_notify,
+        "manual-resume",
+        AsyncSubAgentTaskState::Cancelled,
+        String::new(),
+        "manual".to_string(),
+        1,
+    ));
+    assert!(rt.block_on(async {
+        let g: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+        !g.resume_notifiers.contains_key("manual-resume")
+    }));
+    let sem_for_term: Arc<Semaphore> = rt.block_on(async {
+        let g: RwLockReadGuard<'_, Arc<Semaphore>> = concurrency_sem.read().await;
+        Arc::clone(&g)
+    });
+    let held_term: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let held_term_bg: Arc<AtomicBool> = Arc::clone(&held_term);
+    let rel_term: Arc<Notify> = Arc::new(Notify::new());
+    let rel_term_bg: Arc<Notify> = Arc::clone(&rel_term);
+    drop(rt.spawn(async move {
+        if let Ok(_permit) = sem_for_term.acquire_owned().await {
+            held_term_bg.store(true, Ordering::Release);
+            rel_term_bg.notified().await;
+        }
+    }));
+    for _ in 0..400 {
+        if held_term.load(Ordering::Acquire) {
+            break;
+        }
+        sleep(Duration::from_millis(2));
+    }
+    assert!(held_term.load(Ordering::Acquire));
+    let req_empty_role: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "term-before-run".to_string(),
+        "   ".to_string(),
+        "default role".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_term: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_empty_role,
+        |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            SubAgentStepOutcome::Done("done".to_string())
+        },
+    );
+    assert_eq!(t_term.get_role(), DEFAULT_DYNAMIC_ROLE);
+    sleep(Duration::from_millis(80));
+    rt.block_on(async {
+        let mut g: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> = inner.write().await;
+        if let Some(rec) = g
+            .tasks
+            .iter_mut()
+            .find(|item: &&mut AsyncSubAgentTaskRecord| item.get_task_id() == t_term.get_task_id())
+        {
+            let _: &mut AsyncSubAgentTaskRecord = rec.set_state(AsyncSubAgentTaskState::Failed);
+        }
+    });
+    rel_term.notify_one();
+    let mut term_cleared: bool = false;
+    for _ in 0..400 {
+        let done: bool = rt.block_on(async {
+            let g: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+            !g.cancel_flags.contains_key(t_term.get_task_id())
+        });
+        if done && scheduler.available_slots() == 1 {
+            term_cleared = true;
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    assert!(term_cleared);
+    let sem_for_q: Arc<Semaphore> = rt.block_on(async {
+        let g: RwLockReadGuard<'_, Arc<Semaphore>> = concurrency_sem.read().await;
+        Arc::clone(&g)
+    });
+    let held_q: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let held_q_bg: Arc<AtomicBool> = Arc::clone(&held_q);
+    let rel_q: Arc<Notify> = Arc::new(Notify::new());
+    let rel_q_bg: Arc<Notify> = Arc::clone(&rel_q);
+    drop(rt.spawn(async move {
+        if let Ok(_permit) = sem_for_q.acquire_owned().await {
+            held_q_bg.store(true, Ordering::Release);
+            rel_q_bg.notified().await;
+        }
+    }));
+    for _ in 0..400 {
+        if held_q.load(Ordering::Acquire) {
+            break;
+        }
+        sleep(Duration::from_millis(2));
+    }
+    assert!(held_q.load(Ordering::Acquire));
+    let req_q: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "queued-cancel".to_string(),
+        "Scout".to_string(),
+        "cancel while waiting slot".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_q: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_q,
+        |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            SubAgentStepOutcome::Done("unreachable".to_string())
+        },
+    );
+    sleep(Duration::from_millis(80));
+    assert!(scheduler.cancel_task(t_q.get_task_id()));
+    rel_q.notify_one();
+    let mut q_cleared: bool = false;
+    for _ in 0..400 {
+        let done: bool = rt.block_on(async {
+            let g: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+            !g.cancel_flags.contains_key(t_q.get_task_id())
+        });
+        if done && scheduler.available_slots() == 1 {
+            q_cleared = true;
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    assert!(q_cleared);
+    let req_panic: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "panic-worker".to_string(),
+        "Scout".to_string(),
+        "panic".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_panic: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_panic,
+        |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| -> SubAgentStepOutcome {
+            panic!("intentional resumable worker panic");
+        },
+    );
+    let wait_panic: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(t_panic.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(!wait_panic.get_timed_out());
+    assert_eq!(
+        wait_panic.get_completed()[0].get_state(),
+        AsyncSubAgentTaskState::Failed
+    );
+    assert_eq!(
+        wait_panic.get_completed()[0].get_error(),
+        ERR_SUBAGENT_PANICKED
+    );
+    let req_mid: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "mid-cancel".to_string(),
+        "Scout".to_string(),
+        "cancel in step".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_mid: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_mid,
+        |_: &SubAgentDispatchRequest, flag: &Arc<AtomicBool>| {
+            flag.store(true, Ordering::Release);
+            SubAgentStepOutcome::Done("ignored".to_string())
+        },
+    );
+    let wait_mid: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(t_mid.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(!wait_mid.get_timed_out());
+    assert_eq!(
+        wait_mid.get_completed()[0].get_state(),
+        AsyncSubAgentTaskState::Cancelled
+    );
+    assert_eq!(
+        wait_mid.get_completed()[0].get_error(),
+        ERR_SUBAGENT_CANCELLED
+    );
+    let ent_wc: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let ent_wc_bg: Arc<AtomicBool> = Arc::clone(&ent_wc);
+    let go_wc: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let go_wc_bg: Arc<AtomicBool> = Arc::clone(&go_wc);
+    let req_wc: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "wait-cancel".to_string(),
+        "Scout".to_string(),
+        "cancel on waiting transition".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_wc: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_wc,
+        move |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            ent_wc_bg.store(true, Ordering::Release);
+            for _ in 0..1000 {
+                if go_wc_bg.load(Ordering::Acquire) {
+                    break;
+                }
+                sleep(Duration::from_millis(2));
+            }
+            SubAgentStepOutcome::WaitingForHuman("gate-cancel".to_string())
+        },
+    );
+    for _ in 0..1000 {
+        if ent_wc.load(Ordering::Acquire) {
+            break;
+        }
+        sleep(Duration::from_millis(2));
+    }
+    assert!(ent_wc.load(Ordering::Acquire));
+    let mut guard_wc: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+        rt.block_on(inner.write());
+    go_wc.store(true, Ordering::Release);
+    sleep(Duration::from_millis(80));
+    assert!(cancel_task_locked(
+        &mut guard_wc,
+        t_wc.get_task_id(),
+        "2026-01-01T00:00:00Z".to_string(),
+    ));
+    drop(guard_wc);
+    let mut wc_cleared: bool = false;
+    for _ in 0..400 {
+        let done: bool = rt.block_on(async {
+            let g: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+            !g.cancel_flags.contains_key(t_wc.get_task_id())
+        });
+        if done && scheduler.available_slots() == 1 {
+            wc_cleared = true;
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    assert!(wc_cleared);
+    let ent_wt: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let ent_wt_bg: Arc<AtomicBool> = Arc::clone(&ent_wt);
+    let go_wt: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let go_wt_bg: Arc<AtomicBool> = Arc::clone(&go_wt);
+    let req_wt: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "wait-term".to_string(),
+        "Scout".to_string(),
+        "terminal on waiting transition".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_wt: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_wt,
+        move |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            ent_wt_bg.store(true, Ordering::Release);
+            for _ in 0..1000 {
+                if go_wt_bg.load(Ordering::Acquire) {
+                    break;
+                }
+                sleep(Duration::from_millis(2));
+            }
+            SubAgentStepOutcome::WaitingForHuman("gate-term".to_string())
+        },
+    );
+    for _ in 0..1000 {
+        if ent_wt.load(Ordering::Acquire) {
+            break;
+        }
+        sleep(Duration::from_millis(2));
+    }
+    assert!(ent_wt.load(Ordering::Acquire));
+    let mut guard_wt: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+        rt.block_on(inner.write());
+    go_wt.store(true, Ordering::Release);
+    sleep(Duration::from_millis(80));
+    if let Some(rec) = guard_wt
+        .tasks
+        .iter_mut()
+        .find(|item: &&mut AsyncSubAgentTaskRecord| item.get_task_id() == t_wt.get_task_id())
+    {
+        let _: &mut AsyncSubAgentTaskRecord = rec.set_state(AsyncSubAgentTaskState::Failed);
+    }
+    drop(guard_wt);
+    let mut wt_cleared: bool = false;
+    for _ in 0..400 {
+        let done: bool = rt.block_on(async {
+            let g: RwLockReadGuard<'_, AsyncSubAgentSchedulerInner> = inner.read().await;
+            !g.cancel_flags.contains_key(t_wt.get_task_id())
+        });
+        if done && scheduler.available_slots() == 1 {
+            wt_cleared = true;
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    assert!(wt_cleared);
+    let sem_close: Arc<Semaphore> = rt.block_on(async {
+        let g: RwLockReadGuard<'_, Arc<Semaphore>> = concurrency_sem.read().await;
+        Arc::clone(&g)
+    });
+    sem_close.close();
+    let req_closed: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "closed-sem".to_string(),
+        "Scout".to_string(),
+        "closed semaphore".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let t_closed: AsyncSubAgentTaskRecord = scheduler.spawn_resumable_async(
+        req_closed,
+        |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            SubAgentStepOutcome::Done("unreachable".to_string())
+        },
+    );
+    let wait_closed: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(t_closed.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(!wait_closed.get_timed_out());
+    assert_eq!(
+        wait_closed.get_completed()[0].get_state(),
+        AsyncSubAgentTaskState::Cancelled
+    );
+    assert_eq!(
+        wait_closed.get_completed()[0].get_error(),
+        ERR_SUBAGENT_CANCELLED
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn round10_swarm_workspace_sandbox_denial_branch_mode_and_cleanup_guards() {
+    let base: PathBuf = make_temp_dir("swarm-r10-cov");
+    let repo: PathBuf = base.join("repo");
+    let outside: PathBuf = base.join("outside");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let _hook_guard: MutexGuard<'static, ()> = super::super::voice::r#fn::lock_voice_native_hooks();
+    init_sample_git_repo(&repo);
+    let mut ro_pol: SandboxPolicy = SandboxPolicy::read_only(repo.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = ro_pol.set_require_os_isolation(false);
+    }
+    let ro_sandbox: SandboxEngine = SandboxEngine::new(ro_pol);
+    let share_member: SwarmMember = SwarmMember::new(
+        "denied-worker".to_string(),
+        "coordinator".to_string(),
+        DEFAULT_SWARM_MODEL.to_string(),
+        SwarmMemberState::Working,
+        SwarmWorkspaceMode::Share,
+        String::new(),
+    );
+    assert!(
+        prepare_swarm_workspace_with_sandbox(&ro_sandbox, &repo, &share_member)
+            .unwrap_err()
+            .contains("sandbox denied")
+    );
+    let bad_member: SwarmMember = SwarmMember::new(
+        "../escape".to_string(),
+        "coordinator".to_string(),
+        DEFAULT_SWARM_MODEL.to_string(),
+        SwarmMemberState::Working,
+        SwarmWorkspaceMode::Share,
+        String::new(),
+    );
+    cleanup_swarm_workspace_with_sandbox(&ro_sandbox, &repo, &bad_member);
+    let mut ww_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = ww_pol.set_require_os_isolation(false);
+    }
+    let ww_sandbox: SandboxEngine = SandboxEngine::new(ww_pol);
+    let branch_member: SwarmMember = SwarmMember::new(
+        "feat-worker".to_string(),
+        "coordinator".to_string(),
+        DEFAULT_SWARM_MODEL.to_string(),
+        SwarmMemberState::Working,
+        SwarmWorkspaceMode::Branch,
+        String::new(),
+    );
+    let branch_ws: String =
+        prepare_swarm_workspace_with_sandbox(&ww_sandbox, &repo, &branch_member)
+            .expect("branch worktree");
+    assert!(Path::new(&branch_ws).exists());
+    cleanup_swarm_workspace_with_sandbox(&ro_sandbox, &repo, &branch_member);
+    assert!(Path::new(&branch_ws).exists());
+    cleanup_swarm_workspace_with_sandbox(&ww_sandbox, &repo, &branch_member);
+    #[cfg(unix)]
+    {
+        let sym_root_a: PathBuf = base.join("sym-a");
+        fs::create_dir_all(&sym_root_a).unwrap();
+        symlink(&outside, sym_root_a.join(SWARM_WORKSPACES_DIR)).unwrap();
+        let sym_sb_a: SandboxEngine =
+            SandboxEngine::new(SandboxPolicy::workspace_write(sym_root_a.clone()));
+        cleanup_swarm_workspace_with_sandbox(&sym_sb_a, &sym_root_a, &share_member);
+        let sym_root_b: PathBuf = base.join("sym-b");
+        fs::create_dir_all(sym_root_b.join(SWARM_WORKSPACES_DIR)).unwrap();
+        symlink(
+            &outside,
+            sym_root_b.join(SWARM_WORKSPACES_DIR).join("denied-worker"),
+        )
+        .unwrap();
+        let sym_sb_b: SandboxEngine =
+            SandboxEngine::new(SandboxPolicy::workspace_write(sym_root_b.clone()));
+        cleanup_swarm_workspace_with_sandbox(&sym_sb_b, &sym_root_b, &share_member);
+        assert!(outside.exists());
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }

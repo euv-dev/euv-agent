@@ -280,6 +280,9 @@ impl Default for SubAgentConfigStore {
             max_concurrent_agents: SUBAGENT_DEFAULT_MAX_CONCURRENT,
             max_handoff_hops: SUBAGENT_DEFAULT_MAX_HANDOFF_HOPS,
             auto_route_mentions: true,
+            coordinator_model_profile_id: String::new(),
+            default_worker_model_profile_id: String::new(),
+            execution_regime: SubAgentExecutionRegime::Auto,
         }
     }
 }
@@ -317,12 +320,47 @@ impl SubAgentConfigStore {
         } else {
             raw_hops.clamp(SUBAGENT_MIN_HANDOFF_HOPS, SUBAGENT_MAX_HANDOFF_HOPS)
         };
-        Self::new(
+        let mut clean_store: Self = Self::new(
             cleaned_profiles,
             clamped_concurrent,
             clamped_hops,
             self.get_auto_route_mentions(),
-        )
+        );
+        let _: &mut Self = clean_store
+            .set_coordinator_model_profile_id(
+                self.get_coordinator_model_profile_id().trim().to_string(),
+            )
+            .set_default_worker_model_profile_id(
+                self.get_default_worker_model_profile_id()
+                    .trim()
+                    .to_string(),
+            )
+            .set_execution_regime(self.get_execution_regime());
+        clean_store
+    }
+
+    /// Resolves the effective [`SubAgentExecutionRegime`] for `task_count` (`Auto` yields `Solo` when `task_count <= 1`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Number of independent subtasks to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `SubAgentExecutionRegime` - `Solo` or `Delegated`.
+    #[must_use]
+    pub fn effective_regime(&self, task_count: usize) -> SubAgentExecutionRegime {
+        match self.get_execution_regime() {
+            SubAgentExecutionRegime::Auto => {
+                if task_count <= 1 {
+                    SubAgentExecutionRegime::Solo
+                } else {
+                    SubAgentExecutionRegime::Delegated
+                }
+            }
+            SubAgentExecutionRegime::Solo => SubAgentExecutionRegime::Solo,
+            SubAgentExecutionRegime::Delegated => SubAgentExecutionRegime::Delegated,
+        }
     }
 
     /// Finds a configured sub-agent profile by its `id` or roster `name` (case-insensitive).
@@ -497,6 +535,280 @@ impl SwarmMember {
     pub fn forked_from_name(&self) -> Option<&str> {
         let Self { forked_from, .. } = self;
         forked_from.as_deref()
+    }
+}
+
+/// Model tier classification helpers for [`SubAgentModelTier`].
+impl SubAgentModelTier {
+    /// Classifies a model identifier or display label into `Small`, `Frontier`, or `Standard`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Model identifier or display label.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Inferred capability/cost tier.
+    #[must_use]
+    pub fn classify_model_id(model_id: &str) -> Self {
+        let lower: String = model_id.trim().to_ascii_lowercase();
+        if MODEL_TIER_SMALL_TOKENS
+            .iter()
+            .any(|tok: &&str| lower.contains(*tok))
+        {
+            return Self::Small;
+        }
+        if MODEL_TIER_FRONTIER_TOKENS
+            .iter()
+            .any(|tok: &&str| lower.contains(*tok))
+        {
+            return Self::Frontier;
+        }
+        Self::Standard
+    }
+
+    /// Returns a numeric rank ordering `Small (0) < Standard (1) < Frontier (2)`.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Ordinal tier rank.
+    #[must_use]
+    pub fn rank(&self) -> u8 {
+        match self {
+            Self::Small => 0,
+            Self::Standard => 1,
+            Self::Frontier => 2,
+        }
+    }
+}
+
+/// Weighted unit-cost and 90/10 preset builders for [`SubAgentModelPairingPreset`].
+impl SubAgentModelPairingPreset {
+    /// Computes weighted unit cost `p_u + 0.2 * p_c + 4.0 * p_o` when a profile defines positive pricing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Candidate provider profile.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f64>` - Weighted per-million-token cost when configured and positive.
+    #[must_use]
+    fn weighted_unit_cost(profile: &ModelProviderProfile) -> Option<f64> {
+        let pricing: &ModelPricingPerMillion = profile.try_get_pricing()?;
+        let weighted: f64 =
+            pricing.get_input() + (0.2 * pricing.get_cache_read()) + (4.0 * pricing.get_output());
+        if weighted.is_finite() && weighted > 0.0 {
+            Some(weighted)
+        } else {
+            None
+        }
+    }
+
+    /// Builds a recommended 90/10 Coordinator/Worker pairing preset from configured provider `profiles`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[ModelProviderProfile]` - Available user-configured provider profiles.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Preset selecting the strongest profile for the coordinator and cheapest/fastest profile for workers.
+    #[must_use]
+    pub fn recommended_90_10(profiles: &[ModelProviderProfile]) -> Self {
+        if profiles.is_empty() {
+            return Self::new(
+                SUBAGENT_PAIRING_PRESET_NAME.to_string(),
+                String::new(),
+                String::new(),
+                SUBAGENT_PAIRING_COORD_TRAFFIC_PCT,
+                SUBAGENT_PAIRING_WORKER_TRAFFIC_PCT,
+                SUBAGENT_PAIRING_EMPTY_RATIONALE.to_string(),
+            );
+        }
+        let mut coord_idx: usize = 0;
+        let mut worker_idx: usize = 0;
+        for (idx, prof) in profiles.iter().enumerate().skip(1) {
+            let cur_coord: &ModelProviderProfile = &profiles[coord_idx];
+            let prof_tier: u8 = SubAgentModelTier::classify_model_id(&format!(
+                "{} {}",
+                prof.get_model_id(),
+                prof.get_name()
+            ))
+            .rank();
+            let coord_tier: u8 = SubAgentModelTier::classify_model_id(&format!(
+                "{} {}",
+                cur_coord.get_model_id(),
+                cur_coord.get_name()
+            ))
+            .rank();
+            let prof_cost: f64 = Self::weighted_unit_cost(prof).unwrap_or(0.0);
+            let coord_cost: f64 = Self::weighted_unit_cost(cur_coord).unwrap_or(0.0);
+            if prof_tier > coord_tier || (prof_tier == coord_tier && prof_cost > coord_cost) {
+                coord_idx = idx;
+            }
+            let cur_worker: &ModelProviderProfile = &profiles[worker_idx];
+            let worker_tier: u8 = SubAgentModelTier::classify_model_id(&format!(
+                "{} {}",
+                cur_worker.get_model_id(),
+                cur_worker.get_name()
+            ))
+            .rank();
+            let worker_cost: f64 = Self::weighted_unit_cost(cur_worker).unwrap_or(f64::INFINITY);
+            let cand_worker_cost: f64 = Self::weighted_unit_cost(prof).unwrap_or(f64::INFINITY);
+            if prof_tier < worker_tier
+                || (prof_tier == worker_tier && cand_worker_cost < worker_cost)
+            {
+                worker_idx = idx;
+            }
+        }
+        let coord: &ModelProviderProfile = &profiles[coord_idx];
+        let worker: &ModelProviderProfile = &profiles[worker_idx];
+        Self::new(
+            SUBAGENT_PAIRING_PRESET_NAME.to_string(),
+            coord.get_id().clone(),
+            worker.get_id().clone(),
+            SUBAGENT_PAIRING_COORD_TRAFFIC_PCT,
+            SUBAGENT_PAIRING_WORKER_TRAFFIC_PCT,
+            format!(
+                "Assign `{}` to Coordinator (~10% tokens) and `{}` to Workers (~90% tokens) to minimize cost while preserving intent fidelity.",
+                coord.get_model_id(),
+                worker.get_model_id()
+            ),
+        )
+    }
+}
+
+/// Inverted-pairing diagnostic evaluation for [`SubAgentPairingCheck`].
+impl SubAgentPairingCheck {
+    /// Checks whether pairing `coordinator` with `worker` inverts the 90/10 cost/capability rule.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ModelProviderProfile` - Profile assigned to the coordinator (~10% tokens).
+    /// - `&ModelProviderProfile` - Profile assigned to workers (~90% tokens).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Diagnostic verdict with classified tiers, optional cost ratio percent, and warning text.
+    #[must_use]
+    pub fn evaluate(coordinator: &ModelProviderProfile, worker: &ModelProviderProfile) -> Self {
+        let coord_tier: SubAgentModelTier = SubAgentModelTier::classify_model_id(&format!(
+            "{} {}",
+            coordinator.get_model_id(),
+            coordinator.get_name()
+        ));
+        let worker_tier: SubAgentModelTier = SubAgentModelTier::classify_model_id(&format!(
+            "{} {}",
+            worker.get_model_id(),
+            worker.get_name()
+        ));
+        let coord_cost: Option<f64> = SubAgentModelPairingPreset::weighted_unit_cost(coordinator);
+        let worker_cost: Option<f64> = SubAgentModelPairingPreset::weighted_unit_cost(worker);
+        let ratio_pct: u32 = match (coord_cost, worker_cost) {
+            (Some(c), Some(w)) if c > 0.0 => ((w / c) * 100.0).round().clamp(0.0, 100_000.0) as u32,
+            _ => 0,
+        };
+        let tier_inverted: bool = coord_tier.rank() < worker_tier.rank();
+        let cost_inverted: bool = ratio_pct >= SUBAGENT_PAIRING_INVERSION_PCT;
+        let inverted: bool = tier_inverted || cost_inverted;
+        let warning: String = if inverted {
+            format!(
+                "Inverted 90/10 pairing: Coordinator `{}` ({coord_tier:?}) is weaker/cheaper than Worker `{}` ({worker_tier:?}). Because workers consume ~90% of tokens, consider swapping them.",
+                coordinator.get_model_id(),
+                worker.get_model_id()
+            )
+        } else {
+            String::new()
+        };
+        Self::new(inverted, coord_tier, worker_tier, ratio_pct, warning)
+    }
+}
+
+/// Construction and rendering helpers for [`ReviewerImmutableSnapshot`].
+impl ReviewerImmutableSnapshot {
+    /// Captures an immutable snapshot directly from `contract` and raw persisted worker output without coordinator paraphrasing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WorkContract` - Originating scoped work contract.
+    /// - `&str` - Raw unparaphrased worker output string.
+    /// - `Vec<String>` - Produced file or artifact references.
+    /// - `Option<String>` - Optional archived transcript pointer.
+    /// - `u64` - Unix epoch timestamp in milliseconds when captured.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Frozen reviewer handoff snapshot.
+    #[must_use]
+    pub fn from_contract_and_output(
+        contract: &WorkContract,
+        raw_output: &str,
+        artifact_refs: Vec<String>,
+        transcript_ref: Option<String>,
+        captured_at_ms: u64,
+    ) -> Self {
+        let mut snap: Self = Self::new(
+            contract.get_task_id().clone(),
+            contract.get_agent_name().clone(),
+            contract.get_objective().clone(),
+            contract.get_done_when().clone(),
+            contract.get_user_words().clone(),
+            raw_output.to_string(),
+            artifact_refs,
+        );
+        let _: &mut Self = snap
+            .set_transcript_ref(transcript_ref)
+            .set_captured_at_ms(captured_at_ms);
+        snap
+    }
+
+    /// Returns the optional archived transcript pointer without panicking.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Transcript reference when present.
+    #[must_use]
+    pub fn try_get_transcript_ref(&self) -> Option<&str> {
+        let Self { transcript_ref, .. } = self;
+        transcript_ref.as_deref()
+    }
+
+    /// Renders this immutable snapshot as a self-contained reviewer prompt.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted reviewer prompt preserving verbatim goal, user words, acceptance criteria, and raw output.
+    #[must_use]
+    pub fn render_review_prompt(&self) -> String {
+        let mut lines: Vec<String> = vec![
+            format!(
+                "Immutable Review Snapshot | Task: `{}` | Worker: @{}",
+                self.get_task_id(),
+                self.get_worker_agent()
+            ),
+            format!("Goal: {}", self.get_goal()),
+        ];
+        if !self.get_user_words().trim().is_empty() {
+            lines.push(format!("User Words: {}", self.get_user_words().trim()));
+        }
+        if !self.get_done_when().is_empty() {
+            lines.push(REVIEWER_SNAPSHOT_DONE_WHEN_HEADING.to_string());
+            for item in self.get_done_when().iter() {
+                lines.push(format!("- {item}"));
+            }
+        }
+        if !self.get_artifact_refs().is_empty() {
+            lines.push(format!(
+                "Artifacts: {}",
+                self.get_artifact_refs().join(", ")
+            ));
+        }
+        if let Some(tref) = self.try_get_transcript_ref() {
+            lines.push(format!("Transcript Ref: {tref}"));
+        }
+        lines.push(format!("Raw Output:\n{}", self.get_raw_output()));
+        lines.join("\n")
     }
 }
 

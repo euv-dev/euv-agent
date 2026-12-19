@@ -1256,7 +1256,27 @@ def generate_ios_host_project(
             "                }\n"
             "            }\n"
             "        }\n"
+            '        NSURL *xdgData = [persistentRoot URLByAppendingPathComponent:@".local/share" isDirectory:YES];\n'
+            '        NSURL *xdgConfig = [persistentRoot URLByAppendingPathComponent:@".config" isDirectory:YES];\n'
+            "        [fm createDirectoryAtURL:xdgData withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            "        [fm createDirectoryAtURL:xdgConfig withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            "        NSURL *cachesDir = [[fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask] firstObject];\n"
+            "        if (cachesDir) {\n"
+            "            [fm createDirectoryAtURL:cachesDir withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            '            setenv("XDG_CACHE_HOME", [cachesDir.path UTF8String], 1);\n'
+            "        }\n"
+            "        NSString *tmpPath = NSTemporaryDirectory();\n"
+            "        if (tmpPath.length == 0 && cachesDir) {\n"
+            '            tmpPath = [cachesDir.path stringByAppendingPathComponent:@"tmp"];\n'
+            "            [fm createDirectoryAtPath:tmpPath withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            "        }\n"
+            "        if (tmpPath.length > 0) {\n"
+            '            setenv("TMPDIR", [tmpPath UTF8String], 1);\n'
+            "        }\n"
             '        setenv("EUV_AGENT_HOME", [persistentRoot.path UTF8String], 1);\n'
+            '        setenv("EUV_AGENT_DATA_DIR", [dataDir.path UTF8String], 1);\n'
+            '        setenv("XDG_DATA_HOME", [xdgData.path UTF8String], 1);\n'
+            '        setenv("XDG_CONFIG_HOME", [xdgConfig.path UTF8String], 1);\n'
             '        setenv("EUV_AGENT_WORKSPACE", [wsDir.path UTF8String], 1);\n'
             "        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification\n"
             "                                                          object:nil\n"
@@ -1311,6 +1331,63 @@ def generate_ios_host_project(
         ),
         "ios main.m startup locale export",
     )
+    old_ios_accept = (
+        '    if ([urlStr containsString:@"/releases/"]) {\n'
+        '        [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];\n'
+        "    }"
+    )
+    new_ios_accept = (
+        '    BOOL isApiMeta = ([urlStr containsString:@"api.github.com"] || [urlStr containsString:@"/repos/"])\n'
+        '        && [urlStr containsString:@"/releases/"]\n'
+        '        && ![urlStr containsString:@"/releases/download/"]\n'
+        '        && ![urlStr containsString:@"/releases/assets/"];\n'
+        '    [req setValue:(isApiMeta ? @"application/vnd.github+json" : @"*/*") forHTTPHeaderField:@"Accept"];'
+    )
+    if old_ios_accept in main_m:
+        main_m = main_m.replace(old_ios_accept, new_ios_accept, 1)
+    if "int32_t euv_ios_http_download(" not in main_m:
+        ios_http_fallback = (
+            "int32_t euv_ios_http_download(const char *url_c, const char *dest_c) {\n"
+            "    if (!url_c || !dest_c) { return 0; }\n"
+            "    NSString *urlStr = [NSString stringWithUTF8String:url_c];\n"
+            "    NSString *destStr = [NSString stringWithUTF8String:dest_c];\n"
+            "    NSURL *url = urlStr ? [NSURL URLWithString:urlStr] : nil;\n"
+            "    NSString *scheme = url.scheme.lowercaseString;\n"
+            '    if (!url || !destStr || destStr.length == 0 || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) { return 0; }\n'
+            "    NSString *parent = [destStr stringByDeletingLastPathComponent];\n"
+            "    if (parent.length > 0) {\n"
+            "        [[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];\n"
+            "    }\n"
+            "    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60.0];\n"
+            '    [req setValue:@"euv-updater/1.0" forHTTPHeaderField:@"User-Agent"];\n'
+            '    BOOL isApiMeta = ([urlStr containsString:@"api.github.com"] || [urlStr containsString:@"/repos/"])\n'
+            '        && [urlStr containsString:@"/releases/"]\n'
+            '        && ![urlStr containsString:@"/releases/download/"]\n'
+            '        && ![urlStr containsString:@"/releases/assets/"];\n'
+            '    [req setValue:(isApiMeta ? @"application/vnd.github+json" : @"*/*") forHTTPHeaderField:@"Accept"];\n'
+            "    dispatch_semaphore_t sem = dispatch_semaphore_create(0);\n"
+            "    __block int32_t ok = 0;\n"
+            "    NSURL *destUrl = [NSURL fileURLWithPath:destStr];\n"
+            "    NSURLSessionDownloadTask *task = [[NSURLSession sharedSession] downloadTaskWithRequest:req completionHandler:^(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error) {\n"
+            "        NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;\n"
+            "        if (!error && location && (!http || (http.statusCode >= 200 && http.statusCode < 300))) {\n"
+            "            NSFileManager *fm = [NSFileManager defaultManager];\n"
+            "            [fm removeItemAtURL:destUrl error:nil];\n"
+            "            if ([fm moveItemAtURL:location toURL:destUrl error:nil]) { ok = 1; }\n"
+            "        }\n"
+            "        dispatch_semaphore_signal(sem);\n"
+            "    }];\n"
+            "    [task resume];\n"
+            "    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);\n"
+            "    return ok;\n"
+            "}\n\n"
+        )
+        main_m = replace_exact(
+            main_m,
+            "void euv_ios_request_frame_wakeup(void) {",
+            f"{ios_http_fallback}void euv_ios_request_frame_wakeup(void) {{",
+            "ios main.m http download fallback",
+        )
     if '@"notify_progress"' not in main_m:
         main_m = replace_exact(
             main_m,
@@ -1529,7 +1606,7 @@ def main() -> int:
         cargo_cmd.append("--release")
     if args.offline:
         cargo_cmd.append("--offline")
-    run_checked(cargo_cmd, cwd=build_dir, env={"CARGO_INCREMENTAL": "0"})
+    run_checked(cargo_cmd, cwd=build_dir, env={"CARGO_INCREMENTAL": "0", "EUV_BUILD_VERSION": version})
 
     profile_dir = "release" if release else "debug"
     static_lib = build_dir / "target" / RUST_TRIPLE_IOS_SIM / profile_dir / HOST_STATICLIB_NAME

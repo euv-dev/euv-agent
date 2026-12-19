@@ -44,6 +44,15 @@ pub const VISION_MAX_FRAME_BYTES: usize = 12 * 1024 * 1024;
 /// Target maximum encoded JPEG byte size for live LLM multimodal payloads (500 KiB).
 pub const VISION_TARGET_MAX_LLM_BYTES: usize = 500 * 1024;
 
+/// Minimum supported magnification factor for `computer_zoom` RGBA crops.
+pub const VISION_ZOOM_MIN_SCALE: u32 = 1;
+
+/// Maximum supported magnification factor for `computer_zoom` RGBA crops.
+pub const VISION_ZOOM_MAX_SCALE: u32 = 4;
+
+/// Maximum output edge dimension in pixels emitted by `computer_zoom` crops.
+pub const VISION_ZOOM_MAX_OUTPUT_EDGE_PX: u32 = 2048;
+
 /// Maximum age in seconds before a cached live vision frame is refreshed automatically on send.
 pub const VISION_FRAME_FRESH_MAX_AGE_SECS: u64 = 10;
 

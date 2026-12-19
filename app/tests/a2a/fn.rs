@@ -192,6 +192,7 @@ fn settings_peer_tab_a2a_section_renders_with_zero_ui_anomalies_on_mobile_and_de
             PermissionMode::Yolo,
         )
         .expect("create app");
+        state.set_ui_locale(AppLocale::En);
         let _: A2aPeerProfile = state
             .add_or_update_a2a_peer("demo-agent", "http://127.0.0.1:9420", "")
             .expect("add peer");

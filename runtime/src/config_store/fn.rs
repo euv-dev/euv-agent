@@ -45,6 +45,11 @@ pub(crate) fn resolve_persistent_home_dir() -> Option<PathBuf> {
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn default_persistent_data_dir() -> PathBuf {
+    if let Ok(raw_data) = env::var(ENV_VAR_EUV_AGENT_DATA_DIR)
+        && !raw_data.trim().is_empty()
+    {
+        return PathBuf::from(raw_data.trim());
+    }
     if let Some(home) = resolve_persistent_home_dir() {
         return home.join(AGENT_CONFIG_DIR_NAME);
     }
@@ -99,7 +104,10 @@ pub(crate) fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, 
             {
                 continue;
             }
-            if dst_path.exists() {
+            if dst_path.is_dir()
+                || (dst_path.is_file()
+                    && fs::metadata(&dst_path).is_ok_and(|meta: Metadata| meta.len() > 0))
+            {
                 continue;
             }
             let _: u64 = fs::copy(&src_path, &dst_path).map_err(|err: io::Error| {
@@ -286,10 +294,20 @@ pub(crate) fn write_file_atomically(
         .map_err(|err: io::Error| {
             format!("create temp file '{}' failed: {err}", tmp_path.display())
         })?;
-    #[cfg(unix)]
+    #[cfg(target_os = "android")]
     if let Some(mode) = unix_mode {
         let perms: Permissions = Permissions::from_mode(mode);
-        if let Err(err) = fs::set_permissions(&tmp_path, perms) {
+        let _: Result<(), io::Error> = fs::set_permissions(&tmp_path, perms);
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    if let Some(mode) = unix_mode {
+        let perms: Permissions = Permissions::from_mode(mode);
+        if let Err(err) = fs::set_permissions(&tmp_path, perms)
+            && !matches!(
+                err.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::Unsupported
+            )
+        {
             drop(file);
             let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
             return Err(format!("set temp file mode failed: {err}"));
@@ -336,6 +354,12 @@ pub(crate) fn write_file_atomically(
     if let Err(err) = rename_res {
         let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
         return Err(format!("commit file '{}' failed: {err}", path.display()));
+    }
+    #[cfg(unix)]
+    if let Some(parent) = path.parent().filter(|p: &&Path| !p.as_os_str().is_empty())
+        && let Ok(dir_file) = File::open(parent)
+    {
+        let _: Result<(), io::Error> = dir_file.sync_all();
     }
     #[cfg(unix)]
     if let Some(mode) = unix_mode {

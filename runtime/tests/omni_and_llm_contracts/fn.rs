@@ -62,6 +62,14 @@ fn try_execute_omni_tool_covers_memory_git_glob_files_image_http_and_readonly_gu
         DevicePlatform::Linux,
         PermissionMode::AutoSafe,
     );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(pol);
+    }
     let mem_store: OmniMemoryStore = OmniMemoryStore::open(root.join("memory.json"));
     assert!(try_execute_omni_tool(&engine, &mem_store, "not_an_omni_tool", &json!({})).is_none());
     let (store_out, store_mut): (String, bool) = try_execute_omni_tool(

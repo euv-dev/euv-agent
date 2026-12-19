@@ -863,6 +863,7 @@ fn mount_model_distribution_card(
     let title_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(120.0))
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
@@ -955,6 +956,7 @@ fn mount_model_distribution_card(
             Text::Overflow(TextOverflow::Ellipsis)
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(120.0))
             Width::Min(Length::Number(0.0))
         };
         let meta_style: Style = style! {
@@ -1123,6 +1125,7 @@ fn mount_sessions_breakdown_card(
     let title_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(120.0))
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)

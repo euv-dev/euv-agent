@@ -223,8 +223,8 @@ fn refresh_managed_skills_inventory(state: &AgentClientState, refresh_rev: Signa
 ///
 /// # Arguments
 ///
+/// - `(Context, AgentClientState)` - Active UI context for scheduling non-blocking poll timers and shared client state for refreshing progressive skills upon completion.
 /// - `Receiver<Result<SkillFetchOutcome, String>>` - One-shot worker channel receiving the remote fetch outcome.
-/// - `AgentClientState` - Shared client state for refreshing progressive skills upon completion.
 /// - `Signal<u64>` - Reactive managed skills revision counter.
 /// - `Signal<Option<SkillNameConflict>>` - Pending collision card signal.
 /// - `Signal<String>` - Active busy indicator signal.
@@ -232,51 +232,61 @@ fn refresh_managed_skills_inventory(state: &AgentClientState, refresh_rev: Signa
 /// - `Signal<String>` - URL draft input signal cleared upon successful install.
 #[cfg(not(target_arch = "wasm32"))]
 fn schedule_fetch_poll(
+    (ctx, state): (Context, AgentClientState),
     rx: Receiver<Result<SkillFetchOutcome, String>>,
-    state: AgentClientState,
     refresh_rev: Signal<u64>,
     conflict_sig: Signal<Option<SkillNameConflict>>,
     busy_sig: Signal<String>,
     notice_sig: Signal<(bool, String)>,
     url_sig: Signal<String>,
 ) {
-    let ctx: Context = Context::current();
+    let retry_ctx: Context = ctx.clone();
     let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
         Ok(Ok(SkillFetchOutcome::Installed(item))) => {
+            let loc: AppLocale = state.active_locale_untracked();
             let _: bool = busy_sig.set(String::new());
             let _: bool = conflict_sig.set(None);
             let _: bool = url_sig.set(String::new());
             let _: bool = notice_sig.set((
                 false,
-                format!(
-                    "Installed skill `{}` into {}",
-                    item.get_name(),
-                    item.get_scope().dir_hint()
+                t_replace(
+                    loc,
+                    I18N_KEY_SKILLS_MSG_INSTALLED,
+                    &[
+                        (I18N_PH_NAME, item.get_name().as_str()),
+                        (I18N_PH_SCOPE, item.get_scope().dir_hint()),
+                    ],
                 ),
             ));
             refresh_managed_skills_inventory(&state, refresh_rev);
         }
         Ok(Ok(SkillFetchOutcome::Overwritten(item))) => {
+            let loc: AppLocale = state.active_locale_untracked();
             let _: bool = busy_sig.set(String::new());
             let _: bool = conflict_sig.set(None);
             let _: bool = url_sig.set(String::new());
             let _: bool = notice_sig.set((
                 false,
-                format!(
-                    "Overwrote skill `{}` in {}",
-                    item.get_name(),
-                    item.get_scope().dir_hint()
+                t_replace(
+                    loc,
+                    I18N_KEY_SKILLS_MSG_OVERWROTE_IN,
+                    &[
+                        (I18N_PH_NAME, item.get_name().as_str()),
+                        (I18N_PH_SCOPE, item.get_scope().dir_hint()),
+                    ],
                 ),
             ));
             refresh_managed_skills_inventory(&state, refresh_rev);
         }
         Ok(Ok(SkillFetchOutcome::Conflict(conflict))) => {
+            let loc: AppLocale = state.active_locale_untracked();
             let _: bool = busy_sig.set(String::new());
             let _: bool = notice_sig.set((
                 false,
-                format!(
-                    "Name collision for `{}` — choose Keep Existing, Overwrite, or Auto-Rename.",
-                    conflict.get_skill_name()
+                t_replace(
+                    loc,
+                    I18N_KEY_SKILLS_MSG_COLLISION,
+                    &[(I18N_PH_NAME, conflict.get_skill_name().as_str())],
                 ),
             ));
             let _: bool = conflict_sig.set(Some(conflict));
@@ -287,8 +297,8 @@ fn schedule_fetch_poll(
         }
         Err(TryRecvError::Empty) => {
             schedule_fetch_poll(
+                (retry_ctx, state),
                 rx,
-                state,
                 refresh_rev,
                 conflict_sig,
                 busy_sig,
@@ -297,8 +307,10 @@ fn schedule_fetch_poll(
             );
         }
         Err(TryRecvError::Disconnected) => {
+            let loc: AppLocale = state.active_locale_untracked();
             let _: bool = busy_sig.set(String::new());
-            let _: bool = notice_sig.set((true, SKILLS_MSG_WORKER_CLOSED.to_string()));
+            let _: bool =
+                notice_sig.set((true, t(loc, I18N_KEY_SKILLS_MSG_WORKER_CLOSED).to_string()));
         }
     });
 }
@@ -307,6 +319,7 @@ fn schedule_fetch_poll(
 ///
 /// # Arguments
 ///
+/// - `Context` - Active UI context for scheduling non-blocking poll timers.
 /// - `Receiver<Result<ManagedSkillItem, String>>` - One-shot worker channel receiving the updated skill item.
 /// - `AgentClientState` - Shared client state for refreshing progressive skills upon completion.
 /// - `Signal<u64>` - Reactive managed skills revision counter.
@@ -314,22 +327,30 @@ fn schedule_fetch_poll(
 /// - `Signal<(bool, String)>` - Status notice `(is_error, message)` signal.
 #[cfg(not(target_arch = "wasm32"))]
 fn schedule_refetch_poll(
+    ctx: Context,
     rx: Receiver<Result<ManagedSkillItem, String>>,
     state: AgentClientState,
     refresh_rev: Signal<u64>,
     busy_sig: Signal<String>,
     notice_sig: Signal<(bool, String)>,
 ) {
-    let ctx: Context = Context::current();
+    let retry_ctx: Context = ctx.clone();
     let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
         Ok(Ok(item)) => {
+            let loc: AppLocale = state.active_locale_untracked();
             let _: bool = busy_sig.set(String::new());
             let _: bool = notice_sig.set((
                 false,
-                format!(
-                    "Re-fetched and overwrote `{}` ({})",
-                    item.get_name(),
-                    item.scope_badge_label()
+                t_replace(
+                    loc,
+                    I18N_KEY_SKILLS_MSG_REFETCHED,
+                    &[
+                        (I18N_PH_NAME, item.get_name().as_str()),
+                        (
+                            I18N_PH_SCOPE,
+                            I18nLabels::skill_install_scope(loc, item.get_scope()),
+                        ),
+                    ],
                 ),
             ));
             refresh_managed_skills_inventory(&state, refresh_rev);
@@ -339,11 +360,13 @@ fn schedule_refetch_poll(
             let _: bool = notice_sig.set((true, err));
         }
         Err(TryRecvError::Empty) => {
-            schedule_refetch_poll(rx, state, refresh_rev, busy_sig, notice_sig);
+            schedule_refetch_poll(retry_ctx, rx, state, refresh_rev, busy_sig, notice_sig);
         }
         Err(TryRecvError::Disconnected) => {
+            let loc: AppLocale = state.active_locale_untracked();
             let _: bool = busy_sig.set(String::new());
-            let _: bool = notice_sig.set((true, SKILLS_MSG_WORKER_CLOSED.to_string()));
+            let _: bool =
+                notice_sig.set((true, t(loc, I18N_KEY_SKILLS_MSG_WORKER_CLOSED).to_string()));
         }
     });
 }
@@ -466,9 +489,10 @@ fn mount_skill_conflict_card(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let card_loc: AppLocale = state.active_locale_untracked();
     let scope_badge: NodeId = view! {
         EuvBadge {
-            label: conflict.get_scope().display_label().to_string()
+            label: I18nLabels::skill_install_scope(card_loc, conflict.get_scope()).to_string()
             tone: EuvTone::Warning
             tokens: tokens
         }
@@ -477,9 +501,12 @@ fn mount_skill_conflict_card(
         .try_get_existing_source_url()
         .map(|url: &str| url.to_string())
         .unwrap_or_else(|| conflict.get_existing_path().clone());
+    let existing_is_url: bool = conflict
+        .try_get_existing_source_url()
+        .is_some_and(|url: &str| !url.trim().is_empty());
     let existing_box: NodeId = mount_conflict_side_box(
-        SKILLS_CONFLICT_EXISTING_HDR,
-        conflict.existing_source_label(),
+        t(card_loc, I18N_KEY_SKILLS_CONFLICT_EXISTING_HDR),
+        I18nLabels::skill_source_label(card_loc, existing_is_url),
         conflict.get_existing_description().clone(),
         existing_detail,
         tokens,
@@ -494,8 +521,8 @@ fn mount_skill_conflict_card(
         )
     };
     let incoming_box: NodeId = mount_conflict_side_box(
-        SKILLS_CONFLICT_INCOMING_HDR,
-        SKILL_SOURCE_LABEL_URL,
+        t(card_loc, I18N_KEY_SKILLS_CONFLICT_INCOMING_HDR),
+        I18nLabels::skill_source_label(card_loc, true),
         conflict.get_incoming_description().clone(),
         incoming_detail,
         tokens,
@@ -507,7 +534,10 @@ fn mount_skill_conflict_card(
         match store.resolve_conflict(&conflict_keep, SkillCollisionResolution::KeepExisting) {
             Ok(_) => {
                 let _: bool = conflict_sig.set(None);
-                let _: bool = notice_sig.set((false, SKILLS_MSG_KEPT_EXISTING.to_string()));
+                let _: bool = notice_sig.set((
+                    false,
+                    t(card_loc, I18N_KEY_SKILLS_MSG_KEPT_EXISTING).to_string(),
+                ));
                 refresh_managed_skills_inventory(&st_keep, refresh_rev);
             }
             Err(err) => {
@@ -516,8 +546,9 @@ fn mount_skill_conflict_card(
         }
     };
     let keep_btn: NodeId = mount_skills_pill_btn(
-        SKILL_RESOLUTION_LABEL_KEEP.to_string(),
-        SKILLS_A11Y_KEEP_EXISTING.to_string(),
+        I18nLabels::skill_collision_resolution(card_loc, SkillCollisionResolution::KeepExisting)
+            .to_string(),
+        t(card_loc, I18N_KEY_SKILLS_A11Y_KEEP_EXISTING).to_string(),
         EuvTone::Neutral,
         true,
         tokens,
@@ -532,10 +563,13 @@ fn mount_skill_conflict_card(
                 let _: bool = conflict_sig.set(None);
                 let _: bool = notice_sig.set((
                     false,
-                    format!(
-                        "Overwrote `{}` in {}",
-                        item.get_name(),
-                        item.get_scope().dir_hint()
+                    t_replace(
+                        card_loc,
+                        I18N_KEY_SKILLS_MSG_OVERWROTE_SHORT,
+                        &[
+                            (I18N_PH_NAME, item.get_name().as_str()),
+                            (I18N_PH_SCOPE, item.get_scope().dir_hint()),
+                        ],
                     ),
                 ));
                 refresh_managed_skills_inventory(&st_over, refresh_rev);
@@ -549,8 +583,12 @@ fn mount_skill_conflict_card(
         }
     };
     let overwrite_btn: NodeId = mount_skills_pill_btn(
-        SKILL_RESOLUTION_LABEL_OVERWRITE.to_string(),
-        SKILLS_A11Y_OVERWRITE.to_string(),
+        I18nLabels::skill_collision_resolution(
+            card_loc,
+            SkillCollisionResolution::OverwriteIncoming,
+        )
+        .to_string(),
+        t(card_loc, I18N_KEY_SKILLS_A11Y_OVERWRITE).to_string(),
         EuvTone::Destructive,
         true,
         tokens,
@@ -565,10 +603,13 @@ fn mount_skill_conflict_card(
                 let _: bool = conflict_sig.set(None);
                 let _: bool = notice_sig.set((
                     false,
-                    format!(
-                        "Auto-renamed and installed `{}` in {}",
-                        item.get_name(),
-                        item.get_scope().dir_hint()
+                    t_replace(
+                        card_loc,
+                        I18N_KEY_SKILLS_MSG_AUTORENAME_INSTALLED,
+                        &[
+                            (I18N_PH_NAME, item.get_name().as_str()),
+                            (I18N_PH_SCOPE, item.get_scope().dir_hint()),
+                        ],
                     ),
                 ));
                 refresh_managed_skills_inventory(&st_ren, refresh_rev);
@@ -581,13 +622,12 @@ fn mount_skill_conflict_card(
             }
         }
     };
-    let rename_label: String = format!(
-        "{SKILL_RESOLUTION_LABEL_RENAME} ({})",
-        conflict.get_suggested_rename()
-    );
+    let rename_prefix: &str =
+        I18nLabels::skill_collision_resolution(card_loc, SkillCollisionResolution::AutoRename);
+    let rename_label: String = format!("{rename_prefix} ({})", conflict.get_suggested_rename());
     let rename_btn: NodeId = mount_skills_pill_btn(
         rename_label,
-        SKILLS_A11Y_AUTORENAME.to_string(),
+        t(card_loc, I18N_KEY_SKILLS_A11Y_AUTORENAME).to_string(),
         EuvTone::Primary,
         true,
         tokens,
@@ -633,7 +673,12 @@ fn mount_skill_conflict_card(
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
     };
-    let title_text: String = format!("{SKILLS_CONFLICT_TITLE}: {}", conflict.get_skill_name());
+    let title_text: String = format!(
+        "{}: {}",
+        t(card_loc, I18N_KEY_SKILLS_CONFLICT_TITLE),
+        conflict.get_skill_name()
+    );
+    let sub_text: &str = t(card_loc, I18N_KEY_SKILLS_CONFLICT_SUBTITLE);
     view! {
         column {
             style: card_style
@@ -647,7 +692,7 @@ fn mount_skill_conflict_card(
             }
             text {
                 style: sub_style
-                { SKILLS_CONFLICT_SUBTITLE }
+                { sub_text }
             }
             row {
                 style: compare_row_style
@@ -687,9 +732,10 @@ fn mount_cross_scope_duplicate_card(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let card_loc: AppLocale = state.active_locale_untracked();
     let dup_badge: NodeId = view! {
         EuvBadge {
-            label: SKILLS_BADGE_DUPLICATE.to_string()
+            label: t(card_loc, I18N_KEY_SKILLS_BADGE_DUPLICATE).to_string()
             tone: EuvTone::Warning
             tokens: tokens
         }
@@ -706,7 +752,11 @@ fn mount_cross_scope_duplicate_card(
             Ok(()) => {
                 let _: bool = notice_sig.set((
                     false,
-                    format!("Kept Workspace copy of `{name_ws}` and removed Global duplicate."),
+                    t_replace(
+                        card_loc,
+                        I18N_KEY_SKILLS_MSG_KEPT_WS_DUP,
+                        &[(I18N_PH_NAME, name_ws.as_str())],
+                    ),
                 ));
                 refresh_managed_skills_inventory(&st_ws, refresh_rev);
             }
@@ -715,9 +765,10 @@ fn mount_cross_scope_duplicate_card(
             }
         }
     };
+    let keep_ws_lbl: &str = t(card_loc, I18N_KEY_SKILLS_KEEP_WORKSPACE);
     let keep_ws_btn: NodeId = mount_skills_pill_btn(
-        SKILLS_DUP_BTN_KEEP_WS.to_string(),
-        format!("{SKILLS_DUP_BTN_KEEP_WS} {skill_name}"),
+        keep_ws_lbl.to_string(),
+        format!("{keep_ws_lbl} {skill_name}"),
         EuvTone::Neutral,
         true,
         tokens,
@@ -735,7 +786,11 @@ fn mount_cross_scope_duplicate_card(
             Ok(()) => {
                 let _: bool = notice_sig.set((
                     false,
-                    format!("Kept Global copy of `{name_gl}` and removed Workspace duplicate."),
+                    t_replace(
+                        card_loc,
+                        I18N_KEY_SKILLS_MSG_KEPT_GLOBAL_DUP,
+                        &[(I18N_PH_NAME, name_gl.as_str())],
+                    ),
                 ));
                 refresh_managed_skills_inventory(&st_gl, refresh_rev);
             }
@@ -744,9 +799,10 @@ fn mount_cross_scope_duplicate_card(
             }
         }
     };
+    let keep_gl_lbl: &str = t(card_loc, I18N_KEY_SKILLS_KEEP_GLOBAL);
     let keep_gl_btn: NodeId = mount_skills_pill_btn(
-        SKILLS_DUP_BTN_KEEP_GLOBAL.to_string(),
-        format!("{SKILLS_DUP_BTN_KEEP_GLOBAL} {skill_name}"),
+        keep_gl_lbl.to_string(),
+        format!("{keep_gl_lbl} {skill_name}"),
         EuvTone::Neutral,
         true,
         tokens,
@@ -764,7 +820,11 @@ fn mount_cross_scope_duplicate_card(
             Ok(()) => {
                 let _: bool = notice_sig.set((
                     false,
-                    format!("Auto-renamed Global copy of `{name_ren}` to resolve collision."),
+                    t_replace(
+                        card_loc,
+                        I18N_KEY_SKILLS_MSG_RENAMED_GLOBAL_DUP,
+                        &[(I18N_PH_NAME, name_ren.as_str())],
+                    ),
                 ));
                 refresh_managed_skills_inventory(&st_ren, refresh_rev);
             }
@@ -773,9 +833,10 @@ fn mount_cross_scope_duplicate_card(
             }
         }
     };
+    let rename_gl_lbl: &str = t(card_loc, I18N_KEY_SKILLS_RENAME_GLOBAL);
     let rename_btn: NodeId = mount_skills_pill_btn(
-        SKILLS_DUP_BTN_RENAME_GLOBAL.to_string(),
-        format!("{SKILLS_DUP_BTN_RENAME_GLOBAL} {skill_name}"),
+        rename_gl_lbl.to_string(),
+        format!("{rename_gl_lbl} {skill_name}"),
         EuvTone::Primary,
         true,
         tokens,
@@ -809,7 +870,7 @@ fn mount_cross_scope_duplicate_card(
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
     };
-    let title_text: String = format!("{SKILLS_DUP_TITLE}: {skill_name}");
+    let title_text: String = format!("{}: {skill_name}", t(card_loc, I18N_KEY_SKILLS_DUP_TITLE));
     view! {
         column {
             style: card_style
@@ -858,9 +919,10 @@ fn mount_managed_skill_card(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let card_loc: AppLocale = state.active_locale_untracked();
     let scope_badge: NodeId = view! {
         EuvBadge {
-            label: item.scope_badge_label().to_string()
+            label: I18nLabels::skill_install_scope(card_loc, item.get_scope()).to_string()
             tone: EuvTone::Neutral
             tokens: tokens
         }
@@ -872,7 +934,7 @@ fn mount_managed_skill_card(
     };
     let source_badge: NodeId = view! {
         EuvBadge {
-            label: item.source_badge_label().to_string()
+            label: I18nLabels::skill_source_label(card_loc, item.is_url_managed()).to_string()
             tone: source_tone
             tokens: tokens
         }
@@ -907,7 +969,11 @@ fn mount_managed_skill_card(
         Paint::Radius(Length::Number(geo.get_radius_sm()))
     }
     .get_paint();
-    let title_a11y: String = format!("{SKILLS_A11Y_OPEN_SKILL} {}", item.get_name());
+    let title_a11y: String = format!(
+        "{} {}",
+        t(card_loc, I18N_KEY_SKILLS_A11Y_OPEN_SKILL),
+        item.get_name()
+    );
     let title_btn: NodeId = view! {
         row {
             style: title_btn_style
@@ -946,7 +1012,7 @@ fn mount_managed_skill_card(
     if is_active {
         let active_badge: NodeId = view! {
             EuvBadge {
-                label: SKILLS_BADGE_ACTIVE.to_string()
+                label: t(card_loc, I18N_KEY_SKILLS_BADGE_ACTIVE).to_string()
                 tone: EuvTone::Success
                 tokens: tokens
             }
@@ -961,7 +1027,7 @@ fn mount_managed_skill_card(
     if item.get_has_duplicate_across_scopes() {
         let dup_badge: NodeId = view! {
             EuvBadge {
-                label: SKILLS_BADGE_DUPLICATE.to_string()
+                label: t(card_loc, I18N_KEY_SKILLS_BADGE_DUPLICATE).to_string()
                 tone: EuvTone::Warning
                 tokens: tokens
             }
@@ -1027,8 +1093,12 @@ fn mount_managed_skill_card(
             let _: bool = refresh_rev.set(next_rev);
         };
         mount_skills_pill_btn(
-            SKILLS_BTN_UNLOAD.to_string(),
-            format!("{SKILLS_A11Y_UNLOAD} {}", item.get_name()),
+            t(card_loc, I18N_KEY_SKILLS_BTN_UNLOAD).to_string(),
+            format!(
+                "{} {}",
+                t(card_loc, I18N_KEY_SKILLS_A11Y_UNLOAD),
+                item.get_name()
+            ),
             EuvTone::Neutral,
             true,
             tokens,
@@ -1041,8 +1111,12 @@ fn mount_managed_skill_card(
             let _: bool = refresh_rev.set(next_rev);
         };
         mount_skills_pill_btn(
-            SKILLS_BTN_LOAD.to_string(),
-            format!("{SKILLS_A11Y_LOAD} {}", item.get_name()),
+            t(card_loc, I18N_KEY_SKILLS_BTN_LOAD).to_string(),
+            format!(
+                "{} {}",
+                t(card_loc, I18N_KEY_SKILLS_A11Y_LOAD),
+                item.get_name()
+            ),
             EuvTone::Primary,
             true,
             tokens,
@@ -1054,6 +1128,7 @@ fn mount_managed_skill_card(
         let refetch_name: String = item.get_name().clone();
         let refetch_scope: SkillInstallScope = item.get_scope();
         let st_refetch: AgentClientState = state.clone();
+        let ctx_refetch: Context = Context::current();
         let on_refetch = move |_: &Event| {
             if !busy_sig.get_untracked().is_empty() {
                 return;
@@ -1062,26 +1137,48 @@ fn mount_managed_skill_card(
             {
                 let store: DotAgentsSkillStore = skill_store_for_state(&st_refetch);
                 let target_name: String = refetch_name.clone();
-                let _: bool = busy_sig.set(SKILLS_MSG_REFETCHING_REMOTE.to_string());
-                let _: bool = notice_sig.set((false, format!("Re-fetching `{target_name}`…")));
+                let _: bool =
+                    busy_sig.set(t(card_loc, I18N_KEY_SKILLS_MSG_REFETCHING_REMOTE).to_string());
+                let _: bool = notice_sig.set((
+                    false,
+                    t_replace(
+                        card_loc,
+                        I18N_KEY_SKILLS_MSG_REFETCHING_NAME,
+                        &[(I18N_PH_NAME, target_name.as_str())],
+                    ),
+                ));
                 let (tx, rx): SkillRefetchChannel = channel();
                 let _: JoinHandle<()> = spawn(move || {
                     let res: Result<ManagedSkillItem, String> =
                         store.refetch_and_overwrite(&target_name, refetch_scope);
                     let _: Result<(), SendError<Result<ManagedSkillItem, String>>> = tx.send(res);
                 });
-                schedule_refetch_poll(rx, st_refetch.clone(), refresh_rev, busy_sig, notice_sig);
+                schedule_refetch_poll(
+                    ctx_refetch.clone(),
+                    rx,
+                    st_refetch.clone(),
+                    refresh_rev,
+                    busy_sig,
+                    notice_sig,
+                );
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _: (&String, SkillInstallScope, &AgentClientState) =
-                    (&refetch_name, refetch_scope, &st_refetch);
-                let _: bool = notice_sig.set((true, SKILLS_ERR_WASM_FETCH.to_string()));
+                let _: (&Context, &String, SkillInstallScope, &AgentClientState) =
+                    (&ctx_refetch, &refetch_name, refetch_scope, &st_refetch);
+                let _: bool = notice_sig.set((
+                    true,
+                    t(card_loc, I18N_KEY_SKILLS_ERR_WASM_FETCH).to_string(),
+                ));
             }
         };
         let refetch_btn: NodeId = mount_skills_pill_btn(
-            SKILLS_BTN_REFETCH.to_string(),
-            format!("{SKILLS_A11Y_REFETCH} {}", item.get_name()),
+            t(card_loc, I18N_KEY_SKILLS_BTN_REFETCH).to_string(),
+            format!(
+                "{} {}",
+                t(card_loc, I18N_KEY_SKILLS_A11Y_REFETCH),
+                item.get_name()
+            ),
             EuvTone::Neutral,
             true,
             tokens,
@@ -1165,6 +1262,7 @@ pub(crate) fn render_skills_manager_section(
     let tokens: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let card_loc: AppLocale = state.active_locale_untracked();
     let url_input_sig: Signal<String> = Signal::new(String::new());
     let scope_idx_sig: Signal<usize> =
         Signal::new(SkillInstallScope::WorkspaceDotAgents.to_index());
@@ -1184,9 +1282,9 @@ pub(crate) fn render_skills_manager_section(
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let scope_idx: usize = scope_idx_sig.get();
         let scope_label: &str = if scope_idx == 1 {
-            SKILLS_SCOPE_BTN_GLOBAL
+            t(card_loc, I18N_KEY_SKILLS_SCOPE_BTN_GLOBAL)
         } else {
-            SKILLS_SCOPE_BTN_WORKSPACE
+            t(card_loc, I18N_KEY_SKILLS_SCOPE_BTN_WORKSPACE)
         };
         let on_toggle_scope = move |_: &Event| {
             let next_idx: usize = if scope_idx_sig.get_untracked() == 0 {
@@ -1198,7 +1296,7 @@ pub(crate) fn render_skills_manager_section(
         };
         let scope_btn: NodeId = mount_skills_pill_btn(
             scope_label.to_string(),
-            SKILLS_A11Y_TOGGLE_SCOPE.to_string(),
+            t(card_loc, I18N_KEY_SKILLS_A11Y_TOGGLE_SCOPE).to_string(),
             EuvTone::Neutral,
             true,
             live_tok,
@@ -1209,8 +1307,8 @@ pub(crate) fn render_skills_manager_section(
             refresh_managed_skills_inventory(&st_ref, refresh_rev);
         };
         let refresh_btn: NodeId = mount_skills_pill_btn(
-            SKILLS_BTN_REFRESH.to_string(),
-            SKILLS_A11Y_REFRESH.to_string(),
+            t(card_loc, I18N_KEY_SKILLS_BTN_REFRESH).to_string(),
+            t(card_loc, I18N_KEY_SKILLS_A11Y_REFRESH).to_string(),
             EuvTone::Neutral,
             true,
             live_tok,
@@ -1237,13 +1335,15 @@ pub(crate) fn render_skills_manager_section(
         let busy_text: String = busy_sig.get();
         let is_busy: bool = !busy_text.is_empty();
         let st_fetch: AgentClientState = st_fetch_slot.clone();
+        let ctx_fetch: Context = Context::current();
         let on_fetch = move |_: &Event| {
             if !busy_sig.get_untracked().is_empty() {
                 return;
             }
             let raw_url: String = url_input_sig.get_untracked().trim().to_string();
             if raw_url.is_empty() {
-                let _: bool = notice_sig.set((true, SKILLS_ERR_EMPTY_URL.to_string()));
+                let _: bool =
+                    notice_sig.set((true, t(card_loc, I18N_KEY_SKILLS_ERR_EMPTY_URL).to_string()));
                 return;
             }
             let target_scope: SkillInstallScope =
@@ -1251,8 +1351,10 @@ pub(crate) fn render_skills_manager_section(
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let store: DotAgentsSkillStore = skill_store_for_state(&st_fetch);
-                let _: bool = busy_sig.set(SKILLS_MSG_FETCHING_REMOTE.to_string());
-                let _: bool = notice_sig.set((false, SKILLS_MSG_FETCHING_REMOTE.to_string()));
+                let fetching_msg: String =
+                    t(card_loc, I18N_KEY_SKILLS_MSG_FETCHING_REMOTE).to_string();
+                let _: bool = busy_sig.set(fetching_msg.clone());
+                let _: bool = notice_sig.set((false, fetching_msg));
                 let (tx, rx): SkillFetchChannel = channel();
                 let _: JoinHandle<()> = spawn(move || {
                     let res: Result<SkillFetchOutcome, String> =
@@ -1260,8 +1362,8 @@ pub(crate) fn render_skills_manager_section(
                     let _: Result<(), SendError<Result<SkillFetchOutcome, String>>> = tx.send(res);
                 });
                 schedule_fetch_poll(
+                    (ctx_fetch.clone(), st_fetch.clone()),
                     rx,
-                    st_fetch.clone(),
                     refresh_rev,
                     conflict_sig,
                     busy_sig,
@@ -1271,14 +1373,18 @@ pub(crate) fn render_skills_manager_section(
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _: (SkillInstallScope, &AgentClientState) = (target_scope, &st_fetch);
-                let _: bool = notice_sig.set((true, SKILLS_ERR_WASM_FETCH.to_string()));
+                let _: (&Context, SkillInstallScope, &AgentClientState) =
+                    (&ctx_fetch, target_scope, &st_fetch);
+                let _: bool = notice_sig.set((
+                    true,
+                    t(card_loc, I18N_KEY_SKILLS_ERR_WASM_FETCH).to_string(),
+                ));
             }
         };
         let fetch_lbl: &str = if is_busy {
-            SKILLS_BTN_FETCHING
+            t(card_loc, I18N_KEY_SKILLS_BTN_FETCHING)
         } else {
-            SKILLS_BTN_FETCH
+            t(card_loc, I18N_KEY_SKILLS_BTN_FETCH)
         };
         let fetch_btn_style: Style = style! {
             Width::Size(Length::FitContent)
@@ -1310,7 +1416,7 @@ pub(crate) fn render_skills_manager_section(
     let url_field_input: NodeId = view! {
         EuvInput {
             value: url_input_sig
-            placeholder: SKILLS_URL_PLACEHOLDER.to_string()
+            placeholder: t(card_loc, I18N_KEY_SKILLS_URL_PLACEHOLDER).to_string()
             tokens: tokens
             trailing: fetch_slot
         }
@@ -1334,7 +1440,7 @@ pub(crate) fn render_skills_manager_section(
         };
         let alert: NodeId = view! {
             EuvAlert {
-                title: SKILLS_NOTICE_TITLE.to_string()
+                title: t(card_loc, I18N_KEY_SKILLS_NOTICE_TITLE).to_string()
                 description: msg
                 tone: tone
                 tokens: live_tok
@@ -1408,8 +1514,8 @@ pub(crate) fn render_skills_manager_section(
         if items.is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
-                    title: SKILLS_EMPTY_TITLE.to_string()
-                    description: SKILLS_EMPTY_DESC.to_string()
+                    title: t(card_loc, I18N_KEY_SKILLS_MGR_EMPTY_TITLE).to_string()
+                    description: t(card_loc, I18N_KEY_SKILLS_MGR_EMPTY_DESC).to_string()
                     tokens: live_tok
                 }
             };
@@ -1451,6 +1557,7 @@ pub(crate) fn render_skills_manager_section(
         Text::Color(pal.get_foreground())
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(120.0))
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
@@ -1484,8 +1591,8 @@ pub(crate) fn render_skills_manager_section(
         Space::Gap(Length::Number(SPACE_SM))
         Flex::Shrink(FlexFactor::None)
     };
-    let skills_loc: AppLocale = state.active_locale_untracked();
-    let skills_mgr_title: &str = t(skills_loc, I18N_KEY_SKILLS_MGR_TITLE);
+    let skills_mgr_title: &str = t(card_loc, I18N_KEY_SKILLS_MGR_TITLE);
+    let skills_mgr_sub: &str = t(card_loc, I18N_KEY_SKILLS_MGR_SUB);
     view! {
         column {
             style: root_style
@@ -1501,7 +1608,7 @@ pub(crate) fn render_skills_manager_section(
                 }
                 text {
                     style: subtitle_style
-                    { SKILLS_MGR_SUBTITLE }
+                    { skills_mgr_sub }
                 }
                 { add_bar_row }
                 { notice_host }

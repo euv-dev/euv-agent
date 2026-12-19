@@ -463,9 +463,41 @@ where
     }
     if let Some(file) = dest_file {
         file.flush()
+            .and_then(|()| file.sync_all())
             .map_err(|err: io::Error| format!("flush streamed download failed: {err}"))?;
     }
     Ok(mem_buf)
+}
+
+/// Selects the appropriate HTTP `Accept` header for `url`, avoiding GitHub JSON negotiation on binary/download URLs.
+///
+/// # Arguments
+///
+/// - `&str` - Target request URL for the current hop.
+/// - `bool` - `true` when streaming directly to a destination file on disk.
+///
+/// # Returns
+///
+/// - `&'static str` - Appropriate `Accept` media-type header value.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn select_stream_get_accept(url: &str, is_file_download: bool) -> &'static str {
+    let is_github_api: bool =
+        url.contains(STREAM_GET_GITHUB_API_HOST) || url.contains(STREAM_GET_GITHUB_API_MARKER);
+    if is_github_api && url.contains(STREAM_GET_ASSETS_MARKER) {
+        return if is_file_download {
+            HTTP_ACCEPT_GITHUB_ASSET
+        } else {
+            HTTP_ACCEPT_GITHUB_JSON
+        };
+    }
+    if is_file_download || url.contains(STREAM_GET_DOWNLOAD_MARKER) {
+        return HTTP_ACCEPT_ANY;
+    }
+    if is_github_api || url.contains(STREAM_GET_RELEASES_MARKER) {
+        return HTTP_ACCEPT_GITHUB_JSON;
+    }
+    HTTP_ACCEPT_ANY
 }
 
 /// Streams an HTTP/HTTPS `GET` request directly to `dest_path` (atomically via a sibling `.part` file) or into memory, reusing the crate's TLS/socket stack and following redirects.
@@ -492,12 +524,8 @@ pub(crate) fn stream_http_get(
     if cancel_flag.load(Ordering::Acquire) {
         return Err(HTTP_ERR_CANCELLED.to_string());
     }
-    let accept_val: &str = if dest_path.is_none() && url.contains(STREAM_GET_GITHUB_API_MARKER) {
-        HTTP_ACCEPT_GITHUB_JSON
-    } else {
-        HTTP_ACCEPT_ANY
-    };
     if has_http_proxy_env() {
+        let accept_val: &str = select_stream_get_accept(url, dest_path.is_some());
         let client: HttpClient = HttpClient::builder()
             .timeout(STREAM_GET_PROXY_TIMEOUT_SECS.saturating_mul(1_000))
             .connect_timeout(STREAM_GET_CONNECT_TIMEOUT_SECS.saturating_mul(1_000))
@@ -531,6 +559,7 @@ pub(crate) fn stream_http_get(
             return Err(HTTP_ERR_CANCELLED.to_string());
         }
         let parsed: ParsedStreamUrl = parse_stream_http_url(&current_url)?;
+        let accept_val: &str = select_stream_get_accept(&current_url, dest_path.is_some());
         let mut stream: LiveHttpStream = connect_live_http_stream(
             &parsed,
             Duration::from_secs(STREAM_GET_CONNECT_TIMEOUT_SECS),
@@ -574,7 +603,17 @@ pub(crate) fn stream_http_get(
             let Some(location) = headers.get(HTTP_HEADER_LOCATION) else {
                 return Err(HTTP_ERR_MISSING_REDIRECT_LOCATION.to_string());
             };
-            current_url = resolve_stream_redirect_url(&parsed, location);
+            let loc_trimmed: &str = location.trim();
+            current_url = if loc_trimmed.starts_with(STREAM_GET_PROTOCOL_REL_PREFIX) {
+                let scheme: &str = if parsed.is_https {
+                    STREAM_GET_SCHEME_HTTPS
+                } else {
+                    STREAM_GET_SCHEME_HTTP
+                };
+                format!("{scheme}:{loc_trimmed}")
+            } else {
+                resolve_stream_redirect_url(&parsed, loc_trimmed)
+            };
             continue;
         }
         let is_chunked: bool = headers
@@ -640,7 +679,21 @@ pub(crate) fn stream_http_get(
                 let _: io::Result<()> = fs::remove_file(&part_path);
                 return Err(err);
             }
-            fs::rename(&part_path, target).map_err(|err: io::Error| {
+            let rename_res: io::Result<()> = match fs::rename(&part_path, target) {
+                Ok(()) => Ok(()),
+                Err(first_err) => {
+                    #[cfg(windows)]
+                    {
+                        let _: io::Result<()> = fs::remove_file(target);
+                        fs::rename(&part_path, target).or(Err(first_err))
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        Err(first_err)
+                    }
+                }
+            };
+            rename_res.map_err(|err: io::Error| {
                 let _: io::Result<()> = fs::remove_file(&part_path);
                 format!("commit streamed download failed: {err}")
             })?;

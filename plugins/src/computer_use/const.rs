@@ -49,6 +49,24 @@ pub const TOOL_COMPUTER_USE_ACT: &str = "computer_use_act";
 /// LLM tool description for `computer_use_act`.
 pub const TOOL_COMPUTER_USE_ACT_DESC: &str = "Execute a native OS accessibility action (press, focus, blur, toggle, select, expand, collapse, show_menu, increment, decrement, scroll_into_view, activate, set_value, type_text) on an element matched by selector.";
 
+/// LLM tool name executing a sequential batch of accessibility actions with stop-on-first-failure.
+pub const TOOL_COMPUTER_USE_BATCH: &str = "computer_use_batch";
+
+/// LLM tool description for `computer_use_batch`.
+pub const TOOL_COMPUTER_USE_BATCH_DESC: &str = "Execute a sequential list of native OS accessibility actions with stop-on-first-failure, 3-boundary safety escalation (auth, payment, irreversible), and a trailing semantic accessibility diff.";
+
+/// LLM tool name computing a bounds-clamped magnified crop rectangle with reverse coordinate mapping.
+pub const TOOL_COMPUTER_USE_ZOOM: &str = "computer_use_zoom";
+
+/// LLM tool description for `computer_use_zoom`.
+pub const TOOL_COMPUTER_USE_ZOOM_DESC: &str = "Compute a bounds-clamped magnified crop rectangle (1x-4x) and source-coordinate mapping for inspecting fine-grained UI controls.";
+
+/// Short tool-name alias accepted for `computer_use_batch`.
+pub const TOOL_COMPUTER_BATCH_ALIAS: &str = "computer_batch";
+
+/// Short tool-name alias accepted for `computer_use_zoom`.
+pub const TOOL_COMPUTER_ZOOM_ALIAS: &str = "computer_zoom";
+
 /// JSON Schema for `computer_use_inspect_tree`.
 pub const SCHEMA_COMPUTER_USE_INSPECT_TREE: &str = r#"{"type":"object","properties":{"app_name":{"type":"string","description":"Exact desktop application name; omit to inspect foreground app."},"pid":{"type":"integer","description":"Optional process ID of the target application."},"max_depth":{"type":"integer","description":"Maximum tree depth (1-16, default 6)."},"max_nodes":{"type":"integer","description":"Maximum captured nodes (1-300, default 120)."}}}"#;
 
@@ -56,7 +74,13 @@ pub const SCHEMA_COMPUTER_USE_INSPECT_TREE: &str = r#"{"type":"object","properti
 pub const SCHEMA_COMPUTER_USE_FIND_ELEMENTS: &str = r#"{"type":"object","properties":{"app_name":{"type":"string","description":"Exact desktop application name; omit to search foreground app."},"pid":{"type":"integer","description":"Optional process ID of the target application."},"selector":{"type":"string","description":"CSS-like accessibility selector (e.g. button[name='OK'], text_field[name*='Search'])."},"limit":{"type":"integer","description":"Maximum returned elements (1-100, default 30)."}},"required":["selector"]}"#;
 
 /// JSON Schema for `computer_use_act`.
-pub const SCHEMA_COMPUTER_USE_ACT: &str = r#"{"type":"object","properties":{"app_name":{"type":"string","description":"Exact desktop application name; omit to act on foreground app."},"pid":{"type":"integer","description":"Optional process ID of the target application."},"selector":{"type":"string","description":"CSS-like accessibility selector matching the target control."},"action":{"type":"string","enum":["press","focus","blur","toggle","select","expand","collapse","show_menu","increment","decrement","scroll_into_view","activate","set_value","type_text"],"description":"Native OS accessibility action to execute."},"value":{"type":"string","description":"Text payload required for set_value and type_text actions."}},"required":["selector","action"]}"#;
+pub const SCHEMA_COMPUTER_USE_ACT: &str = r#"{"type":"object","properties":{"app_name":{"type":"string","description":"Exact desktop application name; omit to act on foreground app."},"pid":{"type":"integer","description":"Optional process ID of the target application."},"selector":{"type":"string","description":"CSS-like accessibility selector matching the target control."},"ref":{"type":"string","description":"Optional compact snapshot ref (e.g. e3) resolved when selector is omitted."},"action":{"type":"string","enum":["press","focus","blur","toggle","select","expand","collapse","show_menu","increment","decrement","scroll_into_view","activate","set_value","type_text"],"description":"Native OS accessibility action to execute."},"value":{"type":"string","description":"Text payload required for set_value and type_text actions."},"confirmed":{"type":"boolean","description":"Set true only after explicit user confirmation of a safety boundary escalation."}},"required":["action"]}"#;
+
+/// JSON Schema for `computer_use_batch`.
+pub const SCHEMA_COMPUTER_USE_BATCH: &str = r#"{"type":"object","properties":{"app_name":{"type":"string","description":"Exact desktop application name; omit to target foreground app."},"pid":{"type":"integer","description":"Optional process ID of the target application."},"steps":{"type":"array","description":"Ordered accessibility steps executed sequentially with stop-on-first-failure.","items":{"type":"object","properties":{"selector":{"type":"string"},"ref":{"type":"string"},"action":{"type":"string"},"value":{"type":"string"},"wait_ms":{"type":"integer"},"confirmed":{"type":"boolean"}},"required":["action"]}},"max_depth":{"type":"integer","description":"Optional post-batch capture depth (1-16)."},"max_nodes":{"type":"integer","description":"Optional post-batch capture node budget (1-300)."}},"required":["steps"]}"#;
+
+/// JSON Schema for `computer_use_zoom`.
+pub const SCHEMA_COMPUTER_USE_ZOOM: &str = r#"{"type":"object","properties":{"x":{"type":"integer","description":"Crop left offset in source pixels."},"y":{"type":"integer","description":"Crop top offset in source pixels."},"width":{"type":"integer","description":"Crop width in source pixels (0 selects remaining width)."},"height":{"type":"integer","description":"Crop height in source pixels (0 selects remaining height)."},"frame_width":{"type":"integer","description":"Total source frame width in pixels (> 0)."},"frame_height":{"type":"integer","description":"Total source frame height in pixels (> 0)."},"scale":{"type":"integer","description":"Integer magnification factor (1-4)."}},"required":["frame_width","frame_height"]}"#;
 
 /// Default maximum accessibility tree capture depth.
 pub const DEFAULT_CU_MAX_DEPTH: usize = 6;
@@ -79,6 +103,27 @@ pub const MAX_CU_FIND_LIMIT: usize = 100;
 /// Maximum UTF-8 characters preserved per element text field in snapshots.
 pub const MAX_CU_FIELD_CHARS: usize = 160;
 
+/// Default maximum `(pid, window_key)` accessibility snapshots retained in memory for semantic diffing.
+pub const DEFAULT_CU_SNAPSHOT_CACHE_CAP: usize = 8;
+
+/// Default maximum lines emitted by a single semantic accessibility diff before truncation.
+pub const DEFAULT_CU_DIFF_MAX_LINES: usize = 120;
+
+/// Maximum UTF-8 characters preserved for inline values in compact 1-line accessibility trees.
+pub const MAX_CU_COMPACT_VALUE_CHARS: usize = 80;
+
+/// Minimum integer magnification factor accepted by `computer_use_zoom`.
+pub const CU_ZOOM_MIN_SCALE: u32 = 1;
+
+/// Maximum integer magnification factor accepted by `computer_use_zoom`.
+pub const CU_ZOOM_MAX_SCALE: u32 = 4;
+
+/// Maximum output edge in pixels permitted by `computer_use_zoom`.
+pub const CU_ZOOM_MAX_EDGE_PX: u32 = 2048;
+
+/// Machine-readable status string emitted when a 3-boundary safety escalation pauses an action.
+pub const CU_STATUS_REQUIRES_CONFIRMATION: &str = "requires_confirmation";
+
 pub(crate) const CU_SUBCMD_APPS: &str = "apps";
 pub(crate) const CU_SUBCMD_STATUS: &str = "status";
 pub(crate) const CU_SUBCMD_TREE: &str = "tree";
@@ -93,6 +138,18 @@ pub(crate) const CU_JSON_KEY_VALUE: &str = "value";
 pub(crate) const CU_JSON_KEY_MAX_DEPTH: &str = "max_depth";
 pub(crate) const CU_JSON_KEY_MAX_NODES: &str = "max_nodes";
 pub(crate) const CU_JSON_KEY_LIMIT: &str = "limit";
+pub(crate) const CU_JSON_KEY_STEPS: &str = "steps";
+pub(crate) const CU_JSON_KEY_REF: &str = "ref";
+pub(crate) const CU_JSON_KEY_REF_ID: &str = "ref_id";
+pub(crate) const CU_JSON_KEY_WAIT_MS: &str = "wait_ms";
+pub(crate) const CU_JSON_KEY_X: &str = "x";
+pub(crate) const CU_JSON_KEY_Y: &str = "y";
+pub(crate) const CU_JSON_KEY_WIDTH: &str = "width";
+pub(crate) const CU_JSON_KEY_HEIGHT: &str = "height";
+pub(crate) const CU_JSON_KEY_FRAME_WIDTH: &str = "frame_width";
+pub(crate) const CU_JSON_KEY_FRAME_HEIGHT: &str = "frame_height";
+pub(crate) const CU_JSON_KEY_SCALE: &str = "scale";
+pub(crate) const CU_JSON_KEY_CONFIRMED: &str = "confirmed";
 
 pub(crate) const CU_ACT_PRESS: &str = "press";
 pub(crate) const CU_ACT_CLICK: &str = "click";
@@ -147,8 +204,75 @@ pub(crate) const CU_DELIMITER_PIPE: &str = "|";
 pub(crate) const CU_DASH: &str = "-";
 pub(crate) const CU_ERR_EMPTY_SELECTOR: &str = "Selector must not be empty.";
 pub(crate) const CU_ACTION_JOIN_SEP: &str = ", ";
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) const CU_ELLIPSIS: &str = "...";
+pub(crate) const CU_REF_PREFIX: &str = "e";
+pub(crate) const CU_COMPACT_DECISION_STATES: &[&str] = &[
+    "disabled", "checked", "expanded", "selected", "focused", "required", "readonly", "password",
+];
+pub(crate) const CU_BOUNDARY_AUTH_KEYWORDS: &[&str] = &[
+    "password",
+    "passcode",
+    "secure_text_field",
+    "otp",
+    "2fa",
+    "mfa",
+    "sign in",
+    "signin",
+    "log in",
+    "login",
+    "authenticate",
+    "oauth",
+    "verify identity",
+];
+pub(crate) const CU_BOUNDARY_PAYMENT_KEYWORDS: &[&str] = &[
+    "pay now",
+    "payment",
+    "checkout",
+    "check out",
+    "purchase",
+    "buy now",
+    "place order",
+    "credit card",
+    "card number",
+    "cvv",
+    "cvc",
+    "billing",
+    "subscribe",
+    "wire transfer",
+    "send money",
+    "transfer funds",
+];
+pub(crate) const CU_BOUNDARY_IRREVERSIBLE_KEYWORDS: &[&str] = &[
+    "delete",
+    "remove permanently",
+    "erase",
+    "wipe",
+    "destroy",
+    "terminate",
+    "drop table",
+    "submit",
+    "publish",
+    "send email",
+    "send message",
+    "confirm order",
+    "revoke",
+    "uninstall",
+    "reset factory",
+    "overwrite",
+];
+pub(crate) const CU_ERR_EMPTY_BATCH: &str = "Batch steps must not be empty.";
+pub(crate) const CU_ERR_INVALID_ZOOM_FRAME: &str =
+    "Zoom frame_width and frame_height must both be greater than zero.";
+pub(crate) const CU_ERR_UNKNOWN_REF: &str = "Unknown accessibility ref in cached snapshot.";
+pub(crate) const CU_ERR_INVALID_ARGS_JSON: &str = "Invalid JSON arguments object.";
+pub(crate) const CU_ERR_MISSING_STEPS: &str = "Missing `steps` array argument.";
+pub(crate) const CU_BOUNDARY_REASON_AUTH: &str =
+    "Target crosses authentication boundary; explicit user confirmation required.";
+pub(crate) const CU_BOUNDARY_REASON_PAYMENT: &str =
+    "Target crosses payment boundary; explicit user confirmation required.";
+pub(crate) const CU_BOUNDARY_REASON_IRREVERSIBLE: &str =
+    "Target crosses irreversible submit or delete boundary; explicit user confirmation required.";
+pub(crate) const CU_STEP_OK_MSG: &str = "Executed.";
 #[cfg(target_os = "macos")]
 pub(crate) const CU_MACOS_PERM_HINT: &str = "Permission denied: macOS Accessibility trust is not active for this process. Open System Settings -> Privacy & Security -> Accessibility and enable Euv Agent (or the terminal/launcher hosting it). If it is already toggled ON after reinstalling or updating, remove the stale entry with '-' and re-add it with '+', then retry.";
 #[cfg(target_os = "macos")]

@@ -972,13 +972,14 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         let surface_bg: Color = lp.get_background();
         let vsc: VscodeExplorerPalette =
             VscodeExplorerPalette::eva_defaults(mode).with_surface_bg(surface_bg, mode);
+        let exp_loc: AppLocale = st_pane.active_locale_untracked();
         let st_refresh: AgentClientState = st_pane.clone();
         let on_refresh = move |_: &Event| {
             st_refresh.refresh_workspace_tree();
         };
         let refresh_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Refresh,
-            EXP_BTN_REFRESH,
+            t(exp_loc, I18N_KEY_EXPLORER_BTN_REFRESH),
             SHELL_ICON_BTN_SIZE_PX,
             live_tok,
             on_refresh,
@@ -1005,7 +1006,6 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             Paint::Background(vsc.get_sidebar_bg())
             Flex::Shrink(FlexFactor::None)
         };
-        let exp_loc: AppLocale = st_pane.active_locale_untracked();
         let exp_title: &str = t(exp_loc, I18N_KEY_EXPLORER_TITLE);
         let top_bar: NodeId = view! {
             row {
@@ -1128,7 +1128,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             row {
                 style: section_hdr_style
                 role: A11yRole::Button
-                a11y_label: EXP_WS_A11Y_SWITCH.to_string()
+                a11y_label: t(exp_loc, I18N_KEY_EXPLORER_A11Y_SWITCH_WS).to_string()
                 on_click: on_switch_workspace
                 canvas {
                     style: section_icon_style
@@ -1191,8 +1191,8 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             if is_empty_tree {
                 let empty: NodeId = view! {
                     EuvEmpty {
-                        title: MSG_EMPTY_WORKSPACE.to_string()
-                        description: EXP_EMPTY_DESC.to_string()
+                        title: t(exp_loc, I18N_KEY_EXPLORER_EMPTY_WORKSPACE).to_string()
+                        description: t(exp_loc, I18N_KEY_EXPLORER_EMPTY_DESC).to_string()
                         tokens: live_tok
                     }
                 };
@@ -1213,10 +1213,11 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                     Text::Color(vsc.get_muted_fg())
                     Space::Padding(Edges::all(SPACE_SM))
                 };
+                let no_match_lbl: &str = t(exp_loc, I18N_KEY_EXPLORER_NO_MATCHES);
                 let no_match: NodeId = view! {
                     text {
                         style: no_match_style
-                        { EXP_TREE_NO_MATCHES }
+                        { no_match_lbl }
                     }
                 };
                 return vec![no_match];
@@ -1302,7 +1303,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             let footer_text: String = selected_path_sig
                 .get()
                 .filter(|s: &String| !s.is_empty())
-                .unwrap_or_else(|| EXP_FOOTER_NO_FILE.to_string());
+                .unwrap_or_else(|| t(exp_loc, I18N_KEY_EXPLORER_FOOTER).to_string());
             let txt_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(11.0))
@@ -1479,10 +1480,11 @@ pub(crate) fn render_code_editor_surface(
             .as_ref()
             .is_some_and(|d: &FileDiffPayload| d.get_old_text() != d.get_new_text());
         let Some(preview) = preview_sig.get() else {
+            let stage_loc: AppLocale = st_stage.active_locale_untracked();
             let st_close_empty: AgentClientState = st_stage.clone();
             let empty_close_btn: NodeId = mount_icon_action_btn(
                 AppIconGlyph::Close,
-                EXP_BTN_CLOSE_MODAL,
+                t(stage_loc, I18N_KEY_EXPLORER_CLOSE),
                 SHELL_ICON_BTN_SIZE_PX,
                 live_tok,
                 move |_: &Event| {
@@ -1499,7 +1501,6 @@ pub(crate) fn render_code_editor_surface(
                 Paint::Background(lp.get_card())
                 Flex::Shrink(FlexFactor::None)
             };
-            let stage_loc: AppLocale = st_stage.active_locale_untracked();
             let empty: NodeId = view! {
                 EuvEmpty {
                     title: t(stage_loc, I18N_KEY_EXPLORER_EMPTY_TITLE).to_string()
@@ -1538,7 +1539,7 @@ pub(crate) fn render_code_editor_surface(
                 let st_close_preview: AgentClientState = st_stage.clone();
                 header_actions.push(EuvCodeBlockAction::icon(
                     EuvIconName::Close,
-                    EXP_BTN_CLOSE_MODAL.to_string(),
+                    t(stage_loc, I18N_KEY_EXPLORER_CLOSE).to_string(),
                     move |_: &Event| {
                         st_close_preview.close_overlay(OverlayLayer::CodeViewer);
                     },
@@ -1599,7 +1600,7 @@ pub(crate) fn render_code_editor_surface(
                 let st_close_diff: AgentClientState = st_stage.clone();
                 let diff_close_btn: NodeId = mount_icon_action_btn(
                     AppIconGlyph::Close,
-                    EXP_BTN_CLOSE_MODAL,
+                    t(stage_loc, I18N_KEY_EXPLORER_CLOSE),
                     SHELL_ICON_BTN_SIZE_PX,
                     live_tok,
                     move |_: &Event| {
@@ -1650,8 +1651,16 @@ pub(crate) fn render_code_editor_surface(
                         old_text: diff.get_old_text().clone()
                         new_text: diff.get_new_text().clone()
                         tokens: live_tok
-                        old_title: format!("{DIFF_HEADER_BEFORE} ({})", diff.get_rel_path())
-                        new_title: format!("{DIFF_HEADER_AFTER} ({})", diff.get_rel_path())
+                        old_title: format!(
+                            "{} ({})",
+                            t(stage_loc, I18N_KEY_COMMON_BEFORE),
+                            diff.get_rel_path()
+                        )
+                        new_title: format!(
+                            "{} ({})",
+                            t(stage_loc, I18N_KEY_COMMON_AFTER),
+                            diff.get_rel_path()
+                        )
                         mode: DiffViewMode::Unified
                         fill_height: true
                         style: diff_item_style
@@ -1774,6 +1783,7 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
         Paint::Background(pal.get_background())
         Layout::Overflow(Overflow::Hidden)
     };
+    let modal_loc: AppLocale = state.active_locale_untracked();
     let mut page_node: NodeId = NodeId::default();
     let backdrop: NodeId = view! {
         portal {
@@ -1782,7 +1792,7 @@ pub(crate) fn render_code_viewer_modal(state: &AgentClientState, tokens: ThemeTo
                 node_ref: page_node
                 style: page_style
                 role: A11yRole::Dialog
-                a11y_label: EXP_CODE_MODAL_A11Y.to_string()
+                a11y_label: t(modal_loc, I18N_KEY_EXPLORER_A11Y_CODE_MODAL).to_string()
                 { surface }
             }
         }
@@ -1940,7 +1950,7 @@ pub(crate) fn render_mobile_files_drawer(state: &AgentClientState, tokens: Theme
         OverlayLayer::MobileFilesDrawer,
         (
             t(loc, I18N_KEY_SHELL_DRAWER_FILES),
-            EXP_MOBILE_FILES_A11Y,
+            t(loc, I18N_KEY_EXPLORER_A11Y_MOBILE_FILES),
             EXP_MOBILE_FILES_OVERLAY_NAME,
         ),
         tree_body,

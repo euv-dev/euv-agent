@@ -887,6 +887,7 @@ fn voice_download_parallel_options_worker_failures_and_dir_errors() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn voice_download_parallel_options_redirects_and_curl_fallback() {
+    let _hook_guard: MutexGuard<'static, ()> = super::super::voice::r#fn::lock_voice_native_hooks();
     let (addr, stop, handle): (SocketAddr, Arc<AtomicBool>, JoinHandle<()>) = spawn_loopback_server(
         move |_: usize, head: &str, _: &str, stream: &mut TcpStream| {
             let first: &str = head.lines().next().unwrap_or("");
@@ -1849,6 +1850,7 @@ fn voice_engine_warmup_prewarm_and_download_dedup_wait() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn voice_engine_speak_with_fallback_cancellation_and_errors() {
+    let _hook_guard: MutexGuard<'static, ()> = super::super::voice::r#fn::lock_voice_native_hooks();
     let dir: PathBuf = make_temp_dir("voice-speak-fb-cov");
     let mut cfg: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = cfg.set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string());
@@ -1914,6 +1916,7 @@ fn voice_engine_speak_with_fallback_cancellation_and_errors() {
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 #[test]
 fn voice_engine_mic_recording_lifecycle_and_stop_branches() {
+    let _hook_guard: MutexGuard<'static, ()> = super::super::voice::r#fn::lock_voice_native_hooks();
     let dir: PathBuf = make_temp_dir("voice-mic-cov");
     let mut cfg: VoiceConfig = VoiceConfig::default();
     let _: &mut VoiceConfig = cfg.set_active_stt_model_id(VOICE_MODEL_ID_API_STT.to_string());
@@ -2036,6 +2039,7 @@ fn voice_engine_mic_recording_lifecycle_and_stop_branches() {
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 #[test]
 fn voice_engine_mic_recording_sigint_timeout_kills_stalled_child() {
+    let _hook_guard: MutexGuard<'static, ()> = super::super::voice::r#fn::lock_voice_native_hooks();
     let dir: PathBuf = make_temp_dir("voice-mic-timeout-cov");
     let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), dir.clone());
     {

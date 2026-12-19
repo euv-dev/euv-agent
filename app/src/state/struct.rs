@@ -417,6 +417,9 @@ pub struct AgentClientState {
     /// Reactive status notice shown inside the Model Configuration modal.
     #[get(type(copy))]
     pub(crate) model_status_notice: Signal<String>,
+    /// Whether the active Model Configuration status notice represents an error condition.
+    #[get(type(copy))]
+    pub(crate) model_status_is_error: Signal<bool>,
     /// Legacy test-shim ingress slot automatically adopted into `active_thread_runs` for the active thread.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
@@ -566,6 +569,10 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) shared_config_export: SharedConfigExportSlot,
+    /// Thread-safe shared slot mirroring the active thread's committed [`FrozenPromptSnapshot`] for background sub-agent prefix sharing.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) shared_active_prompt_snapshot: SharedPromptSnapshotSlot,
     /// Visibility signal for the `+` New Chat Target Picker popover (`Local` vs paired PCs).
     #[get(type(copy))]
     pub(crate) new_chat_target_picker_open: Signal<bool>,
@@ -888,6 +895,9 @@ pub struct AgentClientState {
     /// Latest human-readable status or error notice scoped strictly to Chat toolbar Dictate and Speak controls.
     #[get(type(copy))]
     pub(crate) voice_notice: Signal<String>,
+    /// Whether the active Chat toolbar voice notice represents an error condition.
+    #[get(type(copy))]
+    pub(crate) voice_notice_is_error: Signal<bool>,
     /// Latest human-readable model download, runtime install, or model selection notice scoped strictly to Voice Studio.
     #[get(type(copy))]
     pub(crate) voice_studio_notice: Signal<String>,
@@ -969,6 +979,19 @@ pub struct AgentClientState {
     /// Reactive list of registered remote A2A peers displayed in Settings Peer tab.
     #[get(type(copy))]
     pub(crate) a2a_peers: Signal<Vec<A2aPeerProfile>>,
+    /// Thread-safe MCP JSON-RPC 2.0 client manager shared across background tool discovery probes.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) mcp_client: McpClientManager,
+    /// Explicit MCP server specifications imported from full-configuration transfer envelopes.
+    #[get(type(copy))]
+    pub(crate) configured_mcp_servers: Signal<Vec<McpServerSpec>>,
+    /// Sorted tool names discovered asynchronously per MCP server via `McpClientManager::discover_server_tools`.
+    #[get(type(copy))]
+    pub(crate) mcp_discovered_tools: Signal<BTreeMap<String, Vec<String>>>,
+    /// Latest non-empty probe error diagnostic per MCP server.
+    #[get(type(copy))]
+    pub(crate) mcp_probe_errors: Signal<BTreeMap<String, String>>,
     /// Whether the local A2A server is currently listening.
     #[get(type(copy))]
     pub(crate) a2a_server_running: Signal<bool>,
@@ -1111,6 +1134,10 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) threads_persist_dirty: Rc<Cell<bool>>,
+    /// Tracks whether a prior unified `config.json` persist failed and must be retried on the next lifecycle flush.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) config_persist_dirty: Rc<Cell<bool>>,
     /// Timestamp of the last completed `threads.json` flush enforcing the `>= 500ms` debounce window.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
@@ -1179,6 +1206,9 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) sandbox_engine: SandboxEngine,
+    /// Monotonic reactive revision counter bumped whenever the sandbox policy, workspace root, or audit log changes.
+    #[get(type(copy))]
+    pub(crate) sandbox_revision: Signal<u64>,
     /// Optional active or checkpoint-restored DAG workflow orchestrator for `/plan`, `/run workflow`, and `/cancel`.
     #[debug(skip)]
     #[get(skip)]
@@ -1197,6 +1227,23 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) last_followup_user_tokens: Rc<RefCell<BTreeMap<String, u64>>>,
+    /// Per-thread monotonic mutation generation bumped on clear, rollback, and compaction to discard stale background summaries.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) session_mutation_generations: Rc<RefCell<BTreeMap<String, u64>>>,
+    /// Ready background LLM compaction summaries staged per thread for atomic turn-boundary swap.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) staged_async_compactions: StagedAsyncCompactionMap,
+    /// Pending child-run token and cost billing records captured from completed [`HandoverReport`] payloads.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) pending_subagent_billing: PendingSubAgentBillingQueue,
+    /// Active background LLM compaction worker channels keyed by `thread_id`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) in_flight_async_compactions: InFlightAsyncCompactionMap,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.
@@ -1269,4 +1316,59 @@ pub(crate) struct AsyncWorkspaceTreeRefresh {
     pub(crate) git_statuses: BTreeMap<String, VscodeGitStatus>,
     /// Optional diagnostic error message if the remote or local scan failed.
     pub(crate) error_message: Option<String>,
+}
+
+/// Completed asynchronous background LLM compaction summary staged for atomic application at the next turn boundary.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StagedAsyncCompaction {
+    /// Expected `session_mutation_generations` value when this summary was computed.
+    pub(crate) session_generation: u64,
+    /// Number of leading thread messages summarized by `summary_markdown`.
+    pub(crate) archived_count: usize,
+    /// Identifier of the final message included in the summarized prefix (`messages[archived_count - 1]`).
+    pub(crate) archived_last_msg_id: String,
+    /// Bounded Markdown handover summary produced by the background LLM call.
+    pub(crate) summary_markdown: String,
+    /// Compaction trigger label logged and recorded in the archived transcript segment.
+    pub(crate) trigger_label: String,
+}
+
+/// Exact child sub-agent usage telemetry captured from a completed [`HandoverReport`] for analytics attribution.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PendingSubAgentBilling {
+    /// Sub-agent roster name used to match the completed [`AsyncSubAgentTaskRecord`].
+    pub(crate) agent_name: String,
+    /// Configured provider display name used for the child run.
+    pub(crate) provider_name: String,
+    /// Resolved upstream model identifier used for the child run.
+    pub(crate) model_id: String,
+    /// Total input/prompt tokens reported by the child turn.
+    pub(crate) input_tokens: u64,
+    /// Server-reported prompt-cache read tokens for the child turn.
+    pub(crate) cached_tokens: u64,
+    /// Total output/completion tokens reported by the child turn.
+    pub(crate) output_tokens: u64,
+    /// Upstream model request count executed by the child turn.
+    pub(crate) request_count: u32,
+    /// Transient retry count executed by the child turn.
+    pub(crate) retry_count: u32,
+    /// Wall-clock duration in milliseconds reported by the child turn.
+    pub(crate) duration_ms: u64,
+    /// Estimated monetary cost computed from the worker model's configured pricing table.
+    pub(crate) estimated_cost: f64,
+}
+
+/// In-flight background LLM compaction worker handle polled non-blockingly on the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct InFlightAsyncCompaction {
+    /// Expected `session_mutation_generations` value when this job started.
+    pub(crate) session_generation: u64,
+    /// Number of leading thread messages sent for summarization.
+    pub(crate) archived_count: usize,
+    /// Identifier of the final message included in the summarized prefix.
+    pub(crate) archived_last_msg_id: String,
+    /// Cooperative cancellation flag set if the thread clears, rolls back, or compacts synchronously.
+    pub(crate) cancel_flag: Arc<AtomicBool>,
+    /// One-shot receiver delivering the background summary text or diagnostic error.
+    pub(crate) rx: Receiver<Result<String, String>>,
 }

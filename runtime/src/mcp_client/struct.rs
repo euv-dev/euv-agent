@@ -8,8 +8,10 @@ pub(crate) struct PooledStdioSession {
     pub(crate) child: Child,
     /// Writable standard input pipe framing newline-delimited JSON-RPC messages.
     pub(crate) stdin: ChildStdin,
-    /// Buffered standard output reader scanning JSON-RPC response lines.
-    pub(crate) reader: BufReader<ChildStdout>,
+    /// Channel delivering parsed JSON-RPC messages or framing errors from the background stdout reader.
+    pub(crate) responses: UnboundedReceiver<Result<Value, String>>,
+    /// Bounded trailing stderr buffer retained for error diagnostics (strictly `tokio::sync::RwLock`).
+    pub(crate) stderr_tail: Arc<RwLock<Vec<u8>>>,
     /// Next monotonic JSON-RPC request identifier issued over this session.
     pub(crate) next_req_id: u64,
     /// Operating-system process identifier captured at spawn time.

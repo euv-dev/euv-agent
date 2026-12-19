@@ -1025,7 +1025,7 @@ pub(crate) fn resolve_macos_multilingual_voice(text: &str) -> &'static str {
     }
 }
 
-/// Extracts the best macOS AVFoundation audio input index (`":N"`) from `ffmpeg -f avfoundation -list_devices true -i ""` stderr output, prioritizing physical microphones over virtual loopback sinks.
+/// Parses `ffmpeg -f avfoundation -list_devices true -i ""` stderr into `(saw_audio_section, ranked_selectors)` where `ranked_selectors` contains deduplicated `":N"` audio indices ordered with physical microphones ahead of virtual/continuity sinks.
 ///
 /// # Arguments
 ///
@@ -1033,19 +1033,26 @@ pub(crate) fn resolve_macos_multilingual_voice(text: &str) -> &'static str {
 ///
 /// # Returns
 ///
-/// - `Option<String>` - Preferred AVFoundation audio selector such as `":0"` or `":1"`, or `None` when no audio inputs exist.
+/// - `(bool, Vec<String>)` - Whether the `AVFoundation audio devices:` section appeared, plus ranked `":N"` selectors.
 #[cfg(any(test, target_os = "macos"))]
 #[must_use]
-pub(crate) fn parse_avfoundation_audio_device_index(listing: &str) -> Option<String> {
+pub(crate) fn parse_avfoundation_audio_device_candidates(listing: &str) -> (bool, Vec<String>) {
+    let mut saw_audio_section: bool = false;
     let mut in_audio_section: bool = false;
-    let mut best_match: Option<(i32, String)> = None;
+    let mut scored: Vec<(i32, usize, String)> = Vec::new();
     for line in listing.lines() {
         let lower: String = line.to_ascii_lowercase();
-        if lower.contains("avfoundation audio devices") {
+        if lower.contains(VOICE_AVFOUNDATION_AUDIO_HDR) {
+            saw_audio_section = true;
             in_audio_section = true;
             continue;
         }
-        if lower.contains("avfoundation video devices") {
+        if lower.contains(VOICE_AVFOUNDATION_VIDEO_HDR)
+            || (in_audio_section
+                && ((lower.contains(VOICE_AVFOUNDATION_SECTION_PREFIX)
+                    && lower.contains(VOICE_AVFOUNDATION_DEVICES_WORD))
+                    || lower.contains(VOICE_AVFOUNDATION_ERR_OPEN)))
+        {
             in_audio_section = false;
             continue;
         }
@@ -1069,6 +1076,13 @@ pub(crate) fn parse_avfoundation_audio_device_index(listing: &str) -> Option<Str
             }
         }
         if let Some((digits, after_close)) = found_idx {
+            let selector: String = format!(":{digits}");
+            if scored
+                .iter()
+                .any(|(_, _, existing): &(i32, usize, String)| existing == &selector)
+            {
+                continue;
+            }
             let device_name_lc: String = line[after_close..].trim().to_ascii_lowercase();
             let is_virtual: bool = VOICE_MIC_VIRTUAL_KEYWORDS
                 .iter()
@@ -1083,18 +1097,109 @@ pub(crate) fn parse_avfoundation_audio_device_index(listing: &str) -> Option<Str
             } else {
                 10
             };
-            let replace: bool = best_match
-                .as_ref()
-                .is_none_or(|(best_score, _): &(i32, String)| score > *best_score);
-            if replace {
-                best_match = Some((score, format!(":{digits}")));
-            }
+            let order: usize = scored.len();
+            scored.push((score, order, selector));
         }
     }
-    best_match.map(|(_, selector): (i32, String)| selector)
+    scored.sort_by(|a: &(i32, usize, String), b: &(i32, usize, String)| {
+        b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
+    });
+    let selectors: Vec<String> = scored
+        .into_iter()
+        .map(|(_, _, selector): (i32, usize, String)| selector)
+        .collect();
+    (saw_audio_section, selectors)
 }
 
-/// Probes macOS AVFoundation audio devices via `ffmpeg` and returns the first valid audio input selector when available.
+/// Builds an ordered, deduplicated list of live macOS AVFoundation audio selectors (`preferred` if still live, then `":default"`, then ranked physical mics, then remaining valid indices).
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional user-selected audio device index or selector (for example `"1"` or `":1"`).
+/// - `&[String]` - Ranked live `":N"` audio selectors parsed from `ffmpeg -list_devices`.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered candidate selectors, or an empty vector when `discovered` is empty.
+#[cfg(any(test, target_os = "macos"))]
+#[must_use]
+pub(crate) fn build_macos_avfoundation_candidates(
+    preferred: Option<&str>,
+    discovered: &[String],
+) -> Vec<String> {
+    if discovered.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(discovered.len().saturating_add(1));
+    if let Some(raw_pref) = preferred.map(str::trim).filter(|s: &&str| !s.is_empty()) {
+        let normalized: Option<String> = if raw_pref.chars().all(|c: char| c.is_ascii_digit()) {
+            Some(format!(":{raw_pref}"))
+        } else if let Some(rest) = raw_pref.strip_prefix(':')
+            && !rest.is_empty()
+            && rest.chars().all(|c: char| c.is_ascii_digit())
+        {
+            Some(format!(":{rest}"))
+        } else {
+            None
+        };
+        if let Some(sel) = normalized
+            && discovered.iter().any(|item: &String| item == &sel)
+        {
+            out.push(sel);
+        }
+    }
+    if !out
+        .iter()
+        .any(|item: &String| item.as_str() == VOICE_FFMPEG_INPUT_MACOS_DEFAULT)
+    {
+        out.push(VOICE_FFMPEG_INPUT_MACOS_DEFAULT.to_string());
+    }
+    for sel in discovered.iter() {
+        if !out.iter().any(|item: &String| item == sel) {
+            out.push(sel.clone());
+        }
+    }
+    out
+}
+
+/// Returns `true` when `stderr` from a macOS AVFoundation `ffmpeg` spawn indicates an input selector error worth retrying on the next live candidate.
+///
+/// # Arguments
+///
+/// - `&str` - Captured stderr or startup error string from `ffmpeg`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when another AVFoundation input candidate should be tried.
+#[cfg(any(test, target_os = "macos"))]
+#[must_use]
+pub(crate) fn is_avfoundation_retryable_input_error(stderr: &str) -> bool {
+    let lower: String = stderr.to_ascii_lowercase();
+    VOICE_AVFOUNDATION_RETRYABLE_PATTERNS
+        .iter()
+        .any(|pat: &&str| lower.contains(pat))
+}
+
+/// Formats an actionable macOS microphone diagnostic explaining how to connect a microphone and grant TCC permission alongside `detail`.
+///
+/// # Arguments
+///
+/// - `&str` - Underlying probe or `ffmpeg` stderr failure detail.
+///
+/// # Returns
+///
+/// - `String` - Human-readable diagnostic starting with [`ERR_VOICE_MACOS_NO_MIC`].
+#[cfg(any(test, target_os = "macos"))]
+#[must_use]
+pub(crate) fn format_macos_avfoundation_failure(detail: &str) -> String {
+    let trimmed: &str = detail.trim();
+    if trimmed.is_empty() || trimmed.starts_with(ERR_VOICE_MACOS_NO_MIC) {
+        return ERR_VOICE_MACOS_NO_MIC.to_string();
+    }
+    format!("{ERR_VOICE_MACOS_NO_MIC} ({trimmed})")
+}
+
+/// Probes macOS AVFoundation audio inputs via `ffmpeg -list_devices true` with a bounded timeout, accepting non-zero exit codes since `ffmpeg` exits `1` after printing devices to `stderr`.
 ///
 /// # Arguments
 ///
@@ -1102,24 +1207,130 @@ pub(crate) fn parse_avfoundation_audio_device_index(listing: &str) -> Option<Str
 ///
 /// # Returns
 ///
-/// - `Option<String>` - Discovered AVFoundation audio selector (e.g. `":0"`), or `None` if probing failed or no audio inputs are attached.
+/// - `Result<Vec<String>, String>` - Ranked live `":N"` selectors (empty when `AVFoundation audio devices:` contains zero inputs), or an error when probing failed or timed out.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-fn discover_macos_avfoundation_audio_input(ffmpeg_bin: &Path) -> Option<String> {
-    let output: Output = Command::new(ffmpeg_bin)
-        .arg("-hide_banner")
+fn probe_macos_avfoundation_audio_inputs(ffmpeg_bin: &Path) -> Result<Vec<String>, String> {
+    let mut child: Child = Command::new(ffmpeg_bin)
+        .arg(VOICE_FFMPEG_ARG_HIDE_BANNER)
         .arg("-f")
         .arg(VOICE_FFMPEG_FMT_MACOS)
-        .arg("-list_devices")
-        .arg("true")
+        .arg(VOICE_FFMPEG_ARG_LIST_DEVICES)
+        .arg(VOICE_FFMPEG_VAL_TRUE)
         .arg("-i")
         .arg("")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .output()
-        .ok()?;
-    let stderr_text: String = String::from_utf8_lossy(&output.stderr).into_owned();
-    parse_avfoundation_audio_device_index(&stderr_text)
+        .spawn()
+        .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFMPEG, &err))?;
+    let mut stderr_pipe: Option<ChildStderr> = child.stderr.take();
+    let deadline: Instant = Instant::now() + Duration::from_millis(VOICE_FFMPEG_LIST_TIMEOUT_MS);
+    let mut exited: bool = false;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                exited = true;
+                break;
+            }
+            Ok(None) => voice_sleep(Duration::from_millis(VOICE_FFMPEG_LIST_POLL_MS)),
+            Err(err) => {
+                let _: Result<(), io::Error> = child.kill();
+                let _: Result<ExitStatus, io::Error> = child.wait();
+                return Err(format!("try_wait failed: {err}"));
+            }
+        }
+    }
+    if !exited {
+        let _: Result<(), io::Error> = child.kill();
+        let _: Result<ExitStatus, io::Error> = child.wait();
+        return Err(ERR_VOICE_MACOS_PROBE_TIMEOUT.to_string());
+    }
+    let mut stderr_buf: Vec<u8> = Vec::new();
+    if let Some(ref mut pipe) = stderr_pipe {
+        let _: Result<usize, io::Error> = pipe.read_to_end(&mut stderr_buf);
+    }
+    let stderr_text: String = String::from_utf8_lossy(&stderr_buf).into_owned();
+    let (saw_audio_section, candidates): (bool, Vec<String>) =
+        parse_avfoundation_audio_device_candidates(&stderr_text);
+    if saw_audio_section || !candidates.is_empty() {
+        Ok(candidates)
+    } else {
+        Err(stderr_text.trim().to_string())
+    }
+}
+
+/// Spawns `ffmpeg` using macOS AVFoundation by probing live audio inputs and trying ranked candidates before failing with an actionable macOS microphone diagnostic.
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved `ffmpeg` binary path.
+/// - `Option<&str>` - Optional preferred device selector or index.
+/// - `Option<&Path>` - Optional destination WAV file path (`None` streams 16 kHz mono `s16le` PCM to `pipe:1`).
+///
+/// # Returns
+///
+/// - `Result<Child, String>` - Verified running `ffmpeg` child process, or an actionable error diagnostic.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) fn spawn_macos_avfoundation_ffmpeg(
+    ffmpeg_bin: &Path,
+    preferred: Option<&str>,
+    out_wav: Option<&Path>,
+) -> Result<Child, String> {
+    let discovered: Vec<String> = match probe_macos_avfoundation_audio_inputs(ffmpeg_bin) {
+        Ok(list) => list,
+        Err(probe_err) => return Err(format_macos_avfoundation_failure(&probe_err)),
+    };
+    let candidates: Vec<String> = build_macos_avfoundation_candidates(preferred, &discovered);
+    if candidates.is_empty() {
+        return Err(ERR_VOICE_MACOS_NO_MIC.to_string());
+    }
+    let overwrite_output: bool = out_wav.is_some();
+    let prefix_args: Vec<&'static str> = build_ffmpeg_capture_prefix_args(overwrite_output, false);
+    let mut last_err: String = String::new();
+    for candidate in candidates.iter() {
+        let mut cmd: Command = Command::new(ffmpeg_bin);
+        let _: &mut Command = cmd
+            .args(&prefix_args)
+            .arg("-f")
+            .arg(VOICE_FFMPEG_FMT_MACOS)
+            .arg("-i")
+            .arg(candidate)
+            .arg("-ac")
+            .arg("1")
+            .arg("-ar")
+            .arg(VOICE_FFMPEG_RATE_16K);
+        if let Some(wav_path) = out_wav {
+            let _: &mut Command = cmd
+                .arg("-acodec")
+                .arg(VOICE_FFMPEG_CODEC_PCM16)
+                .arg(wav_path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null());
+        } else {
+            let _: &mut Command = cmd
+                .arg("-f")
+                .arg(VOICE_FFMPEG_VAL_S16LE)
+                .arg(VOICE_FFMPEG_VAL_PIPE1)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped());
+        }
+        match cmd.stderr(Stdio::piped()).spawn() {
+            Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok(child),
+                Err(err) => {
+                    last_err = format!("ffmpeg ({VOICE_FFMPEG_FMT_MACOS} {candidate}): {err}");
+                    if is_avfoundation_retryable_input_error(&err) {
+                        continue;
+                    }
+                    break;
+                }
+            },
+            Err(err) => {
+                return Err(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+            }
+        }
+    }
+    Err(format_macos_avfoundation_failure(&last_err))
 }
 
 /// Verifies that a newly spawned microphone capture child remains alive past initial device/permission setup, returning collected stderr on immediate exit.
@@ -1148,7 +1359,11 @@ pub(crate) fn verify_recorder_child_started(child: &mut Child) -> Result<(), Str
                 Err(detail)
             }
         }
-        Err(err) => Err(format!("try_wait failed: {err}")),
+        Err(err) => {
+            let _: Result<(), io::Error> = child.kill();
+            let _: Result<ExitStatus, io::Error> = child.wait();
+            Err(format!("try_wait failed: {err}"))
+        }
     }
 }
 
@@ -2318,51 +2533,54 @@ pub(crate) fn spawn_mic_recorder(
     if let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) {
         prepare_runner_binary_for_exec(&ffmpeg_bin);
         #[cfg(target_os = "macos")]
-        let (fmt, input): (&str, String) = {
-            let discovered: String = discover_macos_avfoundation_audio_input(&ffmpeg_bin)
-                .unwrap_or_else(|| VOICE_FFMPEG_INPUT_MACOS.to_string());
-            (VOICE_FFMPEG_FMT_MACOS, discovered)
-        };
-        #[cfg(target_os = "linux")]
-        let (fmt, input): (&str, String) =
-            (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
-        #[cfg(target_os = "windows")]
-        let (fmt, input): (&str, String) =
-            (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        let (fmt, input): (&str, String) = (
-            VOICE_FFMPEG_FMT_FALLBACK,
-            VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
-        );
-        let prefix_args: Vec<&'static str> =
-            build_ffmpeg_capture_prefix_args(true, !cfg!(target_os = "macos"));
-        let mut ffmpeg_cmd: Command = Command::new(&ffmpeg_bin);
-        let _: &mut Command = ffmpeg_cmd.args(&prefix_args);
-        let spawned: Result<Child, io::Error> = ffmpeg_cmd
-            .arg("-f")
-            .arg(fmt)
-            .arg("-i")
-            .arg(&input)
-            .arg("-ac")
-            .arg("1")
-            .arg("-ar")
-            .arg(VOICE_FFMPEG_RATE_16K)
-            .arg("-acodec")
-            .arg(VOICE_FFMPEG_CODEC_PCM16)
-            .arg(out_wav)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn();
-        match spawned {
-            Ok(mut child) => match verify_recorder_child_started(&mut child) {
-                Ok(()) => return Ok((child, VOICE_RECORDER_KIND_FFMPEG)),
-                Err(err) => {
-                    last_failure = Some(format!("ffmpeg ({fmt} {input}): {err}"));
-                }
-            },
+        match spawn_macos_avfoundation_ffmpeg(&ffmpeg_bin, None, Some(out_wav)) {
+            Ok(child) => return Ok((child, VOICE_RECORDER_KIND_FFMPEG)),
             Err(err) => {
-                last_failure = Some(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+                last_failure = Some(err);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            #[cfg(target_os = "linux")]
+            let (fmt, input): (&str, String) =
+                (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
+            #[cfg(target_os = "windows")]
+            let (fmt, input): (&str, String) =
+                (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            let (fmt, input): (&str, String) = (
+                VOICE_FFMPEG_FMT_FALLBACK,
+                VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
+            );
+            let prefix_args: Vec<&'static str> = build_ffmpeg_capture_prefix_args(true, true);
+            let mut ffmpeg_cmd: Command = Command::new(&ffmpeg_bin);
+            let _: &mut Command = ffmpeg_cmd.args(&prefix_args);
+            let spawned: Result<Child, io::Error> = ffmpeg_cmd
+                .arg("-f")
+                .arg(fmt)
+                .arg("-i")
+                .arg(&input)
+                .arg("-ac")
+                .arg("1")
+                .arg("-ar")
+                .arg(VOICE_FFMPEG_RATE_16K)
+                .arg("-acodec")
+                .arg(VOICE_FFMPEG_CODEC_PCM16)
+                .arg(out_wav)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn();
+            match spawned {
+                Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                    Ok(()) => return Ok((child, VOICE_RECORDER_KIND_FFMPEG)),
+                    Err(err) => {
+                        last_failure = Some(format!("ffmpeg ({fmt} {input}): {err}"));
+                    }
+                },
+                Err(err) => {
+                    last_failure = Some(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+                }
             }
         }
     }
@@ -2484,6 +2702,10 @@ pub(crate) fn spawn_mic_recorder(
         }
     }
     if let Some(detail) = last_failure {
+        #[cfg(target_os = "macos")]
+        if detail.starts_with(ERR_VOICE_MACOS_NO_MIC) {
+            return Err(format!("microphone capture unavailable: {detail}"));
+        }
         return Err(format!(
             "microphone capture unavailable (check microphone connection and OS microphone permission): {detail}"
         ));
@@ -2494,7 +2716,7 @@ pub(crate) fn spawn_mic_recorder(
     }
     #[cfg(target_os = "ios")]
     {
-        return Err(ERR_VOICE_IOS_MIC_UNAVAILABLE.to_string());
+        Err(ERR_VOICE_IOS_MIC_UNAVAILABLE.to_string())
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Err(ERR_VOICE_FFMPEG_MISSING.to_string())
@@ -2511,51 +2733,54 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
     if let Some(ffmpeg_bin) = resolve_voice_runner_binary(&[VOICE_CMD_FFMPEG]) {
         prepare_runner_binary_for_exec(&ffmpeg_bin);
         #[cfg(target_os = "macos")]
-        let (fmt, input): (&str, String) = {
-            let discovered: String = discover_macos_avfoundation_audio_input(&ffmpeg_bin)
-                .unwrap_or_else(|| VOICE_FFMPEG_INPUT_MACOS.to_string());
-            (VOICE_FFMPEG_FMT_MACOS, discovered)
-        };
-        #[cfg(target_os = "linux")]
-        let (fmt, input): (&str, String) =
-            (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
-        #[cfg(target_os = "windows")]
-        let (fmt, input): (&str, String) =
-            (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        let (fmt, input): (&str, String) = (
-            VOICE_FFMPEG_FMT_FALLBACK,
-            VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
-        );
-        let prefix_args: Vec<&'static str> =
-            build_ffmpeg_capture_prefix_args(false, !cfg!(target_os = "macos"));
-        let mut ffmpeg_pcm_cmd: Command = Command::new(&ffmpeg_bin);
-        let _: &mut Command = ffmpeg_pcm_cmd.args(&prefix_args);
-        let spawned: Result<Child, io::Error> = ffmpeg_pcm_cmd
-            .arg("-f")
-            .arg(fmt)
-            .arg("-i")
-            .arg(&input)
-            .arg("-ac")
-            .arg("1")
-            .arg("-ar")
-            .arg(VOICE_FFMPEG_RATE_16K)
-            .arg("-f")
-            .arg(VOICE_FFMPEG_VAL_S16LE)
-            .arg(VOICE_FFMPEG_VAL_PIPE1)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
-        match spawned {
-            Ok(mut child) => match verify_recorder_child_started(&mut child) {
-                Ok(()) => return Ok(child),
-                Err(err) => {
-                    last_failure = Some(format!("ffmpeg ({fmt} {input}): {err}"));
-                }
-            },
+        match spawn_macos_avfoundation_ffmpeg(&ffmpeg_bin, None, None) {
+            Ok(child) => return Ok(child),
             Err(err) => {
-                last_failure = Some(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+                last_failure = Some(err);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            #[cfg(target_os = "linux")]
+            let (fmt, input): (&str, String) =
+                (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
+            #[cfg(target_os = "windows")]
+            let (fmt, input): (&str, String) =
+                (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            let (fmt, input): (&str, String) = (
+                VOICE_FFMPEG_FMT_FALLBACK,
+                VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
+            );
+            let prefix_args: Vec<&'static str> = build_ffmpeg_capture_prefix_args(false, true);
+            let mut ffmpeg_pcm_cmd: Command = Command::new(&ffmpeg_bin);
+            let _: &mut Command = ffmpeg_pcm_cmd.args(&prefix_args);
+            let spawned: Result<Child, io::Error> = ffmpeg_pcm_cmd
+                .arg("-f")
+                .arg(fmt)
+                .arg("-i")
+                .arg(&input)
+                .arg("-ac")
+                .arg("1")
+                .arg("-ar")
+                .arg(VOICE_FFMPEG_RATE_16K)
+                .arg("-f")
+                .arg(VOICE_FFMPEG_VAL_S16LE)
+                .arg(VOICE_FFMPEG_VAL_PIPE1)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            match spawned {
+                Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                    Ok(()) => return Ok(child),
+                    Err(err) => {
+                        last_failure = Some(format!("ffmpeg ({fmt} {input}): {err}"));
+                    }
+                },
+                Err(err) => {
+                    last_failure = Some(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+                }
             }
         }
     }
@@ -2666,7 +2891,7 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
     }
     #[cfg(target_os = "ios")]
     {
-        return Err(ERR_VOICE_IOS_MIC_UNAVAILABLE.to_string());
+        Err(ERR_VOICE_IOS_MIC_UNAVAILABLE.to_string())
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Err(ERR_VOICE_FFMPEG_MISSING.to_string())
@@ -2944,10 +3169,10 @@ pub(crate) fn spawn_audio_file_playback(audio_path: &Path) -> Result<Child, Stri
     }
     #[cfg(target_os = "ios")]
     {
-        return Err(format!(
+        Err(format!(
             "{ERR_VOICE_IOS_AUDIO_PLAYBACK} ({})",
             audio_path.display()
-        ));
+        ))
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Err(ERR_VOICE_NO_PLAYER.to_string())

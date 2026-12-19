@@ -411,6 +411,9 @@ pub const COMPACT_TRIGGER_MANUAL: &str = "manual";
 /// Trigger label recorded when compacting strictly or additionally to flush a pending prompt epoch refresh.
 pub const COMPACT_TRIGGER_REFRESH: &str = "refresh";
 
+/// Trigger label recorded when swapping a staged asynchronous background LLM compaction summary at a turn boundary.
+pub const COMPACT_TRIGGER_ASYNC: &str = "async-background";
+
 /// Subcommand name for setting automatic compaction occupancy threshold (`/compact threshold <30-95>`).
 pub const COMPACT_SUBCMD_THRESHOLD: &str = "threshold";
 
@@ -677,6 +680,46 @@ pub const ERR_WORKSPACE_EMPTY_PATH: &str = "Workspace directory path cannot be e
 pub const ERR_WORKSPACE_WASM_UNSUPPORTED: &str =
     "Local workspace directory switching is unavailable on WebAssembly.";
 
+/// Error diagnostic returned when a workspace directory path contains invalid bytes or cannot be canonicalized.
+pub const ERR_WORKSPACE_INVALID_PATH: &str = "Workspace directory path is invalid.";
+
+/// Error diagnostic returned when attempting to switch the active workspace to the filesystem root.
+pub const ERR_WORKSPACE_ROOT_FORBIDDEN: &str =
+    "Filesystem root cannot be used as the active workspace.";
+
+/// Error diagnostic returned when attempting to switch the active workspace to the bare home directory without explicit allowlisting.
+pub const ERR_WORKSPACE_HOME_FORBIDDEN: &str = "Bare home directory cannot be used as the active workspace unless explicitly listed in allowed workspace roots.";
+
+/// Error diagnostic returned when a workspace directory lies outside the configured `allowed_workspace_roots`.
+pub const ERR_WORKSPACE_OUTSIDE_ALLOWED_ROOTS: &str =
+    "Workspace directory is outside the configured allowed workspace roots.";
+
+/// Error diagnostic returned when an assistant-initiated workspace switch attempts to escape the active workspace root while no allowlist is configured.
+pub const ERR_WORKSPACE_LLM_ESCAPE: &str =
+    "Assistant-initiated workspace switch must stay inside the active or allowed workspace root.";
+
+/// Error diagnostic returned when a remote command working directory is absolute, traverses `..`, or contains NUL bytes.
+pub const ERR_REMOTE_CWD_UNSAFE: &str =
+    "Remote command working directory must be a safe workspace-relative path.";
+
+/// Explicit confirmation token required by `/sandbox mode <full_access|disabled> confirm`.
+pub const SB_MODE_CONFIRM_TOKEN: &str = "confirm";
+
+/// Persisted preference prefix encoding a comma-separated [`SandboxNetworkPolicy::AllowHosts`] list.
+pub const SB_NET_PREFIX_ALLOW_HOSTS: &str = "allow_hosts:";
+
+/// Persisted preference key representing [`SandboxNetworkPolicy::DenyAll`].
+pub const SB_NET_KEY_DENY_ALL: &str = "deny_all";
+
+/// Persisted preference key representing [`SandboxNetworkPolicy::LoopbackOnly`].
+pub const SB_NET_KEY_LOOPBACK: &str = "loopback_only";
+
+/// Short persisted preference alias representing [`SandboxNetworkPolicy::LoopbackOnly`].
+pub const SB_NET_KEY_LOOPBACK_SHORT: &str = "loopback";
+
+/// Persisted preference key representing [`SandboxNetworkPolicy::AllowAll`].
+pub const SB_NET_KEY_ALLOW_ALL: &str = "allow_all";
+
 /// Slash command trigger managing the local A2A server and remote A2A peer agents.
 pub const CMD_A2A_TRIGGER: &str = "/a2a";
 
@@ -919,19 +962,13 @@ pub const LOG_SRC_SNAPSHOT: &str = "snapshot";
 pub const LOG_SRC_UPDATER: &str = "updater";
 
 /// GitHub repository slug queried by the built-in `ReleaseUpdateController`.
-pub const AGENT_RELEASE_REPO_SLUG: &str = "vshengbro/euv-agent";
+pub const AGENT_RELEASE_REPO_SLUG: &str = "euv-dev/euv-agent";
 
 /// Minimum interval in milliseconds between mobile `needs_frame` wakeups driven solely by an active download.
 pub const MOBILE_DOWNLOAD_FRAME_THROTTLE_MS: u64 = 200;
 
 /// Accessible label for the header download-progress pill shown during active release updates.
 pub const SHELL_BTN_UPDATE_PROGRESS_A11Y: &str = "Update download progress";
-
-/// Status metric value shown when the active thread has not yet frozen a prompt epoch.
-pub(crate) const PROMPT_EPOCH_VALUE_UNFROZEN: &str = "Unfrozen";
-
-/// Status metric caption shown when the active thread's frozen prompt matches live definitions.
-pub(crate) const PROMPT_EPOCH_CAPTION_CURRENT: &str = "Up to date";
 
 /// Canonical syntax-highlighting language for shell script previews.
 pub(crate) const FILE_LANG_BASH: &str = "bash";
@@ -1184,9 +1221,6 @@ pub(crate) const MSG_LOOP_IDLE_STATUS: &str =
 pub(crate) const MSG_PLAN_MODE_ENTERED: &str =
     "Plan mode enabled (`PlanReadOnly`). Type your task or run `/plan off` to exit.";
 
-/// Default Swarm title prefix when deriving a title from the first words of a `/swarm <task>` prompt.
-pub(crate) const DEFAULT_INLINE_SWARM_TITLE: &str = "Chat Swarm";
-
 /// Maximum UTF-8 characters kept when auto-deriving a Swarm banner title from a task string.
 pub(crate) const INLINE_SWARM_TITLE_MAX_CHARS: usize = 44;
 
@@ -1354,9 +1388,6 @@ pub(crate) const ERR_WASM_REMOTE_PAIR_UNSUPPORTED: &str =
 /// Status notice emitted when the local PC pair bridge stops.
 pub(crate) const PAIR_STATUS_BRIDGE_STOPPED: &str = "PC pair bridge stopped.";
 
-/// Fallback author prefix for streaming replies proxied from a paired PC.
-pub(crate) const PAIR_REMOTE_AUTHOR_PREFIX: &str = "PC";
-
 /// Default device identifier fallback when local device info returns an empty ID.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DEFAULT_LOCAL_PC_DEVICE_ID: &str = "euv-pc-local";
@@ -1375,12 +1406,6 @@ pub(crate) const ANDROID_SANDBOX_PATH_PREFIXES: [&str; 2] = ["/data/user/", "/da
 
 /// Android external app-private path marker wiped on uninstall.
 pub(crate) const ANDROID_SANDBOX_PATH_MARKER: &str = "/Android/data/";
-
-/// Status note displayed when persistent storage survives app uninstall and reinstall.
-pub(crate) const PERSISTENT_STORAGE_NOTE_SURVIVES: &str = "Configs, secrets, threads, skills, plugins, and downloaded voice models survive app uninstall and reinstall.";
-
-/// Status note displayed when Android is still running inside the app-private sandbox.
-pub(crate) const PERSISTENT_STORAGE_NOTE_SANDBOX: &str = "Data is currently inside the app sandbox and will be wiped on uninstall. Grant All Files Access to persist across reinstalls.";
 
 /// Status banner shown while opening Android All Files Access storage settings.
 pub(crate) const MSG_PERSISTENT_STORAGE_SETTINGS_OPEN: &str =
@@ -1600,9 +1625,7 @@ pub(crate) const CC_CHAT_MODE_SWARM: &str = "swarm";
 pub(crate) const CC_CHAT_MODE_GOAL: &str = "goal";
 pub(crate) const CC_CHAT_MODE_LOOP: &str = "loop";
 pub(crate) const CC_CHAT_MODE_PLAN: &str = "plan";
-pub(crate) const CC_CHAT_SWARM_DEFAULT_TITLE: &str = "Swarm";
 pub(crate) const SNAPSHOT_ID_PREFIX: &str = "snap-";
-pub(crate) const SNAPSHOT_LABEL_BEFORE_ROLLBACK_PREFIX: &str = "Before rollback to";
 pub(crate) const SNAPSHOT_ROLE_USER: &str = "user";
 pub(crate) const SNAPSHOT_ROLE_ASSISTANT: &str = "assistant";
 pub(crate) const SNAPSHOT_ROLE_SYSTEM: &str = "system";
@@ -1617,27 +1640,12 @@ pub(crate) const PLUG_SUBCMD_LIST: &str = "list";
 pub(crate) const PLUG_SUBCMD_ENABLE: &str = "enable";
 pub(crate) const PLUG_SUBCMD_DISABLE: &str = "disable";
 pub(crate) const LANG_WORD_AUTO: &str = "auto";
-pub(crate) const DYN_TITLE_SNAPSHOTS: &str = "Session Snapshots";
-pub(crate) const DYN_TITLE_SANDBOX: &str = "Execution Sandbox";
-pub(crate) const DYN_TITLE_ORCHESTRATOR: &str = "Workflow Orchestrator";
-pub(crate) const DYN_TITLE_UPDATES: &str = "App Updates";
-pub(crate) const DYN_TITLE_PLUGINS: &str = "Plugins";
-pub(crate) const BTN_SNAPSHOT_SAVE: &str = "Save Snapshot";
-pub(crate) const BTN_SNAPSHOT_RESTORE: &str = "Restore";
-pub(crate) const COL_SNAP_ID: &str = "ID";
-pub(crate) const COL_SNAP_LABEL: &str = "Label";
-pub(crate) const COL_SNAP_TRIGGER: &str = "Trigger";
-pub(crate) const COL_SNAP_MSGS: &str = "Messages";
-pub(crate) const COL_SNAP_TIME: &str = "Created";
-pub(crate) const COL_PLUGIN_ID: &str = "Plugin";
-pub(crate) const COL_PLUGIN_STATUS: &str = "Status";
-pub(crate) const COL_PLUGIN_VERSION: &str = "Version";
-pub(crate) const PLUGIN_STATUS_ENABLED: &str = "Enabled";
-pub(crate) const PLUGIN_STATUS_DISABLED: &str = "Disabled";
 pub(crate) const UPDATER_DOWNLOAD_SUBDIR: &str = "updates";
 pub(crate) const SNAP_ERR_MISSING_DELETE_ID: &str = "expected `/snapshot delete <id|latest|N>`";
 pub(crate) const SNAP_ERR_EMPTY_LIST: &str = "no snapshots saved for this session yet";
 pub(crate) const SNAP_ERR_NO_ACTIVE_THREAD: &str = "no active conversation thread";
+#[cfg(test)]
+pub(crate) const SNAP_MSG_UNCHANGED: &str = "No changes since the latest snapshot.";
 pub(crate) const SB_SUBCMD_STATUS: &str = "status";
 pub(crate) const SB_SUBCMD_MODE: &str = "mode";
 pub(crate) const SB_SUBCMD_AUDIT: &str = "audit";
@@ -1647,17 +1655,12 @@ pub(crate) const SB_USAGE_ERR: &str = "expected `/sandbox [status|mode <read-onl
 pub(crate) const SB_AUDIT_EMPTY: &str = "No sandbox audit entries recorded yet.";
 pub(crate) const SB_AUDIT_CLEARED: &str = "Cleared sandbox audit log.";
 pub(crate) const SB_CHECK_MISSING_CMD: &str = "expected `/sandbox check <command>`";
-pub(crate) const SB_MODE_MISSING_ARG: &str =
-    "expected `/sandbox mode <read-only|workspace-write|restricted|full-access|disabled>`";
+pub(crate) const SB_MODE_MISSING_ARG: &str = "expected `/sandbox mode <read-only|workspace-write|restricted|full-access|disabled> [confirm]`";
 pub(crate) const SB_AUDIT_LIMIT: usize = 20;
 pub(crate) const ORCH_ID_PREFIX: &str = "wf-";
 pub(crate) const ORCH_NODE_PREFIX: &str = "step-";
-pub(crate) const ORCH_DEFAULT_TITLE: &str = "Session Workflow";
 pub(crate) const ORCH_NO_ACTIVE_WORKFLOW: &str =
     "No active workflow plan. Run `/plan <step 1 -> step 2>` or `/plan <goal>` first.";
-pub(crate) const ORCH_DEFAULT_STEP_ONE: &str = "Inspect workspace";
-pub(crate) const ORCH_DEFAULT_STEP_TWO: &str = "Execute plan";
-pub(crate) const ORCH_DEFAULT_STEP_THREE: &str = "Verify results";
 pub(crate) const ORCH_CMD_PREFIX_SHELL: &str = "cmd:";
 pub(crate) const ORCH_PAYLOAD_KEY_COMMAND: &str = "command";
 pub(crate) const ORCH_PAYLOAD_KEY_TEXT: &str = "text";
@@ -1670,13 +1673,6 @@ pub(crate) const ORCH_MSG_PAUSED: &str = "Paused active workflow orchestrator.";
 pub(crate) const ORCH_MSG_RESUMED: &str = "Resumed active workflow orchestrator.";
 pub(crate) const ORCH_MSG_RESET: &str = "Cleared active workflow plan and checkpoint.";
 pub(crate) const COL_SB_SEQ: &str = "#";
-pub(crate) const COL_SB_ACTION: &str = "Action";
-pub(crate) const COL_SB_VERDICT: &str = "Verdict";
-pub(crate) const COL_SB_TARGET: &str = "Target";
-pub(crate) const COL_SB_RULE: &str = "Rule";
-pub(crate) const COL_WF_NODE: &str = "Node";
-pub(crate) const COL_WF_STATE: &str = "State";
-pub(crate) const COL_WF_DETAIL: &str = "Detail";
 pub(crate) const LOG_SRC_SANDBOX: &str = "sandbox";
 pub(crate) const LOG_SRC_ORCHESTRATOR: &str = "orchestrator";
 pub(crate) const MEM_CMD_FALLBACK_PREFIX: &str = "/memory";
@@ -1685,3 +1681,23 @@ pub(crate) const LANG_SUPPORTED_LIST: &str =
 pub(crate) const PLUG_USAGE_ERR: &str = "expected `/plugins [list|enable <id>|disable <id>]`";
 pub(crate) const UPD_USAGE_ERR: &str =
     "expected `/update [check|status|wasm|installer|install|cancel|restore]`";
+pub(crate) const ASYNC_COMPACT_HEADER: &str = "[Async Context Compacted]";
+pub(crate) const SUBAGENT_BILLING_QUEUE_MAX: usize = 256;
+/// Source tag for MCP servers imported from a full-configuration transfer envelope.
+pub(crate) const MCP_SOURCE_CONFIG: &str = "config";
+
+/// Whether workspace containment comparisons ignore case on the current host (`true` on macOS and Windows).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SB_STATE_CASE_INSENSITIVE_PATHS: bool =
+    cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// Alternate explicit confirmation flag accepted by `/sandbox mode <full_access|disabled> --confirm`.
+pub(crate) const SB_MODE_CONFIRM_FLAG: &str = "--confirm";
+
+/// Error returned when a sandbox path list entry is empty or contains a NUL byte.
+pub(crate) const ERR_SB_PATH_EMPTY: &str =
+    "Sandbox path entry cannot be empty or contain NUL bytes.";
+
+/// Error returned when attempting to add the filesystem root to `allowed_workspace_roots`.
+pub(crate) const ERR_SB_ALLOWED_ROOT_FORBIDDEN: &str =
+    "Filesystem root cannot be added to allowed workspace roots.";

@@ -264,8 +264,171 @@
         </div>
       </div>
     </div>
+    <script>
+      (() => {
+        const dict = {
+          en: {
+            aria: 'Loading WebAssembly',
+            dl: 'Downloading WebAssembly…',
+            retry: 'Retry',
+            start: 'Starting workspace…',
+            load: 'Loading WebAssembly…',
+            ready: 'Ready',
+            fail: 'Load failed',
+            failMsg: 'Failed to load WebAssembly module',
+          },
+          'zh-CN': {
+            aria: '正在加载 WebAssembly',
+            dl: '正在下载 WebAssembly…',
+            retry: '重试',
+            start: '正在启动工作区…',
+            load: '正在加载 WebAssembly…',
+            ready: '就绪',
+            fail: '加载失败',
+            failMsg: '无法加载 WebAssembly 模块',
+          },
+          'zh-TW': {
+            aria: '正在載入 WebAssembly',
+            dl: '正在下載 WebAssembly…',
+            retry: '重試',
+            start: '正在啟動工作區…',
+            load: '正在載入 WebAssembly…',
+            ready: '就緒',
+            fail: '載入失敗',
+            failMsg: '無法載入 WebAssembly 模組',
+          },
+          ja: {
+            aria: 'WebAssembly を読み込み中',
+            dl: 'WebAssembly をダウンロード中…',
+            retry: '再試行',
+            start: 'ワークスペースを起動中…',
+            load: 'WebAssembly を読み込み中…',
+            ready: '準備完了',
+            fail: '読み込みに失敗しました',
+            failMsg: 'WebAssembly モジュールの読み込みに失敗しました',
+          },
+          ko: {
+            aria: 'WebAssembly 불러오는 중',
+            dl: 'WebAssembly 다운로드 중…',
+            retry: '다시 시도',
+            start: '작업 공간 시작 중…',
+            load: 'WebAssembly 불러오는 중…',
+            ready: '준비됨',
+            fail: '불러오기 실패',
+            failMsg: 'WebAssembly 모듈을 불러오지 못했습니다',
+          },
+          es: {
+            aria: 'Cargando WebAssembly',
+            dl: 'Descargando WebAssembly…',
+            retry: 'Reintentar',
+            start: 'Iniciando espacio de trabajo…',
+            load: 'Cargando WebAssembly…',
+            ready: 'Listo',
+            fail: 'Error al cargar',
+            failMsg: 'No se pudo cargar el módulo WebAssembly',
+          },
+          fr: {
+            aria: 'Chargement de WebAssembly',
+            dl: 'Téléchargement de WebAssembly…',
+            retry: 'Réessayer',
+            start: 'Démarrage de l\'espace de travail…',
+            load: 'Chargement de WebAssembly…',
+            ready: 'Prêt',
+            fail: 'Échec du chargement',
+            failMsg: 'Impossible de charger le module WebAssembly',
+          },
+          de: {
+            aria: 'WebAssembly wird geladen',
+            dl: 'WebAssembly wird heruntergeladen…',
+            retry: 'Erneut versuchen',
+            start: 'Arbeitsbereich wird gestartet…',
+            load: 'WebAssembly wird geladen…',
+            ready: 'Bereit',
+            fail: 'Laden fehlgeschlagen',
+            failMsg: 'WebAssembly-Modul konnte nicht geladen werden',
+          },
+          pt: {
+            aria: 'Carregando WebAssembly',
+            dl: 'Baixando WebAssembly…',
+            retry: 'Tentar novamente',
+            start: 'Iniciando espaço de trabalho…',
+            load: 'Carregando WebAssembly…',
+            ready: 'Pronto',
+            fail: 'Falha ao carregar',
+            failMsg: 'Falha ao carregar o módulo WebAssembly',
+          },
+          ru: {
+            aria: 'Загрузка WebAssembly',
+            dl: 'Скачивание WebAssembly…',
+            retry: 'Повторить',
+            start: 'Запуск рабочего пространства…',
+            load: 'Загрузка WebAssembly…',
+            ready: 'Готово',
+            fail: 'Ошибка загрузки',
+            failMsg: 'Не удалось загрузить модуль WebAssembly',
+          },
+          ar: {
+            aria: 'جارٍ تحميل WebAssembly',
+            dl: 'جارٍ تنزيل WebAssembly…',
+            retry: 'إعادة المحاولة',
+            start: 'جارٍ تشغيل مساحة العمل…',
+            load: 'جارٍ تحميل WebAssembly…',
+            ready: 'جاهز',
+            fail: 'فشل التحميل',
+            failMsg: 'تعذر تحميل وحدة WebAssembly',
+          },
+        };
+        const nav = typeof navigator !== 'undefined' ? navigator : null;
+        const rawList = [];
+        if (nav && nav.languages && nav.languages.length > 0) {
+          for (const item of nav.languages) rawList.push(item);
+        }
+        if (nav && nav.language) rawList.push(nav.language);
+        let lang = 'en';
+        for (const raw of rawList) {
+          const norm = String(raw || '')
+            .trim()
+            .split('.')[0]
+            .split('@')[0]
+            .toLowerCase();
+          const parts = norm.split(/[-_]/).filter(Boolean);
+          const primary = parts[0];
+          if (!primary) continue;
+          if (primary === 'zh') {
+            lang = parts
+              .slice(1)
+              .some(
+                (s) =>
+                  s === 'hant' ||
+                  s === 'tw' ||
+                  s === 'hk' ||
+                  s === 'mo' ||
+                  s === 'cht',
+              )
+              ? 'zh-TW'
+              : 'zh-CN';
+            break;
+          }
+          if (Object.prototype.hasOwnProperty.call(dict, primary)) {
+            lang = primary;
+            break;
+          }
+        }
+        const t = dict[lang];
+        if (document.documentElement) document.documentElement.lang = lang;
+        const loader = document.getElementById('euv-wasm-loader');
+        const status = document.getElementById('euv-wasm-status');
+        const retry = document.getElementById('euv-wasm-retry');
+        if (loader) loader.setAttribute('aria-label', t.aria);
+        if (status) status.textContent = t.dl;
+        if (retry) retry.textContent = t.retry;
+        globalThis.__euvSplashI18n = t;
+      })();
+    </script>
     <script type="module">
       import init, * as euvAgentWasm from './euv_agent_app.js';
+
+      const __euvI18n = globalThis.__euvSplashI18n;
 
       const __euvWasmUrl = './euv_agent_app_bg.wasm';
       const __euvWasmBytes = Number('__EUV_WASM_BYTES__') || 0;
@@ -346,7 +509,7 @@
           return compiledModule;
         }
         if (!resp.body || typeof resp.body.getReader !== 'function') {
-          __euvSetProg(50, 'Downloading WebAssembly…');
+          __euvSetProg(50, __euvI18n.dl);
           const buf = new Uint8Array(await resp.arrayBuffer());
           const finalTotal = Math.max(expectedTotal, buf.byteLength);
           if (finalTotal > 0)
@@ -396,7 +559,7 @@
           0,
           __euvWasmBytes > 0
             ? '0.00 MB / ' + __euvFmtMb(__euvWasmBytes)
-            : 'Downloading WebAssembly…',
+            : __euvI18n.dl,
         );
         try {
           if (
@@ -404,10 +567,10 @@
             typeof ReadableStream !== 'undefined'
           ) {
             const moduleOrBytes = await __euvCompileWasmStreaming(__euvWasmUrl);
-            __euvSetProg(96, 'Starting workspace…');
+            __euvSetProg(96, __euvI18n.start);
             await init({ module_or_path: moduleOrBytes });
           } else {
-            __euvSetProg(50, 'Loading WebAssembly…');
+            __euvSetProg(50, __euvI18n.load);
             await init({ module_or_path: __euvWasmUrl });
           }
           if (typeof euvAgentWasm.mount_euv_agent_web === 'function') {
@@ -415,22 +578,21 @@
           } else if (typeof euvAgentWasm.euv_agent_web_start === 'function') {
             euvAgentWasm.euv_agent_web_start();
           }
-          __euvSetProg(100, 'Ready');
+          __euvSetProg(100, __euvI18n.ready);
           requestAnimationFrame(() => {
             if (__euvLoader) {
               __euvLoader.style.opacity = '0';
               setTimeout(() => {
                 if (__euvLoader) __euvLoader.remove();
+                delete globalThis.__euvSplashI18n;
               }, 240);
             }
           });
         } catch (err) {
-          if (__euvStatus) __euvStatus.textContent = 'Load failed';
+          if (__euvStatus) __euvStatus.textContent = __euvI18n.fail;
           if (__euvErrMsg)
             __euvErrMsg.textContent =
-              err && err.message
-                ? String(err.message)
-                : 'Failed to load WebAssembly module';
+              err && err.message ? String(err.message) : __euvI18n.failMsg;
           if (__euvErr) __euvErr.style.display = 'flex';
         }
       }

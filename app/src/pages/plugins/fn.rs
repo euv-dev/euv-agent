@@ -88,12 +88,18 @@ fn is_error_notice(notice: &str) -> bool {
 /// - `&PluginStatusSnapshot` - Registered plugin snapshot to test.
 /// - `usize` - Active filter tab index.
 /// - `&str` - Trimmed lowercase search query string.
+/// - `AppLocale` - Active UI locale for bilingual localized category matching.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when the plugin should be displayed.
 #[must_use]
-fn matches_plugin_filters(snap: &PluginStatusSnapshot, tab_idx: usize, query_lower: &str) -> bool {
+fn matches_plugin_filters(
+    snap: &PluginStatusSnapshot,
+    tab_idx: usize,
+    query_lower: &str,
+    locale: AppLocale,
+) -> bool {
     let manifest: &PluginManifest = snap.get_manifest();
     let tab_ok: bool = match tab_idx {
         1 => snap.get_locked(),
@@ -108,16 +114,25 @@ fn matches_plugin_filters(snap: &PluginStatusSnapshot, tab_idx: usize, query_low
         return true;
     }
     let cat_lower: String = plugin_category_label(manifest.get_category()).to_ascii_lowercase();
+    let cat_loc_lower: String =
+        localized_plugin_category(locale, manifest.get_category()).to_lowercase();
+    let name_loc_lower: String =
+        localized_plugin_name(locale, manifest.get_id(), manifest.get_name()).to_lowercase();
+    let desc_loc_lower: String =
+        localized_plugin_desc(locale, manifest.get_id(), manifest.get_description()).to_lowercase();
     if manifest
         .get_name()
         .to_ascii_lowercase()
         .contains(query_lower)
+        || name_loc_lower.contains(query_lower)
         || manifest.get_id().to_ascii_lowercase().contains(query_lower)
         || manifest
             .get_description()
             .to_ascii_lowercase()
             .contains(query_lower)
+        || desc_loc_lower.contains(query_lower)
         || cat_lower.contains(query_lower)
+        || cat_loc_lower.contains(query_lower)
     {
         return true;
     }
@@ -247,7 +262,11 @@ fn mount_locked_core_toggle(plugin_name: &str, locale: AppLocale, tokens: ThemeT
         Paint::Radius(Length::Number(RADIUS_PILL))
         Flex::Shrink(FlexFactor::None)
     };
-    let a11y_text: String = format!("{plugin_name} {PLG_LOCKED_A11Y_SUFFIX}");
+    let a11y_text: String = t_replace(
+        locale,
+        I18N_KEY_PLUGINS_A11Y_LOCKED_CORE,
+        &[(I18N_PH_NAME, plugin_name)],
+    );
     view! {
         row {
             style: badge_pill_style
@@ -303,10 +322,11 @@ fn mount_optional_toggle_switch(
     } else {
         JustifyContent::Start
     };
+    let toggle_loc: AppLocale = state.active_locale_untracked();
     let action_word: &str = if is_enabled {
-        PLG_BTN_DISABLE
+        t(toggle_loc, I18N_KEY_PLUGINS_BTN_DISABLE)
     } else {
-        PLG_BTN_ENABLE
+        t(toggle_loc, I18N_KEY_PLUGINS_BTN_ENABLE)
     };
     let thumb_style: Style = style! {
         Width::Size(Length::Number(PLG_SWITCH_THUMB_PX))
@@ -506,6 +526,8 @@ fn mount_dynamic_import_studio(
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
+    let studio_loc: AppLocale = state.active_locale_untracked();
+    let notice_severity_sig: Signal<Option<(String, bool)>> = Signal::new(None);
     let equal_sample_btn_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
@@ -514,12 +536,14 @@ fn mount_dynamic_import_studio(
     };
     let st_cmd: AgentClientState = state.clone();
     let on_sample_cmd = move |_: &Event| {
-        let _: Result<DynamicImportOutcome, PluginActionError> =
+        let res: Result<DynamicImportOutcome, PluginActionError> =
             st_cmd.import_sample_plugin(SamplePluginKind::Command, true);
+        let latest: String = st_cmd.get_plugin_status_notice().get_untracked();
+        let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
     };
     let sample_cmd_btn: NodeId = view! {
         EuvButton {
-            label: PLG_BTN_SAMPLE_CMD.to_string()
+            label: t(studio_loc, I18N_KEY_PLUGINS_BTN_SAMPLE_CMD).to_string()
             tokens: tokens
             small()
             style: equal_sample_btn_style
@@ -528,12 +552,14 @@ fn mount_dynamic_import_studio(
     };
     let st_cli: AgentClientState = state.clone();
     let on_sample_cli = move |_: &Event| {
-        let _: Result<DynamicImportOutcome, PluginActionError> =
+        let res: Result<DynamicImportOutcome, PluginActionError> =
             st_cli.import_sample_plugin(SamplePluginKind::CliTool, true);
+        let latest: String = st_cli.get_plugin_status_notice().get_untracked();
+        let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
     };
     let sample_cli_btn: NodeId = view! {
         EuvButton {
-            label: PLG_BTN_SAMPLE_CLI.to_string()
+            label: t(studio_loc, I18N_KEY_PLUGINS_BTN_SAMPLE_CLI).to_string()
             tokens: tokens
             outline()
             small()
@@ -543,12 +569,14 @@ fn mount_dynamic_import_studio(
     };
     let st_skill: AgentClientState = state.clone();
     let on_sample_skill = move |_: &Event| {
-        let _: Result<DynamicImportOutcome, PluginActionError> =
+        let res: Result<DynamicImportOutcome, PluginActionError> =
             st_skill.import_sample_plugin(SamplePluginKind::SkillPack, true);
+        let latest: String = st_skill.get_plugin_status_notice().get_untracked();
+        let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
     };
     let sample_skill_btn: NodeId = view! {
         EuvButton {
-            label: PLG_BTN_SAMPLE_SKILL.to_string()
+            label: t(studio_loc, I18N_KEY_PLUGINS_BTN_SAMPLE_SKILL).to_string()
             tokens: tokens
             outline()
             small()
@@ -576,19 +604,20 @@ fn mount_dynamic_import_studio(
         let raw_path: String = st_dir.get_plugin_import_path_input().get_untracked();
         let trimmed: &str = raw_path.trim();
         if trimmed.is_empty() {
-            let _: bool = st_dir
-                .get_plugin_status_notice()
-                .set(PLG_ERR_EMPTY_PATH.to_string());
+            let err_msg: String = t(studio_loc, I18N_KEY_PLUGINS_ERR_EMPTY_PATH).to_string();
+            let _: bool = notice_severity_sig.set(Some((err_msg.clone(), true)));
+            let _: bool = st_dir.get_plugin_status_notice().set(err_msg);
             return;
         }
-        let _: Result<DynamicImportOutcome, PluginActionError> =
+        let res: Result<DynamicImportOutcome, PluginActionError> =
             st_dir.import_plugin_from_directory(Path::new(trimmed));
+        let latest: String = st_dir.get_plugin_status_notice().get_untracked();
+        let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
     };
     let import_dir_btn_style: Style = style! {
         Width::Size(Length::FitContent)
         Flex::Shrink(FlexFactor::None)
     };
-    let studio_loc: AppLocale = state.active_locale_untracked();
     let import_dir_btn: NodeId = view! {
         EuvButton {
             label: t(studio_loc, I18N_KEY_PLUGINS_BTN_IMPORT_FOLDER).to_string()
@@ -602,14 +631,14 @@ fn mount_dynamic_import_studio(
     let path_control_row: NodeId = view! {
         EuvInput {
             value: state.get_plugin_import_path_input()
-            placeholder: PLG_FIELD_PATH_PLACEHOLDER.to_string()
+            placeholder: t(studio_loc, I18N_KEY_PLUGINS_FIELD_PATH_PLACEHOLDER).to_string()
             tokens: tokens
             trailing: import_dir_btn
         }
     };
     let path_field: NodeId = view! {
         EuvField {
-            label: PLG_FIELD_PATH_LABEL.to_string()
+            label: t(studio_loc, I18N_KEY_PLUGINS_FIELD_PATH_LABEL).to_string()
             error: String::new()
             control: path_control_row
             tokens: tokens
@@ -623,13 +652,15 @@ fn mount_dynamic_import_studio(
     let on_import_json = move |_: &Event| {
         let raw_json: String = st_json.get_plugin_import_json_input().get_untracked();
         if raw_json.trim().is_empty() {
-            let _: bool = st_json
-                .get_plugin_status_notice()
-                .set(PLG_ERR_EMPTY_JSON.to_string());
+            let err_msg: String = t(studio_loc, I18N_KEY_PLUGINS_ERR_EMPTY_JSON).to_string();
+            let _: bool = notice_severity_sig.set(Some((err_msg.clone(), true)));
+            let _: bool = st_json.get_plugin_status_notice().set(err_msg);
             return;
         }
-        let _: Result<DynamicImportOutcome, PluginActionError> =
+        let res: Result<DynamicImportOutcome, PluginActionError> =
             st_json.import_plugin_from_json(&raw_json, true);
+        let latest: String = st_json.get_plugin_status_notice().get_untracked();
+        let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
     };
     let import_json_btn: NodeId = view! {
         EuvButton {
@@ -643,6 +674,7 @@ fn mount_dynamic_import_studio(
     let notice_sig_clear: Signal<String> = state.get_plugin_status_notice();
     let on_clear_json = move |_: &Event| {
         let _: bool = json_sig_clear.set_if_changed(String::new());
+        let _: bool = notice_severity_sig.set_if_changed(None);
         let _: bool = notice_sig_clear.set_if_changed(String::new());
     };
     let clear_json_btn: NodeId = view! {
@@ -657,7 +689,7 @@ fn mount_dynamic_import_studio(
     let json_input: NodeId = view! {
         EuvTextarea {
             value: state.get_plugin_import_json_input()
-            placeholder: PLG_FIELD_JSON_PLACEHOLDER.to_string()
+            placeholder: t(studio_loc, I18N_KEY_PLUGINS_FIELD_JSON_PLACEHOLDER).to_string()
             tokens: tokens
             style: json_area_style
             trailing_actions: vec![clear_json_btn, import_json_btn]
@@ -678,12 +710,13 @@ fn mount_dynamic_import_studio(
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(6.0))
     };
+    let json_lbl_text: &str = t(studio_loc, I18N_KEY_PLUGINS_FIELD_JSON_LABEL);
     let json_block: NodeId = view! {
         column {
             style: json_block_style
             text {
                 style: json_lbl_style
-                { PLG_FIELD_JSON_LABEL }
+                { json_lbl_text }
             }
             { json_input }
         }
@@ -696,7 +729,15 @@ fn mount_dynamic_import_studio(
         if msg.trim().is_empty() {
             return Vec::new();
         }
-        let tone: EuvTone = if is_error_notice(&msg) {
+        let is_err: bool = notice_severity_sig
+            .get()
+            .and_then(
+                |(saved, flag): (String, bool)| {
+                    if saved == msg { Some(flag) } else { None }
+                },
+            )
+            .unwrap_or_else(|| is_error_notice(&msg));
+        let tone: EuvTone = if is_err {
             EuvTone::Destructive
         } else {
             EuvTone::Success
@@ -951,7 +992,7 @@ fn mount_plugin_card(
     }
     if manifest.theme_pack_ref().is_some() {
         chip_nodes.push(mount_contribution_chip(
-            PLG_CHIP_THEME_PACK.to_string(),
+            t(loc, I18N_KEY_PLUGINS_CHIP_THEME_PACK).to_string(),
             tokens,
         ));
     }
@@ -1332,11 +1373,12 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         let card_radius: f32 = resolve_plugin_card_radius(cur_geo, prefs.get_corner_radius());
         let font_scale: f32 = 1.0;
         let tab_idx: usize = filter_tab_sig.get();
-        let query_lower: String = search_sig.get().trim().to_ascii_lowercase();
+        let query_lower: String = search_sig.get().trim().to_lowercase();
+        let filter_loc: AppLocale = st_cards.active_locale_untracked();
         let list: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let mut nodes: Vec<NodeId> = Vec::with_capacity(list.len());
         for snap in list.iter() {
-            if !matches_plugin_filters(snap, tab_idx, &query_lower) {
+            if !matches_plugin_filters(snap, tab_idx, &query_lower, filter_loc) {
                 continue;
             }
             nodes.push(mount_plugin_card(

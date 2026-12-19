@@ -15,6 +15,7 @@ fn app_export_active_thread_scrubs_all_live_secrets_and_exports_full_chronologic
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let vault_secret: &str = "vault-live-secret-99887766";
     let model_secret: &str = "custom-model-live-key-55443322";
@@ -219,6 +220,7 @@ fn app_header_export_button_triggers_sanitized_export_and_renders_confirmation_b
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let more_btn_pos: Option<(f32, f32)> = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -340,6 +342,7 @@ fn export_modal_renders_code_block_preview_and_keeps_modal_open_on_share() {
         PermissionMode::AutoSafe,
     )
     .unwrap();
+    state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     state.push_overlay(OverlayLayer::ExportModal);
     let _: FrameStats = settle_app_animations(&mut app);

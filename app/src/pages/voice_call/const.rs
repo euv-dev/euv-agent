@@ -138,6 +138,9 @@ pub(crate) const VCALL_COMPACT_HEIGHT_BP_PX: f32 = 680.0;
 /// Maximum displayed character count for the calm borderless 2-3 line live caption.
 pub(crate) const VCALL_CAPTION_MAX_CHARS: usize = 160;
 
+/// Maximum displayed character count for actionable error diagnostics preserved from the start of the message.
+pub(crate) const VCALL_ERROR_CAPTION_MAX_CHARS: usize = 320;
+
 /// Full circle angle in radians (`2 * PI`) for organic harmonic orb wave geometry.
 pub(crate) const VCALL_TAU: f32 = 6.283_185_5;
 
@@ -282,7 +285,5 @@ pub(crate) const VCALL_ORB_MUTE_RIBBON_B: Color = Color::rgb(203, 213, 225);
 /// Subtle slate specular tint for `Muted` mode.
 pub(crate) const VCALL_ORB_MUTE_SPEC: Color = Color::rgb(226, 232, 240);
 
-/// Fallback thread title label used in minimized voice call pills.
-pub(crate) const VCALL_SESSION_FALLBACK: &str = "Session";
 pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_BITS: u32 = 32;
 pub(crate) const VOICE_MODEL_DOWNLOAD_COUNT_MASK: u64 = u32::MAX as u64;

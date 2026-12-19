@@ -116,4 +116,26 @@ pub struct UserPreferences {
     /// Tier-2 defaults inherited by newly created conversation sessions without mutating existing threads.
     #[serde(default)]
     pub(crate) new_session_defaults: NewSessionDefaults,
+    /// Optional explicit allowlist of canonical parent directories permitted as workspace roots (empty defers to runtime policy).
+    #[serde(default)]
+    pub(crate) allowed_workspace_roots: Vec<String>,
+    /// Persisted sandbox confinement posture (`read_only`, `workspace_write`, `restricted`, `full_access`, `disabled`).
+    #[serde(default = "default_sandbox_mode")]
+    pub(crate) sandbox_mode: String,
+    /// Additional persisted read-only filesystem paths allowed outside the active workspace.
+    #[serde(default)]
+    pub(crate) sandbox_allowed_read_paths: Vec<String>,
+    /// Additional persisted read-write filesystem paths allowed outside the active workspace.
+    #[serde(default)]
+    pub(crate) sandbox_allowed_write_paths: Vec<String>,
+    /// Explicit persisted filesystem paths always denied by the sandbox even inside the workspace.
+    #[serde(default)]
+    pub(crate) sandbox_denied_paths: Vec<String>,
+    /// Persisted sandbox outbound network egress policy (`deny_all`, `loopback_only`, `allow_hosts:...`, `allow_all`).
+    #[serde(default = "default_sandbox_network")]
+    pub(crate) sandbox_network: String,
+    /// Whether sandboxed command execution fails closed when no OS-enforced isolation wrapper is available.
+    #[serde(default = "default_sandbox_require_os_isolation")]
+    #[get(type(copy))]
+    pub(crate) sandbox_require_os_isolation: bool,
 }

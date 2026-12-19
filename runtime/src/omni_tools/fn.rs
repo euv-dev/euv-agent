@@ -1344,31 +1344,45 @@ pub(crate) fn execute_web_search(
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
 
-/// Runs a read-only `git status --porcelain=v1 -b` inside `workspace_root` and returns a structured [`GitStatusSnapshot`].
+/// Runs a read-only `git status --porcelain=v1 -b` inside `workspace_root` under `sandbox` and returns a structured [`GitStatusSnapshot`].
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Active workspace root directory.
 ///
 /// # Returns
 ///
 /// - `Result<GitStatusSnapshot, String>` - Structured branch and changed-file status snapshot.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
-    let output: Output = Command::new(OMNI_GIT_CMD)
-        .arg(OMNI_GIT_ARG_C)
-        .arg(workspace_root)
-        .arg(OMNI_GIT_ARG_STATUS)
-        .arg(OMNI_GIT_ARG_PORCELAIN)
-        .arg(OMNI_GIT_ARG_BRANCH)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err: io::Error| format!("git status failed to spawn: {err}"))?;
-    if !output.status.success() {
-        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+pub(crate) fn execute_git_status_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+) -> Result<GitStatusSnapshot, String> {
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        OMNI_GIT_CMD.to_string(),
+        vec![
+            OMNI_GIT_ARG_STATUS.to_string(),
+            OMNI_GIT_ARG_PORCELAIN.to_string(),
+            OMNI_GIT_ARG_BRANCH.to_string(),
+        ],
+    );
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
+    let output: SandboxCommandOutput =
+        sandbox
+            .execute_blocking(&req)
+            .map_err(|deny: SandboxDecision| {
+                format!(
+                    "sandbox denied ({}): {}",
+                    deny.get_rule(),
+                    deny.get_reason()
+                )
+            })?;
+    if output.get_exit_code() != 0 {
+        let stderr: String = output.get_stderr().trim().to_string();
         return Err(format!("git status failed: {stderr}"));
     }
-    let stdout: String = String::from_utf8_lossy(&output.stdout).to_string();
+    let stdout: &str = output.get_stdout().as_str();
     let mut branch: String = String::new();
     let mut entries: Vec<GitStatusEntry> = Vec::new();
     for line in stdout.lines() {
@@ -1387,25 +1401,30 @@ pub(crate) fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnaps
     Ok(GitStatusSnapshot::new(branch, clean, entries))
 }
 
-/// WebAssembly stub rejecting `git_status` cleanly.
+/// WebAssembly stub rejecting sandboxed `git_status` cleanly.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Ignored sandbox engine on WebAssembly.
 /// - `&Path` - Ignored workspace root on WebAssembly.
 ///
 /// # Returns
 ///
 /// - `Result<GitStatusSnapshot, String>` - Unsupported error on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnapshot, String> {
-    let _: &Path = workspace_root;
+pub(crate) fn execute_git_status_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+) -> Result<GitStatusSnapshot, String> {
+    let _: (&SandboxEngine, &Path) = (sandbox, workspace_root);
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
 
-/// Runs a read-only `git diff` inside `workspace_root`, optionally scoped to `rel_path` and/or `--cached` staged changes.
+/// Runs a read-only `git diff` inside `workspace_root` under `sandbox`, optionally scoped to `rel_path` and/or `--cached`.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Active workspace root directory.
 /// - `Option<&str>` - Optional workspace-relative path filter (validated against traversal).
 /// - `bool` - When `true`, inspects staged (`--cached`) changes.
@@ -1414,7 +1433,8 @@ pub(crate) fn execute_git_status(workspace_root: &Path) -> Result<GitStatusSnaps
 ///
 /// - `Result<String, String>` - Bounded unified diff text or error.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn execute_git_diff(
+pub(crate) fn execute_git_diff_with_sandbox(
+    sandbox: &SandboxEngine,
     workspace_root: &Path,
     rel_path: Option<&str>,
     staged: bool,
@@ -1422,31 +1442,46 @@ pub(crate) fn execute_git_diff(
     let validated_rel: Option<String> =
         match rel_path.map(str::trim).filter(|s: &&str| !s.is_empty()) {
             Some(raw) => {
-                let _: PathBuf = resolve_workspace_path(workspace_root, raw)?;
+                let resolved: PathBuf = resolve_workspace_path(workspace_root, raw)?;
+                let decision: SandboxDecision =
+                    sandbox.check_path(&resolved, SandboxAccessKind::Read);
+                if !decision.is_allowed() {
+                    return Err(format!(
+                        "sandbox denied ({}): {}",
+                        decision.get_rule(),
+                        decision.get_reason()
+                    ));
+                }
                 Some(raw.trim_start_matches("./").to_string())
             }
             None => None,
         };
-    let mut cmd: Command = Command::new(OMNI_GIT_CMD);
-    let _: &mut Command = cmd
-        .arg(OMNI_GIT_ARG_C)
-        .arg(workspace_root)
-        .arg(OMNI_GIT_ARG_DIFF);
+    let mut args: Vec<String> = vec![OMNI_GIT_ARG_DIFF.to_string()];
     if staged {
-        let _: &mut Command = cmd.arg(OMNI_GIT_ARG_CACHED);
+        args.push(OMNI_GIT_ARG_CACHED.to_string());
     }
     if let Some(ref clean_rel) = validated_rel {
-        let _: &mut Command = cmd.arg(OMNI_GIT_ARG_SEP).arg(clean_rel);
+        args.push(OMNI_GIT_ARG_SEP.to_string());
+        args.push(clean_rel.clone());
     }
-    let output: Output = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err: io::Error| format!("git diff failed to spawn: {err}"))?;
-    if !output.status.success() {
-        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let mut req: SandboxCommandRequest =
+        SandboxCommandRequest::program(OMNI_GIT_CMD.to_string(), args);
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
+    let output: SandboxCommandOutput =
+        sandbox
+            .execute_blocking(&req)
+            .map_err(|deny: SandboxDecision| {
+                format!(
+                    "sandbox denied ({}): {}",
+                    deny.get_rule(),
+                    deny.get_reason()
+                )
+            })?;
+    if output.get_exit_code() != 0 {
+        let stderr: String = output.get_stderr().trim().to_string();
         return Err(format!("git diff failed: {stderr}"));
     }
-    let text: String = String::from_utf8_lossy(&output.stdout).to_string();
+    let text: String = output.get_stdout().clone();
     if text.chars().count() > MAX_GIT_DIFF_CHARS {
         let prefix: String = text.chars().take(MAX_GIT_DIFF_CHARS).collect();
         return Ok(format!("{prefix}{GIT_DIFF_TRUNCATED_NOTE}"));
@@ -1454,10 +1489,11 @@ pub(crate) fn execute_git_diff(
     Ok(text)
 }
 
-/// WebAssembly stub rejecting `git_diff` cleanly.
+/// WebAssembly stub rejecting sandboxed `git_diff` cleanly.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Ignored sandbox engine on WebAssembly.
 /// - `&Path` - Ignored workspace root on WebAssembly.
 /// - `Option<&str>` - Ignored path filter on WebAssembly.
 /// - `bool` - Ignored staged flag on WebAssembly.
@@ -1466,19 +1502,22 @@ pub(crate) fn execute_git_diff(
 ///
 /// - `Result<String, String>` - Unsupported error on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn execute_git_diff(
+pub(crate) fn execute_git_diff_with_sandbox(
+    sandbox: &SandboxEngine,
     workspace_root: &Path,
     rel_path: Option<&str>,
     staged: bool,
 ) -> Result<String, String> {
-    let _: (&Path, Option<&str>, bool) = (workspace_root, rel_path, staged);
+    let _: (&SandboxEngine, &Path, Option<&str>, bool) =
+        (sandbox, workspace_root, rel_path, staged);
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
 
-/// Runs a read-only `git log` inside `workspace_root` and returns structured [`GitLogEntry`] commit metadata.
+/// Runs a read-only `git log` inside `workspace_root` under `sandbox` and returns structured [`GitLogEntry`] commit metadata.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
 /// - `&Path` - Active workspace root directory.
 /// - `usize` - Maximum number of commits (`0` defaults to [`DEFAULT_GIT_LOG_LIMIT`], clamped to [`MAX_GIT_LOG_LIMIT`]).
 ///
@@ -1486,7 +1525,8 @@ pub(crate) fn execute_git_diff(
 ///
 /// - `Result<Vec<GitLogEntry>, String>` - Ordered list of recent commits.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn execute_git_log(
+pub(crate) fn execute_git_log_with_sandbox(
+    sandbox: &SandboxEngine,
     workspace_root: &Path,
     limit: usize,
 ) -> Result<Vec<GitLogEntry>, String> {
@@ -1495,21 +1535,31 @@ pub(crate) fn execute_git_log(
     } else {
         limit.min(MAX_GIT_LOG_LIMIT)
     };
-    let output: Output = Command::new(OMNI_GIT_CMD)
-        .arg(OMNI_GIT_ARG_C)
-        .arg(workspace_root)
-        .arg(OMNI_GIT_ARG_LOG)
-        .arg(OMNI_GIT_ARG_COUNT)
-        .arg(effective_limit.to_string())
-        .arg(OMNI_GIT_LOG_PRETTY)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err: io::Error| format!("git log failed to spawn: {err}"))?;
-    if !output.status.success() {
-        let stderr: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        OMNI_GIT_CMD.to_string(),
+        vec![
+            OMNI_GIT_ARG_LOG.to_string(),
+            OMNI_GIT_ARG_COUNT.to_string(),
+            effective_limit.to_string(),
+            OMNI_GIT_LOG_PRETTY.to_string(),
+        ],
+    );
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
+    let output: SandboxCommandOutput =
+        sandbox
+            .execute_blocking(&req)
+            .map_err(|deny: SandboxDecision| {
+                format!(
+                    "sandbox denied ({}): {}",
+                    deny.get_rule(),
+                    deny.get_reason()
+                )
+            })?;
+    if output.get_exit_code() != 0 {
+        let stderr: String = output.get_stderr().trim().to_string();
         return Err(format!("git log failed: {stderr}"));
     }
-    let stdout: String = String::from_utf8_lossy(&output.stdout).to_string();
+    let stdout: &str = output.get_stdout().as_str();
     let mut entries: Vec<GitLogEntry> = Vec::new();
     for line in stdout.lines() {
         let parts: Vec<&str> = line.split('\x1f').collect();
@@ -1526,10 +1576,11 @@ pub(crate) fn execute_git_log(
     Ok(entries)
 }
 
-/// WebAssembly stub rejecting `git_log` cleanly.
+/// WebAssembly stub rejecting sandboxed `git_log` cleanly.
 ///
 /// # Arguments
 ///
+/// - `&SandboxEngine` - Ignored sandbox engine on WebAssembly.
 /// - `&Path` - Ignored workspace root on WebAssembly.
 /// - `usize` - Ignored limit on WebAssembly.
 ///
@@ -1537,11 +1588,12 @@ pub(crate) fn execute_git_log(
 ///
 /// - `Result<Vec<GitLogEntry>, String>` - Unsupported error on WebAssembly.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn execute_git_log(
+pub(crate) fn execute_git_log_with_sandbox(
+    sandbox: &SandboxEngine,
     workspace_root: &Path,
     limit: usize,
 ) -> Result<Vec<GitLogEntry>, String> {
-    let _: (&Path, usize) = (workspace_root, limit);
+    let _: (&SandboxEngine, &Path, usize) = (sandbox, workspace_root, limit);
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
 
@@ -1559,28 +1611,68 @@ fn resolve_strict_mutable_workspace_file(
     workspace_root: &Path,
     rel_path: &str,
 ) -> Result<PathBuf, String> {
+    if rel_path.contains('\0') {
+        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+    }
     let trimmed: &str = rel_path.trim().trim_start_matches("./");
     if trimmed.is_empty() || trimmed == "." {
         return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
     }
     for comp in Path::new(trimmed).components() {
         if let Component::Normal(seg) = comp
-            && seg == OsStr::new(GIT_META_DIR_NAME)
+            && seg
+                .to_str()
+                .is_some_and(|name: &str| name.eq_ignore_ascii_case(GIT_META_DIR_NAME))
         {
             return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
         }
     }
-    let resolved: PathBuf = resolve_workspace_path(workspace_root, trimmed)?;
-    if resolved == workspace_root {
-        return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
-    }
-    if let (Ok(canon_root), Some(parent)) = (fs::canonicalize(workspace_root), resolved.parent())
-        && let Ok(canon_parent) = fs::canonicalize(parent)
-        && !canon_parent.starts_with(&canon_root)
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|_: String| ERR_OMNI_FORBIDDEN_PATH.to_string())?;
+    let resolved: PathBuf = resolve_workspace_path(&canon_root, trimmed)?;
+    if paths_equal_normalized(&resolved, &canon_root)
+        || !path_starts_with_normalized(&resolved, &canon_root)
     {
         return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
     }
+    for comp in resolved.components().skip(canon_root.components().count()) {
+        if let Component::Normal(seg) = comp
+            && seg
+                .to_str()
+                .is_some_and(|name: &str| name.eq_ignore_ascii_case(GIT_META_DIR_NAME))
+        {
+            return Err(ERR_OMNI_FORBIDDEN_PATH.to_string());
+        }
+    }
     Ok(resolved)
+}
+
+/// Safely deletes a regular file strictly inside `workspace_root` after validating write permission with `sandbox`.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
+/// - `&Path` - Active workspace root directory.
+/// - `&str` - Workspace-relative file path to delete.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Normalized deleted relative path on success or error diagnostic.
+pub(crate) fn execute_delete_file_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<String, String> {
+    let target: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
+    let decision: SandboxDecision = sandbox.check_path(&target, SandboxAccessKind::Write);
+    if !decision.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            decision.get_rule(),
+            decision.get_reason()
+        ));
+    }
+    execute_delete_file(workspace_root, rel_path)
 }
 
 /// Safely deletes a regular file strictly inside `workspace_root`, rejecting `..` traversal, outside paths, `.git`, and directories.
@@ -1605,6 +1697,45 @@ pub(crate) fn execute_delete_file(workspace_root: &Path, rel_path: &str) -> Resu
     Ok(rel_path.trim().trim_start_matches("./").to_string())
 }
 
+/// Safely moves or renames a file strictly inside `workspace_root` after validating write permission with `sandbox`.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
+/// - `&Path` - Active workspace root directory.
+/// - `&str` - Workspace-relative source path.
+/// - `&str` - Workspace-relative destination path.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Normalized destination relative path on success or error diagnostic.
+pub(crate) fn execute_move_file_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    from_rel: &str,
+    to_rel: &str,
+) -> Result<String, String> {
+    let src: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, from_rel)?;
+    let dst: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, to_rel)?;
+    let src_dec: SandboxDecision = sandbox.check_path(&src, SandboxAccessKind::Write);
+    if !src_dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            src_dec.get_rule(),
+            src_dec.get_reason()
+        ));
+    }
+    let dst_dec: SandboxDecision = sandbox.check_path(&dst, SandboxAccessKind::Write);
+    if !dst_dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            dst_dec.get_rule(),
+            dst_dec.get_reason()
+        ));
+    }
+    execute_move_file(workspace_root, from_rel, to_rel)
+}
+
 /// Safely moves or renames a file strictly inside `workspace_root`, rejecting `..` traversal, outside paths, and `.git`.
 ///
 /// # Arguments
@@ -1623,6 +1754,8 @@ pub(crate) fn execute_move_file(
 ) -> Result<String, String> {
     let src: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, from_rel)?;
     let dst: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, to_rel)?;
+    reject_hardlink_on_write(&src)?;
+    reject_hardlink_on_write(&dst)?;
     if !src.exists() {
         return Err(ERR_OMNI_MOVE_SOURCE_MISSING.to_string());
     }
@@ -2478,6 +2611,9 @@ fn collect_glob_matches(
         if out.len() >= max_results {
             break;
         }
+        if !is_path_within_canon_root(workspace_root, &entry_path) {
+            continue;
+        }
         let file_name: &str = entry_path.file_name().and_then(OsStr::to_str).unwrap_or("");
         if entry_path.is_dir() {
             let skip_dir: bool =
@@ -2521,9 +2657,8 @@ pub(crate) fn execute_glob_files(
     } else {
         max_results.min(MAX_GLOB_RESULTS)
     };
-    let canon_root: PathBuf = workspace_root
-        .canonicalize()
-        .unwrap_or_else(|_: io::Error| workspace_root.to_path_buf());
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .unwrap_or_else(|_: String| workspace_root.to_path_buf());
     let scan_root: PathBuf = match rel_subdir.map(str::trim).filter(|s: &&str| !s.is_empty()) {
         Some(sub) => {
             let sub_path: &Path = Path::new(sub);
@@ -3051,6 +3186,7 @@ pub(crate) fn try_execute_omni_tool(
         return None;
     }
     let ws_root: PathBuf = engine.workspace_root();
+    let sandbox: SandboxEngine = engine.sandbox_engine();
     let is_read_only: bool =
         engine.device_info().get_permission_mode() == PermissionMode::PlanReadOnly;
     let outcome: (String, bool) = match tool_name {
@@ -3101,7 +3237,7 @@ pub(crate) fn try_execute_omni_tool(
                 Err(err) => (omni_error_json(&err), false),
             }
         }
-        TOOL_GIT_STATUS => match execute_git_status(&ws_root) {
+        TOOL_GIT_STATUS => match execute_git_status_with_sandbox(&sandbox, &ws_root) {
             Ok(snap) => (
                 to_string(&snap).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                 false,
@@ -3114,7 +3250,7 @@ pub(crate) fn try_execute_omni_tool(
                 .get(OMNI_KEY_STAGED)
                 .and_then(|v: &Value| v.as_bool())
                 .unwrap_or(false);
-            match execute_git_diff(&ws_root, path, staged) {
+            match execute_git_diff_with_sandbox(&sandbox, &ws_root, path, staged) {
                 Ok(diff) => {
                     let payload: Value = omni_json_obj(vec![
                         (OMNI_KEY_OK, Value::Bool(true)),
@@ -3134,7 +3270,7 @@ pub(crate) fn try_execute_omni_tool(
                 .and_then(|v: &Value| v.as_u64())
                 .map(|n: u64| n as usize)
                 .unwrap_or(DEFAULT_GIT_LOG_LIMIT);
-            match execute_git_log(&ws_root, limit) {
+            match execute_git_log_with_sandbox(&sandbox, &ws_root, limit) {
                 Ok(commits) => {
                     let payload: Value = omni_json_obj(vec![
                         (OMNI_KEY_OK, Value::Bool(true)),
@@ -3173,7 +3309,7 @@ pub(crate) fn try_execute_omni_tool(
                     .get(OMNI_KEY_PATH)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                match execute_delete_file(&ws_root, path) {
+                match execute_delete_file_with_sandbox(&sandbox, &ws_root, path) {
                     Ok(deleted) => {
                         let payload: Value = omni_json_obj(vec![
                             (OMNI_KEY_OK, Value::Bool(true)),
@@ -3214,7 +3350,7 @@ pub(crate) fn try_execute_omni_tool(
                     .get(OMNI_KEY_TO)
                     .and_then(|v: &Value| v.as_str())
                     .unwrap_or("");
-                match execute_move_file(&ws_root, from, to) {
+                match execute_move_file_with_sandbox(&sandbox, &ws_root, from, to) {
                     Ok(moved) => {
                         let payload: Value = omni_json_obj(vec![
                             (OMNI_KEY_OK, Value::Bool(true)),
@@ -3238,11 +3374,31 @@ pub(crate) fn try_execute_omni_tool(
                 .get(OMNI_KEY_INCLUDE_BASE64)
                 .and_then(|v: &Value| v.as_bool())
                 .unwrap_or(false);
-            match execute_inspect_image(&ws_root, path, include_base64) {
-                Ok(info) => (
-                    to_string(&info).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
-                    false,
-                ),
+            let resolved_img: Result<PathBuf, String> = resolve_workspace_path(&ws_root, path);
+            match resolved_img {
+                Ok(img_path) => {
+                    let dec: SandboxDecision =
+                        sandbox.check_path(&img_path, SandboxAccessKind::Read);
+                    if !dec.is_allowed() {
+                        (
+                            omni_error_json(&format!(
+                                "sandbox denied ({}): {}",
+                                dec.get_rule(),
+                                dec.get_reason()
+                            )),
+                            false,
+                        )
+                    } else {
+                        match execute_inspect_image(&ws_root, path, include_base64) {
+                            Ok(info) => (
+                                to_string(&info)
+                                    .unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                                false,
+                            ),
+                            Err(err) => (omni_error_json(&err), false),
+                        }
+                    }
+                }
                 Err(err) => (omni_error_json(&err), false),
             }
         }

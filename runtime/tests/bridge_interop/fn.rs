@@ -34,6 +34,18 @@ fn bidirectional_pc_and_mobile_interop_runs_commands_edits_and_clones_both_ways(
         DevicePlatform::Ios,
         PermissionMode::Yolo,
     );
+    let has_os_iso: bool = SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced();
+    let mut pc_pol: SandboxPolicy = pc_engine.sandbox_engine().policy();
+    pc_pol.get_mut_allowed_read_paths().push(bare_src.clone());
+    if !has_os_iso {
+        let _: &mut SandboxPolicy = pc_pol.set_require_os_isolation(false);
+        let mut mob_pol: SandboxPolicy = mobile_engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = mob_pol.set_require_os_isolation(false);
+        mobile_engine.set_sandbox_policy(mob_pol);
+    }
+    pc_engine.set_sandbox_policy(pc_pol);
     let mut pc_server: PeerBridgeServer =
         PeerBridgeServer::start("127.0.0.1:0", "pair-secret".to_string(), pc_engine.clone())
             .unwrap();

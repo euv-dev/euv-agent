@@ -69,3 +69,14 @@ pub(crate) const DEFAULT_SCHEDULER_TS: &str = "00:00:00";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_SCHEDULER_RUNTIME_UNAVAILABLE: &str =
     "async sub-agent tokio runtime unavailable";
+pub(crate) const ERR_SUBAGENT_TOOL_NOT_ALLOWED: &str =
+    "sub-agent tool call denied by allowed_tools contract";
+pub(crate) const ERR_SUBAGENT_MAX_ROUNDS_EXCEEDED: &str =
+    "sub-agent exceeded max_tool_rounds guardrail";
+/// Error returned when a swarm worker name is not a single safe basename (rejects `.`, `..`, separators, NUL, and leading `-`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_SWARM_INVALID_MEMBER_NAME: &str =
+    "swarm worker name must be a single safe directory basename";
+
+pub(crate) const ERR_SUBAGENT_TOKEN_BUDGET_EXCEEDED: &str =
+    "sub-agent exceeded token_budget guardrail";

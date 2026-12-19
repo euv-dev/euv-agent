@@ -850,6 +850,8 @@ pub(crate) fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, b
     let loc: AppLocale = current_ui_locale();
     let (raw_text, is_muted_style): (&str, bool) = if call_state == VoiceCallState::Muted {
         return (t(loc, I18N_KEY_VOICE_MUTED_CAPTION).to_string(), true);
+    } else if call_state == VoiceCallState::Error && !snap.get_status_hint().trim().is_empty() {
+        (snap.get_status_hint().trim(), false)
     } else if call_state == VoiceCallState::Speaking && !snap.get_ai_transcript().trim().is_empty()
     {
         (snap.get_ai_transcript().trim(), false)
@@ -876,12 +878,18 @@ pub(crate) fn resolve_live_voice_caption(snap: &VoiceCallSnapshot) -> (String, b
     } else {
         return (t(loc, I18N_KEY_VOICE_EMPTY_CAPTION).to_string(), true);
     };
-    let char_count: usize = raw_text.chars().count();
-    if char_count <= VCALL_CAPTION_MAX_CHARS {
+    let cluster_count: usize = grapheme_count(raw_text);
+    if call_state == VoiceCallState::Error {
+        if cluster_count <= VCALL_ERROR_CAPTION_MAX_CHARS {
+            (raw_text.to_string(), is_muted_style)
+        } else {
+            let head: &str = take_graphemes(raw_text, VCALL_ERROR_CAPTION_MAX_CHARS);
+            (format!("{}…", head.trim_end()), is_muted_style)
+        }
+    } else if cluster_count <= VCALL_CAPTION_MAX_CHARS {
         (raw_text.to_string(), is_muted_style)
     } else {
-        let skip: usize = char_count.saturating_sub(VCALL_CAPTION_MAX_CHARS);
-        let tail: String = raw_text.chars().skip(skip).collect();
+        let tail: &str = take_graphemes_tail(raw_text, VCALL_CAPTION_MAX_CHARS);
         (format!("…{}", tail.trim_start()), is_muted_style)
     }
 }
@@ -1237,7 +1245,7 @@ where
         row {
             style: pill_style
             role: A11yRole::Button
-            a11y_label: VCALL_BTN_DOWNLOAD_MODELS.to_string()
+            a11y_label: t(loc, I18N_KEY_VOICE_DOWNLOAD).to_string()
             on_click: on_click
             { label_node }
         }
@@ -1506,11 +1514,8 @@ pub(crate) fn render_voice_call_overlay(
         init_pal.get_foreground()
     };
     let init_models_ready: bool = init_snap.get_models_ready();
-    let init_dl_busy: bool = !init_models_ready
-        && init_snap
-            .get_status_hint()
-            .to_ascii_lowercase()
-            .contains(VCALL_HINT_DOWNLOADING_LC);
+    let init_dl_busy: bool =
+        !init_models_ready && is_status_hint_downloading(init_snap.get_status_hint(), init_loc);
     let init_muted: bool = init_snap.get_muted();
     let init_state: VoiceCallState = init_snap.get_state();
     let init_route: AudioOutputRoute = audio_route_sig
@@ -1751,10 +1756,7 @@ pub(crate) fn render_voice_call_overlay(
             let (_, operation_busy): (u64, bool) = voice_model_download_status();
             let snap_now: VoiceCallSnapshot = snapshot_sig.get_untracked();
             let hint_busy: bool = !snap_now.get_models_ready()
-                && snap_now
-                    .get_status_hint()
-                    .to_ascii_lowercase()
-                    .contains(VCALL_HINT_DOWNLOADING_LC);
+                && is_status_hint_downloading(snap_now.get_status_hint(), current_ui_locale());
             if operation_busy || (dl_clicked_cb.get() == 0 && hint_busy) {
                 return;
             }
@@ -2086,10 +2088,8 @@ pub(crate) fn render_voice_call_overlay(
                 dl_clicked_effect.set(0);
             }
             let models_vis_changed: bool = prev_models_ready.replace(models_ready) != models_ready;
-            let hint_downloading: bool = snap
-                .get_status_hint()
-                .to_ascii_lowercase()
-                .contains(VCALL_HINT_DOWNLOADING_LC);
+            let hint_downloading: bool =
+                is_status_hint_downloading(snap.get_status_hint(), current_ui_locale());
             let dl_busy_now: bool = !models_ready
                 && (operation_busy || (dl_clicked_effect.get() == 0 && hint_downloading));
             let dl_label_changed: bool = dl_label_busy_effect.replace(dl_busy_now) != dl_busy_now;
@@ -2528,15 +2528,11 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let pill_loc_sig: Signal<AppLocale> = state.get_active_locale();
     ctx.bind_children_keyed(
         pill,
-        move || {
-            let _: AppLocale = pill_loc_sig.get();
-            minimized_ids_sig.get()
-        },
+        move || minimized_ids_sig.get(),
         |tid: &String| tid.clone(),
         move |tid: String| -> NodeId {
             let item_ctx: Context = Context::current();
             let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
-            let cur_pill_loc: AppLocale = pill_loc_sig.get_untracked();
             let pal: ThemePalette = cur_tok.get_palette();
             let geo: ThemeGeometry = cur_tok.get_geometry();
             let thread_id: String = tid;
@@ -2547,12 +2543,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                         .cloned()
                 })
                 .flatten();
-            let init_title: String = format_session_badge_label(
-                init_summary
-                    .as_ref()
-                    .map(|s: &VoiceCallSessionSummary| s.get_thread_title().as_str())
-                    .unwrap_or_else(|| t(cur_pill_loc, I18N_KEY_VOICE_SESSION_FALLBACK)),
-            );
+            let init_title: String = String::new();
             let init_timer: String = format_voice_call_elapsed(
                 init_summary
                     .as_ref()
@@ -2865,19 +2856,38 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             let tid_theme_watch: String = thread_id;
             let (item_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
+                    let live_loc: AppLocale = pill_loc_sig.get();
+                    let fallback_title: &str = t(live_loc, I18N_KEY_VOICE_SESSION_FALLBACK);
                     let item: Option<(String, String, bool)> =
                         sessions_sig.with_ref(|list: &Vec<VoiceCallSessionSummary>| {
                             let session: &VoiceCallSessionSummary =
                                 list.iter().find(|s: &&VoiceCallSessionSummary| {
                                     s.get_thread_id() == &tid_watch
                                 })?;
+                            let raw_title: &str = session.get_thread_title().trim();
+                            let title_src: &str = if raw_title.is_empty() {
+                                fallback_title
+                            } else {
+                                raw_title
+                            };
                             Some((
                                 format_voice_call_elapsed(session.get_elapsed_secs()),
-                                format_session_badge_label(session.get_thread_title()),
+                                format_session_badge_label(title_src),
                                 session.get_muted(),
                             ))
                         });
                     let Some((next_timer, next_title, muted_val)) = item else {
+                        let next_fallback: String = format_session_badge_label(fallback_title);
+                        let fallback_changed: bool = prev_title.borrow().as_str() != next_fallback;
+                        if fallback_changed {
+                            let _: String = prev_title.replace(next_fallback.clone());
+                            handle_item.with_write(
+                                |tree: &mut SceneTree| {
+                                    tree.set_text(badge_text_node, next_fallback);
+                                },
+                                (),
+                            );
+                        }
                         return;
                     };
                     let timer_changed: bool = prev_timer.borrow().as_str() != next_timer;
@@ -3201,6 +3211,28 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     pill
 }
 
+/// Returns `true` when `hint` reports an in-progress voice model download (matching either the runtime English token or the localized shell downloading caption).
+///
+/// # Arguments
+///
+/// - `&str` - Current voice call status hint text.
+/// - `AppLocale` - Active UI locale.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the status hint indicates an active model download.
+#[must_use]
+fn is_status_hint_downloading(hint: &str, loc: AppLocale) -> bool {
+    let trimmed: &str = hint.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed
+        .to_ascii_lowercase()
+        .contains(VCALL_HINT_DOWNLOADING_LC)
+        || trimmed == t(loc, I18N_KEY_SHELL_VCALL_DOWNLOADING)
+}
+
 /// Truncates a conversation title into a compact floating pill session badge label.
 ///
 /// # Arguments
@@ -3211,16 +3243,15 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
 ///
 /// - `String` - Compact label for the active call.
 #[must_use]
-fn format_session_badge_label(raw: &str) -> String {
+pub(crate) fn format_session_badge_label(raw: &str) -> String {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() {
-        return VCALL_SESSION_FALLBACK.to_string();
+        return t(current_ui_locale(), I18N_KEY_VOICE_SESSION_FALLBACK).to_string();
     }
-    let mut chars: Chars<'_> = trimmed.chars();
-    let prefix: String = chars.by_ref().take(12).collect();
-    if chars.next().is_some() {
+    let prefix: &str = take_graphemes(trimmed, 12);
+    if prefix.len() < trimmed.len() {
         format!("{prefix}…")
     } else {
-        prefix
+        prefix.to_string()
     }
 }

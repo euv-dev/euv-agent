@@ -4,13 +4,14 @@ use super::*;
 ///
 /// # Arguments
 ///
+/// - `AppLocale` - Active UI locale.
 /// - `u32` - Model context window token capacity (`0` falls back to [`DEFAULT_MODEL_CONTEXT_WINDOW`]).
 ///
 /// # Returns
 ///
 /// - `String` - Compact human-readable context window label.
 #[must_use]
-fn format_model_ctx_window(window_tokens: u32) -> String {
+fn format_model_ctx_window(loc: AppLocale, window_tokens: u32) -> String {
     let effective: u32 = if window_tokens > 0 {
         window_tokens
     } else {
@@ -18,12 +19,27 @@ fn format_model_ctx_window(window_tokens: u32) -> String {
     };
     if effective >= 1_000_000 {
         let millions: f64 = f64::from(effective) / 1_000_000.0;
-        format!("{millions:.1}M ctx")
+        let formatted: String = format!("{millions:.1}");
+        t_replace(
+            loc,
+            I18N_KEY_MODELS_CTX_M,
+            &[(I18N_PH_VAL, formatted.as_str())],
+        )
     } else if effective >= 1_000 {
         let thousands: u32 = effective / 1_000;
-        format!("{thousands}K ctx")
+        let formatted: String = thousands.to_string();
+        t_replace(
+            loc,
+            I18N_KEY_MODELS_CTX_K,
+            &[(I18N_PH_VAL, formatted.as_str())],
+        )
     } else {
-        format!("{effective} ctx")
+        let formatted: String = effective.to_string();
+        t_replace(
+            loc,
+            I18N_KEY_MODELS_CTX_N,
+            &[(I18N_PH_VAL, formatted.as_str())],
+        )
     }
 }
 
@@ -163,14 +179,14 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             };
             let edit_btn: NodeId = mount_icon_action_btn(
                 AppIconGlyph::Gear,
-                MOD_BTN_EDIT,
+                t(loc, I18N_KEY_MODELS_BTN_EDIT),
                 MOD_ICON_BTN_PX,
                 live_tok,
                 on_edit,
             );
             let del_btn: NodeId = mount_icon_action_btn(
                 AppIconGlyph::Trash,
-                MOD_BTN_DELETE,
+                t(loc, I18N_KEY_MODELS_BTN_DELETE),
                 MOD_ICON_BTN_PX,
                 live_tok,
                 on_del,
@@ -197,7 +213,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             );
             let desc: String = format!(
                 "{} · {}",
-                format_model_ctx_window(profile.get_context_window()),
+                format_model_ctx_window(loc, profile.get_context_window()),
                 profile.normalized_base_url()
             );
             let no_shrink_style: Style = style! {
@@ -267,7 +283,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let name_field: NodeId = mount_model_text_field(
         t(loc, I18N_KEY_MODELS_FIELD_NAME),
         state.get_model_form_name(),
-        MOD_FIELD_NAME_PLACEHOLDER,
+        t(loc, I18N_KEY_MODELS_FIELD_NAME_PLACEHOLDER),
         false,
         tokens,
     );
@@ -329,7 +345,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let key_field: NodeId = mount_model_text_field(
         t(loc, I18N_KEY_MODELS_FIELD_KEY),
         state.get_model_form_api_key(),
-        MOD_FIELD_KEY_PLACEHOLDER,
+        t(loc, I18N_KEY_MODELS_FIELD_KEY_PLACEHOLDER),
         true,
         tokens,
     );
@@ -421,7 +437,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let fetch_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
-        MOD_BTN_FETCH,
+        t(loc, I18N_KEY_MODELS_BTN_FETCH),
         MOD_ICON_BTN_PX,
         tokens,
         on_fetch,
@@ -432,22 +448,21 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let test_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Sparkles,
-        MOD_BTN_TEST,
+        t(loc, I18N_KEY_MODELS_BTN_TEST),
         MOD_ICON_BTN_PX,
         tokens,
         on_test,
     );
     let notice_sig: Signal<String> = state.get_model_status_notice();
+    let notice_err_sig: Signal<bool> = state.get_model_status_is_error();
     let build_notice = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let text: String = notice_sig.get();
+        let is_err: bool = notice_err_sig.get();
         if text.trim().is_empty() {
             return Vec::new();
         }
-        let tone: EuvTone = if text.contains(MOD_ERR_TOK_FAILED)
-            || text.contains(MOD_ERR_TOK_HTTP)
-            || text.contains(MOD_ERR_TOK_MUST)
-        {
+        let tone: EuvTone = if is_err {
             EuvTone::Destructive
         } else {
             EuvTone::Primary
@@ -555,7 +570,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     };
     let close_editor_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Close,
-        MOD_BTN_CLOSE_EDITOR,
+        t(loc, I18N_KEY_MODELS_BTN_CLOSE),
         MOD_ICON_BTN_PX,
         tokens,
         on_close_editor,
@@ -585,6 +600,19 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let editor_no_shrink: Style = style! {
         Flex::Shrink(FlexFactor::None)
     };
+    let key_model_row: NodeId = view! {
+        row {
+            style: pair_row_style
+            column {
+                style: pair_cell_style
+                { key_field }
+            }
+            column {
+                style: pair_cell_style
+                { model_field }
+            }
+        }
+    };
     let editor_section: NodeId = view! {
         EuvSection {
             title: t(loc, I18N_KEY_MODELS_EDITOR).to_string()
@@ -594,8 +622,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             { id_name_row }
             { wire_row }
             { url_field }
-            { key_field }
-            { model_field }
+            { key_model_row }
             { adv_section }
             { notice_host }
         }

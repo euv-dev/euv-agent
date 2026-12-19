@@ -1731,3 +1731,67 @@ pub(crate) const CACHE_KEY_SEP_EPOCH: &[u8] = b"\x1d";
 
 /// Default binary file preview placeholder prefix produced by `read_workspace_file`.
 pub(crate) const BINARY_PREVIEW_PREFIX: &str = "[Binary file";
+
+/// System instruction guiding asynchronous background LLM compaction summarization.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const COMPACT_ASYNC_SYSTEM_PROMPT: &str = "Summarize the archived conversation turns concisely as a structured handover preserving decisions, active constraints, invalidated constraints, file paths, command results, and open questions. Do not invent facts or call tools.";
+
+/// Compaction trigger label recorded when the inner agent loop archives turns under budget pressure.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const COMPACT_TRIGGER_INNER: &str = "inner-compaction";
+
+/// Compaction trigger label recorded when the inner agent loop archives turns on context overflow.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const COMPACT_TRIGGER_INNER_OVERFLOW: &str = "inner-overflow";
+
+/// Error code emitted when a sub-agent invokes a tool omitted from `SubAgentTurnLimits::allowed_tools`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_CODE_TOOL_NOT_ALLOWED: &str = "tool_not_allowed";
+
+/// Recovery hint emitted when a sub-agent invokes a tool omitted from `SubAgentTurnLimits::allowed_tools`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HINT_TOOL_NOT_ALLOWED: &str =
+    "Use only tools permitted by this sub-agent work contract.";
+
+/// Error returned when a background LLM compaction call yields an empty response body.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_COMPACT_EMPTY_SUMMARY: &str = "background compaction returned empty summary";
+
+/// JSON role literal `developer` used for non-leading system messages inside OpenAI Responses `input`.
+pub(crate) const JVAL_DEVELOPER: &str = "developer";
+
+/// Opening tag wrapping non-leading system messages emitted in place for Anthropic and Gemini payloads.
+pub(crate) const SYSTEM_NOTE_OPEN_TAG: &str = "<system_note>";
+
+/// Closing tag wrapping non-leading system messages emitted in place for Anthropic and Gemini payloads.
+pub(crate) const SYSTEM_NOTE_CLOSE_TAG: &str = "</system_note>";
+
+/// ASCII File Separator delimiting optional thread scope inside `prompt_cache_key`.
+pub(crate) const CACHE_KEY_SEP_THREAD: &[u8] = b"\x1c";
+
+/// Block-alignment and tokenization-boundary slack (in tokens) tolerated before counting a `cached_tokens` drop as a prefix break.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const CACHE_PREFIX_BREAK_ALIGN_SLACK_TOKENS: u64 = 256;
+
+/// Lowercase HTTP 400 status substring matched when detecting rejected `prompt_cache_key` payloads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_STATUS_400_MARKER: &str = "http 400";
+
+/// Lowercase HTTP 422 status substring matched when detecting rejected `prompt_cache_key` payloads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_STATUS_422_MARKER: &str = "http 422";
+
+/// Lowercase error fragments indicating an upstream rejected `prompt_cache_key` as an unsupported field.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PROMPT_CACHE_KEY_REJECT_MARKERS: [&str; 10] = [
+    "unknown",
+    "unrecognized",
+    "unexpected",
+    "unsupported",
+    "extra_forbidden",
+    "extra inputs",
+    "invalid",
+    "not permitted",
+    "additional properties",
+    "not allowed",
+];

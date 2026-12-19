@@ -21,3 +21,12 @@ pub(crate) type MessageSubtreeCache = Rc<RefCell<HashMap<String, (u64, Vec<NodeI
 
 /// Cached `(fingerprint, bounds_bits, layout_map)` entry avoiding redundant DAG layout allocations during hover and paint.
 pub(crate) type TopologyDagLayoutCacheEntry = (u64, [u32; 4], BTreeMap<String, Rect>);
+
+/// Cached chat stream content fingerprint tuple used to skip redundant auto-scroll resyncs.
+pub(crate) type ChatScrollContentKey = (usize, usize, usize, bool, usize, usize, usize, usize);
+
+/// Measured `(mode_banner_h, inspector_h, dock_h, scroll_content_h)` heights for post-layout chat resync.
+pub(crate) type ChatLayoutMetrics = (f32, f32, f32, f32);
+
+/// Post-layout chat resync sample pairing [`ChatLayoutMetrics`] with `(can_scroll_down, scroll_dirty, animating)`.
+pub(crate) type ChatLayoutResyncSample = (ChatLayoutMetrics, (bool, bool, bool));

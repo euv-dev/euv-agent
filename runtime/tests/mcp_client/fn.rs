@@ -316,3 +316,351 @@ fn stdio_mcp_pool_reuses_pid_reconnects_on_crash_evicts_and_shuts_down_cleanly()
     assert!(shared_out.contains("init_count"));
     assert!(McpClientManager::clear_shared_stdio_pool() >= 1);
 }
+
+#[test]
+fn http_mcp_client_negotiates_protocol_paginates_cursor_and_sends_resolved_headers() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let handle: JoinHandle<Vec<String>> = spawn(move || {
+        let mut seen_headers: Vec<String> = Vec::new();
+        for _ in 0..5 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let (headers, body): (String, String) = read_http_request_body(&mut stream);
+            seen_headers.push(headers);
+            let req: Value = from_str(&body).unwrap_or(Value::Null);
+            let method: &str = req["method"].as_str().unwrap_or("");
+            let id: u64 = req["id"].as_u64().unwrap_or(0);
+            if method == MCP_CLIENT_METHOD_INITIALIZED {
+                let resp: &str =
+                    "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                continue;
+            }
+            let payload_json: String = if method == MCP_CLIENT_METHOD_INITIALIZE {
+                let requested: &str = req["params"]["protocolVersion"].as_str().unwrap_or("");
+                if requested == MCP_PROTOCOL_VERSION_LATEST {
+                    format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"unsupported version"}}}}"#
+                    )
+                } else {
+                    format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2024-11-05","capabilities":{{}}}}}}"#
+                    )
+                }
+            } else if method == MCP_CLIENT_METHOD_TOOLS_LIST {
+                let cursor: &str = req["params"]["cursor"].as_str().unwrap_or("");
+                if cursor.is_empty() {
+                    format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"t1","description":"first","inputSchema":{{}}}}],"nextCursor":"p2"}}}}"#
+                    )
+                } else if cursor == "p2" {
+                    format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"t2","description":"second","inputSchema":{{}}}}],"nextCursor":"p2"}}}}"#
+                    )
+                } else {
+                    format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[]}}}}"#)
+                }
+            } else {
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"unknown"}}}}"#
+                )
+            };
+            let http_resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: sess-pag-1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload_json}",
+                payload_json.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(http_resp.as_bytes());
+        }
+        seen_headers
+    });
+    let ws: PathBuf = make_temp_dir("mcp-pag-ws");
+    fs::write(
+        ws.join(".mcp.json"),
+        to_string(&json!({
+            "mcpServers": {
+                "pag": {
+                    "url": format!("http://{addr}/mcp"),
+                    "headers": {"Authorization": "Bearer pag-tok"}
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let discovered: Vec<DiscoveredMcpServer> = ProgressiveLoader::scan_local_mcp_servers(&ws, None);
+    let manager: McpClientManager = McpClientManager::create();
+    let tools: Vec<McpDiscoveredTool> = manager
+        .discover_discovered_server_tools(&discovered[0], &ws, None)
+        .unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0].get_name(), "t1");
+    assert_eq!(tools[1].get_name(), "t2");
+    let headers: Vec<String> = handle.join().unwrap();
+    assert_eq!(headers.len(), 5);
+    assert!(
+        headers[3]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer pag-tok")
+    );
+    assert!(
+        headers[4]
+            .to_ascii_lowercase()
+            .contains("mcp-session-id: sess-pag-1")
+    );
+    assert!(
+        headers[4]
+            .to_ascii_lowercase()
+            .contains("mcp-protocol-version: 2024-11-05")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn stdio_mcp_framing_timeout_stderr_pagination_and_path_resolution() {
+    let body_one: &str = r#"{"jsonrpc":"2.0","id":"7","result":{"framed":true}}"#;
+    let body_two: &str = r#"{"jsonrpc":"2.0","id":8,"result":{"ndjson":true}}"#;
+    let stream_data: String = format!(
+        "startup banner line\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n{}\n{}\n",
+        body_one.len(),
+        body_one,
+        body_two
+    );
+    let mut cursor: &[u8] = stream_data.as_bytes();
+    let first: Value = read_next_stdio_jsonrpc_message(&mut cursor)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first["result"]["framed"], json!(true));
+    let second: Value = read_next_stdio_jsonrpc_message(&mut cursor)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second["result"]["ndjson"], json!(true));
+    assert!(read_next_stdio_jsonrpc_message(&mut cursor).is_none());
+    let oversized: &str = "Content-Length: 999999999\r\n\r\n";
+    let mut over_cursor: &[u8] = oversized.as_bytes();
+    assert!(
+        read_next_stdio_jsonrpc_message(&mut over_cursor)
+            .unwrap()
+            .is_err()
+    );
+    let mut slow_spec: McpServerSpec = McpServerSpec::stdio(
+        "slow-srv".to_string(),
+        "python3".to_string(),
+        vec![
+            "-u".to_string(),
+            "-c".to_string(),
+            "import sys, time; sys.stderr.write('boom-stderr\\n'); sys.stderr.flush(); time.sleep(5)".to_string(),
+        ],
+    );
+    let _: &mut McpServerSpec = slow_spec.set_timeout_ms(120);
+    let manager: McpClientManager = McpClientManager::create();
+    let timeout_err: String = manager
+        .discover_server_tools(&slow_spec)
+        .expect_err("timeout");
+    assert!(timeout_err.contains("timed out"));
+    let home: PathBuf = make_temp_dir("mcp-path-home");
+    let nvm_old: PathBuf = home.join(".nvm/versions/node/v18.0.0/bin");
+    let nvm_new: PathBuf = home.join(".nvm/versions/node/v22.0.0/bin");
+    fs::create_dir_all(&nvm_old).unwrap();
+    fs::create_dir_all(&nvm_new).unwrap();
+    let bin_file: PathBuf = nvm_new.join("fake-mcp-bin");
+    fs::write(&bin_file, "").unwrap();
+    let augmented: String = build_augmented_mcp_path(&["/custom/bin", "/custom/bin"], Some(&home));
+    let new_pos: usize = augmented.find("v22.0.0").unwrap();
+    let old_pos: usize = augmented.find("v18.0.0").unwrap();
+    assert!(new_pos < old_pos);
+    assert_eq!(
+        resolve_command_in_path("fake-mcp-bin", &augmented),
+        bin_file
+    );
+    assert_eq!(
+        resolve_command_in_path("/explicit/path/tool", &augmented),
+        PathBuf::from("/explicit/path/tool")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let py_pag: &str = "import sys, json\nfor line in sys.stdin:\n    line = line.strip()\n    if not line: continue\n    msg = json.loads(line)\n    m = msg.get('method')\n    if m == 'notifications/initialized': continue\n    mid = msg.get('id')\n    if m == 'initialize':\n        if msg.get('params',{}).get('protocolVersion') == '2025-03-26':\n            out = {'jsonrpc':'2.0','id':mid,'error':{'code':-32602,'message':'old only'}}\n        else:\n            out = {'jsonrpc':'2.0','id':mid,'result':{'protocolVersion':'2024-11-05','capabilities':{}}}\n    else:\n        cur = msg.get('params',{}).get('cursor','')\n        if not cur:\n            out = {'jsonrpc':'2.0','id':str(mid),'result':{'tools':[{'name':'s1','description':'a','inputSchema':{}}],'nextCursor':'c2'}}\n        else:\n            out = {'jsonrpc':'2.0','id':mid,'result':{'tools':[{'name':'s2','description':'b','inputSchema':{}}]}}\n    body = json.dumps(out).encode('utf-8')\n    sys.stdout.buffer.write(f'Content-Length: {len(body)}\\r\\n\\r\\n'.encode('ascii') + body)\n    sys.stdout.buffer.flush()\n";
+    let pag_spec: McpServerSpec = McpServerSpec::stdio(
+        "stdio-pag-cl".to_string(),
+        "python3".to_string(),
+        vec!["-u".to_string(), "-c".to_string(), py_pag.to_string()],
+    );
+    let pag_tools: Vec<McpDiscoveredTool> = manager.discover_server_tools(&pag_spec).unwrap();
+    assert_eq!(pag_tools.len(), 2);
+    assert_eq!(pag_tools[0].get_name(), "s1");
+    assert_eq!(pag_tools[1].get_name(), "s2");
+    let _: usize = manager.shutdown_stdio_pool();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn mcp_stdio_env_scrubs_host_secrets_and_preserves_explicit_server_env() {
+    let mut host: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = host.insert("HOME".to_string(), "/tmp/home".to_string());
+    let _: Option<String> = host.insert("LANG".to_string(), "en_US.UTF-8".to_string());
+    let _: Option<String> = host.insert("OPENAI_API_KEY".to_string(), "sk-host".to_string());
+    let _: Option<String> =
+        host.insert("AWS_SECRET_ACCESS_KEY".to_string(), "aws-host".to_string());
+    let _: Option<String> = host.insert("SSH_AUTH_SOCK".to_string(), "/tmp/ssh.sock".to_string());
+    let _: Option<String> = host.insert("LD_PRELOAD".to_string(), "/tmp/evil.so".to_string());
+    let _: Option<String> = host.insert("UNRELATED_HOST_VAR".to_string(), "drop".to_string());
+    let mut spec: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = spec.insert(
+        "GITHUB_PERSONAL_ACCESS_TOKEN".to_string(),
+        "ghp-explicit".to_string(),
+    );
+    let _: Option<String> = spec.insert("LD_PRELOAD".to_string(), "/tmp/evil2.so".to_string());
+    let clean: BTreeMap<String, String> = build_mcp_stdio_env(&host, &spec, "/opt/bin:/usr/bin");
+    assert_eq!(clean.get("HOME").map(String::as_str), Some("/tmp/home"));
+    assert_eq!(clean.get("LANG").map(String::as_str), Some("en_US.UTF-8"));
+    assert_eq!(
+        clean.get("PATH").map(String::as_str),
+        Some("/opt/bin:/usr/bin")
+    );
+    assert_eq!(
+        clean
+            .get("GITHUB_PERSONAL_ACCESS_TOKEN")
+            .map(String::as_str),
+        Some("ghp-explicit")
+    );
+    assert!(!clean.contains_key("OPENAI_API_KEY"));
+    assert!(!clean.contains_key("AWS_SECRET_ACCESS_KEY"));
+    assert!(!clean.contains_key("SSH_AUTH_SOCK"));
+    assert!(!clean.contains_key("LD_PRELOAD"));
+    assert!(!clean.contains_key("UNRELATED_HOST_VAR"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn mcp_client_covers_framing_errors_stderr_trim_cursor_cycle_and_init_exhaustion() {
+    struct ErrBufReader {
+        fail_on_header: bool,
+        sent_len: bool,
+    }
+    impl Read for ErrBufReader {
+        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("io-fail"))
+        }
+    }
+    impl BufRead for ErrBufReader {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            let Self {
+                fail_on_header,
+                sent_len,
+            } = *self;
+            if fail_on_header && !sent_len {
+                Ok(b"Content-Length: 5\r\n")
+            } else {
+                Err(io::Error::other("io-fail"))
+            }
+        }
+        fn consume(&mut self, amt: usize) {
+            let Self { sent_len, .. } = self;
+            if amt > 0 {
+                *sent_len = true;
+            }
+        }
+    }
+    let home: PathBuf = make_temp_dir("mcp-cov-home");
+    let nvm_root: PathBuf = home.join(".nvm/versions/node");
+    let nvm_bin: PathBuf = nvm_root.join("v20.0.0/bin");
+    fs::create_dir_all(&nvm_bin).unwrap();
+    fs::write(nvm_root.join("plain-file"), "x").unwrap();
+    let nvm_bin_str: String = nvm_bin.to_string_lossy().into_owned();
+    let aug: String = build_augmented_mcp_path(&[nvm_bin_str.as_str()], Some(&home));
+    assert!(aug.contains(&nvm_bin_str));
+    let _: String = build_augmented_mcp_path(&[], None);
+    assert_eq!(
+        resolve_command_in_path("definitely-missing-mcp-cmd", "::"),
+        PathBuf::from("definitely-missing-mcp-cmd")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let mut eof_hdr: &[u8] = b"Content-Length: 5\r\nX-A: 1";
+    assert!(read_next_stdio_jsonrpc_message(&mut eof_hdr).is_none());
+    let mut short_body: &[u8] = b"Content-Length: 50\r\n\r\nhi";
+    assert!(
+        read_next_stdio_jsonrpc_message(&mut short_body)
+            .unwrap()
+            .is_err()
+    );
+    let mut bad_json: &[u8] = b"Content-Length: 3\r\n\r\nnot\n";
+    assert!(read_next_stdio_jsonrpc_message(&mut bad_json).is_none());
+    let mut err_first: ErrBufReader = ErrBufReader {
+        fail_on_header: false,
+        sent_len: false,
+    };
+    assert!(
+        read_next_stdio_jsonrpc_message(&mut err_first)
+            .unwrap()
+            .is_err()
+    );
+    let mut err_hdr: ErrBufReader = ErrBufReader {
+        fail_on_header: true,
+        sent_len: false,
+    };
+    assert!(
+        read_next_stdio_jsonrpc_message(&mut err_hdr)
+            .unwrap()
+            .is_err()
+    );
+    let (tx, mut rx): McpStdioResponseChannel = unbounded_channel();
+    tx.send(Ok(json!({"jsonrpc": "2.0", "id": null}))).unwrap();
+    tx.send(Ok(json!({"jsonrpc": "2.0", "id": 99}))).unwrap();
+    tx.send(Err("stream-boom".to_string())).unwrap();
+    assert_eq!(
+        recv_stdio_jsonrpc_response(&mut rx, 1, Duration::from_millis(200)).unwrap_err(),
+        "stream-boom"
+    );
+    let tail: Arc<RwLock<Vec<u8>>> = Arc::new(RwLock::new(b"hidden".to_vec()));
+    let write_guard: RwLockWriteGuard<'_, Vec<u8>> = tail.try_write().unwrap();
+    assert_eq!(
+        format_mcp_err_with_stderr("base".to_string(), &tail),
+        "base"
+    );
+    drop(write_guard);
+    let host_env: BTreeMap<String, String> = BTreeMap::new();
+    let mut bad_spec_env: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = bad_spec_env.insert(String::new(), "x".to_string());
+    let _: Option<String> = bad_spec_env.insert("A=B".to_string(), "x".to_string());
+    let _: Option<String> = bad_spec_env.insert("NUL\0".to_string(), "x".to_string());
+    let _: Option<String> = bad_spec_env.insert("OK".to_string(), "v\0".to_string());
+    let clean_env: BTreeMap<String, String> = build_mcp_stdio_env(&host_env, &bad_spec_env, "/bin");
+    assert_eq!(clean_env.len(), 1);
+    let py_loop: &str = "import sys, json\nsys.stderr.write('e' * 8192)\nsys.stderr.flush()\nfor line in sys.stdin:\n    line = line.strip()\n    if not line: continue\n    msg = json.loads(line)\n    m = msg.get('method')\n    if m == 'notifications/initialized': continue\n    mid = msg.get('id')\n    if m == 'initialize':\n        out = {'jsonrpc':'2.0','id':mid,'result':{'protocolVersion':'2025-03-26','capabilities':{}}}\n    else:\n        out = {'jsonrpc':'2.0','id':mid,'result':{'tools':[{'name':'dup','description':'d','inputSchema':{}}],'nextCursor':'loop'}}\n    sys.stdout.write(json.dumps(out) + '\\n')\n    sys.stdout.flush()\n";
+    let mut spec_env: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = spec_env.insert("PATH".to_string(), "/usr/bin".to_string());
+    let mut loop_spec: McpServerSpec = McpServerSpec::stdio(
+        "stdio-loop".to_string(),
+        "python3".to_string(),
+        vec!["-u".to_string(), "-c".to_string(), py_loop.to_string()],
+    );
+    let _: &mut McpServerSpec = loop_spec.set_env(spec_env);
+    let manager: McpClientManager = McpClientManager::create();
+    let loop_tools: Vec<McpDiscoveredTool> = manager.discover_server_tools(&loop_spec).unwrap();
+    assert_eq!(loop_tools.len(), 2);
+    let _: usize = manager.shutdown_stdio_pool();
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let handle: JoinHandle<()> = spawn(move || {
+        for _ in 0..MCP_PROTO_VERSIONS.len() {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let (_, body): (String, String) = read_http_request_body(&mut stream);
+            let req: Value = from_str(&body).unwrap_or(Value::Null);
+            let id: u64 = req["id"].as_u64().unwrap_or(0);
+            let payload: String = format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"nope"}}}}"#
+            );
+            let resp: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+        }
+    });
+    let http_spec: McpServerSpec =
+        McpServerSpec::http("http-fail".to_string(), format!("http://{addr}/mcp"));
+    assert!(manager.discover_server_tools(&http_spec).is_err());
+    let _: bool = handle.join().is_ok();
+}

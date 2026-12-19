@@ -127,3 +127,15 @@ pub(crate) const SKILL_GIT_ARG_ONE: &str = "1";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SKILL_GIT_ARG_QUIET: &str = "--quiet";
+
+/// Subdirectory name storing a shallow-cloned skill repository inside its isolated temporary directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SKILL_GIT_REPO_SUBDIR: &str = "repo";
+
+/// Allowed HTTPS URL scheme prefix for shallow Git skill fetches.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SKILL_GIT_HTTPS_PREFIX: &str = "https://";
+
+/// Allowed HTTP URL scheme prefix for shallow Git skill fetches.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SKILL_GIT_HTTP_PREFIX: &str = "http://";

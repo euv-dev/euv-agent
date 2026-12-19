@@ -82,8 +82,8 @@ pub const SUBAGENT_DEFAULT_MAX_CONCURRENT: usize = 4;
 /// Minimum clamped concurrent sub-agent capacity.
 pub const SUBAGENT_MIN_CONCURRENT: usize = 1;
 
-/// Maximum clamped concurrent sub-agent capacity.
-pub const SUBAGENT_MAX_CONCURRENT: usize = 16;
+/// Maximum clamped concurrent sub-agent capacity (`20` FIFO slots).
+pub const SUBAGENT_MAX_CONCURRENT: usize = 20;
 
 /// Default maximum peer-to-peer `@mention` collaboration handoff hops per round.
 pub const SUBAGENT_DEFAULT_MAX_HANDOFF_HOPS: usize = 6;
@@ -96,6 +96,24 @@ pub const SUBAGENT_MAX_HANDOFF_HOPS: usize = 20;
 
 /// Default asynchronous wait timeout in milliseconds (`60s`).
 pub const SUBAGENT_DEFAULT_WAIT_TIMEOUT_MS: u64 = 60_000;
+
+/// Sliding-window rate limit in seconds governing coalesced sub-agent report flushes (`60s`).
+pub const SUBAGENT_COALESCE_RATE_LIMIT_SECS: u64 = 60;
+
+/// Sliding-window rate limit in milliseconds governing coalesced sub-agent report flushes (`60_000ms`).
+pub const SUBAGENT_COALESCE_RATE_LIMIT_MS: u64 = SUBAGENT_COALESCE_RATE_LIMIT_SECS * 1_000;
+
+/// Canonical 90/10 coordinator token traffic share percentage (`10%`).
+pub const SUBAGENT_PAIRING_COORD_TRAFFIC_PCT: u8 = 10;
+
+/// Canonical 90/10 worker token traffic share percentage (`90%`).
+pub const SUBAGENT_PAIRING_WORKER_TRAFFIC_PCT: u8 = 90;
+
+/// Default human-readable name for the recommended 90/10 pairing preset.
+pub const SUBAGENT_PAIRING_PRESET_NAME: &str = "90/10 Frontier Coordinator + Fast Worker";
+
+/// Worker-to-coordinator weighted unit-cost percentage threshold (`200%` = `2x`) flagging an inverted pairing.
+pub const SUBAGENT_PAIRING_INVERSION_PCT: u32 = 200;
 
 /// Starter template kind identifier for a read-only researcher sub-agent.
 pub const SUBAGENT_TEMPLATE_RESEARCHER: &str = "researcher";
@@ -199,3 +217,15 @@ pub(crate) const TOOL_NAME_SEARCH: &str = "deepsearch_workspace";
 pub(crate) const TOOL_NAME_RUN_CMD: &str = "run_command";
 pub(crate) const CODE_FENCE_MARKER: &str = "```";
 pub(crate) const AI_DIRECTIVE_BATCH_ALIAS: &str = "batch";
+/// Model identifier fragments classifying lightweight/fast worker-tier models.
+pub(crate) const MODEL_TIER_SMALL_TOKENS: [&str; 10] = [
+    "flash", "mini", "nano", "haiku", "lite", "small", "tiny", "8b", "7b", "3b",
+];
+/// Model identifier fragments classifying frontier coordinator-tier models.
+pub(crate) const MODEL_TIER_FRONTIER_TOKENS: [&str; 12] = [
+    "opus", "pro", "ultra", "max", "sonnet", "gpt-5", "gpt-4o", "o1", "o3", "r1", "m4", "frontier",
+];
+/// Fallback pairing rationale when no provider profiles are configured yet.
+pub(crate) const SUBAGENT_PAIRING_EMPTY_RATIONALE: &str = "Configure a frontier model for coordination (~10% traffic) and a fast low-cost model for workers (~90% traffic).";
+/// Heading line introducing verbatim acceptance criteria in an immutable reviewer snapshot prompt.
+pub(crate) const REVIEWER_SNAPSHOT_DONE_WHEN_HEADING: &str = "Done When:";

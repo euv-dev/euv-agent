@@ -83,12 +83,6 @@ pub const PLG_BTN_OPEN_VIEW: &str = "Open View";
 /// Header button label refreshing live plugin registry snapshots.
 pub const PLG_BTN_REFRESH: &str = "Refresh";
 
-pub(crate) const PLG_ERR_EMPTY_PATH: &str =
-    "Enter a local plugin folder or plugin.json path first.";
-pub(crate) const PLG_ERR_EMPTY_JSON: &str =
-    "Paste a plugin.json manifest or click a 1-click sample template first.";
-pub(crate) const PLG_LOCKED_A11Y_SUFFIX: &str = "is a required core plugin and cannot be disabled";
-pub(crate) const PLG_CHIP_THEME_PACK: &str = "Theme Pack";
 pub(crate) const PLG_PLACEHOLDER_COUNT: &str = "{count}";
 pub(crate) const PLG_CAT_CORE: &str = "Core";
 pub(crate) const PLG_CAT_WORKSPACE: &str = "Workspace";

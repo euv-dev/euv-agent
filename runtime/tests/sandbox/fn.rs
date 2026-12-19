@@ -469,8 +469,10 @@ fn sandbox_capability_probe_seatbelt_escaping_and_backend_plans() {
         unshare_caps.get_isolation_level(),
         SandboxIsolationLevel::ProcessRlimit
     );
+    let mut unshare_pol: SandboxPolicy = policy.clone();
+    let _: &mut SandboxPolicy = unshare_pol.set_require_os_isolation(false);
     let unshare_plan: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
-        &policy,
+        &unshare_pol,
         &unshare_caps,
         SandboxBackend::LinuxUnsharePrlimit,
         &req,
@@ -576,6 +578,12 @@ fn sandbox_real_execution_timeout_and_output_truncation() {
     fs::write(ws.join("hello.txt"), "sandbox-hello\n").unwrap();
     fs::write(ws.join(".env"), "TOP_SECRET=1\n").unwrap();
     let mut policy: SandboxPolicy = SandboxPolicy::workspace_write(ws.clone());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = policy.set_require_os_isolation(false);
+    }
     let _: &mut SandboxResourceLimits = policy.get_mut_limits().set_max_stdout_bytes(32);
     let _: &mut SandboxResourceLimits = policy.get_mut_limits().set_timeout_ms(5_000);
     let engine: SandboxEngine = SandboxEngine::new(policy);
@@ -762,8 +770,10 @@ fn sandbox_additional_backends_modes_and_edge_cases() {
         Some(PathBuf::from("/usr/bin/prlimit")),
     );
     assert_eq!(prlimit_caps.get_backend(), SandboxBackend::LinuxPrlimit);
+    let mut ro_relaxed: SandboxPolicy = ro_policy.clone();
+    let _: &mut SandboxPolicy = ro_relaxed.set_require_os_isolation(false);
     let pr_plan: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
-        &ro_policy,
+        &ro_relaxed,
         &prlimit_caps,
         SandboxBackend::LinuxPrlimit,
         &req,
@@ -788,7 +798,7 @@ fn sandbox_additional_backends_modes_and_edge_cases() {
         SandboxCapabilities::from_probe_flags("windows".to_string(), false, None, None, None);
     let win_shell: SandboxCommandRequest = SandboxCommandRequest::shell("echo hi".to_string());
     let win_plan: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
-        &ro_policy,
+        &ro_relaxed,
         &win_caps,
         SandboxBackend::WindowsRestricted,
         &win_shell,
@@ -1199,8 +1209,10 @@ fn sandbox_coverage_shell_paths_rlimits_and_exec_branches() {
             .iter()
             .any(|a: &String| a == "prlimit")
     );
+    let mut ww_bad_relaxed: SandboxPolicy = ww_bad_pol.clone();
+    let _: &mut SandboxPolicy = ww_bad_relaxed.set_require_os_isolation(false);
     let un_default: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
-        &ww_bad_pol,
+        &ww_bad_relaxed,
         &empty_caps,
         SandboxBackend::LinuxUnsharePrlimit,
         &valid_req,
@@ -1213,8 +1225,10 @@ fn sandbox_coverage_shell_paths_rlimits_and_exec_branches() {
             .iter()
             .any(|a: &String| a == "-n")
     );
+    let mut zero_lim_relaxed: SandboxPolicy = zero_lim_pol.clone();
+    let _: &mut SandboxPolicy = zero_lim_relaxed.set_require_os_isolation(false);
     let pr_default: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
-        &zero_lim_pol,
+        &zero_lim_relaxed,
         &empty_caps,
         SandboxBackend::LinuxPrlimit,
         &SandboxCommandRequest::program("echo".to_string(), Vec::new()),
@@ -1244,7 +1258,8 @@ fn sandbox_coverage_shell_paths_rlimits_and_exec_branches() {
     {
         symlink(ws.join("loop_b"), ws.join("loop_a")).unwrap();
         symlink(ws.join("loop_a"), ws.join("loop_b")).unwrap();
-        let loop_pol: SandboxPolicy = SandboxPolicy::workspace_write(ws.join("loop_a"));
+        let mut loop_pol: SandboxPolicy = SandboxPolicy::workspace_write(ws.join("loop_a"));
+        let _: &mut SandboxPolicy = loop_pol.set_require_os_isolation(false);
         assert_eq!(
             SandboxEngine::new(loop_pol.clone())
                 .check_path(Path::new("x"), SandboxAccessKind::Read)
@@ -1271,7 +1286,9 @@ fn sandbox_coverage_shell_paths_rlimits_and_exec_branches() {
         assert!(truncated);
         let policy_only_caps: SandboxCapabilities =
             SandboxCapabilities::from_probe_flags("linux".to_string(), false, None, None, None);
-        let po_eng: SandboxEngine = SandboxEngine::with_capabilities(pol, policy_only_caps);
+        let mut pol_relaxed: SandboxPolicy = pol;
+        let _: &mut SandboxPolicy = pol_relaxed.set_require_os_isolation(false);
+        let po_eng: SandboxEngine = SandboxEngine::with_capabilities(pol_relaxed, policy_only_caps);
         let denied_exec: SandboxDecision = po_eng
             .execute_blocking(&SandboxCommandRequest::program(
                 "sudo".to_string(),
@@ -1299,5 +1316,497 @@ fn sandbox_coverage_shell_paths_rlimits_and_exec_branches() {
             assert!(po_eng.recent_audit(0).is_empty());
         }
     }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn sandbox_wave_s3_hardening_sbpl_bwrap_case_sensitive_and_env() {
+    let base: PathBuf = make_temp_dir("sandbox-s3");
+    let ws: PathBuf = base.join("ws");
+    let extra_r: PathBuf = base.join("extra-r");
+    let priv_tmp: PathBuf = base.join("priv-tmp");
+    fs::create_dir_all(ws.join(".git/hooks")).unwrap();
+    fs::create_dir_all(&extra_r).unwrap();
+    fs::create_dir_all(&priv_tmp).unwrap();
+    fs::write(ws.join(".git/config"), "[core]\n").unwrap();
+    fs::write(ws.join("regular.txt"), "hi").unwrap();
+    fs::write(extra_r.join(".env.local"), "SECRET=1").unwrap();
+    let default_pol: SandboxPolicy = SandboxPolicy::default();
+    assert_eq!(
+        default_pol.get_require_os_isolation(),
+        cfg!(any(target_os = "macos", target_os = "linux"))
+    );
+    let mut pol: SandboxPolicy = SandboxPolicy::workspace_write(ws.clone());
+    pol.get_mut_allowed_read_paths().push(extra_r.clone());
+    let eng: SandboxEngine = SandboxEngine::new(pol.clone());
+    assert!(
+        !eng.check_path(Path::new(".SSH/id_rsa"), SandboxAccessKind::Read)
+            .is_allowed()
+    );
+    assert!(
+        !eng.check_path(Path::new("SecretVault/data.json"), SandboxAccessKind::Read)
+            .is_allowed()
+    );
+    assert!(
+        !eng.check_path(Path::new(".euv-agent/config.json"), SandboxAccessKind::Read)
+            .is_allowed()
+    );
+    assert!(
+        !eng.check_path(Path::new(".git/hooks/pre-commit"), SandboxAccessKind::Read)
+            .is_allowed()
+    );
+    assert!(
+        !eng.check_path(Path::new(".git/hooks/pre-commit"), SandboxAccessKind::Write)
+            .is_allowed()
+    );
+    assert!(
+        !eng.check_path(Path::new(".git/config"), SandboxAccessKind::Write)
+            .is_allowed()
+    );
+    assert!(
+        eng.check_path(Path::new(".git/config"), SandboxAccessKind::Read)
+            .is_allowed()
+    );
+    assert!(sandbox::canonicalize_with_leaf(&ws, Path::new("regular.txt/child")).is_err());
+    let mut host_env: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> =
+        host_env.insert("SSH_AUTH_SOCK".to_string(), "/tmp/agent.sock".to_string());
+    let _: Option<String> = host_env.insert("PATH".to_string(), "/usr/bin".to_string());
+    pol.get_mut_allowed_env_vars()
+        .push("SSH_AUTH_SOCK".to_string());
+    let (clean_env, scrubbed): (BTreeMap<String, String>, Vec<String>) =
+        SandboxEngine::sanitize_env_from(&pol, &host_env, &BTreeMap::new());
+    assert!(!clean_env.contains_key("SSH_AUTH_SOCK"));
+    assert!(scrubbed.iter().any(|k: &String| k == "SSH_AUTH_SOCK"));
+    let canon_ws: PathBuf = fs::canonicalize(&ws).unwrap();
+    let canon_tmp: PathBuf = fs::canonicalize(&priv_tmp).unwrap();
+    let sbpl: String =
+        SandboxEngine::generate_seatbelt_profile_with_temp(&pol, &canon_ws, Some(&canon_tmp))
+            .unwrap();
+    assert!(!sbpl.contains("(allow mach-lookup)\n"));
+    assert!(!sbpl.contains("(allow file-read-metadata)\n"));
+    assert!(sbpl.contains("com.apple.system.logger"));
+    assert!(sbpl.contains(&canon_tmp.to_string_lossy().to_string()));
+    assert!(sbpl.contains(".git/hooks"));
+    assert!(sbpl.contains("(deny file-write*"));
+    assert!(sbpl.contains(".git/config"));
+    assert!(sbpl.contains(".euv-agent"));
+    let mut allow_hosts_pol: SandboxPolicy = pol.clone();
+    let _: &mut SandboxPolicy =
+        allow_hosts_pol.set_network(SandboxNetworkPolicy::AllowHosts(vec![
+            "example.com".to_string(),
+        ]));
+    assert!(SandboxEngine::generate_seatbelt_profile(&allow_hosts_pol, &canon_ws).is_err());
+    let bwrap_caps: SandboxCapabilities = SandboxCapabilities::from_probe_flags(
+        "linux".to_string(),
+        false,
+        Some(PathBuf::from("/usr/bin/bwrap")),
+        None,
+        None,
+    );
+    let req: SandboxCommandRequest =
+        SandboxCommandRequest::program("/bin/echo".to_string(), vec!["ok".to_string()]);
+    let bw_plan: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
+        &pol,
+        &bwrap_caps,
+        SandboxBackend::LinuxBubblewrap,
+        &req,
+    )
+    .unwrap();
+    let bw_args: &[String] = bw_plan.get_launch_args();
+    assert!(bw_args.iter().any(|a: &String| a == "--unshare-user"));
+    assert!(bw_args.iter().any(|a: &String| a == "--cap-drop"));
+    assert!(bw_args.iter().any(|a: &String| a == "ALL"));
+    assert!(!bw_args.iter().any(|a: &String| a == "--setenv"));
+    assert!(!bw_args.iter().any(|a: &String| a == "--clearenv"));
+    assert!(bw_args.iter().any(|a: &String| a.ends_with(".env.local")));
+    assert!(
+        SandboxEngine::plan_command_for_backend(
+            &allow_hosts_pol,
+            &bwrap_caps,
+            SandboxBackend::LinuxBubblewrap,
+            &req,
+        )
+        .is_err()
+    );
+    let mut lo_pol: SandboxPolicy = pol.clone();
+    let _: &mut SandboxPolicy = lo_pol.set_network(SandboxNetworkPolicy::LoopbackOnly);
+    assert!(
+        SandboxEngine::plan_command_for_backend(
+            &lo_pol,
+            &bwrap_caps,
+            SandboxBackend::LinuxBubblewrap,
+            &req,
+        )
+        .is_err()
+    );
+    let mut ro_pol: SandboxPolicy = SandboxPolicy::read_only(ws.clone());
+    let _: &mut SandboxPolicy = ro_pol.set_require_os_isolation(false);
+    let ro_eng: SandboxEngine = SandboxEngine::new(ro_pol);
+    assert!(
+        ro_eng
+            .evaluate_command(&SandboxCommandRequest::program(
+                "git".to_string(),
+                vec!["status".to_string()],
+            ))
+            .is_allowed()
+    );
+    assert!(
+        !ro_eng
+            .evaluate_command(&SandboxCommandRequest::program(
+                "git".to_string(),
+                vec!["commit".to_string(), "-m".to_string(), "x".to_string()],
+            ))
+            .is_allowed()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sandbox_macos_live_seatbelt_blocks_escapes_and_allows_workspace_and_git() {
+    if !Path::new("/usr/bin/sandbox-exec").is_file() {
+        return;
+    }
+    let base: PathBuf = make_temp_dir("sandbox-mac-live");
+    let ws: PathBuf = base.join("ws");
+    let outside: PathBuf = base.join("outside");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    init_sample_git_repo(&ws);
+    fs::create_dir_all(ws.join(".git/hooks")).unwrap();
+    fs::write(ws.join(".env"), "TOP_SECRET=42\n").unwrap();
+    fs::write(outside.join("secret.txt"), "outside-secret\n").unwrap();
+    let canon_ws: PathBuf = fs::canonicalize(&ws).unwrap();
+    let canon_out: PathBuf = fs::canonicalize(&outside).unwrap();
+    let priv_tmp: PathBuf = base.join("tmp");
+    fs::create_dir_all(&priv_tmp).unwrap();
+    let canon_tmp: PathBuf = fs::canonicalize(&priv_tmp).unwrap();
+    let pol: SandboxPolicy = SandboxPolicy::workspace_write(canon_ws.clone());
+    let profile: String =
+        SandboxEngine::generate_seatbelt_profile_with_temp(&pol, &canon_ws, Some(&canon_tmp))
+            .unwrap();
+    fn run_sb(profile: &str, canon_ws: &Path, canon_tmp: &Path, script: &str) -> Output {
+        Command::new("/usr/bin/sandbox-exec")
+            .arg("-p")
+            .arg(profile)
+            .arg("--")
+            .arg("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .current_dir(canon_ws)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin:/opt/homebrew/bin")
+            .env("TMPDIR", canon_tmp)
+            .env("HOME", canon_tmp)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    }
+    assert!(
+        run_sb(
+            &profile,
+            &canon_ws,
+            &canon_tmp,
+            "echo ok > inside.txt && cat inside.txt"
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run_sb(
+            &profile,
+            &canon_ws,
+            &canon_tmp,
+            "echo t > \"$TMPDIR/t.txt\""
+        )
+        .status
+        .success()
+    );
+    assert!(
+        run_sb(&profile, &canon_ws, &canon_tmp, "git status --porcelain=v1")
+            .status
+            .success()
+    );
+    assert!(
+        !run_sb(
+            &profile,
+            &canon_ws,
+            &canon_tmp,
+            &format!("cat \"{}\"", canon_out.join("secret.txt").display())
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !run_sb(
+            &profile,
+            &canon_ws,
+            &canon_tmp,
+            &format!("touch \"{}\"", canon_out.join("w.txt").display())
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !run_sb(&profile, &canon_ws, &canon_tmp, "cat .env")
+            .status
+            .success()
+    );
+    assert!(
+        !run_sb(
+            &profile,
+            &canon_ws,
+            &canon_tmp,
+            "echo bad > .git/hooks/pre-commit"
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !run_sb(&profile, &canon_ws, &canon_tmp, "echo bad >> .git/config")
+            .status
+            .success()
+    );
+    if let Ok(home) = env::var("HOME") {
+        assert!(
+            !run_sb(&profile, &canon_ws, &canon_tmp, &format!("ls \"{home}\""))
+                .status
+                .success()
+        );
+    }
+    let net_out: Output = run_sb(
+        &profile,
+        &canon_ws,
+        &canon_tmp,
+        "/usr/bin/python3 -c 'import socket; s=socket.socket(); s.settimeout(1); s.connect((\"1.1.1.1\",80))'",
+    );
+    assert!(!net_out.status.success());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn sandbox_coverage_verbatim_paths_injection_scanner_data_dir_and_backend_errors() {
+    let base: PathBuf = make_temp_dir("sb-cov-r10");
+    let ws: PathBuf = base.join("ws");
+    let data_dir: PathBuf = base.join("agent-data");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(ws.join(".env"), "SECRET=1\n").unwrap();
+    let canon_ws: PathBuf = fs::canonicalize(&ws).unwrap();
+    let canon_data: PathBuf = fs::canonicalize(&data_dir).unwrap();
+    assert!(canonicalize_with_leaf(&canon_ws, Path::new(r"\\?\UNC\server\share\a")).is_ok());
+    assert!(canonicalize_with_leaf(&canon_ws, Path::new(r"\\?\C:\foo\bar")).is_ok());
+    assert!(!paths_equal_normalized(
+        Path::new("/a/b"),
+        Path::new("/a/c")
+    ));
+    assert!(paths_equal_normalized(Path::new("/a/b"), Path::new("/a/b")));
+    assert!(!paths_equal_normalized(Path::new("/a"), Path::new("/a/b")));
+    assert!(!is_git_config_path(Path::new("/")));
+    #[cfg(unix)]
+    {
+        let bad_os: &OsStr = OsStrExt::from_bytes(b"bad\xffname");
+        let _: Result<PathBuf, String> = canonicalize_with_leaf(&canon_ws, Path::new(bad_os));
+        assert!(paths_equal_normalized(Path::new(bad_os), Path::new(bad_os)));
+        let loop_a: PathBuf = canon_ws.join("loop-a");
+        let loop_b: PathBuf = canon_ws.join("loop-b");
+        symlink(&loop_b, &loop_a).unwrap();
+        symlink(&loop_a, &loop_b).unwrap();
+        assert!(!is_path_within_canon_root(&canon_ws, &loop_a));
+    }
+    assert_eq!(find_shell_injection_token("echo a\nb"), Some("\n"));
+    assert_eq!(find_shell_injection_token("echo 'a\nb'"), Some("\n"));
+    assert_eq!(find_shell_injection_token("echo a\rb"), Some("\r"));
+    assert_eq!(find_shell_injection_token(r"echo \$(id) \; ok"), None);
+    assert_eq!(find_shell_injection_token("echo 'a\\'; id"), Some(";"));
+    assert_eq!(find_shell_injection_token("echo 'a;b'"), None);
+    assert_eq!(find_shell_injection_token(r#"echo "a;b""#), None);
+    assert_eq!(find_shell_injection_token("echo $(id)"), Some("$("));
+    assert_eq!(find_shell_injection_token("echo ${HOME}"), Some("${"));
+    assert_eq!(find_shell_injection_token("echo `id`"), Some("`"));
+    assert_eq!(find_shell_injection_token("echo $"), None);
+    assert_eq!(
+        find_shell_injection_token(
+            r#"awk 'BEGIN{for(i=1;i<=3;i++) printf "MANUAL_ROW_%d_DONE\n", i}'"#
+        ),
+        None
+    );
+    {
+        let _env_guard: MutexGuard<'static, ()> =
+            super::super::voice::r#fn::lock_voice_native_hooks();
+        let prev_data: Option<OsString> = env::var_os(SB_ENV_EUV_AGENT_DATA_DIR);
+        unsafe {
+            env::set_var(SB_ENV_EUV_AGENT_DATA_DIR, "   ");
+        }
+        assert!(resolve_agent_data_dir().is_none());
+        unsafe {
+            env::set_var(SB_ENV_EUV_AGENT_DATA_DIR, &data_dir);
+        }
+        assert_eq!(
+            resolve_agent_data_dir().as_deref(),
+            Some(canon_data.as_path())
+        );
+        assert!(is_default_sensitive_path(&canon_data.join("state.json")));
+        let mut sbpl_pol: SandboxPolicy = SandboxPolicy::workspace_write(canon_ws.clone());
+        sbpl_pol
+            .get_mut_allowed_read_paths()
+            .push(PathBuf::from("/"));
+        let sbpl_text: String =
+            SandboxEngine::generate_seatbelt_profile(&sbpl_pol, &canon_ws).unwrap();
+        assert!(sbpl_text.contains(&canon_data.to_string_lossy().into_owned()));
+        unsafe {
+            match prev_data {
+                Some(val) => env::set_var(SB_ENV_EUV_AGENT_DATA_DIR, val),
+                None => env::remove_var(SB_ENV_EUV_AGENT_DATA_DIR),
+            }
+        }
+    }
+    let echo_req: SandboxCommandRequest =
+        SandboxCommandRequest::program("git".to_string(), vec!["--version".to_string()]);
+    let mac_caps: SandboxCapabilities =
+        SandboxCapabilities::from_probe_flags("macos".to_string(), true, None, None, None);
+    let mut hosts_pol: SandboxPolicy = SandboxPolicy::workspace_write(canon_ws.clone());
+    let _: &mut SandboxPolicy = hosts_pol.set_network(SandboxNetworkPolicy::AllowHosts(vec![
+        "example.com".to_string(),
+    ]));
+    assert!(
+        SandboxEngine::plan_command_for_backend(
+            &hosts_pol,
+            &mac_caps,
+            SandboxBackend::MacosSeatbelt,
+            &echo_req,
+        )
+        .is_err()
+    );
+    let unshare_caps: SandboxCapabilities = SandboxCapabilities::from_probe_flags(
+        "linux".to_string(),
+        false,
+        None,
+        Some(PathBuf::from("/usr/bin/unshare")),
+        Some(PathBuf::from("/usr/bin/prlimit")),
+    );
+    let mut unshare_hosts: SandboxPolicy = hosts_pol.clone();
+    let _: &mut SandboxPolicy = unshare_hosts.set_require_os_isolation(false);
+    assert!(
+        SandboxEngine::plan_command_for_backend(
+            &unshare_hosts,
+            &unshare_caps,
+            SandboxBackend::LinuxUnsharePrlimit,
+            &echo_req,
+        )
+        .is_err()
+    );
+    let mut unshare_lo: SandboxPolicy = SandboxPolicy::workspace_write(canon_ws.clone());
+    let _: &mut SandboxPolicy = unshare_lo
+        .set_require_os_isolation(false)
+        .set_network(SandboxNetworkPolicy::LoopbackOnly);
+    assert!(
+        SandboxEngine::plan_command_for_backend(
+            &unshare_lo,
+            &unshare_caps,
+            SandboxBackend::LinuxUnsharePrlimit,
+            &echo_req,
+        )
+        .is_err()
+    );
+    let bwrap_caps: SandboxCapabilities = SandboxCapabilities::from_probe_flags(
+        "linux".to_string(),
+        false,
+        Some(PathBuf::from("/usr/bin/bwrap")),
+        Some(PathBuf::from("/usr/bin/unshare")),
+        Some(PathBuf::from("/usr/bin/prlimit")),
+    );
+    let mut bwrap_pol: SandboxPolicy = SandboxPolicy::workspace_write(canon_ws.clone());
+    bwrap_pol
+        .get_mut_allowed_read_paths()
+        .push(base.join("missing-dir"));
+    let bwrap_plan: SandboxCommandPlan = SandboxEngine::plan_command_for_backend(
+        &bwrap_pol,
+        &bwrap_caps,
+        SandboxBackend::LinuxBubblewrap,
+        &echo_req,
+    )
+    .unwrap();
+    assert!(!bwrap_plan.get_launch_args().is_empty());
+    let ro_engine: SandboxEngine = SandboxEngine::new(SandboxPolicy::read_only(canon_ws.clone()));
+    assert!(
+        ro_engine
+            .evaluate_command(&SandboxCommandRequest::program(
+                "git".to_string(),
+                vec!["-C".to_string(), ".".to_string(), "status".to_string()],
+            ))
+            .is_allowed()
+    );
+    assert!(
+        !ro_engine
+            .evaluate_command(&SandboxCommandRequest::program(
+                "git".to_string(),
+                vec![
+                    "-c".to_string(),
+                    "core.editor=sh".to_string(),
+                    "status".to_string(),
+                ],
+            ))
+            .is_allowed()
+    );
+    assert!(
+        !ro_engine
+            .evaluate_command(&SandboxCommandRequest::program(
+                "git".to_string(),
+                Vec::new()
+            ))
+            .is_allowed()
+    );
+    let dis_engine: SandboxEngine =
+        SandboxEngine::new(SandboxPolicy::disabled_with_override(canon_ws.clone()));
+    assert_eq!(
+        dis_engine
+            .execute_blocking(&echo_req)
+            .unwrap()
+            .get_exit_code(),
+        0
+    );
+    let full_engine: SandboxEngine =
+        SandboxEngine::new(SandboxPolicy::full_access_confirmed(canon_ws.clone()));
+    assert_eq!(
+        full_engine
+            .execute_blocking(&echo_req)
+            .unwrap()
+            .get_exit_code(),
+        0
+    );
+    let mut ws_pol: SandboxPolicy = SandboxPolicy::workspace_write(canon_ws.clone());
+    ws_pol
+        .get_mut_allowed_env_vars()
+        .push(SB_ENV_HOME.to_string());
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let _: &mut SandboxPolicy = ws_pol.set_require_os_isolation(false);
+    }
+    let ws_engine: SandboxEngine = SandboxEngine::new(ws_pol);
+    let mut env_req: SandboxCommandRequest = echo_req;
+    let _: Option<String> = env_req.get_mut_env_overrides().insert(
+        SB_ENV_HOME.to_string(),
+        canon_ws.to_string_lossy().into_owned(),
+    );
+    let _: Option<String> = env_req.get_mut_env_overrides().insert(
+        SB_ENV_GIT_CONFIG_GLOBAL.to_string(),
+        "/dev/null".to_string(),
+    );
+    let _: Option<String> = env_req
+        .get_mut_env_overrides()
+        .insert(SB_ENV_GIT_CONFIG_NOSYSTEM.to_string(), "1".to_string());
+    assert_eq!(
+        ws_engine
+            .execute_blocking(&env_req)
+            .unwrap()
+            .get_exit_code(),
+        0
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }

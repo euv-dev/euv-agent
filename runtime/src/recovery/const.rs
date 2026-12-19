@@ -15,3 +15,6 @@ pub const COLD_START_RECOVERY_MAX_CMD_HISTORY: usize = 64;
 
 /// Maximum output tail lines retained per persisted [`TerminalSessionCheckpoint`].
 pub const COLD_START_RECOVERY_MAX_OUTPUT_TAIL: usize = 128;
+
+/// Maximum persisted sub-agent delivery watermarks retained in [`ColdStartRecoveryBundle`].
+pub const COLD_START_RECOVERY_MAX_WATERMARKS: usize = 64;

@@ -52,15 +52,20 @@ pub(crate) fn resolve_workspace_path(
     workspace_root: &Path,
     rel_path: &str,
 ) -> Result<PathBuf, String> {
+    if rel_path.contains('\0') {
+        return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
+    }
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
     let trimmed: &str = rel_path.trim().trim_start_matches("./");
     let candidate: PathBuf = if trimmed.is_empty() || trimmed == "." {
-        workspace_root.to_path_buf()
+        canon_root.clone()
     } else {
         let rel: &Path = Path::new(trimmed);
         if rel.is_absolute() {
             return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
         }
-        let mut clean: PathBuf = workspace_root.to_path_buf();
+        let mut clean: PathBuf = canon_root.clone();
         for comp in rel.components() {
             match comp {
                 Component::Normal(part) => clean.push(part),
@@ -72,14 +77,12 @@ pub(crate) fn resolve_workspace_path(
         }
         clean
     };
-    if let (Ok(canon_root), Ok(canon_target)) = (
-        fs::canonicalize(workspace_root),
-        fs::canonicalize(&candidate),
-    ) && !canon_target.starts_with(&canon_root)
-    {
+    let canon_target: PathBuf = canonicalize_with_leaf(&canon_root, &candidate)
+        .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
+    if !path_starts_with_normalized(&canon_target, &canon_root) {
         return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
     }
-    Ok(candidate)
+    Ok(canon_target)
 }
 
 /// Recursively builds a sorted workspace directory tree suitable for `EuvTree` rendering.
@@ -98,18 +101,14 @@ pub(crate) fn list_directory_tree(
     rel_subpath: &str,
     max_depth: usize,
 ) -> Result<FileTreeNode, String> {
-    let start_path: PathBuf = resolve_workspace_path(workspace_root, rel_subpath)?;
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
+    let start_path: PathBuf = resolve_workspace_path(&canon_root, rel_subpath)?;
     if !start_path.exists() {
         return Err(ERR_PATH_NOT_FOUND.to_string());
     }
     let mut visited: usize = 0;
-    build_tree_node(
-        workspace_root,
-        &start_path,
-        0,
-        max_depth.max(1),
-        &mut visited,
-    )
+    build_tree_node(&canon_root, &start_path, 0, max_depth.max(1), &mut visited)
 }
 
 /// Recursive helper populating one `FileTreeNode` with bounded entry count and deterministic sorting.
@@ -133,6 +132,9 @@ fn build_tree_node(
     visited: &mut usize,
 ) -> Result<FileTreeNode, String> {
     *visited = visited.saturating_add(1);
+    if !is_path_within_canon_root(workspace_root, current) {
+        return Err(ERR_PATH_OUTSIDE_WORKSPACE.to_string());
+    }
     let meta: Metadata =
         fs::metadata(current).map_err(|err: io::Error| format!("metadata error: {err}"))?;
     let is_dir: bool = meta.is_dir();
@@ -156,11 +158,15 @@ fn build_tree_node(
                 if HIDDEN_WORKSPACE_DIRS.contains(&entry_name.as_str()) {
                     continue;
                 }
+                let entry_path: PathBuf = entry.path();
+                if !is_path_within_canon_root(workspace_root, &entry_path) {
+                    continue;
+                }
                 let entry_is_dir: bool = entry
                     .file_type()
                     .map(|ft: fs::FileType| ft.is_dir())
                     .unwrap_or(false);
-                raw_entries.push((entry_is_dir, entry.path()));
+                raw_entries.push((entry_is_dir, entry_path));
             }
         }
         raw_entries.sort_by(|left: &(bool, PathBuf), right: &(bool, PathBuf)| {
@@ -326,6 +332,7 @@ pub(crate) fn write_workspace_file_atomic(
     new_content: &str,
 ) -> Result<(usize, FileDiffPayload), String> {
     let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    reject_hardlink_on_write(&resolved)?;
     if let Some(parent) = resolved.parent() {
         fs::create_dir_all(parent).map_err(|err: io::Error| format!("mkdir error: {err}"))?;
     }
@@ -334,17 +341,43 @@ pub(crate) fn write_workspace_file_atomic(
     } else {
         String::new()
     };
-    let tmp_name: String = format!(
-        "{}{ATOMIC_WRITE_TMP_SUFFIX}",
-        resolved
-            .file_name()
-            .and_then(|val: &OsStr| val.to_str())
-            .unwrap_or(DEFAULT_WORKSPACE_LABEL)
-    );
+    let base_name: &str = resolved
+        .file_name()
+        .and_then(|val: &OsStr| val.to_str())
+        .unwrap_or(DEFAULT_WORKSPACE_LABEL);
+    let tmp_name: String = {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            format!(
+                ".{base_name}.{}{ATOMIC_WRITE_TMP_SUFFIX}",
+                next_unique_temp_token()
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            format!(".{base_name}{ATOMIC_WRITE_TMP_SUFFIX}")
+        }
+    };
     let tmp_path: PathBuf = resolved.with_file_name(tmp_name);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut tmp_file: File = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|err: io::Error| format!("write error: {err}"))?;
+        if let Err(err) = tmp_file.write_all(new_content.as_bytes()) {
+            let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
+            return Err(format!("write error: {err}"));
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
     fs::write(&tmp_path, new_content.as_bytes())
         .map_err(|err: io::Error| format!("write error: {err}"))?;
-    fs::rename(&tmp_path, &resolved).map_err(|err: io::Error| format!("rename error: {err}"))?;
+    if let Err(err) = fs::rename(&tmp_path, &resolved) {
+        let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
+        return Err(format!("rename error: {err}"));
+    }
     let diff: FileDiffPayload = compute_line_diff(rel_path, &old_text, new_content);
     Ok((new_content.len(), diff))
 }
@@ -390,12 +423,14 @@ pub(crate) fn search_workspace_text_counted(
     if needle.is_empty() {
         return Ok((Vec::new(), 0, false));
     }
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
     let mut hits: Vec<String> = Vec::new();
     let mut total_matches: usize = 0;
     let cap: usize = max_hits.max(1);
     search_dir_recursive(
-        workspace_root,
-        workspace_root,
+        &canon_root,
+        &canon_root,
         &needle,
         cap,
         &mut hits,
@@ -440,6 +475,9 @@ fn search_dir_recursive(
         if IGNORED_WORKSPACE_DIRS.contains(&name.as_str()) {
             continue;
         }
+        if !is_path_within_canon_root(workspace_root, &path) {
+            continue;
+        }
         if path.is_dir() {
             search_dir_recursive(workspace_root, &path, needle, max_hits, hits, total_matches);
         } else if let Ok(meta) = fs::metadata(&path)
@@ -476,21 +514,30 @@ fn search_dir_recursive(
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn read_git_head_file(workspace_root: &Path, rel_path: &str) -> Option<String> {
+    let sandbox: SandboxEngine =
+        SandboxEngine::new(SandboxPolicy::read_only(workspace_root.to_path_buf()));
     let trimmed: &str = rel_path.trim().trim_start_matches('/');
     if trimmed.is_empty() || trimmed.contains("..") {
         return None;
     }
-    let spec: String = format!("HEAD:{trimmed}");
-    let out: Output = Command::new(WORKSPACE_GIT_BIN)
-        .arg(WORKSPACE_GIT_SHOW)
-        .arg(&spec)
-        .current_dir(workspace_root)
-        .output()
-        .ok()?;
-    if !out.status.success() {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, trimmed).ok()?;
+    if !sandbox
+        .check_path(&resolved, SandboxAccessKind::Read)
+        .is_allowed()
+    {
         return None;
     }
-    String::from_utf8(out.stdout).ok()
+    let spec: String = format!("HEAD:{trimmed}");
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        WORKSPACE_GIT_BIN.to_string(),
+        vec![WORKSPACE_GIT_SHOW.to_string(), spec],
+    );
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
+    let out: SandboxCommandOutput = sandbox.execute_blocking(&req).ok()?;
+    if out.get_exit_code() != 0 {
+        return None;
+    }
+    Some(out.get_stdout().clone())
 }
 
 /// WebAssembly stub returning `None` for local Git `HEAD` blob reads.
@@ -509,6 +556,41 @@ pub(crate) fn read_git_head_file(_workspace_root: &Path, _rel_path: &str) -> Opt
     None
 }
 
+/// Finds the nearest enclosing canonical Git repository root above `workspace_root`, skipping the filesystem root, OS/persistent home directories, and system temp directory.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory (possibly a nested directory or symlink into a repository).
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Canonical ancestor directory containing `.git`, or `None` when none qualifies.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn find_enclosing_git_repo_root(workspace_root: &Path) -> Option<PathBuf> {
+    let canon_ws: PathBuf = workspace_root.canonicalize().ok()?;
+    let os_home: Option<PathBuf> =
+        resolve_home_dir().and_then(|dir: PathBuf| dir.canonicalize().ok());
+    let persist_home: Option<PathBuf> =
+        resolve_persistent_home_dir().and_then(|dir: PathBuf| dir.canonicalize().ok());
+    let tmp_root: Option<PathBuf> = env::temp_dir().canonicalize().ok();
+    for ancestor in canon_ws.ancestors().skip(1) {
+        if ancestor.parent().is_none() {
+            break;
+        }
+        if os_home.as_deref() == Some(ancestor)
+            || persist_home.as_deref() == Some(ancestor)
+            || tmp_root.as_deref() == Some(ancestor)
+        {
+            continue;
+        }
+        if matches!(ancestor.join(SB_GIT_DIR).try_exists(), Ok(true)) {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    None
+}
+
 /// Reads live `git status --porcelain=v1 --ignored=matching -uall` output for `workspace_root`.
 ///
 /// # Arguments
@@ -521,20 +603,28 @@ pub(crate) fn read_git_head_file(_workspace_root: &Path, _rel_path: &str) -> Opt
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn read_workspace_git_porcelain(workspace_root: &Path) -> String {
-    let Ok(out): Result<Output, io::Error> = Command::new(WORKSPACE_GIT_BIN)
-        .arg(WORKSPACE_GIT_STATUS)
-        .arg(WORKSPACE_GIT_PORCELAIN_FLAG)
-        .arg(WORKSPACE_GIT_IGNORED_FLAG)
-        .arg(WORKSPACE_GIT_UNTRACKED_FLAG)
-        .current_dir(workspace_root)
-        .output()
-    else {
+    let mut policy: SandboxPolicy = SandboxPolicy::read_only(workspace_root.to_path_buf());
+    if let Some(repo_root) = find_enclosing_git_repo_root(workspace_root) {
+        let _: &mut SandboxPolicy = policy.set_allowed_read_paths(vec![repo_root]);
+    }
+    let sandbox: SandboxEngine = SandboxEngine::new(policy);
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        WORKSPACE_GIT_BIN.to_string(),
+        vec![
+            WORKSPACE_GIT_STATUS.to_string(),
+            WORKSPACE_GIT_PORCELAIN_FLAG.to_string(),
+            WORKSPACE_GIT_IGNORED_FLAG.to_string(),
+            WORKSPACE_GIT_UNTRACKED_FLAG.to_string(),
+        ],
+    );
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
+    let Ok(out) = sandbox.execute_blocking(&req) else {
         return String::new();
     };
-    if !out.status.success() {
+    if out.get_exit_code() != 0 {
         return String::new();
     }
-    String::from_utf8_lossy(&out.stdout).to_string()
+    out.get_stdout().clone()
 }
 
 /// WebAssembly stub returning an empty Git status string when native Git CLI is unavailable.

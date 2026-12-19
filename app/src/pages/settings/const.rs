@@ -287,8 +287,8 @@ pub const SET_FIELD_MAX_SUBAGENTS_LABEL: &str = "Max Sub-Agents";
 /// Placeholder for numeric max sub-agents input (`1..=32`).
 pub const SET_FIELD_MAX_SUBAGENTS_PLACEHOLDER: &str = "1 - 32";
 
-/// Preset auto-compact threshold percentages (`50`, `65`, `75`, `85`, `90`).
-pub const SET_COMPACT_THRESHOLD_PRESETS: [u8; 5] = [50, 65, 75, 85, 90];
+/// Preset auto-compact threshold percentages (`50`, `65`, `80`, `85`, `90`).
+pub const SET_COMPACT_THRESHOLD_PRESETS: [u8; 5] = [50, 65, 80, 85, 90];
 
 /// Segmented option label for 50% threshold.
 pub const SET_OPT_THRESHOLD_50: &str = "50%";
@@ -708,17 +708,14 @@ pub(crate) const SET_ICON_BTN_PX: f32 = 30.0;
 /// Minimum width in logical pixels for paired peer fields before stacking cleanly on mobile.
 pub(crate) const SET_PAIR_FIELD_MIN_PX: f32 = 156.0;
 
+/// Minimum width in logical pixels for wider paired URL or segmented fields before stacking cleanly on mobile.
+pub(crate) const SET_PAIR_WIDE_FIELD_MIN_PX: f32 = 200.0;
+
 /// Horizontal inner padding for `28px` A2A `RADIUS_PILL` action buttons.
 pub(crate) const SET_A2A_PILL_PAD_X_PX: f32 = 12.0;
 
 /// Font size for `28px` A2A `RADIUS_PILL` action buttons.
 pub(crate) const SET_A2A_PILL_FONT_PX: f32 = 12.0;
-
-/// Button label directly launching the native OS directory picker from Settings.
-pub(crate) const SET_BTN_WS_SWITCH: &str = "Switch";
-
-/// Accessible label for the native workspace directory picker button in Settings.
-pub(crate) const SET_WS_SWITCH_A11Y: &str = "Switch Workspace Directory";
 
 /// Unified height in logical pixels for full-width evenly distributed A2A form action buttons.
 pub(crate) const SET_A2A_FORM_BTN_H: f32 = 30.0;
@@ -777,40 +774,8 @@ pub(crate) const SET_VOICE_RATE_VALUES: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
 /// Preset speech-to-text BCP-47 language tags rendered in Voice & Audio settings.
 pub(crate) const SET_VOICE_LANG_OPTIONS: [&str; 3] = ["zh-CN", "en-US", "auto"];
 
-/// Lowercase diagnostic marker matching failed voice operations.
-pub(crate) const SET_VOICE_ERR_FAILED: &str = "failed";
-
-/// Lowercase diagnostic marker matching voice runtime errors.
-pub(crate) const SET_VOICE_ERR_ERROR: &str = "error";
-
-/// Lowercase diagnostic marker matching denied microphone/playback permissions.
-pub(crate) const SET_VOICE_ERR_DENIED: &str = "denied";
-
-/// Lowercase diagnostic marker matching unavailable voice backends.
-pub(crate) const SET_VOICE_ERR_UNAVAILABLE: &str = "unavailable";
-
-/// Lowercase diagnostic marker matching missing credentials or runners.
-pub(crate) const SET_VOICE_ERR_MISSING: &str = "missing";
-
-/// Lowercase diagnostic marker matching unsupported voice actions.
-pub(crate) const SET_VOICE_ERR_UNSUPPORTED: &str = "unsupported";
-
-/// Lowercase diagnostic marker matching invalid voice configuration inputs.
-pub(crate) const SET_VOICE_ERR_INVALID: &str = "invalid";
-
 /// Minimum flex-basis width in pixels for paired numeric agent tuning inputs before wrapping.
 pub(crate) const SET_AGENT_NUM_FIELD_MIN_PX: f32 = 120.0;
 
 /// Placeholder for numeric compaction keep-ratio percentage input (`10 - 80`).
 pub(crate) const SET_FIELD_COMPACT_KEEP_RATIO_PLACEHOLDER: &str = "10 - 80";
-
-/// Placeholder for new-session default workspace path input.
-pub(crate) const SET_NEW_SESSION_WS_PLACEHOLDER: &str = "Leave empty to use user home directory";
-
-/// Placeholder for new-session default model profile ID input.
-pub(crate) const SET_NEW_SESSION_MODEL_PLACEHOLDER: &str = "Leave empty to use active global model";
-
-/// Default permission mode options for Tier-2 new-session defaults (`Ask`, `Plan`, `Yolo`).
-pub(crate) const SET_PERM_OPT_ASK: &str = "Ask";
-pub(crate) const SET_PERM_OPT_PLAN: &str = "Plan";
-pub(crate) const SET_PERM_OPT_YOLO: &str = "Yolo";

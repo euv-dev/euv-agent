@@ -576,6 +576,42 @@ pub(crate) fn execute_accessibility_action(
     value: Option<&str>,
     permission_mode: PermissionMode,
 ) -> ComputerUseReport {
+    execute_accessibility_action_checked(
+        app_name,
+        pid,
+        selector,
+        action,
+        value,
+        permission_mode,
+        false,
+    )
+}
+
+/// Executes a native OS accessibility action with optional explicit confirmation for 3-boundary safety escalations.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional exact application name.
+/// - `Option<u32>` - Optional process ID override.
+/// - `&str` - CSS-like accessibility selector.
+/// - `ComputerUseActionKind` - Native accessibility action verb.
+/// - `Option<&str>` - Optional text payload for `SetValue` or `TypeText`.
+/// - `PermissionMode` - Active host permission policy (`PlanReadOnly` blocks mutations).
+/// - `bool` - Whether explicit user confirmation was supplied for a safety boundary escalation.
+///
+/// # Returns
+///
+/// - `ComputerUseReport` - Execution verdict, escalation payload, or diagnostic summary.
+#[must_use]
+pub(crate) fn execute_accessibility_action_checked(
+    app_name: Option<&str>,
+    pid: Option<u32>,
+    selector: &str,
+    action: ComputerUseActionKind,
+    value: Option<&str>,
+    permission_mode: PermissionMode,
+    confirmed: bool,
+) -> ComputerUseReport {
     let backend: String = computer_use_backend_label().to_string();
     if permission_mode == PermissionMode::PlanReadOnly {
         return computer_use_error_report(
@@ -590,6 +626,13 @@ pub(crate) fn execute_accessibility_action(
             backend,
             app_name.unwrap_or_default().to_string(),
             CU_ERR_EMPTY_SELECTOR.to_string(),
+        );
+    }
+    if !confirmed && let Some(escalation) = classify_cu_safety_boundary(trimmed_sel, action, None) {
+        return computer_use_escalation_report(
+            backend,
+            app_name.unwrap_or_default().to_string(),
+            escalation,
         );
     }
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -933,4 +976,344 @@ pub(crate) fn truncate_cu_field(input: &str) -> String {
     let mut out: String = trimmed.chars().take(MAX_CU_FIELD_CHARS).collect();
     out.push_str(CU_ELLIPSIS);
     out
+}
+
+/// Sanitizes an inline string for single-line compact accessibility tree rendering.
+///
+/// # Arguments
+///
+/// - `&str` - Raw node text.
+///
+/// # Returns
+///
+/// - `String` - Single-line text with newlines normalized to spaces and double quotes softened.
+#[must_use]
+pub(crate) fn escape_cu_inline(input: &str) -> String {
+    input.replace(['\r', '\n'], " ").replace('"', "'")
+}
+
+/// Trims, collapses newlines, and bounds an accessibility value to [`MAX_CU_COMPACT_VALUE_CHARS`].
+///
+/// # Arguments
+///
+/// - `&str` - Raw element value string.
+///
+/// # Returns
+///
+/// - `String` - Bounded single-line value with trailing ellipsis when truncated.
+#[must_use]
+pub(crate) fn truncate_cu_compact_value(input: &str) -> String {
+    let cleaned: String = escape_cu_inline(input.trim());
+    if cleaned.chars().count() <= MAX_CU_COMPACT_VALUE_CHARS {
+        return cleaned;
+    }
+    let mut out: String = cleaned.chars().take(MAX_CU_COMPACT_VALUE_CHARS).collect();
+    out.push_str(CU_ELLIPSIS);
+    out
+}
+
+/// Extracts only decision-relevant accessibility state tokens from raw state strings.
+///
+/// # Arguments
+///
+/// - `&[String]` - Raw accessibility state labels or debug-formatted state sets.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Deterministically ordered decision-relevant state names.
+#[must_use]
+pub(crate) fn filter_cu_decision_states(states: &[String]) -> Vec<String> {
+    let joined: String = states.join(" ").to_ascii_lowercase();
+    let mut kept: Vec<String> = Vec::new();
+    for token in CU_COMPACT_DECISION_STATES.iter() {
+        if joined.contains(*token) {
+            kept.push((*token).to_string());
+        }
+    }
+    kept
+}
+
+/// Finds the first matching keyword from `keywords` inside a lowercase haystack string.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercase search text.
+/// - `&[&str]` - Candidate lowercase keyword list.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - First matching keyword when found.
+fn find_cu_boundary_keyword(haystack: &str, keywords: &[&'static str]) -> Option<&'static str> {
+    for kw in keywords.iter() {
+        if haystack.contains(*kw) {
+            return Some(*kw);
+        }
+    }
+    None
+}
+
+/// Classifies whether an accessibility action crosses an authentication, payment, or irreversible boundary.
+///
+/// # Arguments
+///
+/// - `&str` - Target CSS-like selector or reference string.
+/// - `ComputerUseActionKind` - Requested accessibility action verb.
+/// - `Option<&ComputerUseNodeInfo>` - Optional resolved accessibility node metadata.
+///
+/// # Returns
+///
+/// - `Option<ComputerUseEscalation>` - Structured escalation when explicit confirmation is required.
+#[must_use]
+pub(crate) fn classify_cu_safety_boundary(
+    selector: &str,
+    action: ComputerUseActionKind,
+    target_node: Option<&ComputerUseNodeInfo>,
+) -> Option<ComputerUseEscalation> {
+    let is_non_mutating: bool = matches!(
+        action,
+        ComputerUseActionKind::Focus
+            | ComputerUseActionKind::Blur
+            | ComputerUseActionKind::ScrollIntoView
+            | ComputerUseActionKind::Expand
+            | ComputerUseActionKind::Collapse
+            | ComputerUseActionKind::ShowMenu
+            | ComputerUseActionKind::Activate
+    );
+    if is_non_mutating {
+        return None;
+    }
+    let mut haystack: String = selector.to_ascii_lowercase();
+    if let Some(node) = target_node {
+        haystack.push(' ');
+        haystack.push_str(&node.get_role().to_ascii_lowercase());
+        haystack.push(' ');
+        haystack.push_str(&node.get_name().to_ascii_lowercase());
+        haystack.push(' ');
+        haystack.push_str(&node.get_states().join(" ").to_ascii_lowercase());
+    }
+    if let Some(kw) = find_cu_boundary_keyword(&haystack, CU_BOUNDARY_AUTH_KEYWORDS) {
+        return Some(ComputerUseEscalation::new(
+            ComputerUseSafetyBoundary::Authentication,
+            CU_STATUS_REQUIRES_CONFIRMATION.to_string(),
+            kw.to_string(),
+            selector.to_string(),
+            action.as_str().to_string(),
+            CU_BOUNDARY_REASON_AUTH.to_string(),
+        ));
+    }
+    if let Some(kw) = find_cu_boundary_keyword(&haystack, CU_BOUNDARY_PAYMENT_KEYWORDS) {
+        return Some(ComputerUseEscalation::new(
+            ComputerUseSafetyBoundary::Payment,
+            CU_STATUS_REQUIRES_CONFIRMATION.to_string(),
+            kw.to_string(),
+            selector.to_string(),
+            action.as_str().to_string(),
+            CU_BOUNDARY_REASON_PAYMENT.to_string(),
+        ));
+    }
+    let is_commit_verb: bool = matches!(
+        action,
+        ComputerUseActionKind::Press
+            | ComputerUseActionKind::Toggle
+            | ComputerUseActionKind::Select
+    );
+    if is_commit_verb
+        && let Some(kw) = find_cu_boundary_keyword(&haystack, CU_BOUNDARY_IRREVERSIBLE_KEYWORDS)
+    {
+        return Some(ComputerUseEscalation::new(
+            ComputerUseSafetyBoundary::IrreversibleAction,
+            CU_STATUS_REQUIRES_CONFIRMATION.to_string(),
+            kw.to_string(),
+            selector.to_string(),
+            action.as_str().to_string(),
+            CU_BOUNDARY_REASON_IRREVERSIBLE.to_string(),
+        ));
+    }
+    None
+}
+
+/// Builds a [`ComputerUseReport`] representing a paused 3-boundary safety escalation.
+///
+/// # Arguments
+///
+/// - `String` - Active accessibility backend label.
+/// - `String` - Target application name.
+/// - `ComputerUseEscalation` - Structured escalation payload.
+///
+/// # Returns
+///
+/// - `ComputerUseReport` - Escalation report with `ok = false` and `requires_confirmation = true`.
+#[must_use]
+pub(crate) fn computer_use_escalation_report(
+    backend: String,
+    target_app: String,
+    escalation: ComputerUseEscalation,
+) -> ComputerUseReport {
+    let summary: String = escalation.get_reason().clone();
+    let mut report: ComputerUseReport = computer_use_error_report(backend, target_app, summary);
+    let _: &mut ComputerUseReport = report
+        .set_requires_confirmation(true)
+        .set_escalation(Some(escalation));
+    report
+}
+
+/// Bounds-clamps a requested zoom crop rectangle and integer scale against `(frame_width, frame_height)`.
+///
+/// # Arguments
+///
+/// - `(u32, u32, u32, u32)` - Requested `(x, y, width, height)` rectangle (`0` width/height takes remaining extent).
+/// - `(u32, u32)` - Total source `(frame_width, frame_height)` in pixels.
+/// - `u32` - Requested integer magnification factor (`1..=4`).
+///
+/// # Returns
+///
+/// - `Option<ComputerUseZoomBounds>` - Clamped zoom bounds, or `None` when either frame dimension is zero.
+#[must_use]
+pub(crate) fn clamp_cu_zoom_bounds(
+    rect: (u32, u32, u32, u32),
+    frame: (u32, u32),
+    requested_scale: u32,
+) -> Option<ComputerUseZoomBounds> {
+    let (req_x, req_y, req_w, req_h): (u32, u32, u32, u32) = rect;
+    let (frame_w, frame_h): (u32, u32) = frame;
+    if frame_w == 0 || frame_h == 0 {
+        return None;
+    }
+    let clamped_x: u32 = req_x.min(frame_w - 1);
+    let clamped_y: u32 = req_y.min(frame_h - 1);
+    let avail_w: u32 = frame_w - clamped_x;
+    let avail_h: u32 = frame_h - clamped_y;
+    let clamped_w: u32 = if req_w == 0 {
+        avail_w
+    } else {
+        req_w.min(avail_w)
+    };
+    let clamped_h: u32 = if req_h == 0 {
+        avail_h
+    } else {
+        req_h.min(avail_h)
+    };
+    let mut scale: u32 = requested_scale.clamp(CU_ZOOM_MIN_SCALE, CU_ZOOM_MAX_SCALE);
+    while scale > CU_ZOOM_MIN_SCALE
+        && (clamped_w.saturating_mul(scale) > CU_ZOOM_MAX_EDGE_PX
+            || clamped_h.saturating_mul(scale) > CU_ZOOM_MAX_EDGE_PX)
+    {
+        scale -= 1;
+    }
+    let out_w: u32 = clamped_w.saturating_mul(scale);
+    let out_h: u32 = clamped_h.saturating_mul(scale);
+    let mut bounds: ComputerUseZoomBounds = ComputerUseZoomBounds::new(
+        clamped_x, clamped_y, clamped_w, clamped_h, out_w, out_h, scale,
+    );
+    let _: &mut ComputerUseZoomBounds = bounds.set_frame_width(frame_w).set_frame_height(frame_h);
+    Some(bounds)
+}
+
+/// Reads an optional boolean field from a parsed JSON arguments object.
+///
+/// # Arguments
+///
+/// - `&Value` - Parsed JSON object.
+/// - `&str` - Field key name.
+///
+/// # Returns
+///
+/// - `bool` - Field value when present as a JSON boolean, otherwise `false`.
+#[must_use]
+pub(crate) fn json_value_bool(root: &Value, key: &str) -> bool {
+    root.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Reads an optional non-negative `u32` field from a parsed JSON object using saturating conversion.
+///
+/// # Arguments
+///
+/// - `&Value` - Parsed JSON object.
+/// - `&str` - Field key name.
+///
+/// # Returns
+///
+/// - `u32` - Field value saturated to `u32::MAX`, or `0` when absent.
+#[must_use]
+pub(crate) fn json_value_u32(root: &Value, key: &str) -> u32 {
+    root.get(key)
+        .and_then(Value::as_u64)
+        .map(|v: u64| v.min(u64::from(u32::MAX)) as u32)
+        .unwrap_or(0)
+}
+
+/// Parses `computer_use_batch` JSON arguments into ordered [`ComputerUseBatchStep`] entries and capture limits.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON tool arguments string.
+///
+/// # Returns
+///
+/// - `Result<ParsedComputerUseBatchArgs, String>` - Parsed batch inputs or validation error.
+pub(crate) fn parse_cu_batch_args(args_json: &str) -> Result<ParsedComputerUseBatchArgs, String> {
+    let root: Value =
+        from_str::<Value>(args_json).map_err(|_| CU_ERR_INVALID_ARGS_JSON.to_string())?;
+    let Some(raw_steps) = root.get(CU_JSON_KEY_STEPS).and_then(Value::as_array) else {
+        return Err(CU_ERR_MISSING_STEPS.to_string());
+    };
+    let mut steps: Vec<ComputerUseBatchStep> = Vec::with_capacity(raw_steps.len());
+    for (idx, item) in raw_steps.iter().enumerate() {
+        let Some(action_raw) = item.get(CU_JSON_KEY_ACTION).and_then(Value::as_str) else {
+            return Err(format!(
+                "Step {idx} is missing `{CU_JSON_KEY_ACTION}` argument."
+            ));
+        };
+        let Some(action_kind) = parse_computer_use_action(action_raw) else {
+            return Err(format!(
+                "Step {idx} has unsupported accessibility action `{action_raw}`."
+            ));
+        };
+        let selector: String = item
+            .get(CU_JSON_KEY_SELECTOR)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let ref_id: String = item
+            .get(CU_JSON_KEY_REF)
+            .or_else(|| item.get(CU_JSON_KEY_REF_ID))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let value_opt: Option<String> = item
+            .get(CU_JSON_KEY_VALUE)
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let wait_ms: u64 = item
+            .get(CU_JSON_KEY_WAIT_MS)
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let confirmed: bool = json_value_bool(item, CU_JSON_KEY_CONFIRMED);
+        let mut step: ComputerUseBatchStep =
+            ComputerUseBatchStep::new(selector, ref_id, action_kind);
+        let _: &mut ComputerUseBatchStep = step
+            .set_value(value_opt)
+            .set_wait_ms(wait_ms)
+            .set_confirmed(confirmed);
+        steps.push(step);
+    }
+    let app_opt: Option<String> = root
+        .get(CU_JSON_KEY_APP_NAME)
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let pid_opt: Option<u32> = root
+        .get(CU_JSON_KEY_PID)
+        .and_then(Value::as_u64)
+        .map(|v: u64| v.min(u64::from(u32::MAX)) as u32);
+    let max_depth: usize = root
+        .get(CU_JSON_KEY_MAX_DEPTH)
+        .and_then(Value::as_u64)
+        .map(|v: u64| v as usize)
+        .unwrap_or(DEFAULT_CU_MAX_DEPTH);
+    let max_nodes: usize = root
+        .get(CU_JSON_KEY_MAX_NODES)
+        .and_then(Value::as_u64)
+        .map(|v: u64| v as usize)
+        .unwrap_or(DEFAULT_CU_MAX_NODES);
+    Ok((steps, app_opt, pid_opt, max_depth, max_nodes))
 }

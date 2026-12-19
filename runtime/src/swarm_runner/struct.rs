@@ -13,6 +13,20 @@ pub(crate) struct AsyncSubAgentSchedulerInner {
     pub(crate) completed_inbox: VecDeque<AsyncSubAgentTaskRecord>,
     /// Monotonic sequence counter assigning `task-1`, `task-2`, ... identifiers.
     pub(crate) next_task_seq: u64,
+    /// Per-task resume notifiers signaled when a `Waiting` task is resumed or cancelled.
+    pub(crate) resume_notifiers: HashMap<String, Arc<Notify>>,
+    /// Human-readable waiting prompt recorded for tasks suspended in `Waiting`.
+    pub(crate) waiting_reasons: HashMap<String, String>,
+    /// Buffered terminal and waiting task records awaiting coordinator turn-boundary flush.
+    pub(crate) coalesced_buffer: VecDeque<AsyncSubAgentTaskRecord>,
+    /// Recent coalesced flush timestamps in Unix epoch milliseconds enforcing the 60-second window.
+    pub(crate) recent_flush_epochs_ms: VecDeque<u64>,
+    /// `true` while the parent coordinator is actively executing a turn and deferring delivery.
+    pub(crate) in_turn: bool,
+    /// Active non-overlapping handoff keys claimed by in-flight handoffs.
+    pub(crate) active_handoff_keys: HashSet<String>,
+    /// Reference count of active foreground reviews preventing premature task closure.
+    pub(crate) active_foreground_reviews: usize,
 }
 
 /// Lock-free-reader asynchronous sub-agent scheduler backed by `tokio::sync::RwLock`, `Notify`, and `Semaphore` (zero `std::sync::Mutex`).
@@ -34,4 +48,29 @@ pub struct AsyncSubAgentScheduler {
 pub struct SubAgentProfileLookup {
     /// Weak reference to the owning scheduler's synchronized profile store.
     pub(crate) inner: Weak<RwLock<AsyncSubAgentSchedulerInner>>,
+}
+
+/// Runtime guardrail enforcing a scoped sub-agent's `allowed_tools`, `max_tool_rounds`, `token_budget`, and delegation `depth`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubAgentContractGuard {
+    /// Normalized lowercase tool allowlist (empty inherits role-based tool filtering).
+    pub(crate) allowed_tools: Vec<String>,
+    /// Maximum tool-calling rounds permitted (`0` disables the round ceiling).
+    #[get(type(copy))]
+    pub(crate) max_tool_rounds: usize,
+    /// Maximum total prompt and completion token budget (`0` disables the token ceiling).
+    #[get(type(copy))]
+    pub(crate) token_budget: u32,
+    /// Delegation depth (`0` = root, `>= 1` denies nested sub-agent spawning).
+    #[get(type(copy))]
+    pub(crate) depth: u8,
+    /// Number of tool-calling rounds recorded so far.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) rounds_used: usize,
+    /// Cumulative prompt and completion tokens recorded so far.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) tokens_used: u64,
 }

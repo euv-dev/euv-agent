@@ -1410,8 +1410,11 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         "import android.app.PendingIntent;",
         "import android.content.pm.PackageInstaller;",
         "import java.io.FileInputStream;",
+        "import java.io.FileOutputStream;",
         "import java.io.InputStream;",
         "import java.io.OutputStream;",
+        "import java.net.HttpURLConnection;",
+        "import java.net.URL;",
     ):
         if imp not in bridge_java:
             bridge_java = replace_exact(
@@ -1482,6 +1485,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
                 "                        final File sourceApk = apkFile;\n"
                 "                        Thread installerThread = new Thread(() -> {\n"
                 "                            PackageInstaller.Session session = null;\n"
+                "                            boolean committed = false;\n"
                 "                            try {\n"
                 "                                PackageInstaller pi = installAct.getPackageManager().getPackageInstaller();\n"
                 "                                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);\n"
@@ -1499,9 +1503,14 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
                 "                                cb.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);\n"
                 "                                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);\n"
                 "                                session.commit(PendingIntent.getActivity(installAct, 4099, cb, flags).getIntentSender());\n"
+                "                                committed = true;\n"
                 "                            } catch (Throwable err) {\n"
                 '                                Log.w("euv-native", "APK install failed: " + err.getMessage());\n'
-                "                                if (session != null) { try { session.abandon(); } catch (Throwable ignored) {} }\n"
+                "                            } finally {\n"
+                "                                if (session != null) {\n"
+                "                                    if (!committed) { try { session.abandon(); } catch (Throwable ignored) {} }\n"
+                "                                    try { session.close(); } catch (Throwable ignored) {}\n"
+                "                                }\n"
                 "                            }\n"
                 '                        }, "euv-apk-installer");\n'
                 "                        installerThread.setDaemon(true);\n"
@@ -1512,6 +1521,137 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             ),
             "bridge install_package fallback",
         )
+    bridge_http_fallback = (
+        "    public static boolean httpDownload(String urlStr, String destPath) {\n"
+        "        if (urlStr == null || destPath == null || urlStr.isEmpty() || destPath.isEmpty()) {\n"
+        "            return false;\n"
+        "        }\n"
+        "        HttpURLConnection conn = null;\n"
+        "        File partFile = null;\n"
+        "        try {\n"
+        "            File outFile = new File(destPath);\n"
+        "            File parent = outFile.getParentFile();\n"
+        "            if (parent != null && !parent.exists()) {\n"
+        "                parent.mkdirs();\n"
+        "            }\n"
+        "            String currentUrl = urlStr;\n"
+        "            for (int hop = 0; hop < 8; hop++) {\n"
+        '                if (!(currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {\n'
+        "                    return false;\n"
+        "                }\n"
+        "                conn = (HttpURLConnection) new URL(currentUrl).openConnection();\n"
+        "                conn.setInstanceFollowRedirects(false);\n"
+        "                conn.setConnectTimeout(15000);\n"
+        "                conn.setReadTimeout(60000);\n"
+        '                conn.setRequestProperty("User-Agent", "euv-updater/1.0");\n'
+        '                boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))\n'
+        '                    && currentUrl.contains("/releases/")\n'
+        '                    && !currentUrl.contains("/releases/download/")\n'
+        '                    && !currentUrl.contains("/releases/assets/");\n'
+        '                conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");\n'
+        "                int code = conn.getResponseCode();\n"
+        "                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {\n"
+        '                    String loc = conn.getHeaderField("Location");\n'
+        "                    conn.disconnect();\n"
+        "                    conn = null;\n"
+        "                    if (loc == null || loc.isEmpty()) {\n"
+        "                        return false;\n"
+        "                    }\n"
+        "                    currentUrl = new URL(new URL(currentUrl), loc).toString();\n"
+        "                    continue;\n"
+        "                }\n"
+        "                if (code < 200 || code >= 300) {\n"
+        '                    Log.w("euv-native", "httpDownload HTTP " + code + " for " + currentUrl);\n'
+        "                    return false;\n"
+        "                }\n"
+        '                partFile = new File(parent, outFile.getName() + ".dl.part");\n'
+        "                try (InputStream in = conn.getInputStream();\n"
+        "                     FileOutputStream out = new FileOutputStream(partFile)) {\n"
+        "                    byte[] buf = new byte[32768];\n"
+        "                    int n;\n"
+        "                    while ((n = in.read(buf)) >= 0) {\n"
+        "                        out.write(buf, 0, n);\n"
+        "                    }\n"
+        "                    out.flush();\n"
+        "                    out.getFD().sync();\n"
+        "                }\n"
+        "                if (outFile.exists()) {\n"
+        "                    outFile.delete();\n"
+        "                }\n"
+        "                if (!partFile.renameTo(outFile)) {\n"
+        "                    partFile.delete();\n"
+        "                    return false;\n"
+        "                }\n"
+        "                partFile = null;\n"
+        "                return true;\n"
+        "            }\n"
+        '            Log.w("euv-native", "httpDownload exceeded redirect limit for " + urlStr);\n'
+        "            return false;\n"
+        "        } catch (Throwable err) {\n"
+        '            Log.w("euv-native", "httpDownload failed for " + urlStr + ": " + err.getMessage());\n'
+        "            return false;\n"
+        "        } finally {\n"
+        "            if (partFile != null) {\n"
+        "                partFile.delete();\n"
+        "            }\n"
+        "            if (conn != null) {\n"
+        "                conn.disconnect();\n"
+        "            }\n"
+        "        }\n"
+        "    }\n\n"
+    )
+    if "public static boolean httpDownload(" not in bridge_java:
+        bridge_java = replace_exact(
+            bridge_java,
+            "    public static native long nativeCreate(",
+            f"{bridge_http_fallback}    public static native long nativeCreate(",
+            "bridge httpDownload fallback",
+        )
+    else:
+        for old_snip, new_snip in (
+            ("for (int hop = 0; hop < 6; hop++) {", "for (int hop = 0; hop < 8; hop++) {"),
+            (
+                '                if (currentUrl.contains("/releases/")) {\n'
+                '                    conn.setRequestProperty("Accept", "application/vnd.github+json");\n'
+                "                }",
+                '                boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))\n'
+                '                    && currentUrl.contains("/releases/")\n'
+                '                    && !currentUrl.contains("/releases/download/")\n'
+                '                    && !currentUrl.contains("/releases/assets/");\n'
+                '                conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");',
+            ),
+            (
+                "                if (code < 200 || code >= 300) {\n"
+                "                    return false;\n"
+                "                }",
+                "                if (code < 200 || code >= 300) {\n"
+                '                    Log.w("euv-native", "httpDownload HTTP " + code + " for " + currentUrl);\n'
+                "                    return false;\n"
+                "                }",
+            ),
+            (
+                "                try (InputStream in = conn.getInputStream();\n"
+                "                     OutputStream out = new FileOutputStream(outFile)) {\n"
+                "                    byte[] buf = new byte[32768];\n"
+                "                    int n;\n"
+                "                    while ((n = in.read(buf)) >= 0) {\n"
+                "                        out.write(buf, 0, n);\n"
+                "                    }\n"
+                "                }",
+                "                try (InputStream in = conn.getInputStream();\n"
+                "                     FileOutputStream out = new FileOutputStream(outFile)) {\n"
+                "                    byte[] buf = new byte[32768];\n"
+                "                    int n;\n"
+                "                    while ((n = in.read(buf)) >= 0) {\n"
+                "                        out.write(buf, 0, n);\n"
+                "                    }\n"
+                "                    out.flush();\n"
+                "                    out.getFD().sync();\n"
+                "                }",
+            ),
+        ):
+            if old_snip in bridge_java:
+                bridge_java = bridge_java.replace(old_snip, new_snip, 1)
 
     activity_java = activity_java_tmpl
     activity_java = replace_exact(activity_java, "package dev.euv.showcase;", f"package {PACKAGE_ID};", "activity package")
@@ -1741,23 +1881,59 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                return false;\n"
             "            }\n"
             '            File probe = new File(dir, ".euv_probe.tmp");\n'
+            '            File probeDst = new File(dir, ".euv_probe.ok");\n'
+            "            probeDst.delete();\n"
             "            try (FileOutputStream out = new FileOutputStream(probe)) {\n"
             "                out.write(1);\n"
+            "                out.getFD().sync();\n"
             "            }\n"
+            "            boolean renamed = probe.renameTo(probeDst);\n"
             "            probe.delete();\n"
-            "            return true;\n"
+            "            probeDst.delete();\n"
+            "            return renamed;\n"
             "        } catch (Throwable ignored) {\n"
             "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    private void exportStorageRootEnv(String rootPath, String workspacePath) {\n"
+            "        try {\n"
+            '            File dataDir = new File(rootPath, ".euv-agent");\n'
+            '            File xdgData = new File(rootPath, ".local/share");\n'
+            '            File xdgConfig = new File(rootPath, ".config");\n'
+            "            if (!dataDir.exists()) { dataDir.mkdirs(); }\n"
+            "            if (!xdgData.exists()) { xdgData.mkdirs(); }\n"
+            "            if (!xdgConfig.exists()) { xdgConfig.mkdirs(); }\n"
+            '            android.system.Os.setenv("EUV_AGENT_HOME", rootPath, true);\n'
+            '            android.system.Os.setenv("HOME", rootPath, true);\n'
+            '            android.system.Os.setenv("EUV_AGENT_DATA_DIR", dataDir.getAbsolutePath(), true);\n'
+            '            android.system.Os.setenv("XDG_DATA_HOME", xdgData.getAbsolutePath(), true);\n'
+            '            android.system.Os.setenv("XDG_CONFIG_HOME", xdgConfig.getAbsolutePath(), true);\n'
+            '            android.system.Os.setenv("EUV_AGENT_WORKSPACE", workspacePath, true);\n'
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-storage", "Failed to export storage root env: " + t.getMessage());\n'
             "        }\n"
             "    }\n\n"
             "    private String preparePersistentStorageEnvironment() {\n"
             "        File appFiles = getFilesDir();\n"
             "        String appFilesDir = appFiles.getAbsolutePath();\n"
+            "        File cacheDir = getCacheDir();\n"
+            "        if (cacheDir == null) {\n"
+            '            cacheDir = new File(appFiles, "cache");\n'
+            "        }\n"
+            "        if (!cacheDir.exists()) {\n"
+            "            cacheDir.mkdirs();\n"
+            "        }\n"
+            '        File updatesDir = new File(cacheDir, "euv-updates");\n'
+            "        if (!updatesDir.exists()) {\n"
+            "            updatesDir.mkdirs();\n"
+            "        }\n"
             '        File execBinDir = new File(appFiles, "exec-bin");\n'
             "        if (!execBinDir.exists()) {\n"
             "            execBinDir.mkdirs();\n"
             "        }\n"
             "        try {\n"
+            '            android.system.Os.setenv("TMPDIR", cacheDir.getAbsolutePath(), true);\n'
+            '            android.system.Os.setenv("XDG_CACHE_HOME", cacheDir.getAbsolutePath(), true);\n'
             '            android.system.Os.setenv("EUV_AGENT_APP_FILES_DIR", appFilesDir, true);\n'
             '            android.system.Os.setenv("EUV_AGENT_EXEC_DIR", execBinDir.getAbsolutePath(), true);\n'
             '            android.system.Os.setenv("EUV_AGENT_LOCALE", java.util.Locale.getDefault().toLanguageTag(), true);\n'
@@ -1785,10 +1961,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '                        migrateDirectoryNonDestructive(new File(prevRoot, ".euv-agent"), dataDir);\n'
             '                        migrateDirectoryNonDestructive(new File(prevRoot, ".agents"), agentsDir);\n'
             "                    }\n"
-            '                    storagePrefs.edit().putString("last_storage_root_v1", rootPath).apply();\n'
-            '                    android.system.Os.setenv("EUV_AGENT_HOME", rootPath, true);\n'
-            '                    android.system.Os.setenv("HOME", rootPath, true);\n'
-            '                    android.system.Os.setenv("EUV_AGENT_WORKSPACE", workspaceDir.getAbsolutePath(), true);\n'
+            '                    storagePrefs.edit().putString("last_storage_root_v1", rootPath).commit();\n'
+            "                    exportStorageRootEnv(rootPath, workspaceDir.getAbsolutePath());\n"
             "                    persistentStorageActive = true;\n"
             "                    return rootPath;\n"
             "                }\n"
@@ -1808,13 +1982,9 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            }\n"
             "        }\n"
             "        if (lastRoot == null || lastRoot.isEmpty() || prevReadable) {\n"
-            '            storagePrefs.edit().putString("last_storage_root_v1", appFilesDir).apply();\n'
+            '            storagePrefs.edit().putString("last_storage_root_v1", appFilesDir).commit();\n'
             "        }\n"
-            "        try {\n"
-            '            android.system.Os.setenv("EUV_AGENT_HOME", appFilesDir, true);\n'
-            '            android.system.Os.setenv("HOME", appFilesDir, true);\n'
-            '            android.system.Os.setenv("EUV_AGENT_WORKSPACE", appFilesDir, true);\n'
-            "        } catch (Throwable ignored) {}\n"
+            "        exportStorageRootEnv(appFilesDir, appFilesDir);\n"
             "        persistentStorageActive = false;\n"
             "        return null;\n"
             "    }\n\n"
@@ -3488,7 +3658,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "    protected void onStop() {\n"
             "        if (canvasView != null) {\n"
             "            canvasView.cancelAllTouches();\n"
-            "            canvasView.dispatchSystemLifecycle(5);\n"
+            "            canvasView.dispatchSystemLifecycleSync(5);\n"
             "            canvasView.onActivityStopped(this);\n"
             "        }\n"
             "        super.onStop();\n"
@@ -3955,6 +4125,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
                 "                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);\n"
                 "                    startActivity(confirm);\n"
                 "                }\n"
+                "            } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {\n"
+                '                Log.i("euv-native", "APK install aborted by user; cached APK retained.");\n'
+                '                Toast.makeText(this, "Install cancelled. Cached update kept for next install.", Toast.LENGTH_SHORT).show();\n'
+                "            } else if (status != PackageInstaller.STATUS_SUCCESS) {\n"
+                "                String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);\n"
+                '                Log.w("euv-native", "APK install status=" + status + " msg=" + msg);\n'
                 "            }\n"
                 "            return;\n"
                 "        }\n"
@@ -3962,6 +4138,35 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             ),
             "activity INSTALL_RESULT handler fallback",
         )
+    elif "STATUS_FAILURE_ABORTED" not in activity_java:
+        old_install_tail = (
+            "                if (confirm != null) {\n"
+            "                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);\n"
+            "                    startActivity(confirm);\n"
+            "                }\n"
+            "            }\n"
+            "            return;\n"
+            "        }\n"
+            "        forwardIntentDeepLink(intent);"
+        )
+        new_install_tail = (
+            "                if (confirm != null) {\n"
+            "                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);\n"
+            "                    startActivity(confirm);\n"
+            "                }\n"
+            "            } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {\n"
+            '                Log.i("euv-native", "APK install aborted by user; cached APK retained.");\n'
+            '                Toast.makeText(this, "Install cancelled. Cached update kept for next install.", Toast.LENGTH_SHORT).show();\n'
+            "            } else if (status != PackageInstaller.STATUS_SUCCESS) {\n"
+            "                String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);\n"
+            '                Log.w("euv-native", "APK install status=" + status + " msg=" + msg);\n'
+            "            }\n"
+            "            return;\n"
+            "        }\n"
+            "        forwardIntentDeepLink(intent);"
+        )
+        if old_install_tail in activity_java:
+            activity_java = activity_java.replace(old_install_tail, new_install_tail, 1)
     (java_pkg_dir / "EuvActivity.java").write_text(activity_java, encoding="utf-8")
     (build_dir / "AndroidManifest.xml").write_text(render_manifest_xml(version, version_code, api_level), encoding="utf-8")
     write_resources(res_dir, euv_root)
@@ -4259,6 +4464,7 @@ def main() -> int:
             cargo_cmd.append("--offline")
         cargo_env = {
             "CARGO_INCREMENTAL": "0",
+            "EUV_BUILD_VERSION": version,
             spec["linker_env"]: str(linker),
             f"CC_{spec['env_triple']}": str(linker),
             f"AR_{spec['env_triple']}": str(llvm_ar),

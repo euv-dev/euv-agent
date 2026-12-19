@@ -33,3 +33,31 @@ pub enum ComputerUseActionKind {
     /// Type text into an editable control through the accessibility API.
     TypeText,
 }
+
+/// High-risk interaction boundary triggering explicit user confirmation prior to execution.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerUseSafetyBoundary {
+    /// Target does not cross a guarded confirmation boundary.
+    #[default]
+    None,
+    /// Login, password, OTP, or credential verification control.
+    Authentication,
+    /// Checkout, billing, purchase, or fund-transfer control.
+    Payment,
+    /// Destructive delete, send, publish, or final submit control.
+    IrreversibleAction,
+}
+
+/// Semantic change category emitted when comparing two consecutive compact accessibility snapshots.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerUseDiffKind {
+    /// Node appeared in the new snapshot (`+`).
+    #[default]
+    Added,
+    /// Node disappeared from the new snapshot (`-`).
+    Removed,
+    /// Node retained its stable fingerprint while value or decision states changed (`~`).
+    Changed,
+}

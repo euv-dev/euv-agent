@@ -370,3 +370,123 @@ fn stream_http_get_covers_redirects_errors_truncation_and_midstream_cancel() {
     let _: bool = srv.join().is_ok();
     let _: io::Result<()> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stream_http_get_sends_updater_headers_updates_accept_across_redirects_and_handles_protocol_rel()
+{
+    assert_eq!(
+        select_stream_get_accept(
+            "https://api.github.com/repos/euv-dev/euv-agent/releases/latest",
+            false
+        ),
+        HTTP_ACCEPT_GITHUB_JSON
+    );
+    assert_eq!(
+        select_stream_get_accept("https://example.invalid/releases/latest", false),
+        HTTP_ACCEPT_GITHUB_JSON
+    );
+    assert_eq!(
+        select_stream_get_accept(
+            "https://github.com/euv-dev/euv-agent/releases/download/v1.0.0/SHA256SUMS.txt",
+            false
+        ),
+        HTTP_ACCEPT_ANY
+    );
+    assert_eq!(
+        select_stream_get_accept(
+            "https://api.github.com/repos/euv-dev/euv-agent/releases/assets/42",
+            true
+        ),
+        HTTP_ACCEPT_GITHUB_ASSET
+    );
+    assert_eq!(
+        select_stream_get_accept(
+            "https://api.github.com/repos/euv-dev/euv-agent/releases/assets/42",
+            false
+        ),
+        HTTP_ACCEPT_GITHUB_JSON
+    );
+    assert_eq!(
+        select_stream_get_accept("https://example.invalid/plain", false),
+        HTTP_ACCEPT_ANY
+    );
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let recorded: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_srv: Arc<Mutex<Vec<(String, String)>>> = Arc::clone(&recorded);
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..8 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let raw: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let path: String = raw
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .to_string();
+            let lower: String = raw.to_ascii_lowercase();
+            assert!(lower.contains("user-agent: euv-updater/1.0"));
+            let accept_hdr: String = raw
+                .lines()
+                .find(|l: &&str| l.to_ascii_lowercase().starts_with("accept:"))
+                .map(|l: &str| {
+                    l.split_once(':')
+                        .map(|(_, v): (&str, &str)| v.trim())
+                        .unwrap_or("")
+                })
+                .unwrap_or("")
+                .to_string();
+            if let Ok(mut guard) = recorded_srv.lock() {
+                guard.push((path.clone(), accept_hdr));
+            }
+            if path == "/quit" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            if path == "/repos/euv-dev/euv-agent/releases/latest" {
+                let resp: String = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: //{addr}/blob\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _: io::Result<()> = stream.write_all(resp.as_bytes());
+            } else if path == "/blob" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata",
+                );
+            }
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+    let body: Vec<u8> = HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/repos/euv-dev/euv-agent/releases/latest"),
+        None,
+        &noop,
+        &cancel,
+    )
+    .expect("protocol-relative redirect succeeds");
+    assert_eq!(body, b"data");
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
+    let _: bool = srv.join().is_ok();
+    let seen: Vec<(String, String)> = recorded
+        .lock()
+        .map(|g: MutexGuard<'_, Vec<(String, String)>>| g.clone())
+        .unwrap_or_default();
+    assert!(seen.iter().any(|(p, a): &(String, String)| {
+        p == "/repos/euv-dev/euv-agent/releases/latest" && a == HTTP_ACCEPT_GITHUB_JSON
+    }));
+    assert!(
+        seen.iter()
+            .any(|(p, a): &(String, String)| p == "/blob" && a == HTTP_ACCEPT_ANY)
+    );
+}

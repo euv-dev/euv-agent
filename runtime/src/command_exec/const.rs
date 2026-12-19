@@ -60,14 +60,23 @@ pub const DEFAULT_SHELL_COMMAND_TIMEOUT_SECS: u64 = 120;
 #[cfg(not(target_arch = "wasm32"))]
 pub const SHELL_COMMAND_TIMEOUT_EXIT_CODE: i32 = 124;
 
-/// Polling cadence in milliseconds while waiting on a bounded shell command child process.
+/// URL scheme prefix identifying local `file://` Git clone sources.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const SHELL_COMMAND_POLL_INTERVAL_MS: u64 = 25;
+pub(crate) const GIT_FILE_SCHEME_PREFIX: &str = "file://";
 
-/// Maximum captured stdout/stderr byte count per stream so runaway commands cannot exhaust RAM.
+/// Git remote helper prefix blocked during `git clone` to prevent arbitrary command execution.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const MAX_SHELL_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const GIT_EXT_SCHEME_PREFIX: &str = "ext::";
 
-/// Unix `pkill` executable used to reap descendant child processes on command timeout.
-#[cfg(all(not(target_arch = "wasm32"), unix))]
-pub(crate) const UNIX_PKILL_BIN: &str = "pkill";
+/// Localhost hostname accepted in `file://localhost/...` Git clone URLs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const GIT_FILE_LOCALHOST: &str = "localhost";
+
+/// Error emitted when a `git clone` URL begins with `-` (option injection such as `--upload-pack`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_GIT_CLONE_INVALID_URL: &str = "git clone URL is rejected by sandbox validation (flag injection, NUL byte, or unsupported scheme)";
+
+/// Error emitted when a remote `git clone` URL violates the active sandbox network policy.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_GIT_CLONE_NETWORK_DENIED: &str =
+    "git clone remote host is blocked by active sandbox network policy";

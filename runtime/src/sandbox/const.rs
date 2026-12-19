@@ -22,6 +22,14 @@ pub const SANDBOX_DEFAULT_MAX_STDERR_BYTES: usize = 262_144;
 /// Default maximum captured stdout bytes per sandboxed command invocation.
 pub const SANDBOX_DEFAULT_MAX_STDOUT_BYTES: usize = 262_144;
 
+/// Whether OS-enforced sandbox isolation is required by default on the current target (`true` on macOS and Linux).
+pub(crate) const SB_DEFAULT_REQUIRE_OS_ISOLATION: bool =
+    cfg!(any(target_os = "macos", target_os = "linux"));
+
+/// Whether path component comparisons ignore case on the current target (`true` on macOS and Windows).
+pub(crate) const SB_CASE_INSENSITIVE_PATHS: bool =
+    cfg!(any(target_os = "macos", target_os = "windows"));
+
 /// NUL byte value rejected from all paths, arguments, environment entries, and SBPL profiles.
 pub(crate) const SB_NUL_BYTE: u8 = 0;
 
@@ -71,6 +79,58 @@ pub(crate) const SB_BIN_UNSHARE: &str = "unshare";
 
 /// Default binary name for Linux `prlimit`.
 pub(crate) const SB_BIN_PRLIMIT: &str = "prlimit";
+
+/// POSIX `/bin/kill` binary used to terminate a child process group on timeout or cancellation.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const SB_BIN_KILL: &str = "/bin/kill";
+
+/// POSIX `kill` signal option flag.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const SB_KILL_SIG_NAME: &str = "KILL";
+
+/// Directory name prefix for private per-invocation sandbox temporary directories.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const SB_TEMP_DIR_PREFIX: &str = "euv-sb-tmp";
+
+/// POSIX environment variable naming the `euv-agent` persistent data directory.
+pub(crate) const SB_ENV_EUV_AGENT_DATA_DIR: &str = "EUV_AGENT_DATA_DIR";
+
+/// POSIX environment variable overriding the per-process temporary directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SB_ENV_TMPDIR: &str = "TMPDIR";
+
+/// Cross-platform environment variable overriding the per-process temporary directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SB_ENV_TEMP: &str = "TEMP";
+
+/// Git environment variable redirecting global user Git configuration away from the host home directory.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const SB_ENV_GIT_CONFIG_GLOBAL: &str = "GIT_CONFIG_GLOBAL";
+
+/// Git environment variable disabling system-wide Git configuration reads inside the sandbox.
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const SB_ENV_GIT_CONFIG_NOSYSTEM: &str = "GIT_CONFIG_NOSYSTEM";
+
+/// Windows verbatim UNC path prefix stripped before containment checks.
+pub(crate) const SB_WIN_VERBATIM_UNC_PREFIX: &str = r"\\?\UNC\";
+
+/// Windows verbatim local path prefix stripped before containment checks.
+pub(crate) const SB_WIN_VERBATIM_PREFIX: &str = r"\\?\";
+
+/// Git repository metadata directory segment.
+pub(crate) const SB_GIT_DIR: &str = ".git";
+
+/// Git hooks subdirectory segment denied inside confined roots.
+pub(crate) const SB_GIT_HOOKS_SEG: &str = "hooks";
+
+/// Git config filename segment denied for writes inside confined roots.
+pub(crate) const SB_GIT_CONFIG_SEG: &str = "config";
+
+/// Relative subpath for a repository's Git hooks directory.
+pub(crate) const SB_GIT_HOOKS_REL: &str = ".git/hooks";
+
+/// Relative subpath for a repository's Git configuration file.
+pub(crate) const SB_GIT_CONFIG_REL: &str = ".git/config";
 
 /// Windows process-tree termination utility.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
@@ -315,6 +375,28 @@ pub(crate) const SB_ERR_PATH_PERMISSION: &str = "permission denied while inspect
 /// Error message when a command is empty.
 pub(crate) const SB_ERR_EMPTY_CMD: &str = "command cannot be empty";
 
+/// Error message when a write target is a hard-linked file (`nlink > 1`).
+#[cfg(all(not(target_arch = "wasm32"), unix))]
+pub(crate) const SB_ERR_HARDLINK: &str =
+    "refusing to write through a hard-linked file (link count > 1)";
+
+/// Error message when a traversed path prefix is not a directory.
+pub(crate) const SB_ERR_NOT_A_DIR: &str = "path component is not a directory";
+
+/// Error message prefix when inspecting path metadata fails with an unexpected OS error.
+pub(crate) const SB_ERR_PATH_IO: &str = "failed to inspect path metadata";
+
+/// Error message when `AllowHosts` cannot be enforced at the OS sandbox layer without an egress proxy.
+pub(crate) const SB_ERR_ALLOW_HOSTS_UNSUPPORTED: &str = "AllowHosts network policy cannot be enforced by the OS sandbox backend without an egress proxy; refusing fail-closed";
+
+/// Error message when `LoopbackOnly` cannot be enforced safely by Linux namespace backends.
+pub(crate) const SB_ERR_BWRAP_LOOPBACK_UNSUPPORTED: &str = "LoopbackOnly network policy cannot be enforced safely by isolated Linux network namespaces without an active loopback interface; refusing fail-closed";
+
+/// Error message when private per-run sandbox temp directory creation fails.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const SB_ERR_TEMP_DIR_CREATE: &str =
+    "failed to create private sandbox temporary directory";
+
 /// Error message when `FullAccess` is requested without confirmation.
 pub(crate) const SB_ERR_FULL_CONFIRM: &str =
     "FullAccess mode requires explicit full_access_confirmed = true";
@@ -411,14 +493,16 @@ pub(crate) const SB_NOTE_UNSUPPORTED: &str =
     "unsupported host platform; local process execution is denied fail-closed";
 
 /// Default sensitive subpaths under the user's home directory.
-pub(crate) const SB_DEFAULT_DENIED_HOME_SUBPATHS: [&str; 20] = [
+pub(crate) const SB_DEFAULT_DENIED_HOME_SUBPATHS: [&str; 23] = [
     ".ssh",
     ".aws",
     ".gnupg",
     ".kube",
     ".docker",
     ".config/gcloud",
+    ".config/euv-agent",
     ".azure",
+    ".euv-agent",
     ".netrc",
     ".npmrc",
     ".pypirc",
@@ -428,6 +512,7 @@ pub(crate) const SB_DEFAULT_DENIED_HOME_SUBPATHS: [&str; 20] = [
     ".vault-token",
     ".password-store",
     "Library/Keychains",
+    "Library/Application Support/euv-agent",
     "AppData/Roaming/Microsoft/Credentials",
     "AppData/Roaming/Microsoft/Protect",
     "AppData/Local/Microsoft/Credentials",
@@ -449,19 +534,21 @@ pub(crate) const SB_DEFAULT_DENIED_ABS_PATHS: [&str; 11] = [
     "/proc/kcore",
 ];
 
-/// Directory component names denied wherever they appear when sensitive defaults are enabled.
-pub(crate) const SB_DEFAULT_DENIED_COMPONENTS: [&str; 7] = [
+/// Directory component names denied wherever they appear when sensitive defaults are enabled (matched case-insensitively).
+pub(crate) const SB_DEFAULT_DENIED_COMPONENTS: [&str; 9] = [
     ".ssh",
     ".aws",
     ".gnupg",
     ".kube",
     ".docker",
+    ".euv-agent",
+    "SecretVault",
     "Keychains",
     "keyrings",
 ];
 
 /// Exact filenames denied when sensitive defaults are enabled.
-pub(crate) const SB_DEFAULT_DENIED_FILENAMES: [&str; 16] = [
+pub(crate) const SB_DEFAULT_DENIED_FILENAMES: [&str; 18] = [
     ".env",
     ".npmrc",
     ".pypirc",
@@ -478,7 +565,12 @@ pub(crate) const SB_DEFAULT_DENIED_FILENAMES: [&str; 16] = [
     "secrets.yaml",
     "secrets.yml",
     "secrets.json",
+    "secretvault",
+    "secret_vault.json",
 ];
+
+/// Exact `.env` filename matched when masking secrets inside bubblewrap mounts.
+pub(crate) const SB_DOTENV_NAME: &str = ".env";
 
 /// Filename prefix denied when sensitive defaults are enabled (matches `.env.local`, `.env.production`, etc.).
 pub(crate) const SB_DOTENV_PREFIX: &str = ".env.";
@@ -530,7 +622,7 @@ pub(crate) const SB_DEFAULT_SECRET_SUFFIXES: [&str; 13] = [
 ];
 
 /// Uppercased exact environment variable names unconditionally scrubbed unless `Disabled` override is set.
-pub(crate) const SB_DEFAULT_SECRET_EXACT: [&str; 9] = [
+pub(crate) const SB_DEFAULT_SECRET_EXACT: [&str; 12] = [
     "API_KEY",
     "AUTHORIZATION",
     "PRIVATE_KEY",
@@ -540,6 +632,9 @@ pub(crate) const SB_DEFAULT_SECRET_EXACT: [&str; 9] = [
     "DATABASE_URL",
     "REDIS_URL",
     "COOKIE",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "EUV_AGENT_SECRET_KEY",
 ];
 
 /// Dynamic-loader and interpreter injection environment variables blocked in all non-disabled modes.
@@ -657,11 +752,38 @@ pub(crate) const SB_DEFAULT_DANGEROUS_PATTERNS: [&str; 19] = [
 pub(crate) const SB_URL_SCHEMES: [&str; 6] =
     ["https://", "http://", "wss://", "ws://", "ftp://", "ssh://"];
 
-/// macOS Seatbelt SBPL header lines establishing default-deny and minimal process/runtime access.
-pub(crate) const SB_SBPL_HEADER: &str = "(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n(allow mach-lookup)\n(allow file-read-metadata)\n";
+/// macOS Seatbelt SBPL header lines establishing default-deny and minimal process/runtime access (without unscoped `mach-lookup` or `file-read-metadata`).
+pub(crate) const SB_SBPL_HEADER: &str = "(version 1)\n(deny default)\n(allow process-exec process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n";
+
+/// Minimal macOS Mach services required for basic CLI tools (`sh`, `git`, `mktemp`, TLS trust) under Seatbelt.
+pub(crate) const SB_SBPL_MACH_SERVICES: [&str; 6] = [
+    "com.apple.system.logger",
+    "com.apple.system.opendirectoryd.libinfo",
+    "com.apple.bsd.dirhelper",
+    "com.apple.SecurityServer",
+    "com.apple.cfprefsd.daemon",
+    "com.apple.cfprefsd.agent",
+];
+
+/// Baseline macOS system ancestor literal paths allowed for `file-read-metadata` traversal.
+pub(crate) const SB_SBPL_META_LITERALS: [&str; 13] = [
+    "/",
+    "/private",
+    "/private/var",
+    "/private/tmp",
+    "/var",
+    "/tmp",
+    "/etc",
+    "/dev",
+    "/usr",
+    "/Library",
+    "/System",
+    "/opt",
+    "/Applications",
+];
 
 /// macOS Seatbelt literal paths readable for symlink traversal and standard device nodes.
-pub(crate) const SB_SBPL_READ_LITERALS: [&str; 12] = [
+pub(crate) const SB_SBPL_READ_LITERALS: [&str; 14] = [
     "/",
     "/private",
     "/private/var",
@@ -674,22 +796,46 @@ pub(crate) const SB_SBPL_READ_LITERALS: [&str; 12] = [
     "/dev/urandom",
     "/dev/tty",
     "/dev/zero",
+    "/dev/dtracehelper",
+    "/private/var/select/sh",
 ];
 
 /// macOS Seatbelt system subpaths readable for dynamic linking and OS binaries.
-pub(crate) const SB_SBPL_READ_SUBPATHS: [&str; 8] = [
+pub(crate) const SB_SBPL_READ_SUBPATHS: [&str; 16] = [
     "/usr",
     "/bin",
     "/sbin",
     "/System",
-    "/Library",
+    "/Library/Apple",
+    "/Library/Developer",
+    "/Library/Preferences",
+    "/Library/Frameworks",
+    "/Library/Filesystems",
+    "/Library/MessageTracer",
+    "/Library/Security",
     "/private/etc",
     "/private/var/db",
+    "/private/var/select",
     "/opt/homebrew",
+    "/Applications/Xcode.app",
 ];
 
-/// macOS Seatbelt literal device paths writable in `WorkspaceWrite` mode.
-pub(crate) const SB_SBPL_WRITE_LITERALS: [&str; 2] = ["/dev/null", "/dev/tty"];
+/// macOS Seatbelt literal device paths writable in all active modes.
+pub(crate) const SB_SBPL_WRITE_LITERALS: [&str; 4] =
+    ["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"];
+
+/// macOS Seatbelt rule permitting minimal terminal and dtrace `ioctl` calls.
+pub(crate) const SB_SBPL_ALLOW_IOCTL: &str =
+    "(allow file-ioctl (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n";
+
+/// macOS Seatbelt opening clause for scoped `mach-lookup` services.
+pub(crate) const SB_SBPL_ALLOW_MACH_OPEN: &str = "(allow mach-lookup\n";
+
+/// macOS Seatbelt opening clause for scoped `file-read-metadata` ancestor literals.
+pub(crate) const SB_SBPL_ALLOW_META_OPEN: &str = "(allow file-read-metadata\n";
+
+/// macOS Seatbelt opening clause for write-only path denials (such as `.git/config`).
+pub(crate) const SB_SBPL_DENY_WRITE_OPEN: &str = "(deny file-write*\n";
 
 /// macOS Seatbelt regex denying `.env` and `.env.*` reads and writes.
 pub(crate) const SB_SBPL_DENY_DOTENV_REGEX: &str = r#"(^|/)\.env(\..+)?$"#;
@@ -723,14 +869,16 @@ pub(crate) const SB_PATH_TMP: &str = "/tmp";
 pub(crate) const SB_BWRAP_RO_SYSTEM_DIRS: [&str; 6] =
     ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"];
 
-/// Bubblewrap CLI flag isolating PID, IPC, UTS namespaces and killing child with parent.
-pub(crate) const SB_BWRAP_BASE_FLAGS: [&str; 6] = [
+/// Bubblewrap CLI flags isolating user, PID, IPC, and UTS namespaces, dropping all capabilities, and binding lifetime to parent (environment is sanitized via `Command::env_clear` + `envs` rather than `--setenv` to keep values out of `/proc/<pid>/cmdline`).
+pub(crate) const SB_BWRAP_BASE_FLAGS: [&str; 8] = [
+    "--unshare-user",
     "--unshare-pid",
     "--unshare-ipc",
     "--unshare-uts",
+    "--cap-drop",
+    "ALL",
     "--die-with-parent",
     "--new-session",
-    "--clearenv",
 ];
 
 /// Bubblewrap CLI flag isolating the network namespace.
@@ -760,18 +908,11 @@ pub(crate) const SB_BWRAP_TMPFS: &str = "--tmpfs";
 /// Bubblewrap CLI flag setting the child working directory.
 pub(crate) const SB_BWRAP_CHDIR: &str = "--chdir";
 
-/// Bubblewrap CLI flag defining one child environment variable.
-pub(crate) const SB_BWRAP_SETENV: &str = "--setenv";
-
 /// Linux `/proc` mount target.
 pub(crate) const SB_PATH_PROC: &str = "/proc";
 
 /// Linux `/dev/null` path used to mask denied files inside bubblewrap.
 pub(crate) const SB_PATH_DEV_NULL: &str = "/dev/null";
-
-/// Unix `pkill` kill signal flag.
-#[cfg(all(not(target_arch = "wasm32"), unix))]
-pub(crate) const SB_PKILL_SIGNAL: &str = "-KILL";
 
 /// Windows executable suffix stripped when normalizing command basenames.
 pub(crate) const SB_EXE_SUFFIX: &str = ".exe";

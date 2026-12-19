@@ -448,4 +448,78 @@ pub struct FrozenPromptSnapshot {
     pub(crate) frozen_skill_ids: BTreeSet<String>,
     /// Source fingerprints recorded when this snapshot was captured.
     pub(crate) fingerprints: PromptRefreshFingerprints,
+    /// Optional owning thread identifier scoping persisted pre-compaction transcript archives.
+    #[serde(default)]
+    pub(crate) transcript_thread_id: String,
+}
+
+/// Single persisted pre-compaction message stored inside an [`ArchivedTranscriptSegment`].
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ArchivedTranscriptEntry {
+    /// Zero-based sequential turn index within the owning thread's archived transcript history.
+    #[get(type(copy))]
+    pub(crate) turn_index: usize,
+    /// Normalized message role (`"user"`, `"assistant"`, `"tool"`, or `"system"`).
+    pub(crate) role: String,
+    /// Optional display author or model label.
+    pub(crate) author: String,
+    /// Optional formatted timestamp captured when the message was created.
+    pub(crate) timestamp: String,
+    /// Full message text content archived before compaction.
+    pub(crate) content: String,
+}
+
+/// Contiguous slice of pre-compaction turns archived atomically to disk when a thread compacts.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ArchivedTranscriptSegment {
+    /// Stable monotonic segment identifier within the thread (for example `"seg-1"`).
+    pub(crate) segment_id: String,
+    /// Owning conversation thread identifier.
+    pub(crate) thread_id: String,
+    /// Unix epoch timestamp in milliseconds when this segment was archived.
+    #[get(type(copy))]
+    pub(crate) archived_at_epoch_ms: u64,
+    /// Compaction trigger label that produced this archive segment.
+    pub(crate) trigger: String,
+    /// Inclusive starting zero-based turn index in `entries`.
+    #[get(type(copy))]
+    pub(crate) start_turn: usize,
+    /// Inclusive ending zero-based turn index in `entries`.
+    #[get(type(copy))]
+    pub(crate) end_turn: usize,
+    /// Ordered archived message entries spanning `start_turn..=end_turn`.
+    pub(crate) entries: Vec<ArchivedTranscriptEntry>,
+}
+
+/// Versioned per-thread container persisting archived pre-compaction transcript segments on disk.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct ArchivedTranscriptBundle {
+    /// Archive schema version (`ARCHIVED_TRANSCRIPT_SCHEMA_VERSION`).
+    #[get(type(copy))]
+    pub(crate) version: u32,
+    /// Owning conversation thread identifier.
+    pub(crate) thread_id: String,
+    /// Chronologically ordered archived transcript segments (oldest first).
+    pub(crate) segments: Vec<ArchivedTranscriptSegment>,
+}
+
+/// Ranked match returned by `transcript_search` over a thread's [`ArchivedTranscriptBundle`].
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct TranscriptSearchHit {
+    /// Identifier of the matching archived segment.
+    pub(crate) segment_id: String,
+    /// Zero-based turn index of the matching archived entry.
+    #[get(type(copy))]
+    pub(crate) turn_index: usize,
+    /// Normalized role of the matching entry.
+    pub(crate) role: String,
+    /// Deterministic BM25 and exact-match relevance score.
+    #[get(type(copy))]
+    pub(crate) score: f64,
+    /// Bounded UTF-8-safe snippet surrounding the match.
+    pub(crate) snippet: String,
 }

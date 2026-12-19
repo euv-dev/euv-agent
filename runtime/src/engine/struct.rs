@@ -17,6 +17,8 @@ pub(crate) struct RuntimeInner {
     pub(crate) progressive: ProgressiveContextState,
     /// Active Antigravity Swarm session state.
     pub(crate) swarm: SwarmSession,
+    /// Cross-platform security sandbox enforcing path, command, network, and OS isolation (never bypassed by YOLO).
+    pub(crate) sandbox: SandboxEngine,
     /// Pending gated operations indexed by approval identifier.
     #[new(skip)]
     pub(crate) deferred_ops: BTreeMap<String, DeferredOperation>,

@@ -1128,32 +1128,54 @@ fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String, Str
 /// - `Result<String, String>` - Validated `SKILL.md` text from the cloned repository root.
 #[cfg(not(target_arch = "wasm32"))]
 fn try_shallow_git_fetch_skill_md(repo_url: &str) -> Result<String, String> {
-    let stamp: u128 = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|dur: Duration| dur.as_nanos())
-        .unwrap_or(0);
-    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-agent-skill-git-{stamp}"));
-    let output: Output = Command::new(SKILL_GIT_CMD)
-        .arg(SKILL_GIT_ARG_CLONE)
-        .arg(SKILL_GIT_ARG_DEPTH)
-        .arg(SKILL_GIT_ARG_ONE)
-        .arg(SKILL_GIT_ARG_QUIET)
-        .arg(repo_url)
-        .arg(&tmp_dir)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err: io::Error| format!("shallow git fetch failed: {err}"))?;
-    let result: Result<String, String> = if output.status.success() {
-        let skill_md: PathBuf = tmp_dir.join(SKILL_ENTRY_FILE_NAME);
-        match fs::read_to_string(&skill_md) {
-            Ok(raw) => validate_fetched_skill_markdown(&raw),
-            Err(err) => Err(format!("repository missing root SKILL.md: {err}")),
+    let trimmed: &str = repo_url.trim();
+    let lower: String = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed.starts_with('-')
+        || (!lower.starts_with(SKILL_GIT_HTTPS_PREFIX) && !lower.starts_with(SKILL_GIT_HTTP_PREFIX))
+    {
+        return Err(ERR_SKILL_INVALID_URL.to_string());
+    }
+    let tmp_dir: PathBuf =
+        env::temp_dir().join(format!("euv-agent-skill-git-{}", next_unique_temp_token()));
+    fs::create_dir(&tmp_dir)
+        .map_err(|err: io::Error| format!("shallow git temp dir failed: {err}"))?;
+    let canon_tmp: PathBuf = fs::canonicalize(&tmp_dir).unwrap_or_else(|_| tmp_dir.clone());
+    let clone_dest: PathBuf = canon_tmp.join(SKILL_GIT_REPO_SUBDIR);
+    let mut policy: SandboxPolicy = SandboxPolicy::workspace_write(canon_tmp.clone());
+    let _: &mut SandboxPolicy = policy.set_network(SandboxNetworkPolicy::AllowAll);
+    let sandbox: SandboxEngine = SandboxEngine::new(policy);
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        SKILL_GIT_CMD.to_string(),
+        vec![
+            SKILL_GIT_ARG_CLONE.to_string(),
+            SKILL_GIT_ARG_DEPTH.to_string(),
+            SKILL_GIT_ARG_ONE.to_string(),
+            SKILL_GIT_ARG_QUIET.to_string(),
+            "--".to_string(),
+            trimmed.to_string(),
+            clone_dest.to_string_lossy().into_owned(),
+        ],
+    );
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(canon_tmp));
+    let result: Result<String, String> = match sandbox.execute_blocking(&req) {
+        Ok(output) if output.get_exit_code() == 0 => {
+            let skill_md: PathBuf = clone_dest.join(SKILL_ENTRY_FILE_NAME);
+            match fs::read_to_string(&skill_md) {
+                Ok(raw) => validate_fetched_skill_markdown(&raw),
+                Err(err) => Err(format!("repository missing root SKILL.md: {err}")),
+            }
         }
-    } else {
-        Err(format!(
-            "shallow git clone failed with status {:?}",
-            output.status.code()
-        ))
+        Ok(output) => Err(format!(
+            "shallow git clone failed with status {}",
+            output.get_exit_code()
+        )),
+        Err(deny) => Err(format!(
+            "shallow git fetch blocked ({}): {}",
+            deny.get_rule(),
+            deny.get_reason()
+        )),
     };
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp_dir);
     result

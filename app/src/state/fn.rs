@@ -2339,3 +2339,524 @@ pub(crate) fn should_emit_voice_download_progress(
     *last_stage = stage.to_string();
     true
 }
+
+/// Returns `true` when two [`SessionSnapshotRecord`] values hold identical canonical session state, ignoring `id`, `label`, `trigger`, `created_at`, and `created_epoch_ms`.
+///
+/// # Arguments
+///
+/// - `&SessionSnapshotRecord` - First snapshot record.
+/// - `&SessionSnapshotRecord` - Second snapshot record.
+///
+/// # Returns
+///
+/// - `bool` - `true` when every captured payload field matches.
+#[must_use]
+pub(crate) fn snapshot_records_share_canonical_state(
+    left: &SessionSnapshotRecord,
+    right: &SessionSnapshotRecord,
+) -> bool {
+    let mut norm_left: SessionSnapshotRecord = left.clone();
+    let _: &mut SessionSnapshotRecord = norm_left
+        .set_id(String::new())
+        .set_label(String::new())
+        .set_trigger(SessionSnapshotTrigger::Manual)
+        .set_created_at(String::new())
+        .set_created_epoch_ms(0);
+    let mut norm_right: SessionSnapshotRecord = right.clone();
+    let _: &mut SessionSnapshotRecord = norm_right
+        .set_id(String::new())
+        .set_label(String::new())
+        .set_trigger(SessionSnapshotTrigger::Manual)
+        .set_created_at(String::new())
+        .set_created_epoch_ms(0);
+    norm_left == norm_right
+}
+
+/// Returns the UTF-8 byte offset immediately following the first `cluster_index` extended grapheme clusters in `text`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Number of leading extended grapheme clusters to skip.
+///
+/// # Returns
+///
+/// - `usize` - Exclusive byte offset clamped to `text.len()` on a valid grapheme boundary.
+#[must_use]
+fn grapheme_byte_offset(text: &str, cluster_index: usize) -> usize {
+    let mut cursor: usize = 0;
+    let mut seen: usize = 0;
+    while cursor < text.len() && seen < cluster_index {
+        let next: usize = GlyphKey::next_grapheme_boundary(text, cursor);
+        if next <= cursor {
+            break;
+        }
+        cursor = next;
+        seen += 1;
+    }
+    cursor
+}
+
+/// Counts extended grapheme clusters in `text` using `euv`'s canonical grapheme boundary walker.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+///
+/// # Returns
+///
+/// - `usize` - Number of extended grapheme clusters in `text`.
+#[must_use]
+pub(crate) fn grapheme_count(text: &str) -> usize {
+    let mut cursor: usize = 0;
+    let mut count: usize = 0;
+    while cursor < text.len() {
+        let next: usize = GlyphKey::next_grapheme_boundary(text, cursor);
+        if next <= cursor {
+            break;
+        }
+        cursor = next;
+        count += 1;
+    }
+    count
+}
+
+/// Returns a prefix slice of `text` containing at most `max_clusters` extended grapheme clusters without splitting inside a cluster.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Maximum number of leading extended grapheme clusters to retain.
+///
+/// # Returns
+///
+/// - `&str` - Grapheme-aligned prefix slice of `text`.
+#[must_use]
+pub(crate) fn take_graphemes(text: &str, max_clusters: usize) -> &str {
+    let end: usize = grapheme_byte_offset(text, max_clusters);
+    &text[..end]
+}
+
+/// Returns a suffix slice of `text` containing at most `max_clusters` trailing extended grapheme clusters without splitting inside a cluster.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Maximum number of trailing extended grapheme clusters to retain.
+///
+/// # Returns
+///
+/// - `&str` - Grapheme-aligned suffix slice of `text`.
+#[must_use]
+pub(crate) fn take_graphemes_tail(text: &str, max_clusters: usize) -> &str {
+    let total: usize = grapheme_count(text);
+    if total <= max_clusters {
+        return text;
+    }
+    let skip: usize = total.saturating_sub(max_clusters);
+    let start: usize = grapheme_byte_offset(text, skip);
+    &text[start..]
+}
+
+/// Parses a persisted `UserPreferences::sandbox_network` string into a [`SandboxNetworkPolicy`] (fail-closed to [`SandboxNetworkPolicy::DenyAll`]).
+///
+/// # Arguments
+///
+/// - `&str` - Persisted network policy string (`deny_all`, `loopback_only`, `allow_all`, or `allow_hosts:a,b`).
+///
+/// # Returns
+///
+/// - `SandboxNetworkPolicy` - Parsed egress policy (defaults fail-closed to `DenyAll`).
+#[must_use]
+pub(crate) fn parse_sandbox_network_preference(raw: &str) -> SandboxNetworkPolicy {
+    let trimmed: &str = raw.trim();
+    let lower: String = trimmed.to_ascii_lowercase();
+    if lower.is_empty() || lower == SB_NET_KEY_DENY_ALL {
+        return SandboxNetworkPolicy::DenyAll;
+    }
+    if lower == SB_NET_KEY_LOOPBACK || lower == SB_NET_KEY_LOOPBACK_SHORT {
+        return SandboxNetworkPolicy::LoopbackOnly;
+    }
+    if lower == SB_NET_KEY_ALLOW_ALL {
+        return SandboxNetworkPolicy::AllowAll;
+    }
+    if lower.starts_with(SB_NET_PREFIX_ALLOW_HOSTS) {
+        let rest: &str = &trimmed[SB_NET_PREFIX_ALLOW_HOSTS.len()..];
+        let mut hosts: Vec<String> = Vec::new();
+        for part in rest.split(',') {
+            let host: &str = part.trim();
+            if !host.is_empty()
+                && !host.contains('\0')
+                && !hosts.iter().any(|h: &String| h.eq_ignore_ascii_case(host))
+            {
+                hosts.push(host.to_ascii_lowercase());
+            }
+        }
+        if hosts.is_empty() {
+            return SandboxNetworkPolicy::DenyAll;
+        }
+        return SandboxNetworkPolicy::AllowHosts(hosts);
+    }
+    SandboxNetworkPolicy::DenyAll
+}
+
+/// Serializes a [`SandboxNetworkPolicy`] into the canonical persisted `UserPreferences::sandbox_network` string.
+///
+/// # Arguments
+///
+/// - `&SandboxNetworkPolicy` - Policy variant to serialize.
+///
+/// # Returns
+///
+/// - `String` - Canonical preference string.
+#[must_use]
+pub(crate) fn format_sandbox_network_preference(policy: &SandboxNetworkPolicy) -> String {
+    match policy {
+        SandboxNetworkPolicy::DenyAll => SB_NET_KEY_DENY_ALL.to_string(),
+        SandboxNetworkPolicy::LoopbackOnly => SB_NET_KEY_LOOPBACK.to_string(),
+        SandboxNetworkPolicy::AllowAll => SB_NET_KEY_ALLOW_ALL.to_string(),
+        SandboxNetworkPolicy::AllowHosts(hosts) => {
+            let mut clean: Vec<String> = Vec::with_capacity(hosts.len());
+            for raw in hosts {
+                let host: &str = raw.trim();
+                if !host.is_empty()
+                    && !host.contains('\0')
+                    && !clean.iter().any(|h: &String| h.eq_ignore_ascii_case(host))
+                {
+                    clean.push(host.to_ascii_lowercase());
+                }
+            }
+            if clean.is_empty() {
+                SB_NET_KEY_DENY_ALL.to_string()
+            } else {
+                format!("{SB_NET_PREFIX_ALLOW_HOSTS}{}", clean.join(","))
+            }
+        }
+    }
+}
+
+/// Builds a [`SandboxPolicy`] by applying persisted `UserPreferences` fields onto `base` without discarding unpersisted limits or command rules.
+///
+/// # Arguments
+///
+/// - `&Path` - Active workspace root directory.
+/// - `&UserPreferences` - Sanitized user preferences providing persisted sandbox fields.
+/// - `&SandboxPolicy` - Existing baseline policy supplying command lists, env rules, and resource limits.
+/// - `bool` - When `true`, preserves an already-confirmed `FullAccess` or `Disabled` mode from `base`; when `false`, downgrades unconfirmed persisted bypass modes fail-closed to `WorkspaceWrite`.
+///
+/// # Returns
+///
+/// - `SandboxPolicy` - Effective updated sandbox policy.
+#[must_use]
+pub(crate) fn build_sandbox_policy_from_preferences(
+    workspace_root: &Path,
+    prefs: &UserPreferences,
+    base: &SandboxPolicy,
+    preserve_confirmed_bypass: bool,
+) -> SandboxPolicy {
+    let mut policy: SandboxPolicy = base.clone();
+    let read_paths: Vec<PathBuf> = prefs
+        .get_sandbox_allowed_read_paths()
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let write_paths: Vec<PathBuf> = prefs
+        .get_sandbox_allowed_write_paths()
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let denied_paths: Vec<PathBuf> = prefs
+        .get_sandbox_denied_paths()
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let network: SandboxNetworkPolicy =
+        parse_sandbox_network_preference(prefs.get_sandbox_network());
+    let parsed_mode: SandboxMode =
+        SandboxMode::parse(prefs.get_sandbox_mode()).unwrap_or(SandboxMode::WorkspaceWrite);
+    let (eff_mode, full_ok, dis_ok): (SandboxMode, bool, bool) = match parsed_mode {
+        SandboxMode::FullAccess => {
+            if preserve_confirmed_bypass
+                && base.get_mode() == SandboxMode::FullAccess
+                && base.get_full_access_confirmed()
+            {
+                (SandboxMode::FullAccess, true, false)
+            } else {
+                (SandboxMode::WorkspaceWrite, false, false)
+            }
+        }
+        SandboxMode::Disabled => {
+            if preserve_confirmed_bypass
+                && base.get_mode() == SandboxMode::Disabled
+                && base.get_disabled_override()
+            {
+                (SandboxMode::Disabled, false, true)
+            } else {
+                (SandboxMode::WorkspaceWrite, false, false)
+            }
+        }
+        other => (other, false, false),
+    };
+    let _: &mut SandboxPolicy = policy
+        .set_workspace_root(workspace_root.to_path_buf())
+        .set_mode(eff_mode)
+        .set_full_access_confirmed(full_ok)
+        .set_disabled_override(dis_ok)
+        .set_allowed_read_paths(read_paths)
+        .set_allowed_write_paths(write_paths)
+        .set_denied_paths(denied_paths)
+        .set_network(network)
+        .set_require_os_isolation(prefs.get_sandbox_require_os_isolation());
+    policy
+}
+
+/// Returns `true` when `raw_cwd` is a safe workspace-relative working directory (no NUL bytes, root prefix, or `..`).
+///
+/// # Arguments
+///
+/// - `&str` - Candidate remote working directory string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when safe to forward in a remote `ExecuteCommand` or `GitClone` RPC request.
+#[must_use]
+pub(crate) fn is_safe_remote_cwd(raw_cwd: &str) -> bool {
+    let trimmed: &str = raw_cwd.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.contains('\0')
+        || trimmed.starts_with('~')
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+    {
+        return false;
+    }
+    let bytes: &[u8] = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' {
+        return false;
+    }
+    if Path::new(trimmed).is_absolute() {
+        return false;
+    }
+    !trimmed.split(['/', '\\']).any(|seg: &str| seg == "..")
+}
+
+/// Returns `true` when `path` denotes a filesystem root (`/` on Unix or drive/share root on Windows).
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized filesystem path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `path` has no parent directory.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn path_is_filesystem_root(path: &Path) -> bool {
+    path.parent().is_none()
+}
+
+/// Collects the component [`OsStr`] slices of `path` without naming `std::path::Component` directly.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized filesystem path.
+///
+/// # Returns
+///
+/// - `Vec<&OsStr>` - Ordered raw component slices.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn path_os_parts(path: &Path) -> Vec<&OsStr> {
+    let mut parts: Vec<&OsStr> = Vec::new();
+    for comp in path.components() {
+        parts.push(comp.as_os_str());
+    }
+    parts
+}
+
+/// Compares two path component slices using host platform case semantics (case-insensitive on macOS and Windows).
+///
+/// # Arguments
+///
+/// - `&OsStr` - Left component slice.
+/// - `&OsStr` - Right component slice.
+///
+/// # Returns
+///
+/// - `bool` - `true` when both components match under platform rules.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn path_os_part_eq(left: &OsStr, right: &OsStr) -> bool {
+    if SB_STATE_CASE_INSENSITIVE_PATHS
+        && let (Some(l_str), Some(r_str)) = (left.to_str(), right.to_str())
+    {
+        return l_str.to_lowercase() == r_str.to_lowercase();
+    }
+    left == right
+}
+
+/// Checks whether `target` equals or resides strictly inside `root` using component-aware, host-case-normalized matching.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized target path.
+/// - `&Path` - Canonicalized root boundary.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `target` is inside `root`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn path_within_app(target: &Path, root: &Path) -> bool {
+    let r_parts: Vec<&OsStr> = path_os_parts(root);
+    let t_parts: Vec<&OsStr> = path_os_parts(target);
+    if r_parts.is_empty() || t_parts.len() < r_parts.len() {
+        return false;
+    }
+    r_parts
+        .iter()
+        .zip(t_parts.iter())
+        .all(|(rc, tc): (&&OsStr, &&OsStr)| path_os_part_eq(tc, rc))
+}
+
+/// Checks whether two canonicalized paths are equal using host-case-normalized component matching.
+///
+/// # Arguments
+///
+/// - `&Path` - Left canonicalized path.
+/// - `&Path` - Right canonicalized path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when both paths have matching components.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn path_eq_app(left: &Path, right: &Path) -> bool {
+    let l_parts: Vec<&OsStr> = path_os_parts(left);
+    let r_parts: Vec<&OsStr> = path_os_parts(right);
+    l_parts.len() == r_parts.len()
+        && l_parts
+            .iter()
+            .zip(r_parts.iter())
+            .all(|(lc, rc): (&&OsStr, &&OsStr)| path_os_part_eq(lc, rc))
+}
+
+/// Canonicalizes non-empty entries in `allowed_roots`, expanding leading `~` and skipping invalid or filesystem-root entries.
+///
+/// # Arguments
+///
+/// - `&Path` - Base directory for resolving relative entries.
+/// - `&[String]` - Configured allowed workspace root strings.
+///
+/// # Returns
+///
+/// - `Vec<PathBuf>` - Canonicalized non-root allowed workspace directories.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn canonicalize_allowed_workspace_roots(
+    current_root: &Path,
+    allowed_roots: &[String],
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::with_capacity(allowed_roots.len());
+    for raw in allowed_roots {
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            continue;
+        }
+        let expanded: PathBuf = resolve_candidate_workspace_path(current_root, trimmed);
+        if let Ok(canon) = SandboxEngine::canonicalize_path(current_root, &expanded)
+            && !path_is_filesystem_root(&canon)
+        {
+            out.push(canon);
+        }
+    }
+    out
+}
+
+/// Validates and canonicalizes a candidate local workspace directory against root/home guards, `allowed_workspace_roots`, and LLM-escape confinement.
+///
+/// # Arguments
+///
+/// - `&Path` - Currently active workspace root directory.
+/// - `&str` - Raw candidate directory string.
+/// - `&[String]` - Persisted `UserPreferences::allowed_workspace_roots`.
+/// - `Option<&Path>` - Optional configured persistent user home directory for the session.
+/// - `bool` - `true` when initiated by an assistant tool (`ClientControlAction::SetWorkspace`).
+///
+/// # Returns
+///
+/// - `Result<PathBuf, String>` - Canonicalized permitted workspace directory or actionable rejection error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn validate_workspace_root_candidate(
+    current_root: &Path,
+    raw_input: &str,
+    allowed_roots: &[String],
+    session_home: Option<&Path>,
+    llm_initiated: bool,
+) -> Result<PathBuf, String> {
+    let trimmed: &str = raw_input.trim();
+    if trimmed.is_empty() {
+        return Err(ERR_WORKSPACE_EMPTY_PATH.to_string());
+    }
+    if trimmed.contains('\0') {
+        return Err(ERR_WORKSPACE_INVALID_PATH.to_string());
+    }
+    let candidate: PathBuf = resolve_candidate_workspace_path(current_root, trimmed);
+    if !candidate.exists() {
+        return Err(format!("Directory does not exist: {}", candidate.display()));
+    }
+    if !candidate.is_dir() {
+        return Err(format!("Path is not a directory: {}", candidate.display()));
+    }
+    let canonical: PathBuf = SandboxEngine::canonicalize_path(current_root, &candidate)
+        .map_err(|_: String| ERR_WORKSPACE_INVALID_PATH.to_string())?;
+    if path_is_filesystem_root(&canonical) {
+        return Err(ERR_WORKSPACE_ROOT_FORBIDDEN.to_string());
+    }
+    let has_allowlist: bool = allowed_roots.iter().any(|r: &String| !r.trim().is_empty());
+    let canon_allowed: Vec<PathBuf> =
+        canonicalize_allowed_workspace_roots(current_root, allowed_roots);
+    let mut home_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(os_home) = AgentConfigStore::resolve_persistent_home_dir()
+        && let Ok(canon_home) = SandboxEngine::canonicalize_path(current_root, &os_home)
+    {
+        home_candidates.push(canon_home);
+    }
+    if let Some(cfg_home) = session_home
+        && let Ok(canon_home) = SandboxEngine::canonicalize_path(current_root, cfg_home)
+        && !home_candidates
+            .iter()
+            .any(|h: &PathBuf| path_eq_app(h, &canon_home))
+    {
+        home_candidates.push(canon_home);
+    }
+    if trimmed == "~"
+        || home_candidates
+            .iter()
+            .any(|h: &PathBuf| path_eq_app(&canonical, h))
+    {
+        let home_explicitly_listed: bool = canon_allowed
+            .iter()
+            .any(|root: &PathBuf| path_eq_app(root, &canonical));
+        if !home_explicitly_listed {
+            return Err(ERR_WORKSPACE_HOME_FORBIDDEN.to_string());
+        }
+    }
+    if has_allowlist {
+        let within_any: bool = canon_allowed
+            .iter()
+            .any(|root: &PathBuf| path_within_app(&canonical, root));
+        if !within_any {
+            return Err(ERR_WORKSPACE_OUTSIDE_ALLOWED_ROOTS.to_string());
+        }
+    } else if llm_initiated {
+        let canon_current: PathBuf = SandboxEngine::canonicalize_path(current_root, current_root)
+            .map_err(|_: String| ERR_WORKSPACE_INVALID_PATH.to_string())?;
+        if !path_within_app(&canonical, &canon_current) {
+            return Err(ERR_WORKSPACE_LLM_ESCAPE.to_string());
+        }
+    }
+    Ok(canonical)
+}

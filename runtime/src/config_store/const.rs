@@ -1,4 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_VAR_EUV_AGENT_DATA_DIR: &str = "EUV_AGENT_DATA_DIR";
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CONFIG_STORE_TMP_EXT: &str = "tmp";
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -79,8 +79,11 @@ pub const DEFAULT_MCP_CLIENT_TIMEOUT_MS: u64 = 15_000;
 /// Default filename for persistent cross-session long-term memory under `~/.euv-agent/`.
 pub const OMNI_MEMORY_FILE_NAME: &str = "memory.json";
 
-/// MCP JSON-RPC protocol revision advertised during `initialize`.
+/// MCP JSON-RPC protocol revision advertised as baseline fallback during `initialize`.
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+
+/// Preferred latest MCP JSON-RPC protocol revision advertised first during `initialize`.
+pub const MCP_PROTOCOL_VERSION_LATEST: &str = "2025-03-26";
 
 /// MCP client product identifier advertised during `initialize`.
 pub const MCP_CLIENT_NAME: &str = "euv-agent";
@@ -111,6 +114,15 @@ pub const MCP_TRANSPORT_HTTP_LABEL: &str = "http";
 
 /// Alternate SSE label normalized to HTTP MCP transport.
 pub(crate) const MCP_TRANSPORT_SSE_ALIAS: &str = "sse";
+
+/// Alternate hyphenated Streamable HTTP label normalized to HTTP MCP transport.
+pub(crate) const MCP_TRANSPORT_STREAMABLE_HTTP: &str = "streamable-http";
+
+/// Alternate camel-case Streamable HTTP label normalized to HTTP MCP transport.
+pub(crate) const MCP_TRANSPORT_STREAMABLE_HTTP_CAMEL: &str = "streamablehttp";
+
+/// Alternate OpenCode remote transport label normalized to HTTP MCP transport.
+pub(crate) const MCP_TRANSPORT_REMOTE: &str = "remote";
 
 /// HTTP scheme prefix used when inferring HTTP MCP transport from a target string.
 pub(crate) const MCP_HTTP_SCHEME_PREFIX: &str = "http://";

@@ -406,6 +406,7 @@ fn wave10_kv_cache_live_charter_display_and_six_step_anthropic_loop() {
     );
     let (mut app, state): (App, AgentClientState) =
         AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
     configure_test_profile(
         &state,
         "anthropic-kv",

@@ -25,12 +25,13 @@ fn format_timeout_label(secs: u64) -> String {
 /// # Arguments
 ///
 /// - `u64` - Elapsed duration in milliseconds.
+/// - `AppLocale` - Active UI locale for minute/second formatting.
 ///
 /// # Returns
 ///
-/// - `String` - Formatted duration string (`ms`, `s`, or `m s`).
+/// - `String` - Formatted duration string (`ms`, `s`, or localized `m s`).
 #[must_use]
-fn format_run_duration_ms(duration_ms: u64) -> String {
+fn format_run_duration_ms(duration_ms: u64, locale: AppLocale) -> String {
     if duration_ms < 1_000 {
         format!("{duration_ms}ms")
     } else if duration_ms < 60_000 {
@@ -39,8 +40,37 @@ fn format_run_duration_ms(duration_ms: u64) -> String {
         format!("{secs}.{tenths}s")
     } else {
         let total_secs: u64 = duration_ms / 1_000;
-        format!("{}m {}s", total_secs / 60, total_secs % 60)
+        let mins_str: String = (total_secs / 60).to_string();
+        let secs_str: String = (total_secs % 60).to_string();
+        t_replace(
+            locale,
+            I18N_KEY_COMMON_DURATION_MS,
+            &[
+                (I18N_PH_MINS, mins_str.as_str()),
+                (I18N_PH_SECS, secs_str.as_str()),
+            ],
+        )
     }
+}
+
+/// Resolves the localized display label for a [`ScheduleOverlapPolicy`].
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `ScheduleOverlapPolicy` - Overlap policy variant to label.
+///
+/// # Returns
+///
+/// - `&'static str` - Localized concise overlap policy label.
+#[must_use]
+fn localized_overlap_policy(locale: AppLocale, policy: ScheduleOverlapPolicy) -> &'static str {
+    let key: &str = match policy {
+        ScheduleOverlapPolicy::SkipIfRunning => I18N_KEY_SCHEDULES_OVERLAP_SKIP,
+        ScheduleOverlapPolicy::QueueOne => I18N_KEY_SCHEDULES_OVERLAP_QUEUE,
+        ScheduleOverlapPolicy::AllowConcurrent => I18N_KEY_SCHEDULES_OVERLAP_PARALLEL,
+    };
+    t(locale, key)
 }
 
 /// Maps a [`ScheduledTaskRunState`] to the semantic [`EuvTone`] used on history badges.
@@ -68,26 +98,27 @@ fn run_state_tone(state: ScheduledTaskRunState) -> EuvTone {
 /// # Arguments
 ///
 /// - `&ScheduledAgentTask` - Scheduled task metadata.
+/// - `AppLocale` - Active UI locale.
 ///
 /// # Returns
 ///
-/// - `&'static str` - Live status label (`Running`, `Queued`, `Retrying`, `Armed`, or `Paused`).
+/// - `&'static str` - Localized live status label (`Running`, `Queued`, `Retrying`, `Armed`, or `Paused`).
 #[must_use]
-fn derive_task_live_state_label(task: &ScheduledAgentTask) -> &'static str {
+fn derive_task_live_state_label(task: &ScheduledAgentTask, locale: AppLocale) -> &'static str {
     if !task.get_enabled() {
-        return SCHED_STATE_PAUSED;
+        return t(locale, I18N_KEY_SCHEDULES_BADGE_PAUSED);
     }
     let last_status: &str = task.get_last_status().trim();
     if last_status.eq_ignore_ascii_case(SCHED_STATE_RUNNING) {
-        SCHED_STATE_RUNNING
+        t(locale, I18N_KEY_SIDEBAR_STATUS_RUNNING)
     } else if last_status.eq_ignore_ascii_case(SCHED_STATE_QUEUED) {
-        SCHED_STATE_QUEUED
+        t(locale, I18N_KEY_SCHEDULES_STATE_QUEUED)
     } else if task.get_consecutive_failures() > 0
         && task.get_consecutive_failures() <= task.effective_max_retries()
     {
-        SCHED_STATE_RETRYING
+        t(locale, I18N_KEY_SCHEDULES_STATE_RETRYING)
     } else {
-        SCHED_STATE_ARMED
+        t(locale, I18N_KEY_SCHEDULES_STATE_ARMED)
     }
 }
 
@@ -96,30 +127,40 @@ fn derive_task_live_state_label(task: &ScheduledAgentTask) -> &'static str {
 /// # Arguments
 ///
 /// - `&ScheduledTaskRunRecord` - Run history record to format.
+/// - `AppLocale` - Active UI locale.
 ///
 /// # Returns
 ///
 /// - `String` - Multi-line plain-text summary including untruncated output and error diagnostics.
 #[must_use]
-fn format_run_copy_payload(record: &ScheduledTaskRunRecord) -> String {
+fn format_run_copy_payload(record: &ScheduledTaskRunRecord, locale: AppLocale) -> String {
+    let retry_str: String = record.get_retry_attempt().to_string();
+    let retry_lbl: String = t_replace(
+        locale,
+        I18N_KEY_SCHEDULES_RETRY_SUFFIX,
+        &[(I18N_PH_COUNT, retry_str.as_str())],
+    );
     let header: String = format!(
-        "[{}] {} ({} -> {}, {}, retry #{})",
+        "[{}] {} ({} -> {}, {}, {})",
         record.get_state().display_label(),
         record.get_run_id(),
         record.get_started_at(),
         record.get_finished_at(),
-        format_run_duration_ms(record.get_duration_ms()),
-        record.get_retry_attempt()
+        format_run_duration_ms(record.get_duration_ms(), locale),
+        retry_lbl
     );
     let mut sections: Vec<String> = vec![header];
     let output_text: &str = record.get_output_preview().trim();
     if !output_text.is_empty() {
-        sections.push(format!("{SCHED_LABEL_RUN_OUTPUT}:\n{output_text}"));
+        sections.push(format!(
+            "{}:\n{output_text}",
+            t(locale, I18N_KEY_COMMON_OUTPUT)
+        ));
     }
     if let Some(err_text) = record.error_ref() {
         let trimmed: &str = err_text.trim();
         if !trimmed.is_empty() {
-            sections.push(format!("{SCHED_LABEL_RUN_ERROR}:\n{trimmed}"));
+            sections.push(format!("{}:\n{trimmed}", t(locale, I18N_KEY_STATUS_ERROR)));
         }
     }
     sections.join("\n\n")
@@ -182,6 +223,7 @@ fn mount_policy_selector_group(
 /// - `bool` - Whether this run payload was most recently copied to clipboard.
 /// - `Signal<BTreeSet<String>>` - Expanded run identifier set signal.
 /// - `Signal<Option<String>>` - Most recently copied run identifier signal.
+/// - `AppLocale` - Active UI locale.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -194,6 +236,7 @@ fn mount_run_history_item(
     is_copied: bool,
     expanded_run_ids: Signal<BTreeSet<String>>,
     copied_run_id: Signal<Option<String>>,
+    locale: AppLocale,
     tokens: ThemeTokens,
 ) -> NodeId {
     let lp: ThemePalette = tokens.get_palette();
@@ -207,7 +250,15 @@ fn mount_run_history_item(
         }
     };
     let retry_suffix: String = if record.get_retry_attempt() > 0 {
-        format!(" · retry #{}", record.get_retry_attempt())
+        let retry_str: String = record.get_retry_attempt().to_string();
+        format!(
+            " · {}",
+            t_replace(
+                locale,
+                I18N_KEY_SCHEDULES_RETRY_SUFFIX,
+                &[(I18N_PH_COUNT, retry_str.as_str())],
+            )
+        )
     } else {
         String::new()
     };
@@ -216,7 +267,7 @@ fn mount_run_history_item(
         record.get_run_id(),
         record.get_started_at(),
         record.get_finished_at(),
-        format_run_duration_ms(record.get_duration_ms()),
+        format_run_duration_ms(record.get_duration_ms(), locale),
         retry_suffix
     );
     let summary_style: Style = style! {
@@ -344,7 +395,7 @@ fn mount_run_history_item(
             }
         };
     }
-    let copy_payload: String = format_run_copy_payload(record);
+    let copy_payload: String = format_run_copy_payload(record, locale);
     let rid_copy: String = record.get_run_id().clone();
     let on_copy = move |_: &Event| {
         let _: bool = Context::current().copy_to_clipboard(copy_payload.as_str());
@@ -357,9 +408,9 @@ fn mount_run_history_item(
     let copy_btn: NodeId = view! {
         EuvButton {
             label: if is_copied {
-                SCHED_BTN_COPIED.to_string()
+                t(locale, I18N_KEY_CHAT_BTN_COPIED).to_string()
             } else {
-                SCHED_BTN_COPY.to_string()
+                t(locale, I18N_KEY_CHAT_BTN_COPY).to_string()
             }
             tokens: tokens
             outline()
@@ -371,13 +422,18 @@ fn mount_run_history_item(
     let detail_bg: Color = lp.get_card();
     let detail_fg: Color = lp.readable_foreground_with(lp.get_foreground(), detail_bg);
     let detail_muted_fg: Color = lp.readable_foreground_with(lp.get_muted_foreground(), detail_bg);
-    let detail_meta: String = format!(
-        "Run {} · {} -> {} · {} · Retry #{}",
-        record.get_run_id(),
-        record.get_started_at(),
-        record.get_finished_at(),
-        format_run_duration_ms(record.get_duration_ms()),
-        record.get_retry_attempt()
+    let run_dur_str: String = format_run_duration_ms(record.get_duration_ms(), locale);
+    let retry_num_str: String = record.get_retry_attempt().to_string();
+    let detail_meta: String = t_replace(
+        locale,
+        I18N_KEY_SCHEDULES_RUN_SUMMARY_HEADER,
+        &[
+            (I18N_PH_ID, record.get_run_id().as_str()),
+            (I18N_PH_START, record.get_started_at().as_str()),
+            (I18N_PH_END, record.get_finished_at().as_str()),
+            (I18N_PH_DURATION, run_dur_str.as_str()),
+            (I18N_PH_RETRY, retry_num_str.as_str()),
+        ],
     );
     let detail_meta_style: Style = style! {
         Flex::Grow(FlexFactor::One)
@@ -423,11 +479,12 @@ fn mount_run_history_item(
             Text::Overflow(TextOverflow::Wrap)
             Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
+        let out_lbl_text: &str = t(locale, I18N_KEY_COMMON_OUTPUT);
         let out_owned: String = output_text.to_string();
         detail_children.push(view! {
             text {
                 style: out_lbl_style
-                { SCHED_LABEL_RUN_OUTPUT }
+                { out_lbl_text }
             }
         });
         detail_children.push(view! {
@@ -455,11 +512,12 @@ fn mount_run_history_item(
                 Text::Overflow(TextOverflow::Wrap)
                 Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
+            let err_lbl_text: &str = t(locale, I18N_KEY_STATUS_ERROR);
             let err_owned: String = err_trimmed.to_string();
             detail_children.push(view! {
                 text {
                     style: err_lbl_style
-                    { SCHED_LABEL_RUN_ERROR }
+                    { err_lbl_text }
                 }
             });
             detail_children.push(view! {
@@ -481,10 +539,11 @@ fn mount_run_history_item(
             Text::Size(Length::Number(11.5))
             Text::Color(detail_muted_fg)
         };
+        let empty_payload_lbl: &str = t(locale, I18N_KEY_SCHEDULES_EMPTY_RUN_PAYLOAD);
         detail_children.push(view! {
             text {
                 style: empty_body_style
-                { SCHED_EMPTY_RUN_PAYLOAD }
+                { empty_payload_lbl }
             }
         });
     }
@@ -529,7 +588,7 @@ fn mount_run_history_item(
 /// - `Option<&str>` - Most recently copied run identifier.
 /// - `Signal<BTreeSet<String>>` - Expanded run identifier set signal.
 /// - `Signal<Option<String>>` - Copied run identifier signal.
-/// - `ThemeTokens` - Active design tokens.
+/// - `(AppLocale, ThemeTokens)` - Active UI locale paired with active design tokens.
 ///
 /// # Returns
 ///
@@ -542,31 +601,46 @@ fn mount_task_detail_inspector(
     copied_run: Option<&str>,
     expanded_run_ids: Signal<BTreeSet<String>>,
     copied_run_id: Signal<Option<String>>,
-    tokens: ThemeTokens,
+    (locale, tokens): (AppLocale, ThemeTokens),
 ) -> NodeId {
     let lp: ThemePalette = tokens.get_palette();
     let lg: ThemeGeometry = tokens.get_geometry();
-    let live_state: &str = derive_task_live_state_label(task);
+    let live_state: &str = derive_task_live_state_label(task, locale);
     let last_dur_str: String = if task.get_last_duration_ms() > 0 {
-        format_run_duration_ms(task.get_last_duration_ms())
+        format_run_duration_ms(task.get_last_duration_ms(), locale)
     } else {
         "-".to_string()
     };
     let thread_suffix: String = match task.dedicated_thread_id_ref() {
-        Some(tid) if !tid.trim().is_empty() => format!(" · Thread: {tid}"),
+        Some(tid) if !tid.trim().is_empty() => format!(
+            " · {}",
+            t_replace(
+                locale,
+                I18N_KEY_SCHEDULES_THREAD_SUFFIX,
+                &[(I18N_PH_ID, tid)]
+            )
+        ),
         _ => String::new(),
     };
-    let status_summary: String = format!(
-        "State: {} · Next: {} · Last Duration: {} · Failures: {} · Overlap: {} · Timeout: {} · Retries: {} (backoff {}s){}",
-        live_state,
-        next_caption,
-        last_dur_str,
-        task.get_consecutive_failures(),
-        task.get_overlap_policy().display_label(),
-        format_timeout_label(task.effective_timeout_secs()),
-        task.effective_max_retries(),
-        task.effective_retry_backoff_secs(),
-        thread_suffix
+    let failures_str: String = task.get_consecutive_failures().to_string();
+    let timeout_str: String = format_timeout_label(task.effective_timeout_secs());
+    let retries_str: String = task.effective_max_retries().to_string();
+    let backoff_str: String = task.effective_retry_backoff_secs().to_string();
+    let overlap_lbl: &str = localized_overlap_policy(locale, task.get_overlap_policy());
+    let status_summary: String = t_replace(
+        locale,
+        I18N_KEY_SCHEDULES_DETAIL_META,
+        &[
+            (I18N_PH_STATE, live_state),
+            (I18N_PH_NEXT, next_caption),
+            (I18N_PH_DURATION, last_dur_str.as_str()),
+            (I18N_PH_FAILURES, failures_str.as_str()),
+            (I18N_PH_OVERLAP, overlap_lbl),
+            (I18N_PH_TIMEOUT, timeout_str.as_str()),
+            (I18N_PH_RETRIES, retries_str.as_str()),
+            (I18N_PH_BACKOFF, backoff_str.as_str()),
+            (I18N_PH_THREAD, thread_suffix.as_str()),
+        ],
     );
     let section_lbl_style: Style = style! {
         Text::Size(Length::Number(11.0))
@@ -591,6 +665,7 @@ fn mount_task_detail_inspector(
         Text::Overflow(TextOverflow::Wrap)
         Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
+    let prompt_lbl: &str = t(locale, I18N_KEY_SCHEDULES_LABEL_PROMPT);
     let mut children: Vec<NodeId> = vec![
         view! {
             text {
@@ -601,7 +676,7 @@ fn mount_task_detail_inspector(
         view! {
             text {
                 style: section_lbl_style
-                { SCHED_LABEL_PROMPT }
+                { prompt_lbl }
             }
         },
         view! {
@@ -614,10 +689,11 @@ fn mount_task_detail_inspector(
     let ckpt: &str = task.get_checkpoint_summary().trim();
     if !ckpt.is_empty() {
         let ckpt_owned: String = ckpt.to_string();
+        let ckpt_lbl: &str = t(locale, I18N_KEY_SCHEDULES_LABEL_CHECKPOINT);
         children.push(view! {
             text {
                 style: section_lbl_style
-                { SCHED_LABEL_CHECKPOINT }
+                { ckpt_lbl }
             }
         });
         children.push(view! {
@@ -628,7 +704,11 @@ fn mount_task_detail_inspector(
         });
     }
     let history: &Vec<ScheduledTaskRunRecord> = task.get_run_history();
-    let hist_title: String = format!("{SCHED_LABEL_RUN_HISTORY} ({})", history.len());
+    let hist_title: String = format!(
+        "{} ({})",
+        t(locale, I18N_KEY_SCHEDULES_HISTORY_LABEL),
+        history.len()
+    );
     children.push(view! {
         text {
             style: section_lbl_style
@@ -642,10 +722,11 @@ fn mount_task_detail_inspector(
             Text::Color(lp.get_muted_foreground())
             Text::Overflow(TextOverflow::Wrap)
         };
+        let empty_hist_lbl: &str = t(locale, I18N_KEY_SCHEDULES_EMPTY_RUN_HISTORY);
         children.push(view! {
             text {
                 style: empty_hist_style
-                { SCHED_EMPTY_RUN_HISTORY }
+                { empty_hist_lbl }
             }
         });
     } else {
@@ -659,6 +740,7 @@ fn mount_task_detail_inspector(
                 is_run_copied,
                 expanded_run_ids,
                 copied_run_id,
+                locale,
                 tokens,
             ));
         }
@@ -818,7 +900,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         let name_input: NodeId = view! {
             EuvInput {
                 value: st_creator.get_schedule_form_name()
-                placeholder: SCHED_FIELD_NAME_PLACEHOLDER.to_string()
+                placeholder: t(sched_loc, I18N_KEY_SCHEDULES_FIELD_NAME_PLACEHOLDER).to_string()
                 tokens: cur_tok
             }
         };
@@ -844,10 +926,11 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 tokens: cur_tok
             }
         };
-        let overlap_options: Vec<String> = SCHED_OVERLAP_PRESET_LABELS
-            .iter()
-            .map(|s: &&str| (*s).to_string())
-            .collect();
+        let overlap_options: Vec<String> = vec![
+            t(sched_loc, I18N_KEY_SCHEDULES_OVERLAP_SKIP).to_string(),
+            t(sched_loc, I18N_KEY_SCHEDULES_OVERLAP_QUEUE).to_string(),
+            t(sched_loc, I18N_KEY_SCHEDULES_OVERLAP_PARALLEL).to_string(),
+        ];
         let overlap_seg: NodeId = view! {
             EuvSegmented {
                 options: overlap_options
@@ -867,25 +950,25 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             }
         };
         let interval_group: NodeId = mount_policy_selector_group(
-            SCHED_LABEL_INTERVAL,
+            t(sched_loc, I18N_KEY_SCHEDULES_LABEL_INTERVAL),
             interval_seg,
             SCHED_INTERVAL_SEG_WIDTH_PX,
             cur_tok,
         );
         let timeout_group: NodeId = mount_policy_selector_group(
-            SCHED_LABEL_TIMEOUT,
+            t(sched_loc, I18N_KEY_SCHEDULES_LABEL_TIMEOUT),
             timeout_seg,
             SCHED_SEG_WIDTH_TIMEOUT_PX,
             cur_tok,
         );
         let overlap_group: NodeId = mount_policy_selector_group(
-            SCHED_LABEL_OVERLAP,
+            t(sched_loc, I18N_KEY_SCHEDULES_LABEL_OVERLAP),
             overlap_seg,
             SCHED_SEG_WIDTH_OVERLAP_PX,
             cur_tok,
         );
         let retry_group: NodeId = mount_policy_selector_group(
-            SCHED_LABEL_RETRIES,
+            t(sched_loc, I18N_KEY_SCHEDULES_LABEL_RETRIES),
             retry_seg,
             SCHED_SEG_WIDTH_RETRIES_PX,
             cur_tok,
@@ -921,13 +1004,20 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                         .set_retry_backoff_secs(SCHEDULE_RETRY_BACKOFF_DEFAULT_SECS);
                 }
                 st_add.commit_scheduled_tasks(tasks);
-                let _: bool = notice_add.set(format!(
-                    "Added `{}` ({}, {}, timeout {}, {} retries)",
-                    created.get_name(),
-                    format_schedule_interval(created.get_interval_secs()),
-                    chosen_overlap.display_label(),
-                    format_timeout_label(chosen_timeout),
-                    chosen_retries
+                let interval_str: String = format_schedule_interval(created.get_interval_secs());
+                let timeout_str: String = format_timeout_label(chosen_timeout);
+                let retries_str: String = chosen_retries.to_string();
+                let overlap_lbl: &str = localized_overlap_policy(sched_loc, chosen_overlap);
+                let _: bool = notice_add.set(t_replace(
+                    sched_loc,
+                    I18N_KEY_SCHEDULES_MSG_ADDED,
+                    &[
+                        (I18N_PH_NAME, created.get_name().as_str()),
+                        (I18N_PH_INTERVAL, interval_str.as_str()),
+                        (I18N_PH_OVERLAP, overlap_lbl),
+                        (I18N_PH_TIMEOUT, timeout_str.as_str()),
+                        (I18N_PH_RETRIES, retries_str.as_str()),
+                    ],
                 ));
                 let _: bool = creator_open.set_if_changed(false);
             }
@@ -941,7 +1031,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         };
         let add_btn: NodeId = view! {
             EuvButton {
-                label: SCHED_BTN_ADD.to_string()
+                label: t(sched_loc, I18N_KEY_SCHEDULES_BTN_ADD).to_string()
                 tokens: cur_tok
                 ghost()
                 small()
@@ -952,7 +1042,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         let prompt_input: NodeId = view! {
             EuvInput {
                 value: st_creator.get_schedule_form_prompt()
-                placeholder: SCHED_FIELD_PROMPT_PLACEHOLDER.to_string()
+                placeholder: t(sched_loc, I18N_KEY_SCHEDULES_FIELD_PROMPT_PLACEHOLDER).to_string()
                 tokens: cur_tok
                 trailing: add_btn
             }
@@ -1008,6 +1098,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             Paint::Radius(Length::Number(cg.get_radius_md()))
             Flex::Shrink(FlexFactor::None)
         };
+        let create_sub_lbl: &str = t(sched_loc, I18N_KEY_SCHEDULES_SEC_CREATE_SUB);
         let card: NodeId = view! {
             column {
                 style: creator_card_style
@@ -1025,7 +1116,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 { policy_grid }
                 text {
                     style: hint_style
-                    { SCHED_SEC_CREATE_SUB }
+                    { create_sub_lbl }
                 }
             }
         };
@@ -1074,8 +1165,8 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         if tasks.is_empty() {
             let empty_node: NodeId = view! {
                 EuvEmpty {
-                    title: SCHED_EMPTY_TITLE.to_string()
-                    description: SCHED_EMPTY_LABEL.to_string()
+                    title: t(sched_loc, I18N_KEY_SCHEDULES_EMPTY).to_string()
+                    description: t(sched_loc, I18N_KEY_SCHEDULES_EMPTY_DESC).to_string()
                     tokens: cur_tok
                 }
             };
@@ -1088,9 +1179,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             let status_badge: NodeId = view! {
                 EuvBadge {
                     label: if is_enabled {
-                        SCHED_BADGE_ACTIVE.to_string()
+                        t(sched_loc, I18N_KEY_SCHEDULES_BADGE_ACTIVE).to_string()
                     } else {
-                        SCHED_BADGE_PAUSED.to_string()
+                        t(sched_loc, I18N_KEY_SCHEDULES_BADGE_PAUSED).to_string()
                     }
                     tone: if is_enabled {
                         EuvTone::Success
@@ -1109,7 +1200,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let overlap_pill: NodeId = view! {
                 EuvBadge {
-                    label: task.get_overlap_policy().display_label().to_string()
+                    label: localized_overlap_policy(sched_loc, task.get_overlap_policy()).to_string()
                     tone: EuvTone::Neutral
                     tokens: cur_tok
                 }
@@ -1121,9 +1212,14 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                     tokens: cur_tok
                 }
             };
+            let retry_cnt_str: String = task.effective_max_retries().to_string();
             let retry_pill: NodeId = view! {
                 EuvBadge {
-                    label: format!("R {}", task.effective_max_retries())
+                    label: t_replace(
+                        sched_loc,
+                        I18N_KEY_SCHEDULES_CHIP_RETRIES,
+                        &[(I18N_PH_COUNT, retry_cnt_str.as_str())],
+                    )
                     tone: EuvTone::Neutral
                     tokens: cur_tok
                 }
@@ -1139,7 +1235,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let run_btn: NodeId = view! {
                 EuvButton {
-                    label: SCHED_BTN_RUN_NOW.to_string()
+                    label: t(sched_loc, I18N_KEY_SCHEDULES_BTN_RUN).to_string()
                     tokens: cur_tok
                     small()
                     style: card_btn_style
@@ -1154,9 +1250,9 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             let toggle_btn: NodeId = view! {
                 EuvButton {
                     label: if is_enabled {
-                        SCHED_BTN_PAUSE.to_string()
+                        t(sched_loc, I18N_KEY_SCHEDULES_BTN_PAUSE).to_string()
                     } else {
-                        SCHED_BTN_RESUME.to_string()
+                        t(sched_loc, I18N_KEY_SCHEDULES_BTN_RESUME).to_string()
                     }
                     tokens: cur_tok
                     outline()
@@ -1169,11 +1265,16 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             let is_details_open: bool = expanded_tasks.contains(tid_details.as_str());
             let run_history_len: usize = task.get_run_history().len();
             let details_label: String = if is_details_open {
-                SCHED_BTN_HIDE_DETAILS.to_string()
+                t(sched_loc, I18N_KEY_SCHEDULES_BTN_HIDE_FULL).to_string()
             } else if run_history_len > 0 {
-                format!("Runs ({run_history_len})")
+                let len_str: String = run_history_len.to_string();
+                t_replace(
+                    sched_loc,
+                    I18N_KEY_SCHEDULES_RUNS_HEADING,
+                    &[(I18N_PH_COUNT, len_str.as_str())],
+                )
             } else {
-                SCHED_BTN_DETAILS.to_string()
+                t(sched_loc, I18N_KEY_SCHEDULES_BTN_DETAILS).to_string()
             };
             let on_toggle_details = move |_: &Event| {
                 let mut next_set: BTreeSet<String> = expanded_task_ids.get_untracked();
@@ -1201,7 +1302,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let del_btn: NodeId = mount_icon_action_btn(
                 AppIconGlyph::Trash,
-                SCHED_BTN_DELETE,
+                t(sched_loc, I18N_KEY_SCHEDULES_BTN_DELETE),
                 SHELL_ICON_BTN_SM_PX,
                 cur_tok,
                 on_del,
@@ -1222,35 +1323,64 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 Text::Overflow(TextOverflow::Wrap)
             };
             let next_caption: String = if !is_enabled {
-                SCHEDULE_STATUS_PAUSED.to_string()
+                t(sched_loc, I18N_KEY_SCHEDULES_BADGE_PAUSED).to_string()
             } else {
                 let rem: u64 = task.get_next_run_epoch_secs().saturating_sub(now_epoch);
                 if rem == 0 {
-                    SCHED_LABEL_DUE_NOW.to_string()
+                    t(sched_loc, I18N_KEY_SCHEDULES_LABEL_DUE_NOW).to_string()
                 } else if rem >= 60 {
-                    format!("Next in {}m {}s", rem / 60, rem % 60)
+                    let mins_str: String = (rem / 60).to_string();
+                    let secs_str: String = (rem % 60).to_string();
+                    t_replace(
+                        sched_loc,
+                        I18N_KEY_SCHEDULES_NEXT_IN_MS,
+                        &[
+                            (I18N_PH_MINS, mins_str.as_str()),
+                            (I18N_PH_SECS, secs_str.as_str()),
+                        ],
+                    )
                 } else {
-                    format!("Next in {rem}s")
+                    let secs_str: String = rem.to_string();
+                    t_replace(
+                        sched_loc,
+                        I18N_KEY_SCHEDULES_NEXT_IN_S,
+                        &[(I18N_PH_SECS, secs_str.as_str())],
+                    )
                 }
             };
             let duration_segment: String = if task.get_last_duration_ms() > 0 {
-                format!(" · {}", format_run_duration_ms(task.get_last_duration_ms()))
+                format!(
+                    " · {}",
+                    format_run_duration_ms(task.get_last_duration_ms(), sched_loc)
+                )
             } else {
                 String::new()
             };
             let failure_segment: String = if task.get_consecutive_failures() > 0 {
-                format!(" · {} fail(s)", task.get_consecutive_failures())
+                let fail_str: String = task.get_consecutive_failures().to_string();
+                format!(
+                    " · {}",
+                    t_replace(
+                        sched_loc,
+                        I18N_KEY_SCHEDULES_FAIL_SUFFIX,
+                        &[(I18N_PH_COUNT, fail_str.as_str())],
+                    )
+                )
             } else {
                 String::new()
             };
-            let meta_text: String = format!(
-                "Runs: {} · Last: {}{} · {} · {}{}",
-                task.get_run_count(),
-                task.get_last_run_at(),
-                duration_segment,
-                next_caption,
-                task.get_last_status(),
-                failure_segment
+            let runs_str: String = task.get_run_count().to_string();
+            let meta_text: String = t_replace(
+                sched_loc,
+                I18N_KEY_SCHEDULES_CARD_META,
+                &[
+                    (I18N_PH_RUNS, runs_str.as_str()),
+                    (I18N_PH_LAST, task.get_last_run_at().as_str()),
+                    (I18N_PH_DURATION, duration_segment.as_str()),
+                    (I18N_PH_NEXT, next_caption.as_str()),
+                    (I18N_PH_STATE, task.get_last_status().as_str()),
+                    (I18N_PH_FAILS, failure_segment.as_str()),
+                ],
             );
             let meta_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -1265,6 +1395,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 Space::Gap(Length::Number(6.0))
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(120.0))
                 Width::Min(Length::Number(120.0))
             };
             let right_actions_style: Style = style! {
@@ -1290,7 +1421,11 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                     Text::Color(lp.get_muted_foreground())
                     Text::Overflow(TextOverflow::Wrap)
                 };
-                let ckpt_line: String = format!("Checkpoint: {checkpoint_text}");
+                let ckpt_line: String = t_replace(
+                    sched_loc,
+                    I18N_KEY_SCHEDULES_CHECKPOINT_LINE,
+                    &[(I18N_PH_TEXT, checkpoint_text)],
+                );
                 let ckpt_node: NodeId = view! {
                     text {
                         style: ckpt_style
@@ -1307,7 +1442,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                     copied_run.as_deref(),
                     expanded_run_ids,
                     copied_run_id,
-                    cur_tok,
+                    (sched_loc, cur_tok),
                 ));
             }
             let card_style: Style = style! {

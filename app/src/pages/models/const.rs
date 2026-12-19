@@ -118,15 +118,6 @@ pub const MOD_STATUS_TITLE: &str = "Status";
 /// Disclosure title collapsing secondary numeric and reasoning model tuning controls.
 pub const MOD_ADV_TUNING_TITLE: &str = "Advanced Tuning (Context, Tokens, Temp & Reasoning)";
 
-/// Error substring token detecting failed probe/fetch messages.
-pub(crate) const MOD_ERR_TOK_FAILED: &str = "failed";
-
-/// Error substring token detecting HTTP status errors.
-pub(crate) const MOD_ERR_TOK_HTTP: &str = "HTTP ";
-
-/// Error substring token detecting validation errors.
-pub(crate) const MOD_ERR_TOK_MUST: &str = "must ";
-
 /// Compact square icon button edge size inside Models modal action bars matching the unified 30px compact rhythm.
 pub(crate) const MOD_ICON_BTN_PX: f32 = 30.0;
 
