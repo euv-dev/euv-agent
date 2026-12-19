@@ -590,7 +590,7 @@ dependencies = [
  "euv-ui",
  "flate2",
  "js-sys",
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "serde_json",
  "tokio",
  "wasm-bindgen",
@@ -603,7 +603,7 @@ name = "euv-agent-kernel"
 version = "0.6.25"
 dependencies = [
  "euv-agent-protocol",
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "serde",
  "serde_json",
 ]
@@ -615,7 +615,7 @@ dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
  "euv-agent-runtime",
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "serde",
  "serde_json",
  "xa11y",
@@ -626,7 +626,7 @@ name = "euv-agent-protocol"
 version = "0.6.25"
 dependencies = [
  "flate2",
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -640,7 +640,7 @@ dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
  "http-request",
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "serde",
  "serde_json",
  "sparse-engram",
@@ -656,7 +656,7 @@ checksum = "46223bdf3aa20bb3f6c7ec273a2fe97d570d2c9a3b12227f7075d77736597c74"
 dependencies = [
  "euv",
  "euv-ui",
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -670,8 +670,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b202a4e9f6e264980e8fe3b918e406e9c56b164a7205078c85f1333d15e7736"
 dependencies = [
  "js-sys",
- "lombok-macros",
- "raw-ptr-cast",
+ "lombok-macros 12.3.0",
+ "raw-ptr-cast 12.2.0",
  "serde",
  "serde_json",
  "tokio",
@@ -698,7 +698,7 @@ checksum = "a8960d7b681a10f7f92822fa3e5bc6c276cb047c721a1d0eb32f56f0ed5243b9"
 dependencies = [
  "euv",
  "flate2",
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "resvg",
  "serde",
  "serde_json",
@@ -1053,27 +1053,27 @@ dependencies = [
 
 [[package]]
 name = "http-compress"
-version = "24.0.1"
+version = "23.7.0"
 dependencies = [
  "brotli",
  "flate2",
- "raw-ptr-cast",
+ "raw-ptr-cast 11.8.0",
  "twox-hash",
 ]
 
 [[package]]
 name = "http-constant"
-version = "24.0.1"
+version = "23.7.0"
 
 [[package]]
 name = "http-request"
-version = "24.0.1"
+version = "23.7.0"
 dependencies = [
  "bytes",
  "h2",
  "http",
  "http-type",
- "lombok-macros",
+ "lombok-macros 11.8.0",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -1084,13 +1084,13 @@ dependencies = [
 
 [[package]]
 name = "http-type"
-version = "24.0.1"
+version = "23.7.0"
 dependencies = [
  "hex",
  "http-compress",
  "http-constant",
- "lombok-macros",
- "raw-ptr-cast",
+ "lombok-macros 11.8.0",
+ "raw-ptr-cast 11.8.0",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -1371,6 +1371,17 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "lombok-macros"
+version = "11.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e451564fb3ea33d9270afa4f81b44ea05072354b0d3fadae1b122e07cdaa9e5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "lombok-macros"
@@ -1868,6 +1879,12 @@ checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
 name = "raw-ptr-cast"
+version = "11.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf102d90704c35a4acfe1314c2b196b8b85815e600eb0ce7f65371897222befb"
+
+[[package]]
+name = "raw-ptr-cast"
 version = "12.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57d425134a56b3434387744c43c710d35b1f0ac3b0ed53c073a988a92eb931a7"
@@ -2208,7 +2225,7 @@ version = "12.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7835c4f60fbdc381ae306c6bea425e59ff1c8f4ebc60020a482ed8ecf38b46d6"
 dependencies = [
- "lombok-macros",
+ "lombok-macros 12.3.0",
 ]
 
 [[package]]
@@ -2217,7 +2234,7 @@ version = "12.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da9ef01884b9b4f77dd5849851cba444b01bc2c96b95ea0dc39010f6f45402d5"
 dependencies = [
- "lombok-macros",
+ "lombok-macros 12.3.0",
  "pollster",
  "sparse-engram",
  "wgpu",

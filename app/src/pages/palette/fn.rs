@@ -547,13 +547,21 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                     cmd.get_trigger(),
                     cmd.get_description(),
                 );
-                let hay: String = format!(
-                    "{} {} {loc_desc} {} {}",
-                    cmd.get_trigger(),
-                    cmd.get_usage(),
-                    cmd.get_description(),
-                    m.get_name()
-                );
+                let hay: String = if loc_desc.as_str() == cmd.get_description().as_str() {
+                    format!(
+                        "{} {} {}",
+                        cmd.get_usage(),
+                        cmd.get_description(),
+                        m.get_name()
+                    )
+                } else {
+                    format!(
+                        "{} {loc_desc} {} {}",
+                        cmd.get_usage(),
+                        cmd.get_description(),
+                        m.get_name()
+                    )
+                };
                 cmd_candidates.push((cmd.get_trigger().clone(), hay));
                 cmd_entries.push((cmd.get_trigger().clone(), loc_desc));
             }

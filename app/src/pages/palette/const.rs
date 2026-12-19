@@ -96,7 +96,7 @@ pub const PAL_ACT_IMPORT_SAMPLE_DESC: &str =
     "Hot-load sample.hello-wave and inspect it in Plugins Center";
 
 pub(crate) const PAL_SPARSE_MIN_OVERLAP: u16 = 2;
-pub(crate) const PAL_SPARSE_MIN_SCORE_BPS: u16 = 1_500;
+pub(crate) const PAL_SPARSE_MIN_SCORE_BPS: u16 = 900;
 pub(crate) const PAL_SPARSE_STRONG_SCORE_BPS: u16 = 3_800;
 pub(crate) const PAL_LEXICAL_TIER_EXACT: u8 = 3;
 pub(crate) const PAL_LEXICAL_TIER_SUBSTRING: u8 = 2;

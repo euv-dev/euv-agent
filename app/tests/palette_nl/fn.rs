@@ -107,8 +107,10 @@ fn palette_ui_renders_bilingual_cjk_nl_queries_with_zero_anomalies() {
         PermissionMode::AutoSafe,
     );
     spec.set_initial_scale(2.0);
+    let home: PathBuf = make_app_temp_dir("palette-nl-home");
     let (mut app, state): (App, AgentClientState) =
-        AgentClientState::create_app_for_platform(spec).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
     let loc: AppLocale = state.active_locale_untracked();
     state.push_overlay(OverlayLayer::CommandPalette);
     let _: bool = state
@@ -134,9 +136,16 @@ fn palette_ui_renders_bilingual_cjk_nl_queries_with_zero_anomalies() {
         .set("zzzz-nomatch-cov".to_string());
     assert_palette_zero_anomalies(&mut app, "Command Palette no match");
     assert!(palette_scene_has_text(&app, t(loc, I18N_KEY_PALETTE_EMPTY)));
+    state.set_ui_locale(AppLocale::ZhCn);
+    let _: bool = state
+        .get_command_palette_query()
+        .set("长期记忆".to_string());
+    assert_palette_zero_anomalies(&mut app, "Command Palette ZhCn query memory");
+    assert!(palette_scene_has_text(&app, "/remember"));
     state.close_overlay(OverlayLayer::CommandPalette);
     drop(app);
     drop(state);
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
