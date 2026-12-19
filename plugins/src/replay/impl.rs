@@ -56,7 +56,23 @@ impl ReplayPlugin {
             evals: Vec::new(),
             next_span_seq: 1,
             next_eval_seq: 1,
+            engram_index: EngramMemoryIndex::new(),
         }
+    }
+
+    /// Recalls top-ranked verified passing evaluations and successful tool execution spans matching `query`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Natural-language or keyword recall cue.
+    /// - `usize` - Maximum number of verified experience hits to return.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EngramRecallHit>` - Ranked verified experience hits with provenance tags and confidence scores.
+    #[must_use]
+    pub fn recall_verified_experience(&self, query: &str, top_k: usize) -> Vec<EngramRecallHit> {
+        self.get_engram_index().recall_text(query, top_k)
     }
 
     /// Appends a new execution audit span into the bounded ledger.
@@ -87,11 +103,26 @@ impl ReplayPlugin {
             ok,
             current_epoch_ms(),
         );
+        let is_tool_ok: bool = is_verified_tool_span(rec.get_kind(), rec.get_ok());
+        let observed_id: String = rec.get_id().clone();
+        let observed_text: String = format!(
+            "tool {} {}: {}",
+            rec.get_kind(),
+            rec.get_subject(),
+            rec.get_detail()
+        );
         let spans: &mut Vec<ReplaySpanRecord> = self.get_mut_spans();
         if spans.len() >= MAX_REPLAY_SPANS {
             let _: ReplaySpanRecord = spans.remove(0);
         }
         spans.push(rec);
+        if is_tool_ok {
+            let _: Option<String> = self.get_mut_engram_index().observe_entry(
+                &observed_id,
+                EXPERIENCE_TAG_TOOL,
+                &observed_text,
+            );
+        }
     }
 
     /// Appends a new evaluation run score into the eval scorecard.
@@ -119,7 +150,112 @@ impl ReplayPlugin {
             current_epoch_ms(),
         );
         self.get_mut_evals().push(rec.clone());
+        if rec.get_passed() {
+            let content: String = format!(
+                "eval {} passed ({:.1}): {}",
+                rec.get_suite(),
+                rec.get_score(),
+                rec.get_note()
+            );
+            let _: Option<String> = self.get_mut_engram_index().observe_entry(
+                rec.get_id(),
+                EXPERIENCE_TAG_EVAL,
+                &content,
+            );
+        }
         rec
+    }
+
+    /// Builds a cited verified experience callout block when verified evals or tool spans match `filter`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Optional replay filter or search query used as recall cue.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<DynamicUiBlock>` - Callout summarizing top recalled verified experiences, or `None` when empty.
+    #[must_use]
+    fn build_verified_experience_callout(&self, filter: &str) -> Option<DynamicUiBlock> {
+        if self.get_engram_index().is_empty() {
+            return None;
+        }
+        let trimmed: &str = filter.trim();
+        let mut hits: Vec<EngramRecallHit> = if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            self.recall_verified_experience(trimmed, MAX_EXPERIENCE_CITATIONS)
+        };
+        if hits.is_empty() {
+            let filter_lower: String = trimmed.to_ascii_lowercase();
+            let cue: String = if !filter_lower.is_empty()
+                && let Some(span) =
+                    self.get_spans()
+                        .iter()
+                        .rev()
+                        .find(|item: &&ReplaySpanRecord| {
+                            is_verified_tool_span(item.get_kind(), item.get_ok())
+                                && (item
+                                    .get_subject()
+                                    .to_ascii_lowercase()
+                                    .contains(&filter_lower)
+                                    || item
+                                        .get_detail()
+                                        .to_ascii_lowercase()
+                                        .contains(&filter_lower))
+                        }) {
+                format!("{} {}", span.get_subject(), span.get_detail())
+            } else if !filter_lower.is_empty()
+                && let Some(eval) = self
+                    .get_evals()
+                    .iter()
+                    .rev()
+                    .find(|item: &&EvalScoreRecord| {
+                        item.get_passed()
+                            && (item
+                                .get_suite()
+                                .to_ascii_lowercase()
+                                .contains(&filter_lower)
+                                || item.get_note().to_ascii_lowercase().contains(&filter_lower))
+                    })
+            {
+                format!("{} {}", eval.get_suite(), eval.get_note())
+            } else if let Some(eval) = self
+                .get_evals()
+                .iter()
+                .rev()
+                .find(|item: &&EvalScoreRecord| item.get_passed())
+            {
+                format!("{} {}", eval.get_suite(), eval.get_note())
+            } else if let Some(span) =
+                self.get_spans()
+                    .iter()
+                    .rev()
+                    .find(|item: &&ReplaySpanRecord| {
+                        is_verified_tool_span(item.get_kind(), item.get_ok())
+                    })
+            {
+                format!("{} {}", span.get_subject(), span.get_detail())
+            } else {
+                EXPERIENCE_FALLBACK_CUE.to_string()
+            };
+            hits = self.recall_verified_experience(&cue, MAX_EXPERIENCE_CITATIONS);
+        }
+        if hits.is_empty() {
+            return None;
+        }
+        let citations: Vec<String> = hits
+            .iter()
+            .map(|hit: &EngramRecallHit| {
+                let pct: u16 = hit.get_score_bps() / EXPERIENCE_CONFIDENCE_DIVISOR;
+                format!("[{} {pct}%] {}", hit.get_tag(), hit.get_text())
+            })
+            .collect();
+        Some(DynamicUiBlock::Callout {
+            title: CALLOUT_VERIFIED_EXPERIENCE_TITLE.to_string(),
+            description: citations.join(EXPERIENCE_JOIN_SEP),
+            tone: DynamicTone::Primary,
+        })
     }
 
     /// Builds [`DynamicUiBlock`] audit cards (`MetricGrid`, `ExecutionTrace`, `DataTable`) for `/replay`.
@@ -226,7 +362,11 @@ impl ReplayPlugin {
             columns,
             rows,
         };
-        vec![metrics, trace, table]
+        let mut blocks: Vec<DynamicUiBlock> = vec![metrics, trace, table];
+        if let Some(experience_callout) = self.build_verified_experience_callout(filter) {
+            blocks.push(experience_callout);
+        }
+        blocks
     }
 
     /// Builds [`DynamicUiBlock`] eval scorecard cards (`MetricGrid`, `ExecutionTrace`, `DataTable`) for `/evals`.
@@ -344,6 +484,9 @@ impl AgentPlugin for ReplayPlugin {
             CMD_REPLAY => {
                 if args.eq_ignore_ascii_case(SUBCMD_REPLAY_CLEAR) {
                     self.get_mut_spans().clear();
+                    let rebuilt: EngramMemoryIndex =
+                        rebuild_replay_engram_index(self.get_spans(), self.get_evals());
+                    let _: &mut Self = self.set_engram_index(rebuilt);
                     return Some(make_callout_result(
                         true,
                         format!("Cleared execution replay ledger (`{VIEW_ID_REPLAY}`)."),
@@ -369,6 +512,9 @@ impl AgentPlugin for ReplayPlugin {
                 let sub: &str = parts.next().unwrap_or("");
                 if sub.eq_ignore_ascii_case(SUBCMD_REPLAY_CLEAR) {
                     self.get_mut_evals().clear();
+                    let rebuilt: EngramMemoryIndex =
+                        rebuild_replay_engram_index(self.get_spans(), self.get_evals());
+                    let _: &mut Self = self.set_engram_index(rebuilt);
                 } else if sub.eq_ignore_ascii_case(SUBCMD_EVALS_ADD) {
                     let Some(suite) = parts.next() else {
                         return Some(make_callout_result(
@@ -436,7 +582,10 @@ impl AgentPlugin for ReplayPlugin {
         let _: &mut PluginHostContext = host;
         match request.get_tool_name().as_str() {
             TOOL_REPLAY_SUMMARY => {
-                let blocks: Vec<DynamicUiBlock> = self.build_replay_blocks("");
+                let query: String =
+                    extract_json_string(request.get_arguments_json(), JSON_KEY_REPLAY_QUERY)
+                        .unwrap_or_default();
+                let blocks: Vec<DynamicUiBlock> = self.build_replay_blocks(&query);
                 let payload: String = to_string(self.get_spans()).unwrap_or_default();
                 let mut res: PluginToolCallResult = PluginToolCallResult::new(true, payload);
                 let _: &mut PluginToolCallResult = res.set_blocks(blocks);

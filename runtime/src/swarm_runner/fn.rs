@@ -1206,3 +1206,62 @@ pub(crate) fn cleanup_swarm_workspace_with_sandbox(
     _member: &SwarmMember,
 ) {
 }
+
+/// Deduplicates and ingests verified findings from `report` into `blackboard`, surfacing any grounded fact conflict warnings without mutating `report`.
+///
+/// # Arguments
+///
+/// - `&CoordinationBlackboard` - Shared thread blackboard receiving newly verified findings.
+/// - `&HandoverReport` - Completed sub-agent handover report supplying verified evidence or summary text.
+///
+/// # Returns
+///
+/// - `(usize, Vec<String>)` - Count of newly recorded findings and any contradiction warnings returned by guarded publication.
+pub(crate) fn record_handover_findings_to_blackboard(
+    blackboard: &CoordinationBlackboard,
+    report: &HandoverReport,
+) -> (usize, Vec<String>) {
+    let mut raw_findings: Vec<&str> = report
+        .get_verified_evidence()
+        .iter()
+        .map(|item: &String| item.trim())
+        .filter(|item: &&str| !item.is_empty())
+        .collect();
+    if raw_findings.is_empty() {
+        let summary_trimmed: &str = report.get_summary().trim();
+        if !summary_trimmed.is_empty() {
+            raw_findings.push(summary_trimmed);
+        }
+    }
+    if raw_findings.is_empty() {
+        return (0, Vec::new());
+    }
+    let dup_flags: Vec<bool> = blackboard.deduplicate_findings_batch(&raw_findings);
+    let task_id: &str = report.get_task_id().trim();
+    let task_scope: &str = if task_id.is_empty() {
+        HANDOVER_DEFAULT_TASK_KEY
+    } else {
+        task_id
+    };
+    let source_agent: String = report.get_agent_name().trim().to_string();
+    let mut seen_batch: HashSet<String> = HashSet::with_capacity(raw_findings.len());
+    let mut newly_recorded: usize = 0;
+    let mut conflict_warnings: Vec<String> = Vec::new();
+    for (idx, (&finding, &is_dup)) in raw_findings.iter().zip(dup_flags.iter()).enumerate() {
+        if is_dup {
+            continue;
+        }
+        let norm_finding: String = finding.to_ascii_lowercase();
+        if !seen_batch.insert(norm_finding) {
+            continue;
+        }
+        let fact_key: String = format!("{HANDOVER_FACT_KEY_PREFIX}{task_scope}:{idx}");
+        let (_, conflict): (BlackboardFact, Option<String>) =
+            blackboard.publish_fact_guarded(fact_key, finding.to_string(), source_agent.clone());
+        newly_recorded = newly_recorded.saturating_add(1);
+        if let Some(warning) = conflict {
+            conflict_warnings.push(warning);
+        }
+    }
+    (newly_recorded, conflict_warnings)
+}

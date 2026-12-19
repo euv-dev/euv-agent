@@ -1822,3 +1822,58 @@ fn parse_mcp_toml_document(
     }
     out
 }
+
+/// Routes a natural-language or CJK/English query against Tier 0 skills, rules, and discovered MCP servers using [`SparseIndexRouter`] without loading Tier 1 bodies.
+///
+/// # Arguments
+///
+/// - `&ProgressiveContextState` - Progressive context state containing Tier 0 skills, rules, and MCP server descriptors.
+/// - `&str` - User query or task cue in English or CJK.
+/// - `usize` - Maximum number of top-ranked hits to return.
+///
+/// # Returns
+///
+/// - `Vec<SparseSearchHit>` - Ranked Tier 0 skill/rule IDs and `mcp:<name>` server hits ordered by descending overlap.
+#[must_use]
+pub(crate) fn route_tier0_for_query(
+    state: &ProgressiveContextState,
+    query: &str,
+    top_k: usize,
+) -> Vec<SparseSearchHit> {
+    let trimmed_query: &str = query.trim();
+    if top_k == 0
+        || trimmed_query.is_empty()
+        || (state.get_discovered().is_empty() && state.get_mcp_servers().is_empty())
+    {
+        return Vec::new();
+    }
+    let mut router: SparseIndexRouter = SparseIndexRouter::new();
+    for meta in state.get_discovered().iter() {
+        let globs_joined: String = meta.get_globs().join(" ");
+        let doc_text: String = format!(
+            "{} {} {} {} {}",
+            meta.get_id(),
+            meta.get_name(),
+            meta.get_description(),
+            meta.get_vendor().display_name(),
+            globs_joined
+        );
+        router.upsert(meta.get_id(), &doc_text);
+    }
+    for server in state.get_mcp_servers().iter() {
+        if server.get_disabled() {
+            continue;
+        }
+        let mcp_id: String = format!("{TIER0_MCP_ID_PREFIX}{}", server.get_name());
+        let args_joined: String = server.get_args().join(" ");
+        let doc_text: String = format!(
+            "{} {} {} {}",
+            server.get_name(),
+            server.get_transport(),
+            server.get_command_or_url(),
+            args_joined
+        );
+        router.upsert(&mcp_id, &doc_text);
+    }
+    router.query(trimmed_query, TIER0_ROUTE_MIN_OVERLAP, top_k)
+}

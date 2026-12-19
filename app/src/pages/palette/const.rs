@@ -94,3 +94,13 @@ pub const PAL_ACT_IMPORT_SAMPLE: &str = "Import Sample Plugin";
 /// Quick action description for hot-importing the sample dynamic plugin.
 pub const PAL_ACT_IMPORT_SAMPLE_DESC: &str =
     "Hot-load sample.hello-wave and inspect it in Plugins Center";
+
+pub(crate) const PAL_SPARSE_MIN_OVERLAP: u16 = 2;
+pub(crate) const PAL_SPARSE_MIN_SCORE_BPS: u16 = 1_500;
+pub(crate) const PAL_SPARSE_STRONG_SCORE_BPS: u16 = 3_800;
+pub(crate) const PAL_LEXICAL_TIER_EXACT: u8 = 3;
+pub(crate) const PAL_LEXICAL_TIER_SUBSTRING: u8 = 2;
+pub(crate) const PAL_LEXICAL_TIER_SUBSEQUENCE: u8 = 1;
+pub(crate) const PAL_LEXICAL_TIER_NONE: u8 = 0;
+pub(crate) const PAL_BILINGUAL_TOKEN_MIN_CHARS: usize = 2;
+pub(crate) const PAL_SINGLE_CANDIDATE_ID: &str = "0";

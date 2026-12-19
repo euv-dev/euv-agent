@@ -27,32 +27,176 @@ fn palette_is_subsequence(haystack: &str, needle: &str) -> bool {
     false
 }
 
-/// Evaluates fast case-insensitive fuzzy matching across substring, token, and ordered subsequence matches.
+/// Computes the lexical match tier (`3` exact/prefix, `2` substring, `1` token/subsequence, `0` none) for a palette item.
 ///
 /// # Arguments
 ///
-/// - `&str` - Candidate text combining item title, description, and category metadata.
+/// - `&str` - Primary item title or trigger label.
+/// - `&str` - Combined candidate text (title, description, metadata).
 /// - `&str` - Trimmed, lowercased user query string.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when the candidate matches the fuzzy query.
-fn palette_fuzzy_matches(haystack: &str, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
+/// - `u8` - Lexical ranking tier in `0..=3`.
+#[must_use]
+fn palette_lexical_tier(title: &str, haystack: &str, query_lower: &str) -> u8 {
+    if query_lower.is_empty() {
+        return PAL_LEXICAL_TIER_EXACT;
     }
-    let hay: String = haystack.to_ascii_lowercase();
-    if hay.contains(query) {
-        return true;
+    let title_lower: String = title.to_lowercase();
+    if title_lower == query_lower || title_lower.starts_with(query_lower) {
+        return PAL_LEXICAL_TIER_EXACT;
+    }
+    let hay_lower: String = haystack.to_lowercase();
+    if hay_lower.contains(query_lower) {
+        return PAL_LEXICAL_TIER_SUBSTRING;
     }
     let mut has_token: bool = false;
-    for token in query.split_whitespace() {
+    for token in query_lower.split_whitespace() {
         has_token = true;
-        if !hay.contains(token) && !palette_is_subsequence(&hay, token) {
-            return false;
+        if !hay_lower.contains(token) && !palette_is_subsequence(&hay_lower, token) {
+            return PAL_LEXICAL_TIER_NONE;
         }
     }
-    has_token
+    if has_token {
+        PAL_LEXICAL_TIER_SUBSEQUENCE
+    } else {
+        PAL_LEXICAL_TIER_NONE
+    }
+}
+
+/// Checks whether a lowercased candidate haystack contains any meaningful bilingual expanded token.
+///
+/// # Arguments
+///
+/// - `&str` - Lowercased candidate haystack.
+/// - `&[&str]` - Non-trivial whitespace tokens extracted from the expanded bilingual query.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one expanded token matches `hay_lower`.
+#[must_use]
+fn palette_bilingual_token_hit(hay_lower: &str, expanded_tokens: &[&str]) -> bool {
+    expanded_tokens
+        .iter()
+        .any(|token: &&str| hay_lower.contains(*token))
+}
+
+/// Evaluates fast case-insensitive fuzzy matching across lexical tiers with bilingual [`PaletteSparseMatcher`] natural-language fallback.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate text combining item title, description, and category metadata.
+/// - `&str` - Trimmed user query string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the candidate matches lexically or via bilingual sparse natural-language retrieval.
+#[must_use]
+pub(crate) fn palette_fuzzy_matches(haystack: &str, query: &str) -> bool {
+    let trimmed: &str = query.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let query_lower: String = trimmed.to_lowercase();
+    if palette_lexical_tier(haystack, haystack, &query_lower) > PAL_LEXICAL_TIER_NONE {
+        return true;
+    }
+    let expanded: String = PaletteSparseMatcher::expand_bilingual_query(trimmed);
+    let expanded_lower: String = expanded.to_lowercase();
+    let expanded_tokens: Vec<&str> = expanded_lower
+        .split_whitespace()
+        .filter(|tok: &&str| tok.chars().count() >= PAL_BILINGUAL_TOKEN_MIN_CHARS)
+        .collect();
+    let hay_lower: String = haystack.to_lowercase();
+    let token_aligned: bool = palette_bilingual_token_hit(&hay_lower, &expanded_tokens);
+    let mut matcher: PaletteSparseMatcher = PaletteSparseMatcher::new();
+    matcher.register(PAL_SINGLE_CANDIDATE_ID, haystack, haystack);
+    let hits: Vec<SparseSearchHit> = matcher.match_query(trimmed, 1);
+    let Some(top_hit) = hits.first() else {
+        return false;
+    };
+    if top_hit.get_overlap() < PAL_SPARSE_MIN_OVERLAP {
+        return false;
+    }
+    if token_aligned {
+        top_hit.get_score_bps() >= PAL_SPARSE_MIN_SCORE_BPS
+    } else {
+        top_hit.get_score_bps() >= PAL_SPARSE_STRONG_SCORE_BPS
+    }
+}
+
+/// Filters and ranks palette candidate `(title, haystack)` entries, keeping exact/substring/subsequence ASCII matches top-ranked and falling back to [`PaletteSparseMatcher`] for bilingual natural-language queries.
+///
+/// # Arguments
+///
+/// - `&str` - Raw user palette query string.
+/// - `&[(String, String)]` - Ordered `(title, haystack)` candidate pairs.
+///
+/// # Returns
+///
+/// - `Vec<usize>` - Matched candidate indices ordered by descending lexical tier, descending sparse score, then original order.
+#[must_use]
+pub(crate) fn palette_rank_candidate_indices(
+    query: &str,
+    candidates: &[(String, String)],
+) -> Vec<usize> {
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let trimmed: &str = query.trim();
+    if trimmed.is_empty() {
+        return (0..candidates.len()).collect();
+    }
+    let query_lower: String = trimmed.to_lowercase();
+    let mut matcher: PaletteSparseMatcher = PaletteSparseMatcher::new();
+    let mut lexical_tiers: Vec<u8> = Vec::with_capacity(candidates.len());
+    for (idx, (title, hay)) in candidates.iter().enumerate() {
+        lexical_tiers.push(palette_lexical_tier(title, hay, &query_lower));
+        let idx_key: String = idx.to_string();
+        matcher.register(&idx_key, title, hay);
+    }
+    let sparse_hits: Vec<SparseSearchHit> = matcher.match_query(trimmed, candidates.len());
+    let mut sparse_scores: Vec<(u16, u16)> = vec![(0, 0); candidates.len()];
+    for hit in sparse_hits.iter() {
+        if let Ok(idx) = hit.get_id().parse::<usize>()
+            && let Some(slot) = sparse_scores.get_mut(idx)
+        {
+            *slot = (hit.get_overlap(), hit.get_score_bps());
+        }
+    }
+    let expanded: String = PaletteSparseMatcher::expand_bilingual_query(trimmed);
+    let expanded_lower: String = expanded.to_lowercase();
+    let expanded_tokens: Vec<&str> = expanded_lower
+        .split_whitespace()
+        .filter(|tok: &&str| tok.chars().count() >= PAL_BILINGUAL_TOKEN_MIN_CHARS)
+        .collect();
+    let mut ranked: Vec<(u8, u16, usize)> = Vec::new();
+    for (idx, (_, hay)) in candidates.iter().enumerate() {
+        let tier: u8 = lexical_tiers[idx];
+        let (overlap, score_bps): (u16, u16) = sparse_scores[idx];
+        let sparse_matched: bool = if tier > PAL_LEXICAL_TIER_NONE {
+            true
+        } else if overlap >= PAL_SPARSE_MIN_OVERLAP && score_bps >= PAL_SPARSE_MIN_SCORE_BPS {
+            let hay_lower: String = hay.to_lowercase();
+            palette_bilingual_token_hit(&hay_lower, &expanded_tokens)
+                || score_bps >= PAL_SPARSE_STRONG_SCORE_BPS
+        } else {
+            false
+        };
+        if sparse_matched {
+            ranked.push((tier, score_bps, idx));
+        }
+    }
+    ranked.sort_by(|a: &(u8, u16, usize), b: &(u8, u16, usize)| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    ranked
+        .into_iter()
+        .map(|(_, _, idx): (u8, u16, usize)| idx)
+        .collect()
 }
 
 /// Mounts a compact uppercase section heading separating grouped Command Palette results.
@@ -325,7 +469,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
-        let needle: String = query_sig.get().trim().to_ascii_lowercase();
+        let raw_query: String = query_sig.get().trim().to_string();
         let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let store: ModelConfigStore = store_sig.get();
         let pal_loc: AppLocale = st_items.active_locale_untracked();
@@ -352,20 +496,27 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                     .then_with(|| a.0.get_id().cmp(b.0.get_id()))
             },
         );
-        let mut view_rows: Vec<NodeId> = Vec::new();
-        for (view_spec, plugin_name) in view_specs.into_iter() {
-            let localized_vtitle: String =
-                localized_plugin_view_title(pal_loc, view_spec.get_id(), view_spec.get_title());
-            let hay: String = format!(
-                "{} {} {} {}",
-                localized_vtitle,
-                view_spec.get_title(),
-                plugin_name,
-                view_spec.get_id()
-            );
-            if !palette_fuzzy_matches(&hay, &needle) {
-                continue;
-            }
+        let view_candidates: Vec<(String, String)> = view_specs
+            .iter()
+            .map(|(view_spec, plugin_name): &(PluginViewSpec, String)| {
+                let localized_vtitle: String =
+                    localized_plugin_view_title(pal_loc, view_spec.get_id(), view_spec.get_title());
+                let hay: String = format!(
+                    "{} {} {} {}",
+                    localized_vtitle,
+                    view_spec.get_title(),
+                    plugin_name,
+                    view_spec.get_id()
+                );
+                (localized_vtitle, hay)
+            })
+            .collect();
+        let ranked_view_indices: Vec<usize> =
+            palette_rank_candidate_indices(&raw_query, &view_candidates);
+        let mut view_rows: Vec<NodeId> = Vec::with_capacity(ranked_view_indices.len());
+        for idx in ranked_view_indices.into_iter() {
+            let (view_spec, plugin_name): &(PluginViewSpec, String) = &view_specs[idx];
+            let localized_vtitle: String = view_candidates[idx].0.clone();
             let target_vid: String = view_spec.get_id().clone();
             let st_nav: AgentClientState = st_items.clone();
             let on_pick = move |_: &Event| {
@@ -376,14 +527,15 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             view_rows.push(mount_palette_row(
                 glyph,
                 localized_vtitle,
-                plugin_name,
+                plugin_name.clone(),
                 t(pal_loc, I18N_KEY_PALETTE_PILL_VIEW).to_string(),
                 EuvTone::Primary,
                 cur_tok,
                 on_pick,
             ));
         }
-        let mut cmd_rows: Vec<NodeId> = Vec::new();
+        let mut cmd_entries: Vec<(String, String)> = Vec::new();
+        let mut cmd_candidates: Vec<(String, String)> = Vec::new();
         for snap in snaps.iter() {
             if !snap.get_enabled() {
                 continue;
@@ -402,31 +554,37 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                     cmd.get_description(),
                     m.get_name()
                 );
-                if !palette_fuzzy_matches(&hay, &needle) {
-                    continue;
-                }
-                let trigger_str: String = cmd.get_trigger().clone();
-                let st_cmd: AgentClientState = st_items.clone();
-                let on_run = move |_: &Event| {
-                    st_cmd.close_overlay(OverlayLayer::CommandPalette);
-                    let in_chat: bool = st_cmd.get_active_plugin_view_id().get_untracked().as_str()
-                        == VIEW_ID_CORE_CHAT;
-                    if in_chat || !st_cmd.dispatch_plugin_command_in_workbench(&trigger_str) {
-                        st_cmd.submit_user_input(&trigger_str);
-                    }
-                };
-                cmd_rows.push(mount_palette_row(
-                    AppIconGlyph::Terminal,
-                    cmd.get_trigger().clone(),
-                    loc_desc,
-                    t(pal_loc, I18N_KEY_PALETTE_PILL_CMD).to_string(),
-                    EuvTone::Neutral,
-                    cur_tok,
-                    on_run,
-                ));
+                cmd_candidates.push((cmd.get_trigger().clone(), hay));
+                cmd_entries.push((cmd.get_trigger().clone(), loc_desc));
             }
         }
-        let mut plugin_rows: Vec<NodeId> = Vec::new();
+        let ranked_cmd_indices: Vec<usize> =
+            palette_rank_candidate_indices(&raw_query, &cmd_candidates);
+        let mut cmd_rows: Vec<NodeId> = Vec::with_capacity(ranked_cmd_indices.len());
+        for idx in ranked_cmd_indices.into_iter() {
+            let (trigger_str, loc_desc): &(String, String) = &cmd_entries[idx];
+            let run_trigger: String = trigger_str.clone();
+            let st_cmd: AgentClientState = st_items.clone();
+            let on_run = move |_: &Event| {
+                st_cmd.close_overlay(OverlayLayer::CommandPalette);
+                let in_chat: bool = st_cmd.get_active_plugin_view_id().get_untracked().as_str()
+                    == VIEW_ID_CORE_CHAT;
+                if in_chat || !st_cmd.dispatch_plugin_command_in_workbench(&run_trigger) {
+                    st_cmd.submit_user_input(&run_trigger);
+                }
+            };
+            cmd_rows.push(mount_palette_row(
+                AppIconGlyph::Terminal,
+                trigger_str.clone(),
+                loc_desc.clone(),
+                t(pal_loc, I18N_KEY_PALETTE_PILL_CMD).to_string(),
+                EuvTone::Neutral,
+                cur_tok,
+                on_run,
+            ));
+        }
+        let mut plugin_entries: Vec<(String, String, String, String, bool)> = Vec::new();
+        let mut plugin_candidates: Vec<(String, String)> = Vec::new();
         for snap in snaps.iter() {
             if snap.get_locked() {
                 continue;
@@ -448,15 +606,33 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                 loc_desc,
                 PAL_SEC_PLUGINS
             );
-            if !palette_fuzzy_matches(&hay, &needle) {
-                continue;
-            }
-            let plugin_id: String = m.get_id().clone();
+            plugin_candidates.push((row_title.clone(), hay));
+            plugin_entries.push((
+                m.get_id().clone(),
+                m.get_icon().clone(),
+                row_title,
+                loc_desc,
+                is_on,
+            ));
+        }
+        let ranked_plugin_indices: Vec<usize> =
+            palette_rank_candidate_indices(&raw_query, &plugin_candidates);
+        let mut plugin_rows: Vec<NodeId> = Vec::with_capacity(ranked_plugin_indices.len());
+        for idx in ranked_plugin_indices.into_iter() {
+            let (plugin_id, icon_key, row_title, loc_desc, is_on): &(
+                String,
+                String,
+                String,
+                String,
+                bool,
+            ) = &plugin_entries[idx];
+            let tog_id: String = plugin_id.clone();
+            let next_enabled: bool = !*is_on;
             let st_tog: AgentClientState = st_items.clone();
             let on_toggle = move |_: &Event| {
-                let _: Result<(), PluginActionError> = st_tog.toggle_plugin(&plugin_id, !is_on);
+                let _: Result<(), PluginActionError> = st_tog.toggle_plugin(&tog_id, next_enabled);
             };
-            let (pill_text, pill_tone): (&str, EuvTone) = if is_on {
+            let (pill_text, pill_tone): (&str, EuvTone) = if *is_on {
                 (
                     t(pal_loc, I18N_KEY_PALETTE_PILL_PLUGIN_ON),
                     EuvTone::Success,
@@ -468,28 +644,35 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                 )
             };
             plugin_rows.push(mount_palette_row(
-                app_icon_glyph_for_key(m.get_icon()),
-                row_title,
-                loc_desc,
+                app_icon_glyph_for_key(icon_key),
+                row_title.clone(),
+                loc_desc.clone(),
                 pill_text.to_string(),
                 pill_tone,
                 cur_tok,
                 on_toggle,
             ));
         }
-        let mut model_rows: Vec<NodeId> = Vec::new();
         let active_model_id: &str = store.get_active_profile_id().as_str();
-        for profile in store.get_profiles().iter() {
-            let hay: String = format!(
-                "{} {} {} {}",
-                profile.get_name(),
-                profile.get_model_id(),
-                profile.get_wire_api().display_label(),
-                PAL_SEC_MODELS
-            );
-            if !palette_fuzzy_matches(&hay, &needle) {
-                continue;
-            }
+        let model_candidates: Vec<(String, String)> = store
+            .get_profiles()
+            .iter()
+            .map(|profile: &ModelProviderProfile| {
+                let hay: String = format!(
+                    "{} {} {} {}",
+                    profile.get_name(),
+                    profile.get_model_id(),
+                    profile.get_wire_api().display_label(),
+                    PAL_SEC_MODELS
+                );
+                (profile.get_name().clone(), hay)
+            })
+            .collect();
+        let ranked_model_indices: Vec<usize> =
+            palette_rank_candidate_indices(&raw_query, &model_candidates);
+        let mut model_rows: Vec<NodeId> = Vec::with_capacity(ranked_model_indices.len());
+        for idx in ranked_model_indices.into_iter() {
+            let profile: &ModelProviderProfile = &store.get_profiles()[idx];
             let pid: String = profile.get_id().clone();
             let is_active: bool = pid.as_str() == active_model_id;
             let st_mod: AgentClientState = st_items.clone();
@@ -517,118 +700,132 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                 on_select,
             ));
         }
-        let mut action_rows: Vec<NodeId> = Vec::new();
         let act_pill: &str = t(pal_loc, I18N_KEY_PALETTE_PILL_ACTION);
         let act_new_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_NEW_THREAD);
         let act_new_desc: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_NEW_THREAD_DESC);
         let hay_new: String =
             format!("{act_new_lbl} {act_new_desc} {PAL_ACT_NEW_THREAD} {PAL_ACT_NEW_THREAD_DESC}");
-        if palette_fuzzy_matches(&hay_new, &needle) {
-            let st_act: AgentClientState = st_items.clone();
-            let on_new = move |_: &Event| {
-                let _: String = st_act.create_new_thread();
-                st_act.close_overlay(OverlayLayer::CommandPalette);
-            };
-            action_rows.push(mount_palette_row(
-                AppIconGlyph::Plus,
-                act_new_lbl.to_string(),
-                act_new_desc.to_string(),
-                act_pill.to_string(),
-                EuvTone::Neutral,
-                cur_tok,
-                on_new,
-            ));
-        }
         let act_theme_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_TOGGLE_THEME);
         let act_theme_desc: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_TOGGLE_THEME_DESC);
         let hay_theme: String = format!(
             "{act_theme_lbl} {act_theme_desc} {PAL_ACT_TOGGLE_THEME} {PAL_ACT_TOGGLE_THEME_DESC}"
         );
-        if palette_fuzzy_matches(&hay_theme, &needle) {
-            let st_act: AgentClientState = st_items.clone();
-            let theme_glyph: AppIconGlyph = if mode_sig.get_untracked() == ThemeMode::Dark {
-                AppIconGlyph::Sun
-            } else {
-                AppIconGlyph::Moon
-            };
-            let on_theme = move |_: &Event| {
-                st_act.toggle_theme_mode();
-                st_act.close_overlay(OverlayLayer::CommandPalette);
-            };
-            action_rows.push(mount_palette_row(
-                theme_glyph,
-                act_theme_lbl.to_string(),
-                act_theme_desc.to_string(),
-                act_pill.to_string(),
-                EuvTone::Neutral,
-                cur_tok,
-                on_theme,
-            ));
-        }
         let act_models_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_OPEN_MODELS);
         let act_models_desc: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_OPEN_MODELS_DESC);
         let hay_models: String = format!(
             "{act_models_lbl} {act_models_desc} {PAL_ACT_OPEN_MODELS} {PAL_ACT_OPEN_MODELS_DESC}"
         );
-        if palette_fuzzy_matches(&hay_models, &needle) {
-            let st_act: AgentClientState = st_items.clone();
-            let on_models = move |_: &Event| {
-                st_act.close_overlay(OverlayLayer::CommandPalette);
-                st_act.open_models_settings();
-            };
-            action_rows.push(mount_palette_row(
-                AppIconGlyph::Cpu,
-                act_models_lbl.to_string(),
-                act_models_desc.to_string(),
-                act_pill.to_string(),
-                EuvTone::Neutral,
-                cur_tok,
-                on_models,
-            ));
-        }
         let act_settings_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_OPEN_SETTINGS);
         let act_settings_desc: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_OPEN_SETTINGS_DESC);
         let hay_settings: String = format!(
             "{act_settings_lbl} {act_settings_desc} {PAL_ACT_OPEN_SETTINGS} {PAL_ACT_OPEN_SETTINGS_DESC}"
         );
-        if palette_fuzzy_matches(&hay_settings, &needle) {
-            let st_act: AgentClientState = st_items.clone();
-            let on_settings = move |_: &Event| {
-                st_act.close_overlay(OverlayLayer::CommandPalette);
-                st_act.open_settings_tab(0);
-            };
-            action_rows.push(mount_palette_row(
-                AppIconGlyph::Gear,
-                act_settings_lbl.to_string(),
-                act_settings_desc.to_string(),
-                act_pill.to_string(),
-                EuvTone::Neutral,
-                cur_tok,
-                on_settings,
-            ));
-        }
         let act_sample_lbl: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_IMPORT_SAMPLE);
         let act_sample_desc: &str = t(pal_loc, I18N_KEY_PALETTE_ACT_IMPORT_SAMPLE_DESC);
         let hay_sample: String = format!(
             "{act_sample_lbl} {act_sample_desc} {PAL_ACT_IMPORT_SAMPLE} {PAL_ACT_IMPORT_SAMPLE_DESC}"
         );
-        if palette_fuzzy_matches(&hay_sample, &needle) {
-            let st_act: AgentClientState = st_items.clone();
-            let on_sample = move |_: &Event| {
-                let _: Result<DynamicImportOutcome, PluginActionError> =
-                    st_act.import_sample_plugin(SamplePluginKind::Command, true);
-                st_act.select_plugin_view(VIEW_ID_CORE_PLUGINS);
-                st_act.close_overlay(OverlayLayer::CommandPalette);
-            };
-            action_rows.push(mount_palette_row(
-                AppIconGlyph::Sparkles,
-                act_sample_lbl.to_string(),
-                act_sample_desc.to_string(),
-                act_pill.to_string(),
-                EuvTone::Primary,
-                cur_tok,
-                on_sample,
-            ));
+        let action_candidates: Vec<(String, String)> = vec![
+            (act_new_lbl.to_string(), hay_new),
+            (act_theme_lbl.to_string(), hay_theme),
+            (act_models_lbl.to_string(), hay_models),
+            (act_settings_lbl.to_string(), hay_settings),
+            (act_sample_lbl.to_string(), hay_sample),
+        ];
+        let ranked_action_indices: Vec<usize> =
+            palette_rank_candidate_indices(&raw_query, &action_candidates);
+        let mut action_rows: Vec<NodeId> = Vec::with_capacity(ranked_action_indices.len());
+        for idx in ranked_action_indices.into_iter() {
+            match idx {
+                0 => {
+                    let st_act: AgentClientState = st_items.clone();
+                    let on_new = move |_: &Event| {
+                        let _: String = st_act.create_new_thread();
+                        st_act.close_overlay(OverlayLayer::CommandPalette);
+                    };
+                    action_rows.push(mount_palette_row(
+                        AppIconGlyph::Plus,
+                        act_new_lbl.to_string(),
+                        act_new_desc.to_string(),
+                        act_pill.to_string(),
+                        EuvTone::Neutral,
+                        cur_tok,
+                        on_new,
+                    ));
+                }
+                1 => {
+                    let st_act: AgentClientState = st_items.clone();
+                    let theme_glyph: AppIconGlyph = if mode_sig.get_untracked() == ThemeMode::Dark {
+                        AppIconGlyph::Sun
+                    } else {
+                        AppIconGlyph::Moon
+                    };
+                    let on_theme = move |_: &Event| {
+                        st_act.toggle_theme_mode();
+                        st_act.close_overlay(OverlayLayer::CommandPalette);
+                    };
+                    action_rows.push(mount_palette_row(
+                        theme_glyph,
+                        act_theme_lbl.to_string(),
+                        act_theme_desc.to_string(),
+                        act_pill.to_string(),
+                        EuvTone::Neutral,
+                        cur_tok,
+                        on_theme,
+                    ));
+                }
+                2 => {
+                    let st_act: AgentClientState = st_items.clone();
+                    let on_models = move |_: &Event| {
+                        st_act.close_overlay(OverlayLayer::CommandPalette);
+                        st_act.open_models_settings();
+                    };
+                    action_rows.push(mount_palette_row(
+                        AppIconGlyph::Cpu,
+                        act_models_lbl.to_string(),
+                        act_models_desc.to_string(),
+                        act_pill.to_string(),
+                        EuvTone::Neutral,
+                        cur_tok,
+                        on_models,
+                    ));
+                }
+                3 => {
+                    let st_act: AgentClientState = st_items.clone();
+                    let on_settings = move |_: &Event| {
+                        st_act.close_overlay(OverlayLayer::CommandPalette);
+                        st_act.open_settings_tab(0);
+                    };
+                    action_rows.push(mount_palette_row(
+                        AppIconGlyph::Gear,
+                        act_settings_lbl.to_string(),
+                        act_settings_desc.to_string(),
+                        act_pill.to_string(),
+                        EuvTone::Neutral,
+                        cur_tok,
+                        on_settings,
+                    ));
+                }
+                4 => {
+                    let st_act: AgentClientState = st_items.clone();
+                    let on_sample = move |_: &Event| {
+                        let _: Result<DynamicImportOutcome, PluginActionError> =
+                            st_act.import_sample_plugin(SamplePluginKind::Command, true);
+                        st_act.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+                        st_act.close_overlay(OverlayLayer::CommandPalette);
+                    };
+                    action_rows.push(mount_palette_row(
+                        AppIconGlyph::Sparkles,
+                        act_sample_lbl.to_string(),
+                        act_sample_desc.to_string(),
+                        act_pill.to_string(),
+                        EuvTone::Primary,
+                        cur_tok,
+                        on_sample,
+                    ));
+                }
+                _ => {}
+            }
         }
         let total_matches: usize = view_rows.len()
             + cmd_rows.len()

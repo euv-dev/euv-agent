@@ -1094,6 +1094,32 @@ pub(crate) fn execute_tool_search_tool(
         let mut score_map: HashMap<usize, f64> = score_weighted_texts_bm25(&docs, query)
             .into_iter()
             .collect();
+        let mut sparse_router: SparseIndexRouter = SparseIndexRouter::new();
+        for (idx, s) in candidates.iter().enumerate() {
+            let id_str: String = idx.to_string();
+            let doc_text: String = format!(
+                "{} {} {} {}",
+                schema_tool_name(s),
+                servers[idx],
+                schema_tool_description(s),
+                params_texts[idx]
+            );
+            sparse_router.upsert(&id_str, &doc_text);
+        }
+        let sparse_hits: Vec<SparseSearchHit> =
+            sparse_router.query(query, TOOL_SEARCH_SPARSE_MIN_OVERLAP, candidates.len());
+        for hit in sparse_hits.iter() {
+            if hit.get_score_bps() < TOOL_SEARCH_SPARSE_MIN_SCORE_BPS {
+                continue;
+            }
+            if let Ok(idx) = hit.get_id().parse::<usize>() {
+                let sparse_boost: f64 = (f64::from(hit.get_score_bps())
+                    / TOOL_SEARCH_SPARSE_BPS_DIVISOR)
+                    * TOOL_SEARCH_WEIGHT_SPARSE;
+                let slot: &mut f64 = score_map.entry(idx).or_insert(0.0);
+                *slot += sparse_boost;
+            }
+        }
         let query_lower: String = query.to_ascii_lowercase();
         for (idx, s) in candidates.iter().enumerate() {
             let name: &str = schema_tool_name(s);

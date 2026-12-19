@@ -16,6 +16,9 @@ pub const MAX_TRANSCRIPT_SEGMENTS_PER_THREAD: usize = 64;
 /// Default archived transcript thread identifier used when a session does not supply an explicit thread ID.
 pub const DEFAULT_TRANSCRIPT_THREAD_ID: &str = "default";
 
+/// Persistent Engram binary ledger filename stored under `<data_dir>/experience.eng` for cross-session verified insights.
+pub const EXPERIENCE_LEDGER_FILE_NAME: &str = "experience.eng";
+
 /// Fallback sanitized filename stem used when a thread identifier contains no safe ASCII characters.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SNAPSHOT_FALLBACK_THREAD_STEM: &str = "thread";
@@ -68,3 +71,30 @@ pub(crate) const TRANSCRIPT_ROLE_TOOL: &str = "tool";
 
 /// Normalized role label recorded for archived `System` messages.
 pub(crate) const TRANSCRIPT_ROLE_SYSTEM: &str = "system";
+
+/// Fallback topic category applied when a verified insight omits a non-empty topic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXPERIENCE_DEFAULT_TOPIC: &str = "general";
+
+/// Diagnostic returned when attempting to record an empty or whitespace-only verified insight.
+pub(crate) const ERR_INSIGHT_EMPTY: &str = "cannot record an empty verified insight";
+
+/// Diagnostic returned when serializing the cross-session verified insight ledger yields empty bytes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_EXPERIENCE_SERIALIZE: &str =
+    "failed to serialize verified insight engram ledger";
+
+/// BM25 peak-score threshold below which archived transcript search invokes sparse SDR fallback/boost.
+pub(crate) const TRANSCRIPT_BM25_WEAK_SCORE_THRESHOLD: f64 = 1.0;
+
+/// Minimum active-bit overlap required for sparse SDR archived transcript fallback hits.
+pub(crate) const TRANSCRIPT_SPARSE_MIN_OVERLAP: u16 = 3;
+
+/// Minimum normalized basis-point overlap score required for sparse SDR archived transcript fallback hits.
+pub(crate) const TRANSCRIPT_SPARSE_MIN_SCORE_BPS: u16 = 900;
+
+/// Divisor converting basis-point sparse overlap scores (`0..=10_000`) to normalized `[0.0, 1.0]` floats.
+pub(crate) const TRANSCRIPT_SPARSE_BPS_SCALE: f64 = 10_000.0;
+
+/// Score scaling weight applied to sparse SDR archived transcript fallback/boost hits.
+pub(crate) const TRANSCRIPT_SPARSE_FALLBACK_WEIGHT: f64 = 0.5;

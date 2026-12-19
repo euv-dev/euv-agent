@@ -9073,3 +9073,44 @@ pub(crate) fn run_agent_turn(
 ) -> Result<LlmAgentTurnResult, String> {
     Err(ERR_WASM_LLM_UNSUPPORTED.to_string())
 }
+
+/// Pre-checks `query` against `blackboard`'s grounded memory and formats a concise cited `[Grounded Memory]` note strictly for `Grounded` verdicts.
+///
+/// # Arguments
+///
+/// - `&CoordinationBlackboard` - Shared thread blackboard holding verified workspace facts.
+/// - `&str` - User query or claim to verify against grounded memory.
+///
+/// # Returns
+///
+/// - `Option<String>` - Cited `[Grounded Memory]` note when strictly `Grounded`, or `None` for `Unknown`, `Uncertain`, and `Contradicted`.
+#[must_use]
+pub(crate) fn precheck_grounded_context_note(
+    blackboard: &CoordinationBlackboard,
+    query: &str,
+) -> Option<String> {
+    let trimmed: &str = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let result: GroundedPreCheckResult = blackboard.precheck_grounded_fact(trimmed);
+    if result.get_verdict() != GroundedVerdictKind::Grounded {
+        return None;
+    }
+    let answer: &str = result.get_answer().trim();
+    if answer.is_empty() {
+        return None;
+    }
+    let confidence_bps: u16 = result.get_confidence_bps();
+    let citations: &Vec<String> = result.get_citations();
+    if citations.is_empty() {
+        Some(format!(
+            "{GROUNDED_MEMORY_NOTE_PREFIX} {answer} (confidence: {confidence_bps} bps)"
+        ))
+    } else {
+        let joined_citations: String = citations.join(GROUNDED_CITATION_SEP);
+        Some(format!(
+            "{GROUNDED_MEMORY_NOTE_PREFIX} {answer} (confidence: {confidence_bps} bps; citations: {joined_citations})"
+        ))
+    }
+}

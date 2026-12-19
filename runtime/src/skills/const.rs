@@ -139,3 +139,6 @@ pub(crate) const SKILL_GIT_HTTPS_PREFIX: &str = "https://";
 /// Allowed HTTP URL scheme prefix for shallow Git skill fetches.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SKILL_GIT_HTTP_PREFIX: &str = "http://";
+
+/// Minimum active-bit overlap required for query-routed Tier 0 skill catalog boosting.
+pub(crate) const SKILL_ROUTE_MIN_OVERLAP: u16 = 1;

@@ -35,18 +35,19 @@ pub use {
     terminal::*, voice::*,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    fs::{self, Metadata, ReadDir},
+    path::Component,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     str::SplitWhitespace,
     time::Duration,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use std::{
-    ffi::OsStr,
-    fs::{self, ReadDir},
-    path::Component,
-    time::{SystemTime, UNIX_EPOCH},
 };
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::{
@@ -55,7 +56,7 @@ use std::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use euv_agent_runtime::AgentConfigStore;
+use euv_agent_runtime::{AgentConfigStore, SparseIndexRouter};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Error, to_string_pretty};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -66,7 +67,9 @@ use {
     },
     euv_agent_protocol::*,
     euv_agent_runtime::{
-        AnalyticsStore, AsyncSubAgentScheduler, SUBAGENTS_CONFIG_FILE_NAME, VoiceEngineHandle,
+        AnalyticsStore, AsyncSubAgentScheduler, EngramMemoryIndex, EngramRecallHit,
+        GroundedPreCheckResult, GroundedVerdictKind, PaletteSparseMatcher,
+        SUBAGENTS_CONFIG_FILE_NAME, SparseBackendKind, SparseSearchHit, VoiceEngineHandle,
     },
     lombok_macros::{Data, Getter, New},
     serde::{Deserialize, Serialize},

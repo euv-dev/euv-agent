@@ -1407,3 +1407,66 @@ fn round10_swarm_workspace_sandbox_denial_branch_mode_and_cleanup_guards() {
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn swarm_runner_record_handover_findings_deduplicates_and_surfaces_conflicts() {
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let empty_report: HandoverReport = HandoverReport::new(
+        String::new(),
+        "worker-empty".to_string(),
+        HandoverStatus::Completed,
+        String::new(),
+    );
+    let (empty_count, empty_conflicts): (usize, Vec<String>) =
+        SwarmRunner::record_handover_findings(&bb, &empty_report);
+    assert_eq!(empty_count, 0);
+    assert!(empty_conflicts.is_empty());
+    let mut report_a: HandoverReport = HandoverReport::new(
+        "task-a".to_string(),
+        "worker-a".to_string(),
+        HandoverStatus::Completed,
+        "Worker A completed checks".to_string(),
+    );
+    let _: &mut HandoverReport = report_a.set_verified_evidence(vec![
+        "cargo clippy passed with zero warnings across runtime workspace".to_string(),
+        "rust_edition: 2024".to_string(),
+        "CARGO CLIPPY PASSED WITH ZERO WARNINGS ACROSS RUNTIME WORKSPACE".to_string(),
+        "   ".to_string(),
+    ]);
+    let (count_a, conflicts_a): (usize, Vec<String>) =
+        SwarmRunner::record_handover_findings(&bb, &report_a);
+    assert_eq!(count_a, 2);
+    assert!(conflicts_a.is_empty());
+    let mut report_b: HandoverReport = HandoverReport::new(
+        "task-b".to_string(),
+        "worker-b".to_string(),
+        HandoverStatus::Completed,
+        "Worker B completed checks".to_string(),
+    );
+    let _: &mut HandoverReport = report_b.set_verified_evidence(vec![
+        "cargo clippy passed with zero warnings across runtime workspace".to_string(),
+        "rust_edition: 2021".to_string(),
+        "wasm32 bulk-memory compilation check passed cleanly".to_string(),
+    ]);
+    let (count_b, conflicts_b): (usize, Vec<String>) =
+        SwarmRunner::record_handover_findings(&bb, &report_b);
+    assert_eq!(count_b, 2);
+    assert_eq!(conflicts_b.len(), 1);
+    assert!(conflicts_b[0].contains("rust_edition"));
+    let huge_raw: String = "verified release pipeline check passed cleanly\n".repeat(600);
+    let mut bounded_report: HandoverReport =
+        HandoverReport::from_raw_output_bounded("", "worker-c", &huge_raw, None);
+    let _: &mut HandoverReport = bounded_report.set_input_tokens(1234).set_output_tokens(567);
+    assert!(bounded_report.get_truncated());
+    let (count_c, conflicts_c): (usize, Vec<String>) =
+        AsyncSubAgentScheduler::record_handover_findings(&bb, &bounded_report);
+    assert_eq!(count_c, 1);
+    assert!(conflicts_c.is_empty());
+    assert!(bounded_report.get_truncated());
+    assert_eq!(bounded_report.get_input_tokens(), 1234);
+    assert_eq!(bounded_report.get_output_tokens(), 567);
+    let (count_c_dup, conflicts_c_dup): (usize, Vec<String>) =
+        AsyncSubAgentScheduler::record_handover_findings(&bb, &bounded_report);
+    assert_eq!(count_c_dup, 0);
+    assert!(conflicts_c_dup.is_empty());
+}

@@ -88,10 +88,13 @@ impl MemoryPlugin {
         let manifest: PluginManifest =
             build_first_party_manifest(seed, capabilities, views, commands, tools);
         let store: MemoryStoreFile = load_memory_store(&storage_path);
+        let engram_index: EngramMemoryIndex = hydrate_engram_index(&storage_path, &store);
         Self {
             manifest,
             storage_path,
             store,
+            engram_index,
+            last_conflict_note: None,
         }
     }
 
@@ -118,7 +121,54 @@ impl MemoryPlugin {
         store.get_mut_entries().push(entry.clone());
         save_memory_store(self.get_storage_path(), &store)?;
         let _: &mut MemoryPlugin = self.set_store(store);
+        let conflict: Option<String> = self.get_mut_engram_index().observe_entry(
+            entry.get_id(),
+            entry.get_category(),
+            entry.get_content(),
+        );
+        let _: &mut MemoryPlugin = self.set_last_conflict_note(conflict);
+        save_engram_sidecar_best_effort(self.get_storage_path(), self.get_engram_index());
         Ok(entry)
+    }
+
+    /// Returns the most recent contradiction warning recorded during [`Self::remember_entry`].
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Conflict note when the latest remembered entry contradicted prior knowledge.
+    #[must_use]
+    pub fn last_conflict_note(&self) -> Option<&str> {
+        let Self {
+            last_conflict_note, ..
+        } = self;
+        last_conflict_note.as_deref()
+    }
+
+    /// Consolidates episodic memories into long-term neocortical facts using [`EngramMemoryIndex::consolidate`].
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of episodes consolidated during this sleep cycle.
+    pub fn consolidate_memories(&mut self) -> usize {
+        let consolidated: usize = self.get_mut_engram_index().consolidate();
+        if !self.get_store().get_entries().is_empty() {
+            save_engram_sidecar_best_effort(self.get_storage_path(), self.get_engram_index());
+        }
+        consolidated
+    }
+
+    /// Evaluates a closed-world grounded pre-check against the plugin's [`EngramMemoryIndex`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Natural-language or structured memory query.
+    ///
+    /// # Returns
+    ///
+    /// - `GroundedPreCheckResult` - Grounded answer with citations or abstention diagnostics.
+    #[must_use]
+    pub fn ask_grounded(&self, query: &str) -> GroundedPreCheckResult {
+        self.get_engram_index().ask_grounded(query)
     }
 
     /// Searches and ranks stored memory entries matching `query`, updating recall counts.
@@ -135,15 +185,34 @@ impl MemoryPlugin {
         query: &str,
     ) -> Result<Vec<(u32, MemoryEntry)>, PluginActionError> {
         let raw_trimmed: &str = query.trim();
-        let query_lower: String = if raw_trimmed == "*" {
+        let is_wildcard: bool = raw_trimmed.is_empty() || raw_trimmed == "*";
+        let query_lower: String = if is_wildcard {
             String::new()
         } else {
             raw_trimmed.to_ascii_lowercase()
         };
         let terms: Vec<String> = tokenize_memory_query(&query_lower);
+        let engram_hits: Vec<EngramRecallHit> = if is_wildcard {
+            Vec::new()
+        } else {
+            let recall_limit: usize = self.get_store().get_entries().len().max(1);
+            self.get_engram_index()
+                .recall_text(raw_trimmed, recall_limit)
+        };
+        let grounded: GroundedPreCheckResult = if is_wildcard {
+            GroundedPreCheckResult::default()
+        } else {
+            self.get_engram_index().ask_grounded(raw_trimmed)
+        };
         let mut matched_indices: Vec<(u32, usize)> = Vec::new();
         for (idx, entry) in self.get_store().get_entries().iter().enumerate() {
-            let score: u32 = score_memory_entry(entry, &query_lower, &terms);
+            let lexical_score: u32 = score_memory_entry(entry, &query_lower, &terms);
+            let engram_bonus: u32 = if is_wildcard {
+                0
+            } else {
+                compute_engram_bonus_for_entry(entry, &engram_hits, &grounded)
+            };
+            let score: u32 = lexical_score.saturating_add(engram_bonus);
             if score > 0 {
                 matched_indices.push((score, idx));
             }
@@ -191,6 +260,9 @@ impl MemoryPlugin {
         if removed > 0 {
             save_memory_store(self.get_storage_path(), &store)?;
             let _: &mut MemoryPlugin = self.set_store(store);
+            let rebuilt: EngramMemoryIndex = rebuild_engram_index(self.get_store());
+            let _: &mut MemoryPlugin = self.set_engram_index(rebuilt).set_last_conflict_note(None);
+            save_engram_sidecar_best_effort(self.get_storage_path(), self.get_engram_index());
         }
         Ok(removed)
     }
@@ -396,17 +468,25 @@ impl AgentPlugin for MemoryPlugin {
                     tone: DynamicTone::Success,
                 };
                 let table: DynamicUiBlock = self.build_all_entries_table();
-                let mut res: PluginCommandResult = PluginCommandResult::new(
-                    true,
-                    format!(
-                        "Remembered `{}` (`{}`): {}",
-                        saved.get_id(),
-                        saved.get_category(),
-                        saved.get_content()
-                    ),
+                let mut blocks: Vec<DynamicUiBlock> = vec![callout];
+                let mut markdown: String = format!(
+                    "Remembered `{}` (`{}`): {}",
+                    saved.get_id(),
+                    saved.get_category(),
+                    saved.get_content()
                 );
+                if let Some(conflict_note) = self.last_conflict_note() {
+                    blocks.push(DynamicUiBlock::Callout {
+                        title: CALLOUT_MEMORY_CONFLICT_TITLE.to_string(),
+                        description: conflict_note.to_string(),
+                        tone: DynamicTone::Warning,
+                    });
+                    markdown = format!("{markdown} (Warning: {conflict_note})");
+                }
+                blocks.push(table);
+                let mut res: PluginCommandResult = PluginCommandResult::new(true, markdown);
                 let _: &mut PluginCommandResult = res
-                    .set_blocks(vec![callout, table])
+                    .set_blocks(blocks)
                     .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()));
                 Some(res)
             }
@@ -427,14 +507,41 @@ impl AgentPlugin for MemoryPlugin {
                 };
                 let metrics: DynamicUiBlock = self.build_metric_block(Some(matches.len()));
                 let table: DynamicUiBlock = Self::build_recall_table(&matches);
-                let markdown: String = if matches.is_empty() {
+                let mut blocks: Vec<DynamicUiBlock> = vec![metrics, table];
+                let mut markdown: String = if matches.is_empty() {
                     format!("No persisted memories matched `{args}`.")
                 } else {
                     format!("Recalled {} memory entry(ies) for `{args}`.", matches.len())
                 };
+                if !args.is_empty() && args != "*" {
+                    let grounded: GroundedPreCheckResult = self.ask_grounded(args);
+                    if grounded.get_verdict() == GroundedVerdictKind::Grounded
+                        && !grounded.get_answer().is_empty()
+                    {
+                        let pct: u16 =
+                            grounded.get_confidence_bps() / ENGRAM_CONFIDENCE_PERCENT_DIVISOR;
+                        let citations: String =
+                            grounded.get_citations().join(MEMORY_GROUNDED_CITATION_SEP);
+                        let summary_text: String = if citations.is_empty() {
+                            format!("Grounded answer ({pct}%): {}", grounded.get_answer())
+                        } else {
+                            format!(
+                                "Grounded answer ({pct}%): {} [{}]",
+                                grounded.get_answer(),
+                                citations
+                            )
+                        };
+                        blocks.push(DynamicUiBlock::Callout {
+                            title: CALLOUT_MEMORY_GROUNDED_TITLE.to_string(),
+                            description: summary_text.clone(),
+                            tone: DynamicTone::Primary,
+                        });
+                        markdown = format!("{markdown} {summary_text}");
+                    }
+                }
                 let mut res: PluginCommandResult = PluginCommandResult::new(true, markdown);
                 let _: &mut PluginCommandResult = res
-                    .set_blocks(vec![metrics, table])
+                    .set_blocks(blocks)
                     .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()));
                 Some(res)
             }
@@ -487,6 +594,29 @@ impl AgentPlugin for MemoryPlugin {
                 Some(res)
             }
             CMD_MEMORY => {
+                if args.eq_ignore_ascii_case(SUBCMD_MEMORY_SLEEP) {
+                    let consolidated: usize = self.consolidate_memories();
+                    let count: usize = self.get_store().get_entries().len();
+                    let callout: DynamicUiBlock = DynamicUiBlock::Callout {
+                        title: CALLOUT_MEMORY_TITLE.to_string(),
+                        description: format!(
+                            "Sleep consolidation processed {consolidated} episode(s) across {count} stored memory entry(ies)."
+                        ),
+                        tone: DynamicTone::Success,
+                    };
+                    let metrics: DynamicUiBlock = self.build_metric_block(None);
+                    let table: DynamicUiBlock = self.build_all_entries_table();
+                    let mut res: PluginCommandResult = PluginCommandResult::new(
+                        true,
+                        format!(
+                            "Consolidated {consolidated} memory episode(s) across {count} persisted entry(ies)."
+                        ),
+                    );
+                    let _: &mut PluginCommandResult = res
+                        .set_blocks(vec![callout, metrics, table])
+                        .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()));
+                    return Some(res);
+                }
                 let metrics: DynamicUiBlock = self.build_metric_block(None);
                 let table: DynamicUiBlock = self.build_all_entries_table();
                 let count: usize = self.get_store().get_entries().len();

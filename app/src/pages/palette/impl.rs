@@ -34,4 +34,19 @@ impl CommandPaletteBody {
         };
         render_command_palette_body(state, self.get_tokens())
     }
+
+    /// Evaluates whether `haystack` matches `query` lexically or via bilingual [`PaletteSparseMatcher`] natural-language fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate text combining item title, description, and category metadata.
+    /// - `&str` - Raw user search query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the candidate matches the query.
+    #[must_use]
+    pub fn matches_query(haystack: &str, query: &str) -> bool {
+        palette_fuzzy_matches(haystack, query)
+    }
 }

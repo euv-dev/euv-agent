@@ -143,3 +143,61 @@ pub(crate) fn compute_eval_summary(evals: &[EvalScoreRecord]) -> (f32, f32) {
         .count() as f32;
     (sum_score / count_f32, (passed_count / count_f32) * 100.0)
 }
+
+/// Returns `true` when an execution span represents a successful tool invocation eligible for verified experience indexing.
+///
+/// # Arguments
+///
+/// - `&str` - Recorded span kind label.
+/// - `bool` - Whether the audited operation succeeded.
+///
+/// # Returns
+///
+/// - `bool` - `true` for successful `tool_start` or `tool_end` spans.
+#[must_use]
+pub(crate) fn is_verified_tool_span(kind: &str, ok: bool) -> bool {
+    ok && (kind == SPAN_KIND_TOOL_END || kind == SPAN_KIND_TOOL_START)
+}
+
+/// Rebuilds the replay plugin's [`EngramMemoryIndex`] from currently retained successful tool spans and passing evals.
+///
+/// # Arguments
+///
+/// - `&[ReplaySpanRecord]` - Active retained execution spans.
+/// - `&[EvalScoreRecord]` - Active retained evaluation scorecards.
+///
+/// # Returns
+///
+/// - `EngramMemoryIndex` - Synchronized verified experience memory index.
+#[must_use]
+pub(crate) fn rebuild_replay_engram_index(
+    spans: &[ReplaySpanRecord],
+    evals: &[EvalScoreRecord],
+) -> EngramMemoryIndex {
+    let mut index: EngramMemoryIndex = EngramMemoryIndex::new();
+    for span in spans.iter() {
+        if is_verified_tool_span(span.get_kind(), span.get_ok()) {
+            let content: String = format!(
+                "tool {} {}: {}",
+                span.get_kind(),
+                span.get_subject(),
+                span.get_detail()
+            );
+            let _: Option<String> =
+                index.observe_entry(span.get_id(), EXPERIENCE_TAG_TOOL, &content);
+        }
+    }
+    for eval in evals.iter() {
+        if eval.get_passed() {
+            let content: String = format!(
+                "eval {} passed ({:.1}): {}",
+                eval.get_suite(),
+                eval.get_score(),
+                eval.get_note()
+            );
+            let _: Option<String> =
+                index.observe_entry(eval.get_id(), EXPERIENCE_TAG_EVAL, &content);
+        }
+    }
+    index
+}

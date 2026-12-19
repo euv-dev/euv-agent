@@ -7,6 +7,7 @@ mod command_exec;
 mod common;
 mod config_store;
 mod coordination;
+mod engram_index;
 mod http_retry;
 mod llm_client;
 mod long_task_e2e;

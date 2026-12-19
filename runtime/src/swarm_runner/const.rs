@@ -80,3 +80,9 @@ pub(crate) const ERR_SWARM_INVALID_MEMBER_NAME: &str =
 
 pub(crate) const ERR_SUBAGENT_TOKEN_BUDGET_EXCEEDED: &str =
     "sub-agent exceeded token_budget guardrail";
+
+/// Compact prefix applied to blackboard fact keys generated during handover finding ingestion.
+pub(crate) const HANDOVER_FACT_KEY_PREFIX: &str = "hw:";
+
+/// Fallback task identifier used when a handover report omits `task_id`.
+pub(crate) const HANDOVER_DEFAULT_TASK_KEY: &str = "task";

@@ -222,11 +222,124 @@ pub(crate) fn format_budgeted_skill_catalog(
                 })
         },
     );
+    let ordered: Vec<&SkillMetadata> = ranked
+        .into_iter()
+        .map(|(meta, _, _): (&SkillMetadata, bool, f64)| meta)
+        .collect();
+    format_ranked_skill_catalog_lines(&ordered, context_window_tokens)
+}
+
+/// Formats ranked external Tier 0 skills with optional query-aware sparse boosting within `min(2% * window, 5_000)` tokens while keeping overflow entries as name+ID lines.
+///
+/// # Arguments
+///
+/// - `&[SkillMetadata]` - Discovered external Tier 0 skill descriptors.
+/// - `&SkillUsageStore` - 30-day half-life usage scores and pinned skill identifiers.
+/// - `u64` - Reference Unix UTC timestamp in seconds.
+/// - `u64` - Effective model context window size in tokens.
+/// - `Option<&str>` - Optional user query or task cue used to boost relevant skills via [`SparseIndexRouter`].
+///
+/// # Returns
+///
+/// - `Vec<String>` - Formatted bullet lines ready to append under `PROG_TIER0_CONTEXT_HEADING`.
+#[must_use]
+pub(crate) fn format_query_routed_skill_catalog(
+    discovered: &[SkillMetadata],
+    usage: &SkillUsageStore,
+    now_epoch_secs: u64,
+    context_window_tokens: u64,
+    query_hint: Option<&str>,
+) -> Vec<String> {
+    if discovered.is_empty() {
+        return Vec::new();
+    }
+    let clean_query: &str = query_hint.map(str::trim).unwrap_or("");
+    if clean_query.is_empty() {
+        return format_budgeted_skill_catalog(
+            discovered,
+            usage,
+            now_epoch_secs,
+            context_window_tokens,
+        );
+    }
+    let mut router: SparseIndexRouter = SparseIndexRouter::new();
+    for (idx, meta) in discovered.iter().enumerate() {
+        let slot_id: String = idx.to_string();
+        let doc_text: String = format!(
+            "{} {} {} {}",
+            meta.get_id(),
+            meta.get_name(),
+            meta.get_description(),
+            meta.get_vendor().display_name()
+        );
+        router.upsert(&slot_id, &doc_text);
+    }
+    let sparse_hits: Vec<SparseSearchHit> =
+        router.query(clean_query, SKILL_ROUTE_MIN_OVERLAP, discovered.len());
+    let mut sparse_scores: HashMap<usize, (u16, u16)> = HashMap::with_capacity(sparse_hits.len());
+    for hit in sparse_hits.into_iter() {
+        if let Ok(idx) = hit.get_id().parse::<usize>() {
+            let _: Option<(u16, u16)> =
+                sparse_scores.insert(idx, (hit.get_overlap(), hit.get_score_bps()));
+        }
+    }
+    let mut ranked: Vec<(&SkillMetadata, bool, u16, u16, f64)> = discovered
+        .iter()
+        .enumerate()
+        .map(|(idx, meta): (usize, &SkillMetadata)| {
+            let is_priority: bool = meta.get_activation() == RuleActivationKind::AlwaysOn
+                || meta.get_pinned()
+                || usage.is_pinned(meta.get_id());
+            let (overlap, score_bps): (u16, u16) =
+                sparse_scores.get(&idx).copied().unwrap_or((0, 0));
+            let usage_score: f64 = usage.score_for(meta.get_id(), now_epoch_secs);
+            (meta, is_priority, overlap, score_bps, usage_score)
+        })
+        .collect();
+    ranked.sort_by(
+        |lhs: &(&SkillMetadata, bool, u16, u16, f64),
+         rhs: &(&SkillMetadata, bool, u16, u16, f64)| {
+            rhs.1
+                .cmp(&lhs.1)
+                .then_with(|| rhs.2.cmp(&lhs.2))
+                .then_with(|| rhs.3.cmp(&lhs.3))
+                .then_with(|| rhs.4.total_cmp(&lhs.4))
+                .then_with(|| lhs.0.get_id().cmp(rhs.0.get_id()))
+                .then_with(|| {
+                    lhs.0
+                        .get_vendor()
+                        .display_name()
+                        .cmp(rhs.0.get_vendor().display_name())
+                })
+        },
+    );
+    let ordered: Vec<&SkillMetadata> = ranked
+        .into_iter()
+        .map(|(meta, _, _, _, _): (&SkillMetadata, bool, u16, u16, f64)| meta)
+        .collect();
+    format_ranked_skill_catalog_lines(&ordered, context_window_tokens)
+}
+
+/// Formats an already-ranked slice of [`SkillMetadata`] entries within `min(2% * window, 5_000)` tokens, keeping overflow items as bare name+ID bullets.
+///
+/// # Arguments
+///
+/// - `&[&SkillMetadata]` - Pre-ranked skill metadata descriptors in priority order.
+/// - `u64` - Effective model context window size in tokens.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Formatted Tier 0 catalog bullet lines respecting the token budget.
+#[must_use]
+fn format_ranked_skill_catalog_lines(
+    ranked: &[&SkillMetadata],
+    context_window_tokens: u64,
+) -> Vec<String> {
     let budget_tokens: usize = skill_catalog_token_budget(context_window_tokens);
     let mut bare_lines: Vec<String> = Vec::with_capacity(ranked.len());
     let mut bare_tokens: Vec<usize> = Vec::with_capacity(ranked.len());
     let mut used_tokens: usize = TaskCharter::estimate_tokens(PROG_TIER0_CONTEXT_HEADING) as usize;
-    for (meta, _, _) in ranked.iter() {
+    for meta in ranked.iter() {
         let bare: String = format!("- {} [{}]", meta.get_id(), meta.get_vendor().display_name());
         let bare_tok: usize = TaskCharter::estimate_tokens(&bare) as usize;
         used_tokens = used_tokens.saturating_add(bare_tok);
@@ -234,7 +347,7 @@ pub(crate) fn format_budgeted_skill_catalog(
         bare_tokens.push(bare_tok);
     }
     let mut out_lines: Vec<String> = Vec::with_capacity(ranked.len());
-    for (idx, (meta, _, _)) in ranked.into_iter().enumerate() {
+    for (idx, meta) in ranked.iter().enumerate() {
         let bare: &str = bare_lines[idx].as_str();
         let trimmed_desc: &str = meta.get_description().trim();
         if trimmed_desc.is_empty() {

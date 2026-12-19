@@ -62,3 +62,12 @@ pub(crate) const PATH_SEPARATOR: &str = "/";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ELLIPSIS_SUFFIX: &str = "...";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEEPSEARCH_COARSE_MIN_OVERLAP: u16 = 1;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEEPSEARCH_COARSE_MIN_CANDIDATES: usize = 32;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DEEPSEARCH_COARSE_MULTIPLIER: usize = 8;

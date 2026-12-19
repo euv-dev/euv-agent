@@ -4,6 +4,9 @@ pub const MEMORY_STORE_FILE_NAME: &str = "memory.json";
 /// Current schema version for `memory.json`.
 pub const MEMORY_STORE_SCHEMA_VERSION: u32 = 1;
 
+/// Sibling binary sidecar extension persisted alongside `memory.json`.
+pub const MEMORY_ENGRAM_EXTENSION: &str = "engram";
+
 pub(crate) const MEMORY_NAME: &str = "Long-Term Memory";
 pub(crate) const MEMORY_DESC: &str = "Persistent long-term memory (~/.euv-agent/memory.json) for user preferences, facts, playbooks, and context recall.";
 pub(crate) const MEMORY_ICON: &str = "brain";
@@ -19,9 +22,9 @@ pub(crate) const CMD_FORGET: &str = "/forget";
 pub(crate) const CMD_FORGET_USAGE: &str = "/forget <id|all>";
 pub(crate) const CMD_FORGET_DESC: &str = "Delete a persisted memory entry by identifier.";
 pub(crate) const CMD_MEMORY: &str = "/memory";
-pub(crate) const CMD_MEMORY_USAGE: &str = "/memory";
+pub(crate) const CMD_MEMORY_USAGE: &str = "/memory [sleep]";
 pub(crate) const CMD_MEMORY_DESC: &str =
-    "Open the Long-Term Memory inspector and view all persisted facts and playbooks.";
+    "Open the Long-Term Memory inspector, view persisted facts, or run sleep consolidation.";
 pub(crate) const TOOL_MEMORY_REMEMBER: &str = "memory_remember";
 pub(crate) const TOOL_MEMORY_REMEMBER_DESC: &str =
     "Store a durable fact, user preference, or playbook in long-term memory.";
@@ -66,3 +69,12 @@ pub(crate) const JSON_KEY_CONTENT: &str = "content";
 pub(crate) const JSON_KEY_CATEGORY: &str = "category";
 pub(crate) const JSON_KEY_MEMORY_QUERY: &str = "query";
 pub(crate) const JSON_KEY_ID: &str = "id";
+pub(crate) const SUBCMD_MEMORY_SLEEP: &str = "sleep";
+pub(crate) const CALLOUT_MEMORY_CONFLICT_TITLE: &str = "Memory Conflict Detected";
+pub(crate) const CALLOUT_MEMORY_GROUNDED_TITLE: &str = "Grounded Citation";
+pub(crate) const MEMORY_GROUNDED_CITATION_SEP: &str = "; ";
+pub(crate) const MEMORY_TRIPLE_RELATION_IS: &str = "is";
+pub(crate) const ENGRAM_RECALL_MIN_SCORE_BPS: u16 = 1_500;
+pub(crate) const ENGRAM_RECALL_SCORE_DIVISOR: u32 = 250;
+pub(crate) const ENGRAM_GROUNDED_MATCH_BONUS: u32 = 15;
+pub(crate) const ENGRAM_CONFIDENCE_PERCENT_DIVISOR: u16 = 100;

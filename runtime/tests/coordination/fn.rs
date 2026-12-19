@@ -1580,3 +1580,177 @@ fn round10_coordination_coverage_expand_denied_default_tid_and_repair() {
     assert!(res.get_was_repaired());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn tool_search_fuses_sparse_engram_for_typos_cjk_and_preserves_exact_match_order() {
+    let tools: Vec<Value> = vec![
+        make_mock_tool_schema(
+            "mcp__github__create_issue",
+            "Create a GitHub issue in a repository",
+            json!({"title": {"type": "string"}, "repository": {"type": "string"}}),
+        ),
+        make_mock_tool_schema(
+            "mcp__github__list_repos",
+            "查询并检索GitHub代码仓库列表信息",
+            json!({"owner": {"type": "string"}}),
+        ),
+        make_mock_tool_schema(
+            "mcp__postgres__run_migration",
+            "Execute PostgreSQL database schema migration scripts",
+            json!({"database": {"type": "string"}, "migration": {"type": "string"}}),
+        ),
+        make_mock_tool_schema(
+            "mcp__voice__synthesize_speech",
+            "本地离线语音合成播报与音频转录工具",
+            json!({"text": {"type": "string"}}),
+        ),
+    ];
+    let exact_raw: String = ToolFilterOutcome::execute_tool_search(
+        &tools,
+        AgentCoordinationRole::Builder,
+        0,
+        &json!({"query": "mcp__github__create_issue"}),
+        &[],
+    );
+    let exact_val: Value = from_str(&exact_raw).expect("exact json");
+    assert_eq!(
+        exact_val["tools"][0]["name"],
+        Value::String("mcp__github__create_issue".to_string())
+    );
+    let typo_raw: String = ToolFilterOutcome::execute_tool_search(
+        &tools,
+        AgentCoordinationRole::Builder,
+        0,
+        &json!({"query": "postgreSQL datbase schem migraton"}),
+        &[],
+    );
+    let typo_val: Value = from_str(&typo_raw).expect("typo json");
+    assert!(typo_val["total_matches"].as_u64().unwrap_or(0) >= 1);
+    assert_eq!(
+        typo_val["tools"][0]["name"],
+        Value::String("mcp__postgres__run_migration".to_string())
+    );
+    let cjk_raw: String = ToolFilterOutcome::execute_tool_search(
+        &tools,
+        AgentCoordinationRole::Builder,
+        0,
+        &json!({"query": "离线语音合成转录"}),
+        &[],
+    );
+    let cjk_val: Value = from_str(&cjk_raw).expect("cjk json");
+    assert!(cjk_val["total_matches"].as_u64().unwrap_or(0) >= 1);
+    assert_eq!(
+        cjk_val["tools"][0]["name"],
+        Value::String("mcp__voice__synthesize_speech".to_string())
+    );
+    let miss_raw: String = ToolFilterOutcome::execute_tool_search(
+        &tools,
+        AgentCoordinationRole::Builder,
+        0,
+        &json!({"query": "zzzzqqqqxxxx9999"}),
+        &[],
+    );
+    let miss_val: Value = from_str(&miss_raw).expect("miss json");
+    assert_eq!(miss_val["total_matches"], Value::from(0));
+}
+
+#[test]
+fn blackboard_engram_guarded_publish_dedup_cjk_recall_and_grounded_precheck() {
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    assert!(bb.deduplicate_findings_batch(&[]).is_empty());
+    assert_eq!(
+        bb.deduplicate_findings_batch(&["cargo clippy zero warnings"]),
+        vec![false]
+    );
+    let unknown_before: GroundedPreCheckResult = bb.precheck_grounded_fact("rust_edition is ?");
+    assert_eq!(unknown_before.get_verdict(), GroundedVerdictKind::Unknown);
+    let (fact_one, conflict_one): (BlackboardFact, Option<String>) = bb.publish_fact_guarded(
+        "rust_edition".to_string(),
+        "2024".to_string(),
+        "builder-a".to_string(),
+    );
+    assert!(conflict_one.is_none());
+    assert_eq!(fact_one.get_key(), "rust_edition");
+    assert_eq!(fact_one.get_value(), "2024");
+    let (fact_same, conflict_same): (BlackboardFact, Option<String>) = bb.publish_fact_guarded(
+        "RUST_EDITION".to_string(),
+        "2024".to_string(),
+        "builder-a".to_string(),
+    );
+    assert!(conflict_same.is_none());
+    assert_eq!(fact_same.get_revision(), fact_one.get_revision());
+    assert!(
+        bb.check_claim_conflict("rust_edition", "is", "2024")
+            .is_none()
+    );
+    let pre_conflict: Option<String> = bb.check_claim_conflict("rust_edition", "is", "2021");
+    assert!(pre_conflict.is_some());
+    let grounded: GroundedPreCheckResult = bb.precheck_grounded_fact("rust_edition is ?");
+    assert_eq!(grounded.get_verdict(), GroundedVerdictKind::Grounded);
+    assert_eq!(grounded.get_answer(), "2024");
+    assert!(!grounded.get_citations().is_empty());
+    let _: BlackboardFact = bb.publish_fact(
+        "wasm_check",
+        "cargo check wasm32-unknown-unknown passes with bulk-memory target feature",
+        "ci-worker",
+    );
+    let _: BlackboardFact = bb.publish_fact(
+        "zh_audio",
+        "本地离线语音合成播报与麦克风音频转录配置已完成",
+        "voice-worker",
+    );
+    let _: BlackboardFact = bb.publish_fact(
+        "db_pool",
+        "postgresql connection pool size configured to sixteen workers",
+        "db-worker",
+    );
+    let dedup_flags: Vec<bool> = bb.deduplicate_findings_batch(&[
+        "cargo check wasm32-unknown-unknown passes with bulk-memory target feature",
+        "本地离线语音合成播报与麦克风音频转录配置已完成",
+        "unrelated kubernetes helm chart ingress controller tls renewal",
+        "rust_edition is 2021",
+        "   ",
+    ]);
+    assert_eq!(dedup_flags, vec![true, true, false, false, false]);
+    let cjk_relevant: Vec<BlackboardFact> = bb.relevant_facts("离线语音合成转录配置", 2);
+    assert!(!cjk_relevant.is_empty());
+    assert_eq!(cjk_relevant[0].get_key(), "zh_audio");
+    let en_relevant: Vec<BlackboardFact> = bb.relevant_facts("postgresql connection pool", 2);
+    assert!(!en_relevant.is_empty());
+    assert_eq!(en_relevant[0].get_key(), "db_pool");
+    assert!(bb.relevant_facts("anything", 0).is_empty());
+    let (_, conflict_two): (BlackboardFact, Option<String>) = bb.publish_fact_guarded(
+        "rust_edition".to_string(),
+        "2021".to_string(),
+        "builder-b".to_string(),
+    );
+    assert!(conflict_two.is_some());
+    let contradicted: GroundedPreCheckResult = bb.precheck_grounded_fact("rust_edition is ?");
+    assert_eq!(
+        contradicted.get_verdict(),
+        GroundedVerdictKind::Contradicted
+    );
+    assert!(!contradicted.get_conflict_detail().is_empty());
+    let (_, note_ok): (BlackboardFact, Option<String>) = bb.publish_fact_guarded(
+        "pref-note-1".to_string(),
+        "theme: dark".to_string(),
+        "ui-a".to_string(),
+    );
+    assert!(note_ok.is_none());
+    let (_, note_conflict): (BlackboardFact, Option<String>) = bb.publish_fact_guarded(
+        "pref-note-2".to_string(),
+        "theme = light".to_string(),
+        "ui-b".to_string(),
+    );
+    assert!(note_conflict.is_some());
+    bb.clear();
+    let after_clear: GroundedPreCheckResult = bb.precheck_grounded_fact("rust_edition is ?");
+    assert_eq!(after_clear.get_verdict(), GroundedVerdictKind::Unknown);
+    assert_eq!(
+        bb.deduplicate_findings_batch(&[
+            "cargo check wasm32-unknown-unknown passes with bulk-memory target feature"
+        ]),
+        vec![false]
+    );
+}

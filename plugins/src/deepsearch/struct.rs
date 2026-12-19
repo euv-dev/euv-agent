@@ -15,7 +15,7 @@ pub struct DeepSearchHit {
     pub(crate) snippet: String,
 }
 
-/// Aggregated search telemetry and ranked citations returned by [`run_workspace_deepsearch`].
+/// Aggregated search telemetry and ranked citations returned by [`DeepSearchPlugin`].
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct DeepSearchReport {
     /// Original query text evaluated.
@@ -32,6 +32,53 @@ pub struct DeepSearchReport {
     pub(crate) hits: Vec<DeepSearchHit>,
 }
 
+/// Cached workspace text file entry tracked by `(mtime_ms, byte_len)` for incremental DeepSearch.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub(crate) struct DeepSearchCachedFile {
+    /// Last observed file modification timestamp in Unix epoch milliseconds.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) mtime_ms: u64,
+    /// Last observed file length in bytes.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) byte_len: u64,
+    /// Cached UTF-8 file contents used for line-level scoring without re-reading unchanged files.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) content: String,
+}
+
+/// Incremental workspace file cache and sparse SDR router maintained by [`DeepSearchPlugin`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct DeepSearchWorkspaceCache {
+    /// Workspace root path currently indexed in this cache.
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) workspace_root: Option<PathBuf>,
+    /// Map from workspace-relative POSIX path to cached `(mtime_ms, byte_len, content)`.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) files: HashMap<String, DeepSearchCachedFile>,
+    /// Ordered list of tracked workspace-relative POSIX paths matching deterministic traversal order.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) ordered_paths: Vec<String>,
+    /// File-level sparse SDR index accelerating coarse file candidate recall.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) router: SparseIndexRouter,
+}
+
 /// Optional first-party plugin owning Multi-Source DeepSearch and Evidence Synthesis.
 #[derive(Clone, Data, Debug)]
 pub struct DeepSearchPlugin {
@@ -40,4 +87,10 @@ pub struct DeepSearchPlugin {
     /// Most recent synthesized report retained for sidebar inspection.
     #[get(skip)]
     pub(crate) last_report: Option<DeepSearchReport>,
+    /// Incremental `(mtime_ms, byte_len)`-cached workspace index and sparse SDR file router.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) cache: DeepSearchWorkspaceCache,
 }

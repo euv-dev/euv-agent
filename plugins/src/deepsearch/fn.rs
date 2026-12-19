@@ -154,15 +154,38 @@ pub(crate) fn deduplicate_and_rank_hits(
     ranked
 }
 
-/// Recursively collects readable workspace files up to [`DEEPSEARCH_MAX_FILES_SCANNED`] on native targets.
+/// Extracts a file modification timestamp in Unix epoch milliseconds from filesystem metadata.
+///
+/// # Arguments
+///
+/// - `&Metadata` - Filesystem metadata for a candidate workspace file.
+///
+/// # Returns
+///
+/// - `u64` - Modification timestamp in milliseconds since `UNIX_EPOCH` (`0` if unavailable).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn file_mtime_epoch_ms(meta: &Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|stamp: SystemTime| stamp.duration_since(UNIX_EPOCH).ok())
+        .map(|elapsed: Duration| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Recursively collects readable workspace files and `(mtime_ms, byte_len)` metadata up to [`DEEPSEARCH_MAX_FILES_SCANNED`] on native targets.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Workspace root directory.
 /// - `&Path` - Current directory being traversed.
-/// - `&mut Vec<(String, PathBuf)>` - Output vector of `(relative_posix_path, full_path)` pairs.
+/// - `&mut Vec<(String, PathBuf, u64, u64)>` - Output vector of `(relative_posix_path, full_path, mtime_ms, byte_len)` tuples.
 #[cfg(not(target_arch = "wasm32"))]
-fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+fn collect_workspace_files_with_meta(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, PathBuf, u64, u64)>,
+) {
     if out.len() >= DEEPSEARCH_MAX_FILES_SCANNED {
         return;
     }
@@ -185,13 +208,15 @@ fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathB
             .unwrap_or_default();
         if path.is_dir() {
             if !SKIPPED_DIR_NAMES.contains(&name.as_str()) {
-                collect_workspace_files(root, &path, out);
+                collect_workspace_files_with_meta(root, &path, out);
             }
             continue;
         }
         if let Ok(meta) = fs::metadata(&path)
             && meta.len() <= DEEPSEARCH_MAX_FILE_BYTES
         {
+            let mtime_ms: u64 = file_mtime_epoch_ms(&meta);
+            let byte_len: u64 = meta.len();
             let rel: String = path
                 .strip_prefix(root)
                 .map(|p: &Path| {
@@ -201,55 +226,121 @@ fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathB
                         .join(PATH_SEPARATOR)
                 })
                 .unwrap_or_else(|_| name);
-            out.push((rel, path));
+            out.push((rel, path, mtime_ms, byte_len));
         }
     }
 }
 
-/// Executes a multi-file workspace DeepSearch with scoring, deduplication, and evidence synthesis on native targets.
+/// Incrementally synchronizes `cache` with `workspace_root`, re-reading only new or modified files and pruning deleted paths.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Workspace root directory to scan.
-/// - `&str` - User or LLM search query.
-/// - `usize` - Maximum number of deduplicated hits to return.
-///
-/// # Returns
-///
-/// - `DeepSearchReport` - Complete DeepSearch telemetry and ranked evidence citations.
+/// - `&mut DeepSearchWorkspaceCache` - Incremental workspace file cache and sparse SDR router.
+/// - `&Path` - Workspace root directory to synchronize.
 #[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub(crate) fn run_workspace_deepsearch(
-    workspace_root: &Path,
-    query: &str,
-    max_results: usize,
-) -> DeepSearchReport {
-    let trimmed: String = query.trim().to_string();
-    let query_lower: String = trimmed.to_ascii_lowercase();
-    let terms: Vec<String> = tokenize_deepsearch_query(&trimmed);
-    let limit: usize = max_results.max(1);
-    if terms.is_empty() {
-        return DeepSearchReport::new(trimmed, terms, 0, 0, Vec::new());
+pub(crate) fn sync_deepsearch_cache(cache: &mut DeepSearchWorkspaceCache, workspace_root: &Path) {
+    let same_root: bool = {
+        let DeepSearchWorkspaceCache {
+            workspace_root: current_root,
+            ..
+        } = cache;
+        current_root.as_deref() == Some(workspace_root)
+    };
+    if !same_root {
+        cache.get_mut_files().clear();
+        cache.get_mut_ordered_paths().clear();
+        cache.get_mut_router().clear();
+        let _: &mut DeepSearchWorkspaceCache =
+            cache.set_workspace_root(Some(workspace_root.to_path_buf()));
     }
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    collect_workspace_files(workspace_root, workspace_root, &mut files);
-    let mut scanned: usize = 0;
-    let mut raw_hits: Vec<DeepSearchHit> = Vec::new();
-    for (rel_path, full_path) in files.iter() {
-        let bytes: Vec<u8> = match fs::read(full_path) {
+    let mut discovered: Vec<(String, PathBuf, u64, u64)> = Vec::new();
+    collect_workspace_files_with_meta(workspace_root, workspace_root, &mut discovered);
+    let live_paths: HashSet<String> = discovered
+        .iter()
+        .map(|item: &(String, PathBuf, u64, u64)| item.0.clone())
+        .collect();
+    let stale_paths: Vec<String> = cache
+        .get_files()
+        .keys()
+        .filter(|path: &&String| !live_paths.contains(*path))
+        .cloned()
+        .collect();
+    for stale in stale_paths.into_iter() {
+        let _: Option<DeepSearchCachedFile> = cache.get_mut_files().remove(&stale);
+        let _: bool = cache.get_mut_router().remove(&stale);
+    }
+    let mut ordered_paths: Vec<String> = Vec::with_capacity(discovered.len());
+    for (rel_path, full_path, mtime_ms, byte_len) in discovered.into_iter() {
+        let unchanged: bool =
+            cache
+                .get_files()
+                .get(&rel_path)
+                .is_some_and(|cached: &DeepSearchCachedFile| {
+                    cached.get_mtime_ms() == mtime_ms && cached.get_byte_len() == byte_len
+                });
+        if unchanged {
+            ordered_paths.push(rel_path);
+            continue;
+        }
+        let bytes: Vec<u8> = match fs::read(&full_path) {
             Ok(data) => data,
-            Err(_) => continue,
+            Err(_) => {
+                let _: Option<DeepSearchCachedFile> = cache.get_mut_files().remove(&rel_path);
+                let _: bool = cache.get_mut_router().remove(&rel_path);
+                continue;
+            }
         };
         if bytes.contains(&0) {
+            let _: Option<DeepSearchCachedFile> = cache.get_mut_files().remove(&rel_path);
+            let _: bool = cache.get_mut_router().remove(&rel_path);
             continue;
         }
         let text: String = match String::from_utf8(bytes) {
             Ok(valid) => valid,
-            Err(_) => continue,
+            Err(_) => {
+                let _: Option<DeepSearchCachedFile> = cache.get_mut_files().remove(&rel_path);
+                let _: bool = cache.get_mut_router().remove(&rel_path);
+                continue;
+            }
         };
-        scanned = scanned.saturating_add(1);
-        for (idx, line) in text.lines().enumerate() {
-            let score: u32 = score_deepsearch_line(rel_path, line, &query_lower, &terms);
+        let indexed_doc: String = format!("{rel_path}\n{text}");
+        cache.get_mut_router().upsert(&rel_path, &indexed_doc);
+        let cached_entry: DeepSearchCachedFile =
+            DeepSearchCachedFile::new(mtime_ms, byte_len, text);
+        let _: Option<DeepSearchCachedFile> =
+            cache.get_mut_files().insert(rel_path.clone(), cached_entry);
+        ordered_paths.push(rel_path);
+    }
+    let _: &mut DeepSearchWorkspaceCache = cache.set_ordered_paths(ordered_paths);
+}
+
+/// Scores every line across `candidate_paths` in `cache` against `query_lower` and `terms`.
+///
+/// # Arguments
+///
+/// - `&DeepSearchWorkspaceCache` - Synchronized workspace text cache.
+/// - `&[String]` - Workspace-relative POSIX paths to scan.
+/// - `&str` - Lowercase full query string.
+/// - `&[String]` - Deduplicated lowercase query terms.
+///
+/// # Returns
+///
+/// - `Vec<DeepSearchHit>` - Unsorted raw line hits discovered in `candidate_paths`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn score_paths_from_cache(
+    cache: &DeepSearchWorkspaceCache,
+    candidate_paths: &[String],
+    query_lower: &str,
+    terms: &[String],
+) -> Vec<DeepSearchHit> {
+    let mut raw_hits: Vec<DeepSearchHit> = Vec::new();
+    for rel_path in candidate_paths.iter() {
+        let Some(cached) = cache.get_files().get(rel_path) else {
+            continue;
+        };
+        for (idx, line) in cached.get_content().lines().enumerate() {
+            let score: u32 = score_deepsearch_line(rel_path, line, query_lower, terms);
             if score > 0 {
                 let snippet: String = normalize_evidence_snippet(line);
                 if !snippet.is_empty() {
@@ -263,9 +354,58 @@ pub(crate) fn run_workspace_deepsearch(
             }
         }
     }
+    raw_hits
+}
+
+/// Evaluates a DeepSearch query against cached files using a coarse sparse shortlist with zero-regression full fallback.
+///
+/// # Arguments
+///
+/// - `&DeepSearchWorkspaceCache` - Synchronized workspace cache.
+/// - `&str` - User or LLM search query.
+/// - `Option<&[SparseSearchHit]>` - Optional coarse file-level recall shortlist from [`SparseIndexRouter`].
+/// - `usize` - Maximum number of deduplicated hits to return.
+///
+/// # Returns
+///
+/// - `DeepSearchReport` - Complete DeepSearch telemetry and ranked evidence citations.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn scan_cached_files_for_query(
+    cache: &DeepSearchWorkspaceCache,
+    query: &str,
+    shortlist: Option<&[SparseSearchHit]>,
+    max_results: usize,
+) -> DeepSearchReport {
+    let trimmed: String = query.trim().to_string();
+    let query_lower: String = trimmed.to_ascii_lowercase();
+    let terms: Vec<String> = tokenize_deepsearch_query(&trimmed);
+    let limit: usize = max_results.max(1);
+    if terms.is_empty() {
+        return DeepSearchReport::new(trimmed, terms, 0, 0, Vec::new());
+    }
+    let total_tracked: usize = cache.get_ordered_paths().len();
+    let mut shortlisted_paths: Vec<String> = Vec::new();
+    let mut seen_shortlist: HashSet<String> = HashSet::new();
+    if let Some(hits) = shortlist {
+        for hit in hits.iter() {
+            let path_id: &String = hit.get_id();
+            if cache.get_files().contains_key(path_id) && seen_shortlist.insert(path_id.clone()) {
+                shortlisted_paths.push(path_id.clone());
+            }
+        }
+    }
+    let mut raw_hits: Vec<DeepSearchHit> = if shortlisted_paths.is_empty() {
+        Vec::new()
+    } else {
+        score_paths_from_cache(cache, &shortlisted_paths, &query_lower, &terms)
+    };
+    if shortlisted_paths.is_empty() || raw_hits.is_empty() {
+        raw_hits = score_paths_from_cache(cache, cache.get_ordered_paths(), &query_lower, &terms);
+    }
     let raw_count: usize = raw_hits.len();
     let hits: Vec<DeepSearchHit> = deduplicate_and_rank_hits(raw_hits, limit);
-    DeepSearchReport::new(trimmed, terms, scanned, raw_count, hits)
+    DeepSearchReport::new(trimmed, terms, total_tracked, raw_count, hits)
 }
 
 /// Returns a safe zero-I/O [`DeepSearchReport`] on WebAssembly where local filesystem traversal is unavailable.
@@ -281,7 +421,7 @@ pub(crate) fn run_workspace_deepsearch(
 /// - `DeepSearchReport` - Clean empty-scan report on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub(crate) fn run_workspace_deepsearch(
+pub(crate) fn run_workspace_deepsearch_wasm_stub(
     workspace_root: &Path,
     query: &str,
     max_results: usize,

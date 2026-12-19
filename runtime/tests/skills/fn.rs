@@ -642,3 +642,105 @@ fn shallow_git_skill_fetch_rejects_invalid_dangerous_and_failed_loopback_urls() 
     let _: Result<TcpStream, io::Error> = TcpStream::connect(addr);
     let _: bool = handle.join().is_ok();
 }
+
+#[test]
+fn query_routed_skill_catalog_boosts_relevant_skills_within_token_budget() {
+    let usage_empty: SkillUsageStore = SkillUsageStore::default();
+    assert!(
+        DotAgentsSkillStore::format_query_routed_skill_catalog(
+            &[],
+            &usage_empty,
+            1_700_000_000,
+            16_000,
+            Some("kubernetes"),
+        )
+        .is_empty()
+    );
+    let mut always_on: SkillMetadata = SkillMetadata::new(
+        "core-rules".to_string(),
+        "core-rules".to_string(),
+        "Global coding conventions for workspace".to_string(),
+        AgentRuleVendor::Codex,
+        RuleScope::WorkspaceRoot,
+        "/ws/AGENTS.md".to_string(),
+    );
+    let _: &mut SkillMetadata = always_on.set_activation(RuleActivationKind::AlwaysOn);
+    let heavy_unrelated: SkillMetadata = SkillMetadata::new(
+        "aaa-finance".to_string(),
+        "aaa-finance".to_string(),
+        "Quarterly ledger accounting reconciliation invoice payroll tax reporting audit workflow details"
+            .to_string(),
+        AgentRuleVendor::AgentSkills,
+        RuleScope::WorkspaceRoot,
+        "/ws/.agents/skills/aaa-finance/SKILL.md".to_string(),
+    );
+    let k8s_skill: SkillMetadata = SkillMetadata::new(
+        "zzz-k8s".to_string(),
+        "zzz-k8s".to_string(),
+        "Kubernetes helm chart cluster rollout pod readiness verification".to_string(),
+        AgentRuleVendor::AgentSkills,
+        RuleScope::WorkspaceRoot,
+        "/ws/.agents/skills/zzz-k8s/SKILL.md".to_string(),
+    );
+    let cjk_skill: SkillMetadata = SkillMetadata::new(
+        "zzz-db-zh".to_string(),
+        "zzz-db-zh".to_string(),
+        "数据库性能调优慢查询索引分析与连接池排障手册".to_string(),
+        AgentRuleVendor::AgentSkills,
+        RuleScope::WorkspaceRoot,
+        "/ws/.agents/skills/zzz-db-zh/SKILL.md".to_string(),
+    );
+    let discovered: Vec<SkillMetadata> = vec![heavy_unrelated, k8s_skill, cjk_skill, always_on];
+    let mut usage: SkillUsageStore = SkillUsageStore::default();
+    usage.record_use("aaa-finance", 1_700_000_000);
+    usage.record_use("aaa-finance", 1_700_000_001);
+    let baseline: Vec<String> = DotAgentsSkillStore::format_budgeted_skill_catalog(
+        &discovered,
+        &usage,
+        1_700_000_010,
+        4_000,
+    );
+    let routed_none: Vec<String> = DotAgentsSkillStore::format_query_routed_skill_catalog(
+        &discovered,
+        &usage,
+        1_700_000_010,
+        4_000,
+        None,
+    );
+    let routed_blank: Vec<String> = DotAgentsSkillStore::format_query_routed_skill_catalog(
+        &discovered,
+        &usage,
+        1_700_000_010,
+        4_000,
+        Some("   "),
+    );
+    assert_eq!(routed_none, baseline);
+    assert_eq!(routed_blank, baseline);
+    let routed_en: Vec<String> = DotAgentsSkillStore::format_query_routed_skill_catalog(
+        &discovered,
+        &usage,
+        1_700_000_010,
+        5_000,
+        Some("kubernetes helm rollout"),
+    );
+    assert_eq!(routed_en.len(), discovered.len());
+    assert!(routed_en[0].contains("core-rules"));
+    assert!(routed_en[1].contains("zzz-k8s"));
+    assert!(routed_en[1].contains("Kubernetes helm chart"));
+    assert!(
+        routed_en
+            .iter()
+            .any(|line: &String| line.contains("aaa-finance"))
+    );
+    let routed_cjk: Vec<String> = DotAgentsSkillStore::format_query_routed_skill_catalog(
+        &discovered,
+        &usage,
+        1_700_000_010,
+        5_000,
+        Some("数据库性能调优索引分析"),
+    );
+    assert_eq!(routed_cjk.len(), discovered.len());
+    assert!(routed_cjk[0].contains("core-rules"));
+    assert!(routed_cjk[1].contains("zzz-db-zh"));
+    assert!(routed_cjk[1].contains("数据库性能调优"));
+}

@@ -24,6 +24,8 @@ tokio = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
+sparse-engram = { workspace = true }
+sparse-engram-gpu = { workspace = true }
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 http-request = { workspace = true }

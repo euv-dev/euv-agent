@@ -12,6 +12,7 @@ mod history_multiselect;
 mod i18n;
 mod live_sync_qr_isolation;
 mod overlay_layering;
+mod palette_nl;
 mod perf;
 mod plugins_e2e;
 mod privacy_export;
