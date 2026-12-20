@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "استعادة المدمج",
   "settings.upd_btn_open_release": "فتح الإصدار",
   "settings.upd_slot_fallback": "يعمل بالوحدة المدمجة (لا يوجد WASM محدّث محمّل).",
+  "settings.update_effective_version": "الإصدار النشط",
+  "settings.update_rollback_wasm": "العودة إلى WASM السابق",
+  "settings.update_restore_builtin": "استعادة الإصدار المدمج",
   "shell.upd_downloading": "تنزيل",
   "shell.upd_verifying": "تحقق",
   "chat.tab_snapshots": "اللقطات",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "أدخل مجلد إضافة محلي أو مسار plugin.json أولاً.",
   "plugins.err_empty_json": "الصق بيان plugin.json أو اختر قالباً تجريبياً أولاً.",
   "plugins.a11y_locked_core": "{name} إضافة أساسية مطلوبة ولا يمكن تعطيلها",
+  "plugins.pin_sidebar": "إظهار في الشريط الجانبي",
+  "plugins.pin_sidebar_a11y": "تبديل إظهار {name} في الشريط الجانبي",
   "progressive.empty_desc": "يفحص ~/.gemini/config/skills و~/.agents/skills و~/.claude/skills و~/.codex/skills ومساحة العمل .agents/skills وAGENTS.md وCLAUDE.md (0 مدمج).",
   "progressive.mcp_empty_desc": "يفحص .mcp.json/.cursor/mcp.json/.vscode/mcp.json ومسارات المستخدم ~/.gemini/antigravity/mcp_config.json و~/.claude.json و~/.cursor/mcp.json و~/.codex/config.toml (للقراءة فقط).",
   "progressive.files_header": "موارد المهارة",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "يجب أن يبدأ رابط A2A بـ http:// أو https:// ويتضمن مضيفاً صالحاً.",
   "runtime_err.a2a_unauthorized": "غير مصرّح: رمز Bearer مفقود أو غير صالح.",
   "runtime_err.subagent_no_model": "لا يوجد ملف تعريف نموذج مُعدّ لتنفيذ الوكيل الفرعي.",
-  "runtime_err.subagent_not_found": "لم يتم العثور على ملف تعريف الوكيل الفرعي."
+  "runtime_err.subagent_not_found": "لم يتم العثور على ملف تعريف الوكيل الفرعي.",
+  "history.expand_subagents": "توسيع {count} من محادثات الوكلاء الفرعيين",
+  "history.collapse_subagents": "طي {count} من محادثات الوكلاء الفرعيين"
 }

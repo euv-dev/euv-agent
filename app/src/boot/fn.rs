@@ -160,6 +160,7 @@ pub(crate) fn create_agent_app_with_viewport(
         (created_app, created_state)
     };
     state.bind_dynamic_hub(app.get_dynamic_hub().clone());
+    wire_agent_guest_hot_swap(&mut app, &state);
     AgentClientState::install_release_update_http_handler();
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
@@ -170,6 +171,26 @@ pub(crate) fn create_agent_app_with_viewport(
         }
     });
     Ok((app, state))
+}
+
+/// Wires `GuestHotSwapManager` and native `AgentHotSwapStateV1` snapshot/restore hooks onto `app`.
+///
+/// # Arguments
+///
+/// - `&mut App` - Agent client application host.
+/// - `&AgentClientState` - Shared reactive client state owning the hot-swap manager.
+pub(crate) fn wire_agent_guest_hot_swap(app: &mut App, state: &AgentClientState) {
+    app.enable_guest_hot_swap(Rc::clone(state.get_guest_hot_swap()));
+    let state_snap: AgentClientState = state.clone();
+    let state_restore: AgentClientState = state.clone();
+    app.set_native_state_hooks(
+        Rc::new(move || -> GuestSwapEnvelope { state_snap.snapshot_hot_swap_envelope() }),
+        Rc::new(
+            move |envelope: GuestSwapEnvelope| -> Result<(), GuestAbiError> {
+                state_restore.restore_hot_swap_envelope(&envelope)
+            },
+        ),
+    );
 }
 
 /// Builds an `euv` [`App`] and [`AgentClientState`] emulating an explicit Desktop or Mobile [`PlatformKind`] from `spec`.
@@ -272,6 +293,7 @@ pub(crate) fn create_agent_app_for_platform_with_options(
         )
     };
     state.bind_dynamic_hub(app.get_dynamic_hub().clone());
+    wire_agent_guest_hot_swap(&mut app, &state);
     AgentClientState::install_release_update_http_handler();
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
@@ -373,15 +395,19 @@ pub(crate) fn create_agent_app_for_mobile_host(
                 }
             },
         );
+        #[cfg(not(target_os = "android"))]
         VoiceEngineHandle::register_platform_audio_output_route_hooks(
             None,
             Some(Arc::new(|route: AudioOutputRoute| {
-                let _: bool = SystemCapabilities::dispatch_native_action(
+                if SystemCapabilities::dispatch_native_action(
                     NATIVE_ACTION_SET_AUDIO_ROUTE,
                     route.as_wire_str(),
                     "",
-                );
-                Some(route)
+                ) {
+                    Some(route)
+                } else {
+                    None
+                }
             })),
         );
     }

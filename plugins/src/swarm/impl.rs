@@ -280,7 +280,7 @@ impl SwarmPlugin {
                         CALLOUT_AGENT_TITLE,
                         ERR_MISSING_AGENT_NAME.to_string(),
                         DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_SWARM),
+                        None,
                     );
                 };
                 let role: String = parts.next().unwrap_or(SWARM_DEFAULT_ROLE).to_string();
@@ -311,7 +311,7 @@ impl SwarmPlugin {
                         CALLOUT_AGENT_TITLE,
                         format!("Added @{} ({})", clean.get_name(), clean.get_role()),
                         DynamicTone::Success,
-                        Some(VIEW_ID_BUILTIN_SWARM),
+                        None,
                     ),
                     I18N_PLUGIN_REPLY_SWARM_ADDED,
                     &[
@@ -370,7 +370,7 @@ impl SwarmPlugin {
                         CALLOUT_AGENT_TITLE,
                         ERR_MISSING_COLLAB_ARGS.to_string(),
                         DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_SWARM),
+                        None,
                     );
                 };
                 let goal: String = parts.collect::<Vec<&str>>().join(" ");
@@ -381,7 +381,7 @@ impl SwarmPlugin {
                         CALLOUT_AGENT_TITLE,
                         ERR_MISSING_COLLAB_ARGS.to_string(),
                         DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_SWARM),
+                        None,
                     );
                 }
                 let targets: Vec<String> = targets_raw
@@ -428,7 +428,7 @@ impl SwarmPlugin {
                         CALLOUT_AGENT_TITLE,
                         format!("Targets: {mention_prefix}\nGoal: {goal}"),
                         DynamicTone::Primary,
-                        Some(VIEW_ID_BUILTIN_SWARM),
+                        None,
                     ),
                     I18N_PLUGIN_REPLY_SWARM_COLLAB,
                     &[(I18N_ARG_TEXT, board_text.as_str())],
@@ -465,7 +465,7 @@ impl SwarmPlugin {
                         CALLOUT_AGENT_TITLE,
                         ERR_MISSING_TASK_ID.to_string(),
                         DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_SWARM),
+                        None,
                     );
                 };
                 let cancelled: bool = self.get_scheduler().cancel_task(task_id);
@@ -484,7 +484,7 @@ impl SwarmPlugin {
                         } else {
                             DynamicTone::Warning
                         },
-                        Some(VIEW_ID_BUILTIN_SWARM),
+                        None,
                     ),
                     if cancelled {
                         I18N_PLUGIN_REPLY_SWARM_CANCELLED

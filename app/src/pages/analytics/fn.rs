@@ -198,7 +198,6 @@ fn mount_analytics_kpi_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
-        Paint::Shadow(geo.get_shadow_sm())
         Layout::Overflow(Overflow::Hidden)
     };
     let label_owned: String = label.to_string();
@@ -567,7 +566,6 @@ fn mount_token_trend_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
-        Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
         Layout::Overflow(Overflow::Hidden)
     };
@@ -827,7 +825,6 @@ fn mount_activity_heatmap_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
-        Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
         Layout::Overflow(Overflow::Hidden)
     };
@@ -927,7 +924,6 @@ fn mount_model_distribution_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
-        Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
         Layout::Overflow(Overflow::Hidden)
     };
@@ -1184,7 +1180,6 @@ fn mount_sessions_breakdown_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
-        Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
         Layout::Overflow(Overflow::Hidden)
     };

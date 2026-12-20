@@ -304,24 +304,39 @@ pub(crate) const VOICE_AVFOUNDATION_RETRYABLE_PATTERNS: [&str; 6] = [
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) const VOICE_FFMPEG_INPUT_MACOS_DEFAULT: &str = ":default";
 
-/// Maximum wait duration in milliseconds when probing macOS AVFoundation devices with `ffmpeg -list_devices`.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+/// Maximum wait duration in milliseconds when probing capture devices with `ffmpeg -list_devices`.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_LIST_TIMEOUT_MS: u64 = 3_000;
 
-/// Polling interval in milliseconds while awaiting `ffmpeg -list_devices` exit on macOS.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+/// Polling interval in milliseconds while awaiting `ffmpeg -list_devices` exit.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_LIST_POLL_MS: u64 = 15;
 
 /// CLI flag passed to `ffmpeg` to suppress the startup version banner during device discovery.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_ARG_HIDE_BANNER: &str = "-hide_banner";
 
-/// CLI flag passed to `ffmpeg` to enumerate AVFoundation capture devices.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+/// CLI flag passed to `ffmpeg` to enumerate OS capture devices.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_ARG_LIST_DEVICES: &str = "-list_devices";
 
 /// Boolean value enabling `ffmpeg -list_devices`.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_VAL_TRUE: &str = "true";
 
 /// Diagnostic returned when `ffmpeg -list_devices` hangs past [`VOICE_FFMPEG_LIST_TIMEOUT_MS`] on macOS.
@@ -440,9 +455,6 @@ pub(crate) const VOICE_FFMPEG_INPUT_LINUX: &str = "default";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 pub(crate) const VOICE_FFMPEG_FMT_WIN: &str = "dshow";
-
-#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
-pub(crate) const VOICE_FFMPEG_INPUT_WIN: &str = "audio=default";
 
 #[cfg(all(
     not(target_arch = "wasm32"),
@@ -970,3 +982,40 @@ pub(crate) const VOICE_WAV_DATA_CHUNK: &[u8; 4] = b"data";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_WAV_INVALID: &str =
     "audio file is not a valid PCM16 RIFF/WAVE stream for in-process STT";
+
+/// Lowercase header identifying the Windows DirectShow audio device section in `ffmpeg -list_devices` output.
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) const VOICE_DSHOW_AUDIO_HDR: &str = "directshow audio devices";
+
+/// Lowercase header identifying the Windows DirectShow video device section in `ffmpeg -list_devices` output.
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) const VOICE_DSHOW_VIDEO_HDR: &str = "directshow video devices";
+
+/// Lowercase inline tag identifying audio capture endpoints in newer `ffmpeg -f dshow -list_devices` listings.
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) const VOICE_DSHOW_AUDIO_TAG: &str = "(audio)";
+
+/// DirectShow input prefix prepended to enumerated Windows microphone device names.
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) const VOICE_DSHOW_INPUT_PREFIX: &str = "audio=";
+
+/// Dummy input argument passed to `ffmpeg -f dshow -list_devices true -i dummy` on Windows.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_DSHOW_DUMMY_INPUT: &str = "dummy";
+
+/// Actionable diagnostic returned when Windows DirectShow enumerates zero live microphones.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const ERR_VOICE_WINDOWS_NO_MIC: &str = "no Windows DirectShow microphone input found (check Windows microphone privacy settings and connected audio input)";
+
+/// Poll interval in milliseconds while monitoring native mobile TTS playback during Voice Call.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_NATIVE_TTS_POLL_MS: u64 = 40;
+
+/// PowerShell query listing active Windows audio endpoints to classify Bluetooth or wired headset output routing.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) const VOICE_PS_DEFAULT_AUDIO_PROBE: &str = "Get-PnpDevice -Class AudioEndpoint -Status OK -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FriendlyName";
+
+/// Diagnostic returned when live native PCM microphone capture is requested without a registered host hook.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_VOICE_NATIVE_PCM_HOOK_MISSING: &str =
+    "native live microphone PCM capture hook is not registered on this host";

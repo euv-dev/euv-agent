@@ -1034,8 +1034,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             (runtime_trim.to_string(), runtime_is_err)
         } else if runtime_trim.is_empty() || studio_trim == runtime_trim {
             (studio_trim.to_string(), studio_is_err)
-        } else if runtime_is_err && !studio_is_err {
-            (runtime_trim.to_string(), true)
         } else {
             (
                 format!("{studio_trim} · {runtime_trim}"),
@@ -1261,7 +1259,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             bind_children: build_catalog
         }
     };
-    let voice_cfg_open: Signal<bool> = Signal::new(false);
+    let voice_cfg_open: Signal<bool> = state.get_plugin_voice_cfg_open();
     let voice_cfg_body: NodeId = mount_voice_config_plugin_section(state, live_tok);
     let voice_cfg_collapse: NodeId = view! {
         EuvCollapsible {
@@ -1641,7 +1639,7 @@ fn mount_minimal_replay_view(
     let (_, card_pad, gap_px): (f32, f32, f32) =
         resolve_pui_density_metrics(init_prefs.get_density());
     let card_radius: f32 = resolve_pui_card_radius(geo, init_prefs.get_corner_radius());
-    let record_open: Signal<bool> = Signal::new(false);
+    let record_open: Signal<bool> = state.get_plugin_record_open();
     let suite_sig: Signal<String> = Signal::new(String::new());
     let score_sig: Signal<String> = Signal::new(PUI_RPL_DEFAULT_SCORE.to_string());
     let title_style: Style = style! {
@@ -2184,10 +2182,19 @@ pub(crate) fn render_plugin_view(
                 }
             };
             let ctx: Context = Context::current();
+            let threads_ana_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
+            let streaming_ana_sig: Signal<bool> = state.get_composer_streaming();
+            let runs_ana_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
+                state.get_thread_run_states();
+            let locale_ana_sig: Signal<AppLocale> = state.get_active_locale();
             let (ana_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 watch!(move || {
                     let _: AnalyticsGranularity = gran_sig.get();
                     let _: Option<String> = filter_sig.get();
+                    threads_ana_sig.track();
+                    streaming_ana_sig.track();
+                    runs_ana_sig.track();
+                    locale_ana_sig.track();
                     st_watch.refresh_analytics_snapshot();
                 })
             });
@@ -2253,40 +2260,67 @@ pub(crate) fn render_dynamic_plugin_view(
     view_id: &str,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-    let snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
-    let matched: Option<(PluginStatusSnapshot, PluginViewSpec)> =
-        snaps.into_iter().find_map(|snap: PluginStatusSnapshot| {
-            let found_view: Option<PluginViewSpec> = snap
-                .get_manifest()
-                .get_views()
-                .iter()
-                .find(|v: &&PluginViewSpec| v.get_id().as_str() == view_id)
-                .cloned();
-            found_view.map(|view_spec: PluginViewSpec| (snap, view_spec))
-        });
-    let Some((snap, view_spec)) = matched else {
-        return view! {
-            ChatPanel {
-                state: state.clone()
-                tokens: live_tok
-                is_compact: false
-                vp_height: PUI_FALLBACK_VP_HEIGHT_PX
-            }
+    let snaps_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let loc_sig: Signal<AppLocale> = state.get_active_locale();
+    let st_dyn: AgentClientState = state.clone();
+    let target_vid: String = view_id.to_string();
+    let build_dyn_view = move || -> Vec<NodeId> {
+        let _: AppLocale = loc_sig.get();
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let snaps: Vec<PluginStatusSnapshot> = snaps_sig.get();
+        let matched: Option<(PluginStatusSnapshot, PluginViewSpec)> =
+            snaps.into_iter().find_map(|snap: PluginStatusSnapshot| {
+                let found_view: Option<PluginViewSpec> = snap
+                    .get_manifest()
+                    .get_views()
+                    .iter()
+                    .find(|v: &&PluginViewSpec| v.get_id().as_str() == target_vid.as_str())
+                    .cloned();
+                found_view.map(|view_spec: PluginViewSpec| (snap, view_spec))
+            });
+        let Some((snap, view_spec)) = matched else {
+            return vec![view! {
+                ChatPanel {
+                    state: st_dyn.clone()
+                    tokens: live_tok
+                    is_compact: false
+                    vp_height: PUI_FALLBACK_VP_HEIGHT_PX
+                }
+            }];
         };
+        let plugin_id: String = snap.get_manifest().get_id().clone();
+        let default_blocks: Vec<DynamicUiBlock> = view_spec.get_default_blocks().clone();
+        let child: NodeId = match target_vid.as_str() {
+            VIEW_ID_DEEPSEARCH => {
+                mount_minimal_deepsearch_view(&st_dyn, plugin_id, default_blocks, live_tok)
+            }
+            VIEW_ID_COMPUTER_USE => {
+                mount_minimal_computer_use_view(&st_dyn, plugin_id, default_blocks, live_tok)
+            }
+            VIEW_ID_MEMORY => {
+                mount_minimal_memory_view(&st_dyn, plugin_id, default_blocks, live_tok)
+            }
+            VIEW_ID_REPLAY => {
+                mount_minimal_replay_view(&st_dyn, plugin_id, default_blocks, live_tok)
+            }
+            _ => mount_external_dynamic_plugin_view(&snap, &view_spec, &st_dyn, live_tok),
+        };
+        vec![child]
     };
-    let plugin_id: String = snap.get_manifest().get_id().clone();
-    let default_blocks: Vec<DynamicUiBlock> = view_spec.get_default_blocks().clone();
-    match view_id {
-        VIEW_ID_DEEPSEARCH => {
-            mount_minimal_deepsearch_view(state, plugin_id, default_blocks, live_tok)
+    let host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Layout::Overflow(Overflow::Hidden)
+    };
+    view! {
+        column {
+            style: host_style
+            bind_children: build_dyn_view
         }
-        VIEW_ID_COMPUTER_USE => {
-            mount_minimal_computer_use_view(state, plugin_id, default_blocks, live_tok)
-        }
-        VIEW_ID_MEMORY => mount_minimal_memory_view(state, plugin_id, default_blocks, live_tok),
-        VIEW_ID_REPLAY => mount_minimal_replay_view(state, plugin_id, default_blocks, live_tok),
-        _ => mount_external_dynamic_plugin_view(&snap, &view_spec, state, live_tok),
     }
 }
 

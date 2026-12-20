@@ -7,6 +7,12 @@ pub type AudioRouteQueryHook = Arc<dyn Fn() -> Option<AudioOutputRoute> + Send +
 pub type AudioRouteSetHook =
     Arc<dyn Fn(AudioOutputRoute) -> Option<AudioOutputRoute> + Send + Sync>;
 
+/// Pluggable string-based platform callback querying the active OS audio output route wire tag (`"bluetooth"`, `"headphones"`, `"earpiece"`, `"speaker"`).
+pub type AudioRouteStrQueryHook = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// Pluggable string-based platform callback switching the active OS audio output route wire tag and returning the resulting tag.
+pub type AudioRouteStrSetHook = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// Pluggable mobile/host callback playing a synthesized audio file on platforms without CLI players (Android/iOS).
 pub type NativeAudioPlaybackHook = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
@@ -21,6 +27,15 @@ pub type NativeTtsIsSpeakingHook = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Pluggable mobile/host callback transcribing a local WAV/audio file using OS speech recognition (`SFSpeechRecognizer` / `SpeechRecognizer`).
 pub type NativeSttTranscribeHook = Arc<dyn Fn(&Path, &str) -> Result<String, String> + Send + Sync>;
+
+/// Pluggable mobile/host callback starting live 16 kHz mono signed-16-bit PCM microphone capture.
+pub type NativeMicPcmStartHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// Pluggable mobile/host callback reading up to `max_samples` live 16 kHz mono signed-16-bit PCM samples.
+pub type NativeMicPcmReadHook = Arc<dyn Fn(usize) -> Result<Vec<i16>, String> + Send + Sync>;
+
+/// Pluggable mobile/host callback stopping live native microphone PCM capture and releasing OS audio resources.
+pub type NativeMicPcmStopHook = Arc<dyn Fn() + Send + Sync>;
 
 /// Result payload emitted by a parallel voice model chunk worker (`(chunk_index, byte_offset, payload)`).
 #[cfg(not(target_arch = "wasm32"))]

@@ -589,6 +589,10 @@ fn sidebar_has_two_independent_scroll_regions_and_fixed_chrome() {
         }
     }
     let _: bool = state.get_plugin_snapshots().set(snaps);
+    for idx in 0..18_u16 {
+        let extra_id: String = format!("test.sidebar.extra.{idx}");
+        state.set_plugin_pinned_in_sidebar(&extra_id, true);
+    }
     let mut threads: Vec<AgentConversationThread> = Vec::with_capacity(28);
     for idx in 0..28_usize {
         threads.push(AgentConversationThread::new(

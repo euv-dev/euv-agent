@@ -1665,10 +1665,12 @@ pub(crate) fn render_swarm_panel(state: &AgentClientState, tokens: ThemeTokens) 
     let ctx: Context = Context::current();
     let handle_safe: SceneHandle = ctx.get_scene().clone();
     let swarm_session_sig: Signal<SwarmSession> = state.get_swarm_session();
+    let subagent_rev_sig: Signal<u64> = state.get_subagent_tasks_rev();
     let sched_sync: AsyncSubAgentScheduler = scheduler.clone();
     let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let _snap: SwarmSession = swarm_session_sig.get();
+            subagent_rev_sig.track();
             let _: bool = tasks_sig.set(sched_sync.list_tasks());
         });
         Effect::new(move || {

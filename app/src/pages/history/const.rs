@@ -130,6 +130,18 @@ pub(crate) const HIST_CONTEXT_MENU_Z_OFFSET: i32 = 30;
 /// Maximum percentage of the middle sidebar height allocated to the workspace section before scrolling.
 pub(crate) const HIST_WORKSPACE_MAX_HEIGHT_PCT: f32 = 38.0;
 
+/// Maximum recursive traversal depth guarded in the sidebar sub-agent thread tree.
+pub(crate) const HIST_SUBTREE_MAX_DEPTH: usize = 16;
+
+/// Horizontal indentation per sub-agent hierarchy depth level in logical pixels.
+pub(crate) const HIST_SUBTREE_INDENT_STEP_PX: f32 = 14.0;
+
+/// Maximum visual indentation depth clamped so deep subtrees remain legible on narrow sidebars.
+pub(crate) const HIST_SUBTREE_MAX_INDENT_LEVELS: usize = 6;
+
+/// Square logical size in pixels for the sidebar sub-agent expand/collapse chevron button.
+pub(crate) const HIST_SUBTREE_TOGGLE_SIZE_PX: f32 = 20.0;
+
 /// Accessibility label preserved for test-mode lookup of the workspace navigation scroll viewport.
 #[cfg(test)]
 pub(crate) const HIST_WORKSPACE_SCROLL_A11Y: &str = "Workspace navigation scroll viewport";

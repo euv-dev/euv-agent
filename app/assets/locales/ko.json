@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "내장 버전 복원",
   "settings.upd_btn_open_release": "릴리스 열기",
   "settings.upd_slot_fallback": "내장 모듈 실행 중(핫 업데이트 WASM 마운트 안 됨).",
+  "settings.update_effective_version": "적용 중인 버전",
+  "settings.update_rollback_wasm": "WASM 롤백",
+  "settings.update_restore_builtin": "내장 버전으로 복원",
   "shell.upd_downloading": "다운로드 중",
   "shell.upd_verifying": "검증 중",
   "chat.tab_snapshots": "스냅샷",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "먼저 로컬 플러그인 폴더 또는 plugin.json 경로를 입력하세요.",
   "plugins.err_empty_json": "먼저 plugin.json 매니페스트를 붙여넣거나 원클릭 샘플 템플릿을 선택하세요.",
   "plugins.a11y_locked_core": "{name}은(는) 필수 핵심 플러그인이므로 비활성화할 수 없습니다",
+  "plugins.pin_sidebar": "사이드바에 표시",
+  "plugins.pin_sidebar_a11y": "사이드바에 {name} 표시 전환",
   "progressive.empty_desc": "~/.gemini/config/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills 및 워크스페이스 .agents/skills, AGENTS.md, CLAUDE.md를 스캔합니다(내장 0).",
   "progressive.mcp_empty_desc": "워크스페이스 .mcp.json/.cursor/mcp.json/.vscode/mcp.json 및 사용자 ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml을 스캔합니다(읽기 전용).",
   "progressive.files_header": "스킬 리소스",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "A2A URL은 http:// 또는 https://로 시작하고 유효한 호스트를 포함해야 합니다.",
   "runtime_err.a2a_unauthorized": "인증 실패: Bearer 토큰이 없거나 유효하지 않습니다.",
   "runtime_err.subagent_no_model": "서브 에이전트 실행에 사용할 수 있는 모델 프로필이 없습니다.",
-  "runtime_err.subagent_not_found": "서브 에이전트 프로필을 찾을 수 없습니다."
+  "runtime_err.subagent_not_found": "서브 에이전트 프로필을 찾을 수 없습니다.",
+  "history.expand_subagents": "하위 에이전트 스레드 {count}개 펼치기",
+  "history.collapse_subagents": "하위 에이전트 스레드 {count}개 접기"
 }

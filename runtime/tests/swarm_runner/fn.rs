@@ -1470,3 +1470,120 @@ fn swarm_runner_record_handover_findings_deduplicates_and_surfaces_conflicts() {
     assert_eq!(count_c_dup, 0);
     assert!(conflicts_c_dup.is_empty());
 }
+
+#[test]
+fn subagent_effective_permission_mode_prevents_background_approval_stalls_and_reports_blocked_handover()
+ {
+    assert_eq!(
+        AsyncSubAgentScheduler::resolve_effective_permission_mode(
+            PermissionMode::AskAlways,
+            AgentCoordinationRole::Builder,
+            false,
+        ),
+        PermissionMode::AutoSafe
+    );
+    assert_eq!(
+        AsyncSubAgentScheduler::resolve_effective_permission_mode(
+            PermissionMode::AcceptEdits,
+            AgentCoordinationRole::Builder,
+            false,
+        ),
+        PermissionMode::AutoSafe
+    );
+    assert_eq!(
+        AsyncSubAgentScheduler::resolve_effective_permission_mode(
+            PermissionMode::Yolo,
+            AgentCoordinationRole::Builder,
+            false,
+        ),
+        PermissionMode::Yolo
+    );
+    assert_eq!(
+        AsyncSubAgentScheduler::resolve_effective_permission_mode(
+            PermissionMode::Yolo,
+            AgentCoordinationRole::Reviewer,
+            false,
+        ),
+        PermissionMode::PlanReadOnly
+    );
+    assert_eq!(
+        AsyncSubAgentScheduler::resolve_effective_permission_mode(
+            PermissionMode::Yolo,
+            AgentCoordinationRole::Builder,
+            true,
+        ),
+        PermissionMode::PlanReadOnly
+    );
+    let contract: WorkContract = WorkContract::new(
+        "task-apr".to_string(),
+        "builder".to_string(),
+        AgentCoordinationRole::Builder,
+        "Run command".to_string(),
+    );
+    let mut turn_res: LlmAgentTurnResult =
+        LlmAgentTurnResult::new(String::new(), "mock-model".to_string(), 1, 50, 100, 20);
+    let apr: LlmPendingApproval = LlmPendingApproval::new(
+        "apr-1".to_string(),
+        "rm -rf /tmp/x".to_string(),
+        "Mutating shell requires approval".to_string(),
+    );
+    let _: &mut LlmAgentTurnResult = turn_res.set_pending_approvals(vec![apr]);
+    let report: HandoverReport =
+        AsyncSubAgentScheduler::build_handover_from_turn_result(&contract, &turn_res, None);
+    assert_eq!(report.get_status(), HandoverStatus::Blocked);
+    assert!(!report.get_summary().is_empty());
+    assert_eq!(report.get_open_risks().len(), 1);
+    assert!(report.get_open_risks()[0].contains("rm -rf /tmp/x"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn snapshot_live_prompt_state_matches_frozen_prompt_snapshot_across_permission_modes() {
+    let base: PathBuf = make_temp_dir("prompt-refresh-parity");
+    for (perm_mode, role) in [
+        (
+            PermissionMode::PlanReadOnly,
+            AgentCoordinationRole::PlanReadOnly,
+        ),
+        (PermissionMode::AutoSafe, AgentCoordinationRole::Builder),
+        (
+            PermissionMode::AskAlways,
+            AgentCoordinationRole::Coordinator,
+        ),
+    ] {
+        let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+            base.clone(),
+            Some(base.clone()),
+            DevicePlatform::MacOs,
+            perm_mode,
+        );
+        let frozen: FrozenPromptSnapshot = ProviderStepResponse::build_frozen_prompt_snapshot(
+            &engine,
+            &[],
+            None,
+            role,
+            (128_000, 1, false, 1_700_000_000_000),
+        );
+        let prog: ProgressiveContextState = engine.progressive_snapshot();
+        let (live_fp, live_tools, live_skills, live_digest): LivePromptStateTuple =
+            ProviderStepResponse::snapshot_live_prompt_state(&engine, &prog, &[], None, role);
+        let prev: PendingPromptRefresh = PendingPromptRefresh::default();
+        let diff: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+            &prev,
+            &frozen,
+            &live_fp,
+            &live_tools,
+            &live_skills,
+            live_digest,
+        );
+        assert!(
+            !diff.any(),
+            "unexpected prompt refresh drift for {:?}/{:?}: added={:?} removed={:?}",
+            perm_mode,
+            role,
+            diff.get_added_tools(),
+            diff.get_removed_tools(),
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}

@@ -776,35 +776,33 @@ pub(crate) fn render_active_chat_mode_banner(
     let (banner_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let is_active: bool = mode_sig.get().is_active();
-            let changed: bool = prev_active.replace(is_active) != is_active;
+            let _: bool = prev_active.replace(is_active);
             scene_for_vis.with_write(
                 |tree: &mut SceneTree| {
-                    if !changed || is_active {
-                        let next_display: Display = if is_active {
-                            Display::Flex
-                        } else {
-                            Display::None
-                        };
-                        tree.cancel_node_transitions(root);
-                        if let Some(node) = tree.get_node_mut(root) {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(next_display);
-                            let _: &mut PaintStyle = node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_opacity(1.0)
-                                .set_pointer_events(if is_active {
-                                    PointerEvents::Auto
-                                } else {
-                                    PointerEvents::None
-                                })
-                                .set_transform(Transform2D::default());
-                            tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
-                        }
+                    let next_display: Display = if is_active {
+                        Display::Flex
                     } else {
-                        animate_reveal_exit(tree, root, ThemeTokens::is_reduced_motion());
+                        Display::None
+                    };
+                    tree.clear_subtree_hover(root);
+                    tree.cancel_node_transitions(root);
+                    if let Some(node) = tree.get_node_mut(root) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(next_display);
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_opacity(1.0)
+                            .set_pointer_events(if is_active {
+                                PointerEvents::Auto
+                            } else {
+                                PointerEvents::None
+                            })
+                            .set_transform(Transform2D::default());
+                        let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(root, dirty_layout | DIRTY_PAINT);
                     }
                 },
                 (),

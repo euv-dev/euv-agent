@@ -70,6 +70,7 @@ impl Default for UserPreferences {
             sandbox_denied_paths: Vec::new(),
             sandbox_network: DEFAULT_SANDBOX_NETWORK.to_string(),
             sandbox_require_os_isolation: DEFAULT_SANDBOX_REQUIRE_OS_ISOLATION,
+            pinned_sidebar_plugin_ids: Vec::new(),
         }
     }
 }
@@ -420,13 +421,16 @@ impl UserPreferences {
         } else {
             raw_sb_net
         };
+        let clean_pinned_plugins: Vec<String> =
+            sanitize_preference_path_list(out.get_pinned_sidebar_plugin_ids());
         let _: &mut Self = out
             .set_allowed_workspace_roots(clean_roots)
             .set_sandbox_mode(clean_sb_mode)
             .set_sandbox_allowed_read_paths(clean_read)
             .set_sandbox_allowed_write_paths(clean_write)
             .set_sandbox_denied_paths(clean_denied)
-            .set_sandbox_network(clean_sb_net);
+            .set_sandbox_network(clean_sb_net)
+            .set_pinned_sidebar_plugin_ids(clean_pinned_plugins);
         out
     }
 }

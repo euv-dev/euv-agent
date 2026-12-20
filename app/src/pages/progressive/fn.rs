@@ -491,7 +491,6 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                     Paint::Background(lp.get_card())
                     Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
                     Paint::Radius(Length::Number(lg.get_radius_lg()))
-                    Paint::Shadow(lg.get_shadow_sm())
                     Interact::Cursor(CursorIcon::Pointer)
                 };
                 let top_row_style: Style = style! {
@@ -658,7 +657,6 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 Paint::Background(lp.get_card())
                 Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
                 Paint::Radius(Length::Number(lg.get_radius_lg()))
-                Paint::Shadow(lg.get_shadow_sm())
             };
             let top_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))

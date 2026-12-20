@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "Restaurar integrado",
   "settings.upd_btn_open_release": "Abrir versão",
   "settings.upd_slot_fallback": "Executando módulo integrado (nenhum WASM dinâmico montado).",
+  "settings.update_effective_version": "Versão ativa",
+  "settings.update_rollback_wasm": "Reverter WASM",
+  "settings.update_restore_builtin": "Restaurar versão integrada",
   "shell.upd_downloading": "Baixando",
   "shell.upd_verifying": "Validando",
   "chat.tab_snapshots": "Instantâneos",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "Informe primeiro uma pasta local ou caminho do plugin.json.",
   "plugins.err_empty_json": "Cole primeiro um manifesto plugin.json ou escolha um modelo de exemplo.",
   "plugins.a11y_locked_core": "{name} é um plugin principal obrigatório e não pode ser desativado",
+  "plugins.pin_sidebar": "Mostrar na barra lateral",
+  "plugins.pin_sidebar_a11y": "Alternar a exibição de {name} na barra lateral",
   "progressive.empty_desc": "Verifica ~/.gemini/config/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills e .agents/skills, AGENTS.md, CLAUDE.md do espaço (0 integrados).",
   "progressive.mcp_empty_desc": "Verifica .mcp.json/.cursor/mcp.json/.vscode/mcp.json do espaço e ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml (somente leitura).",
   "progressive.files_header": "RECURSOS DA HABILIDADE",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "A URL A2A deve começar com http:// ou https:// e incluir um host válido.",
   "runtime_err.a2a_unauthorized": "Não autorizado: token Bearer ausente ou inválido.",
   "runtime_err.subagent_no_model": "Nenhum perfil de modelo configurado para execução do subagente.",
-  "runtime_err.subagent_not_found": "Perfil de subagente não encontrado."
+  "runtime_err.subagent_not_found": "Perfil de subagente não encontrado.",
+  "history.expand_subagents": "Expandir {count} conversas de subagentes",
+  "history.collapse_subagents": "Recolher {count} conversas de subagentes"
 }

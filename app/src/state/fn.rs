@@ -1231,6 +1231,9 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_MODEL_PROFILE_ID: thread.try_get_model_profile_id(),
         TKEY_OUTPUT_LEVEL: thread.try_get_output_level(),
         TKEY_PROMPT_SNAPSHOT: prompt_snapshot,
+        TKEY_PARENT_THREAD_ID: thread.try_get_parent_thread_id(),
+        TKEY_SUBAGENT_TASK_ID: thread.try_get_subagent_task_id(),
+        TKEY_SUBAGENT_NAME: thread.try_get_subagent_name(),
     })
 }
 
@@ -1354,6 +1357,21 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .get(TKEY_PROMPT_SNAPSHOT)
         .and_then(|v: &Value| from_str::<Option<FrozenPromptSnapshot>>(&v.to_string()).ok())
         .flatten();
+    let parent_thread_id: Option<String> = obj
+        .get(TKEY_PARENT_THREAD_ID)
+        .and_then(|v: &Value| v.as_str())
+        .map(|s: &str| s.trim().to_string())
+        .filter(|s: &String| !s.is_empty() && s.as_str() != id.as_str());
+    let subagent_task_id: Option<String> = obj
+        .get(TKEY_SUBAGENT_TASK_ID)
+        .and_then(|v: &Value| v.as_str())
+        .map(|s: &str| s.trim().to_string())
+        .filter(|s: &String| !s.is_empty());
+    let subagent_name: Option<String> = obj
+        .get(TKEY_SUBAGENT_NAME)
+        .and_then(|v: &Value| v.as_str())
+        .map(|s: &str| s.trim().to_string())
+        .filter(|s: &String| !s.is_empty());
     let mut thread: AgentConversationThread =
         AgentConversationThread::new(id, title, updated_at, messages, dynamic_blocks);
     let _: &mut AgentConversationThread = thread
@@ -1374,7 +1392,10 @@ fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
         .set_workspace_path(workspace_path)
         .set_model_profile_id(model_profile_id)
         .set_output_level(output_level)
-        .set_prompt_snapshot(prompt_snapshot);
+        .set_prompt_snapshot(prompt_snapshot)
+        .set_parent_thread_id(parent_thread_id)
+        .set_subagent_task_id(subagent_task_id)
+        .set_subagent_name(subagent_name);
     Some(thread)
 }
 

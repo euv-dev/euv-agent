@@ -138,4 +138,7 @@ pub struct UserPreferences {
     #[serde(default = "default_sandbox_require_os_isolation")]
     #[get(type(copy))]
     pub(crate) sandbox_require_os_isolation: bool,
+    /// Ordered plugin view identifiers explicitly pinned by the user to appear as sidebar shortcuts.
+    #[serde(default)]
+    pub(crate) pinned_sidebar_plugin_ids: Vec<String>,
 }

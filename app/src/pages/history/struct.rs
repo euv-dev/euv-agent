@@ -20,6 +20,12 @@ pub(crate) struct ThreadSidebarRowMeta {
     pub(crate) last_run_duration_secs: u64,
     /// Execution target (`Local` or `RemotePc`) determining sidebar grouping and badge.
     pub(crate) execution_target: ThreadExecutionTarget,
+    /// Optional parent conversation thread identifier linking sub-agent threads into a recursive tree.
+    #[new(skip)]
+    pub(crate) parent_thread_id: Option<String>,
+    /// Optional delegated sub-agent roster name rendered as a subtle tree badge on child rows.
+    #[new(skip)]
+    pub(crate) subagent_name: Option<String>,
 }
 
 /// Declarative `euv` component rendering the conversation history sidebar pane.

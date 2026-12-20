@@ -948,14 +948,26 @@ fn build_settings_update_body(
     loc: AppLocale,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
-    let cur_label: String = format!("v{}", snap.get_current_version().trim_start_matches('v'));
+    let full_app_active: bool = state.is_guest_hot_swap_active();
+    let can_rollback: bool = state.can_rollback_app_wasm();
+    let effective_raw: String = state.effective_app_version();
+    let effective_clean: &str = effective_raw.trim().trim_start_matches('v');
+    let effective_label: String = if full_app_active {
+        format!("v{effective_clean} (WASM)")
+    } else if effective_clean.is_empty() {
+        format!("v{}", snap.get_current_version().trim_start_matches('v'))
+    } else {
+        format!("v{effective_clean}")
+    };
     let target_label: String = ReleaseTarget::current().label();
     let latest_label: String = if snap.get_latest_version().is_empty() {
         t(loc, I18N_KEY_SETTINGS_UPD_NOT_CHECKED).to_string()
     } else {
         format!("v{}", snap.get_latest_version().trim_start_matches('v'))
     };
-    let wasm_label: String = if snap.get_wasm_version() == 0 {
+    let wasm_label: String = if full_app_active {
+        format!("v{effective_clean}")
+    } else if snap.get_wasm_version() == 0 {
         t(loc, I18N_KEY_SETTINGS_UPD_BUILTIN).to_string()
     } else {
         format!(
@@ -965,7 +977,10 @@ fn build_settings_update_body(
     };
     let meta_desc: NodeId = EuvDescriptions::new(
         vec![
-            EuvDescriptionItem::new(t(loc, I18N_KEY_SETTINGS_UPD_CUR).to_string(), cur_label),
+            EuvDescriptionItem::new(
+                t(loc, I18N_KEY_SETTINGS_UPDATE_EFFECTIVE_VERSION).to_string(),
+                effective_label,
+            ),
             EuvDescriptionItem::new(
                 t(loc, I18N_KEY_SETTINGS_UPD_TARGET).to_string(),
                 target_label,
@@ -1198,14 +1213,29 @@ fn build_settings_update_body(
             }
         });
     }
-    if snap.get_wasm_version() > 0 {
-        let st_restore: AgentClientState = state.clone();
-        let on_restore = move |_: &Event| {
-            st_restore.restore_release_wasm();
+    if can_rollback {
+        let st_rollback: AgentClientState = state.clone();
+        let on_rollback = move |_: &Event| {
+            st_rollback.rollback_release_app_wasm();
         };
         action_buttons.push(view! {
             EuvButton {
-                label: t(loc, I18N_KEY_SETTINGS_UPD_BTN_RESTORE).to_string()
+                label: t(loc, I18N_KEY_SETTINGS_UPDATE_ROLLBACK_WASM).to_string()
+                tokens: tokens
+                secondary()
+                small()
+                on_click: on_rollback
+            }
+        });
+    }
+    if snap.get_wasm_version() > 0 || full_app_active {
+        let st_restore: AgentClientState = state.clone();
+        let on_restore = move |_: &Event| {
+            st_restore.restore_release_app_wasm();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: t(loc, I18N_KEY_SETTINGS_UPDATE_RESTORE_BUILTIN).to_string()
                 tokens: tokens
                 outline()
                 small()
@@ -2902,6 +2932,7 @@ fn mount_sandbox_workspace_section(state: &AgentClientState, tokens: ThemeTokens
         Signal::new(String::new()),
     ];
     let pending_confirm: Signal<Option<SandboxMode>> = Signal::new(None);
+    let lifted_sandbox_confirm: Signal<Option<String>> = state.get_sandbox_pending_confirm();
     let allow_hosts_open: Signal<bool> = Signal::new(matches!(
         init_pol.get_network(),
         SandboxNetworkPolicy::AllowHosts(_)
@@ -2916,6 +2947,17 @@ fn mount_sandbox_workspace_section(state: &AgentClientState, tokens: ThemeTokens
             let _: u64 = rev_sig.get();
             let actual: bool = st_sync.sandbox_engine().policy().get_require_os_isolation();
             let _: bool = require_os_checked.set_if_changed(actual);
+        });
+        let _: Effect = Effect::new(move || {
+            let pending_opt: Option<SandboxMode> = pending_confirm.get();
+            let next_lifted: Option<String> =
+                pending_opt.map(|mode: SandboxMode| format!("{mode:?}"));
+            let _: bool = lifted_sandbox_confirm.set_if_changed(next_lifted);
+        });
+        let _: Effect = Effect::new(move || {
+            if lifted_sandbox_confirm.get().is_none() && pending_confirm.get_untracked().is_some() {
+                let _: bool = pending_confirm.set_if_changed(None);
+            }
         });
         Effect::new(move || {
             let want: bool = require_os_checked.get();

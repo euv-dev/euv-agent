@@ -31,6 +31,9 @@ pub(crate) struct NativeVoiceBridgeHooks {
     pub(crate) stop_hook: Option<NativeTtsStopHook>,
     pub(crate) is_speaking_hook: Option<NativeTtsIsSpeakingHook>,
     pub(crate) stt_transcribe_hook: Option<NativeSttTranscribeHook>,
+    pub(crate) mic_pcm_start_hook: Option<NativeMicPcmStartHook>,
+    pub(crate) mic_pcm_read_hook: Option<NativeMicPcmReadHook>,
+    pub(crate) mic_pcm_stop_hook: Option<NativeMicPcmStopHook>,
 }
 
 /// Lock-free atomic real-time audio meter shared across microphone capture, TTS playback, and 60fps UI polling.
@@ -85,6 +88,8 @@ pub(crate) struct PersistentRawPcmSinkInner {
     pub(crate) generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) playing_until: Option<Instant>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) bound_output_route: u8,
 }
 
 /// Persistent gapless raw-PCM audio player streaming s16le audio straight to `ffplay` stdin with 0ms inter-chunk silence and `<15ms` kill-and-respawn barge-in.

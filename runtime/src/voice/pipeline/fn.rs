@@ -817,8 +817,17 @@ pub(crate) fn register_platform_audio_output_route_hooks(
     let lock: &RwLock<AudioOutputRouteHooks> =
         AUDIO_ROUTE_HOOKS.get_or_init(|| RwLock::new(AudioOutputRouteHooks::default()));
     if let Some(mut guard) = try_safe_rwlock_write(lock) {
-        guard.query_hook = query_hook;
-        guard.set_hook = set_hook;
+        if query_hook.is_none() && set_hook.is_none() {
+            guard.query_hook = None;
+            guard.set_hook = None;
+        } else {
+            if query_hook.is_some() {
+                guard.query_hook = query_hook;
+            }
+            if set_hook.is_some() {
+                guard.set_hook = set_hook;
+            }
+        }
     }
 }
 
@@ -918,6 +927,33 @@ fn trigger_nonblocking_desktop_route_probe() {
                     let text: Cow<'_, str> = String::from_utf8_lossy(&output.stdout);
                     let route: AudioOutputRoute = classify_audio_output_device_name(&text);
                     AUDIO_ROUTE_CACHED.store(route.to_u8(), Ordering::Release);
+                }
+            }
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(ps_bin) = resolve_voice_runner_binary(&[VOICE_CMD_POWERSHELL])
+                    && let Ok(output) = Command::new(&ps_bin)
+                        .arg(VOICE_PS_ARG_NO_PROFILE)
+                        .arg(VOICE_PS_ARG_COMMAND)
+                        .arg(VOICE_PS_DEFAULT_AUDIO_PROBE)
+                        .stdin(Stdio::null())
+                        .stderr(Stdio::null())
+                        .output()
+                    && output.status.success()
+                {
+                    let text: Cow<'_, str> = String::from_utf8_lossy(&output.stdout);
+                    let mut best: AudioOutputRoute = AudioOutputRoute::Speaker;
+                    for line in text.lines() {
+                        let candidate: AudioOutputRoute = classify_audio_output_device_name(line);
+                        if candidate == AudioOutputRoute::Bluetooth {
+                            best = AudioOutputRoute::Bluetooth;
+                            break;
+                        }
+                        if candidate == AudioOutputRoute::Headphones {
+                            best = AudioOutputRoute::Headphones;
+                        }
+                    }
+                    AUDIO_ROUTE_CACHED.store(best.to_u8(), Ordering::Release);
                 }
             }
         }));

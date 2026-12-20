@@ -777,6 +777,11 @@ static VOICE_TTS_SPEAK_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null
 static VOICE_TTS_STOP_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static VOICE_IS_SPEAKING_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static VOICE_STT_FILE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_GET_AUDIO_ROUTE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_SET_AUDIO_ROUTE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_PCM_START_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_PCM_READ_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static VOICE_PCM_STOP_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 fn with_android_voice_jni<T, F>(f: F) -> Option<T>
 where
@@ -961,6 +966,153 @@ fn android_voice_stt_transcribe_hook(
     }
 }
 
+unsafe fn jni_read_utf_string(env: JniEnv, j_str: JObject) -> String {
+    if env.is_null() || j_str.is_null() {
+        return String::new();
+    }
+    unsafe {
+        let vtable: *const *const std::ffi::c_void = (*env).cast::<*const std::ffi::c_void>();
+        let get_utf_ptr: *const std::ffi::c_void = *vtable.add(169);
+        let release_utf_ptr: *const std::ffi::c_void = *vtable.add(170);
+        if get_utf_ptr.is_null() || release_utf_ptr.is_null() {
+            return String::new();
+        }
+        let get_utf: unsafe extern "C" fn(JniEnv, JObject, *mut u8) -> *const std::ffi::c_char =
+            std::mem::transmute(get_utf_ptr);
+        let release_utf: unsafe extern "C" fn(JniEnv, JObject, *const std::ffi::c_char) =
+            std::mem::transmute(release_utf_ptr);
+        let chars: *const std::ffi::c_char = get_utf(env, j_str, std::ptr::null_mut());
+        if chars.is_null() {
+            return String::new();
+        }
+        let text: String = std::ffi::CStr::from_ptr(chars)
+            .to_string_lossy()
+            .trim()
+            .to_string();
+        release_utf(env, j_str, chars);
+        text
+    }
+}
+
+fn android_voice_get_audio_route_hook() -> Option<String> {
+    let mid: JMethodId = VOICE_GET_AUDIO_ROUTE_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return None;
+    }
+    let route: String = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let j_str: JObject = (table.call_static_object_method_a)(env, cls, mid, std::ptr::null());
+        let threw: bool = jni_clear_pending_exception(env);
+        if threw || j_str.is_null() {
+            return String::new();
+        }
+        let out: String = jni_read_utf_string(env, j_str);
+        (table.delete_local_ref)(env, j_str);
+        out
+    })
+    .unwrap_or_default();
+    if route.is_empty() {
+        None
+    } else {
+        Some(route)
+    }
+}
+
+fn android_voice_set_audio_route_hook(route: &str) -> Option<String> {
+    let mid: JMethodId = VOICE_SET_AUDIO_ROUTE_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return None;
+    }
+    let c_route: CString = CString::new(route).ok()?;
+    let applied: String = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let j_route: JObject = (table.new_string_utf)(env, c_route.as_ptr());
+        if jni_clear_pending_exception(env) || j_route.is_null() {
+            return String::new();
+        }
+        let args: [JValue; 1] = [JValue { l: j_route }];
+        let j_res: JObject = (table.call_static_object_method_a)(env, cls, mid, args.as_ptr());
+        let threw: bool = jni_clear_pending_exception(env);
+        (table.delete_local_ref)(env, j_route);
+        if threw || j_res.is_null() {
+            return String::new();
+        }
+        let out: String = jni_read_utf_string(env, j_res);
+        (table.delete_local_ref)(env, j_res);
+        out
+    })
+    .unwrap_or_default();
+    if applied.is_empty() {
+        Some(route.to_string())
+    } else {
+        Some(applied)
+    }
+}
+
+fn android_voice_pcm_start_hook() -> Result<(), String> {
+    let mid: JMethodId = VOICE_PCM_START_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return Err("Android live AudioRecord PCM hook unavailable".to_string());
+    }
+    let ok: bool = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let res: u8 = (table.call_static_boolean_method_a)(env, cls, mid, std::ptr::null());
+        let threw: bool = jni_clear_pending_exception(env);
+        !threw && res != 0
+    })
+    .unwrap_or(false);
+    if ok {
+        Ok(())
+    } else {
+        Err("Android AudioRecord failed to start live microphone capture (check RECORD_AUDIO permission)".to_string())
+    }
+}
+
+fn android_voice_pcm_read_hook(max_samples: usize) -> Result<Vec<i16>, String> {
+    let mid: JMethodId = VOICE_PCM_READ_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return Err("Android live AudioRecord PCM read hook unavailable".to_string());
+    }
+    let cap: i32 = max_samples.clamp(1, 8192) as i32;
+    let raw_bytes: Vec<u8> = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let args: [JValue; 1] = [JValue { i: cap }];
+        let arr: JByteArray = (table.call_static_object_method_a)(env, cls, mid, args.as_ptr());
+        let threw: bool = jni_clear_pending_exception(env);
+        if threw || arr.is_null() {
+            return Vec::new();
+        }
+        let len: i32 = (table.get_array_length)(env, arr);
+        let mut buf: Vec<u8> = Vec::new();
+        if len > 0 {
+            buf.resize(len as usize, 0);
+            (table.get_byte_array_region)(env, arr, 0, len, buf.as_mut_ptr().cast::<i8>());
+            let _: bool = jni_clear_pending_exception(env);
+        }
+        (table.delete_local_ref)(env, arr);
+        buf
+    })
+    .unwrap_or_default();
+    let sample_count: usize = raw_bytes.len() / 2;
+    let mut out: Vec<i16> = Vec::with_capacity(sample_count);
+    for pair in raw_bytes[..sample_count * 2].chunks_exact(2) {
+        out.push(i16::from_le_bytes([pair[0], pair[1]]));
+    }
+    Ok(out)
+}
+
+fn android_voice_pcm_stop_hook() {
+    let mid: JMethodId = VOICE_PCM_STOP_METHOD.load(Ordering::Acquire);
+    if mid.is_null() {
+        return;
+    }
+    let _: Option<()> = with_android_voice_jni(|env: JniEnv, cls: JClass| unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let _: u8 = (table.call_static_boolean_method_a)(env, cls, mid, std::ptr::null());
+        let _: bool = jni_clear_pending_exception(env);
+    });
+}
+
 fn register_android_voice_hooks(env: JniEnv, cls: JClass) {
     if env.is_null() || cls.is_null() {
         return;
@@ -1011,6 +1163,41 @@ fn register_android_voice_hooks(env: JniEnv, cls: JClass) {
             c"(Ljava/lang/String;Ljava/lang/String;)[B".as_ptr(),
         );
         let _: bool = jni_clear_pending_exception(env);
+        let get_route_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"getActiveAudioOutputRoute".as_ptr(),
+            c"()Ljava/lang/String;".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let set_route_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"setAudioOutputRoute".as_ptr(),
+            c"(Ljava/lang/String;)Ljava/lang/String;".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let pcm_start_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"startAndroidLivePcmCapture".as_ptr(),
+            c"()Z".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let pcm_read_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"readAndroidLivePcmFrame".as_ptr(),
+            c"(I)[B".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
+        let pcm_stop_mid: JMethodId = (table.get_static_method_id)(
+            env,
+            target_cls,
+            c"stopAndroidLivePcmCapture".as_ptr(),
+            c"()Z".as_ptr(),
+        );
+        let _: bool = jni_clear_pending_exception(env);
         if !play_mid.is_null() {
             VOICE_PLAY_WAV_METHOD.store(play_mid, Ordering::Release);
         }
@@ -1029,6 +1216,21 @@ fn register_android_voice_hooks(env: JniEnv, cls: JClass) {
         if !stt_mid.is_null() {
             VOICE_STT_FILE_METHOD.store(stt_mid, Ordering::Release);
         }
+        if !get_route_mid.is_null() {
+            VOICE_GET_AUDIO_ROUTE_METHOD.store(get_route_mid, Ordering::Release);
+        }
+        if !set_route_mid.is_null() {
+            VOICE_SET_AUDIO_ROUTE_METHOD.store(set_route_mid, Ordering::Release);
+        }
+        if !pcm_start_mid.is_null() {
+            VOICE_PCM_START_METHOD.store(pcm_start_mid, Ordering::Release);
+        }
+        if !pcm_read_mid.is_null() {
+            VOICE_PCM_READ_METHOD.store(pcm_read_mid, Ordering::Release);
+        }
+        if !pcm_stop_mid.is_null() {
+            VOICE_PCM_STOP_METHOD.store(pcm_stop_mid, Ordering::Release);
+        }
     }
     VoiceEngineHandle::register_native_bridge_hooks(
         Some(std::sync::Arc::new(android_voice_play_wav_hook)),
@@ -1038,6 +1240,15 @@ fn register_android_voice_hooks(env: JniEnv, cls: JClass) {
     VoiceEngineHandle::register_native_extended_hooks(
         Some(std::sync::Arc::new(android_voice_is_speaking_hook)),
         Some(std::sync::Arc::new(android_voice_stt_transcribe_hook)),
+    );
+    VoiceEngineHandle::register_platform_audio_output_route_hooks_str(
+        Some(std::sync::Arc::new(android_voice_get_audio_route_hook)),
+        Some(std::sync::Arc::new(android_voice_set_audio_route_hook)),
+    );
+    VoiceEngineHandle::register_native_mic_pcm_hooks(
+        Some(std::sync::Arc::new(android_voice_pcm_start_hook)),
+        Some(std::sync::Arc::new(android_voice_pcm_read_hook)),
+        Some(std::sync::Arc::new(android_voice_pcm_stop_hook)),
     );
 }
 
@@ -1353,6 +1564,27 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            return ((EuvActivity) act).setAudioOutputRoute(route);\n"
             "        }\n"
             '        return "speaker";\n'
+            "    }\n\n"
+            "    public static boolean startAndroidLivePcmCapture() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).startAndroidLivePcmCapture();\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n\n"
+            "    public static byte[] readAndroidLivePcmFrame(int maxSamples) {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).readAndroidLivePcmFrame(maxSamples);\n"
+            "        }\n"
+            "        return new byte[0];\n"
+            "    }\n\n"
+            "    public static boolean stopAndroidLivePcmCapture() {\n"
+            "        Activity act = currentHostActivity();\n"
+            "        if (act instanceof EuvActivity && !act.isFinishing() && !act.isDestroyed()) {\n"
+            "            return ((EuvActivity) act).stopAndroidLivePcmCapture();\n"
+            "        }\n"
+            "        return false;\n"
             "    }\n\n"
             "    public static boolean requestFrameWakeup() {"
         ),
@@ -1689,6 +1921,9 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '    private final AtomicReference<String> pendingPickedAttachmentPath = new AtomicReference<>("");\n'
             "    private final Object micRecordLock = new Object();\n"
             "    private AudioRecord activeMicRecorder = null;\n"
+            "    private final Object livePcmLock = new Object();\n"
+            "    private AudioRecord activeLivePcmRecorder = null;\n"
+            "    private volatile boolean livePcmActive = false;\n"
             "    private Thread activeMicThread = null;\n"
             "    private volatile boolean micRecordingActive = false;\n"
             "    private volatile String pendingMicWavPath = null;\n"
@@ -2865,7 +3100,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "    }\n\n"
             "    private AudioAttributes buildVoiceAudioAttributes() {\n"
             "        return new AudioAttributes.Builder()\n"
-            "            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)\n"
+            "            .setUsage(AudioAttributes.USAGE_MEDIA)\n"
             "            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)\n"
             "            .build();\n"
             "    }\n\n"
@@ -2880,8 +3115,20 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            }\n"
             "            AudioDeviceCallback cb = new AudioDeviceCallback() {\n"
             "                @Override\n"
+            "                @SuppressWarnings(\"deprecation\")\n"
             "                public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {\n"
-            "                    try { EuvNativeBridge.requestFrameWakeup(); } catch (Throwable ignored) {}\n"
+            "                    try {\n"
+            "                        if (addedDevices != null) {\n"
+            "                            for (AudioDeviceInfo dev : addedDevices) {\n"
+            "                                int k = dev.getType();\n"
+            "                                if (k == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || k == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || k == 26 || k == 27 || k == AudioDeviceInfo.TYPE_WIRED_HEADSET || k == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || k == AudioDeviceInfo.TYPE_USB_HEADSET) {\n"
+            "                                    if (Build.VERSION.SDK_INT >= 31) { am.clearCommunicationDevice(); } else { am.setSpeakerphoneOn(false); }\n"
+            "                                    break;\n"
+            "                                }\n"
+            "                            }\n"
+            "                        }\n"
+            "                        EuvNativeBridge.requestFrameWakeup();\n"
+            "                    } catch (Throwable ignored) {}\n"
             "                }\n"
             "                @Override\n"
             "                public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {\n"
@@ -2979,12 +3226,40 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            if (am == null) {\n"
             '                return "speaker";\n'
             "            }\n"
-            '            String norm = route == null ? "speaker" : route.trim().toLowerCase();\n'
+            '            String norm = route == null ? "auto" : route.trim().toLowerCase();\n'
             '            boolean wantSpeaker = "speaker".equals(norm);\n'
             '            boolean wantEarpiece = "earpiece".equals(norm);\n'
+            '            boolean wantBluetooth = "bluetooth".equals(norm);\n'
+            '            boolean wantHeadphones = "headphones".equals(norm);\n'
             "            if (Build.VERSION.SDK_INT >= 31) {\n"
             "                List<AudioDeviceInfo> avail = am.getAvailableCommunicationDevices();\n"
             "                if (avail != null) {\n"
+            "                    if (wantBluetooth) {\n"
+            "                        for (AudioDeviceInfo dev : avail) {\n"
+            "                            int kind = dev.getType();\n"
+            "                            if (kind == 26 || kind == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {\n"
+            "                                am.setCommunicationDevice(dev);\n"
+            "                                EuvNativeBridge.requestFrameWakeup();\n"
+            '                                return "bluetooth";\n'
+            "                            }\n"
+            "                        }\n"
+            "                        am.clearCommunicationDevice();\n"
+            "                        EuvNativeBridge.requestFrameWakeup();\n"
+            "                        return getActiveAudioOutputRoute();\n"
+            "                    }\n"
+            "                    if (wantHeadphones) {\n"
+            "                        for (AudioDeviceInfo dev : avail) {\n"
+            "                            int kind = dev.getType();\n"
+            "                            if (kind == AudioDeviceInfo.TYPE_WIRED_HEADSET || kind == AudioDeviceInfo.TYPE_USB_HEADSET) {\n"
+            "                                am.setCommunicationDevice(dev);\n"
+            "                                EuvNativeBridge.requestFrameWakeup();\n"
+            '                                return "headphones";\n'
+            "                            }\n"
+            "                        }\n"
+            "                        am.clearCommunicationDevice();\n"
+            "                        EuvNativeBridge.requestFrameWakeup();\n"
+            "                        return getActiveAudioOutputRoute();\n"
+            "                    }\n"
             "                    for (AudioDeviceInfo dev : avail) {\n"
             "                        int kind = dev.getType();\n"
             "                        if (wantSpeaker && kind == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {\n"
@@ -3003,7 +3278,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                    am.clearCommunicationDevice();\n"
             "                }\n"
             "            } else {\n"
-            "                am.setSpeakerphoneOn(wantSpeaker);\n"
+            "                if (wantBluetooth) {\n"
+            "                    am.setSpeakerphoneOn(false);\n"
+            "                    try { am.startBluetoothSco(); am.setBluetoothScoOn(true); } catch (Throwable ignored) {}\n"
+            "                } else {\n"
+            "                    try { am.stopBluetoothSco(); am.setBluetoothScoOn(false); } catch (Throwable ignored) {}\n"
+            "                    am.setSpeakerphoneOn(wantSpeaker);\n"
+            "                }\n"
             "            }\n"
             "            EuvNativeBridge.requestFrameWakeup();\n"
             "            return getActiveAudioOutputRoute();\n"
@@ -3338,9 +3619,97 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        try { doneLatch.await(15000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
             "        return outcome.get();\n"
             "    }\n\n"
+            "    private String runAndroidLiveMicSpeechRecognizerOnce(final String langTag, final boolean preferOnDevice) {\n"
+            "        if (!hasRecordAudioPermission()) {\n"
+            "            runOnUiThread(this::ensureRecordAudioPermission);\n"
+            '            return "ERR:Android RECORD_AUDIO permission not granted";\n'
+            "        }\n"
+            "        final AtomicReference<String> outcome = new AtomicReference<>(\"ERR:Android live SpeechRecognizer timed out\");\n"
+            "        final CountDownLatch doneLatch = new CountDownLatch(1);\n"
+            "        runOnUiThread(() -> {\n"
+            "            SpeechRecognizer recognizer = null;\n"
+            "            try {\n"
+            "                if (preferOnDevice && Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
+            "                    recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
+            "                } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
+            "                    recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
+            "                }\n"
+            "                if (recognizer == null) {\n"
+            '                    outcome.set("ERR:Android SpeechRecognizer unavailable on device");\n'
+            "                    doneLatch.countDown();\n"
+            "                    return;\n"
+            "                }\n"
+            "                final SpeechRecognizer activeRec = recognizer;\n"
+            "                final AtomicReference<String> bestPartial = new AtomicReference<>(\"\");\n"
+            "                activeRec.setRecognitionListener(new RecognitionListener() {\n"
+            "                    private void finishWith(String msg) {\n"
+            "                        outcome.set(msg);\n"
+            "                        try { activeRec.destroy(); } catch (Throwable ignored) {}\n"
+            "                        doneLatch.countDown();\n"
+            "                    }\n"
+            "                    @Override public void onReadyForSpeech(Bundle params) {}\n"
+            "                    @Override public void onBeginningOfSpeech() {}\n"
+            "                    @Override public void onRmsChanged(float rmsdB) {}\n"
+            "                    @Override public void onBufferReceived(byte[] buffer) {}\n"
+            "                    @Override public void onEndOfSpeech() {}\n"
+            "                    @Override public void onError(int error) {\n"
+            "                        String partial = bestPartial.get();\n"
+            "                        if (partial != null && !partial.trim().isEmpty()) {\n"
+            '                            finishWith("OK:" + partial.trim());\n'
+            "                        } else {\n"
+            '                            finishWith("ERR:Android live SpeechRecognizer error code " + error);\n'
+            "                        }\n"
+            "                    }\n"
+            "                    @Override public void onResults(Bundle results) {\n"
+            "                        ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                        String text = (matches != null && !matches.isEmpty()) ? matches.get(0) : bestPartial.get();\n"
+            "                        if (text != null && !text.trim().isEmpty()) {\n"
+            '                            finishWith("OK:" + text.trim());\n'
+            "                        } else {\n"
+            '                            finishWith("OK:");\n'
+            "                        }\n"
+            "                    }\n"
+            "                    @Override public void onPartialResults(Bundle partialResults) {\n"
+            "                        ArrayList<String> matches = partialResults != null ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                        if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {\n"
+            "                            bestPartial.set(matches.get(0).trim());\n"
+            "                        }\n"
+            "                    }\n"
+            "                    @Override public void onEvent(int eventType, Bundle params) {}\n"
+            "                });\n"
+            "                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);\n"
+            "                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);\n"
+            "                activeRec.startListening(intent);\n"
+            "            } catch (Throwable t) {\n"
+            '                outcome.set("ERR:Android live SpeechRecognizer launch failed: " + t.getMessage());\n'
+            "                if (recognizer != null) { try { recognizer.destroy(); } catch (Throwable ignored) {} }\n"
+            "                doneLatch.countDown();\n"
+            "            }\n"
+            "        });\n"
+            "        try { doneLatch.await(10000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
+            "        return outcome.get();\n"
+            "    }\n\n"
             "    public byte[] transcribeAndroidAudioFile(String wavPath, String lang) {\n"
-            "        if (activityDestroyed || isDestroyed() || wavPath == null || wavPath.trim().isEmpty()) {\n"
-            '            return "ERR:Missing Android audio file path".getBytes(StandardCharsets.UTF_8);\n'
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            '            return "ERR:Android activity unavailable for speech recognition".getBytes(StandardCharsets.UTF_8);\n'
+            "        }\n"
+            "        final String langTag = (lang != null && !lang.trim().isEmpty() && !lang.trim().equalsIgnoreCase(\"auto\"))\n"
+            "            ? lang.trim()\n"
+            '            : Locale.getDefault().toLanguageTag();\n'
+            "        if (wavPath == null || wavPath.trim().isEmpty()) {\n"
+            "            String liveFirst = runAndroidLiveMicSpeechRecognizerOnce(langTag, true);\n"
+            '            if (liveFirst != null && liveFirst.startsWith("OK:")) {\n'
+            "                return liveFirst.getBytes(StandardCharsets.UTF_8);\n"
+            "            }\n"
+            "            if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
+            "                String liveSecond = runAndroidLiveMicSpeechRecognizerOnce(langTag, false);\n"
+            "                if (liveSecond != null && !liveSecond.isEmpty()) {\n"
+            "                    return liveSecond.getBytes(StandardCharsets.UTF_8);\n"
+            "                }\n"
+            "            }\n"
+            '            return (liveFirst != null ? liveFirst : "ERR:Android live SpeechRecognizer failed").getBytes(StandardCharsets.UTF_8);\n'
             "        }\n"
             "        File wavFile = new File(wavPath.trim());\n"
             "        if (!wavFile.isFile() || wavFile.length() <= 44L) {\n"
@@ -3353,9 +3722,6 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        if (pcmBytes.length < 32) {\n"
             '            return "ERR:Recorded Android audio file has no PCM frames".getBytes(StandardCharsets.UTF_8);\n'
             "        }\n"
-            "        final String langTag = (lang != null && !lang.trim().isEmpty() && !lang.trim().equalsIgnoreCase(\"auto\"))\n"
-            "            ? lang.trim()\n"
-            '            : Locale.getDefault().toLanguageTag();\n'
             "        String first = runAndroidSpeechRecognizerOnce(pcmBytes, langTag, true);\n"
             '        if (first != null && first.startsWith("OK:")) {\n'
             "            return first.getBytes(StandardCharsets.UTF_8);\n"
@@ -3493,6 +3859,93 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        }\n"
             "        abandonVoiceCallAudioFocus();\n"
             "        return rec != null;\n"
+            "    }\n\n"
+            "    public boolean startAndroidLivePcmCapture() {\n"
+            "        if (activityDestroyed || isDestroyed()) {\n"
+            "            return false;\n"
+            "        }\n"
+            "        if (!hasRecordAudioPermission()) {\n"
+            "            runOnUiThread(this::ensureRecordAudioPermission);\n"
+            "            return false;\n"
+            "        }\n"
+            "        stopAndroidLivePcmCapture();\n"
+            "        requestVoiceCallAudioFocus();\n"
+            "        final int sampleRate = 16000;\n"
+            "        final int channelCfg = AudioFormat.CHANNEL_IN_MONO;\n"
+            "        final int audioFmt = AudioFormat.ENCODING_PCM_16BIT;\n"
+            "        int minBuf = AudioRecord.getMinBufferSize(sampleRate, channelCfg, audioFmt);\n"
+            "        int bufSize = Math.max(minBuf > 0 ? minBuf * 2 : 4096, 4096);\n"
+            "        AudioRecord rec = null;\n"
+            "        try {\n"
+            "            int[] sources = new int[] {\n"
+            "                MediaRecorder.AudioSource.VOICE_COMMUNICATION,\n"
+            "                MediaRecorder.AudioSource.VOICE_RECOGNITION,\n"
+            "                MediaRecorder.AudioSource.MIC\n"
+            "            };\n"
+            "            for (int src : sources) {\n"
+            "                AudioRecord cand = null;\n"
+            "                try {\n"
+            "                    cand = new AudioRecord(src, sampleRate, channelCfg, audioFmt, bufSize);\n"
+            "                    if (cand.getState() == AudioRecord.STATE_INITIALIZED) {\n"
+            "                        rec = cand;\n"
+            "                        break;\n"
+            "                    }\n"
+            "                } catch (Throwable ignored) {}\n"
+            "                if (cand != null) { try { cand.release(); } catch (Throwable ignored) {} }\n"
+            "            }\n"
+            "            if (rec == null || rec.getState() != AudioRecord.STATE_INITIALIZED) {\n"
+            "                if (rec != null) { try { rec.release(); } catch (Throwable ignored) {} }\n"
+            "                return false;\n"
+            "            }\n"
+            "            rec.startRecording();\n"
+            "            if (rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {\n"
+            "                try { rec.release(); } catch (Throwable ignored) {}\n"
+            "                return false;\n"
+            "            }\n"
+            "            synchronized (livePcmLock) {\n"
+            "                activeLivePcmRecorder = rec;\n"
+            "                livePcmActive = true;\n"
+            "            }\n"
+            "            return true;\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-audio", "startAndroidLivePcmCapture failed: " + t.getMessage());\n'
+            "            if (rec != null) { try { rec.release(); } catch (Throwable ignored) {} }\n"
+            "            return false;\n"
+            "        }\n"
+            "    }\n\n"
+            "    public byte[] readAndroidLivePcmFrame(int maxSamples) {\n"
+            "        AudioRecord rec;\n"
+            "        synchronized (livePcmLock) {\n"
+            "            if (!livePcmActive || activeLivePcmRecorder == null) { return new byte[0]; }\n"
+            "            rec = activeLivePcmRecorder;\n"
+            "        }\n"
+            "        int wantBytes = Math.max(2, Math.min(maxSamples, 8192) * 2);\n"
+            "        byte[] buf = new byte[wantBytes];\n"
+            "        try {\n"
+            "            int n = rec.read(buf, 0, wantBytes);\n"
+            "            if (n <= 0) { return new byte[0]; }\n"
+            "            int even = n - (n & 1);\n"
+            "            if (even == buf.length) { return buf; }\n"
+            "            byte[] trimmed = new byte[even];\n"
+            "            System.arraycopy(buf, 0, trimmed, 0, even);\n"
+            "            return trimmed;\n"
+            "        } catch (Throwable ignored) {\n"
+            "            return new byte[0];\n"
+            "        }\n"
+            "    }\n\n"
+            "    public boolean stopAndroidLivePcmCapture() {\n"
+            "        AudioRecord rec;\n"
+            "        synchronized (livePcmLock) {\n"
+            "            livePcmActive = false;\n"
+            "            rec = activeLivePcmRecorder;\n"
+            "            activeLivePcmRecorder = null;\n"
+            "        }\n"
+            "        if (rec != null) {\n"
+            "            try { rec.stop(); } catch (Throwable ignored) {}\n"
+            "            try { rec.release(); } catch (Throwable ignored) {}\n"
+            "            return true;\n"
+            "        }\n"
+            "        return false;\n"
             "    }\n\n"
             "    @Override\n"
             "    @SuppressWarnings(\"deprecation\")\n"

@@ -380,6 +380,7 @@ fn swarm_plugin_agent_commands_dynamic_tools_and_async_wait_work_cleanly() {
     );
     let collab_res: PluginCommandResult = reg.dispatch_command(&collab_req).unwrap();
     assert!(collab_res.get_ok());
+    assert_eq!(collab_res.focus_view_id_ref(), None);
     let def_tool: PluginToolCallRequest = PluginToolCallRequest::new(
         "subagent_define".to_string(),
         r#"{"name":"auditor","role":"Reviewer","read_only":true,"workspace_mode":"inherit","system_prompt":"Audit carefully."}"#.to_string(),
