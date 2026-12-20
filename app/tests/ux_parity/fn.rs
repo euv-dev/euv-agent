@@ -2846,3 +2846,117 @@ fn popover_motion_history_subtrees_and_explorer_selection_coverage() {
     let _: FrameStats = app.step_frame().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn explorer_large_2000_line_file_mounts_virtualized_code_block_fast_with_zero_blur() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-explorer-2000-lines-v071");
+    seed_sample_workspace(&ws);
+    let mut big_src: String = String::with_capacity(2000 * 48);
+    for idx in 1..=2000_usize {
+        big_src.push_str(&format!(
+            "pub fn line_{idx:04}(val: usize) -> usize {{ val + {idx} }}\n"
+        ));
+    }
+    fs::write(ws.join("src/large_2000.rs"), &big_src).unwrap();
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: bool = state.get_right_pane_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    if !state.get_expanded_dirs().get_untracked().contains("src") {
+        state.toggle_tree_dir("src");
+    }
+    let _: FrameStats = app.step_frame().unwrap();
+    let mount_start: MonotonicInstant = MonotonicInstant::now();
+    assert!(ux_invoke_click_by_exact_text(&app, "large_2000.rs"));
+    let mount_ms: f64 = mount_start.elapsed_ms();
+    assert!(
+        mount_ms < 50.0,
+        "2000-line virtualized EuvCodeBlock mount must finish in <50ms, took {mount_ms:.2}ms"
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let preview: FilePreviewPayload = state
+        .get_file_preview()
+        .get_untracked()
+        .expect("clicking large_2000.rs must open FilePreviewPayload");
+    assert_eq!(preview.get_line_count(), 2000);
+    assert!(ux_scene_contains_text(&app, "line_0001"));
+    let (alive_count, blurred_shadows): (usize, usize) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (usize, usize) {
+            let mut alive: usize = 0;
+            let mut blurred: usize = 0;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                alive += 1;
+                if let Some(shadow) = node.style_ref().get_paint().box_shadow()
+                    && shadow.get_blur_radius() > 0.0
+                {
+                    blurred += 1;
+                }
+            }
+            (alive, blurred)
+        },
+        (0, 0),
+    );
+    assert_eq!(blurred_shadows, 0);
+    assert!(
+        alive_count < 2_500,
+        "virtualized 2000-line EuvCodeBlock must stay bounded (<2500 live nodes), got {alive_count}"
+    );
+    let slider_bounds: Option<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let is_slider: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Slider);
+                if is_slider {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid)
+                        && b.get_width() > 0.0
+                        && b.get_height() > 0.0
+                    {
+                        return Some((nid, b));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some((gutter_id, _)) = slider_bounds {
+        let down_cb_opt: Option<EventHandler> = app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<EventHandler> {
+                tree.get_node(gutter_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&EventKind::PointerDown(Point::default()))
+                })
+            },
+            None,
+        );
+        if let Some(down_cb) = down_cb_opt {
+            let ev: Event = Event::new(gutter_id, EventKind::PointerDown(Point::new(4.0, 200.0)));
+            down_cb.borrow_mut()(&ev);
+            down_cb.borrow_mut()(&ev);
+            down_cb.borrow_mut()(&ev);
+            sleep(Duration::from_millis(380));
+            down_cb.borrow_mut()(&ev);
+        }
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

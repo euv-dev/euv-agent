@@ -3498,3 +3498,58 @@ fn voice_call_native_tts_fallback_poll_interrupt_and_error_paths() {
     VoiceEngineHandle::register_native_extended_hooks(None, None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn audio_output_route_parses_all_euv_platform_audio_bridge_wire_ids() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("system_default"),
+        AudioOutputRoute::Speaker
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("built_in_speaker"),
+        AudioOutputRoute::Speaker
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("earpiece"),
+        AudioOutputRoute::Earpiece
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("bluetooth"),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("wired_headset"),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        AudioOutputRoute::from_wire_str("usb_audio"),
+        AudioOutputRoute::Headphones
+    );
+    assert!(AudioOutputRoute::from_wire_str("usb_audio").is_external_headset());
+    assert!(AudioOutputRoute::from_wire_str("wired_headset").is_external_headset());
+
+    VoiceEngineHandle::register_platform_audio_output_route_hooks_str(
+        Some(Arc::new(|| -> Option<String> {
+            Some("usb_audio".to_string())
+        })),
+        Some(Arc::new(|route: &str| -> Option<String> {
+            Some(route.to_string())
+        })),
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_active_audio_output_route(),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        VoiceEngineHandle::cycle_audio_output_route(AudioOutputRoute::Speaker),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Earpiece),
+        AudioOutputRoute::Earpiece
+    );
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+}

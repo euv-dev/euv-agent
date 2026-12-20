@@ -865,13 +865,14 @@ pub(crate) const AUDIO_ROUTE_BLUETOOTH_KEYWORDS: [&str; 10] = [
     "sony wh",
 ];
 
-pub(crate) const AUDIO_ROUTE_HEADPHONES_KEYWORDS: [&str; 8] = [
+pub(crate) const AUDIO_ROUTE_HEADPHONES_KEYWORDS: [&str; 9] = [
     "headphone",
     "headset",
     "earpods",
     "external headphones",
     "wired",
     "usb audio",
+    "usb_audio",
     "usb-c",
     "line out",
 ];

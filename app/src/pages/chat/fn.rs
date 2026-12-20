@@ -9383,7 +9383,7 @@ fn mount_composer_plus_menu(
         tokens,
         Rc::new(move || {
             let _: bool = menu_open_sig.set_if_changed(false);
-            if cfg!(any(target_os = "android", target_os = "ios")) {
+            if PlatformKind::current().is_mobile() {
                 st_att.pick_attachment_file_native();
             } else {
                 st_att.open_attach_file_sheet();

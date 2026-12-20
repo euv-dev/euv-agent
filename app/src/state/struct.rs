@@ -1169,10 +1169,9 @@ pub struct AgentClientState {
     #[get(skip)]
     pub(crate) config_persist_dirty: Rc<Cell<bool>>,
     /// Timestamp of the last completed `threads.json` flush enforcing the `>= 500ms` debounce window.
-    #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) threads_last_persisted_at: Rc<Cell<Option<Instant>>>,
+    pub(crate) threads_last_persisted_at: Rc<Cell<Option<MonotonicInstant>>>,
     /// Whether deferred post-Frame-1 startup scans (git statuses, progressive rules, analytics) have already run.
     #[debug(skip)]
     #[get(skip)]
@@ -1237,10 +1236,9 @@ pub struct AgentClientState {
     #[get(skip)]
     pub(crate) wasm_dynamic_manager: WasmDynamicManagerSlot,
     /// Timestamp of the last mobile frame wakeup emitted solely for an active voice/release download (throttles `needs_frame`).
-    #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) last_download_frame_pump: Rc<Cell<Option<Instant>>>,
+    pub(crate) last_download_frame_pump: Rc<Cell<Option<MonotonicInstant>>>,
     /// Cross-platform fail-closed execution sandbox policy evaluator, planner, and audit log.
     #[debug(skip)]
     #[get(skip)]

@@ -1114,7 +1114,6 @@ impl AgentClientState {
             orb_last_dt_secs: Rc::new(Cell::new(ORB_FRAME_DT_DEFAULT_SECS)),
             threads_persist_dirty: Rc::new(Cell::new(false)),
             config_persist_dirty: Rc::new(Cell::new(false)),
-            #[cfg(not(target_arch = "wasm32"))]
             threads_last_persisted_at: Rc::new(Cell::new(None)),
             deferred_post_frame1_done: Rc::new(Cell::new(!defer_startup_scans)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1135,7 +1134,6 @@ impl AgentClientState {
             active_llm_stream_handle: Signal::new(0),
             active_voice_call_stream_handle: Signal::new(0),
             wasm_dynamic_manager: Rc::new(RefCell::new(None)),
-            #[cfg(not(target_arch = "wasm32"))]
             last_download_frame_pump: Rc::new(Cell::new(None)),
             sandbox_engine,
             sandbox_revision: Signal::new(1),
@@ -1447,13 +1445,12 @@ impl AgentClientState {
             } = self;
             threads_persist_dirty.set(false);
         }
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let Self {
                 threads_last_persisted_at,
                 ..
             } = self;
-            threads_last_persisted_at.set(Some(Instant::now()));
+            threads_last_persisted_at.set(Some(MonotonicInstant::now()));
         }
         if self.is_headless_isolated() || self.is_threads_persist_blocked() {
             return;
@@ -1479,22 +1476,13 @@ impl AgentClientState {
             return;
         }
         let should_flush_now: bool = {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let Self {
-                    threads_last_persisted_at,
-                    ..
-                } = self;
-                match threads_last_persisted_at.get() {
-                    Some(prev) => {
-                        prev.elapsed() >= Duration::from_millis(THREADS_PERSIST_DEBOUNCE_MS)
-                    }
-                    None => true,
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                false
+            let Self {
+                threads_last_persisted_at,
+                ..
+            } = self;
+            match threads_last_persisted_at.get() {
+                Some(prev) => prev.elapsed_ms() >= THREADS_PERSIST_DEBOUNCE_MS as f64,
+                None => !PlatformKind::current().is_web(),
             }
         };
         if should_flush_now {
@@ -1520,23 +1508,18 @@ impl AgentClientState {
         if !is_dirty {
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let due: bool = {
-                let Self {
-                    threads_last_persisted_at,
-                    ..
-                } = self;
-                match threads_last_persisted_at.get() {
-                    Some(prev) => {
-                        prev.elapsed() >= Duration::from_millis(THREADS_PERSIST_DEBOUNCE_MS)
-                    }
-                    None => true,
-                }
-            };
-            if !due {
-                return;
+        let due: bool = {
+            let Self {
+                threads_last_persisted_at,
+                ..
+            } = self;
+            match threads_last_persisted_at.get() {
+                Some(prev) => prev.elapsed_ms() >= THREADS_PERSIST_DEBOUNCE_MS as f64,
+                None => true,
             }
+        };
+        if !due {
+            return;
         }
         self.persist_threads_store_debounced();
     }
@@ -1550,13 +1533,12 @@ impl AgentClientState {
             } = self;
             threads_persist_dirty.set(false);
         }
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let Self {
                 threads_last_persisted_at,
                 ..
             } = self;
-            threads_last_persisted_at.set(Some(Instant::now()));
+            threads_last_persisted_at.set(Some(MonotonicInstant::now()));
         }
         if self.is_headless_isolated() || self.is_threads_persist_blocked() {
             return;
@@ -20542,6 +20524,114 @@ impl AgentClientState {
         applied
     }
 
+    /// Maps a unified `euv::AudioRouteKind` to `euv-agent`'s voice-call [`AudioOutputRoute`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioRouteKind` - Cross-platform audio route reported by [`PlatformAudioBridge`].
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Matching voice-call audio output route.
+    #[must_use]
+    pub fn audio_route_kind_to_voice_route(kind: AudioRouteKind) -> AudioOutputRoute {
+        match kind {
+            AudioRouteKind::Bluetooth => AudioOutputRoute::Bluetooth,
+            AudioRouteKind::WiredHeadset | AudioRouteKind::UsbAudio => AudioOutputRoute::Headphones,
+            AudioRouteKind::Earpiece => AudioOutputRoute::Earpiece,
+            AudioRouteKind::BuiltInSpeaker | AudioRouteKind::SystemDefault => {
+                AudioOutputRoute::Speaker
+            }
+        }
+    }
+
+    /// Maps a voice-call [`AudioOutputRoute`] to `euv`'s unified [`AudioRouteKind`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputRoute` - Desired voice-call audio output route.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioRouteKind` - Equivalent unified audio route identifier.
+    #[must_use]
+    pub fn voice_route_to_audio_route_kind(route: AudioOutputRoute) -> AudioRouteKind {
+        match route {
+            AudioOutputRoute::Bluetooth => AudioRouteKind::Bluetooth,
+            AudioOutputRoute::Headphones => AudioRouteKind::WiredHeadset,
+            AudioOutputRoute::Earpiece => AudioRouteKind::Earpiece,
+            AudioOutputRoute::Speaker => AudioRouteKind::BuiltInSpeaker,
+        }
+    }
+
+    /// Bridges `euv::PlatformAudioBridge` output route query and setter hooks onto [`VoiceEngineHandle`], preserving external Bluetooth/wired headsets by default.
+    pub fn wire_platform_audio_bridge() {
+        VoiceEngineHandle::register_platform_audio_output_route_hooks(
+            Some(Arc::new(|| -> Option<AudioOutputRoute> {
+                Some(Self::audio_route_kind_to_voice_route(
+                    PlatformAudioBridge::audio_route_current(),
+                ))
+            })),
+            Some(Arc::new(
+                |route: AudioOutputRoute| -> Option<AudioOutputRoute> {
+                    let target: AudioRouteKind = Self::voice_route_to_audio_route_kind(route);
+                    let applied_kind: AudioRouteKind = PlatformAudioBridge::audio_route_set(target);
+                    let applied_route: AudioOutputRoute =
+                        Self::audio_route_kind_to_voice_route(applied_kind);
+                    let _: bool = SystemCapabilities::dispatch_native_action(
+                        NATIVE_ACTION_SET_AUDIO_ROUTE,
+                        applied_route.as_wire_str(),
+                        "",
+                    );
+                    Some(applied_route)
+                },
+            )),
+        );
+    }
+
+    /// Ensures [`PlatformAudioBridge`] microphone PCM capture is active with `cfg` and drains one PCM frame of up to `max_samples`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioInputConfig` - Desired microphone PCM capture configuration.
+    /// - `usize` - Maximum number of `i16` samples requested (`0` uses the configured frame size).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AudioCaptureFrame>` - Next captured PCM frame when available.
+    #[must_use]
+    pub fn read_platform_mic_pcm_frame(
+        cfg: AudioInputConfig,
+        max_samples: usize,
+    ) -> Option<AudioCaptureFrame> {
+        if !PlatformAudioBridge::audio_capture_is_active()
+            && !PlatformAudioBridge::audio_capture_start(cfg)
+        {
+            return None;
+        }
+        PlatformAudioBridge::audio_capture_read_pcm(max_samples)
+    }
+
+    /// Synchronizes the reactive voice-call audio route and speaker state from `euv::PlatformAudioBridge::audio_route_current()`.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputRoute` - Active mapped hardware audio output route.
+    #[must_use]
+    pub fn sync_platform_audio_route_from_bridge(&self) -> AudioOutputRoute {
+        let route: AudioOutputRoute =
+            Self::audio_route_kind_to_voice_route(PlatformAudioBridge::audio_route_current());
+        let speaker_active: bool = !matches!(
+            route,
+            AudioOutputRoute::Earpiece | AudioOutputRoute::Bluetooth | AudioOutputRoute::Headphones
+        );
+        let _: bool = self.get_voice_call_audio_route().set_if_changed(route);
+        let _: bool = self
+            .get_voice_call_speaker_enabled()
+            .set_if_changed(speaker_active);
+        route
+    }
+
     /// Toggles live speaker audio output routing during an active Voice Call by cycling the real hardware [`AudioOutputRoute`].
     pub fn toggle_voice_call_speaker(&self) {
         let _: AudioOutputRoute = self.cycle_voice_call_audio_route();
@@ -21434,31 +21524,23 @@ impl AgentClientState {
             .get_untracked()
             .is_some()
             || self.get_release_update_snapshot().get_untracked().is_busy();
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let Self {
-                last_download_frame_pump,
-                ..
-            } = self;
-            if !downloading {
-                last_download_frame_pump.set(None);
-                return false;
-            }
-            let now: Instant = Instant::now();
-            let interval: Duration = Duration::from_millis(MOBILE_DOWNLOAD_FRAME_THROTTLE_MS);
-            let due: bool = match last_download_frame_pump.get() {
-                None => true,
-                Some(prev) => now.saturating_duration_since(prev) >= interval,
-            };
-            if due {
-                last_download_frame_pump.set(Some(now));
-            }
-            due
+        let Self {
+            last_download_frame_pump,
+            ..
+        } = self;
+        if !downloading {
+            last_download_frame_pump.set(None);
+            return false;
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            downloading
+        let now: MonotonicInstant = MonotonicInstant::now();
+        let due: bool = match last_download_frame_pump.get() {
+            None => true,
+            Some(prev) => prev.elapsed_ms() >= MOBILE_DOWNLOAD_FRAME_THROTTLE_MS as f64,
+        };
+        if due {
+            last_download_frame_pump.set(Some(now));
         }
+        due
     }
 
     /// Binds a live `DynamicUpdateHub` so verified `.wasm` release patches mount into `RELEASE_HOT_UPDATE_SLOT`, route interactive `"wasm_interact"` actions, and auto-restore persisted updates on cold start.

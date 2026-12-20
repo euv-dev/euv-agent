@@ -859,3 +859,126 @@ fn hot_swap_edge_branches_and_mobile_host_audio_route_hooks() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn unified_v0741_platform_audio_bridge_monotonic_clock_and_platform_kind_parity() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("v071-unified-home");
+    let ws: PathBuf = make_app_temp_dir("v071-unified-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let host_kind: PlatformKind = PlatformKind::current();
+    assert!(host_kind.is_desktop() || host_kind.is_mobile() || host_kind.is_web());
+    assert_eq!(
+        AgentClientState::audio_route_kind_to_voice_route(AudioRouteKind::SystemDefault),
+        AudioOutputRoute::Speaker
+    );
+    assert_eq!(
+        AgentClientState::audio_route_kind_to_voice_route(AudioRouteKind::BuiltInSpeaker),
+        AudioOutputRoute::Speaker
+    );
+    assert_eq!(
+        AgentClientState::audio_route_kind_to_voice_route(AudioRouteKind::Earpiece),
+        AudioOutputRoute::Earpiece
+    );
+    assert_eq!(
+        AgentClientState::audio_route_kind_to_voice_route(AudioRouteKind::Bluetooth),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        AgentClientState::audio_route_kind_to_voice_route(AudioRouteKind::WiredHeadset),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        AgentClientState::audio_route_kind_to_voice_route(AudioRouteKind::UsbAudio),
+        AudioOutputRoute::Headphones
+    );
+    assert_eq!(
+        AgentClientState::voice_route_to_audio_route_kind(AudioOutputRoute::Speaker),
+        AudioRouteKind::BuiltInSpeaker
+    );
+    assert_eq!(
+        AgentClientState::voice_route_to_audio_route_kind(AudioOutputRoute::Earpiece),
+        AudioRouteKind::Earpiece
+    );
+    assert_eq!(
+        AgentClientState::voice_route_to_audio_route_kind(AudioOutputRoute::Bluetooth),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        AgentClientState::voice_route_to_audio_route_kind(AudioOutputRoute::Headphones),
+        AudioRouteKind::WiredHeadset
+    );
+    PlatformAudioBridge::clear_hooks();
+    AgentClientState::wire_platform_audio_bridge();
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set_force(AudioRouteKind::Bluetooth),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_active_audio_output_route(),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        state.sync_platform_audio_route_from_bridge(),
+        AudioOutputRoute::Bluetooth
+    );
+    assert!(!state.get_voice_call_speaker_enabled().get_untracked());
+    assert_eq!(
+        VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set_force(AudioRouteKind::BuiltInSpeaker),
+        AudioRouteKind::BuiltInSpeaker
+    );
+    assert_eq!(
+        state.sync_platform_audio_route_from_bridge(),
+        AudioOutputRoute::Speaker
+    );
+    assert!(state.get_voice_call_speaker_enabled().get_untracked());
+    let mic_cfg: AudioInputConfig = AudioInputConfig::default();
+    PlatformAudioBridge::register_capture_hooks(
+        Some(Arc::new(|_: &AudioInputConfig| false)),
+        None,
+        None,
+    );
+    assert!(AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 160).is_none());
+    PlatformAudioBridge::clear_hooks();
+    assert!(AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 160).is_none());
+    PlatformAudioBridge::audio_capture_push_fallback_frame(AudioCaptureFrame::new(
+        16_000,
+        1,
+        vec![42i16; 320],
+        7,
+    ));
+    let captured: AudioCaptureFrame =
+        AgentClientState::read_platform_mic_pcm_frame(mic_cfg, 128).expect("captured pcm frame");
+    assert_eq!(captured.get_samples_i16().len(), 128);
+    PlatformAudioBridge::audio_capture_stop();
+    PlatformAudioBridge::clear_hooks();
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker);
+    assert!(!state.is_download_frame_pump_due());
+    let _: bool = state
+        .get_voice_downloading_model_id()
+        .set(Some("sensevoice".to_string()));
+    assert!(state.is_download_frame_pump_due());
+    assert!(!state.is_download_frame_pump_due());
+    let _: bool = state.get_voice_downloading_model_id().set(None);
+    assert!(!state.is_download_frame_pump_due());
+    state.schedule_persist_threads_store();
+    state.flush_debounced_threads_store();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

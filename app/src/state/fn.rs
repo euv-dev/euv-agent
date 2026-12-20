@@ -541,7 +541,7 @@ pub(crate) fn is_persistent_home_uninstall_proof(
     if home_str.trim().is_empty() {
         return false;
     }
-    if !platform.is_mobile() && !cfg!(target_os = "android") {
+    if !platform.is_mobile() && !PlatformKind::current().is_mobile() {
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]
