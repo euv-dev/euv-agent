@@ -3135,3 +3135,100 @@ fn mobile_360x800_empty_chat_hero_unclipped_and_light_disabled_send_crisp() {
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn mobile_360x800_composer_dock_is_opaque_and_flush_to_bottom_with_divider() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-opaque-dock");
+    seed_sample_workspace(&ws);
+    let safe_insets: SafeAreaInsets = SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0);
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        360,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(3.0);
+    spec.set_safe_area(safe_insets);
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
+    state.set_ui_locale(AppLocale::En);
+    state.set_theme_mode_preference(ThemeModePreference::Light, false);
+    let _: FrameStats = settle_app_animations(&mut app);
+
+    let light_pal: ThemePalette = state.get_theme().get_tokens().get().get_palette();
+    let (dock_id, dock_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, CHAT_COMPOSER_DOCK_A11Y)
+            .expect("opaque chat composer dock must be mounted");
+    let dock_bottom: f32 = dock_rect.get_y() + dock_rect.get_height();
+    assert!(
+        (dock_bottom - 800.0).abs() <= 1.0,
+        "composer dock bottom ({dock_bottom}) must sit flush to viewport bottom (800.0)"
+    );
+    let (dock_bg, dock_opacity, div_bg, div_rect): (
+        Option<Color>,
+        f32,
+        Option<Color>,
+        Option<Rect>,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (Option<Color>, f32, Option<Color>, Option<Rect>) {
+            let dock_node: &SceneNode = tree.get_node(dock_id).expect("dock node alive");
+            let dock_paint: PaintStyle = dock_node.style_ref().get_paint();
+            let div_id_opt: Option<NodeId> = tree.children_iter(dock_id).next();
+            let (d_bg, d_rect): (Option<Color>, Option<Rect>) = div_id_opt
+                .map(|did: NodeId| {
+                    let bg_opt: Option<Color> = tree
+                        .get_node(did)
+                        .and_then(|dn: &SceneNode| dn.style_ref().get_paint().background_color());
+                    (bg_opt, tree.node_screen_bounds(did))
+                })
+                .unwrap_or((None, None));
+            (
+                dock_paint.background_color(),
+                dock_paint.get_opacity(),
+                d_bg,
+                d_rect,
+            )
+        },
+        (None, 0.0, None, None),
+    );
+    let light_bg: Color = dock_bg.expect("composer dock must have solid background");
+    assert_eq!(light_bg.get_alpha(), 255);
+    assert_eq!(light_bg, light_pal.get_background());
+    assert!(dock_opacity >= 0.99);
+    assert_eq!(div_bg, Some(light_pal.get_border()));
+    let top_div: Rect = div_rect.expect("composer dock top divider must have screen bounds");
+    assert!(top_div.get_height() >= 1.0);
+    assert!(top_div.get_width() >= 358.0);
+    assert!((top_div.get_y() - dock_rect.get_y()).abs() <= 1.0);
+
+    state.set_theme_mode_preference(ThemeModePreference::Dark, true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let dark_pal: ThemePalette = state.get_theme().get_tokens().get().get_palette();
+    let (dark_dock_bg, dark_div_bg): (Option<Color>, Option<Color>) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (Option<Color>, Option<Color>) {
+            let d_bg: Option<Color> = tree
+                .get_node(dock_id)
+                .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color());
+            let dv_bg: Option<Color> = tree
+                .children_iter(dock_id)
+                .next()
+                .and_then(|did: NodeId| tree.get_node(did))
+                .and_then(|dn: &SceneNode| dn.style_ref().get_paint().background_color());
+            (d_bg, dv_bg)
+        },
+        (None, None),
+    );
+    let dark_bg: Color = dark_dock_bg.expect("dark composer dock background");
+    assert_eq!(dark_bg.get_alpha(), 255);
+    assert_eq!(dark_bg, dark_pal.get_background());
+    assert_eq!(dark_div_bg, Some(dark_pal.get_border()));
+
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

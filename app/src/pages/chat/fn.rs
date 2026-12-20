@@ -12782,8 +12782,8 @@ pub(crate) fn render_chat_panel(
             bind_children: build_composer_slot
         }
     };
-    let compute_dock_pad: fn(bool, UiDensity, bool) -> Edges =
-        |compact: bool, density: UiDensity, kb_open: bool| -> Edges {
+    let compute_dock_pad: fn(bool, UiDensity, bool, f32) -> Edges =
+        |compact: bool, density: UiDensity, kb_open: bool, safe_bottom: f32| -> Edges {
             let (lane_pad, _, _): (f32, f32, f32) = chat_density_metrics(density, compact);
             let bottom_pad: f32 = if kb_open {
                 CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX
@@ -12795,7 +12795,7 @@ pub(crate) fn render_chat_panel(
             Edges::new(
                 CHAT_COMPOSER_DOCK_PAD_TOP_PX,
                 lane_pad,
-                bottom_pad,
+                bottom_pad + safe_bottom.max(0.0),
                 lane_pad,
             )
         };
@@ -12817,10 +12817,27 @@ pub(crate) fn render_chat_panel(
     let dock_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
-        Space::Gap(Length::Number(SPACE_XS))
-        Space::Padding(compute_dock_pad(is_compact, init_prefs.get_density(), init_kb_open))
-        Paint::Background(pal.get_background().with_alpha(248))
+        Paint::Background(pal.get_background())
         Interact::PointerEvents(PointerEvents::Auto)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let dock_top_divider_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(1.0))
+        Paint::Background(pal.get_border())
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let dock_inner_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(compute_dock_pad(
+            is_compact,
+            init_prefs.get_density(),
+            init_kb_open,
+            init_safe.get_bottom().max(0.0),
+        ))
         Flex::Shrink(FlexFactor::None)
     };
     let mut reading_lane_node: NodeId = NodeId::default();
@@ -12831,6 +12848,8 @@ pub(crate) fn render_chat_panel(
     let mut bottom_safe_spacer: NodeId = NodeId::default();
     let mut bottom_chrome_portal: NodeId = NodeId::default();
     let mut composer_dock: NodeId = NodeId::default();
+    let mut dock_top_divider: NodeId = NodeId::default();
+    let mut composer_dock_inner: NodeId = NodeId::default();
     let mut stream_anchor: NodeId = NodeId::default();
     let anchor_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -12988,10 +13007,10 @@ pub(crate) fn render_chat_panel(
     };
     let stream_scroll_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Height::Size(Length::Percent(100.0))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
+        Space::Margin(Edges::new(0.0, 0.0, init_safe.get_bottom().max(0.0), 0.0))
         Flex::Direction(FlexDirection::Column)
         Layout::Overflow(Overflow::Scroll)
     };
@@ -13003,7 +13022,7 @@ pub(crate) fn render_chat_panel(
         Space::Padding(Edges::new(
             init_safe.get_top().max(0.0),
             0.0,
-            init_safe.get_bottom().max(0.0),
+            0.0,
             0.0,
         ))
         Flex::Grow(FlexFactor::One)
@@ -13261,11 +13280,21 @@ pub(crate) fn render_chat_panel(
                     column {
                         node_ref: composer_dock
                         style: dock_style
-                        { approval_dock }
-                        { vision_preview_host }
-                        { attachments_host }
-                        { composer_toolbar_host }
-                        { composer_host }
+                        role: A11yRole::Group
+                        a11y_label: CHAT_COMPOSER_DOCK_A11Y.to_string()
+                        view {
+                            node_ref: dock_top_divider
+                            style: dock_top_divider_style
+                        }
+                        column {
+                            node_ref: composer_dock_inner
+                            style: dock_inner_style
+                            { approval_dock }
+                            { vision_preview_host }
+                            { attachments_host }
+                            { composer_toolbar_host }
+                            { composer_host }
+                        }
                     }
                 }
             }
@@ -13941,10 +13970,15 @@ pub(crate) fn render_chat_panel(
         });
         let _: Effect = Effect::new(move || {
             let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-            let bg: Color = live_tok.get_palette().get_background();
+            let live_pal: ThemePalette = live_tok.get_palette();
+            let bg: Color = live_pal.get_background();
+            let border_col: Color = live_pal.get_border();
             handle_theme.with_write(
                 |tree: &mut SceneTree| {
-                    UiThemeState::mark_owned(tree, &[root, inspector_strip_host, composer_dock]);
+                    UiThemeState::mark_owned(
+                        tree,
+                        &[root, inspector_strip_host, composer_dock, dock_top_divider],
+                    );
                     if let Some(node) = tree.get_node_mut(root) {
                         let _: &mut PaintStyle = node
                             .get_mut_style()
@@ -13959,12 +13993,14 @@ pub(crate) fn render_chat_panel(
                             .set_background(Some(bg.with_alpha(238)));
                         tree.mark_dirty(inspector_strip_host, DIRTY_PAINT);
                     }
-                    if let Some(node) = tree.get_node_mut(composer_dock) {
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(bg.with_alpha(244)));
-                        tree.mark_dirty(composer_dock, DIRTY_PAINT);
+                    for (nid, fill) in [(composer_dock, bg), (dock_top_divider, border_col)] {
+                        if let Some(node) = tree.get_node_mut(nid) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(fill));
+                            tree.mark_dirty(nid, DIRTY_PAINT);
+                        }
                     }
                     if let Some(node) = tree.get_node_mut(mode_banner_host) {
                         let _: &mut PaintStyle = node
@@ -14012,8 +14048,12 @@ pub(crate) fn render_chat_panel(
             let next_max_w: Length = chat_reading_lane_max_width(prefs.get_reading_lane_width());
             let (lane_pad, msg_gap, _): (f32, f32, f32) =
                 chat_density_metrics(prefs.get_density(), is_compact);
-            let next_dock_pad: Edges =
-                compute_dock_pad(is_compact, prefs.get_density(), eff_kb_open);
+            let next_dock_pad: Edges = compute_dock_pad(
+                is_compact,
+                prefs.get_density(),
+                eff_kb_open,
+                safe.get_bottom().max(0.0),
+            );
             let next_inner_pad: Edges = Edges::new(0.0, lane_pad, 0.0, lane_pad);
             let vp_mode_now: WorkspaceViewportMode =
                 AgentClientState::classify_viewport(vp_now.get_width());
@@ -14039,12 +14079,9 @@ pub(crate) fn render_chat_panel(
             let next_pop_pad: Edges = Edges::new(0.0, lane_pad, 4.0, lane_pad);
             let should_resync_bottom: bool = handle_prefs.with_write(
                 |tree: &mut SceneTree| {
-                    let lane_safe_pad: Edges = Edges::new(
-                        safe.get_top().max(0.0),
-                        0.0,
-                        safe.get_bottom().max(0.0),
-                        0.0,
-                    );
+                    let lane_safe_pad: Edges = Edges::new(safe.get_top().max(0.0), 0.0, 0.0, 0.0);
+                    let scroll_safe_margin: Edges =
+                        Edges::new(0.0, 0.0, safe.get_bottom().max(0.0), 0.0);
                     if let Some(node) = tree.get_node_mut(reading_lane_node) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         if layout.get_max_width() != next_max_w
@@ -14054,6 +14091,19 @@ pub(crate) fn render_chat_panel(
                                 layout.set_max_width(next_max_w).set_padding(lane_safe_pad);
                             tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
+                    }
+                    let scroll_margin_changed: bool = tree
+                        .get_node_mut(stream_scroll_node)
+                        .is_some_and(|node: &mut SceneNode| -> bool {
+                            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            let changed: bool = layout.get_margin() != scroll_safe_margin;
+                            if changed {
+                                let _: &mut LayoutStyle = layout.set_margin(scroll_safe_margin);
+                            }
+                            changed
+                        });
+                    if scroll_margin_changed {
+                        tree.mark_dirty(stream_scroll_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
                     let banner_top: f32 = (next_hdr_h - safe.get_top().max(0.0)).max(0.0)
                         + 1.0
@@ -14216,10 +14266,11 @@ pub(crate) fn render_chat_panel(
                             tree.mark_dirty(messages_host, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     }
-                    if let Some(node) = tree.get_node_mut(composer_dock) {
+                    if let Some(node) = tree.get_node_mut(composer_dock_inner) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                         if layout.get_padding() != next_dock_pad {
                             let _: &mut LayoutStyle = layout.set_padding(next_dock_pad);
+                            tree.mark_dirty(composer_dock_inner, DIRTY_LAYOUT | DIRTY_PAINT);
                             tree.mark_dirty(composer_dock, DIRTY_LAYOUT | DIRTY_PAINT);
                             tree.mark_dirty(bottom_chrome_portal, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
