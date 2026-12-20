@@ -3,7 +3,7 @@ members = ["protocol", "kernel", "runtime", "plugins", "app"]
 resolver = "3"
 
 [workspace.package]
-version = "0.7.1"
+version = "0.7.2"
 readme = "README.md"
 edition = "2024"
 authors = ["vshengbro"]
@@ -29,14 +29,14 @@ exclude = [
 
 [workspace.dependencies]
 http-request = { path = "../hyperlane/request" }
-euv-agent-kernel = { path = "kernel", version = "0.7.1" }
-euv-agent-plugins = { path = "plugins", version = "0.7.1" }
-euv-agent-runtime = { path = "runtime", version = "0.7.1" }
-euv-agent-protocol = { path = "protocol", version = "0.7.1" }
+euv-agent-kernel = { path = "kernel", version = "0.7.2" }
+euv-agent-plugins = { path = "plugins", version = "0.7.2" }
+euv-agent-runtime = { path = "runtime", version = "0.7.2" }
+euv-agent-protocol = { path = "protocol", version = "0.7.2" }
 
-euv = "0.74.1"
+euv = "0.74.2"
 chrono = "0.4.46"
-euv-ui = "0.74.1"
+euv-ui = "0.74.2"
 flate2 = "1.1.11"
 js-sys = "0.3.107"
 serde_yaml = "0.9.34"
@@ -44,7 +44,7 @@ serde_json = "1.0.157"
 lombok-macros = "12.3.0"
 sparse-engram = "14.0.0"
 wasm-bindgen = "0.2.130"
-euv-automation = "0.74.1"
+euv-automation = "0.74.2"
 wasm-bindgen-futures = "0.4.80"
 console_error_panic_hook = "0.1.7"
 serde = { version = "1.0.230", features = ["derive"] }

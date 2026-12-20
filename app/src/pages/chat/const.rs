@@ -876,6 +876,9 @@ pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX: f32 = 16.0;
 /// Bottom padding in logical pixels for the floating bottom chat composer dock on compact idle mobile (`8.0px`).
 pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_IDLE_MOBILE_PX: f32 = 8.0;
 
+/// Accessibility label for the opaque bottom chat composer dock wrapping toolbar, input card, and bottom safe area.
+pub(crate) const CHAT_COMPOSER_DOCK_A11Y: &str = "Chat composer dock";
+
 /// Vertical breathing gap added beneath the floating top header bar in the chat reading lane (`8px`).
 pub(crate) const CHAT_TOP_CHROME_GAP_PX: f32 = 8.0;
 
