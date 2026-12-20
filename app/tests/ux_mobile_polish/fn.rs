@@ -669,7 +669,7 @@ fn existing_voice_models_are_reused_without_redownload_on_reinstall() {
     );
     assert_eq!(
         reuse_state.get_voice_notice().get_untracked(),
-        MSG_VOICE_CALL_MODELS_REUSED
+        t(AppLocale::En, I18N_KEY_STATE_MSG_VOICE_CALL_REUSED)
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&reuse_ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&reuse_home);
@@ -1115,4 +1115,109 @@ fn mobile_host_android_boot_registers_native_bridges_and_viewport_edge_guards() 
         600.0,
         16.0
     ));
+}
+
+#[test]
+fn mobile_keyboard_composer_spacing_and_dynamic_stream_input_visibility() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    assert!((CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX - 16.0).abs() <= 0.01);
+    let ws: PathBuf = make_app_temp_dir("mob-kb-dyn-input");
+    let home: PathBuf = make_app_temp_dir("mob-kb-dyn-input-home");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec
+        .set_initial_scale(2.0)
+        .set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let mut init_state: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = init_state.insert("query".to_string(), json!(""));
+    let dyn_block: DynamicUiBlock = DynamicUiBlock::LiveEuvApp {
+        app_id: "kb-input-card".to_string(),
+        title: "Dynamic Input Card".to_string(),
+        initial_state: init_state,
+        root: Box::new(EuvDynamicNode::Input {
+            state_key: "query".to_string(),
+            placeholder: "Type inside dynamic card".to_string(),
+        }),
+        handlers: BTreeMap::new(),
+    };
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Please enter your dynamic value below.".to_string(),
+        vec![dyn_block],
+    );
+    settle_app_animations(&mut app);
+
+    let (scroll_nid, _): (NodeId, Rect) =
+        find_visible_node_by_a11y(&app, CHAT_STREAM_SCROLL_A11Y).expect("chat stream scroll node");
+    let dyn_input_id: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<NodeId> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() || !matches!(node.get_kind(), NodeKind::Input(_)) {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let mut cur: Option<NodeId> = node.parent_id();
+                    while let Some(anc) = cur {
+                        if anc == scroll_nid {
+                            return Some(nid);
+                        }
+                        cur = tree.get_node(anc).and_then(|n: &SceneNode| n.parent_id());
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("dynamic NodeKind::Input must mount inside stream_scroll_node");
+
+    let dyn_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<Rect> { tree.node_screen_bounds(dyn_input_id) },
+            None,
+        )
+        .expect("dynamic input screen bounds");
+    let wid: WindowId = app.get_window_state().get_id();
+    let dx: f32 = dyn_rect.get_x() + dyn_rect.get_width() * 0.5;
+    let dy: f32 = dyn_rect.get_y() + dyn_rect.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(dx, dy)));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(dx, dy)));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(dx, dy)));
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: true,
+        height: 280.0,
+    });
+    settle_app_animations(&mut app);
+
+    assert!(
+        find_visible_node_by_a11y(&app, CHAT_ATTACH_A11Y_BTN).is_none(),
+        "floating bottom composer portal must hide when a dynamic input inside stream is focused with keyboard open"
+    );
+
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: false,
+        height: 0.0,
+    });
+    settle_app_animations(&mut app);
+    assert!(
+        find_visible_node_by_a11y(&app, CHAT_ATTACH_A11Y_BTN).is_some(),
+        "floating bottom composer portal must restore cleanly once keyboard hides"
+    );
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }

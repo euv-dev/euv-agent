@@ -499,6 +499,24 @@ class StagedSnapshotTests(unittest.TestCase):
         self.assertEqual((checkout / "sentinel").stat().st_mtime_ns, preserved_ns)
         self.assertFalse((checkout / "stale").exists())
         self.assertEqual(self.git("status", "--porcelain=v1", "--ignored", "-z", cwd=checkout), "")
+        warm_owner.cleanup()
+
+        built_repos: list[Path] = []
+        original_build = staged_snapshot._build_generation
+
+        def tracked_build(snap_root, source_repo, env, tree, head):
+            built_repos.append(source_repo.resolve())
+            return original_build(snap_root, source_repo, env, tree, head)
+
+        staged_snapshot._build_generation = tracked_build
+        try:
+            fast_owner, _ = self.create(flavor="euv-agent")
+            self.assertEqual(Path(fast_owner.name), root)
+            self.assertEqual((checkout / "sentinel").stat().st_mtime_ns, preserved_ns)
+            self.assertNotIn(sibling.resolve(), built_repos, "clean verified sibling should reuse fast path")
+            fast_owner.cleanup()
+        finally:
+            staged_snapshot._build_generation = original_build
 
     def test_agent_ignores_symlinked_siblings_and_nonrepositories_without_touching_targets(self) -> None:
         siblings = {}

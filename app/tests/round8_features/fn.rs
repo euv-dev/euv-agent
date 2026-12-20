@@ -388,7 +388,7 @@ fn inline_input_terminal_and_updater_local_http_check() {
     state.switch_center_view(WorkspaceCenterView::Terminal);
     let _: FrameStats = settle_app_animations(&mut app);
     let search_hits: Vec<(NodeId, Rect)> =
-        r8_find_visible_nodes_by_a11y(&app, TERM_SEARCH_PLACEHOLDER);
+        r8_find_visible_nodes_by_a11y(&app, t(AppLocale::En, I18N_KEY_TERMINAL_A11Y_FILTER_LOGS));
     let clear_hits: Vec<(NodeId, Rect)> = r8_find_visible_nodes_by_a11y(&app, TERM_BTN_CLEAR_LOGS);
     if let (Some((_, sr)), Some((_, cr))) = (search_hits.first(), clear_hits.first()) {
         assert!(
@@ -402,15 +402,20 @@ fn inline_input_terminal_and_updater_local_http_check() {
         if let Ok((mut stream, _)) = listener.accept() {
             let mut buf: [u8; 2048] = [0u8; 2048];
             let _: io::Result<usize> = stream.read(&mut buf);
-            let body: String = json!({
+            let body: String = json!([{
                 "tag_name": "v99.0.0",
                 "name": "v99.0.0",
                 "body": "notes",
                 "html_url": "https://example.com/r",
                 "published_at": "2026-12-18T00:00:00Z",
                 "prerelease": false,
-                "assets": []
-            })
+                "assets": [{
+                    "name": "euv-agent-99.0.0-dynamic.wasm",
+                    "browser_download_url": "https://example.com/euv-agent-99.0.0-dynamic.wasm",
+                    "size": 4096,
+                    "content_type": "application/wasm"
+                }]
+            }])
             .to_string();
             let resp: String = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1672,21 +1677,35 @@ fn round10_android_updater_repo_slug_up_to_date_and_error_surface() {
     let _: bool = state.get_release_update_snapshot().set(verifying);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(r8_scene_contains_text(&app, "Verifying…"));
+    assert_eq!(I18nLabels::format_packed_version_code(6_025), "0.6.25");
+    assert_eq!(I18nLabels::format_packed_version_code(1_002_003), "1.2.3");
+    assert_eq!(I18nLabels::format_packed_version_code(0), "0.0.0");
     let mut ready: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
     let _: &mut ReleaseUpdateSnapshot = ready
         .set_phase(ReleaseUpdatePhase::ReadyToInstall)
         .set_current_version("0.6.24".to_string())
         .set_latest_version("0.6.25".to_string())
+        .set_asset_name("euv-agent-0.6.25-android.apk".to_string())
         .set_selection(selection)
         .set_sha256_verified(true)
         .set_detail("Installer cached".to_string())
         .set_local_path("/tmp/cached-euv-agent.apk".to_string());
-    let _: bool = state.get_release_update_snapshot().set(ready);
+    let expected_ready_summary: String = format!(
+        "{} · {}",
+        I18nLabels::localize_updater_detail(AppLocale::En, &ready),
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPD_SHA256_OK)
+    );
+    let _: bool = state.get_release_update_snapshot().set(ready.clone());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(r8_scene_contains_text(&app, &expected_ready_summary));
+    state.set_ui_locale(AppLocale::ZhCn);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(r8_scene_contains_text(
         &app,
-        "Installer cached · SHA-256 verified"
+        &I18nLabels::localize_updater_detail(AppLocale::ZhCn, &ready)
     ));
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(
         r8_scene_count_exact_text(&app, t(AppLocale::En, I18N_KEY_SETTINGS_UPD_SHA256_OK)),
         0
@@ -1927,6 +1946,22 @@ fn round10_voice_caption_preserves_error_prefix_and_overrides_transcript() {
     assert!(!speak_cap.starts_with("prefix"));
 }
 
+fn r8_display_list_fill_for_bounds(app: &App, bounds: Rect) -> Option<Color> {
+    let mut found: Option<Color> = None;
+    for cmd in app.get_renderer().get_display_list().get_commands().iter() {
+        if let DrawCommand::FillRoundedRect { rect, color, .. } = cmd {
+            let match_x: bool = (rect.get_x() - bounds.get_x()).abs() <= 1.5;
+            let match_y: bool = (rect.get_y() - bounds.get_y()).abs() <= 1.5;
+            let match_w: bool = (rect.get_width() - bounds.get_width()).abs() <= 1.5;
+            let match_h: bool = (rect.get_height() - bounds.get_height()).abs() <= 1.5;
+            if match_x && match_y && match_w && match_h {
+                found = Some(*color);
+            }
+        }
+    }
+    found
+}
+
 #[test]
 fn round10_desktop_topbar_hover_bg_disabled_and_charter_threshold_dynamic() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
@@ -1957,8 +1992,102 @@ fn round10_desktop_topbar_hover_bg_disabled_and_charter_threshold_dynamic() {
     let wid: WindowId = app.get_window_state().get_id();
     for (width, height) in [(1280u32, 800u32), (800u32, 600u32)] {
         app.dispatch_window_event(WindowEvent::Resized(wid, width, height, 1.0));
+        let _: bool = state.get_left_pane_open().set(false);
+        let _: bool = state.get_right_pane_open().set(false);
+        while state.pop_top_overlay() {}
+        let away_pt: PointerEvent = PointerEvent::mouse(10.0, (height as f32) - 10.0);
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, away_pt));
         let _: FrameStats = settle_app_animations(&mut app);
+        let hist_hits: Vec<(NodeId, Rect)> = r8_find_visible_nodes_by_a11y(&app, SHELL_BTN_HISTORY);
+        assert!(
+            !hist_hits.is_empty(),
+            "missing history topbar button at {width}x{height}"
+        );
+        let (hist_nid, hist_bounds): (NodeId, Rect) = hist_hits[0];
+        let (hdr_nid, hdr_bounds, hdr_opt_out): (NodeId, Rect, bool) = app
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| -> Option<(NodeId, Rect, bool)> {
+                    let left_grp: NodeId = tree.get_node(hist_nid)?.parent_id()?;
+                    let hdr_id: NodeId = tree.get_node(left_grp)?.parent_id()?;
+                    let hdr_node: &SceneNode = tree.get_node(hdr_id)?;
+                    let b: Rect = tree.node_screen_bounds(hdr_id)?;
+                    Some((
+                        hdr_id,
+                        b,
+                        hdr_node
+                            .style_ref()
+                            .get_paint()
+                            .get_disable_auto_interactive_tint(),
+                    ))
+                },
+                None,
+            )
+            .unwrap();
+        assert!(
+            hdr_opt_out,
+            "desktop topbar header_row {hdr_nid:?} must disable auto interactive tint at {width}x{height}"
+        );
+        let hdr_fill_idle: Option<Color> = r8_display_list_fill_for_bounds(&app, hdr_bounds);
+        assert!(
+            hdr_fill_idle.is_some(),
+            "desktop topbar header_row must emit background FillRoundedRect at {width}x{height}"
+        );
+        let left_edge: f32 = r8_find_visible_nodes_by_a11y(&app, SHELL_BTN_HOME_CHAT)
+            .first()
+            .map(|&(_, b): &(NodeId, Rect)| b.right())
+            .unwrap_or_else(|| hist_bounds.right());
+        let right_edge: f32 = [SHELL_BTN_NEW_CHAT, SHELL_BTN_FILES, SHELL_BTN_MORE_ACTIONS]
+            .iter()
+            .filter_map(|lbl: &&str| {
+                r8_find_visible_nodes_by_a11y(&app, lbl)
+                    .first()
+                    .map(|&(_, b): &(NodeId, Rect)| b.get_x())
+            })
+            .fold(hdr_bounds.right(), f32::min);
+        let hdr_mid_x: f32 = (left_edge + right_edge) * 0.5;
+        let hdr_mid_y: f32 = hdr_bounds.get_y() + hdr_bounds.get_height() * 0.5;
+        let hdr_ev: PointerEvent = PointerEvent::mouse(hdr_mid_x, hdr_mid_y);
+        let _: bool = Context::take_toggle_window_maximize_request();
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, hdr_ev));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            r8_display_list_fill_for_bounds(&app, hdr_bounds),
+            hdr_fill_idle,
+            "desktop header_row DisplayList fill changed on empty-space hover at {width}x{height}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, hdr_ev));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            r8_display_list_fill_for_bounds(&app, hdr_bounds),
+            hdr_fill_idle,
+            "desktop header_row DisplayList fill changed on empty-space press at {width}x{height}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, hdr_ev));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            r8_display_list_fill_for_bounds(&app, hdr_bounds),
+            hdr_fill_idle,
+            "desktop header_row DisplayList fill changed on empty-space click at {width}x{height}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, hdr_ev));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, hdr_ev));
+        assert!(
+            Context::take_toggle_window_maximize_request(),
+            "double-clicking desktop header_row empty space must still request window maximize at {width}x{height}"
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            r8_display_list_fill_for_bounds(&app, hdr_bounds),
+            hdr_fill_idle,
+            "desktop header_row DisplayList fill changed after double-click at {width}x{height}"
+        );
         for label in labels.iter() {
+            let _: bool = state.get_left_pane_open().set(false);
+            let _: bool = state.get_right_pane_open().set(false);
+            while state.pop_top_overlay() {}
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, away_pt));
+            let _: FrameStats = settle_app_animations(&mut app);
             let hits: Vec<(NodeId, Rect)> = r8_find_visible_nodes_by_a11y(&app, label);
             if hits.is_empty() && *label == SHELL_BTN_HOME_CHAT {
                 continue;
@@ -1968,28 +2097,46 @@ fn round10_desktop_topbar_hover_bg_disabled_and_charter_threshold_dynamic() {
                 "missing visible topbar button {label} at {width}x{height}"
             );
             let (nid, bounds): (NodeId, Rect) = hits[0];
-            let (bg_before, cursor_before, has_hover): (Option<Color>, CursorIcon, bool) =
-                app.get_scene().with_read(
-                    |tree: &SceneTree| -> (Option<Color>, CursorIcon, bool) {
-                        let node: &SceneNode = tree.get_node(nid).unwrap();
-                        (
-                            node.style_ref().get_paint().background_color(),
-                            node.style_ref().get_paint().get_cursor(),
-                            node.hover_paint().is_some(),
-                        )
-                    },
-                    (None, CursorIcon::Default, true),
-                );
+            let (bg_before, cursor_before, has_hover, disable_tint): (
+                Option<Color>,
+                CursorIcon,
+                bool,
+                bool,
+            ) = app.get_scene().with_read(
+                |tree: &SceneTree| -> (Option<Color>, CursorIcon, bool, bool) {
+                    let node: &SceneNode = tree.get_node(nid).unwrap();
+                    let paint: &PaintStyle = node.style_ref().paint_ref();
+                    (
+                        paint.background_color(),
+                        paint.get_cursor(),
+                        node.hover_paint().is_some(),
+                        paint.get_disable_auto_interactive_tint(),
+                    )
+                },
+                (None, CursorIcon::Default, true, false),
+            );
             assert!(
                 !has_hover,
                 "topbar {label} must omit hover_paint on desktop"
             );
+            assert!(
+                disable_tint,
+                "topbar {label} must set disable_auto_interactive_tint on desktop"
+            );
             assert_eq!(cursor_before, CursorIcon::Pointer);
+            let fill_idle: Option<Color> = r8_display_list_fill_for_bounds(&app, bounds);
+            if *label != SHELL_BTN_HOME_CHAT {
+                assert!(
+                    fill_idle.is_some(),
+                    "topbar {label} must emit idle FillRoundedRect at {width}x{height}"
+                );
+            }
             let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
             let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
-            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+            let btn_ev: PointerEvent = PointerEvent::mouse(cx, cy);
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, btn_ev));
             let _: FrameStats = app.step_frame().unwrap();
-            let bg_after: Option<Color> = app.get_scene().with_read(
+            let bg_hover: Option<Color> = app.get_scene().with_read(
                 |tree: &SceneTree| -> Option<Color> {
                     tree.get_node(nid)
                         .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
@@ -1997,9 +2144,82 @@ fn round10_desktop_topbar_hover_bg_disabled_and_charter_threshold_dynamic() {
                 None,
             );
             assert_eq!(
-                bg_after, bg_before,
-                "topbar {label} background changed on hover at {width}x{height}"
+                bg_hover, bg_before,
+                "topbar {label} style background changed on hover at {width}x{height}"
             );
+            assert_eq!(
+                r8_display_list_fill_for_bounds(&app, bounds),
+                fill_idle,
+                "topbar {label} DisplayList fill changed on hover at {width}x{height}"
+            );
+            assert_eq!(
+                r8_display_list_fill_for_bounds(&app, hdr_bounds),
+                hdr_fill_idle,
+                "header_row DisplayList fill changed while hovering {label} at {width}x{height}"
+            );
+            app.dispatch_window_event(WindowEvent::PointerDown(wid, btn_ev));
+            let _: FrameStats = app.step_frame().unwrap();
+            let bg_press: Option<Color> = app.get_scene().with_read(
+                |tree: &SceneTree| -> Option<Color> {
+                    tree.get_node(nid)
+                        .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+                },
+                None,
+            );
+            assert_eq!(
+                bg_press, bg_before,
+                "topbar {label} style background changed on press at {width}x{height}"
+            );
+            assert_eq!(
+                r8_display_list_fill_for_bounds(&app, bounds),
+                fill_idle,
+                "topbar {label} DisplayList fill changed on press at {width}x{height}"
+            );
+            assert_eq!(
+                r8_display_list_fill_for_bounds(&app, hdr_bounds),
+                hdr_fill_idle,
+                "header_row DisplayList fill changed while pressing {label} at {width}x{height}"
+            );
+            app.dispatch_window_event(WindowEvent::PointerUp(wid, btn_ev));
+            let _: FrameStats = app.step_frame().unwrap();
+            let post_click: Option<(Option<Color>, Rect)> = app.get_scene().with_read(
+                |tree: &SceneTree| -> Option<(Option<Color>, Rect)> {
+                    if !tree.is_node_visible(nid) {
+                        return None;
+                    }
+                    let node: &SceneNode = tree.get_node(nid)?;
+                    let cur_b: Rect = tree.node_screen_bounds(nid)?;
+                    Some((node.style_ref().get_paint().background_color(), cur_b))
+                },
+                None,
+            );
+            if let Some((bg_click, cur_bounds)) = post_click {
+                assert_eq!(
+                    bg_click, bg_before,
+                    "topbar {label} style background changed on click at {width}x{height}"
+                );
+                assert_eq!(
+                    r8_display_list_fill_for_bounds(&app, cur_bounds),
+                    fill_idle,
+                    "topbar {label} DisplayList fill changed on click at {width}x{height}"
+                );
+            }
+            if app
+                .get_scene()
+                .with_read(|tree: &SceneTree| tree.is_node_visible(hdr_nid), false)
+            {
+                assert_eq!(
+                    r8_display_list_fill_for_bounds(&app, hdr_bounds),
+                    hdr_fill_idle,
+                    "header_row DisplayList fill changed after clicking {label} at {width}x{height}"
+                );
+            }
+            if *label == SHELL_BTN_MORE_ACTIONS {
+                app.dispatch_window_event(WindowEvent::PointerMove(wid, away_pt));
+                app.dispatch_window_event(WindowEvent::PointerDown(wid, away_pt));
+                app.dispatch_window_event(WindowEvent::PointerUp(wid, away_pt));
+                let _: FrameStats = settle_app_animations(&mut app);
+            }
         }
     }
     let defaults: UserPreferences = state.get_user_preferences().get_untracked();
@@ -3523,4 +3743,271 @@ fn round10_state_impl_mcp_probes_compaction_and_persist_coverage() {
     );
     state.flush_persistent_state_for_lifecycle();
     let _: io::Result<()> = fs::remove_dir_all(&base);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn round10_dynamic_wasm_hot_update_restores_persisted_and_routes_wasm_interact() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("r10-dynwasm-ws");
+    let home: PathBuf = make_app_temp_dir("r10-dynwasm-home");
+    seed_sample_workspace(&ws);
+    let ver_good: &str = "99.0.1";
+    let ver_good_code: u64 = ReleaseInfo::version_code(ver_good);
+    let good_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm(
+        "euv-agent Hot Update v99.0.1",
+        ver_good_code,
+        0x2563EB,
+    );
+    let good_sha: String = DynamicCrypto::sha256_hex(&good_wasm);
+    let bad_wasm: Vec<u8> = b"\0asm\x01\0\0\0".to_vec();
+    let bad_sha: String = DynamicCrypto::sha256_hex(&bad_wasm);
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let stop_srv: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let bad_mode: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let stop_flag: Arc<AtomicBool> = Arc::clone(&stop_srv);
+    let bad_flag: Arc<AtomicBool> = Arc::clone(&bad_mode);
+    let srv_good_wasm: Vec<u8> = good_wasm.clone();
+    let srv_bad_wasm: Vec<u8> = bad_wasm.clone();
+    let srv: JoinHandle<()> = spawn(move || {
+        while !stop_flag.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _: io::Result<()> = stream.set_nonblocking(false);
+                    let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf: [u8; 4096] = [0u8; 4096];
+                    let n: usize = stream.read(&mut buf).unwrap_or(0);
+                    let req_text: Cow<'_, str> = String::from_utf8_lossy(&buf[..n]);
+                    let path: &str = req_text
+                        .lines()
+                        .next()
+                        .and_then(|line: &str| line.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let (status, ctype, body): (&str, &str, Vec<u8>) = if path
+                        .starts_with("/repos/")
+                    {
+                        let is_bad: bool = bad_flag.load(Ordering::Acquire);
+                        let json_body: String = if is_bad {
+                            json!([{
+                                    "tag_name": "v99.0.2",
+                                    "name": "v99.0.2",
+                                    "body": "invalid wasm module",
+                                    "html_url": "https://example.com/r2",
+                                    "published_at": "2026-12-19T00:00:00Z",
+                                    "prerelease": false,
+                                    "assets": [
+                                        {
+                                            "name": "euv-agent-99.0.2-dynamic.wasm",
+                                            "browser_download_url": format!("http://{addr}/bad.wasm"),
+                                            "size": srv_bad_wasm.len(),
+                                            "content_type": "application/wasm"
+                                        },
+                                        {
+                                            "name": "SHA256SUMS.txt",
+                                            "browser_download_url": format!("http://{addr}/bad-sums.txt"),
+                                            "size": 128,
+                                            "content_type": "text/plain"
+                                        }
+                                    ]
+                                }])
+                                .to_string()
+                        } else {
+                            json!([{
+                                    "tag_name": "v99.0.1",
+                                    "name": "v99.0.1",
+                                    "body": "valid dynamic wasm",
+                                    "html_url": "https://example.com/r1",
+                                    "published_at": "2026-12-19T00:00:00Z",
+                                    "prerelease": false,
+                                    "assets": [
+                                        {
+                                            "name": "euv-agent-99.0.1-dynamic.wasm",
+                                            "browser_download_url": format!("http://{addr}/good.wasm"),
+                                            "size": srv_good_wasm.len(),
+                                            "content_type": "application/wasm"
+                                        },
+                                        {
+                                            "name": "SHA256SUMS.txt",
+                                            "browser_download_url": format!("http://{addr}/good-sums.txt"),
+                                            "size": 128,
+                                            "content_type": "text/plain"
+                                        }
+                                    ]
+                                }])
+                                .to_string()
+                        };
+                        ("200 OK", "application/json", json_body.into_bytes())
+                    } else if path == "/good.wasm" {
+                        ("200 OK", "application/wasm", srv_good_wasm.clone())
+                    } else if path == "/good-sums.txt" {
+                        (
+                            "200 OK",
+                            "text/plain",
+                            format!("{good_sha}  euv-agent-99.0.1-dynamic.wasm\n").into_bytes(),
+                        )
+                    } else if path == "/bad.wasm" {
+                        ("200 OK", "application/wasm", srv_bad_wasm.clone())
+                    } else if path == "/bad-sums.txt" {
+                        (
+                            "200 OK",
+                            "text/plain",
+                            format!("{bad_sha}  euv-agent-99.0.2-dynamic.wasm\n").into_bytes(),
+                        )
+                    } else {
+                        ("404 Not Found", "text/plain", b"not found".to_vec())
+                    };
+                    let head: String = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _: io::Result<()> = stream.write_all(head.as_bytes());
+                    let _: io::Result<()> = stream.write_all(&body);
+                    let _: io::Result<()> = stream.flush();
+                }
+                Err(_) => {
+                    sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    });
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec.clone(), Some(home.clone()))
+            .unwrap();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    assert_eq!(hub.telemetry().get_untracked().get_components_applied(), 0);
+    let manifest_path: PathBuf = state
+        .active_persistent_data_dir()
+        .join(UPDATER_DOWNLOAD_SUBDIR)
+        .join("active_wasm.json");
+    state.set_release_update_api_base_url(format!("http://{addr}"));
+    state.start_release_update_check();
+    let check_deadline: Instant = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < check_deadline {
+        let _: bool = state.poll_release_updater();
+        let snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+        if snap.get_phase() == ReleaseUpdatePhase::Available
+            || snap.get_phase() == ReleaseUpdatePhase::Failed
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    let avail_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    assert_eq!(
+        avail_snap.get_phase(),
+        ReleaseUpdatePhase::Available,
+        "err={}",
+        avail_snap.get_error()
+    );
+    state.start_release_download(ReleaseUpdateKind::WasmDynamic);
+    let dl_deadline: Instant = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < dl_deadline {
+        let _: bool = state.poll_release_updater();
+        let snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+        if snap.get_phase() == ReleaseUpdatePhase::AppliedWasm
+            || snap.get_phase() == ReleaseUpdatePhase::Failed
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    let applied_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    assert_eq!(
+        applied_snap.get_phase(),
+        ReleaseUpdatePhase::AppliedWasm,
+        "err={}",
+        applied_snap.get_error()
+    );
+    assert_eq!(applied_snap.get_wasm_version(), ver_good_code);
+    assert!(applied_snap.get_sha256_verified());
+    assert!(manifest_path.is_file());
+    assert_eq!(hub.telemetry().get_untracked().get_components_applied(), 1);
+    hub.dispatch_action(DynamicActionEvent::new(
+        RELEASE_HOT_UPDATE_SLOT.to_string(),
+        "wasm_interact".to_string(),
+        "live".to_string(),
+    ));
+    assert_eq!(hub.telemetry().get_untracked().get_components_applied(), 2);
+    drop(hub);
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let (app2, state2): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let hub2: DynamicUpdateHub = app2.get_dynamic_hub().clone();
+    let restored_snap: ReleaseUpdateSnapshot = state2.get_release_update_snapshot().get_untracked();
+    assert_eq!(restored_snap.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(restored_snap.get_wasm_version(), ver_good_code);
+    assert!(restored_snap.get_sha256_verified());
+    assert_eq!(hub2.telemetry().get_untracked().get_components_applied(), 1);
+    hub2.dispatch_action(DynamicActionEvent::new(
+        RELEASE_HOT_UPDATE_SLOT.to_string(),
+        "wasm_interact".to_string(),
+        "cold".to_string(),
+    ));
+    assert_eq!(hub2.telemetry().get_untracked().get_components_applied(), 2);
+    state2.restore_release_wasm();
+    assert_eq!(
+        state2
+            .get_release_update_snapshot()
+            .get_untracked()
+            .get_wasm_version(),
+        0
+    );
+    assert!(!manifest_path.exists());
+    bad_mode.store(true, Ordering::Release);
+    state2.set_release_update_api_base_url(format!("http://{addr}"));
+    state2.start_release_update_check();
+    let bad_chk_deadline: Instant = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < bad_chk_deadline {
+        let _: bool = state2.poll_release_updater();
+        let snap: ReleaseUpdateSnapshot = state2.get_release_update_snapshot().get_untracked();
+        if snap.get_phase() == ReleaseUpdatePhase::Available
+            || snap.get_phase() == ReleaseUpdatePhase::Failed
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert_eq!(
+        state2
+            .get_release_update_snapshot()
+            .get_untracked()
+            .get_phase(),
+        ReleaseUpdatePhase::Available
+    );
+    state2.start_release_download(ReleaseUpdateKind::WasmDynamic);
+    let bad_dl_deadline: Instant = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < bad_dl_deadline {
+        let _: bool = state2.poll_release_updater();
+        let snap: ReleaseUpdateSnapshot = state2.get_release_update_snapshot().get_untracked();
+        if snap.get_phase() == ReleaseUpdatePhase::AppliedWasm
+            || snap.get_phase() == ReleaseUpdatePhase::Failed
+        {
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    let bad_snap: ReleaseUpdateSnapshot = state2.get_release_update_snapshot().get_untracked();
+    assert_eq!(bad_snap.get_phase(), ReleaseUpdatePhase::Failed);
+    assert_eq!(bad_snap.get_wasm_version(), 0);
+    assert!(!manifest_path.exists());
+    stop_srv.store(true, Ordering::Release);
+    let _: bool = srv.join().is_ok();
+    drop(hub2);
+    drop(app2);
+    drop(state2);
+    let _: io::Result<()> = fs::remove_dir_all(&ws);
+    let _: io::Result<()> = fs::remove_dir_all(&home);
 }

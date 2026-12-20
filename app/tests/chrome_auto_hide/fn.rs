@@ -559,3 +559,176 @@ fn web_keyboard_height_and_shell_overflow_modal_sheet_and_mobile_padding_branche
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn chat_scroll_chrome_auto_hide_never_oscillates_content_height_or_short_viewport() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let mut tracker: ChromeScrollAutoHideTracker = ChromeScrollAutoHideTracker::default();
+    assert_eq!(
+        tracker.on_scroll_with_bounds((64.0, 80.0, 32.0), (false, true, false, true)),
+        None
+    );
+    assert_eq!(
+        tracker.on_scroll_with_bounds((96.0, 420.0, 32.0), (false, true, false, true)),
+        Some(true)
+    );
+    assert_eq!(
+        tracker.on_scroll_with_bounds((80.0, 420.0, -24.0), (true, true, false, true)),
+        None
+    );
+    assert_eq!(
+        tracker.on_scroll_with_bounds((64.0, 420.0, -24.0), (true, true, false, true)),
+        None
+    );
+    assert_eq!(
+        tracker.on_scroll_with_bounds((44.0, 420.0, -24.0), (true, true, false, true)),
+        Some(false)
+    );
+    assert_eq!(
+        resolve_chat_unread_threshold_px(false),
+        CHAT_UNREAD_PILL_SHOW_THRESHOLD_PX
+    );
+    assert_eq!(
+        resolve_chat_unread_threshold_px(true),
+        CHAT_UNREAD_PILL_HIDE_THRESHOLD_PX
+    );
+    assert!(chat_scroll_can_advance_down_with_threshold(
+        100.0, 200.0, 64.0
+    ));
+    assert!(!chat_scroll_can_advance_down_with_threshold(
+        150.0, 200.0, 64.0
+    ));
+    assert!(chat_scroll_can_advance_down_with_threshold(
+        150.0, 200.0, 28.0
+    ));
+
+    let home: PathBuf = make_app_temp_dir("chrome-osc-home");
+    let ws: PathBuf = make_app_temp_dir("chrome-osc-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec.set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    for idx in 0..24usize {
+        state.push_chat_turn(
+            if idx % 2 == 0 {
+                ChatRole::User
+            } else {
+                ChatRole::Assistant
+            },
+            CHAT_AUTHOR_CLIENT,
+            format!(
+                "Turn #{idx}: Detailed scroll layout stability paragraph verifying top and bottom safe spacers remain invariant when floating chrome auto-hides."
+            ),
+            Vec::new(),
+        );
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    for _ in 0..4usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (scroll_nid, scroll_rect): (NodeId, Rect) =
+        find_rect_by_a11y_label(&app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("chat stream scroll viewport must exist");
+    let read_scroll_metrics: fn(&App, NodeId) -> (f32, f32, f32) =
+        |app_ref: &App, nid: NodeId| -> (f32, f32, f32) {
+            app_ref.get_scene().with_read(
+                |tree: &SceneTree| -> (f32, f32, f32) {
+                    tree.get_node(nid)
+                        .map(|n: &SceneNode| -> (f32, f32, f32) {
+                            let lb: LayoutBox = n.get_layout_box();
+                            (
+                                lb.get_content_size().get_height(),
+                                lb.get_bounds().get_height(),
+                                lb.get_scroll_offset().get_y(),
+                            )
+                        })
+                        .unwrap_or((0.0, 0.0, 0.0))
+                },
+                (0.0, 0.0, 0.0),
+            )
+        };
+    let wid: WindowId = app.get_window_state().get_id();
+    let sx: f32 = scroll_rect.get_x() + scroll_rect.get_width() * 0.5;
+    let sy: f32 = scroll_rect.get_y() + scroll_rect.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(sx, sy)));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_nid, Point::new(0.0, 120.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -24.0)));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (content_h_before, viewport_h_before, scroll_y_before): (f32, f32, f32) =
+        read_scroll_metrics(&app, scroll_nid);
+    assert!(
+        scroll_y_before <= 120.0,
+        "test thread must start near top before downward scroll: scroll_y={scroll_y_before}"
+    );
+    assert!(
+        content_h_before - viewport_h_before > CHROME_AUTO_HIDE_MIN_SCROLLABLE_RANGE_PX,
+        "test thread must be scrollable beyond min range"
+    );
+    let mut saw_hidden: bool = false;
+    let mut toggle_count: usize = 0;
+    let mut prev_hidden: bool = state.get_chrome_hidden().get_untracked();
+    for _ in 0..10usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 45.0)));
+        let _: FrameStats = settle_app_animations(&mut app);
+        let (ch, _, _): (f32, f32, f32) = read_scroll_metrics(&app, scroll_nid);
+        assert!(
+            (ch - content_h_before).abs() <= 2.0,
+            "stream content height must stay invariant during scroll hide: before={content_h_before} now={ch}"
+        );
+        let cur_hidden: bool = state.get_chrome_hidden().get_untracked();
+        if cur_hidden != prev_hidden {
+            toggle_count = toggle_count.saturating_add(1);
+            prev_hidden = cur_hidden;
+        }
+        if cur_hidden {
+            saw_hidden = true;
+        }
+    }
+    assert!(
+        saw_hidden,
+        "downward scroll must hide mobile floating chrome"
+    );
+    assert!(
+        toggle_count <= 2,
+        "chrome_hidden must not oscillate during monotonic downward scroll: toggles={toggle_count}"
+    );
+    for _ in 0..10usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -45.0)));
+        let _: FrameStats = settle_app_animations(&mut app);
+        let (ch, _, _): (f32, f32, f32) = read_scroll_metrics(&app, scroll_nid);
+        assert!(
+            (ch - content_h_before).abs() <= 2.0,
+            "stream content height must stay invariant during scroll reveal: before={content_h_before} now={ch}"
+        );
+    }
+    assert!(
+        !state.get_chrome_hidden().get_untracked(),
+        "upward scroll must reveal mobile floating chrome"
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "mobile scroll chrome cycle must have 0 UI errors: {:?}",
+        report.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

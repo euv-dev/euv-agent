@@ -58,6 +58,21 @@ fn sparse_index_router_query_batch_returns_aligned_results_and_backend() {
         backend,
         SparseBackendKind::CpuSingle | SparseBackendKind::CpuMulti | SparseBackendKind::Gpu
     ));
+    assert_eq!(router.compute_mode(), SparseComputeMode::Auto);
+    let mut cpu_router: SparseIndexRouter =
+        SparseIndexRouter::with_compute_mode(SparseComputeMode::Cpu);
+    assert_eq!(cpu_router.compute_mode(), SparseComputeMode::Cpu);
+    cpu_router.upsert("doc-rust", "rust cargo clippy borrow checker ownership");
+    let (cpu_hits, cpu_backend): (Vec<Vec<SparseSearchHit>>, SparseBackendKind) =
+        cpu_router.query_batch(&["cargo clippy ownership"], 1, 2);
+    assert_eq!(cpu_backend, SparseBackendKind::CpuSingle);
+    assert_eq!(cpu_hits[0][0].get_id(), "doc-rust");
+    let single_router: SparseIndexRouter =
+        SparseIndexRouter::with_compute_mode(SparseComputeMode::CpuSingle);
+    assert_eq!(single_router.compute_mode(), SparseComputeMode::CpuSingle);
+    let gpu_router: SparseIndexRouter =
+        SparseIndexRouter::with_compute_mode(SparseComputeMode::Gpu);
+    assert_eq!(gpu_router.compute_mode(), SparseComputeMode::Gpu);
 }
 
 #[test]
@@ -141,7 +156,7 @@ fn engram_memory_index_consolidate_and_bytes_roundtrip() {
     );
     let consolidated: usize = index.consolidate();
     assert!(consolidated >= 1);
-    let bytes: Vec<u8> = index.to_bytes();
+    let bytes: Vec<u8> = index.to_bytes().expect("valid snapshot should encode");
     assert!(!bytes.is_empty());
     let restored: EngramMemoryIndex =
         EngramMemoryIndex::from_bytes(&bytes).expect("valid snapshot should decode");
@@ -152,13 +167,13 @@ fn engram_memory_index_consolidate_and_bytes_roundtrip() {
     let hits: Vec<EngramRecallHit> = restored.recall_text("verify wasm32 target", 2);
     assert!(!hits.is_empty());
     assert!(hits[0].get_text().contains("wasm32"));
-    assert!(EngramMemoryIndex::from_bytes(&[]).is_none());
-    assert!(EngramMemoryIndex::from_bytes(b"corrupt-engram-bytes").is_none());
+    assert!(EngramMemoryIndex::from_bytes(&[]).is_err());
+    assert!(EngramMemoryIndex::from_bytes(b"corrupt-engram-bytes").is_err());
     let mut tampered: Vec<u8> = bytes.clone();
     if let Some(last) = tampered.last_mut() {
         *last ^= 0xFF;
     }
-    assert!(EngramMemoryIndex::from_bytes(&tampered).is_none());
+    assert!(EngramMemoryIndex::from_bytes(&tampered).is_err());
 }
 
 #[test]
@@ -266,6 +281,20 @@ fn palette_sparse_matcher_bilingual_cjk_and_english_queries() {
     let new_hits: Vec<SparseSearchHit> = matcher.match_query("清除新建", 2);
     assert!(!new_hits.is_empty());
     assert_eq!(new_hits[0].get_id(), "cmd-new");
+    let mut cpu_matcher: PaletteSparseMatcher =
+        PaletteSparseMatcher::with_compute_mode(SparseComputeMode::Cpu);
+    cpu_matcher.register(
+        "cmd-theme",
+        "Toggle Dark Theme",
+        "appearance color mode dark light",
+    );
+    let cpu_theme_hits: Vec<SparseSearchHit> = cpu_matcher.match_query("切换暗色主题", 2);
+    assert!(!cpu_theme_hits.is_empty());
+    assert_eq!(cpu_theme_hits[0].get_id(), "cmd-theme");
+    let mem_cpu: EngramMemoryIndex =
+        EngramMemoryIndex::with_config(BrainConfig::with_compute_mode(ComputeMode::Cpu))
+            .expect("valid brain config");
+    assert!(mem_cpu.is_empty());
 }
 
 #[test]
@@ -276,6 +305,9 @@ fn engram_index_public_types_are_send_and_sync() {
     {
     }
     assert_send_sync::<SparseBackendKind>();
+    assert_send_sync::<SparseComputeMode>();
+    assert_send_sync::<ComputeMode>();
+    assert_send_sync::<BrainConfig>();
     assert_send_sync::<SparseSearchHit>();
     assert_send_sync::<SparseIndexRouter>();
     assert_send_sync::<GroundedVerdictKind>();

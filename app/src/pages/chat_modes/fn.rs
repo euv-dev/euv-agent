@@ -492,7 +492,7 @@ fn build_inline_swarm_board_card(
         Height::Min(Length::Number(0.0))
         Width::Min(Length::Number(0.0))
     };
-    let board_a11y: String = CHAT_MODE_BOARD_A11Y.to_string();
+    let board_a11y: String = t(locale, I18N_KEY_CHAT_MODES_A11Y_BOARD).to_string();
     let board_card: NodeId = view! {
         column {
             style: board_card_style
@@ -679,7 +679,7 @@ pub(crate) fn render_active_chat_mode_banner(
             ChatExecutionMode::Swarm { board_open, .. } => {
                 action_buttons.push(build_mode_action_button(
                     t(mode_loc, I18N_KEY_CHAT_MODE_BOARD),
-                    CHAT_MODE_A11Y_TOGGLE_BOARD,
+                    t(mode_loc, I18N_KEY_CHAT_MODES_A11Y_TOGGLE_BOARD),
                     *board_open,
                     strip_bg,
                     lp,
@@ -688,7 +688,7 @@ pub(crate) fn render_active_chat_mode_banner(
                 ));
                 action_buttons.push(build_mode_action_button(
                     t(mode_loc, I18N_KEY_CHAT_MODE_STOP),
-                    CHAT_MODE_A11Y_STOP,
+                    t(mode_loc, I18N_KEY_CHAT_MODES_A11Y_STOP),
                     false,
                     strip_bg,
                     lp,
@@ -699,7 +699,7 @@ pub(crate) fn render_active_chat_mode_banner(
             ChatExecutionMode::Goal { .. } | ChatExecutionMode::Loop { .. } => {
                 action_buttons.push(build_mode_action_button(
                     t(mode_loc, I18N_KEY_CHAT_MODE_STOP),
-                    CHAT_MODE_A11Y_STOP,
+                    t(mode_loc, I18N_KEY_CHAT_MODES_A11Y_STOP),
                     false,
                     strip_bg,
                     lp,
@@ -710,7 +710,7 @@ pub(crate) fn render_active_chat_mode_banner(
             ChatExecutionMode::Plan { .. } => {
                 action_buttons.push(build_mode_action_button(
                     t(mode_loc, I18N_KEY_CHAT_MODE_EXIT_PLAN),
-                    CHAT_MODE_A11Y_EXIT_PLAN,
+                    t(mode_loc, I18N_KEY_CHAT_MODES_A11Y_EXIT_PLAN),
                     false,
                     strip_bg,
                     lp,
@@ -721,7 +721,7 @@ pub(crate) fn render_active_chat_mode_banner(
             ChatExecutionMode::Standard => {}
         }
         let mut actions_row_node: NodeId = NodeId::default();
-        let banner_a11y: String = CHAT_MODE_BANNER_A11Y.to_string();
+        let banner_a11y: String = t(mode_loc, I18N_KEY_CHAT_MODES_A11Y_BANNER).to_string();
         let strip_node: NodeId = view! {
             row {
                 style: strip_style

@@ -331,6 +331,7 @@ pub(crate) const SHELL_OVERFLOW_MENU_ITEM_H_PX: f32 = 34.0;
 pub(crate) const SHELL_OVERFLOW_MENU_Z_INDEX: i32 = 940;
 
 /// Accessibility label for the top header overflow actions popover container.
+#[cfg(test)]
 pub(crate) const SHELL_OVERFLOW_MENU_A11Y: &str = "Header Actions Menu";
 
 /// Error boundary identifier isolating the fullscreen voice call overlay.
@@ -341,9 +342,6 @@ pub(crate) const EB_NAME_VOICE_CALL_MINI_PILL: &str = "voice-call-mini-pill";
 
 /// Error boundary identifier isolating the top-level responsive workspace shell.
 pub(crate) const EB_NAME_WORKSPACE_SHELL: &str = "workspace-shell";
-
-/// Accessibility label for interactive split-pane resize gutters.
-pub(crate) const SHELL_GUTTER_RESIZE_A11Y: &str = "Resize workspace pane";
 
 var! {
     pub(crate) const SHELL_WORKSPACE_BORDER_PX: f32 = 1.0;

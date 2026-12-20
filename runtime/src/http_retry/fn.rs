@@ -43,6 +43,7 @@ pub(crate) fn is_retryable_transport_error(message: &str) -> bool {
     }
     HTTP_TRANSIENT_ERROR_MARKERS
         .iter()
+        .chain(HTTP_EXTRA_TRANSIENT_ERROR_MARKERS.iter())
         .any(|marker: &&str| lower.contains(*marker))
 }
 
@@ -469,6 +470,33 @@ where
     Ok(mem_buf)
 }
 
+/// Returns `true` when `url` contains a `/releases` path segment (optionally followed by `/`, `?`, `#`, or end of string).
+///
+/// # Arguments
+///
+/// - `&str` - Candidate request URL to inspect.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the URL targets a releases metadata endpoint.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn has_releases_path_marker(url: &str) -> bool {
+    let mut rest: &str = url;
+    while let Some(idx) = rest.find(STREAM_GET_RELEASES_MARKER) {
+        let after: &str = &rest[idx + STREAM_GET_RELEASES_MARKER.len()..];
+        if after.is_empty()
+            || after.starts_with('/')
+            || after.starts_with('?')
+            || after.starts_with('#')
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 /// Selects the appropriate HTTP `Accept` header for `url`, avoiding GitHub JSON negotiation on binary/download URLs.
 ///
 /// # Arguments
@@ -494,7 +522,7 @@ pub(crate) fn select_stream_get_accept(url: &str, is_file_download: bool) -> &'s
     if is_file_download || url.contains(STREAM_GET_DOWNLOAD_MARKER) {
         return HTTP_ACCEPT_ANY;
     }
-    if is_github_api || url.contains(STREAM_GET_RELEASES_MARKER) {
+    if is_github_api || has_releases_path_marker(url) {
         return HTTP_ACCEPT_GITHUB_JSON;
     }
     HTTP_ACCEPT_ANY
@@ -568,12 +596,22 @@ pub(crate) fn stream_http_get(
             "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {STREAM_GET_USER_AGENT}\r\nAccept: {accept_val}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
             parsed.path_and_query, parsed.host_header
         );
-        stream
-            .write_all(req_head.as_bytes())
-            .map_err(|err: io::Error| format!("write HTTP GET request failed: {err}"))?;
-        stream
-            .flush()
-            .map_err(|err: io::Error| format!("flush HTTP GET request failed: {err}"))?;
+        let write_timeout: Duration = Duration::from_secs(STREAM_GET_CONNECT_TIMEOUT_SECS);
+        write_all_with_cancel(&mut stream, req_head.as_bytes(), cancel_flag, write_timeout)
+            .map_err(|err: io::Error| {
+                if cancel_flag.load(Ordering::Acquire) {
+                    HTTP_ERR_CANCELLED.to_string()
+                } else {
+                    format!("write HTTP GET request failed: {err}")
+                }
+            })?;
+        flush_with_cancel(&mut stream, cancel_flag, write_timeout).map_err(|err: io::Error| {
+            if cancel_flag.load(Ordering::Acquire) {
+                HTTP_ERR_CANCELLED.to_string()
+            } else {
+                format!("flush HTTP GET request failed: {err}")
+            }
+        })?;
         let idle_timeout: Duration =
             Duration::from_millis((STREAM_GET_MAX_IDLE_TIMEOUTS as u64).saturating_mul(250));
         let cancel_reader: CancelAwareStreamReader<'_, LiveHttpStream> = CancelAwareStreamReader {

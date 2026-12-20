@@ -130,8 +130,10 @@ pub(crate) const HIST_CONTEXT_MENU_Z_OFFSET: i32 = 30;
 /// Maximum percentage of the middle sidebar height allocated to the workspace section before scrolling.
 pub(crate) const HIST_WORKSPACE_MAX_HEIGHT_PCT: f32 = 38.0;
 
-/// Accessibility label for the independent workspace navigation scroll viewport inside the sidebar.
+/// Accessibility label preserved for test-mode lookup of the workspace navigation scroll viewport.
+#[cfg(test)]
 pub(crate) const HIST_WORKSPACE_SCROLL_A11Y: &str = "Workspace navigation scroll viewport";
 
-/// Accessibility label for the independent conversation history scroll viewport inside the sidebar.
+/// Accessibility label preserved for test-mode lookup of the conversation history scroll viewport.
+#[cfg(test)]
 pub(crate) const HIST_THREADS_SCROLL_A11Y: &str = "Conversation history scroll viewport";

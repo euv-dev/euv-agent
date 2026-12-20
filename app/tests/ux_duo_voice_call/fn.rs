@@ -670,9 +670,18 @@ fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multi
     click_center(&mut app, single_rect);
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
+        !state.get_settings_modal_open().get_untracked(),
+        "clicking model pill with 1 configured profile must open the floating model picker list"
+    );
+    let (_, add_footer_rect): (NodeId, Rect) =
+        find_button_bounds_by_label(&app, t(AppLocale::En, I18N_KEY_CHAT_BTN_CONFIG_MODEL))
+            .expect("model picker footer Configure Model action must be visible");
+    click_center(&mut app, add_footer_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
         state.get_settings_modal_open().get_untracked()
             && state.get_settings_active_tab().get_untracked() == 1,
-        "clicking model pill with only 1 configured profile must open Settings Models tab"
+        "clicking model picker footer action must open Settings Models tab"
     );
     state.close_overlay(OverlayLayer::SettingsModal);
     let mut profile_two: ModelProviderProfile = ModelProviderProfile::default();
@@ -693,8 +702,20 @@ fn composer_configure_model_first_click_opens_models_modal_and_cycles_when_multi
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(
         !state.get_settings_modal_open().get_untracked(),
-        "clicking model pill with >=2 profiles must cycle instead of forcing modal open"
+        "clicking model pill with >=2 profiles must open list instead of forcing modal open"
     );
+    assert_eq!(
+        state
+            .get_model_store()
+            .get_untracked()
+            .get_active_profile_id(),
+        "p-one",
+        "clicking model pill must open picker list rather than silently cycling"
+    );
+    let (_, beta_row_rect): (NodeId, Rect) = find_button_bounds_by_label(&app, "Beta · beta-2")
+        .expect("Beta profile row must appear inside model picker list");
+    click_center(&mut app, beta_row_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
     assert_eq!(
         state
             .get_model_store()

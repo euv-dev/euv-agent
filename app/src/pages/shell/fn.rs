@@ -478,7 +478,7 @@ pub(crate) fn mount_brand_logo_badge(tokens: ThemeTokens, size_px: f32) -> NodeI
 /// - `ThemeTokens` - Live theme tokens.
 /// - `bool` - Whether the pointer currently hovers over the button.
 /// - `bool` - Whether the pointer currently presses the button.
-/// - `bool` - Whether pointer hover is permitted to shift the button background fill.
+/// - `bool` - Whether pointer hover or press is permitted to shift the button background fill.
 ///
 /// # Returns
 ///
@@ -493,9 +493,10 @@ fn resolve_icon_action_btn_paint(
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
     let eff_hov: bool = allow_hover_bg && is_hov;
+    let eff_press: bool = allow_hover_bg && is_press;
     let surface: SurfaceColors =
-        live_p.interaction_colors(InteractionRole::OutlineSurface, false, eff_hov, is_press);
-    let btn_bg: Color = if eff_hov || is_press {
+        live_p.interaction_colors(InteractionRole::OutlineSurface, false, eff_hov, eff_press);
+    let btn_bg: Color = if eff_hov || eff_press {
         surface.get_bg()
     } else {
         live_p.get_background()
@@ -622,7 +623,8 @@ where
         Paint::Border(Border::new(init_border.get_width(), init_border.get_color()))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
-    };
+    }
+    .disable_auto_interactive_tint(!allow_hover_bg);
     let icon_style: Style = style! {
         Width::Size(Length::Number(icon_side))
         Height::Size(Length::Number(icon_side))
@@ -638,7 +640,7 @@ where
     let btn_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let btn_slot_click: Rc<Cell<Option<NodeId>>> = Rc::clone(&btn_slot);
     let wrapped_click = move |ev: &Event| {
-        if let Some(target_id) = btn_slot_click.get() {
+        if allow_hover_bg && let Some(target_id) = btn_slot_click.get() {
             let reduced: bool = ThemeTokens::is_reduced_motion();
             micro_scene.with_write(
                 |tree: &mut SceneTree| {
@@ -712,7 +714,8 @@ where
                             .get_mut_paint()
                             .set_background(Some(bg))
                             .set_border(border)
-                            .set_radius(CornerRadius::all(radius));
+                            .set_radius(CornerRadius::all(radius))
+                            .set_disable_auto_interactive_tint(!allow_hover_bg);
                         let _: &mut SceneNode = node.set_hover_style(next_hover);
                         tree.mark_dirty(btn_node, DIRTY_PAINT);
                     }
@@ -2452,11 +2455,12 @@ pub(crate) fn mount_responsive_files_drawer(
         Interact::PointerEvents(PointerEvents::None)
     };
     let mut handle_pill: NodeId = NodeId::default();
+    let drawer_loc: AppLocale = state.active_locale_untracked();
     let handle_bar: NodeId = view! {
         row {
             style: handle_bar_style
             role: A11yRole::Group
-            a11y_label: SHELL_BOTTOM_SHEET_HANDLE_A11Y.to_string()
+            a11y_label: t(drawer_loc, I18N_KEY_SHELL_A11Y_BOTTOM_SHEET_HANDLE).to_string()
             view {
                 node_ref: handle_pill
                 style: handle_pill_style
@@ -3202,9 +3206,10 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
                 .get_width(),
         );
         let st_close: AgentClientState = st_build.clone();
+        let picker_loc_btn: AppLocale = st_build.active_locale_untracked();
         let close_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Close,
-            SHELL_PICKER_CLOSE_A11Y,
+            t(picker_loc_btn, I18N_KEY_SHELL_A11Y_PICKER_CLOSE),
             picker_close_sz,
             live_tok,
             move |_: &Event| {
@@ -3588,7 +3593,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             column {
                 style: card_style
                 role: A11yRole::Dialog
-                a11y_label: SHELL_PICKER_DIALOG_A11Y.to_string()
+                a11y_label: t(picker_loc_btn, I18N_KEY_SHELL_A11Y_PICKER_DIALOG).to_string()
                 on_key: on_esc
                 { hdr_row }
                 { top_div }
@@ -4133,7 +4138,7 @@ fn mount_header_overflow_popover(
         items.push(mount_header_overflow_toggle_item(
             AppIconGlyph::Rules,
             &skills_label,
-            CHAT_INSPECTOR_A11Y_SKILLS,
+            t(cur_loc, I18N_KEY_CHAT_A11Y_INSPECTOR_SKILLS),
             active_tab == Some(ChatInspectorTab::Skills),
             live_tok,
             move |_: &Event| {
@@ -4149,7 +4154,7 @@ fn mount_header_overflow_popover(
         items.push(mount_header_overflow_toggle_item(
             AppIconGlyph::Plugins,
             &mcp_label,
-            CHAT_INSPECTOR_A11Y_MCP,
+            t(cur_loc, I18N_KEY_CHAT_A11Y_INSPECTOR_MCP),
             active_tab == Some(ChatInspectorTab::Mcp),
             live_tok,
             move |_: &Event| {
@@ -4168,7 +4173,7 @@ fn mount_header_overflow_popover(
         items.push(mount_header_overflow_toggle_item(
             AppIconGlyph::Terminal,
             &calls_label,
-            CHAT_INSPECTOR_A11Y_CALLS,
+            t(cur_loc, I18N_KEY_CHAT_A11Y_INSPECTOR_CALLS),
             active_tab == Some(ChatInspectorTab::Calls),
             live_tok,
             move |_: &Event| {
@@ -4220,7 +4225,7 @@ fn mount_header_overflow_popover(
         items.push(mount_header_overflow_toggle_item(
             AppIconGlyph::Replay,
             &charter_label,
-            CHAT_INSPECTOR_A11Y_CHARTER,
+            t(cur_loc, I18N_KEY_CHAT_A11Y_INSPECTOR_CHARTER),
             active_tab == Some(ChatInspectorTab::Charter),
             live_tok,
             move |_: &Event| {
@@ -4242,7 +4247,7 @@ fn mount_header_overflow_popover(
         items.push(mount_header_overflow_toggle_item(
             AppIconGlyph::Replay,
             &snap_label,
-            CHAT_INSPECTOR_A11Y_SNAPSHOTS,
+            t(cur_loc, I18N_KEY_CHAT_A11Y_INSPECTOR_SNAPSHOTS),
             active_tab == Some(ChatInspectorTab::Snapshots),
             live_tok,
             move |_: &Event| {
@@ -4381,6 +4386,7 @@ fn mount_header_overflow_popover(
         Interact::StopScroll(Toggle::On)
     };
     let mut card_node: NodeId = NodeId::default();
+    let overflow_loc: AppLocale = state.active_locale_untracked();
     let backdrop: NodeId = view! {
         portal {
             style: portal_style
@@ -4388,7 +4394,7 @@ fn mount_header_overflow_popover(
                 node_ref: card_node
                 style: card_style
                 role: A11yRole::Group
-                a11y_label: SHELL_OVERFLOW_MENU_A11Y.to_string()
+                a11y_label: t(overflow_loc, I18N_KEY_SHELL_A11Y_OVERFLOW_MENU).to_string()
                 column {
                     style: items_list_style
                     bind_children: build_items
@@ -4533,7 +4539,8 @@ pub(crate) fn mount_workspace_header(
         let active_vid: String = active_vid_sig.get();
         let cur_title_loc: AppLocale = title_locale_sig.get();
         let context_label: String = if active_vid == VIEW_ID_CORE_CHAT {
-            active_thread_title_sig.get()
+            let raw_title: String = active_thread_title_sig.get();
+            I18nLabels::default_thread_title(cur_title_loc, &raw_title)
         } else {
             let snaps: Vec<PluginStatusSnapshot> = snaps_title_sig.get();
             let raw_title: String = snaps
@@ -4609,7 +4616,8 @@ pub(crate) fn mount_workspace_header(
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
         Interact::Cursor(CursorIcon::Pointer)
-    };
+    }
+    .disable_auto_interactive_tint(!allow_topbar_hover_bg);
     let home_hover_paint: Option<PaintStyle> = if allow_topbar_hover_bg {
         let home_hov: SurfaceColors =
             pal.interaction_colors(InteractionRole::GhostSurface, false, true, false);
@@ -4665,8 +4673,9 @@ pub(crate) fn mount_workspace_header(
             let is_hov: bool = home_hov_sig.get();
             let is_press: bool = home_press_sig.get();
             let eff_hov: bool = allow_topbar_hover_bg && is_hov;
+            let eff_press: bool = allow_topbar_hover_bg && is_press;
             let surf: SurfaceColors =
-                lp.interaction_colors(InteractionRole::GhostSurface, false, eff_hov, is_press);
+                lp.interaction_colors(InteractionRole::GhostSurface, false, eff_hov, eff_press);
             let next_hover: Option<PaintStyle> = if allow_topbar_hover_bg {
                 let hov_surf: SurfaceColors =
                     lp.interaction_colors(InteractionRole::GhostSurface, false, true, false);
@@ -4687,7 +4696,8 @@ pub(crate) fn mount_workspace_header(
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(surf.get_bg()))
-                            .set_radius(CornerRadius::all(lg.get_radius_md()));
+                            .set_radius(CornerRadius::all(lg.get_radius_md()))
+                            .set_disable_auto_interactive_tint(!allow_topbar_hover_bg);
                         let _: &mut SceneNode = node.set_hover_style(next_hover);
                         tree.mark_dirty(brand_node, DIRTY_PAINT);
                     }
@@ -4869,7 +4879,8 @@ pub(crate) fn mount_workspace_header(
         Space::Padding(init_hdr_pad)
         Paint::Background(pal.get_card())
         Flex::Shrink(FlexFactor::None)
-    };
+    }
+    .disable_auto_interactive_tint(true);
     let update_snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
     let update_loc_sig: Signal<AppLocale> = state.get_active_locale();
     let st_open_upd: AgentClientState = state.clone();
@@ -4897,6 +4908,7 @@ pub(crate) fn mount_workspace_header(
             Paint::Background(live_pal.get_primary())
             Interact::Cursor(CursorIcon::Pointer)
         }
+        .disable_auto_interactive_tint(!allow_topbar_hover_bg)
     };
     let update_pill_text_style = move || -> Style {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -4922,7 +4934,7 @@ pub(crate) fn mount_workspace_header(
         row {
             bind_style: update_pill_style
             role: A11yRole::Button
-            a11y_label: SHELL_BTN_UPDATE_PROGRESS_A11Y.to_string()
+            a11y_label: t(hdr_loc, I18N_KEY_SHELL_A11Y_UPDATE_PROGRESS).to_string()
             on_click: on_open_upd
             text {
                 bind_style: update_pill_text_style
@@ -5081,10 +5093,15 @@ pub(crate) fn mount_workspace_header(
                         let _: &mut PaintStyle = node
                             .get_mut_style()
                             .get_mut_paint()
-                            .set_background(Some(lp.get_card()));
+                            .set_background(Some(lp.get_card()))
+                            .set_disable_auto_interactive_tint(true);
                         tree.mark_dirty(header_row, DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(brand_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_disable_auto_interactive_tint(!allow_topbar_hover_bg);
                         let _: &mut SceneNode = node.set_hover_style(next_home_hover);
                         tree.mark_dirty(brand_node, DIRTY_PAINT);
                     }
@@ -6146,6 +6163,13 @@ fn attach_edge_swipe_open_gestures(
     let sy_down: Rc<Cell<f32>> = Rc::clone(&start_y);
     let st_down: AgentClientState = state.clone();
     ctx.on_pointer_down(workspace_shell, move |ev: &Event| {
+        let next_ptr_nonce: u64 = st_down
+            .get_workspace_pointer_down_nonce()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = st_down
+            .get_workspace_pointer_down_nonce()
+            .set_if_changed(next_ptr_nonce);
         let vp_w_guard: f32 = vp_sig.get_untracked().get_width();
         let is_mobile_guard: bool =
             AgentClientState::classify_viewport(vp_w_guard) == WorkspaceViewportMode::Mobile;
@@ -6462,6 +6486,7 @@ fn attach_reactive_mobile_top_padding(
 /// - `Signal<f32>` - Reactive target panel width signal updated live on drag.
 /// - `(f32, f32, f32)` - Tuple `(min_px, max_px, default_px)` width constraints.
 /// - `f32` - Direction sign (`+1.0` when dragging right widens target, `-1.0` when dragging left widens target).
+/// - `&str` - Localized accessible label for the slider gutter.
 /// - `PersistFn` - Callback invoked on drag release or double-click reset to persist the final width.
 ///
 /// # Returns
@@ -6473,12 +6498,14 @@ fn mount_workspace_split_gutter<PersistFn>(
     width_sig: Signal<f32>,
     bounds: (f32, f32, f32),
     direction_sign: f32,
+    gutter_a11y: &str,
     on_commit: PersistFn,
 ) -> NodeId
 where
     PersistFn: Fn(f32) + 'static,
 {
     let (min_w, max_w, default_w): (f32, f32, f32) = bounds;
+    let gutter_a11y_owned: String = gutter_a11y.to_string();
     let hovered: Signal<bool> = Signal::new(false);
     let dragging: Signal<bool> = Signal::new(false);
     let drag_start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
@@ -6531,7 +6558,7 @@ where
         column {
             bind_style: gutter_style
             role: A11yRole::Slider
-            a11y_label: SHELL_GUTTER_RESIZE_A11Y.to_string()
+            a11y_label: gutter_a11y_owned
             view {
                 bind_style: line_style
             }
@@ -6752,9 +6779,11 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let left_open_sig: Signal<bool> = state.get_left_pane_open();
     let right_open_sig: Signal<bool> = state.get_right_pane_open();
     let code_open_sig: Signal<bool> = state.get_code_modal_open();
+    let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
     let mobile_pane_sig: Signal<MobileWorkspacePane> = state.get_mobile_pane();
     let build_responsive_workspace = move || -> Vec<NodeId> {
-        let _active_locale: AppLocale = locale_sig.get();
+        let active_locale: AppLocale = locale_sig.get();
+        let gutter_a11y_lbl: &str = t(active_locale, I18N_KEY_SHELL_A11Y_GUTTER_RESIZE);
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let vp_mode: WorkspaceViewportMode = vp_mode_sig.get();
         let vp: Size = vp_sig.get_untracked();
@@ -6766,7 +6795,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             WorkspaceViewportMode::Desktop => {
                 let init_explorer_on: bool = explorer_enabled_sig.get_untracked();
                 let init_show_left: bool = left_open_sig.get_untracked();
-                let init_show_code: bool = code_open_sig.get_untracked() && init_explorer_on;
+                let init_has_preview: bool = preview_sig.get_untracked().is_some();
+                let init_show_code: bool =
+                    code_open_sig.get_untracked() && (init_explorer_on || init_has_preview);
                 let init_allow_tree: bool =
                     !init_show_code || vp.get_width() >= SHELL_DESKTOP_HIDE_TREE_WHEN_CODE_BELOW_PX;
                 let init_show_right: bool =
@@ -6821,6 +6852,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         DEFAULT_SIDEBAR_WIDTH_PX,
                     ),
                     1.0,
+                    gutter_a11y_lbl,
                     move |w: f32| {
                         st_commit_left.set_workspace_panel_widths(Some(w), None, None);
                     },
@@ -6859,6 +6891,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         DEFAULT_RIGHT_EXPLORER_WIDTH_PX,
                     ),
                     -1.0,
+                    gutter_a11y_lbl,
                     move |w: f32| {
                         st_commit_right.set_workspace_panel_widths(None, Some(w), None);
                     },
@@ -6875,6 +6908,7 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         DEFAULT_CODE_VIEWER_WIDTH_PX,
                     ),
                     -1.0,
+                    gutter_a11y_lbl,
                     move |w: f32| {
                         st_commit_code.set_workspace_panel_widths(None, None, Some(w));
                     },
@@ -6934,7 +6968,8 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                     Effect::new(move || {
                         let exp_on: bool = explorer_enabled_sig.get();
                         let show_left: bool = left_open_sig.get();
-                        let show_code: bool = code_open_sig.get() && exp_on;
+                        let has_preview: bool = preview_sig.get().is_some();
+                        let show_code: bool = code_open_sig.get() && (exp_on || has_preview);
                         let vp_now: Size = vp_sig.get();
                         let safe_now: SafeAreaInsets = safe_area_sig.get();
                         let allow_tree: bool = !show_code
@@ -7023,8 +7058,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 vec![body_row, header, header_overflow]
             }
             WorkspaceViewportMode::Tablet => {
-                let init_show_code: bool =
-                    code_open_sig.get_untracked() && explorer_enabled_sig.get_untracked();
+                let init_has_preview: bool = preview_sig.get_untracked().is_some();
+                let init_show_code: bool = code_open_sig.get_untracked()
+                    && (explorer_enabled_sig.get_untracked() || init_has_preview);
                 let body_row: NodeId = mount_pane_body_row(&st_shell, init_stage_pad);
                 attach_stage_safe_insets(body_row, vp_sig, safe_area_sig);
                 let center_node: NodeId =
@@ -7058,7 +7094,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                 );
                 let (tab_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                     Effect::new(move || {
-                        let show_code: bool = code_open_sig.get() && explorer_enabled_sig.get();
+                        let has_preview: bool = preview_sig.get().is_some();
+                        let show_code: bool =
+                            code_open_sig.get() && (explorer_enabled_sig.get() || has_preview);
                         let vp_now: Size = vp_sig.get();
                         let safe_now: SafeAreaInsets = safe_area_sig.get();
                         let (hdr_h_now, _, _, _): (f32, Edges, f32, f32) =
@@ -7597,7 +7635,11 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tok);
             let raw_title: String = st.get_dynamic_webview_title().get_untracked();
             let title: String = if raw_title.trim().is_empty() {
-                DEFAULT_SHELL_WEBVIEW_TITLE.to_string()
+                t(
+                    st.active_locale_untracked(),
+                    I18N_KEY_STATE_DEFAULT_WEBVIEW_TITLE,
+                )
+                .to_string()
             } else {
                 raw_title
             };

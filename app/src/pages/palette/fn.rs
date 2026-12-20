@@ -403,53 +403,23 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
         let fg: Color = UiThemeState::remap_color(search_icon_fg, live_tok, cur_tok);
         draw_app_icon_glyph(AppIconGlyph::Search, bounds, dl, fg);
     };
-    let pal_loc: AppLocale = state.active_locale_untracked();
-    let search_input: NodeId = view! {
-        EuvInput {
-            value: query_sig
-            placeholder: t(pal_loc, I18N_KEY_PALETTE_PLACEHOLDER).to_string()
-            tokens: live_tok
+    let search_icon: NodeId = view! {
+        canvas {
+            style: search_icon_style
+            painter: paint_search
         }
     };
-    let input_wrap_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
-        Flex::Direction(FlexDirection::Column)
-    };
-    let esc_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Text::Size(Length::Number(10.5))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(pal.get_muted_foreground())
-        Paint::Background(pal.get_muted())
-        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(geo.get_radius_sm()))
-        Space::Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
-        Flex::Shrink(FlexFactor::None)
-    };
-    let search_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_SM))
+    let pal_loc: AppLocale = state.active_locale_untracked();
+    let search_bar_style: Style = style! {
         Flex::Shrink(FlexFactor::None)
     };
     let search_bar: NodeId = view! {
-        row {
-            style: search_row_style
-            canvas {
-                style: search_icon_style
-                painter: paint_search
-            }
-            column {
-                style: input_wrap_style
-                { search_input }
-            }
-            text {
-                style: esc_style
-                { PAL_ESC_BADGE }
-            }
+        EuvInput {
+            value: query_sig
+            placeholder: t(pal_loc, I18N_KEY_PALETTE_PLACEHOLDER).to_string()
+            leading: search_icon
+            style: search_bar_style
+            tokens: live_tok
         }
     };
     let top_divider: NodeId = view! {

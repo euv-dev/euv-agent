@@ -168,6 +168,8 @@ fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-order");
     seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -177,7 +179,7 @@ fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
         PermissionMode::Yolo,
     );
     let (mut app, state): (App, AgentClientState) =
-        AgentClientState::create_app_for_platform(spec).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let mut entries: Vec<LogEntry> = Vec::with_capacity(260);
     for index in 0..260 {
         entries.push(LogEntry::new(
@@ -228,6 +230,8 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-case");
     seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
     for query in [
         "  netWORK timeout  ",
         "workerABC",
@@ -246,7 +250,7 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
             PermissionMode::Yolo,
         );
         let (mut app, state): (App, AgentClientState) =
-            AgentClientState::create_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
         let entry: LogEntry = LogEntry::new(
             42,
             "12:34:56".to_string(),
@@ -276,6 +280,8 @@ fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-search");
     seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -285,7 +291,7 @@ fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
         PermissionMode::Yolo,
     );
     let (mut app, state): (App, AgentClientState) =
-        AgentClientState::create_app_for_platform(spec).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let entries: Vec<LogEntry> = vec![
         LogEntry::new(
             0,
@@ -1003,17 +1009,24 @@ fn approval_gate_card_and_dock_are_bounded_and_scrollable() {
     }
     let _: bool = state.get_dynamic_blocks().set(blocks);
     let _: FrameStats = settle_app_animations(&mut app);
+    let dock_a11y: &str = t(state.active_locale_untracked(), I18N_KEY_DYN_GATE_DOCK_A11Y);
     let dock_scroll_opt: Option<(NodeId, Rect)> = app.get_scene().with_read(
         |tree: &SceneTree| -> Option<(NodeId, Rect)> {
             for (idx, node) in tree.get_nodes().iter().enumerate() {
                 if !node.get_alive() {
                     continue;
                 }
-                if node.layout_ref().get_overflow() == Overflow::Scroll {
+                if node.layout_ref().get_overflow() == Overflow::Scroll
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == dock_a11y)
+                {
                     let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                    if tree.is_node_visible(nid)
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
                         && let Length::Number(max_h) = node.layout_ref().get_max_height()
                         && (160.0..=305.0).contains(&max_h)
+                        && bounds.get_height() > 10.0
                         && bounds.get_height() <= 305.0
                     {
                         return Some((nid, bounds));
@@ -1035,7 +1048,7 @@ fn approval_gate_card_and_dock_are_bounded_and_scrollable() {
         ),
     ));
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
-    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
     let scroll_y_after: f32 = app.get_scene().with_read(
         |tree: &SceneTree| -> f32 {
             tree.get_node(dock_id)
@@ -1682,32 +1695,33 @@ fn streaming_reasoning_preserves_scroll_offset_across_continuous_updates() {
         .get_streaming_reasoning_content()
         .set(long_reasoning.clone());
     let _: FrameStats = settle_app_animations(&mut app);
-    let find_reasoning_scroll = |app_ref: &App| -> Option<(NodeId, f32, f32)> {
-        app_ref.get_scene().with_read(
-            |tree: &SceneTree| {
-                for (idx, node) in tree.get_nodes().iter().enumerate() {
-                    if !node.get_alive() {
-                        continue;
+    let find_reasoning_scroll: fn(&App) -> Option<(NodeId, f32, f32)> =
+        |app_ref: &App| -> Option<(NodeId, f32, f32)> {
+            app_ref.get_scene().with_read(
+                |tree: &SceneTree| {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        if node.style_ref().get_layout().get_overflow() != Overflow::Scroll {
+                            continue;
+                        }
+                        let lb: LayoutBox = node.get_layout_box();
+                        let max_y: f32 = (lb.get_content_size().get_height()
+                            - lb.get_bounds().get_height())
+                        .max(0.0);
+                        if lb.get_bounds().get_height() <= CHAT_REASONING_MAX_HEIGHT_PX + 2.0
+                            && max_y > 40.0
+                        {
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            return Some((nid, lb.get_scroll_offset().get_y(), max_y));
+                        }
                     }
-                    if node.style_ref().get_layout().get_overflow() != Overflow::Scroll {
-                        continue;
-                    }
-                    let lb: LayoutBox = node.get_layout_box();
-                    let max_y: f32 = (lb.get_content_size().get_height()
-                        - lb.get_bounds().get_height())
-                    .max(0.0);
-                    if lb.get_bounds().get_height() <= CHAT_REASONING_MAX_HEIGHT_PX + 2.0
-                        && max_y > 40.0
-                    {
-                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                        return Some((nid, lb.get_scroll_offset().get_y(), max_y));
-                    }
-                }
-                None
-            },
-            None,
-        )
-    };
+                    None
+                },
+                None,
+            )
+        };
     let (scroll_nid, _, max_y): (NodeId, f32, f32) =
         find_reasoning_scroll(&app).expect("streaming reasoning scroll container must exist");
     let target_y: f32 = (max_y * 0.5).max(36.0).min(max_y);
@@ -1846,5 +1860,506 @@ fn schedules_view_renders_run_history_records_cleanly_without_anomalies() {
             term_report.get_findings()
         );
     }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn find_visible_exact_text_bounds(app: &App, exact: &str) -> Option<(NodeId, Rect)> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt == exact
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((nid, bounds));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+#[test]
+fn code_viewer_binary_clipping_diff_toggle_and_tablet_shell_webview_parity() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let long_utf8_line: String = "中".repeat(EXP_PREVIEW_MAX_LINE_BYTES);
+    let (clipped_code, clipped_trunc, clipped_lines, any_clipped): (String, bool, usize, bool) =
+        bound_code_preview_for_render(&long_utf8_line);
+    assert!(!clipped_trunc);
+    assert!(any_clipped);
+    assert_eq!(clipped_lines, 1);
+    assert!(clipped_code.ends_with(EXP_PREVIEW_LINE_CLIP_SUFFIX));
+    assert!(clipped_code.len() <= EXP_PREVIEW_MAX_LINE_BYTES + EXP_PREVIEW_LINE_CLIP_SUFFIX.len());
+    let wide_chunk: String = "a".repeat(1_024);
+    let many_lines_src: String = vec![wide_chunk; 200].join("\n");
+    let (trunc_code, was_trunc, shown_lines, _): (String, bool, usize, bool) =
+        bound_code_preview_for_render(&many_lines_src);
+    assert!(was_trunc);
+    assert!(shown_lines < 200);
+    assert!(trunc_code.len() <= EXP_PREVIEW_MAX_BYTES);
+    let ws: PathBuf = make_app_temp_dir("ux-parity-code-viewer-cov");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let bin_mib: FilePreviewPayload = FilePreviewPayload::new(
+        "assets/blob.bin".to_string(),
+        EXP_PREVIEW_BINARY_SENTINEL.to_string(),
+        String::new(),
+        0,
+        2 * 1024 * 1024,
+        false,
+    );
+    let _: bool = state.get_file_preview().set(Some(bin_mib));
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "2.0 MiB").is_some());
+    let bin_bytes: FilePreviewPayload = FilePreviewPayload::new(
+        "assets/tiny.bin".to_string(),
+        EXP_PREVIEW_BINARY_SENTINEL.to_string(),
+        String::new(),
+        0,
+        512,
+        false,
+    );
+    let _: bool = state.get_file_preview().set(Some(bin_bytes));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "512 B").is_some());
+    let close_lbl: &str = t(AppLocale::En, I18N_KEY_EXPLORER_CLOSE);
+    let (_, empty_close_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, close_lbl)
+        .expect("binary code viewer empty header must expose Close button");
+    click_rect_center(&mut app, empty_close_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_code_modal_open().get_untracked());
+    let clipped_preview: FilePreviewPayload = FilePreviewPayload::new(
+        "src/wide.rs".to_string(),
+        "rust".to_string(),
+        long_utf8_line,
+        1,
+        (EXP_PREVIEW_MAX_LINE_BYTES * 3) as u64,
+        false,
+    );
+    let _: bool = state.get_file_preview().set(Some(clipped_preview));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Preview);
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "2.0 KiB").is_some());
+    let short_preview: FilePreviewPayload = FilePreviewPayload::new(
+        "src/lib.rs".to_string(),
+        "rust".to_string(),
+        "pub fn demo() -> i32 { 1 }\n".to_string(),
+        1,
+        27,
+        false,
+    );
+    let sample_diff: FileDiffPayload = FileDiffPayload::new(
+        "src/lib.rs".to_string(),
+        "pub fn demo() -> i32 { 0 }\n".to_string(),
+        "pub fn demo() -> i32 { 1 }\n".to_string(),
+        1,
+        1,
+    );
+    let _: bool = state.get_file_preview().set(Some(short_preview));
+    let _: bool = state.get_latest_diff().set(Some(sample_diff));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let diff_lbl: &str = t(AppLocale::En, I18N_KEY_EXPLORER_DIFF);
+    let (_, diff_btn_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, diff_lbl)
+        .or_else(|| find_visible_exact_text_bounds(&app, diff_lbl))
+        .expect("code viewer header must expose Diff action when changes exist");
+    click_rect_center(&mut app, diff_btn_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_code_stage_mode().get_untracked(),
+        CodeStageMode::Diff
+    );
+    let _: bool = state.get_latest_diff().set(None);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_visible_text_bounds(&app, t(AppLocale::En, I18N_KEY_EXPLORER_DIFF_EMPTY_TITLE))
+            .is_some()
+    );
+    let code_lbl: &str = t(AppLocale::En, I18N_KEY_EXPLORER_CODE);
+    let (_, prev_btn_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, code_lbl)
+        .or_else(|| find_visible_exact_text_bounds(&app, code_lbl))
+        .expect("diff viewer header must expose Code preview toggle button");
+    click_rect_center(&mut app, prev_btn_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_code_stage_mode().get_untracked(),
+        CodeStageMode::Preview
+    );
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Diff);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, diff_close_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, close_lbl)
+        .expect("diff viewer header must expose Close button");
+    click_rect_center(&mut app, diff_close_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_code_modal_open().get_untracked());
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 820, 900, 1.0));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_code_modal_open().get_untracked());
+    state.close_overlay(OverlayLayer::CodeViewer);
+    let _: bool = state.get_dynamic_webview_title().set("   ".to_string());
+    let _: bool = state
+        .get_dynamic_webview_url()
+        .set("https://example.com".to_string());
+    let _: bool = state.get_dynamic_webview_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_node_id_and_bounds_by_a11y(
+            &app,
+            t(AppLocale::En, I18N_KEY_STATE_DEFAULT_WEBVIEW_TITLE)
+        )
+        .is_some()
+    );
+    let _: bool = state.get_dynamic_webview_open().set(false);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn scroll_into_view_and_settle(app: &mut App, nid: NodeId) {
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.request_scroll_into_view(nid);
+        },
+        (),
+    );
+    let _: FrameStats = settle_app_animations(app);
+}
+
+#[test]
+fn chat_model_picker_empty_nameless_slash_and_context_ring_parity() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-chat-picker-slash");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_model_store().set(ModelConfigStore::default());
+    let _: bool = state.get_composer_model_picker_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_visible_text_bounds(&app, t(AppLocale::En, I18N_KEY_MODELS_EMPTY_TITLE)).is_some()
+    );
+    let mut nameless: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = nameless
+        .set_id("p-nameless".to_string())
+        .set_name(String::new())
+        .set_model_id("gpt-5-nano".to_string())
+        .set_base_url("https://example.invalid/v1".to_string());
+    let store: ModelConfigStore = ModelConfigStore::new("p-nameless".to_string(), vec![nameless]);
+    let _: bool = state.get_model_store().set(store);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_node_id_and_bounds_by_a11y(&app, "gpt-5-nano · Active").is_some());
+    let wid: WindowId = app.get_window_state().get_id();
+    let bg_ev: PointerEvent = PointerEvent::mouse(640.0, 100.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, bg_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, bg_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, bg_ev));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_composer_model_picker_open().get_untracked());
+    let pill_label: String = state.composer_model_labels()[0].clone();
+    let (_, pill_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, &pill_label)
+        .expect("nameless model profile must render composer pill");
+    click_rect_center(&mut app, pill_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_composer_model_picker_open().get_untracked());
+    let input_id: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<NodeId> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if let Some(b) = tree.node_screen_bounds(nid)
+                            && b.get_width() > 20.0
+                            && b.get_height() > 10.0
+                        {
+                            return Some(nid);
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("composer input node must exist");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_composer_model_picker_open().get_untracked());
+    let _: bool = state.get_composer_model_picker_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_composer_draft().set("/mode".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_composer_model_picker_open().get_untracked());
+    let (_, mode_row_rect): (NodeId, Rect) = find_visible_exact_text_bounds(&app, "/mode")
+        .expect("slash menu must display /mode suggestion row");
+    click_rect_center(&mut app, mode_row_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_composer_draft().get_untracked(), "/mode ");
+    let _: bool = state
+        .get_composer_draft()
+        .set("/zzzz_nonexistent_cmd".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_node_id_and_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_none());
+    let _: bool = state.get_composer_draft().set("/swarm".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, Modifiers::default(), false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_composer_draft().get_untracked(), "/swarm ");
+    let tid: String = state.get_active_thread_id().get_untracked();
+    let _: String = state.append_message_to_thread_returning_id(
+        &tid,
+        ChatRole::System,
+        "System",
+        ("System notice for coverage".to_string(), String::new()),
+        Vec::new(),
+        None,
+    );
+    let next_id: String = format!("turn-{}", state.get_next_msg_seq().get());
+    let _: bool = state.get_speaking_message_id().set(Some(next_id));
+    let _: bool = state.get_voice_is_speaking().set(true);
+    let _: String = state.append_message_to_thread_returning_id(
+        &tid,
+        ChatRole::Assistant,
+        "Assistant",
+        (
+            "Assistant response currently reading aloud".to_string(),
+            String::new(),
+        ),
+        Vec::new(),
+        None,
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_node_id_and_bounds_by_a11y(
+            &app,
+            t(AppLocale::En, I18N_KEY_CHAT_A11Y_MSG_STOP_READING)
+        )
+        .is_some()
+    );
+    let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    let _: &mut TelemetryVisibility = prefs.get_mut_telemetry().set_show_composer_telemetry(true);
+    let _: bool = state.get_user_preferences().set(prefs);
+    state.get_last_context_tokens().set(1_000_000);
+    let _: bool = state.get_composer_telemetry().set("99%".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let ring_prefix: &str = t(AppLocale::En, I18N_KEY_CHAT_A11Y_CONTEXT_RING);
+    let (_, ring_rect): (NodeId, Rect) = find_visible_node_by_a11y_prefix(&app, ring_prefix)
+        .expect("composer context occupancy ring pill must mount above threshold");
+    click_rect_center(&mut app, ring_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn terminal_plugins_and_progressive_mcp_env_ux_parity() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-term-plugins-mcp");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let mut cp: TerminalSessionCheckpoint = TerminalSessionCheckpoint::default();
+    let _: &mut TerminalSessionCheckpoint = cp
+        .set_session_id("term-cov-1".to_string())
+        .set_title("Restored Shell".to_string())
+        .set_working_dir(ws.to_string_lossy().to_string())
+        .set_command_history(vec!["ls -la".to_string(), "pwd".to_string()])
+        .set_was_running_at_exit(false);
+    let _: bool = state.get_recovered_terminal_sessions().set(vec![cp]);
+    state.push_log(LogLevel::Warn, "exec", "Copyable terminal line".to_string());
+    state.switch_center_view(WorkspaceCenterView::Terminal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let plan_a11y: &str = t(AppLocale::En, I18N_KEY_TERMINAL_A11Y_PLAN_READONLY);
+    let (_, plan_rect_0): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, plan_a11y)
+        .expect("terminal PlanReadOnly toggle pill must be visible");
+    click_rect_center(&mut app, plan_rect_0);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::PlanReadOnly
+    );
+    let (_, plan_rect_1): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, plan_a11y)
+        .expect("terminal PlanReadOnly toggle pill must remain visible");
+    click_rect_center(&mut app, plan_rect_1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_permission_policy().get_untracked().get_mode(),
+        PermissionMode::AutoSafe
+    );
+    let (_, log_rect): (NodeId, Rect) = find_visible_text_bounds(&app, "Copyable terminal line")
+        .expect("terminal log entry must be visible");
+    click_rect_center(&mut app, log_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let copy_a11y: &str = t(AppLocale::En, I18N_KEY_TERMINAL_A11Y_COPY_ENTRY);
+    let (_, copy_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, copy_a11y)
+        .expect("expanded terminal log entry must expose Copy button");
+    click_rect_center(&mut app, copy_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_visible_exact_text_bounds(&app, t(AppLocale::En, I18N_KEY_CHAT_BTN_COPIED)).is_some()
+    );
+    let manifest_json: &str = r#"{
+        "schema_version": 1,
+        "id": "ux.cov-ext",
+        "name": "UX Coverage Pulse",
+        "version": "1.0.0",
+        "description": "Custom dynamic plugin for UX coverage parity.",
+        "category": "custom",
+        "author": "UX Suite",
+        "icon": "sparkles",
+        "default_enabled": true,
+        "capabilities": ["slash_commands"],
+        "views": [],
+        "commands": [{
+            "trigger": "/ux-cov-ping",
+            "usage": "/ux-cov-ping",
+            "description": "Ping coverage plugin.",
+            "response_template": "pong",
+            "blocks": []
+        }]
+    }"#;
+    let _: DynamicImportOutcome = state.import_plugin_from_json(manifest_json, false).unwrap();
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: bool = state
+        .get_plugin_search_query()
+        .set("UX Coverage Pulse".to_string());
+    let mut snaps: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
+    for snap in snaps.iter_mut() {
+        if snap.get_manifest().get_id() == "ux.cov-ext" {
+            let _: &mut PluginStatusSnapshot =
+                snap.set_last_error(Some("Simulated load warning".to_string()));
+        }
+    }
+    let _: bool = state.get_plugin_snapshots().set(snaps);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "Simulated load warning").is_some());
+    let disable_a11y: String = format!(
+        "{} UX Coverage Pulse",
+        t(AppLocale::En, I18N_KEY_PLUGINS_BTN_DISABLE)
+    );
+    let (toggle_nid, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, &disable_a11y)
+        .expect("custom plugin card must expose Disable switch");
+    scroll_into_view_and_settle(&mut app, toggle_nid);
+    let (_, toggle_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, &disable_a11y)
+        .expect("custom plugin card Disable switch must be visible after scroll");
+    click_rect_center(&mut app, toggle_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.is_plugin_enabled("ux.cov-ext"));
+    let (reload_nid, _): (NodeId, Rect) =
+        find_visible_exact_text_bounds(&app, t(AppLocale::En, I18N_KEY_PLUGINS_BTN_RELOAD))
+            .expect("custom plugin card must expose Reload button");
+    scroll_into_view_and_settle(&mut app, reload_nid);
+    let (_, reload_rect): (NodeId, Rect) =
+        find_visible_exact_text_bounds(&app, t(AppLocale::En, I18N_KEY_PLUGINS_BTN_RELOAD))
+            .expect("custom plugin card Reload button must be visible after scroll");
+    click_rect_center(&mut app, reload_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (remove_nid, _): (NodeId, Rect) =
+        find_visible_exact_text_bounds(&app, t(AppLocale::En, I18N_KEY_PLUGINS_BTN_REMOVE))
+            .expect("custom plugin card must expose Remove button");
+    scroll_into_view_and_settle(&mut app, remove_nid);
+    let (_, remove_rect): (NodeId, Rect) =
+        find_visible_exact_text_bounds(&app, t(AppLocale::En, I18N_KEY_PLUGINS_BTN_REMOVE))
+            .expect("custom plugin card Remove button must be visible after scroll");
+    click_rect_center(&mut app, remove_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        !state
+            .get_plugin_snapshots()
+            .get_untracked()
+            .iter()
+            .any(|s: &PluginStatusSnapshot| s.get_manifest().get_id() == "ux.cov-ext")
+    );
+    state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    let mut mcp_srv: DiscoveredMcpServer = DiscoveredMcpServer::default();
+    let _: &mut DiscoveredMcpServer = mcp_srv
+        .set_name("env-mcp".to_string())
+        .set_transport("stdio".to_string())
+        .set_command_or_url("node".to_string())
+        .set_env_keys(vec!["API_TOKEN".to_string(), "REGION".to_string()])
+        .set_source_path("mcp.json".to_string());
+    let mut prog: ProgressiveContextState = state.get_progressive_state().get_untracked();
+    let _: &mut ProgressiveContextState = prog.set_mcp_servers(vec![mcp_srv]);
+    let _: bool = state.get_progressive_state().set(prog);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, mcp_tab_rect): (NodeId, Rect) = find_visible_exact_text_bounds(&app, PROG_TAB_MCP)
+        .expect("progressive panel must expose MCP tab");
+    click_rect_center(&mut app, mcp_tab_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "API_TOKEN, REGION").is_some());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

@@ -1189,3 +1189,267 @@ fn storage_loaders_cover_empty_dir_bak_legacy_and_secret_vault_edges() {
     assert!(!copy_dst.join("skip.corrupt.999").exists());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn state_fn_preview_decode_home_fallback_and_attachment_bounds() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    assert!(!is_binary_preview_bytes(b""));
+    assert!(is_binary_preview_bytes(b"hello\0world"));
+    assert!(!is_binary_preview_bytes(b"plain utf-8 text\n\t\r"));
+    assert!(decode_preview_utf8_bytes(b"hello\0world", false).is_none());
+    let truncated_cjk: [u8; 5] = [0xE4, 0xB8, 0xAD, 0xE4, 0xB8];
+    assert_eq!(
+        decode_preview_utf8_bytes(&truncated_cjk, true),
+        Some("中".to_string())
+    );
+    let invalid_all: [u8; 4] = [0xFF, 0xFE, 0xFD, 0xFC];
+    assert!(decode_preview_utf8_bytes(&invalid_all, true).is_none());
+    assert!(decode_preview_utf8_bytes(&invalid_all, false).is_none());
+    let root: PathBuf = make_app_temp_dir("state-fn-cov");
+    let home_ok: PathBuf = root.join("home_ok");
+    let fallback_dir: PathBuf = root.join("fallback_home");
+    fs::create_dir_all(&home_ok).unwrap();
+    fs::create_dir_all(&fallback_dir).unwrap();
+    let prev_app_files: Option<String> = env::var(ENV_VAR_EUV_AGENT_APP_FILES_DIR).ok();
+    unsafe {
+        env::set_var(
+            ENV_VAR_EUV_AGENT_APP_FILES_DIR,
+            fallback_dir.to_string_lossy().as_ref(),
+        );
+    }
+    let resolved_ok: Option<PathBuf> = resolve_accessible_user_home(Some(home_ok.clone()));
+    assert_eq!(resolved_ok, Some(home_ok.clone()));
+    let home_file_blocker: PathBuf = root.join("home_file_blocker");
+    fs::create_dir_all(&home_file_blocker).unwrap();
+    fs::write(home_file_blocker.join(AGENT_CONFIG_DIR_NAME), b"file").unwrap();
+    let resolved_non_perm: Option<PathBuf> =
+        resolve_accessible_user_home(Some(home_file_blocker.clone()));
+    assert_eq!(resolved_non_perm, Some(home_file_blocker.clone()));
+    #[cfg(unix)]
+    {
+        let ro_home: PathBuf = root.join("ro_home");
+        fs::create_dir_all(&ro_home).unwrap();
+        fs::set_permissions(&ro_home, fs::Permissions::from_mode(0o500)).unwrap();
+        let ro_res: Option<PathBuf> = resolve_accessible_user_home(Some(ro_home.clone()));
+        fs::set_permissions(&ro_home, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(ro_res, Some(fallback_dir.clone()));
+        let ro_cfg_home: PathBuf = root.join("ro_cfg_home");
+        let ro_cfg_base: PathBuf = ro_cfg_home.join(AGENT_CONFIG_DIR_NAME);
+        fs::create_dir_all(&ro_cfg_base).unwrap();
+        let ro_cfg_file: PathBuf = ro_cfg_base.join(CLIENT_CONFIG_FILE_NAME);
+        fs::write(&ro_cfg_file, b"{}").unwrap();
+        fs::set_permissions(&ro_cfg_file, fs::Permissions::from_mode(0o000)).unwrap();
+        let ro_cfg_res: Option<PathBuf> = resolve_accessible_user_home(Some(ro_cfg_home.clone()));
+        fs::set_permissions(&ro_cfg_file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(ro_cfg_res, Some(fallback_dir.clone()));
+        let ro_probe_home: PathBuf = root.join("ro_probe_home");
+        let ro_probe_base: PathBuf = ro_probe_home.join(AGENT_CONFIG_DIR_NAME);
+        fs::create_dir_all(&ro_probe_base).unwrap();
+        fs::set_permissions(&ro_probe_base, fs::Permissions::from_mode(0o555)).unwrap();
+        let ro_probe_res: Option<PathBuf> =
+            resolve_accessible_user_home(Some(ro_probe_home.clone()));
+        fs::set_permissions(&ro_probe_base, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(ro_probe_res, Some(fallback_dir.clone()));
+    }
+    match prev_app_files {
+        Some(val) => unsafe {
+            env::set_var(ENV_VAR_EUV_AGENT_APP_FILES_DIR, val);
+        },
+        None => unsafe {
+            env::remove_var(ENV_VAR_EUV_AGENT_APP_FILES_DIR);
+        },
+    }
+    let missing_file: PathBuf = root.join("does_not_exist.txt");
+    assert!(read_attachment_from_path(&missing_file).is_err());
+    let big_img: PathBuf = root.join("too_big.png");
+    let big_img_buf: Vec<u8> = vec![0x89u8; MAX_ATTACHMENT_IMAGE_BYTES.saturating_add(1)];
+    fs::write(&big_img, &big_img_buf).unwrap();
+    assert!(read_attachment_from_path(&big_img).is_err());
+    let big_txt: PathBuf = root.join("too_big.txt");
+    let big_txt_buf: Vec<u8> = vec![b'a'; MAX_ATTACHMENT_TEXT_BYTES.saturating_add(1)];
+    fs::write(&big_txt, &big_txt_buf).unwrap();
+    assert!(read_attachment_from_path(&big_txt).is_err());
+    let many_dir: PathBuf = root.join("many_entries");
+    fs::create_dir_all(&many_dir).unwrap();
+    let entry_count: usize = ATTACHMENT_DIR_MAX_ENTRIES.saturating_add(5);
+    for idx in 0..entry_count {
+        let entry_path: PathBuf = many_dir.join(format!("item_{idx:03}.txt"));
+        fs::write(&entry_path, b"x").unwrap();
+    }
+    let dir_att: LlmMediaAttachment = read_attachment_from_path(&many_dir).unwrap();
+    assert!(dir_att.get_text_extract().contains("…"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn state_impl_local_preview_attachments_compact_charter_a2a_and_voice_paths() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("state-impl-cov-a-home");
+    let ws: PathBuf = make_app_temp_dir("state-impl-cov-a-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let missing_path: PathBuf = ws.join("missing_local_doc.md");
+    state.open_local_file_preview(missing_path.to_string_lossy().as_ref(), "missing.md");
+    assert!(state.get_file_preview().get_untracked().is_some());
+    assert!(state.is_layer_visible(OverlayLayer::CodeViewer));
+    let sub_dir: PathBuf = ws.join("preview_is_dir");
+    fs::create_dir_all(&sub_dir).unwrap();
+    state.open_local_file_preview(sub_dir.to_string_lossy().as_ref(), "dir");
+    assert!(state.get_file_preview().get_untracked().is_some());
+    let huge_text: PathBuf = ws.join("huge_preview.txt");
+    let huge_buf: Vec<u8> = vec![b'z'; DEFAULT_MAX_PREVIEW_BYTES.saturating_add(32)];
+    fs::write(&huge_text, &huge_buf).unwrap();
+    state.open_local_file_preview(huge_text.to_string_lossy().as_ref(), "huge_preview.txt");
+    assert!(
+        state
+            .get_file_preview()
+            .get_untracked()
+            .map(|p: FilePreviewPayload| p.get_truncated())
+            .unwrap_or(false)
+    );
+    let bin_file: PathBuf = ws.join("sample_bin.dat");
+    fs::write(&bin_file, b"\x00\x01\x02\x03binary").unwrap();
+    state.open_local_file_preview(bin_file.to_string_lossy().as_ref(), "sample_bin.dat");
+    assert_eq!(
+        state.get_status_banner().get_untracked(),
+        t(
+            state.active_locale_untracked(),
+            I18N_KEY_EXPLORER_PREVIEW_BINARY_TITLE
+        )
+    );
+    assert!(state.attach_file_from_path("   ").is_err());
+    let ok_attach: PathBuf = ws.join("note_attach.txt");
+    fs::write(&ok_attach, b"hello attachment").unwrap();
+    let (tx1, rx1): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    let (tx2, rx2): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    let (tx3, rx3): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx1.send(VoiceAsyncEvent::AttachmentPicked(
+        Ok(Some(ok_attach.to_string_lossy().into_owned())),
+    ));
+    let _: Result<(), SendError<VoiceAsyncEvent>> = tx2.send(VoiceAsyncEvent::AttachmentPicked(
+        Ok(Some(missing_path.to_string_lossy().into_owned())),
+    ));
+    let _: Result<(), SendError<VoiceAsyncEvent>> =
+        tx3.send(VoiceAsyncEvent::AttachmentPicked(Ok(None)));
+    {
+        let AgentClientState {
+            pending_voice_rxs, ..
+        } = &state;
+        let mut rxs: RefMut<'_, Vec<Receiver<VoiceAsyncEvent>>> = pending_voice_rxs.borrow_mut();
+        rxs.push(rx1);
+        rxs.push(rx2);
+        rxs.push(rx3);
+    }
+    assert!(state.poll_voice_events());
+    state.submit_user_input("/compact threshold notanumber");
+    state.submit_user_input("/compact auto maybe");
+    state.submit_user_input("/compact keep nope");
+    state.submit_user_input("/compact window 0");
+    state.submit_user_input("/compact window 64000");
+    state.submit_user_input("/compact");
+    state.submit_user_input("/charter pin");
+    state.submit_user_input("/charter add");
+    state.submit_user_input("/charter done");
+    state.submit_user_input("/charter focus");
+    state.submit_user_input("/charter decide");
+    state.submit_user_input("/charter goal");
+    state.submit_user_input("/charter goal Ship v0.6.26");
+    state.submit_user_input("/charter invalidsub");
+    state.discover_a2a_peer_async("   ", None, None);
+    state.handle_a2a_command("/a2a", "discover");
+    state.handle_a2a_command("/a2a", "add onlyname");
+    state.handle_a2a_command("/a2a", "send");
+    state.handle_a2a_command("/a2a", "tasks");
+    state.handle_a2a_command("/a2a", "unknown");
+    state.request_persistent_storage_access_native();
+    state.submit_user_input("/sandbox audit");
+    state.submit_user_input("/unload missing-skill-id");
+    state.submit_user_input("/disconnect");
+    let peer: PairedPcProfile = PairedPcProfile::new(
+        "pc-rem-cov".to_string(),
+        "Cov Desktop".to_string(),
+        "http://127.0.0.1:9999".to_string(),
+        "tok".to_string(),
+        "ws".to_string(),
+        "model".to_string(),
+    );
+    let _: bool = state.get_paired_pcs().set(vec![peer]);
+    state.remove_paired_pc("pc-rem-cov");
+    assert!(state.get_paired_pcs().get_untracked().is_empty());
+    state.flush_voice_call_utterance();
+    let mut voice_cfg: VoiceConfig = state.get_voice_config().get_untracked();
+    let _: &mut VoiceConfig = voice_cfg
+        .set_active_tts_model_id(VOICE_MODEL_ID_SYSTEM_NATIVE.to_string())
+        .set_active_stt_model_id(VOICE_MODEL_ID_API_STT.to_string());
+    state.update_voice_config(voice_cfg);
+    let _: VoiceCallSnapshot = state.voice_call_controller().start_call();
+    state.flush_voice_call_utterance();
+    let _: VoiceCallSnapshot = state.voice_call_controller().toggle_mute();
+    state.flush_voice_call_utterance();
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn state_impl_chat_modes_workflow_controls_and_threads_write_failure() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("state-impl-cov-b-home");
+    let ws: PathBuf = make_app_temp_dir("state-impl-cov-b-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.submit_user_input("/swarm status");
+    state.submit_user_input("/swarm board");
+    state.submit_user_input("/swarm Build parity suite");
+    state.submit_user_input("/swarm status");
+    state.submit_user_input("/swarm stop");
+    state.submit_user_input("/goal status");
+    state.submit_user_input("/goal Complete line coverage");
+    state.submit_user_input("/goal status");
+    state.submit_user_input("/goal cancel");
+    state.submit_user_input("/loop status");
+    state.submit_user_input("/loop 30s Check CI green");
+    state.submit_user_input("/loop status");
+    state.submit_user_input("/loop stop");
+    state.submit_user_input("/plan Refactor state tests");
+    state.submit_user_input("/plan exit");
+    state.submit_user_input("/run workflow status");
+    state.submit_user_input("/plan inspect -> verify");
+    state.submit_user_input("/run workflow pause");
+    state.submit_user_input("/run workflow resume");
+    let threads_path: PathBuf = state.active_threads_store_path();
+    if threads_path.is_file() {
+        let _: Result<(), io::Error> = fs::remove_file(&threads_path);
+    }
+    fs::create_dir_all(&threads_path).unwrap();
+    state.schedule_persist_threads_store();
+    state.flush_debounced_threads_store();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&threads_path);
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}

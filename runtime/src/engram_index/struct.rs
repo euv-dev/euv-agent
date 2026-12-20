@@ -1,6 +1,6 @@
 use super::*;
 
-/// Cross-platform sparse SDR router delegating indexing to [`TextSparseRouter`] and batch acceleration to [`WgpuSdrAccelerator`].
+/// Cross-platform sparse SDR router delegating indexing and `ComputeMode`-configured batch acceleration to [`TextSparseRouter`].
 #[derive(Clone, Debug, Getter, GetterMut)]
 pub struct SparseIndexRouter {
     /// Underlying deterministic sparse text router.

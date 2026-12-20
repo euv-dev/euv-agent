@@ -2,12 +2,14 @@
 """Run the staged tree through the same gates as the rust PR workflow."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 ANDROID_TARGETS = (
@@ -76,6 +78,46 @@ def python_gate(label: str, script: str, cwd: Path, env: dict[str, str]) -> None
     run_gate(label, [sys.executable, "-B", script], cwd, env)
 
 
+def run_parallel_python_gates(
+    fixtures: tuple[tuple[str, str], ...],
+    cwd: Path,
+    env: dict[str, str],
+) -> None:
+    output_lock = threading.Lock()
+
+    def execute(label: str, script: str) -> tuple[str, int]:
+        argv = [sys.executable, "-B", script]
+        started = time.monotonic_ns()
+        result = subprocess.run(
+            argv,
+            cwd=str(cwd),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
+        with output_lock:
+            print(f"pre-commit ({label}): {shlex.join(argv)}", flush=True)
+            if result.stdout:
+                sys.stdout.write(result.stdout)
+                if not result.stdout.endswith("\n"):
+                    sys.stdout.write("\n")
+                sys.stdout.flush()
+            print(f"gate-time {label} {elapsed_ms}ms exit={result.returncode}", flush=True)
+        return label, result.returncode
+
+    workers = min(len(fixtures), max(1, os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(execute, label, script) for label, script in fixtures]
+        results = [future.result() for future in futures]
+
+    for label, returncode in results:
+        if returncode != 0:
+            raise GateFailure(f"gate failed: {label}", returncode)
+
+
 def is_relevant(path: str) -> bool:
     return (
         path.endswith((".rs", ".toml", ".lock"))
@@ -108,10 +150,10 @@ def index_modes(repo: Path, env: dict[str, str]) -> dict[str, str]:
     return modes
 
 
-def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: list[str], dirty: set[str], original_tree: str, index_env: dict[str, str]) -> str:
+def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: list[str], dirty: set[str], original_tree: str, index_env: dict[str, str]) -> tuple[str, bool]:
     format_scope = {path for path in staged if is_format_source(path)}
     if not format_scope:
-        return original_tree
+        return original_tree, False
 
     print("pre-commit (euv-agent): formatting staged snapshot ...", flush=True)
     run_gate("euv-agent format", ["cargo", "fmt", "--all"], snapshot, env)
@@ -120,7 +162,7 @@ def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: li
     to_stage = sorted(modified & format_scope)
     if not to_stage:
         print("pre-commit: staged snapshot already formatted", flush=True)
-        return original_tree
+        return original_tree, bool(modified)
     if git_text(repo, index_env, "write-tree") != original_tree:
         raise GateFailure("index changed while the hook was running; rerun the commit")
 
@@ -141,7 +183,7 @@ def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: li
         if update_worktree:
             destination.write_bytes(source.read_bytes())
         print(f"pre-commit: staged formatted {path}", flush=True)
-    return git_text(repo, index_env, "write-tree")
+    return git_text(repo, index_env, "write-tree"), True
 
 
 def configure_android_linkers(env: dict[str, str], flavor: str) -> None:
@@ -255,12 +297,19 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     print("pre-commit (euv-agent): [ci tests] verifying hook and package-version fixtures ...", flush=True)
     test_env = dict(env)
     test_env["EUV_GITHOOKS_SELF_TEST_ACTIVE"] = "1"
-    run_gate("hook fixtures", [sys.executable, "-B", "scripts/test/test-githooks.py"], snapshot, test_env)
-    for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py"):
-        python_gate(fixture, f"scripts/test/{fixture}", snapshot, test_env)
-    python_gate("package-version fixtures", "scripts/test/test-package-version.py", snapshot, test_env)
-    python_gate("android fixtures", "scripts/test/test-android-cargo.py", snapshot, test_env)
-    python_gate("mobile host fixtures", "scripts/test/test-mobile-host-scripts.py", snapshot, test_env)
+    run_parallel_python_gates(
+        (
+            ("hook fixtures", "scripts/test/test-githooks.py"),
+            ("test-cache-cargo.py", "scripts/test/test-cache-cargo.py"),
+            ("test-staged-snapshot.py", "scripts/test/test-staged-snapshot.py"),
+            ("test-workspace-tests.py", "scripts/test/test-workspace-tests.py"),
+            ("package-version fixtures", "scripts/test/test-package-version.py"),
+            ("android fixtures", "scripts/test/test-android-cargo.py"),
+            ("mobile host fixtures", "scripts/test/test-mobile-host-scripts.py"),
+        ),
+        snapshot,
+        test_env,
+    )
     run_gate(
         "UI interactions",
         [sys.executable, "-B", "../euv/scripts/test/ui_verify.py", "agent", "--agent-root", ".",
@@ -333,8 +382,9 @@ def main() -> int:
     try:
         artifacts = Path(temporary.name) / "artifacts"
         artifacts.mkdir()
-        new_tree = format_and_stage(root, snapshot, env, staged, dirty, original_tree, index_env)
-        git(snapshot, env, "read-tree", "--reset", "-u", new_tree)
+        new_tree, snapshot_dirty = format_and_stage(root, snapshot, env, staged, dirty, original_tree, index_env)
+        if new_tree != original_tree or snapshot_dirty:
+            git(snapshot, env, "read-tree", "--reset", "-u", new_tree)
         run_global_rust_gates(snapshot, env)
         run_agent_gates(snapshot, env, base, artifacts)
         if git_text(root, index_env, "write-tree") != new_tree:

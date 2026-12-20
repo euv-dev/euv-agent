@@ -100,7 +100,11 @@ impl AgentPlugin for CoreThemePlugin {
                 );
                 let _: &mut PluginCommandResult = res
                     .set_blocks(vec![block])
-                    .set_focus_view_id(Some(VIEW_ID_CORE_THEME_SETTINGS.to_string()));
+                    .set_focus_view_id(Some(VIEW_ID_CORE_THEME_SETTINGS.to_string()))
+                    .set_i18n_payload(
+                        I18N_PLUGIN_REPLY_THEME_OPENED,
+                        &[(I18N_ARG_VALUE, requested)],
+                    );
                 Some(res)
             }
             _ => None,

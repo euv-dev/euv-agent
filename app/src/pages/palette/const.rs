@@ -15,9 +15,6 @@ pub const PAL_EMPTY_RESULTS: &str = "No matching commands, views, plugins, or mo
 pub const PAL_EMPTY_SUB: &str =
     "Try a view name, /command, plugin toggle, model profile, or workspace action.";
 
-/// Compact keyboard badge indicating Escape closes the palette.
-pub const PAL_ESC_BADGE: &str = "ESC";
-
 /// Footer keyboard hint caption displayed at the bottom of the Command Palette.
 pub const PAL_HINT_KEYS: &str = "Fuzzy search · Click any row to execute · Esc to close";
 

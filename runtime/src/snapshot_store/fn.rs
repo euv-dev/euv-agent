@@ -972,7 +972,7 @@ pub(crate) fn experience_ledger_file_path(data_dir: &Path) -> PathBuf {
 fn load_backup_experience_ledger(primary_path: &Path) -> EngramMemoryIndex {
     let bak_path: PathBuf = AgentConfigStore::backup_path_for(primary_path);
     if let Ok(bak_bytes) = fs::read(&bak_path)
-        && let Some(restored) = EngramMemoryIndex::from_bytes(&bak_bytes)
+        && let Ok(restored) = EngramMemoryIndex::from_bytes(&bak_bytes)
     {
         return restored;
     }
@@ -996,7 +996,7 @@ fn load_experience_ledger_unlocked(path: &Path) -> EngramMemoryIndex {
         Err(err) if err.kind() == ErrorKind::NotFound => return EngramMemoryIndex::new(),
         Err(_) => return load_backup_experience_ledger(path),
     };
-    if let Some(restored) = EngramMemoryIndex::from_bytes(&bytes) {
+    if let Ok(restored) = EngramMemoryIndex::from_bytes(&bytes) {
         return restored;
     }
     let recovered: EngramMemoryIndex = load_backup_experience_ledger(path);
@@ -1042,7 +1042,7 @@ pub(crate) fn record_verified_insight(
     let mut index: EngramMemoryIndex = load_experience_ledger_unlocked(&path);
     let entry_key: String = format!("{clean_tid}:{clean_topic}");
     let conflict: Option<String> = index.observe_entry(&entry_key, clean_topic, clean_insight);
-    let bytes: Vec<u8> = index.to_bytes();
+    let bytes: Vec<u8> = index.to_bytes().unwrap_or_default();
     if bytes.is_empty() {
         return Err(ERR_EXPERIENCE_SERIALIZE.to_string());
     }

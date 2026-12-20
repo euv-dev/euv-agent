@@ -98,6 +98,38 @@ impl PluginCommandResult {
         let Self { focus_view_id, .. } = self;
         focus_view_id.as_deref()
     }
+
+    /// Returns the optional i18n catalog key (`plugin_reply.*`) for presentation-layer localization.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Optional catalog key slice.
+    #[must_use]
+    pub fn i18n_key_ref(&self) -> Option<&str> {
+        let Self { i18n_key, .. } = self;
+        i18n_key.as_deref()
+    }
+
+    /// Attaches an i18n catalog key and ordered `(placeholder, value)` substitution pairs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical i18n catalog key (e.g. `"plugin_reply.peer_disconnected"`).
+    /// - `&[(&str, &str)]` - Ordered `(placeholder_name, value)` replacement pairs.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable command result for fluent chaining.
+    pub fn set_i18n_payload(&mut self, key: &str, pairs: &[(&str, &str)]) -> &mut Self {
+        let owned_args: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v): &(&str, &str)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        let _: &mut Self = self
+            .set_i18n_key(Some(key.to_string()))
+            .set_i18n_args(owned_args);
+        self
+    }
 }
 
 /// Safe optional field accessor for [`ImportedPluginRecord`].

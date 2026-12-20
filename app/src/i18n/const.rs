@@ -4176,6 +4176,1600 @@ pub const I18N_PH_WINDOW: &str = "{window}";
 /// Template placeholder token for `ws`.
 pub const I18N_PH_WS: &str = "{ws}";
 
+/// Translation catalog key for `slash.a2a`.
+pub const I18N_KEY_SLASH_A2A: &str = "slash.a2a";
+
+/// Translation catalog key for `slash.cancel`.
+pub const I18N_KEY_SLASH_CANCEL: &str = "slash.cancel";
+
+/// Translation catalog key for `slash.cd`.
+pub const I18N_KEY_SLASH_CD: &str = "slash.cd";
+
+/// Translation catalog key for `slash.context`.
+pub const I18N_KEY_SLASH_CONTEXT: &str = "slash.context";
+
+/// Translation catalog key for `slash.cost`.
+pub const I18N_KEY_SLASH_COST: &str = "slash.cost";
+
+/// Translation catalog key for `slash.lang`.
+pub const I18N_KEY_SLASH_LANG: &str = "slash.lang";
+
+/// Translation catalog key for `slash.language`.
+pub const I18N_KEY_SLASH_LANGUAGE: &str = "slash.language";
+
+/// Translation catalog key for `slash.open`.
+pub const I18N_KEY_SLASH_OPEN: &str = "slash.open";
+
+/// Translation catalog key for `slash.permission`.
+pub const I18N_KEY_SLASH_PERMISSION: &str = "slash.permission";
+
+/// Translation catalog key for `slash.preview`.
+pub const I18N_KEY_SLASH_PREVIEW: &str = "slash.preview";
+
+/// Translation catalog key for `slash.reset`.
+pub const I18N_KEY_SLASH_RESET: &str = "slash.reset";
+
+/// Translation catalog key for `slash.retry`.
+pub const I18N_KEY_SLASH_RETRY: &str = "slash.retry";
+
+/// Translation catalog key for `slash.rollback`.
+pub const I18N_KEY_SLASH_ROLLBACK: &str = "slash.rollback";
+
+/// Translation catalog key for `slash.sandbox`.
+pub const I18N_KEY_SLASH_SANDBOX: &str = "slash.sandbox";
+
+/// Translation catalog key for `slash.snapshot`.
+pub const I18N_KEY_SLASH_SNAPSHOT: &str = "slash.snapshot";
+
+/// Translation catalog key for `slash.snapshots`.
+pub const I18N_KEY_SLASH_SNAPSHOTS: &str = "slash.snapshots";
+
+/// Translation catalog key for `slash.stop`.
+pub const I18N_KEY_SLASH_STOP: &str = "slash.stop";
+
+/// Translation catalog key for `slash.sync`.
+pub const I18N_KEY_SLASH_SYNC: &str = "slash.sync";
+
+/// Translation catalog key for `slash.tree`.
+pub const I18N_KEY_SLASH_TREE: &str = "slash.tree";
+
+/// Translation catalog key for `slash.update`.
+pub const I18N_KEY_SLASH_UPDATE: &str = "slash.update";
+
+/// Translation catalog key for `slash.usage`.
+pub const I18N_KEY_SLASH_USAGE: &str = "slash.usage";
+
+/// Translation catalog key for `slash.workspace`.
+pub const I18N_KEY_SLASH_WORKSPACE: &str = "slash.workspace";
+
+/// Translation catalog key for `slash.a11y`.
+pub const I18N_KEY_SLASH_A11Y: &str = "slash.a11y";
+
+/// Translation catalog key for `slash.cu`.
+pub const I18N_KEY_SLASH_CU: &str = "slash.cu";
+
+/// Translation catalog key for `slash.ds`.
+pub const I18N_KEY_SLASH_DS: &str = "slash.ds";
+
+/// Translation catalog key for `slash.plugin`.
+pub const I18N_KEY_SLASH_PLUGIN: &str = "slash.plugin";
+
+/// Translation catalog key for `slash.schedules`.
+pub const I18N_KEY_SLASH_SCHEDULES: &str = "slash.schedules";
+
+/// Translation catalog key for `slash.skill`.
+pub const I18N_KEY_SLASH_SKILL: &str = "slash.skill";
+
+/// Translation catalog key for `slash.tts`.
+pub const I18N_KEY_SLASH_TTS: &str = "slash.tts";
+
+/// Translation catalog key for `terminal.entry_singular`.
+pub const I18N_KEY_TERMINAL_ENTRY_SINGULAR: &str = "terminal.entry_singular";
+
+/// Translation catalog key for `terminal.entry_plural`.
+pub const I18N_KEY_TERMINAL_ENTRY_PLURAL: &str = "terminal.entry_plural";
+
+/// Translation catalog key for `terminal.btn_clear_short`.
+pub const I18N_KEY_TERMINAL_BTN_CLEAR_SHORT: &str = "terminal.btn_clear_short";
+
+/// Translation catalog key for `schedules.state_succeeded`.
+pub const I18N_KEY_SCHEDULES_STATE_SUCCEEDED: &str = "schedules.state_succeeded";
+
+/// Translation catalog key for `swarm.ws_mode_inherit`.
+pub const I18N_KEY_SWARM_WS_MODE_INHERIT: &str = "swarm.ws_mode_inherit";
+
+/// Translation catalog key for `swarm.ws_mode_share`.
+pub const I18N_KEY_SWARM_WS_MODE_SHARE: &str = "swarm.ws_mode_share";
+
+/// Translation catalog key for `swarm.ws_mode_branch`.
+pub const I18N_KEY_SWARM_WS_MODE_BRANCH: &str = "swarm.ws_mode_branch";
+
+/// Translation catalog key for `sidebar.status_idle`.
+pub const I18N_KEY_SIDEBAR_STATUS_IDLE: &str = "sidebar.status_idle";
+
+/// Translation catalog key for `progressive.env_prefix`.
+pub const I18N_KEY_PROGRESSIVE_ENV_PREFIX: &str = "progressive.env_prefix";
+
+/// Translation catalog key for `settings.placeholder_token`.
+pub const I18N_KEY_SETTINGS_PLACEHOLDER_TOKEN: &str = "settings.placeholder_token";
+
+/// Translation catalog key for `settings.placeholder_a2a_token`.
+pub const I18N_KEY_SETTINGS_PLACEHOLDER_A2A_TOKEN: &str = "settings.placeholder_a2a_token";
+
+/// Translation catalog key for `settings.placeholder_a2a_msg`.
+pub const I18N_KEY_SETTINGS_PLACEHOLDER_A2A_MSG: &str = "settings.placeholder_a2a_msg";
+
+/// Translation catalog key for `settings.placeholder_pair_uri`.
+pub const I18N_KEY_SETTINGS_PLACEHOLDER_PAIR_URI: &str = "settings.placeholder_pair_uri";
+
+/// Translation catalog key for `settings.placeholder_workspace`.
+pub const I18N_KEY_SETTINGS_PLACEHOLDER_WORKSPACE: &str = "settings.placeholder_workspace";
+
+/// Translation catalog key for `settings.placeholder_voice_name`.
+pub const I18N_KEY_SETTINGS_PLACEHOLDER_VOICE_NAME: &str = "settings.placeholder_voice_name";
+
+/// Translation catalog key for `voice.size_cloud_api`.
+pub const I18N_KEY_VOICE_SIZE_CLOUD_API: &str = "voice.size_cloud_api";
+
+/// Translation catalog key for `voice.size_builtin`.
+pub const I18N_KEY_VOICE_SIZE_BUILTIN: &str = "voice.size_builtin";
+
+/// Translation catalog key for `voice.model.breeze2_tw_name`.
+pub const I18N_KEY_VOICE_MODEL_BREEZE2_TW_NAME: &str = "voice.model.breeze2_tw_name";
+
+/// Translation catalog key for `voice.model.breeze2_tw_desc`.
+pub const I18N_KEY_VOICE_MODEL_BREEZE2_TW_DESC: &str = "voice.model.breeze2_tw_desc";
+
+/// Translation catalog key for `voice.model.kokoro_v1_name`.
+pub const I18N_KEY_VOICE_MODEL_KOKORO_V1_NAME: &str = "voice.model.kokoro_v1_name";
+
+/// Translation catalog key for `voice.model.kokoro_v1_desc`.
+pub const I18N_KEY_VOICE_MODEL_KOKORO_V1_DESC: &str = "voice.model.kokoro_v1_desc";
+
+/// Translation catalog key for `voice.model.piper_zh_name`.
+pub const I18N_KEY_VOICE_MODEL_PIPER_ZH_NAME: &str = "voice.model.piper_zh_name";
+
+/// Translation catalog key for `voice.model.piper_zh_desc`.
+pub const I18N_KEY_VOICE_MODEL_PIPER_ZH_DESC: &str = "voice.model.piper_zh_desc";
+
+/// Translation catalog key for `voice.model.piper_en_name`.
+pub const I18N_KEY_VOICE_MODEL_PIPER_EN_NAME: &str = "voice.model.piper_en_name";
+
+/// Translation catalog key for `voice.model.piper_en_desc`.
+pub const I18N_KEY_VOICE_MODEL_PIPER_EN_DESC: &str = "voice.model.piper_en_desc";
+
+/// Translation catalog key for `voice.model.matcha_zh_en_name`.
+pub const I18N_KEY_VOICE_MODEL_MATCHA_ZH_EN_NAME: &str = "voice.model.matcha_zh_en_name";
+
+/// Translation catalog key for `voice.model.matcha_zh_en_desc`.
+pub const I18N_KEY_VOICE_MODEL_MATCHA_ZH_EN_DESC: &str = "voice.model.matcha_zh_en_desc";
+
+/// Translation catalog key for `voice.model.api_tts_name`.
+pub const I18N_KEY_VOICE_MODEL_API_TTS_NAME: &str = "voice.model.api_tts_name";
+
+/// Translation catalog key for `voice.model.api_tts_desc`.
+pub const I18N_KEY_VOICE_MODEL_API_TTS_DESC: &str = "voice.model.api_tts_desc";
+
+/// Translation catalog key for `voice.model.system_native_name`.
+pub const I18N_KEY_VOICE_MODEL_SYSTEM_NATIVE_NAME: &str = "voice.model.system_native_name";
+
+/// Translation catalog key for `voice.model.system_native_desc`.
+pub const I18N_KEY_VOICE_MODEL_SYSTEM_NATIVE_DESC: &str = "voice.model.system_native_desc";
+
+/// Translation catalog key for `voice.model.sensevoice_small_name`.
+pub const I18N_KEY_VOICE_MODEL_SENSEVOICE_SMALL_NAME: &str = "voice.model.sensevoice_small_name";
+
+/// Translation catalog key for `voice.model.sensevoice_small_desc`.
+pub const I18N_KEY_VOICE_MODEL_SENSEVOICE_SMALL_DESC: &str = "voice.model.sensevoice_small_desc";
+
+/// Translation catalog key for `voice.model.whisper_tiny_name`.
+pub const I18N_KEY_VOICE_MODEL_WHISPER_TINY_NAME: &str = "voice.model.whisper_tiny_name";
+
+/// Translation catalog key for `voice.model.whisper_tiny_desc`.
+pub const I18N_KEY_VOICE_MODEL_WHISPER_TINY_DESC: &str = "voice.model.whisper_tiny_desc";
+
+/// Translation catalog key for `voice.model.whisper_base_name`.
+pub const I18N_KEY_VOICE_MODEL_WHISPER_BASE_NAME: &str = "voice.model.whisper_base_name";
+
+/// Translation catalog key for `voice.model.whisper_base_desc`.
+pub const I18N_KEY_VOICE_MODEL_WHISPER_BASE_DESC: &str = "voice.model.whisper_base_desc";
+
+/// Translation catalog key for `voice.model.whisper_small_name`.
+pub const I18N_KEY_VOICE_MODEL_WHISPER_SMALL_NAME: &str = "voice.model.whisper_small_name";
+
+/// Translation catalog key for `voice.model.whisper_small_desc`.
+pub const I18N_KEY_VOICE_MODEL_WHISPER_SMALL_DESC: &str = "voice.model.whisper_small_desc";
+
+/// Translation catalog key for `voice.model.api_stt_name`.
+pub const I18N_KEY_VOICE_MODEL_API_STT_NAME: &str = "voice.model.api_stt_name";
+
+/// Translation catalog key for `voice.model.api_stt_desc`.
+pub const I18N_KEY_VOICE_MODEL_API_STT_DESC: &str = "voice.model.api_stt_desc";
+
+/// Translation catalog key for `settings.upd_detail_checking`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_CHECKING: &str = "settings.upd_detail_checking";
+
+/// Translation catalog key for `settings.upd_detail_up_to_date`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_UP_TO_DATE: &str = "settings.upd_detail_up_to_date";
+
+/// Translation catalog key for `settings.upd_detail_available`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_AVAILABLE: &str = "settings.upd_detail_available";
+
+/// Translation catalog key for `settings.upd_detail_available_no_asset`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_AVAILABLE_NO_ASSET: &str =
+    "settings.upd_detail_available_no_asset";
+
+/// Translation catalog key for `settings.upd_detail_downloading`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_DOWNLOADING: &str = "settings.upd_detail_downloading";
+
+/// Translation catalog key for `settings.upd_detail_ready`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_READY: &str = "settings.upd_detail_ready";
+
+/// Translation catalog key for `settings.upd_detail_installing`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_INSTALLING: &str = "settings.upd_detail_installing";
+
+/// Translation catalog key for `settings.upd_detail_wasm_staged`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_WASM_STAGED: &str = "settings.upd_detail_wasm_staged";
+
+/// Translation catalog key for `settings.upd_detail_web_reload`.
+pub const I18N_KEY_SETTINGS_UPD_DETAIL_WEB_RELOAD: &str = "settings.upd_detail_web_reload";
+
+/// Translation catalog key for `settings.upd_err_invalid_repo`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_INVALID_REPO: &str = "settings.upd_err_invalid_repo";
+
+/// Translation catalog key for `settings.upd_err_cancelled`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_CANCELLED: &str = "settings.upd_err_cancelled";
+
+/// Translation catalog key for `settings.upd_err_no_asset`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_NO_ASSET: &str = "settings.upd_err_no_asset";
+
+/// Translation catalog key for `settings.upd_err_sha256_mismatch`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_SHA256_MISMATCH: &str = "settings.upd_err_sha256_mismatch";
+
+/// Translation catalog key for `settings.upd_err_no_http_handler`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_NO_HTTP_HANDLER: &str = "settings.upd_err_no_http_handler";
+
+/// Translation catalog key for `settings.upd_err_install_failed`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_INSTALL_FAILED: &str = "settings.upd_err_install_failed";
+
+/// Translation catalog key for `settings.upd_err_missing_tag`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_MISSING_TAG: &str = "settings.upd_err_missing_tag";
+
+/// Translation catalog key for `settings.upd_err_invalid_releases`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_INVALID_RELEASES: &str = "settings.upd_err_invalid_releases";
+
+/// Translation catalog key for `settings.upd_err_no_wasm_in_tar`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_NO_WASM_IN_TAR: &str = "settings.upd_err_no_wasm_in_tar";
+
+/// Translation catalog key for `settings.upd_err_invalid_url`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_INVALID_URL: &str = "settings.upd_err_invalid_url";
+
+/// Translation catalog key for `settings.upd_err_invalid_json`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_INVALID_JSON: &str = "settings.upd_err_invalid_json";
+
+/// Translation catalog key for `settings.upd_err_download_failed`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_DOWNLOAD_FAILED: &str = "settings.upd_err_download_failed";
+
+/// Translation catalog key for `settings.upd_err_http`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_HTTP: &str = "settings.upd_err_http";
+
+/// Translation catalog key for `settings.upd_err_generic`.
+pub const I18N_KEY_SETTINGS_UPD_ERR_GENERIC: &str = "settings.upd_err_generic";
+
+/// Translation catalog key for `explorer.preview_truncated`.
+pub const I18N_KEY_EXPLORER_PREVIEW_TRUNCATED: &str = "explorer.preview_truncated";
+
+/// Translation catalog key for `explorer.preview_line_clipped`.
+pub const I18N_KEY_EXPLORER_PREVIEW_LINE_CLIPPED: &str = "explorer.preview_line_clipped";
+
+/// Translation catalog key for `explorer.preview_binary_title`.
+pub const I18N_KEY_EXPLORER_PREVIEW_BINARY_TITLE: &str = "explorer.preview_binary_title";
+
+/// Translation catalog key for `explorer.preview_binary_desc`.
+pub const I18N_KEY_EXPLORER_PREVIEW_BINARY_DESC: &str = "explorer.preview_binary_desc";
+
+/// Translation catalog key for `explorer.preview_read_error_title`.
+pub const I18N_KEY_EXPLORER_PREVIEW_READ_ERROR_TITLE: &str = "explorer.preview_read_error_title";
+
+/// Translation catalog key for `explorer.preview_read_error_desc`.
+pub const I18N_KEY_EXPLORER_PREVIEW_READ_ERROR_DESC: &str = "explorer.preview_read_error_desc";
+
+/// Translation catalog key for `explorer.preview_error_boundary_title`.
+pub const I18N_KEY_EXPLORER_PREVIEW_ERROR_BOUNDARY_TITLE: &str =
+    "explorer.preview_error_boundary_title";
+
+/// Translation catalog key for `explorer.preview_error_boundary_desc`.
+pub const I18N_KEY_EXPLORER_PREVIEW_ERROR_BOUNDARY_DESC: &str =
+    "explorer.preview_error_boundary_desc";
+
+/// Translation catalog key for `boot.a11y_ime_input`.
+pub const I18N_KEY_BOOT_A11Y_IME_INPUT: &str = "boot.a11y_ime_input";
+
+/// Translation catalog key for `analytics.a11y_refresh`.
+pub const I18N_KEY_ANALYTICS_A11Y_REFRESH: &str = "analytics.a11y_refresh";
+
+/// Translation catalog key for `analytics.a11y_heatmap`.
+pub const I18N_KEY_ANALYTICS_A11Y_HEATMAP: &str = "analytics.a11y_heatmap";
+
+/// Translation catalog key for `analytics.a11y_chart_fullscreen_dialog`.
+pub const I18N_KEY_ANALYTICS_A11Y_CHART_FULLSCREEN_DIALOG: &str =
+    "analytics.a11y_chart_fullscreen_dialog";
+
+/// Translation catalog key for `terminal.a11y_plan_readonly`.
+pub const I18N_KEY_TERMINAL_A11Y_PLAN_READONLY: &str = "terminal.a11y_plan_readonly";
+
+/// Translation catalog key for `terminal.a11y_row_expand`.
+pub const I18N_KEY_TERMINAL_A11Y_ROW_EXPAND: &str = "terminal.a11y_row_expand";
+
+/// Translation catalog key for `terminal.a11y_row_collapse`.
+pub const I18N_KEY_TERMINAL_A11Y_ROW_COLLAPSE: &str = "terminal.a11y_row_collapse";
+
+/// Translation catalog key for `terminal.a11y_copy_entry`.
+pub const I18N_KEY_TERMINAL_A11Y_COPY_ENTRY: &str = "terminal.a11y_copy_entry";
+
+/// Translation catalog key for `terminal.a11y_recovery_banner`.
+pub const I18N_KEY_TERMINAL_A11Y_RECOVERY_BANNER: &str = "terminal.a11y_recovery_banner";
+
+/// Translation catalog key for `terminal.a11y_filter_logs`.
+pub const I18N_KEY_TERMINAL_A11Y_FILTER_LOGS: &str = "terminal.a11y_filter_logs";
+
+/// Translation catalog key for `chat.a11y_voice_bar`.
+pub const I18N_KEY_CHAT_A11Y_VOICE_BAR: &str = "chat.a11y_voice_bar";
+
+/// Translation catalog key for `chat.a11y_voice_mic`.
+pub const I18N_KEY_CHAT_A11Y_VOICE_MIC: &str = "chat.a11y_voice_mic";
+
+/// Translation catalog key for `chat.a11y_voice_speak`.
+pub const I18N_KEY_CHAT_A11Y_VOICE_SPEAK: &str = "chat.a11y_voice_speak";
+
+/// Translation catalog key for `chat.a11y_dispatch_toggle`.
+pub const I18N_KEY_CHAT_A11Y_DISPATCH_TOGGLE: &str = "chat.a11y_dispatch_toggle";
+
+/// Translation catalog key for `chat.a11y_dispatch_clear_queue`.
+pub const I18N_KEY_CHAT_A11Y_DISPATCH_CLEAR_QUEUE: &str = "chat.a11y_dispatch_clear_queue";
+
+/// Translation catalog key for `chat.a11y_dispatch_bar`.
+pub const I18N_KEY_CHAT_A11Y_DISPATCH_BAR: &str = "chat.a11y_dispatch_bar";
+
+/// Translation catalog key for `chat.a11y_voice_call_btn`.
+pub const I18N_KEY_CHAT_A11Y_VOICE_CALL_BTN: &str = "chat.a11y_voice_call_btn";
+
+/// Translation catalog key for `chat.a11y_composer_toolbar`.
+pub const I18N_KEY_CHAT_A11Y_COMPOSER_TOOLBAR: &str = "chat.a11y_composer_toolbar";
+
+/// Translation catalog key for `chat.a11y_run_details_toggle`.
+pub const I18N_KEY_CHAT_A11Y_RUN_DETAILS_TOGGLE: &str = "chat.a11y_run_details_toggle";
+
+/// Translation catalog key for `chat.a11y_run_details_controls`.
+pub const I18N_KEY_CHAT_A11Y_RUN_DETAILS_CONTROLS: &str = "chat.a11y_run_details_controls";
+
+/// Translation catalog key for `chat.a11y_more_toggle`.
+pub const I18N_KEY_CHAT_A11Y_MORE_TOGGLE: &str = "chat.a11y_more_toggle";
+
+/// Translation catalog key for `chat.a11y_more_tray`.
+pub const I18N_KEY_CHAT_A11Y_MORE_TRAY: &str = "chat.a11y_more_tray";
+
+/// Translation catalog key for `chat.a11y_inspector_strip`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_STRIP: &str = "chat.a11y_inspector_strip";
+
+/// Translation catalog key for `chat.a11y_inspector_skills`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_SKILLS: &str = "chat.a11y_inspector_skills";
+
+/// Translation catalog key for `chat.a11y_inspector_mcp`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_MCP: &str = "chat.a11y_inspector_mcp";
+
+/// Translation catalog key for `chat.a11y_inspector_calls`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_CALLS: &str = "chat.a11y_inspector_calls";
+
+/// Translation catalog key for `chat.a11y_inspector_drawer`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_DRAWER: &str = "chat.a11y_inspector_drawer";
+
+/// Translation catalog key for `chat.a11y_inspector_close`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_CLOSE: &str = "chat.a11y_inspector_close";
+
+/// Translation catalog key for `chat.a11y_call_copy_input`.
+pub const I18N_KEY_CHAT_A11Y_CALL_COPY_INPUT: &str = "chat.a11y_call_copy_input";
+
+/// Translation catalog key for `chat.a11y_call_copy_output`.
+pub const I18N_KEY_CHAT_A11Y_CALL_COPY_OUTPUT: &str = "chat.a11y_call_copy_output";
+
+/// Translation catalog key for `chat.a11y_inspector_charter`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_CHARTER: &str = "chat.a11y_inspector_charter";
+
+/// Translation catalog key for `chat.a11y_inspector_snapshots`.
+pub const I18N_KEY_CHAT_A11Y_INSPECTOR_SNAPSHOTS: &str = "chat.a11y_inspector_snapshots";
+
+/// Translation catalog key for `chat.a11y_context_ring`.
+pub const I18N_KEY_CHAT_A11Y_CONTEXT_RING: &str = "chat.a11y_context_ring";
+
+/// Translation catalog key for `chat.a11y_reasoning_copy`.
+pub const I18N_KEY_CHAT_A11Y_REASONING_COPY: &str = "chat.a11y_reasoning_copy";
+
+/// Translation catalog key for `chat.a11y_remote_pc_target`.
+pub const I18N_KEY_CHAT_A11Y_REMOTE_PC_TARGET: &str = "chat.a11y_remote_pc_target";
+
+/// Translation catalog key for `chat.a11y_vision_strip`.
+pub const I18N_KEY_CHAT_A11Y_VISION_STRIP: &str = "chat.a11y_vision_strip";
+
+/// Translation catalog key for `chat.a11y_vision_flip`.
+pub const I18N_KEY_CHAT_A11Y_VISION_FLIP: &str = "chat.a11y_vision_flip";
+
+/// Translation catalog key for `chat.a11y_vision_snap`.
+pub const I18N_KEY_CHAT_A11Y_VISION_SNAP: &str = "chat.a11y_vision_snap";
+
+/// Translation catalog key for `chat.a11y_vision_stop`.
+pub const I18N_KEY_CHAT_A11Y_VISION_STOP: &str = "chat.a11y_vision_stop";
+
+/// Translation catalog key for `chat.a11y_load_earlier`.
+pub const I18N_KEY_CHAT_A11Y_LOAD_EARLIER: &str = "chat.a11y_load_earlier";
+
+/// Translation catalog key for `chat.a11y_plus_menu`.
+pub const I18N_KEY_CHAT_A11Y_PLUS_MENU: &str = "chat.a11y_plus_menu";
+
+/// Translation catalog key for `chat.a11y_slash_suggestions`.
+pub const I18N_KEY_CHAT_A11Y_SLASH_SUGGESTIONS: &str = "chat.a11y_slash_suggestions";
+
+/// Translation catalog key for `chat.a11y_plus_attach`.
+pub const I18N_KEY_CHAT_A11Y_PLUS_ATTACH: &str = "chat.a11y_plus_attach";
+
+/// Translation catalog key for `chat.a11y_msg_read_aloud`.
+pub const I18N_KEY_CHAT_A11Y_MSG_READ_ALOUD: &str = "chat.a11y_msg_read_aloud";
+
+/// Translation catalog key for `chat.a11y_msg_stop_reading`.
+pub const I18N_KEY_CHAT_A11Y_MSG_STOP_READING: &str = "chat.a11y_msg_stop_reading";
+
+/// Translation catalog key for `chat.a11y_msg_regen`.
+pub const I18N_KEY_CHAT_A11Y_MSG_REGEN: &str = "chat.a11y_msg_regen";
+
+/// Translation catalog key for `chat.a11y_voice_notice_dismiss`.
+pub const I18N_KEY_CHAT_A11Y_VOICE_NOTICE_DISMISS: &str = "chat.a11y_voice_notice_dismiss";
+
+/// Translation catalog key for `chat.a11y_topology_fullscreen_dialog`.
+pub const I18N_KEY_CHAT_A11Y_TOPOLOGY_FULLSCREEN_DIALOG: &str =
+    "chat.a11y_topology_fullscreen_dialog";
+
+/// Translation catalog key for `chat.a11y_stream_scroll`.
+pub const I18N_KEY_CHAT_A11Y_STREAM_SCROLL: &str = "chat.a11y_stream_scroll";
+
+/// Translation catalog key for `chat.a11y_top_spacer`.
+pub const I18N_KEY_CHAT_A11Y_TOP_SPACER: &str = "chat.a11y_top_spacer";
+
+/// Translation catalog key for `chat.a11y_bottom_spacer`.
+pub const I18N_KEY_CHAT_A11Y_BOTTOM_SPACER: &str = "chat.a11y_bottom_spacer";
+
+/// Translation catalog key for `chat.a11y_detached_popover`.
+pub const I18N_KEY_CHAT_A11Y_DETACHED_POPOVER: &str = "chat.a11y_detached_popover";
+
+/// Translation catalog key for `chat.a11y_task_recovery_banner`.
+pub const I18N_KEY_CHAT_A11Y_TASK_RECOVERY_BANNER: &str = "chat.a11y_task_recovery_banner";
+
+/// Translation catalog key for `chat.a11y_attach_btn`.
+pub const I18N_KEY_CHAT_A11Y_ATTACH_BTN: &str = "chat.a11y_attach_btn";
+
+/// Translation catalog key for `chat.a11y_attach_remove`.
+pub const I18N_KEY_CHAT_A11Y_ATTACH_REMOVE: &str = "chat.a11y_attach_remove";
+
+/// Translation catalog key for `chat_modes.a11y_banner`.
+pub const I18N_KEY_CHAT_MODES_A11Y_BANNER: &str = "chat_modes.a11y_banner";
+
+/// Translation catalog key for `chat_modes.a11y_board`.
+pub const I18N_KEY_CHAT_MODES_A11Y_BOARD: &str = "chat_modes.a11y_board";
+
+/// Translation catalog key for `chat_modes.a11y_toggle_board`.
+pub const I18N_KEY_CHAT_MODES_A11Y_TOGGLE_BOARD: &str = "chat_modes.a11y_toggle_board";
+
+/// Translation catalog key for `chat_modes.a11y_stop`.
+pub const I18N_KEY_CHAT_MODES_A11Y_STOP: &str = "chat_modes.a11y_stop";
+
+/// Translation catalog key for `chat_modes.a11y_exit_plan`.
+pub const I18N_KEY_CHAT_MODES_A11Y_EXIT_PLAN: &str = "chat_modes.a11y_exit_plan";
+
+/// Translation catalog key for `history.a11y_tools_toggle`.
+pub const I18N_KEY_HISTORY_A11Y_TOOLS_TOGGLE: &str = "history.a11y_tools_toggle";
+
+/// Translation catalog key for `history.a11y_context_menu`.
+pub const I18N_KEY_HISTORY_A11Y_CONTEXT_MENU: &str = "history.a11y_context_menu";
+
+/// Translation catalog key for `history.a11y_workspace_scroll`.
+pub const I18N_KEY_HISTORY_A11Y_WORKSPACE_SCROLL: &str = "history.a11y_workspace_scroll";
+
+/// Translation catalog key for `history.a11y_threads_scroll`.
+pub const I18N_KEY_HISTORY_A11Y_THREADS_SCROLL: &str = "history.a11y_threads_scroll";
+
+/// Translation catalog key for `settings.a11y_tab_bar`.
+pub const I18N_KEY_SETTINGS_A11Y_TAB_BAR: &str = "settings.a11y_tab_bar";
+
+/// Translation catalog key for `settings.a11y_grant_storage`.
+pub const I18N_KEY_SETTINGS_A11Y_GRANT_STORAGE: &str = "settings.a11y_grant_storage";
+
+/// Translation catalog key for `settings.a11y_qr_canvas`.
+pub const I18N_KEY_SETTINGS_A11Y_QR_CANVAS: &str = "settings.a11y_qr_canvas";
+
+/// Translation catalog key for `settings.a11y_pair_uri`.
+pub const I18N_KEY_SETTINGS_A11Y_PAIR_URI: &str = "settings.a11y_pair_uri";
+
+/// Translation catalog key for `settings.a11y_mode_system`.
+pub const I18N_KEY_SETTINGS_A11Y_MODE_SYSTEM: &str = "settings.a11y_mode_system";
+
+/// Translation catalog key for `settings.a11y_mode_light`.
+pub const I18N_KEY_SETTINGS_A11Y_MODE_LIGHT: &str = "settings.a11y_mode_light";
+
+/// Translation catalog key for `settings.a11y_mode_dark`.
+pub const I18N_KEY_SETTINGS_A11Y_MODE_DARK: &str = "settings.a11y_mode_dark";
+
+/// Translation catalog key for `shell.a11y_mobile_more_menu`.
+pub const I18N_KEY_SHELL_A11Y_MOBILE_MORE_MENU: &str = "shell.a11y_mobile_more_menu";
+
+/// Translation catalog key for `shell.a11y_picker_close`.
+pub const I18N_KEY_SHELL_A11Y_PICKER_CLOSE: &str = "shell.a11y_picker_close";
+
+/// Translation catalog key for `shell.a11y_picker_dialog`.
+pub const I18N_KEY_SHELL_A11Y_PICKER_DIALOG: &str = "shell.a11y_picker_dialog";
+
+/// Translation catalog key for `shell.a11y_bottom_sheet_handle`.
+pub const I18N_KEY_SHELL_A11Y_BOTTOM_SHEET_HANDLE: &str = "shell.a11y_bottom_sheet_handle";
+
+/// Translation catalog key for `shell.a11y_overflow_menu`.
+pub const I18N_KEY_SHELL_A11Y_OVERFLOW_MENU: &str = "shell.a11y_overflow_menu";
+
+/// Translation catalog key for `shell.a11y_gutter_resize`.
+pub const I18N_KEY_SHELL_A11Y_GUTTER_RESIZE: &str = "shell.a11y_gutter_resize";
+
+/// Translation catalog key for `shell.a11y_update_progress`.
+pub const I18N_KEY_SHELL_A11Y_UPDATE_PROGRESS: &str = "shell.a11y_update_progress";
+
+/// Translation catalog key for `voice_call.a11y_overlay`.
+pub const I18N_KEY_VOICE_CALL_A11Y_OVERLAY: &str = "voice_call.a11y_overlay";
+
+/// Translation catalog key for `voice_call.a11y_minimize`.
+pub const I18N_KEY_VOICE_CALL_A11Y_MINIMIZE: &str = "voice_call.a11y_minimize";
+
+/// Translation catalog key for `voice_call.a11y_app_logo`.
+pub const I18N_KEY_VOICE_CALL_A11Y_APP_LOGO: &str = "voice_call.a11y_app_logo";
+
+/// Translation catalog key for `voice_call.a11y_timer`.
+pub const I18N_KEY_VOICE_CALL_A11Y_TIMER: &str = "voice_call.a11y_timer";
+
+/// Translation catalog key for `voice_call.a11y_speaker`.
+pub const I18N_KEY_VOICE_CALL_A11Y_SPEAKER: &str = "voice_call.a11y_speaker";
+
+/// Translation catalog key for `voice_call.a11y_end_call`.
+pub const I18N_KEY_VOICE_CALL_A11Y_END_CALL: &str = "voice_call.a11y_end_call";
+
+/// Translation catalog key for `voice_call.a11y_mute`.
+pub const I18N_KEY_VOICE_CALL_A11Y_MUTE: &str = "voice_call.a11y_mute";
+
+/// Translation catalog key for `voice_call.a11y_mini_pill`.
+pub const I18N_KEY_VOICE_CALL_A11Y_MINI_PILL: &str = "voice_call.a11y_mini_pill";
+
+/// Translation catalog key for `voice_call.a11y_mini_mute`.
+pub const I18N_KEY_VOICE_CALL_A11Y_MINI_MUTE: &str = "voice_call.a11y_mini_mute";
+
+/// Translation catalog key for `voice_call.a11y_mini_end`.
+pub const I18N_KEY_VOICE_CALL_A11Y_MINI_END: &str = "voice_call.a11y_mini_end";
+
+/// Translation catalog key for `voice_call.a11y_status_badge`.
+pub const I18N_KEY_VOICE_CALL_A11Y_STATUS_BADGE: &str = "voice_call.a11y_status_badge";
+
+/// Translation catalog key for `voice_call.a11y_orb`.
+pub const I18N_KEY_VOICE_CALL_A11Y_ORB: &str = "voice_call.a11y_orb";
+
+/// Translation catalog key for `state.status_ready`.
+pub const I18N_KEY_STATE_STATUS_READY: &str = "state.status_ready";
+
+/// Translation catalog key for `state.run_hint_starting`.
+pub const I18N_KEY_STATE_RUN_HINT_STARTING: &str = "state.run_hint_starting";
+
+/// Translation catalog key for `state.run_hint_thinking`.
+pub const I18N_KEY_STATE_RUN_HINT_THINKING: &str = "state.run_hint_thinking";
+
+/// Translation catalog key for `state.run_hint_streaming`.
+pub const I18N_KEY_STATE_RUN_HINT_STREAMING: &str = "state.run_hint_streaming";
+
+/// Translation catalog key for `state.run_hint_approval`.
+pub const I18N_KEY_STATE_RUN_HINT_APPROVAL: &str = "state.run_hint_approval";
+
+/// Translation catalog key for `state.run_hint_approval_exec`.
+pub const I18N_KEY_STATE_RUN_HINT_APPROVAL_EXEC: &str = "state.run_hint_approval_exec";
+
+/// Translation catalog key for `state.banner_running_tool`.
+pub const I18N_KEY_STATE_BANNER_RUNNING_TOOL: &str = "state.banner_running_tool";
+
+/// Translation catalog key for `state.banner_awaiting_approval_tool`.
+pub const I18N_KEY_STATE_BANNER_AWAITING_APPROVAL_TOOL: &str =
+    "state.banner_awaiting_approval_tool";
+
+/// Translation catalog key for `state.banner_awaiting_approval_count`.
+pub const I18N_KEY_STATE_BANNER_AWAITING_APPROVAL_COUNT: &str =
+    "state.banner_awaiting_approval_count";
+
+/// Translation catalog key for `state.banner_completed_tools`.
+pub const I18N_KEY_STATE_BANNER_COMPLETED_TOOLS: &str = "state.banner_completed_tools";
+
+/// Translation catalog key for `state.banner_streaming_ctx`.
+pub const I18N_KEY_STATE_BANNER_STREAMING_CTX: &str = "state.banner_streaming_ctx";
+
+/// Translation catalog key for `state.banner_active_ctx`.
+pub const I18N_KEY_STATE_BANNER_ACTIVE_CTX: &str = "state.banner_active_ctx";
+
+/// Translation catalog key for `state.banner_idle_ctx`.
+pub const I18N_KEY_STATE_BANNER_IDLE_CTX: &str = "state.banner_idle_ctx";
+
+/// Translation catalog key for `state.tok_pair`.
+pub const I18N_KEY_STATE_TOK_PAIR: &str = "state.tok_pair";
+
+/// Translation catalog key for `state.tok_approx`.
+pub const I18N_KEY_STATE_TOK_APPROX: &str = "state.tok_approx";
+
+/// Translation catalog key for `state.tok_plain`.
+pub const I18N_KEY_STATE_TOK_PLAIN: &str = "state.tok_plain";
+
+/// Translation catalog key for `state.tok_tiers`.
+pub const I18N_KEY_STATE_TOK_TIERS: &str = "state.tok_tiers";
+
+/// Translation catalog key for `state.interrupted_suffix`.
+pub const I18N_KEY_STATE_INTERRUPTED_SUFFIX: &str = "state.interrupted_suffix";
+
+/// Translation catalog key for `state.truncated_note`.
+pub const I18N_KEY_STATE_TRUNCATED_NOTE: &str = "state.truncated_note";
+
+/// Translation catalog key for `state.truncated_inline`.
+pub const I18N_KEY_STATE_TRUNCATED_INLINE: &str = "state.truncated_inline";
+
+/// Translation catalog key for `state.dir_header`.
+pub const I18N_KEY_STATE_DIR_HEADER: &str = "state.dir_header";
+
+/// Translation catalog key for `state.col_server`.
+pub const I18N_KEY_STATE_COL_SERVER: &str = "state.col_server";
+
+/// Translation catalog key for `state.col_transport`.
+pub const I18N_KEY_STATE_COL_TRANSPORT: &str = "state.col_transport";
+
+/// Translation catalog key for `state.col_scope`.
+pub const I18N_KEY_STATE_COL_SCOPE: &str = "state.col_scope";
+
+/// Translation catalog key for `state.col_target`.
+pub const I18N_KEY_STATE_COL_TARGET: &str = "state.col_target";
+
+/// Translation catalog key for `state.msg_preset_loaded`.
+pub const I18N_KEY_STATE_MSG_PRESET_LOADED: &str = "state.msg_preset_loaded";
+
+/// Translation catalog key for `state.msg_model_saved`.
+pub const I18N_KEY_STATE_MSG_MODEL_SAVED: &str = "state.msg_model_saved";
+
+/// Translation catalog key for `state.msg_model_deleted`.
+pub const I18N_KEY_STATE_MSG_MODEL_DELETED: &str = "state.msg_model_deleted";
+
+/// Translation catalog key for `state.msg_model_switched`.
+pub const I18N_KEY_STATE_MSG_MODEL_SWITCHED: &str = "state.msg_model_switched";
+
+/// Translation catalog key for `state.msg_model_invalid`.
+pub const I18N_KEY_STATE_MSG_MODEL_INVALID: &str = "state.msg_model_invalid";
+
+/// Translation catalog key for `state.msg_model_fetching`.
+pub const I18N_KEY_STATE_MSG_MODEL_FETCHING: &str = "state.msg_model_fetching";
+
+/// Translation catalog key for `state.msg_model_testing`.
+pub const I18N_KEY_STATE_MSG_MODEL_TESTING: &str = "state.msg_model_testing";
+
+/// Translation catalog key for `state.msg_model_window_set`.
+pub const I18N_KEY_STATE_MSG_MODEL_WINDOW_SET: &str = "state.msg_model_window_set";
+
+/// Translation catalog key for `state.msg_session_started`.
+pub const I18N_KEY_STATE_MSG_SESSION_STARTED: &str = "state.msg_session_started";
+
+/// Translation catalog key for `state.msg_regenerating`.
+pub const I18N_KEY_STATE_MSG_REGENERATING: &str = "state.msg_regenerating";
+
+/// Translation catalog key for `state.msg_retry_no_turn`.
+pub const I18N_KEY_STATE_MSG_RETRY_NO_TURN: &str = "state.msg_retry_no_turn";
+
+/// Translation catalog key for `state.msg_cancelled_by_user`.
+pub const I18N_KEY_STATE_MSG_CANCELLED_BY_USER: &str = "state.msg_cancelled_by_user";
+
+/// Translation catalog key for `state.msg_llm_disconnected`.
+pub const I18N_KEY_STATE_MSG_LLM_DISCONNECTED: &str = "state.msg_llm_disconnected";
+
+/// Translation catalog key for `state.msg_llm_panicked`.
+pub const I18N_KEY_STATE_MSG_LLM_PANICKED: &str = "state.msg_llm_panicked";
+
+/// Translation catalog key for `state.msg_prefs_reset`.
+pub const I18N_KEY_STATE_MSG_PREFS_RESET: &str = "state.msg_prefs_reset";
+
+/// Translation catalog key for `state.msg_theme_switched`.
+pub const I18N_KEY_STATE_MSG_THEME_SWITCHED: &str = "state.msg_theme_switched";
+
+/// Translation catalog key for `state.msg_lang_switched`.
+pub const I18N_KEY_STATE_MSG_LANG_SWITCHED: &str = "state.msg_lang_switched";
+
+/// Translation catalog key for `state.msg_lang_unknown`.
+pub const I18N_KEY_STATE_MSG_LANG_UNKNOWN: &str = "state.msg_lang_unknown";
+
+/// Translation catalog key for `state.msg_ws_picker_open`.
+pub const I18N_KEY_STATE_MSG_WS_PICKER_OPEN: &str = "state.msg_ws_picker_open";
+
+/// Translation catalog key for `state.msg_ws_switched`.
+pub const I18N_KEY_STATE_MSG_WS_SWITCHED: &str = "state.msg_ws_switched";
+
+/// Translation catalog key for `state.msg_ws_switch_failed`.
+pub const I18N_KEY_STATE_MSG_WS_SWITCH_FAILED: &str = "state.msg_ws_switch_failed";
+
+/// Translation catalog key for `state.msg_ws_entries`.
+pub const I18N_KEY_STATE_MSG_WS_ENTRIES: &str = "state.msg_ws_entries";
+
+/// Translation catalog key for `state.msg_ws_no_matches`.
+pub const I18N_KEY_STATE_MSG_WS_NO_MATCHES: &str = "state.msg_ws_no_matches";
+
+/// Translation catalog key for `state.msg_file_saved`.
+pub const I18N_KEY_STATE_MSG_FILE_SAVED: &str = "state.msg_file_saved";
+
+/// Translation catalog key for `state.err_dir_not_found`.
+pub const I18N_KEY_STATE_ERR_DIR_NOT_FOUND: &str = "state.err_dir_not_found";
+
+/// Translation catalog key for `state.err_not_a_dir`.
+pub const I18N_KEY_STATE_ERR_NOT_A_DIR: &str = "state.err_not_a_dir";
+
+/// Translation catalog key for `state.err_ws_outside_roots`.
+pub const I18N_KEY_STATE_ERR_WS_OUTSIDE_ROOTS: &str = "state.err_ws_outside_roots";
+
+/// Translation catalog key for `state.err_remote_cwd_unsafe`.
+pub const I18N_KEY_STATE_ERR_REMOTE_CWD_UNSAFE: &str = "state.err_remote_cwd_unsafe";
+
+/// Translation catalog key for `state.err_remote_local_cfg_blocked`.
+pub const I18N_KEY_STATE_ERR_REMOTE_LOCAL_CFG_BLOCKED: &str = "state.err_remote_local_cfg_blocked";
+
+/// Translation catalog key for `state.err_client_control_closed`.
+pub const I18N_KEY_STATE_ERR_CLIENT_CONTROL_CLOSED: &str = "state.err_client_control_closed";
+
+/// Translation catalog key for `state.err_client_control_timeout`.
+pub const I18N_KEY_STATE_ERR_CLIENT_CONTROL_TIMEOUT: &str = "state.err_client_control_timeout";
+
+/// Translation catalog key for `state.err_config_quarantined`.
+pub const I18N_KEY_STATE_ERR_CONFIG_QUARANTINED: &str = "state.err_config_quarantined";
+
+/// Translation catalog key for `state.msg_attach_picker_open`.
+pub const I18N_KEY_STATE_MSG_ATTACH_PICKER_OPEN: &str = "state.msg_attach_picker_open";
+
+/// Translation catalog key for `state.msg_attached_summary`.
+pub const I18N_KEY_STATE_MSG_ATTACHED_SUMMARY: &str = "state.msg_attached_summary";
+
+/// Translation catalog key for `state.msg_attached_next`.
+pub const I18N_KEY_STATE_MSG_ATTACHED_NEXT: &str = "state.msg_attached_next";
+
+/// Translation catalog key for `state.err_attach_wasm`.
+pub const I18N_KEY_STATE_ERR_ATTACH_WASM: &str = "state.err_attach_wasm";
+
+/// Translation catalog key for `state.err_attach_not_found`.
+pub const I18N_KEY_STATE_ERR_ATTACH_NOT_FOUND: &str = "state.err_attach_not_found";
+
+/// Translation catalog key for `state.err_attach_too_large`.
+pub const I18N_KEY_STATE_ERR_ATTACH_TOO_LARGE: &str = "state.err_attach_too_large";
+
+/// Translation catalog key for `state.err_file_picker_unavailable`.
+pub const I18N_KEY_STATE_ERR_FILE_PICKER_UNAVAILABLE: &str = "state.err_file_picker_unavailable";
+
+/// Translation catalog key for `state.msg_exported_transcript`.
+pub const I18N_KEY_STATE_MSG_EXPORTED_TRANSCRIPT: &str = "state.msg_exported_transcript";
+
+/// Translation catalog key for `state.msg_exported_redacted`.
+pub const I18N_KEY_STATE_MSG_EXPORTED_REDACTED: &str = "state.msg_exported_redacted";
+
+/// Translation catalog key for `state.msg_compact_done`.
+pub const I18N_KEY_STATE_MSG_COMPACT_DONE: &str = "state.msg_compact_done";
+
+/// Translation catalog key for `state.msg_compact_oversized`.
+pub const I18N_KEY_STATE_MSG_COMPACT_OVERSIZED: &str = "state.msg_compact_oversized";
+
+/// Translation catalog key for `state.msg_compact_archived`.
+pub const I18N_KEY_STATE_MSG_COMPACT_ARCHIVED: &str = "state.msg_compact_archived";
+
+/// Translation catalog key for `state.msg_compact_status`.
+pub const I18N_KEY_STATE_MSG_COMPACT_STATUS: &str = "state.msg_compact_status";
+
+/// Translation catalog key for `state.msg_compact_none`.
+pub const I18N_KEY_STATE_MSG_COMPACT_NONE: &str = "state.msg_compact_none";
+
+/// Translation catalog key for `state.err_compact_threshold`.
+pub const I18N_KEY_STATE_ERR_COMPACT_THRESHOLD: &str = "state.err_compact_threshold";
+
+/// Translation catalog key for `state.err_compact_auto`.
+pub const I18N_KEY_STATE_ERR_COMPACT_AUTO: &str = "state.err_compact_auto";
+
+/// Translation catalog key for `state.err_compact_keep`.
+pub const I18N_KEY_STATE_ERR_COMPACT_KEEP: &str = "state.err_compact_keep";
+
+/// Translation catalog key for `state.err_compact_window`.
+pub const I18N_KEY_STATE_ERR_COMPACT_WINDOW: &str = "state.err_compact_window";
+
+/// Translation catalog key for `state.err_compact_no_model`.
+pub const I18N_KEY_STATE_ERR_COMPACT_NO_MODEL: &str = "state.err_compact_no_model";
+
+/// Translation catalog key for `state.msg_reload_done`.
+pub const I18N_KEY_STATE_MSG_RELOAD_DONE: &str = "state.msg_reload_done";
+
+/// Translation catalog key for `state.msg_progressive_summary`.
+pub const I18N_KEY_STATE_MSG_PROGRESSIVE_SUMMARY: &str = "state.msg_progressive_summary";
+
+/// Translation catalog key for `state.msg_skill_loaded`.
+pub const I18N_KEY_STATE_MSG_SKILL_LOADED: &str = "state.msg_skill_loaded";
+
+/// Translation catalog key for `state.msg_skill_loaded_short`.
+pub const I18N_KEY_STATE_MSG_SKILL_LOADED_SHORT: &str = "state.msg_skill_loaded_short";
+
+/// Translation catalog key for `state.msg_skill_res_loaded`.
+pub const I18N_KEY_STATE_MSG_SKILL_RES_LOADED: &str = "state.msg_skill_res_loaded";
+
+/// Translation catalog key for `state.msg_skill_unloaded`.
+pub const I18N_KEY_STATE_MSG_SKILL_UNLOADED: &str = "state.msg_skill_unloaded";
+
+/// Translation catalog key for `state.msg_charter_usage`.
+pub const I18N_KEY_STATE_MSG_CHARTER_USAGE: &str = "state.msg_charter_usage";
+
+/// Translation catalog key for `state.msg_charter_reset`.
+pub const I18N_KEY_STATE_MSG_CHARTER_RESET: &str = "state.msg_charter_reset";
+
+/// Translation catalog key for `state.msg_charter_milestone_added`.
+pub const I18N_KEY_STATE_MSG_CHARTER_MILESTONE_ADDED: &str = "state.msg_charter_milestone_added";
+
+/// Translation catalog key for `state.msg_charter_milestone_missing`.
+pub const I18N_KEY_STATE_MSG_CHARTER_MILESTONE_MISSING: &str =
+    "state.msg_charter_milestone_missing";
+
+/// Translation catalog key for `state.msg_charter_focus_updated`.
+pub const I18N_KEY_STATE_MSG_CHARTER_FOCUS_UPDATED: &str = "state.msg_charter_focus_updated";
+
+/// Translation catalog key for `state.msg_charter_goal_updated`.
+pub const I18N_KEY_STATE_MSG_CHARTER_GOAL_UPDATED: &str = "state.msg_charter_goal_updated";
+
+/// Translation catalog key for `state.msg_charter_metrics`.
+pub const I18N_KEY_STATE_MSG_CHARTER_METRICS: &str = "state.msg_charter_metrics";
+
+/// Translation catalog key for `state.msg_snap_saved`.
+pub const I18N_KEY_STATE_MSG_SNAP_SAVED: &str = "state.msg_snap_saved";
+
+/// Translation catalog key for `state.msg_snap_rolled_back`.
+pub const I18N_KEY_STATE_MSG_SNAP_ROLLED_BACK: &str = "state.msg_snap_rolled_back";
+
+/// Translation catalog key for `state.msg_snap_deleted`.
+pub const I18N_KEY_STATE_MSG_SNAP_DELETED: &str = "state.msg_snap_deleted";
+
+/// Translation catalog key for `state.err_snap_missing_delete`.
+pub const I18N_KEY_STATE_ERR_SNAP_MISSING_DELETE: &str = "state.err_snap_missing_delete";
+
+/// Translation catalog key for `state.err_snap_empty`.
+pub const I18N_KEY_STATE_ERR_SNAP_EMPTY: &str = "state.err_snap_empty";
+
+/// Translation catalog key for `state.err_snap_no_thread`.
+pub const I18N_KEY_STATE_ERR_SNAP_NO_THREAD: &str = "state.err_snap_no_thread";
+
+/// Translation catalog key for `state.msg_sb_mode_switched`.
+pub const I18N_KEY_STATE_MSG_SB_MODE_SWITCHED: &str = "state.msg_sb_mode_switched";
+
+/// Translation catalog key for `state.msg_sb_check_result`.
+pub const I18N_KEY_STATE_MSG_SB_CHECK_RESULT: &str = "state.msg_sb_check_result";
+
+/// Translation catalog key for `state.msg_sb_audit_empty`.
+pub const I18N_KEY_STATE_MSG_SB_AUDIT_EMPTY: &str = "state.msg_sb_audit_empty";
+
+/// Translation catalog key for `state.msg_sb_audit_cleared`.
+pub const I18N_KEY_STATE_MSG_SB_AUDIT_CLEARED: &str = "state.msg_sb_audit_cleared";
+
+/// Translation catalog key for `state.err_sb_usage`.
+pub const I18N_KEY_STATE_ERR_SB_USAGE: &str = "state.err_sb_usage";
+
+/// Translation catalog key for `state.err_sb_check_missing`.
+pub const I18N_KEY_STATE_ERR_SB_CHECK_MISSING: &str = "state.err_sb_check_missing";
+
+/// Translation catalog key for `state.err_sb_mode_missing`.
+pub const I18N_KEY_STATE_ERR_SB_MODE_MISSING: &str = "state.err_sb_mode_missing";
+
+/// Translation catalog key for `state.err_sb_unknown_mode`.
+pub const I18N_KEY_STATE_ERR_SB_UNKNOWN_MODE: &str = "state.err_sb_unknown_mode";
+
+/// Translation catalog key for `state.err_sb_path_empty`.
+pub const I18N_KEY_STATE_ERR_SB_PATH_EMPTY: &str = "state.err_sb_path_empty";
+
+/// Translation catalog key for `state.err_sb_root_forbidden`.
+pub const I18N_KEY_STATE_ERR_SB_ROOT_FORBIDDEN: &str = "state.err_sb_root_forbidden";
+
+/// Translation catalog key for `state.msg_orch_no_workflow`.
+pub const I18N_KEY_STATE_MSG_ORCH_NO_WORKFLOW: &str = "state.msg_orch_no_workflow";
+
+/// Translation catalog key for `state.msg_orch_paused`.
+pub const I18N_KEY_STATE_MSG_ORCH_PAUSED: &str = "state.msg_orch_paused";
+
+/// Translation catalog key for `state.msg_orch_resumed`.
+pub const I18N_KEY_STATE_MSG_ORCH_RESUMED: &str = "state.msg_orch_resumed";
+
+/// Translation catalog key for `state.msg_orch_reset`.
+pub const I18N_KEY_STATE_MSG_ORCH_RESET: &str = "state.msg_orch_reset";
+
+/// Translation catalog key for `state.msg_orch_invalid_plan`.
+pub const I18N_KEY_STATE_MSG_ORCH_INVALID_PLAN: &str = "state.msg_orch_invalid_plan";
+
+/// Translation catalog key for `state.msg_cancel_no_node`.
+pub const I18N_KEY_STATE_MSG_CANCEL_NO_NODE: &str = "state.msg_cancel_no_node";
+
+/// Translation catalog key for `state.msg_cancel_none`.
+pub const I18N_KEY_STATE_MSG_CANCEL_NONE: &str = "state.msg_cancel_none";
+
+/// Translation catalog key for `state.err_sendmode_usage`.
+pub const I18N_KEY_STATE_ERR_SENDMODE_USAGE: &str = "state.err_sendmode_usage";
+
+/// Translation catalog key for `state.err_chat_mode_invalid`.
+pub const I18N_KEY_STATE_ERR_CHAT_MODE_INVALID: &str = "state.err_chat_mode_invalid";
+
+/// Translation catalog key for `state.msg_mode_swarm_stopped`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_STOPPED: &str = "state.msg_mode_swarm_stopped";
+
+/// Translation catalog key for `state.msg_mode_swarm_completed`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_COMPLETED: &str = "state.msg_mode_swarm_completed";
+
+/// Translation catalog key for `state.msg_mode_swarm_started`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_STARTED: &str = "state.msg_mode_swarm_started";
+
+/// Translation catalog key for `state.msg_mode_swarm_board`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_BOARD: &str = "state.msg_mode_swarm_board";
+
+/// Translation catalog key for `state.msg_mode_swarm_active`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_ACTIVE: &str = "state.msg_mode_swarm_active";
+
+/// Translation catalog key for `state.msg_mode_swarm_title`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_TITLE: &str = "state.msg_mode_swarm_title";
+
+/// Translation catalog key for `state.msg_mode_swarm_updated`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_UPDATED: &str = "state.msg_mode_swarm_updated";
+
+/// Translation catalog key for `state.msg_mode_swarm_idle`.
+pub const I18N_KEY_STATE_MSG_MODE_SWARM_IDLE: &str = "state.msg_mode_swarm_idle";
+
+/// Translation catalog key for `state.msg_mode_goal_stopped`.
+pub const I18N_KEY_STATE_MSG_MODE_GOAL_STOPPED: &str = "state.msg_mode_goal_stopped";
+
+/// Translation catalog key for `state.msg_mode_goal_verified`.
+pub const I18N_KEY_STATE_MSG_MODE_GOAL_VERIFIED: &str = "state.msg_mode_goal_verified";
+
+/// Translation catalog key for `state.msg_mode_goal_limit`.
+pub const I18N_KEY_STATE_MSG_MODE_GOAL_LIMIT: &str = "state.msg_mode_goal_limit";
+
+/// Translation catalog key for `state.msg_mode_goal_idle`.
+pub const I18N_KEY_STATE_MSG_MODE_GOAL_IDLE: &str = "state.msg_mode_goal_idle";
+
+/// Translation catalog key for `state.msg_mode_goal_active`.
+pub const I18N_KEY_STATE_MSG_MODE_GOAL_ACTIVE: &str = "state.msg_mode_goal_active";
+
+/// Translation catalog key for `state.msg_mode_goal_progress`.
+pub const I18N_KEY_STATE_MSG_MODE_GOAL_PROGRESS: &str = "state.msg_mode_goal_progress";
+
+/// Translation catalog key for `state.msg_mode_loop_stopped`.
+pub const I18N_KEY_STATE_MSG_MODE_LOOP_STOPPED: &str = "state.msg_mode_loop_stopped";
+
+/// Translation catalog key for `state.msg_mode_loop_finished`.
+pub const I18N_KEY_STATE_MSG_MODE_LOOP_FINISHED: &str = "state.msg_mode_loop_finished";
+
+/// Translation catalog key for `state.msg_mode_loop_idle`.
+pub const I18N_KEY_STATE_MSG_MODE_LOOP_IDLE: &str = "state.msg_mode_loop_idle";
+
+/// Translation catalog key for `state.msg_mode_loop_armed`.
+pub const I18N_KEY_STATE_MSG_MODE_LOOP_ARMED: &str = "state.msg_mode_loop_armed";
+
+/// Translation catalog key for `state.msg_mode_loop_active`.
+pub const I18N_KEY_STATE_MSG_MODE_LOOP_ACTIVE: &str = "state.msg_mode_loop_active";
+
+/// Translation catalog key for `state.msg_mode_plan_entered`.
+pub const I18N_KEY_STATE_MSG_MODE_PLAN_ENTERED: &str = "state.msg_mode_plan_entered";
+
+/// Translation catalog key for `state.msg_mode_plan_active`.
+pub const I18N_KEY_STATE_MSG_MODE_PLAN_ACTIVE: &str = "state.msg_mode_plan_active";
+
+/// Translation catalog key for `state.msg_mode_plan_exited`.
+pub const I18N_KEY_STATE_MSG_MODE_PLAN_EXITED: &str = "state.msg_mode_plan_exited";
+
+/// Translation catalog key for `state.msg_plugin_cmd_empty`.
+pub const I18N_KEY_STATE_MSG_PLUGIN_CMD_EMPTY: &str = "state.msg_plugin_cmd_empty";
+
+/// Translation catalog key for `state.msg_plugin_enabled`.
+pub const I18N_KEY_STATE_MSG_PLUGIN_ENABLED: &str = "state.msg_plugin_enabled";
+
+/// Translation catalog key for `state.msg_plugin_disabled`.
+pub const I18N_KEY_STATE_MSG_PLUGIN_DISABLED: &str = "state.msg_plugin_disabled";
+
+/// Translation catalog key for `state.msg_plugin_imported`.
+pub const I18N_KEY_STATE_MSG_PLUGIN_IMPORTED: &str = "state.msg_plugin_imported";
+
+/// Translation catalog key for `state.msg_plugin_reloaded`.
+pub const I18N_KEY_STATE_MSG_PLUGIN_RELOADED: &str = "state.msg_plugin_reloaded";
+
+/// Translation catalog key for `state.msg_plugin_uninstalled`.
+pub const I18N_KEY_STATE_MSG_PLUGIN_UNINSTALLED: &str = "state.msg_plugin_uninstalled";
+
+/// Translation catalog key for `state.msg_palette_disabled`.
+pub const I18N_KEY_STATE_MSG_PALETTE_DISABLED: &str = "state.msg_palette_disabled";
+
+/// Translation catalog key for `state.err_plugins_usage`.
+pub const I18N_KEY_STATE_ERR_PLUGINS_USAGE: &str = "state.err_plugins_usage";
+
+/// Translation catalog key for `state.err_update_usage`.
+pub const I18N_KEY_STATE_ERR_UPDATE_USAGE: &str = "state.err_update_usage";
+
+/// Translation catalog key for `state.msg_peer_not_connected`.
+pub const I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED: &str = "state.msg_peer_not_connected";
+
+/// Translation catalog key for `state.msg_peer_connected`.
+pub const I18N_KEY_STATE_MSG_PEER_CONNECTED: &str = "state.msg_peer_connected";
+
+/// Translation catalog key for `state.msg_peer_connected_at`.
+pub const I18N_KEY_STATE_MSG_PEER_CONNECTED_AT: &str = "state.msg_peer_connected_at";
+
+/// Translation catalog key for `state.msg_peer_disconnected`.
+pub const I18N_KEY_STATE_MSG_PEER_DISCONNECTED: &str = "state.msg_peer_disconnected";
+
+/// Translation catalog key for `state.msg_peer_bridge_summary`.
+pub const I18N_KEY_STATE_MSG_PEER_BRIDGE_SUMMARY: &str = "state.msg_peer_bridge_summary";
+
+/// Translation catalog key for `state.msg_qr_scanner_open`.
+pub const I18N_KEY_STATE_MSG_QR_SCANNER_OPEN: &str = "state.msg_qr_scanner_open";
+
+/// Translation catalog key for `state.msg_pairing_in_progress`.
+pub const I18N_KEY_STATE_MSG_PAIRING_IN_PROGRESS: &str = "state.msg_pairing_in_progress";
+
+/// Translation catalog key for `state.msg_pairing_cancelled`.
+pub const I18N_KEY_STATE_MSG_PAIRING_CANCELLED: &str = "state.msg_pairing_cancelled";
+
+/// Translation catalog key for `state.msg_pair_bridge_stopped`.
+pub const I18N_KEY_STATE_MSG_PAIR_BRIDGE_STOPPED: &str = "state.msg_pair_bridge_stopped";
+
+/// Translation catalog key for `state.msg_paired_pc_removed`.
+pub const I18N_KEY_STATE_MSG_PAIRED_PC_REMOVED: &str = "state.msg_paired_pc_removed";
+
+/// Translation catalog key for `state.err_pair_uri_invalid`.
+pub const I18N_KEY_STATE_ERR_PAIR_URI_INVALID: &str = "state.err_pair_uri_invalid";
+
+/// Translation catalog key for `state.err_qr_scanner_unavailable`.
+pub const I18N_KEY_STATE_ERR_QR_SCANNER_UNAVAILABLE: &str = "state.err_qr_scanner_unavailable";
+
+/// Translation catalog key for `state.err_paired_pc_not_found`.
+pub const I18N_KEY_STATE_ERR_PAIRED_PC_NOT_FOUND: &str = "state.err_paired_pc_not_found";
+
+/// Translation catalog key for `state.err_pc_no_active_model`.
+pub const I18N_KEY_STATE_ERR_PC_NO_ACTIVE_MODEL: &str = "state.err_pc_no_active_model";
+
+/// Translation catalog key for `state.err_wasm_remote_pair`.
+pub const I18N_KEY_STATE_ERR_WASM_REMOTE_PAIR: &str = "state.err_wasm_remote_pair";
+
+/// Translation catalog key for `state.msg_a2a_usage`.
+pub const I18N_KEY_STATE_MSG_A2A_USAGE: &str = "state.msg_a2a_usage";
+
+/// Translation catalog key for `state.msg_a2a_no_tasks`.
+pub const I18N_KEY_STATE_MSG_A2A_NO_TASKS: &str = "state.msg_a2a_no_tasks";
+
+/// Translation catalog key for `state.msg_a2a_discovering`.
+pub const I18N_KEY_STATE_MSG_A2A_DISCOVERING: &str = "state.msg_a2a_discovering";
+
+/// Translation catalog key for `state.msg_a2a_sending`.
+pub const I18N_KEY_STATE_MSG_A2A_SENDING: &str = "state.msg_a2a_sending";
+
+/// Translation catalog key for `state.msg_a2a_peer_saved`.
+pub const I18N_KEY_STATE_MSG_A2A_PEER_SAVED: &str = "state.msg_a2a_peer_saved";
+
+/// Translation catalog key for `state.msg_a2a_peer_added`.
+pub const I18N_KEY_STATE_MSG_A2A_PEER_ADDED: &str = "state.msg_a2a_peer_added";
+
+/// Translation catalog key for `state.msg_a2a_peer_removed`.
+pub const I18N_KEY_STATE_MSG_A2A_PEER_REMOVED: &str = "state.msg_a2a_peer_removed";
+
+/// Translation catalog key for `state.err_a2a_wasm`.
+pub const I18N_KEY_STATE_ERR_A2A_WASM: &str = "state.err_a2a_wasm";
+
+/// Translation catalog key for `state.msg_sched_no_model`.
+pub const I18N_KEY_STATE_MSG_SCHED_NO_MODEL: &str = "state.msg_sched_no_model";
+
+/// Translation catalog key for `state.msg_sched_deleted`.
+pub const I18N_KEY_STATE_MSG_SCHED_DELETED: &str = "state.msg_sched_deleted";
+
+/// Translation catalog key for `state.msg_sched_started`.
+pub const I18N_KEY_STATE_MSG_SCHED_STARTED: &str = "state.msg_sched_started";
+
+/// Translation catalog key for `state.msg_storage_settings_open`.
+pub const I18N_KEY_STATE_MSG_STORAGE_SETTINGS_OPEN: &str = "state.msg_storage_settings_open";
+
+/// Translation catalog key for `state.msg_storage_relocated`.
+pub const I18N_KEY_STATE_MSG_STORAGE_RELOCATED: &str = "state.msg_storage_relocated";
+
+/// Translation catalog key for `state.err_storage_android_only`.
+pub const I18N_KEY_STATE_ERR_STORAGE_ANDROID_ONLY: &str = "state.err_storage_android_only";
+
+/// Translation catalog key for `state.err_import_no_home`.
+pub const I18N_KEY_STATE_ERR_IMPORT_NO_HOME: &str = "state.err_import_no_home";
+
+/// Translation catalog key for `state.msg_import_no_providers`.
+pub const I18N_KEY_STATE_MSG_IMPORT_NO_PROVIDERS: &str = "state.msg_import_no_providers";
+
+/// Translation catalog key for `state.msg_voice_transcribing`.
+pub const I18N_KEY_STATE_MSG_VOICE_TRANSCRIBING: &str = "state.msg_voice_transcribing";
+
+/// Translation catalog key for `state.msg_voice_stopped`.
+pub const I18N_KEY_STATE_MSG_VOICE_STOPPED: &str = "state.msg_voice_stopped";
+
+/// Translation catalog key for `state.msg_voice_no_reply`.
+pub const I18N_KEY_STATE_MSG_VOICE_NO_REPLY: &str = "state.msg_voice_no_reply";
+
+/// Translation catalog key for `state.msg_voice_starting`.
+pub const I18N_KEY_STATE_MSG_VOICE_STARTING: &str = "state.msg_voice_starting";
+
+/// Translation catalog key for `state.msg_voice_wasm_unavailable`.
+pub const I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE: &str = "state.msg_voice_wasm_unavailable";
+
+/// Translation catalog key for `state.msg_voice_already_downloading`.
+pub const I18N_KEY_STATE_MSG_VOICE_ALREADY_DOWNLOADING: &str =
+    "state.msg_voice_already_downloading";
+
+/// Translation catalog key for `state.msg_voice_auto_setup`.
+pub const I18N_KEY_STATE_MSG_VOICE_AUTO_SETUP: &str = "state.msg_voice_auto_setup";
+
+/// Translation catalog key for `state.msg_voice_downloading_runtime`.
+pub const I18N_KEY_STATE_MSG_VOICE_DOWNLOADING_RUNTIME: &str =
+    "state.msg_voice_downloading_runtime";
+
+/// Translation catalog key for `state.msg_voice_tts_set`.
+pub const I18N_KEY_STATE_MSG_VOICE_TTS_SET: &str = "state.msg_voice_tts_set";
+
+/// Translation catalog key for `state.msg_voice_stt_set`.
+pub const I18N_KEY_STATE_MSG_VOICE_STT_SET: &str = "state.msg_voice_stt_set";
+
+/// Translation catalog key for `state.msg_voice_call_no_models`.
+pub const I18N_KEY_STATE_MSG_VOICE_CALL_NO_MODELS: &str = "state.msg_voice_call_no_models";
+
+/// Translation catalog key for `state.msg_voice_call_muted`.
+pub const I18N_KEY_STATE_MSG_VOICE_CALL_MUTED: &str = "state.msg_voice_call_muted";
+
+/// Translation catalog key for `state.msg_voice_call_empty`.
+pub const I18N_KEY_STATE_MSG_VOICE_CALL_EMPTY: &str = "state.msg_voice_call_empty";
+
+/// Translation catalog key for `state.msg_voice_call_downloading`.
+pub const I18N_KEY_STATE_MSG_VOICE_CALL_DOWNLOADING: &str = "state.msg_voice_call_downloading";
+
+/// Translation catalog key for `state.msg_voice_call_reused`.
+pub const I18N_KEY_STATE_MSG_VOICE_CALL_REUSED: &str = "state.msg_voice_call_reused";
+
+/// Translation catalog key for `state.msg_voice_call_mic_err`.
+pub const I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR: &str = "state.msg_voice_call_mic_err";
+
+/// Translation catalog key for `state.msg_vision_camera_on`.
+pub const I18N_KEY_STATE_MSG_VISION_CAMERA_ON: &str = "state.msg_vision_camera_on";
+
+/// Translation catalog key for `state.msg_vision_camera_off`.
+pub const I18N_KEY_STATE_MSG_VISION_CAMERA_OFF: &str = "state.msg_vision_camera_off";
+
+/// Translation catalog key for `state.msg_vision_screen_on`.
+pub const I18N_KEY_STATE_MSG_VISION_SCREEN_ON: &str = "state.msg_vision_screen_on";
+
+/// Translation catalog key for `state.msg_vision_screen_off`.
+pub const I18N_KEY_STATE_MSG_VISION_SCREEN_OFF: &str = "state.msg_vision_screen_off";
+
+/// Translation catalog key for `state.msg_vision_flipped_front`.
+pub const I18N_KEY_STATE_MSG_VISION_FLIPPED_FRONT: &str = "state.msg_vision_flipped_front";
+
+/// Translation catalog key for `state.msg_vision_flipped_back`.
+pub const I18N_KEY_STATE_MSG_VISION_FLIPPED_BACK: &str = "state.msg_vision_flipped_back";
+
+/// Translation catalog key for `state.msg_vision_frame_snapped`.
+pub const I18N_KEY_STATE_MSG_VISION_FRAME_SNAPPED: &str = "state.msg_vision_frame_snapped";
+
+/// Translation catalog key for `state.msg_vision_unavailable`.
+pub const I18N_KEY_STATE_MSG_VISION_UNAVAILABLE: &str = "state.msg_vision_unavailable";
+
+/// Translation catalog key for `web.err_attach_empty`.
+pub const I18N_KEY_WEB_ERR_ATTACH_EMPTY: &str = "web.err_attach_empty";
+
+/// Translation catalog key for `web.err_attach_too_large`.
+pub const I18N_KEY_WEB_ERR_ATTACH_TOO_LARGE: &str = "web.err_attach_too_large";
+
+/// Translation catalog key for `web.err_no_window`.
+pub const I18N_KEY_WEB_ERR_NO_WINDOW: &str = "web.err_no_window";
+
+/// Translation catalog key for `web.err_no_document`.
+pub const I18N_KEY_WEB_ERR_NO_DOCUMENT: &str = "web.err_no_document";
+
+/// Translation catalog key for `web.err_no_local_storage`.
+pub const I18N_KEY_WEB_ERR_NO_LOCAL_STORAGE: &str = "web.err_no_local_storage";
+
+/// Translation catalog key for `web.err_media_devices`.
+pub const I18N_KEY_WEB_ERR_MEDIA_DEVICES: &str = "web.err_media_devices";
+
+/// Translation catalog key for `web.err_stream_aborted`.
+pub const I18N_KEY_WEB_ERR_STREAM_ABORTED: &str = "web.err_stream_aborted";
+
+/// Translation catalog key for `web.err_tool_unsupported`.
+pub const I18N_KEY_WEB_ERR_TOOL_UNSUPPORTED: &str = "web.err_tool_unsupported";
+
+/// Translation catalog key for `web.msg_schedule_hint`.
+pub const I18N_KEY_WEB_MSG_SCHEDULE_HINT: &str = "web.msg_schedule_hint";
+
+/// Translation catalog key for `web.msg_tts_cloud_loading`.
+pub const I18N_KEY_WEB_MSG_TTS_CLOUD_LOADING: &str = "web.msg_tts_cloud_loading";
+
+/// Translation catalog key for `web.msg_tts_cloud_speaking`.
+pub const I18N_KEY_WEB_MSG_TTS_CLOUD_SPEAKING: &str = "web.msg_tts_cloud_speaking";
+
+/// Translation catalog key for `web.msg_tts_browser_speaking`.
+pub const I18N_KEY_WEB_MSG_TTS_BROWSER_SPEAKING: &str = "web.msg_tts_browser_speaking";
+
+/// Translation catalog key for `web.err_tts_empty`.
+pub const I18N_KEY_WEB_ERR_TTS_EMPTY: &str = "web.err_tts_empty";
+
+/// Translation catalog key for `web.err_tts_synth_unavailable`.
+pub const I18N_KEY_WEB_ERR_TTS_SYNTH_UNAVAILABLE: &str = "web.err_tts_synth_unavailable";
+
+/// Translation catalog key for `web.err_audio_ctx_unavailable`.
+pub const I18N_KEY_WEB_ERR_AUDIO_CTX_UNAVAILABLE: &str = "web.err_audio_ctx_unavailable";
+
+/// Translation catalog key for `web.err_mic_unavailable`.
+pub const I18N_KEY_WEB_ERR_MIC_UNAVAILABLE: &str = "web.err_mic_unavailable";
+
+/// Translation catalog key for `web.msg_tts_no_key_fallback`.
+pub const I18N_KEY_WEB_MSG_TTS_NO_KEY_FALLBACK: &str = "web.msg_tts_no_key_fallback";
+
+/// Translation catalog key for `web.msg_connected_provider`.
+pub const I18N_KEY_WEB_MSG_CONNECTED_PROVIDER: &str = "web.msg_connected_provider";
+
+/// Translation catalog key for `web.msg_attached_file`.
+pub const I18N_KEY_WEB_MSG_ATTACHED_FILE: &str = "web.msg_attached_file";
+
+/// Translation catalog key for `web.msg_fetched_models`.
+pub const I18N_KEY_WEB_MSG_FETCHED_MODELS: &str = "web.msg_fetched_models";
+
+/// Translation catalog key for `web.err_pairing_failed`.
+pub const I18N_KEY_WEB_ERR_PAIRING_FAILED: &str = "web.err_pairing_failed";
+
+/// Translation catalog key for `web.err_config_sync_failed`.
+pub const I18N_KEY_WEB_ERR_CONFIG_SYNC_FAILED: &str = "web.err_config_sync_failed";
+
+/// Translation catalog key for `web.err_remote_http`.
+pub const I18N_KEY_WEB_ERR_REMOTE_HTTP: &str = "web.err_remote_http";
+
+/// Translation catalog key for `web.err_browser_speech`.
+pub const I18N_KEY_WEB_ERR_BROWSER_SPEECH: &str = "web.err_browser_speech";
+
+/// Translation catalog key for `web.err_remote_tts`.
+pub const I18N_KEY_WEB_ERR_REMOTE_TTS: &str = "web.err_remote_tts";
+
+/// Translation catalog key for `plugin_reply.usage`.
+pub const I18N_KEY_PLUGIN_REPLY_USAGE: &str = "plugin_reply.usage";
+
+/// Translation catalog key for `plugin_reply.palette_opened`.
+pub const I18N_KEY_PLUGIN_REPLY_PALETTE_OPENED: &str = "plugin_reply.palette_opened";
+
+/// Translation catalog key for `plugin_reply.cu_usage_desc`.
+pub const I18N_KEY_PLUGIN_REPLY_CU_USAGE_DESC: &str = "plugin_reply.cu_usage_desc";
+
+/// Translation catalog key for `plugin_reply.cu_unknown_action`.
+pub const I18N_KEY_PLUGIN_REPLY_CU_UNKNOWN_ACTION: &str = "plugin_reply.cu_unknown_action";
+
+/// Translation catalog key for `plugin_reply.chat_status`.
+pub const I18N_KEY_PLUGIN_REPLY_CHAT_STATUS: &str = "plugin_reply.chat_status";
+
+/// Translation catalog key for `plugin_reply.chat_new_thread`.
+pub const I18N_KEY_PLUGIN_REPLY_CHAT_NEW_THREAD: &str = "plugin_reply.chat_new_thread";
+
+/// Translation catalog key for `plugin_reply.chat_compact_focus`.
+pub const I18N_KEY_PLUGIN_REPLY_CHAT_COMPACT_FOCUS: &str = "plugin_reply.chat_compact_focus";
+
+/// Translation catalog key for `plugin_reply.models_active`.
+pub const I18N_KEY_PLUGIN_REPLY_MODELS_ACTIVE: &str = "plugin_reply.models_active";
+
+/// Translation catalog key for `plugin_reply.models_effort`.
+pub const I18N_KEY_PLUGIN_REPLY_MODELS_EFFORT: &str = "plugin_reply.models_effort";
+
+/// Translation catalog key for `plugin_reply.models_harness`.
+pub const I18N_KEY_PLUGIN_REPLY_MODELS_HARNESS: &str = "plugin_reply.models_harness";
+
+/// Translation catalog key for `plugin_reply.perm_unknown`.
+pub const I18N_KEY_PLUGIN_REPLY_PERM_UNKNOWN: &str = "plugin_reply.perm_unknown";
+
+/// Translation catalog key for `plugin_reply.perm_active`.
+pub const I18N_KEY_PLUGIN_REPLY_PERM_ACTIVE: &str = "plugin_reply.perm_active";
+
+/// Translation catalog key for `plugin_reply.theme_opened`.
+pub const I18N_KEY_PLUGIN_REPLY_THEME_OPENED: &str = "plugin_reply.theme_opened";
+
+/// Translation catalog key for `plugin_reply.ds_usage_desc`.
+pub const I18N_KEY_PLUGIN_REPLY_DS_USAGE_DESC: &str = "plugin_reply.ds_usage_desc";
+
+/// Translation catalog key for `plugin_reply.explorer_diff`.
+pub const I18N_KEY_PLUGIN_REPLY_EXPLORER_DIFF: &str = "plugin_reply.explorer_diff";
+
+/// Translation catalog key for `plugin_reply.explorer_target`.
+pub const I18N_KEY_PLUGIN_REPLY_EXPLORER_TARGET: &str = "plugin_reply.explorer_target";
+
+/// Translation catalog key for `plugin_reply.explorer_preview`.
+pub const I18N_KEY_PLUGIN_REPLY_EXPLORER_PREVIEW: &str = "plugin_reply.explorer_preview";
+
+/// Translation catalog key for `plugin_reply.explorer_edit`.
+pub const I18N_KEY_PLUGIN_REPLY_EXPLORER_EDIT: &str = "plugin_reply.explorer_edit";
+
+/// Translation catalog key for `plugin_reply.memory_no_match`.
+pub const I18N_KEY_PLUGIN_REPLY_MEMORY_NO_MATCH: &str = "plugin_reply.memory_no_match";
+
+/// Translation catalog key for `plugin_reply.memory_recalled`.
+pub const I18N_KEY_PLUGIN_REPLY_MEMORY_RECALLED: &str = "plugin_reply.memory_recalled";
+
+/// Translation catalog key for `plugin_reply.memory_not_found`.
+pub const I18N_KEY_PLUGIN_REPLY_MEMORY_NOT_FOUND: &str = "plugin_reply.memory_not_found";
+
+/// Translation catalog key for `plugin_reply.memory_forgot`.
+pub const I18N_KEY_PLUGIN_REPLY_MEMORY_FORGOT: &str = "plugin_reply.memory_forgot";
+
+/// Translation catalog key for `plugin_reply.memory_saved`.
+pub const I18N_KEY_PLUGIN_REPLY_MEMORY_SAVED: &str = "plugin_reply.memory_saved";
+
+/// Translation catalog key for `plugin_reply.peer_connected`.
+pub const I18N_KEY_PLUGIN_REPLY_PEER_CONNECTED: &str = "plugin_reply.peer_connected";
+
+/// Translation catalog key for `plugin_reply.peer_disconnected`.
+pub const I18N_KEY_PLUGIN_REPLY_PEER_DISCONNECTED: &str = "plugin_reply.peer_disconnected";
+
+/// Translation catalog key for `plugin_reply.peer_status`.
+pub const I18N_KEY_PLUGIN_REPLY_PEER_STATUS: &str = "plugin_reply.peer_status";
+
+/// Translation catalog key for `plugin_reply.replay_cleared`.
+pub const I18N_KEY_PLUGIN_REPLY_REPLAY_CLEARED: &str = "plugin_reply.replay_cleared";
+
+/// Translation catalog key for `plugin_reply.replay_count`.
+pub const I18N_KEY_PLUGIN_REPLY_REPLAY_COUNT: &str = "plugin_reply.replay_count";
+
+/// Translation catalog key for `plugin_reply.replay_eval_recorded`.
+pub const I18N_KEY_PLUGIN_REPLY_REPLAY_EVAL_RECORDED: &str = "plugin_reply.replay_eval_recorded";
+
+/// Translation catalog key for `plugin_reply.sched_created`.
+pub const I18N_KEY_PLUGIN_REPLY_SCHED_CREATED: &str = "plugin_reply.sched_created";
+
+/// Translation catalog key for `plugin_reply.sched_list`.
+pub const I18N_KEY_PLUGIN_REPLY_SCHED_LIST: &str = "plugin_reply.sched_list";
+
+/// Translation catalog key for `plugin_reply.sched_triggered`.
+pub const I18N_KEY_PLUGIN_REPLY_SCHED_TRIGGERED: &str = "plugin_reply.sched_triggered";
+
+/// Translation catalog key for `plugin_reply.skills_opened`.
+pub const I18N_KEY_PLUGIN_REPLY_SKILLS_OPENED: &str = "plugin_reply.skills_opened";
+
+/// Translation catalog key for `plugin_reply.skills_reloaded`.
+pub const I18N_KEY_PLUGIN_REPLY_SKILLS_RELOADED: &str = "plugin_reply.skills_reloaded";
+
+/// Translation catalog key for `plugin_reply.skills_missing_id`.
+pub const I18N_KEY_PLUGIN_REPLY_SKILLS_MISSING_ID: &str = "plugin_reply.skills_missing_id";
+
+/// Translation catalog key for `plugin_reply.skills_processed`.
+pub const I18N_KEY_PLUGIN_REPLY_SKILLS_PROCESSED: &str = "plugin_reply.skills_processed";
+
+/// Translation catalog key for `plugin_reply.swarm_profiles`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_PROFILES: &str = "plugin_reply.swarm_profiles";
+
+/// Translation catalog key for `plugin_reply.swarm_added`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_ADDED: &str = "plugin_reply.swarm_added";
+
+/// Translation catalog key for `plugin_reply.swarm_collab`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_COLLAB: &str = "plugin_reply.swarm_collab";
+
+/// Translation catalog key for `plugin_reply.swarm_tasks`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_TASKS: &str = "plugin_reply.swarm_tasks";
+
+/// Translation catalog key for `plugin_reply.swarm_cancelled`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_CANCELLED: &str = "plugin_reply.swarm_cancelled";
+
+/// Translation catalog key for `plugin_reply.swarm_task_not_found`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_TASK_NOT_FOUND: &str = "plugin_reply.swarm_task_not_found";
+
+/// Translation catalog key for `plugin_reply.swarm_unknown_subcmd`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_UNKNOWN_SUBCMD: &str = "plugin_reply.swarm_unknown_subcmd";
+
+/// Translation catalog key for `plugin_reply.swarm_inline`.
+pub const I18N_KEY_PLUGIN_REPLY_SWARM_INLINE: &str = "plugin_reply.swarm_inline";
+
+/// Translation catalog key for `plugin_reply.term_queued`.
+pub const I18N_KEY_PLUGIN_REPLY_TERM_QUEUED: &str = "plugin_reply.term_queued";
+
+/// Translation catalog key for `plugin_reply.term_clone_queued`.
+pub const I18N_KEY_PLUGIN_REPLY_TERM_CLONE_QUEUED: &str = "plugin_reply.term_clone_queued";
+
+/// Translation catalog key for `plugin_reply.term_git_queued`.
+pub const I18N_KEY_PLUGIN_REPLY_TERM_GIT_QUEUED: &str = "plugin_reply.term_git_queued";
+
+/// Translation catalog key for `plugin_reply.voice_tts_failed`.
+pub const I18N_KEY_PLUGIN_REPLY_VOICE_TTS_FAILED: &str = "plugin_reply.voice_tts_failed";
+
+/// Translation catalog key for `plugin_reply.voice_stt_failed`.
+pub const I18N_KEY_PLUGIN_REPLY_VOICE_STT_FAILED: &str = "plugin_reply.voice_stt_failed";
+
+/// Translation catalog key for `plugin_reply.voice_listen_start_failed`.
+pub const I18N_KEY_PLUGIN_REPLY_VOICE_LISTEN_START_FAILED: &str =
+    "plugin_reply.voice_listen_start_failed";
+
+/// Translation catalog key for `plugin_reply.voice_listen_stop_failed`.
+pub const I18N_KEY_PLUGIN_REPLY_VOICE_LISTEN_STOP_FAILED: &str =
+    "plugin_reply.voice_listen_stop_failed";
+
+/// Translation catalog key for `runtime_err.no_active_model`.
+pub const I18N_KEY_RUNTIME_ERR_NO_ACTIVE_MODEL: &str = "runtime_err.no_active_model";
+
+/// Translation catalog key for `runtime_err.approval_rejected`.
+pub const I18N_KEY_RUNTIME_ERR_APPROVAL_REJECTED: &str = "runtime_err.approval_rejected";
+
+/// Translation catalog key for `runtime_err.denied_by_policy`.
+pub const I18N_KEY_RUNTIME_ERR_DENIED_BY_POLICY: &str = "runtime_err.denied_by_policy";
+
+/// Translation catalog key for `runtime_err.awaiting_approval`.
+pub const I18N_KEY_RUNTIME_ERR_AWAITING_APPROVAL: &str = "runtime_err.awaiting_approval";
+
+/// Translation catalog key for `runtime_err.stream_cancelled`.
+pub const I18N_KEY_RUNTIME_ERR_STREAM_CANCELLED: &str = "runtime_err.stream_cancelled";
+
+/// Translation catalog key for `runtime_err.stream_idle_timeout`.
+pub const I18N_KEY_RUNTIME_ERR_STREAM_IDLE_TIMEOUT: &str = "runtime_err.stream_idle_timeout";
+
+/// Translation catalog key for `runtime_err.http_cancelled`.
+pub const I18N_KEY_RUNTIME_ERR_HTTP_CANCELLED: &str = "runtime_err.http_cancelled";
+
+/// Translation catalog key for `runtime_err.http_empty_body`.
+pub const I18N_KEY_RUNTIME_ERR_HTTP_EMPTY_BODY: &str = "runtime_err.http_empty_body";
+
+/// Translation catalog key for `runtime_err.http_html_upstream`.
+pub const I18N_KEY_RUNTIME_ERR_HTTP_HTML_UPSTREAM: &str = "runtime_err.http_html_upstream";
+
+/// Translation catalog key for `runtime_err.peer_invalid_endpoint`.
+pub const I18N_KEY_RUNTIME_ERR_PEER_INVALID_ENDPOINT: &str = "runtime_err.peer_invalid_endpoint";
+
+/// Translation catalog key for `runtime_err.peer_invalid_token`.
+pub const I18N_KEY_RUNTIME_ERR_PEER_INVALID_TOKEN: &str = "runtime_err.peer_invalid_token";
+
+/// Translation catalog key for `runtime_err.peer_wasm_unsupported`.
+pub const I18N_KEY_RUNTIME_ERR_PEER_WASM_UNSUPPORTED: &str = "runtime_err.peer_wasm_unsupported";
+
+/// Translation catalog key for `runtime_err.snapshot_not_found`.
+pub const I18N_KEY_RUNTIME_ERR_SNAPSHOT_NOT_FOUND: &str = "runtime_err.snapshot_not_found";
+
+/// Translation catalog key for `runtime_err.skill_invalid_url`.
+pub const I18N_KEY_RUNTIME_ERR_SKILL_INVALID_URL: &str = "runtime_err.skill_invalid_url";
+
+/// Translation catalog key for `runtime_err.skill_invalid_name`.
+pub const I18N_KEY_RUNTIME_ERR_SKILL_INVALID_NAME: &str = "runtime_err.skill_invalid_name";
+
+/// Translation catalog key for `runtime_err.skill_empty`.
+pub const I18N_KEY_RUNTIME_ERR_SKILL_EMPTY: &str = "runtime_err.skill_empty";
+
+/// Translation catalog key for `runtime_err.skill_html`.
+pub const I18N_KEY_RUNTIME_ERR_SKILL_HTML: &str = "runtime_err.skill_html";
+
+/// Translation catalog key for `runtime_err.skill_too_large`.
+pub const I18N_KEY_RUNTIME_ERR_SKILL_TOO_LARGE: &str = "runtime_err.skill_too_large";
+
+/// Translation catalog key for `runtime_err.skill_not_found`.
+pub const I18N_KEY_RUNTIME_ERR_SKILL_NOT_FOUND: &str = "runtime_err.skill_not_found";
+
+/// Translation catalog key for `runtime_err.skill_wasm`.
+pub const I18N_KEY_RUNTIME_ERR_SKILL_WASM: &str = "runtime_err.skill_wasm";
+
+/// Translation catalog key for `runtime_err.sb_outside_ws`.
+pub const I18N_KEY_RUNTIME_ERR_SB_OUTSIDE_WS: &str = "runtime_err.sb_outside_ws";
+
+/// Translation catalog key for `runtime_err.sb_sensitive_path`.
+pub const I18N_KEY_RUNTIME_ERR_SB_SENSITIVE_PATH: &str = "runtime_err.sb_sensitive_path";
+
+/// Translation catalog key for `runtime_err.sb_denied_path`.
+pub const I18N_KEY_RUNTIME_ERR_SB_DENIED_PATH: &str = "runtime_err.sb_denied_path";
+
+/// Translation catalog key for `runtime_err.sb_read_only_write`.
+pub const I18N_KEY_RUNTIME_ERR_SB_READ_ONLY_WRITE: &str = "runtime_err.sb_read_only_write";
+
+/// Translation catalog key for `runtime_err.sb_read_only_cmd`.
+pub const I18N_KEY_RUNTIME_ERR_SB_READ_ONLY_CMD: &str = "runtime_err.sb_read_only_cmd";
+
+/// Translation catalog key for `runtime_err.sb_network_denied`.
+pub const I18N_KEY_RUNTIME_ERR_SB_NETWORK_DENIED: &str = "runtime_err.sb_network_denied";
+
+/// Translation catalog key for `runtime_err.sb_full_confirm`.
+pub const I18N_KEY_RUNTIME_ERR_SB_FULL_CONFIRM: &str = "runtime_err.sb_full_confirm";
+
+/// Translation catalog key for `runtime_err.sb_disabled_override`.
+pub const I18N_KEY_RUNTIME_ERR_SB_DISABLED_OVERRIDE: &str = "runtime_err.sb_disabled_override";
+
+/// Translation catalog key for `runtime_err.sched_panicked`.
+pub const I18N_KEY_RUNTIME_ERR_SCHED_PANICKED: &str = "runtime_err.sched_panicked";
+
+/// Translation catalog key for `runtime_err.sched_cancelled`.
+pub const I18N_KEY_RUNTIME_ERR_SCHED_CANCELLED: &str = "runtime_err.sched_cancelled";
+
+/// Translation catalog key for `runtime_err.sched_not_found`.
+pub const I18N_KEY_RUNTIME_ERR_SCHED_NOT_FOUND: &str = "runtime_err.sched_not_found";
+
+/// Translation catalog key for `runtime_err.voice_no_mic`.
+pub const I18N_KEY_RUNTIME_ERR_VOICE_NO_MIC: &str = "runtime_err.voice_no_mic";
+
+/// Translation catalog key for `runtime_err.voice_api_key_missing`.
+pub const I18N_KEY_RUNTIME_ERR_VOICE_API_KEY_MISSING: &str = "runtime_err.voice_api_key_missing";
+
+/// Translation catalog key for `runtime_err.voice_wasm`.
+pub const I18N_KEY_RUNTIME_ERR_VOICE_WASM: &str = "runtime_err.voice_wasm";
+
+/// Translation catalog key for `runtime_err.voice_already_recording`.
+pub const I18N_KEY_RUNTIME_ERR_VOICE_ALREADY_RECORDING: &str =
+    "runtime_err.voice_already_recording";
+
+/// Translation catalog key for `runtime_err.voice_not_recording`.
+pub const I18N_KEY_RUNTIME_ERR_VOICE_NOT_RECORDING: &str = "runtime_err.voice_not_recording";
+
+/// Translation catalog key for `runtime_err.voice_empty_text`.
+pub const I18N_KEY_RUNTIME_ERR_VOICE_EMPTY_TEXT: &str = "runtime_err.voice_empty_text";
+
+/// Translation catalog key for `runtime_err.vision_screen_perm`.
+pub const I18N_KEY_RUNTIME_ERR_VISION_SCREEN_PERM: &str = "runtime_err.vision_screen_perm";
+
+/// Translation catalog key for `runtime_err.vision_camera_failed`.
+pub const I18N_KEY_RUNTIME_ERR_VISION_CAMERA_FAILED: &str = "runtime_err.vision_camera_failed";
+
+/// Translation catalog key for `runtime_err.vision_screen_failed`.
+pub const I18N_KEY_RUNTIME_ERR_VISION_SCREEN_FAILED: &str = "runtime_err.vision_screen_failed";
+
+/// Translation catalog key for `runtime_err.path_not_found`.
+pub const I18N_KEY_RUNTIME_ERR_PATH_NOT_FOUND: &str = "runtime_err.path_not_found";
+
+/// Translation catalog key for `runtime_err.path_is_directory`.
+pub const I18N_KEY_RUNTIME_ERR_PATH_IS_DIRECTORY: &str = "runtime_err.path_is_directory";
+
+/// Translation catalog key for `runtime_err.path_outside_ws`.
+pub const I18N_KEY_RUNTIME_ERR_PATH_OUTSIDE_WS: &str = "runtime_err.path_outside_ws";
+
+/// Translation catalog key for `runtime_err.a2a_invalid_url`.
+pub const I18N_KEY_RUNTIME_ERR_A2A_INVALID_URL: &str = "runtime_err.a2a_invalid_url";
+
+/// Translation catalog key for `runtime_err.a2a_unauthorized`.
+pub const I18N_KEY_RUNTIME_ERR_A2A_UNAUTHORIZED: &str = "runtime_err.a2a_unauthorized";
+
+/// Translation catalog key for `runtime_err.subagent_no_model`.
+pub const I18N_KEY_RUNTIME_ERR_SUBAGENT_NO_MODEL: &str = "runtime_err.subagent_no_model";
+
+/// Translation catalog key for `runtime_err.subagent_not_found`.
+pub const I18N_KEY_RUNTIME_ERR_SUBAGENT_NOT_FOUND: &str = "runtime_err.subagent_not_found";
+
+/// Template placeholder token for `action`.
+pub const I18N_PH_ACTION: &str = "{action}";
+
+/// Template placeholder token for `added`.
+pub const I18N_PH_ADDED: &str = "{added}";
+
+/// Template placeholder token for `asset`.
+pub const I18N_PH_ASSET: &str = "{asset}";
+
+/// Template placeholder token for `category`.
+pub const I18N_PH_CATEGORY: &str = "{category}";
+
+/// Template placeholder token for `input`.
+pub const I18N_PH_INPUT: &str = "{input}";
+
+/// Template placeholder token for `lines`.
+pub const I18N_PH_LINES: &str = "{lines}";
+
+/// Template placeholder token for `output`.
+pub const I18N_PH_OUTPUT: &str = "{output}";
+
+/// Template placeholder token for `removed`.
+pub const I18N_PH_REMOVED: &str = "{removed}";
+
+/// Template placeholder token for `t0`.
+pub const I18N_PH_T0: &str = "{t0}";
+
+/// Template placeholder token for `t12`.
+pub const I18N_PH_T12: &str = "{t12}";
+
+/// Template placeholder token for `target`.
+pub const I18N_PH_TARGET: &str = "{target}";
+
+/// Template placeholder token for `tokens`.
+pub const I18N_PH_TOKENS: &str = "{tokens}";
+
+/// Template placeholder token for `verdict`.
+pub const I18N_PH_VERDICT: &str = "{verdict}";
+
 pub(crate) const I18N_FALLBACK_EMPTY: &str = "";
 pub(crate) const I18N_LANG_EN: &str = "en";
 pub(crate) const I18N_LANG_ZH: &str = "zh";
@@ -4278,3 +5872,469 @@ pub(crate) const I18N_WASM_PROP_NAVIGATOR: &str = "navigator";
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) const I18N_WASM_PROP_LANGUAGE: &str = "language";
+
+/// Additional built-in and plugin slash-command triggers.
+pub(crate) const I18N_SLASH_A2A: &str = "/a2a";
+pub(crate) const I18N_SLASH_CANCEL: &str = "/cancel";
+pub(crate) const I18N_SLASH_CD: &str = "/cd";
+pub(crate) const I18N_SLASH_CONTEXT: &str = "/context";
+pub(crate) const I18N_SLASH_COST: &str = "/cost";
+pub(crate) const I18N_SLASH_LANG: &str = "/lang";
+pub(crate) const I18N_SLASH_LANGUAGE: &str = "/language";
+pub(crate) const I18N_SLASH_OPEN: &str = "/open";
+pub(crate) const I18N_SLASH_PERMISSION: &str = "/permission";
+pub(crate) const I18N_SLASH_PREVIEW: &str = "/preview";
+pub(crate) const I18N_SLASH_RESET: &str = "/reset";
+pub(crate) const I18N_SLASH_RETRY: &str = "/retry";
+pub(crate) const I18N_SLASH_ROLLBACK: &str = "/rollback";
+pub(crate) const I18N_SLASH_SANDBOX: &str = "/sandbox";
+pub(crate) const I18N_SLASH_SNAPSHOT: &str = "/snapshot";
+pub(crate) const I18N_SLASH_SNAPSHOTS: &str = "/snapshots";
+pub(crate) const I18N_SLASH_STOP: &str = "/stop";
+pub(crate) const I18N_SLASH_SYNC: &str = "/sync";
+pub(crate) const I18N_SLASH_TREE: &str = "/tree";
+pub(crate) const I18N_SLASH_UPDATE: &str = "/update";
+pub(crate) const I18N_SLASH_USAGE: &str = "/usage";
+pub(crate) const I18N_SLASH_WORKSPACE: &str = "/workspace";
+pub(crate) const I18N_SLASH_A11Y: &str = "/a11y";
+pub(crate) const I18N_SLASH_CU: &str = "/cu";
+pub(crate) const I18N_SLASH_DS: &str = "/ds";
+pub(crate) const I18N_SLASH_PLUGIN: &str = "/plugin";
+pub(crate) const I18N_SLASH_SCHEDULES: &str = "/schedules";
+pub(crate) const I18N_SLASH_SKILL: &str = "/skill";
+pub(crate) const I18N_SLASH_TTS: &str = "/tts";
+
+/// Canonical English size marker for cloud-API voice models.
+pub(crate) const I18N_VOICE_SIZE_CLOUD_API_MARKER: &str = "Cloud API";
+
+/// Canonical English size marker for built-in OS/browser speech models.
+pub(crate) const I18N_VOICE_SIZE_BUILTIN_MARKER: &str = "Built-in";
+
+/// Divisor extracting the major component from a packed release version code.
+pub(crate) const I18N_PACKED_VER_MAJOR_DIV: u64 = 1000000;
+
+/// Divisor extracting the minor and patch components from a packed release version code.
+pub(crate) const I18N_PACKED_VER_MINOR_DIV: u64 = 1000;
+
+/// Number of seconds in one hour for schedule interval formatting.
+pub(crate) const I18N_SCHED_SECS_PER_HOUR: u64 = 3600;
+
+/// Number of seconds in one minute for schedule interval formatting.
+pub(crate) const I18N_SCHED_SECS_PER_MIN: u64 = 60;
+
+/// Canonical substring identifying a browser WASM reload-pending updater detail.
+pub(crate) const I18N_UPD_WEB_RELOAD_HINT: &str = "reload the page";
+
+/// Updater error pattern for malformed repository slugs.
+pub(crate) const I18N_UPD_ERR_PAT_INVALID_REPO: &str = "invalid GitHub repository slug";
+
+/// Updater error pattern for cancelled update downloads.
+pub(crate) const I18N_UPD_ERR_PAT_CANCELLED: &str = "download cancelled";
+
+/// Updater error pattern when no platform package matches.
+pub(crate) const I18N_UPD_ERR_PAT_NO_ASSET: &str = "no matching release asset";
+
+/// Updater error pattern for SHA-256 checksum verification failure.
+pub(crate) const I18N_UPD_ERR_PAT_SHA256: &str = "SHA-256 checksum mismatch";
+
+/// Updater error pattern when no HTTPS handler is registered.
+pub(crate) const I18N_UPD_ERR_PAT_NO_HTTP: &str = "no native HTTPS download handler";
+
+/// Updater error pattern when launching a native installer fails.
+pub(crate) const I18N_UPD_ERR_PAT_INSTALL: &str = "unable to launch local installer";
+
+/// Updater error pattern when release JSON omits tag_name.
+pub(crate) const I18N_UPD_ERR_PAT_MISSING_TAG: &str = "release metadata missing tag_name";
+
+/// Updater error pattern for invalid GitHub releases JSON shape.
+pub(crate) const I18N_UPD_ERR_PAT_INVALID_RELEASES: &str =
+    "expected GitHub release object or array";
+
+/// Updater error pattern when a WASM archive has no .wasm payload.
+pub(crate) const I18N_UPD_ERR_PAT_NO_WASM: &str = "release archive contains no .wasm binary";
+
+/// Updater error pattern for unsupported release URL schemes.
+pub(crate) const I18N_UPD_ERR_PAT_INVALID_URL: &str = "invalid release URL scheme";
+
+/// Updater error prefix for release JSON parse errors.
+pub(crate) const I18N_UPD_ERR_PAT_INVALID_JSON: &str = "invalid release JSON:";
+
+/// Updater error prefix for HTTP download failures.
+pub(crate) const I18N_UPD_ERR_PAT_DOWNLOAD_FAILED: &str = "download failed";
+
+/// Updater error prefix for HTTP status errors.
+pub(crate) const I18N_UPD_ERR_PAT_HTTP: &str = "HTTP ";
+
+/// Runtime error pattern when no active model profile is configured.
+pub(crate) const I18N_RT_ERR_PAT_NO_ACTIVE_MODEL: &str = "no custom model profile configured";
+
+/// Runtime error pattern for user-rejected operations.
+pub(crate) const I18N_RT_ERR_PAT_APPROVAL_REJECTED: &str = "Operation rejected by user";
+
+/// Runtime error pattern for permission policy denials.
+pub(crate) const I18N_RT_ERR_PAT_DENIED_BY_POLICY: &str =
+    "Operation denied by active permission policy";
+
+/// Runtime error pattern for operations queued for approval.
+pub(crate) const I18N_RT_ERR_PAT_AWAITING_APPROVAL: &str = "Operation queued awaiting approval";
+
+/// Runtime error pattern for cancelled LLM streams.
+pub(crate) const I18N_RT_ERR_PAT_STREAM_CANCELLED: &str = "LLM stream cancelled";
+
+/// Runtime error pattern for LLM stream idle timeouts.
+pub(crate) const I18N_RT_ERR_PAT_STREAM_TIMEOUT: &str = "LLM stream idle timeout exceeded";
+
+/// Runtime error pattern for cancelled HTTP requests.
+pub(crate) const I18N_RT_ERR_PAT_HTTP_CANCELLED: &str = "HTTP request cancelled";
+
+/// Runtime error pattern for empty upstream HTTP responses.
+pub(crate) const I18N_RT_ERR_PAT_HTTP_EMPTY: &str = "empty or truncated upstream HTTP response";
+
+/// Runtime error pattern for HTML error responses.
+pub(crate) const I18N_RT_ERR_PAT_HTTP_HTML: &str = "upstream returned HTML error page";
+
+/// Runtime error pattern for malformed peer URLs.
+pub(crate) const I18N_RT_ERR_PAT_PEER_ENDPOINT: &str = "invalid peer endpoint URL";
+
+/// Runtime error pattern for invalid peer pairing tokens.
+pub(crate) const I18N_RT_ERR_PAT_PEER_TOKEN: &str = "missing or invalid X-Agent-Token";
+
+/// Runtime error pattern for WASM local execution limits.
+pub(crate) const I18N_RT_ERR_PAT_PEER_WASM: &str = "local process execution requires a native host";
+
+/// Runtime error pattern for missing session snapshots.
+pub(crate) const I18N_RT_ERR_PAT_SNAPSHOT_NOT_FOUND: &str = "session snapshot not found";
+
+/// Runtime error pattern for invalid skill URLs.
+pub(crate) const I18N_RT_ERR_PAT_SKILL_URL: &str = "skill URL must start with http://";
+
+/// Runtime error pattern for invalid skill names.
+pub(crate) const I18N_RT_ERR_PAT_SKILL_NAME: &str = "invalid skill name";
+
+/// Runtime error pattern for empty skill downloads.
+pub(crate) const I18N_RT_ERR_PAT_SKILL_EMPTY: &str = "fetched skill document is empty";
+
+/// Runtime error pattern for HTML responses to skill fetches.
+pub(crate) const I18N_RT_ERR_PAT_SKILL_HTML: &str = "HTML page instead of a SKILL.md";
+
+/// Runtime error pattern for oversized skill documents.
+pub(crate) const I18N_RT_ERR_PAT_SKILL_LARGE: &str = "fetched skill document exceeds maximum";
+
+/// Runtime error pattern for missing managed skills.
+pub(crate) const I18N_RT_ERR_PAT_SKILL_NOT_FOUND: &str = "managed skill not found";
+
+/// Runtime error pattern for WASM remote skill fetch limits.
+pub(crate) const I18N_RT_ERR_PAT_SKILL_WASM: &str = "remote skill URL fetching requires native";
+
+/// Runtime error pattern for paths outside workspace roots.
+pub(crate) const I18N_RT_ERR_PAT_SB_OUTSIDE_WS: &str =
+    "path resolves outside allowed workspace roots";
+
+/// Runtime error pattern for default-denied sensitive paths.
+pub(crate) const I18N_RT_ERR_PAT_SB_SENSITIVE: &str =
+    "path matches a default-denied sensitive location";
+
+/// Runtime error pattern for explicitly denied sandbox paths.
+pub(crate) const I18N_RT_ERR_PAT_SB_DENIED: &str = "path matches an explicit policy deny entry";
+
+/// Runtime error pattern for write denials in read-only sandbox.
+pub(crate) const I18N_RT_ERR_PAT_SB_RO_WRITE: &str = "write access is denied in read-only sandbox";
+
+/// Runtime error pattern for command denials in read-only sandbox.
+pub(crate) const I18N_RT_ERR_PAT_SB_RO_CMD: &str = "command is not permitted in ReadOnly sandbox";
+
+/// Runtime error pattern for DenyAll network denials.
+pub(crate) const I18N_RT_ERR_PAT_SB_NET_DENIED: &str = "network command is blocked by DenyAll";
+
+/// Runtime error pattern for unconfirmed FullAccess mode.
+pub(crate) const I18N_RT_ERR_PAT_SB_FULL_CONFIRM: &str = "FullAccess mode requires explicit";
+
+/// Runtime error pattern for unconfirmed Disabled mode.
+pub(crate) const I18N_RT_ERR_PAT_SB_DISABLED_OVERRIDE: &str = "Disabled mode requires explicit";
+
+/// Runtime error pattern for panicked scheduled tasks.
+pub(crate) const I18N_RT_ERR_PAT_SCHED_PANICKED: &str = "Scheduled task panicked";
+
+/// Runtime error pattern for cancelled scheduled runs.
+pub(crate) const I18N_RT_ERR_PAT_SCHED_CANCELLED: &str = "Scheduled task run was cancelled";
+
+/// Runtime error pattern for missing scheduled tasks.
+pub(crate) const I18N_RT_ERR_PAT_SCHED_NOT_FOUND: &str = "Scheduled task not found";
+
+/// Runtime error pattern when no microphone input is detected.
+pub(crate) const I18N_RT_ERR_PAT_VOICE_NO_MIC: &str = "No macOS microphone input detected";
+
+/// Runtime error pattern for missing voice API keys.
+pub(crate) const I18N_RT_ERR_PAT_VOICE_API_KEY: &str =
+    "OpenAI-compatible voice backend requires a non-empty api_key";
+
+/// Runtime error pattern for WASM voice limits.
+pub(crate) const I18N_RT_ERR_PAT_VOICE_WASM: &str =
+    "local native voice synthesis and recording are unavailable";
+
+/// Runtime error pattern when recording is already active.
+pub(crate) const I18N_RT_ERR_PAT_VOICE_ALREADY_REC: &str = "microphone recording is already active";
+
+/// Runtime error pattern when stopping inactive recording.
+pub(crate) const I18N_RT_ERR_PAT_VOICE_NOT_REC: &str = "no active microphone recording to stop";
+
+/// Runtime error pattern for empty TTS input.
+pub(crate) const I18N_RT_ERR_PAT_VOICE_EMPTY: &str = "text to synthesize must not be empty";
+
+/// Runtime error pattern for missing screen recording permission.
+pub(crate) const I18N_RT_ERR_PAT_VISION_SCREEN_PERM: &str = "Grant Screen Recording permission";
+
+/// Runtime error pattern for live camera capture failures.
+pub(crate) const I18N_RT_ERR_PAT_VISION_CAM_FAIL: &str = "Unable to capture a live camera frame";
+
+/// Runtime error pattern for live screen capture failures.
+pub(crate) const I18N_RT_ERR_PAT_VISION_SCR_FAIL: &str = "Unable to capture a live screen frame";
+
+/// Runtime error pattern for missing workspace paths.
+pub(crate) const I18N_RT_ERR_PAT_PATH_NOT_FOUND: &str = "requested workspace path does not exist";
+
+/// Runtime error pattern for directory preview attempts.
+pub(crate) const I18N_RT_ERR_PAT_PATH_IS_DIR: &str = "cannot preview directory as text file";
+
+/// Runtime error pattern for workspace path escape attempts.
+pub(crate) const I18N_RT_ERR_PAT_PATH_OUTSIDE_WS: &str = "path escapes workspace root boundary";
+
+/// Runtime error pattern for invalid A2A peer URLs.
+pub(crate) const I18N_RT_ERR_PAT_A2A_URL: &str = "A2A URL must start with `http://`";
+
+/// Runtime error pattern for unauthorized A2A requests.
+pub(crate) const I18N_RT_ERR_PAT_A2A_UNAUTH: &str = "unauthorized: invalid or missing Bearer token";
+
+/// Runtime error pattern when sub-agents lack a model profile.
+pub(crate) const I18N_RT_ERR_PAT_SUBAGENT_NO_MODEL: &str =
+    "no configured model provider profile available for sub-agent";
+
+/// Runtime error pattern for missing sub-agent profiles.
+pub(crate) const I18N_RT_ERR_PAT_SUBAGENT_NOT_FOUND: &str = "sub-agent profile not found";
+
+/// Ordered substring-to-catalog-key table for canonical `euv` updater error phrases.
+pub(crate) const I18N_UPD_ERR_RULES: &[(&str, &str)] = &[
+    (
+        I18N_UPD_ERR_PAT_INVALID_REPO,
+        I18N_KEY_SETTINGS_UPD_ERR_INVALID_REPO,
+    ),
+    (
+        I18N_UPD_ERR_PAT_CANCELLED,
+        I18N_KEY_SETTINGS_UPD_ERR_CANCELLED,
+    ),
+    (
+        I18N_UPD_ERR_PAT_NO_ASSET,
+        I18N_KEY_SETTINGS_UPD_ERR_NO_ASSET,
+    ),
+    (
+        I18N_UPD_ERR_PAT_SHA256,
+        I18N_KEY_SETTINGS_UPD_ERR_SHA256_MISMATCH,
+    ),
+    (
+        I18N_UPD_ERR_PAT_NO_HTTP,
+        I18N_KEY_SETTINGS_UPD_ERR_NO_HTTP_HANDLER,
+    ),
+    (
+        I18N_UPD_ERR_PAT_INSTALL,
+        I18N_KEY_SETTINGS_UPD_ERR_INSTALL_FAILED,
+    ),
+    (
+        I18N_UPD_ERR_PAT_MISSING_TAG,
+        I18N_KEY_SETTINGS_UPD_ERR_MISSING_TAG,
+    ),
+    (
+        I18N_UPD_ERR_PAT_INVALID_RELEASES,
+        I18N_KEY_SETTINGS_UPD_ERR_INVALID_RELEASES,
+    ),
+    (
+        I18N_UPD_ERR_PAT_NO_WASM,
+        I18N_KEY_SETTINGS_UPD_ERR_NO_WASM_IN_TAR,
+    ),
+    (
+        I18N_UPD_ERR_PAT_INVALID_URL,
+        I18N_KEY_SETTINGS_UPD_ERR_INVALID_URL,
+    ),
+];
+
+/// Ordered substring-to-catalog-key table for canonical user-facing runtime errors.
+pub(crate) const I18N_RT_ERR_RULES: &[(&str, &str)] = &[
+    (
+        I18N_RT_ERR_PAT_NO_ACTIVE_MODEL,
+        I18N_KEY_RUNTIME_ERR_NO_ACTIVE_MODEL,
+    ),
+    (
+        I18N_RT_ERR_PAT_APPROVAL_REJECTED,
+        I18N_KEY_RUNTIME_ERR_APPROVAL_REJECTED,
+    ),
+    (
+        I18N_RT_ERR_PAT_DENIED_BY_POLICY,
+        I18N_KEY_RUNTIME_ERR_DENIED_BY_POLICY,
+    ),
+    (
+        I18N_RT_ERR_PAT_AWAITING_APPROVAL,
+        I18N_KEY_RUNTIME_ERR_AWAITING_APPROVAL,
+    ),
+    (
+        I18N_RT_ERR_PAT_STREAM_CANCELLED,
+        I18N_KEY_RUNTIME_ERR_STREAM_CANCELLED,
+    ),
+    (
+        I18N_RT_ERR_PAT_STREAM_TIMEOUT,
+        I18N_KEY_RUNTIME_ERR_STREAM_IDLE_TIMEOUT,
+    ),
+    (
+        I18N_RT_ERR_PAT_HTTP_CANCELLED,
+        I18N_KEY_RUNTIME_ERR_HTTP_CANCELLED,
+    ),
+    (
+        I18N_RT_ERR_PAT_HTTP_EMPTY,
+        I18N_KEY_RUNTIME_ERR_HTTP_EMPTY_BODY,
+    ),
+    (
+        I18N_RT_ERR_PAT_HTTP_HTML,
+        I18N_KEY_RUNTIME_ERR_HTTP_HTML_UPSTREAM,
+    ),
+    (
+        I18N_RT_ERR_PAT_PEER_ENDPOINT,
+        I18N_KEY_RUNTIME_ERR_PEER_INVALID_ENDPOINT,
+    ),
+    (
+        I18N_RT_ERR_PAT_PEER_TOKEN,
+        I18N_KEY_RUNTIME_ERR_PEER_INVALID_TOKEN,
+    ),
+    (
+        I18N_RT_ERR_PAT_PEER_WASM,
+        I18N_KEY_RUNTIME_ERR_PEER_WASM_UNSUPPORTED,
+    ),
+    (
+        I18N_RT_ERR_PAT_SNAPSHOT_NOT_FOUND,
+        I18N_KEY_RUNTIME_ERR_SNAPSHOT_NOT_FOUND,
+    ),
+    (
+        I18N_RT_ERR_PAT_SKILL_URL,
+        I18N_KEY_RUNTIME_ERR_SKILL_INVALID_URL,
+    ),
+    (
+        I18N_RT_ERR_PAT_SKILL_NAME,
+        I18N_KEY_RUNTIME_ERR_SKILL_INVALID_NAME,
+    ),
+    (
+        I18N_RT_ERR_PAT_SKILL_EMPTY,
+        I18N_KEY_RUNTIME_ERR_SKILL_EMPTY,
+    ),
+    (I18N_RT_ERR_PAT_SKILL_HTML, I18N_KEY_RUNTIME_ERR_SKILL_HTML),
+    (
+        I18N_RT_ERR_PAT_SKILL_LARGE,
+        I18N_KEY_RUNTIME_ERR_SKILL_TOO_LARGE,
+    ),
+    (
+        I18N_RT_ERR_PAT_SKILL_NOT_FOUND,
+        I18N_KEY_RUNTIME_ERR_SKILL_NOT_FOUND,
+    ),
+    (I18N_RT_ERR_PAT_SKILL_WASM, I18N_KEY_RUNTIME_ERR_SKILL_WASM),
+    (
+        I18N_RT_ERR_PAT_SB_OUTSIDE_WS,
+        I18N_KEY_RUNTIME_ERR_SB_OUTSIDE_WS,
+    ),
+    (
+        I18N_RT_ERR_PAT_SB_SENSITIVE,
+        I18N_KEY_RUNTIME_ERR_SB_SENSITIVE_PATH,
+    ),
+    (
+        I18N_RT_ERR_PAT_SB_DENIED,
+        I18N_KEY_RUNTIME_ERR_SB_DENIED_PATH,
+    ),
+    (
+        I18N_RT_ERR_PAT_SB_RO_WRITE,
+        I18N_KEY_RUNTIME_ERR_SB_READ_ONLY_WRITE,
+    ),
+    (
+        I18N_RT_ERR_PAT_SB_RO_CMD,
+        I18N_KEY_RUNTIME_ERR_SB_READ_ONLY_CMD,
+    ),
+    (
+        I18N_RT_ERR_PAT_SB_NET_DENIED,
+        I18N_KEY_RUNTIME_ERR_SB_NETWORK_DENIED,
+    ),
+    (
+        I18N_RT_ERR_PAT_SB_FULL_CONFIRM,
+        I18N_KEY_RUNTIME_ERR_SB_FULL_CONFIRM,
+    ),
+    (
+        I18N_RT_ERR_PAT_SB_DISABLED_OVERRIDE,
+        I18N_KEY_RUNTIME_ERR_SB_DISABLED_OVERRIDE,
+    ),
+    (
+        I18N_RT_ERR_PAT_SCHED_PANICKED,
+        I18N_KEY_RUNTIME_ERR_SCHED_PANICKED,
+    ),
+    (
+        I18N_RT_ERR_PAT_SCHED_CANCELLED,
+        I18N_KEY_RUNTIME_ERR_SCHED_CANCELLED,
+    ),
+    (
+        I18N_RT_ERR_PAT_SCHED_NOT_FOUND,
+        I18N_KEY_RUNTIME_ERR_SCHED_NOT_FOUND,
+    ),
+    (
+        I18N_RT_ERR_PAT_VOICE_NO_MIC,
+        I18N_KEY_RUNTIME_ERR_VOICE_NO_MIC,
+    ),
+    (
+        I18N_RT_ERR_PAT_VOICE_API_KEY,
+        I18N_KEY_RUNTIME_ERR_VOICE_API_KEY_MISSING,
+    ),
+    (I18N_RT_ERR_PAT_VOICE_WASM, I18N_KEY_RUNTIME_ERR_VOICE_WASM),
+    (
+        I18N_RT_ERR_PAT_VOICE_ALREADY_REC,
+        I18N_KEY_RUNTIME_ERR_VOICE_ALREADY_RECORDING,
+    ),
+    (
+        I18N_RT_ERR_PAT_VOICE_NOT_REC,
+        I18N_KEY_RUNTIME_ERR_VOICE_NOT_RECORDING,
+    ),
+    (
+        I18N_RT_ERR_PAT_VOICE_EMPTY,
+        I18N_KEY_RUNTIME_ERR_VOICE_EMPTY_TEXT,
+    ),
+    (
+        I18N_RT_ERR_PAT_VISION_SCREEN_PERM,
+        I18N_KEY_RUNTIME_ERR_VISION_SCREEN_PERM,
+    ),
+    (
+        I18N_RT_ERR_PAT_VISION_CAM_FAIL,
+        I18N_KEY_RUNTIME_ERR_VISION_CAMERA_FAILED,
+    ),
+    (
+        I18N_RT_ERR_PAT_VISION_SCR_FAIL,
+        I18N_KEY_RUNTIME_ERR_VISION_SCREEN_FAILED,
+    ),
+    (
+        I18N_RT_ERR_PAT_PATH_NOT_FOUND,
+        I18N_KEY_RUNTIME_ERR_PATH_NOT_FOUND,
+    ),
+    (
+        I18N_RT_ERR_PAT_PATH_IS_DIR,
+        I18N_KEY_RUNTIME_ERR_PATH_IS_DIRECTORY,
+    ),
+    (
+        I18N_RT_ERR_PAT_PATH_OUTSIDE_WS,
+        I18N_KEY_RUNTIME_ERR_PATH_OUTSIDE_WS,
+    ),
+    (
+        I18N_RT_ERR_PAT_A2A_URL,
+        I18N_KEY_RUNTIME_ERR_A2A_INVALID_URL,
+    ),
+    (
+        I18N_RT_ERR_PAT_A2A_UNAUTH,
+        I18N_KEY_RUNTIME_ERR_A2A_UNAUTHORIZED,
+    ),
+    (
+        I18N_RT_ERR_PAT_SUBAGENT_NO_MODEL,
+        I18N_KEY_RUNTIME_ERR_SUBAGENT_NO_MODEL,
+    ),
+    (
+        I18N_RT_ERR_PAT_SUBAGENT_NOT_FOUND,
+        I18N_KEY_RUNTIME_ERR_SUBAGENT_NOT_FOUND,
+    ),
+];

@@ -83,25 +83,23 @@ pub const PLG_BTN_OPEN_VIEW: &str = "Open View";
 /// Header button label refreshing live plugin registry snapshots.
 pub const PLG_BTN_REFRESH: &str = "Refresh";
 
-pub(crate) const PLG_PLACEHOLDER_COUNT: &str = "{count}";
-pub(crate) const PLG_CAT_CORE: &str = "Core";
-pub(crate) const PLG_CAT_WORKSPACE: &str = "Workspace";
-pub(crate) const PLG_CAT_AUTOMATION: &str = "Automation";
-pub(crate) const PLG_CAT_ORCHESTRATION: &str = "Orchestration";
-pub(crate) const PLG_CAT_KNOWLEDGE: &str = "Knowledge";
-pub(crate) const PLG_CAT_INTEGRATION: &str = "Integration";
-pub(crate) const PLG_CAT_APPEARANCE: &str = "Appearance";
-pub(crate) const PLG_CAT_CUSTOM: &str = "Custom";
-pub(crate) const PLG_ERR_MARKER_FAILED: &str = "failed";
-pub(crate) const PLG_ERR_MARKER_ERROR: &str = "error";
-pub(crate) const PLG_ERR_MARKER_LOCKED: &str = "locked";
-pub(crate) const PLG_ERR_MARKER_INVALID: &str = "invalid";
-pub(crate) const PLG_ERR_MARKER_MISSING: &str = "not found";
-pub(crate) const PLG_ERR_MARKER_ENTER: &str = "enter a ";
-pub(crate) const PLG_ERR_MARKER_PASTE: &str = "paste a ";
+/// Default maximum reading lane width for the Plugins Center page.
 pub(crate) const PLG_MAX_WIDTH_DEFAULT_PX: f32 = 1040.0;
+
+/// Interactive toggle switch track width in logical pixels.
 pub(crate) const PLG_SWITCH_WIDTH_PX: f32 = 38.0;
+
+/// Interactive toggle switch track height in logical pixels.
 pub(crate) const PLG_SWITCH_HEIGHT_PX: f32 = 20.0;
+
+/// Interactive toggle switch thumb diameter in logical pixels.
 pub(crate) const PLG_SWITCH_THUMB_PX: f32 = 14.0;
+
+/// Rounded plugin card icon tile side length in logical pixels.
 pub(crate) const PLG_ICON_TILE_PX: f32 = 36.0;
+
+/// Leading search icon size inside the plugins search input.
+pub(crate) const PLG_SEARCH_ICON_PX: f32 = 16.0;
+
+/// Fixed height of the raw `plugin.json` manifest textarea editor.
 pub(crate) const PLG_TEXTAREA_HEIGHT_PX: f32 = 112.0;

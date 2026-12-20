@@ -3151,35 +3151,36 @@ fn wave8_dark_to_light_live_theme_switch_full_tree_audit() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
+fn read_bounds_by_a11y(app_ref: &App, target_label: &str) -> Option<Rect> {
+    app_ref.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node_is_hidden_by_display_none(tree, nid) {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label().as_str() == target_label)
+                    && let Some(bounds) = tree.node_screen_bounds(nid)
+                    && bounds.get_width() > 0.0
+                    && bounds.get_height() > 0.0
+                {
+                    return Some(bounds);
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
 #[test]
 fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anomalies() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    fn read_bounds_by_a11y(app_ref: &App, target_label: &str) -> Option<Rect> {
-        app_ref.get_scene().with_read(
-            |tree: &SceneTree| {
-                for (idx, node) in tree.get_nodes().iter().enumerate() {
-                    if !node.get_alive() {
-                        continue;
-                    }
-                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    if node_is_hidden_by_display_none(tree, nid) {
-                        continue;
-                    }
-                    if node
-                        .a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_label().as_str() == target_label)
-                        && let Some(bounds) = tree.node_screen_bounds(nid)
-                        && bounds.get_width() > 0.0
-                        && bounds.get_height() > 0.0
-                    {
-                        return Some(bounds);
-                    }
-                }
-                None
-            },
-            None,
-        )
-    }
     for (label, width, height) in [("desktop", 1440u32, 900u32), ("mobile", 390u32, 844u32)] {
         ReactiveRuntime::reset();
         let ws: PathBuf = make_app_temp_dir(&format!("chat_floating_portals_{label}"));
@@ -3268,5 +3269,649 @@ fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anoma
             .expect("plus button bounds after clearing slash draft");
         assert!((plus_btn_final.get_y() - plus_btn_before.get_y()).abs() <= 0.01);
         let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    }
+}
+
+#[test]
+fn slash_command_popup_is_scrollable_bounded_below_header_and_keyboard_navigable() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let cases: [(PlatformKind, u32, u32, f32, SafeAreaInsets, f32, &str); 2] = [
+        (
+            PlatformKind::MacOs,
+            1280,
+            800,
+            1.0,
+            SafeAreaInsets::default(),
+            CHAT_SLASH_POPOVER_MAX_H_DESKTOP_PX,
+            "desktop",
+        ),
+        (
+            PlatformKind::Ios,
+            390,
+            844,
+            2.0,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            CHAT_SLASH_POPOVER_MAX_H_MOBILE_PX,
+            "mobile",
+        ),
+    ];
+    for (platform, width, height, scale, safe_area, cap_h, label) in cases.into_iter() {
+        let ws: PathBuf = make_app_temp_dir(&format!("slash-popup-{label}"));
+        seed_sample_workspace(&ws);
+        ReactiveRuntime::reset();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let _: &mut AgentBootSpec = spec.set_initial_scale(scale).set_safe_area(safe_area);
+        let (mut app, state): (App, AgentClientState) =
+            AgentClientState::create_app_for_platform(spec).unwrap();
+        state.set_ui_locale(AppLocale::En);
+        let _: usize = settle_motion_frames(&mut app, 15);
+        let input_id: NodeId = app
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| -> Option<NodeId> {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            if let Some(b) = tree.node_screen_bounds(nid)
+                                && b.get_width() > 20.0
+                                && b.get_height() > 10.0
+                            {
+                                return Some(nid);
+                            }
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+            .expect("chat composer input node");
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+            },
+            (),
+        );
+        let _: bool = state.get_composer_draft().set("/".to_string());
+        let _: usize = settle_motion_frames(&mut app, 15);
+        let slash_rect: Rect = read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y)
+            .unwrap_or_else(|| panic!("{label} slash popup must be visible"));
+        let min_top: f32 = safe_area.get_top() + 44.0;
+        assert!(
+            slash_rect.get_y() >= min_top - 2.0,
+            "{label} slash popup overlapped top header: y={} min_top={min_top}",
+            slash_rect.get_y()
+        );
+        assert!(
+            slash_rect.get_height() <= cap_h + 2.0,
+            "{label} slash popup exceeded height cap {cap_h}: h={}",
+            slash_rect.get_height()
+        );
+        let (row_count, scroll_content_h, scroll_viewport_h): (usize, f32, f32) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| -> (usize, f32, f32) {
+                    let Some(tray_id) = tree.get_nodes().iter().enumerate().find_map(
+                        |(idx, n): (usize, &SceneNode)| {
+                            if n.get_alive()
+                                && n.a11y_props_ref().is_some_and(|p: &A11yProps| {
+                                    p.get_label() == CHAT_SLASH_SUGGESTIONS_A11Y
+                                })
+                            {
+                                Some(NodeId::new(idx as u32, n.get_generation()))
+                            } else {
+                                None
+                            }
+                        },
+                    ) else {
+                        return (0, 0.0, 0.0);
+                    };
+                    let Some(scroll_id) = tree.children_iter(tray_id).next() else {
+                        return (0, 0.0, 0.0);
+                    };
+                    let count: usize = tree.children_iter(scroll_id).count();
+                    let lb: LayoutBox = tree
+                        .get_node(scroll_id)
+                        .map(|n: &SceneNode| n.get_layout_box())
+                        .unwrap_or_default();
+                    (
+                        count,
+                        lb.get_content_size().get_height(),
+                        lb.get_bounds().get_height(),
+                    )
+                },
+                (0, 0.0, 0.0),
+            );
+        assert!(
+            row_count > 8,
+            "{label} slash popup must expose all commands (> 8), got {row_count}"
+        );
+        assert!(
+            scroll_content_h > scroll_viewport_h + 4.0,
+            "{label} slash popup inner list must be scrollable: content_h={scroll_content_h} viewport_h={scroll_viewport_h}"
+        );
+        let rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            rep.get_error_count(),
+            0,
+            "{label} slash popup anomalies: {:?}",
+            rep.get_findings()
+        );
+        let wid: WindowId = app.get_window_state().get_id();
+        for key in [
+            KeyCode::ArrowDown,
+            KeyCode::PageDown,
+            KeyCode::ArrowUp,
+            KeyCode::PageUp,
+            KeyCode::ArrowDown,
+        ] {
+            app.dispatch_window_event(WindowEvent::KeyDown(
+                wid,
+                KeyEvent::new(key, Modifiers::default(), false),
+            ));
+            let _: usize = settle_motion_frames(&mut app, 4);
+        }
+        let msgs_before: usize = state.get_chat_messages().get_untracked().len();
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+        ));
+        let _: usize = settle_motion_frames(&mut app, 10);
+        let picked: String = state.get_composer_draft().get_untracked();
+        let msgs_after: usize = state.get_chat_messages().get_untracked().len();
+        assert!(
+            (picked.starts_with('/') && picked.len() > 2)
+                || (picked.is_empty() && msgs_after > msgs_before),
+            "{label} Enter must apply or execute selected slash command, got draft={picked:?} msgs={msgs_before}->{msgs_after}"
+        );
+        assert!(
+            read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_none(),
+            "{label} Enter selection must dismiss slash popup"
+        );
+        let _: bool = state.get_composer_draft().set("/".to_string());
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_some());
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+        ));
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(
+            read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_none(),
+            "{label} Escape must close slash popup"
+        );
+        let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    }
+}
+
+#[test]
+fn command_palette_and_search_inputs_mount_leading_search_icon_without_esc_badge() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("palette-search-leading");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: usize = settle_motion_frames(&mut app, 15);
+    state.push_overlay(OverlayLayer::CommandPalette);
+    let _: usize = settle_motion_frames(&mut app, 20);
+    let (esc_count, has_leading_canvas): (usize, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (usize, bool) {
+            let mut esc_hits: usize = 0;
+            let mut leading_hit: bool = false;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let Some(b) = tree.node_screen_bounds(nid) else {
+                    continue;
+                };
+                if b.get_width() <= 0.5 || b.get_height() <= 0.5 {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.trim() == "ESC"
+                {
+                    esc_hits = esc_hits.saturating_add(1);
+                }
+                if matches!(node.get_kind(), NodeKind::Input(_))
+                    && let Some(parent_id) = node.parent_id()
+                {
+                    let mut stack: Vec<NodeId> = tree.children_iter(parent_id).collect();
+                    let mut has_icon: bool = false;
+                    while let Some(cid) = stack.pop() {
+                        if let Some(cn) = tree.get_node(cid)
+                            && cn.get_alive()
+                        {
+                            if matches!(cn.get_kind(), NodeKind::Canvas(_)) {
+                                has_icon = true;
+                                break;
+                            }
+                            stack.extend(tree.children_iter(cid));
+                        }
+                    }
+                    if has_icon {
+                        leading_hit = true;
+                    }
+                }
+            }
+            (esc_hits, leading_hit)
+        },
+        (0, false),
+    );
+    assert_eq!(
+        esc_count, 0,
+        "Command Palette must not display redundant ESC badge text"
+    );
+    assert!(
+        has_leading_canvas,
+        "Command Palette search EuvInput must mount a leading search icon inside its input container"
+    );
+    let pal_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        pal_rep.get_error_count(),
+        0,
+        "Command Palette anomalies: {:?}",
+        pal_rep.get_findings()
+    );
+    state.close_overlay(OverlayLayer::CommandPalette);
+    let _: usize = settle_motion_frames(&mut app, 15);
+    for view_id in [VIEW_ID_CORE_PLUGINS, VIEW_ID_BUILTIN_TERMINAL] {
+        state.select_plugin_view(view_id);
+        let _: usize = settle_motion_frames(&mut app, 15);
+        let view_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            view_rep.get_error_count(),
+            0,
+            "search input view `{view_id}` anomalies: {:?}",
+            view_rep.get_findings()
+        );
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn file_preview_open_never_white_screens_and_handles_large_binary_error_and_disabled_explorer() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("file-preview-white-screen");
+    let home: PathBuf = make_app_temp_dir("file-preview-white-screen-home");
+    seed_sample_workspace(&ws);
+    fs::write(
+        ws.join("normal.rs"),
+        "fn main() {\n    println!(\"hello\");\n}\n",
+    )
+    .unwrap();
+    let mut huge_lines: String = String::new();
+    for i in 0..2_000usize {
+        huge_lines.push_str(&format!("let line_{i}: usize = {i};\n"));
+    }
+    fs::write(ws.join("huge.rs"), huge_lines).unwrap();
+    let mut binary_blob: Vec<u8> = vec![0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0E, 0xFF, 0xFE];
+    for _ in 0..64usize {
+        binary_blob.extend_from_slice(&[0x01, 0x02, 0x80, 0xFF, 0x05, 0x06, 0x07, 0x1F]);
+    }
+    fs::write(ws.join("blob.bin"), &binary_blob).unwrap();
+
+    ReactiveRuntime::reset();
+    let mut mob_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        412,
+        915,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = mob_spec.set_initial_scale(2.0);
+    let (mut mob_app, mob_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(mob_spec, Some(home.join("mob")))
+            .unwrap();
+    mob_state.set_ui_locale(AppLocale::En);
+    let mut prefs: UserPreferences = mob_state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_reduced_motion(false);
+    mob_state.update_preferences(prefs);
+    let _: usize = settle_motion_frames(&mut mob_app, 20);
+
+    mob_state.open_file_preview("normal.rs");
+    let _: usize = settle_motion_frames(&mut mob_app, 35);
+    assert!(mob_state.get_file_preview().get_untracked().is_some());
+    let normal_opacity: Option<f32> = mob_app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<f32> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.contains("println!")
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    return Some(tree.node_effective_opacity(nid));
+                }
+            }
+            None
+        },
+        None,
+    );
+    assert!(
+        normal_opacity.is_some_and(|op: f32| op >= 0.99),
+        "mobile file preview text must reach full opacity (never white-screen), got {normal_opacity:?}"
+    );
+    let mob_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&mob_app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        mob_rep.get_error_count(),
+        0,
+        "mobile code sheet anomalies: {:?}",
+        mob_rep.get_findings()
+    );
+
+    mob_state.open_file_preview("huge.rs");
+    let _: usize = settle_motion_frames(&mut mob_app, 25);
+    let truncated_banner_shown: bool = mob_app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes().iter().any(|n: &SceneNode| {
+                n.get_alive()
+                    && matches!(
+                        n.get_kind(),
+                        NodeKind::Text(txt) if txt.contains("1500")
+                    )
+            })
+        },
+        false,
+    );
+    assert!(
+        truncated_banner_shown,
+        "large file preview must render bounded truncation notice"
+    );
+
+    mob_state.open_file_preview("blob.bin");
+    let _: usize = settle_motion_frames(&mut mob_app, 25);
+    assert!(mob_state.get_file_preview().get_untracked().is_some());
+
+    mob_state.open_file_preview("does-not-exist-999.rs");
+    let _: usize = settle_motion_frames(&mut mob_app, 25);
+    assert!(
+        !mob_state.get_status_banner().get_untracked().is_empty(),
+        "missing file preview must surface diagnostic status"
+    );
+
+    ReactiveRuntime::reset();
+    let desk_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut desk_app, desk_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(desk_spec, Some(home.join("desk")))
+            .unwrap();
+    desk_state.set_ui_locale(AppLocale::En);
+    let _: usize = settle_motion_frames(&mut desk_app, 15);
+    let _: Result<(), PluginActionError> =
+        desk_state.toggle_plugin(PLUGIN_ID_BUILTIN_EXPLORER, false);
+    let _: usize = settle_motion_frames(&mut desk_app, 10);
+    desk_state.open_file_preview("normal.rs");
+    let _: usize = settle_motion_frames(&mut desk_app, 25);
+    let desk_code_visible: bool = desk_app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .any(|(idx, n): (usize, &SceneNode)| {
+                    if !n.get_alive() {
+                        return false;
+                    }
+                    if let NodeKind::Text(txt) = n.get_kind()
+                        && txt.contains("println!")
+                    {
+                        let nid: NodeId = NodeId::new(idx as u32, n.get_generation());
+                        return tree
+                            .node_screen_bounds(nid)
+                            .is_some_and(|b: Rect| b.get_width() > 5.0 && b.get_height() > 5.0)
+                            && tree.node_effective_opacity(nid) >= 0.99;
+                    }
+                    false
+                })
+        },
+        false,
+    );
+    assert!(
+        desk_code_visible,
+        "desktop file preview must remain visible even when Explorer plugin is disabled"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn chat_composer_model_picker_popover_lists_models_switches_and_dismisses() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let cases: [(&str, PlatformKind, u32, u32, f32, f32); 2] = [
+        (
+            "desktop",
+            PlatformKind::MacOs,
+            1280,
+            800,
+            1.0,
+            CHAT_MODEL_PICKER_MAX_H_DESKTOP_PX,
+        ),
+        (
+            "mobile",
+            PlatformKind::Ios,
+            390,
+            844,
+            2.0,
+            CHAT_MODEL_PICKER_MAX_H_MOBILE_PX,
+        ),
+    ];
+    let menu_a11y: &str = t(AppLocale::En, I18N_KEY_MODELS_TITLE);
+    for (label, platform, width, height, scale, cap_h) in cases.into_iter() {
+        ReactiveRuntime::reset();
+        let ws: PathBuf = make_app_temp_dir(&format!("model-picker-ws-{label}"));
+        let home: PathBuf = make_app_temp_dir(&format!("model-picker-home-{label}"));
+        seed_sample_workspace(&ws);
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let _: &mut AgentBootSpec = spec.set_initial_scale(scale);
+        let (mut app, state): (App, AgentClientState) =
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+        state.set_ui_locale(AppLocale::En);
+        let mut store: ModelConfigStore = ModelConfigStore::default();
+        for (idx, (pid, pname, mid)) in [
+            ("p-alpha", "Alpha", "alpha-1"),
+            ("p-beta", "Beta", "beta-2"),
+            ("p-gamma", "Gamma", "gamma-3"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut prof: ModelProviderProfile = ModelProviderProfile::default();
+            let _: &mut ModelProviderProfile = prof
+                .set_id(pid.to_string())
+                .set_name(pname.to_string())
+                .set_model_id(mid.to_string())
+                .set_base_url("https://example.invalid/v1".to_string());
+            store.upsert_profile(prof, idx == 0).unwrap();
+        }
+        let _: bool = state.get_model_store().set(store);
+        let _: bool = state.select_model_profile("p-alpha");
+        let _: usize = settle_motion_frames(&mut app, 15);
+        assert!(read_bounds_by_a11y(&app, menu_a11y).is_none());
+        let scroll_before: Rect = read_bounds_by_a11y(&app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("chat stream scroll bounds before model picker");
+        let plus_btn_before: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("plus button bounds before model picker");
+        let alpha_pill_rect: Rect = read_bounds_by_a11y(&app, "Alpha · alpha-1")
+            .expect("initial Alpha model pill must be visible");
+        dispatch_click(
+            &mut app,
+            alpha_pill_rect.get_x() + alpha_pill_rect.get_width() * 0.5,
+            alpha_pill_rect.get_y() + alpha_pill_rect.get_height() * 0.5,
+        );
+        let _: usize = settle_motion_frames(&mut app, 12);
+        assert_eq!(
+            state
+                .get_model_store()
+                .get_untracked()
+                .get_active_profile_id(),
+            "p-alpha",
+            "{label}: clicking model pill must open list instead of silently cycling"
+        );
+        let picker_rect: Rect = read_bounds_by_a11y(&app, menu_a11y)
+            .expect("model picker popover menu must open visibly");
+        assert!(
+            picker_rect.bottom() <= alpha_pill_rect.get_y() + 4.0,
+            "{label}: model picker must float cleanly above composer pill"
+        );
+        let scroll_open: Rect = read_bounds_by_a11y(&app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("chat stream scroll bounds with model picker");
+        let plus_btn_open: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
+            .expect("plus button bounds with model picker");
+        assert!((scroll_open.get_y() - scroll_before.get_y()).abs() <= 0.01);
+        assert!((scroll_open.get_height() - scroll_before.get_height()).abs() <= 0.01);
+        assert!((plus_btn_open.get_y() - plus_btn_before.get_y()).abs() <= 0.01);
+        assert!(read_bounds_by_a11y(&app, "Alpha · alpha-1 · Active").is_some());
+        assert!(read_bounds_by_a11y(&app, "Beta · beta-2").is_some());
+        let gamma_row_rect: Rect = read_bounds_by_a11y(&app, "Gamma · gamma-3")
+            .expect("Gamma model row must appear in picker popover");
+        let open_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            open_rep.get_error_count(),
+            0,
+            "{label} model picker popover UI anomalies: {:?}",
+            open_rep.get_findings()
+        );
+        dispatch_click(
+            &mut app,
+            gamma_row_rect.get_x() + gamma_row_rect.get_width() * 0.5,
+            gamma_row_rect.get_y() + gamma_row_rect.get_height() * 0.5,
+        );
+        let _: usize = settle_motion_frames(&mut app, 12);
+        assert_eq!(
+            state
+                .get_model_store()
+                .get_untracked()
+                .get_active_profile_id(),
+            "p-gamma",
+            "{label}: clicking Gamma row must activate p-gamma"
+        );
+        assert!(
+            read_bounds_by_a11y(&app, menu_a11y).is_none(),
+            "{label}: selecting a model row must immediately close popover"
+        );
+        let gamma_pill_rect: Rect = read_bounds_by_a11y(&app, "Gamma · gamma-3")
+            .expect("composer pill must update to newly selected Gamma model");
+        dispatch_click(
+            &mut app,
+            gamma_pill_rect.get_x() + gamma_pill_rect.get_width() * 0.5,
+            gamma_pill_rect.get_y() + gamma_pill_rect.get_height() * 0.5,
+        );
+        let _: usize = settle_motion_frames(&mut app, 12);
+        assert!(read_bounds_by_a11y(&app, menu_a11y).is_some());
+        assert!(read_bounds_by_a11y(&app, "Gamma · gamma-3 · Active").is_some());
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+        ));
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(
+            read_bounds_by_a11y(&app, menu_a11y).is_none(),
+            "{label}: Escape must dismiss model picker popover"
+        );
+        assert_eq!(
+            state
+                .get_model_store()
+                .get_untracked()
+                .get_active_profile_id(),
+            "p-gamma"
+        );
+        dispatch_click(
+            &mut app,
+            gamma_pill_rect.get_x() + gamma_pill_rect.get_width() * 0.5,
+            gamma_pill_rect.get_y() + gamma_pill_rect.get_height() * 0.5,
+        );
+        let _: usize = settle_motion_frames(&mut app, 12);
+        assert!(read_bounds_by_a11y(&app, menu_a11y).is_some());
+        dispatch_click(&mut app, (width as f32) * 0.5, 110.0);
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(
+            read_bounds_by_a11y(&app, menu_a11y).is_none(),
+            "{label}: clicking outside must dismiss model picker popover"
+        );
+        dispatch_click(
+            &mut app,
+            plus_btn_before.get_x() + plus_btn_before.get_width() * 0.5,
+            plus_btn_before.get_y() + plus_btn_before.get_height() * 0.5,
+        );
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_some());
+        dispatch_click(
+            &mut app,
+            gamma_pill_rect.get_x() + gamma_pill_rect.get_width() * 0.5,
+            gamma_pill_rect.get_y() + gamma_pill_rect.get_height() * 0.5,
+        );
+        let _: usize = settle_motion_frames(&mut app, 10);
+        assert!(read_bounds_by_a11y(&app, menu_a11y).is_some());
+        assert!(
+            read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_none(),
+            "{label}: opening model picker must close plus menu"
+        );
+        let mut many_store: ModelConfigStore = state.get_model_store().get_untracked();
+        for idx in 4u32..=12u32 {
+            let mut extra: ModelProviderProfile = ModelProviderProfile::default();
+            let _: &mut ModelProviderProfile = extra
+                .set_id(format!("p-extra-{idx}"))
+                .set_name(format!("Provider Model Extra {idx} Long Display Title"))
+                .set_model_id(format!("model-extra-{idx}-preview"))
+                .set_base_url("https://example.invalid/v1".to_string());
+            many_store.upsert_profile(extra, false).unwrap();
+        }
+        let _: bool = state.get_model_store().set(many_store);
+        let _: usize = settle_motion_frames(&mut app, 12);
+        let capped_rect: Rect = read_bounds_by_a11y(&app, menu_a11y)
+            .expect("model picker must stay mounted with many models");
+        assert!(
+            capped_rect.get_height() <= cap_h + 2.0,
+            "{label}: model picker height {} exceeded cap {}",
+            capped_rect.get_height(),
+            cap_h
+        );
+        let many_rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            many_rep.get_error_count(),
+            0,
+            "{label} scrollable many-model picker UI anomalies: {:?}",
+            many_rep.get_findings()
+        );
+        let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+        let _: Result<(), io::Error> = fs::remove_dir_all(&home);
     }
 }

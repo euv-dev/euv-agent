@@ -740,3 +740,33 @@ fn mcp_bridge_cold_cache_reads_codex_toml_without_scanning_rules() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn plugin_command_result_i18n_payload_roundtrip_and_legacy_serde_default() {
+    let mut res: PluginCommandResult =
+        PluginCommandResult::new(true, "Queued `ls` in Terminal (`auto_safe`).".to_string());
+    assert_eq!(res.i18n_key_ref(), None);
+    assert!(res.get_i18n_args().is_empty());
+    let _: &mut PluginCommandResult = res.set_i18n_payload(
+        "plugin_reply.term_queued",
+        &[("cmd", "ls"), ("mode", "auto_safe")],
+    );
+    assert_eq!(res.i18n_key_ref(), Some("plugin_reply.term_queued"));
+    assert_eq!(
+        res.get_i18n_args(),
+        &vec![
+            ("cmd".to_string(), "ls".to_string()),
+            ("mode".to_string(), "auto_safe".to_string()),
+        ]
+    );
+    let serialized: String = to_string(&res).unwrap();
+    let roundtrip: PluginCommandResult = from_str::<PluginCommandResult>(&serialized).unwrap();
+    assert_eq!(roundtrip, res);
+    let legacy_json: &str =
+        r#"{"ok":true,"markdown":"Legacy third-party reply","blocks":[],"focus_view_id":null}"#;
+    let legacy: PluginCommandResult = from_str::<PluginCommandResult>(legacy_json).unwrap();
+    assert!(legacy.get_ok());
+    assert_eq!(legacy.get_markdown(), "Legacy third-party reply");
+    assert_eq!(legacy.i18n_key_ref(), None);
+    assert!(legacy.get_i18n_args().is_empty());
+}

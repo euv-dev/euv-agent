@@ -67,8 +67,8 @@ use {
     },
     euv_agent_protocol::*,
     euv_agent_runtime::{
-        AnalyticsStore, AsyncSubAgentScheduler, EngramMemoryIndex, EngramRecallHit,
-        GroundedPreCheckResult, GroundedVerdictKind, PaletteSparseMatcher,
+        AnalyticsStore, AsyncSubAgentScheduler, BrainConfig, ComputeMode, EngramMemoryIndex,
+        EngramRecallHit, GroundedPreCheckResult, GroundedVerdictKind, PaletteSparseMatcher,
         SUBAGENTS_CONFIG_FILE_NAME, SparseBackendKind, SparseSearchHit, VoiceEngineHandle,
     },
     lombok_macros::{Data, Getter, New},

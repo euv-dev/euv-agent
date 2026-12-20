@@ -97,7 +97,11 @@ impl AgentPlugin for CoreChatPlugin {
                 );
                 let _: &mut PluginCommandResult = res
                     .set_blocks(vec![block])
-                    .set_focus_view_id(Some(VIEW_ID_CORE_CHAT.to_string()));
+                    .set_focus_view_id(Some(VIEW_ID_CORE_CHAT.to_string()))
+                    .set_i18n_payload(
+                        I18N_PLUGIN_REPLY_CHAT_STATUS,
+                        &[(I18N_ARG_WS, ws_name.as_str()), (I18N_ARG_MODE, perm)],
+                    );
                 Some(res)
             }
             CMD_CLEAR => Some(make_callout_result(
@@ -114,13 +118,17 @@ impl AgentPlugin for CoreChatPlugin {
                 } else {
                     args
                 };
-                Some(make_callout_result(
-                    true,
-                    format!("Started new conversation thread: `{title}`."),
-                    CALLOUT_NEW_TITLE,
-                    format!("Thread `{title}` initialized."),
-                    DynamicTone::Success,
-                    Some(VIEW_ID_CORE_CHAT),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Started new conversation thread: `{title}`."),
+                        CALLOUT_NEW_TITLE,
+                        format!("Thread `{title}` initialized."),
+                        DynamicTone::Success,
+                        Some(VIEW_ID_CORE_CHAT),
+                    ),
+                    I18N_PLUGIN_REPLY_CHAT_NEW_THREAD,
+                    &[(I18N_ARG_LABEL, title)],
                 ))
             }
             CMD_COMPACT => {
@@ -129,13 +137,17 @@ impl AgentPlugin for CoreChatPlugin {
                 } else {
                     args
                 };
-                Some(make_callout_result(
-                    true,
-                    format!("Compacting context focusing on `{focus}`."),
-                    CALLOUT_COMPACT_TITLE,
-                    format!("Compaction target: {focus}"),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_CORE_CHAT),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Compacting context focusing on `{focus}`."),
+                        CALLOUT_COMPACT_TITLE,
+                        format!("Compaction target: {focus}"),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_CORE_CHAT),
+                    ),
+                    I18N_PLUGIN_REPLY_CHAT_COMPACT_FOCUS,
+                    &[(I18N_ARG_TEXT, focus)],
                 ))
             }
             _ => None,

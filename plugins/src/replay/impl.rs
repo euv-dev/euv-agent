@@ -487,29 +487,39 @@ impl AgentPlugin for ReplayPlugin {
                     let rebuilt: EngramMemoryIndex =
                         rebuild_replay_engram_index(self.get_spans(), self.get_evals());
                     let _: &mut Self = self.set_engram_index(rebuilt);
-                    return Some(make_callout_result(
-                        true,
-                        format!("Cleared execution replay ledger (`{VIEW_ID_REPLAY}`)."),
-                        CALLOUT_REPLAY_TITLE,
-                        REPLAY_CLEARED_MSG.to_string(),
-                        DynamicTone::Neutral,
-                        Some(VIEW_ID_REPLAY),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            true,
+                            format!("Cleared execution replay ledger (`{VIEW_ID_REPLAY}`)."),
+                            CALLOUT_REPLAY_TITLE,
+                            REPLAY_CLEARED_MSG.to_string(),
+                            DynamicTone::Neutral,
+                            Some(VIEW_ID_REPLAY),
+                        ),
+                        I18N_PLUGIN_REPLY_REPLAY_CLEARED,
+                        &[],
                     ));
                 }
                 let blocks: Vec<DynamicUiBlock> = self.build_replay_blocks(args);
                 let count: usize = self.get_spans().len();
+                let count_str: String = count.to_string();
                 let mut res: PluginCommandResult = PluginCommandResult::new(
                     true,
                     format!("Session replay ledger contains {count} recorded audit span(s)."),
                 );
                 let _: &mut PluginCommandResult = res
                     .set_blocks(blocks)
-                    .set_focus_view_id(Some(VIEW_ID_REPLAY.to_string()));
+                    .set_focus_view_id(Some(VIEW_ID_REPLAY.to_string()))
+                    .set_i18n_payload(
+                        I18N_PLUGIN_REPLY_REPLAY_COUNT,
+                        &[(I18N_ARG_COUNT, count_str.as_str())],
+                    );
                 Some(res)
             }
             CMD_EVALS => {
                 let mut parts: SplitWhitespace<'_> = args.split_whitespace();
                 let sub: &str = parts.next().unwrap_or("");
+                let mut recorded_eval: Option<(String, String)> = None;
                 if sub.eq_ignore_ascii_case(SUBCMD_REPLAY_CLEAR) {
                     self.get_mut_evals().clear();
                     let rebuilt: EngramMemoryIndex =
@@ -517,23 +527,31 @@ impl AgentPlugin for ReplayPlugin {
                     let _: &mut Self = self.set_engram_index(rebuilt);
                 } else if sub.eq_ignore_ascii_case(SUBCMD_EVALS_ADD) {
                     let Some(suite) = parts.next() else {
-                        return Some(make_callout_result(
-                            false,
-                            format!("Usage: `{CMD_EVALS_USAGE}`"),
-                            CALLOUT_REPLAY_TITLE,
-                            format!("Missing eval suite name. Usage: {CMD_EVALS_USAGE}"),
-                            DynamicTone::Warning,
-                            Some(VIEW_ID_REPLAY),
+                        return Some(with_plugin_i18n(
+                            make_callout_result(
+                                false,
+                                format!("Usage: `{CMD_EVALS_USAGE}`"),
+                                CALLOUT_REPLAY_TITLE,
+                                format!("Missing eval suite name. Usage: {CMD_EVALS_USAGE}"),
+                                DynamicTone::Warning,
+                                Some(VIEW_ID_REPLAY),
+                            ),
+                            I18N_PLUGIN_REPLY_USAGE,
+                            &[(I18N_ARG_CMD, CMD_EVALS_USAGE)],
                         ));
                     };
                     let Some(score) = parts.next().and_then(|s: &str| s.parse::<f32>().ok()) else {
-                        return Some(make_callout_result(
-                            false,
-                            format!("Usage: `{CMD_EVALS_USAGE}`"),
-                            CALLOUT_REPLAY_TITLE,
-                            format!("Missing numeric score (0..100). Usage: {CMD_EVALS_USAGE}"),
-                            DynamicTone::Warning,
-                            Some(VIEW_ID_REPLAY),
+                        return Some(with_plugin_i18n(
+                            make_callout_result(
+                                false,
+                                format!("Usage: `{CMD_EVALS_USAGE}`"),
+                                CALLOUT_REPLAY_TITLE,
+                                format!("Missing numeric score (0..100). Usage: {CMD_EVALS_USAGE}"),
+                                DynamicTone::Warning,
+                                Some(VIEW_ID_REPLAY),
+                            ),
+                            I18N_PLUGIN_REPLY_USAGE,
+                            &[(I18N_ARG_CMD, CMD_EVALS_USAGE)],
                         ));
                     };
                     let note_text: String = parts.collect::<Vec<&str>>().join(" ");
@@ -542,7 +560,9 @@ impl AgentPlugin for ReplayPlugin {
                     } else {
                         note_text
                     };
-                    let _: EvalScoreRecord = self.record_eval(suite.to_string(), score, note);
+                    let rec: EvalScoreRecord = self.record_eval(suite.to_string(), score, note);
+                    recorded_eval =
+                        Some((rec.get_suite().clone(), format!("{:.1}", rec.get_score())));
                 }
                 let blocks: Vec<DynamicUiBlock> = self.build_evals_blocks();
                 let (mean_score, pass_rate): (f32, f32) = compute_eval_summary(self.get_evals());
@@ -558,6 +578,15 @@ impl AgentPlugin for ReplayPlugin {
                 let _: &mut PluginCommandResult = res
                     .set_blocks(blocks)
                     .set_focus_view_id(Some(VIEW_ID_REPLAY.to_string()));
+                if let Some((suite_name, score_str)) = recorded_eval {
+                    let _: &mut PluginCommandResult = res.set_i18n_payload(
+                        I18N_PLUGIN_REPLY_REPLAY_EVAL_RECORDED,
+                        &[
+                            (I18N_ARG_NAME, suite_name.as_str()),
+                            (I18N_ARG_VALUE, score_str.as_str()),
+                        ],
+                    );
+                }
                 Some(res)
             }
             _ => None,

@@ -217,6 +217,27 @@ pub(crate) fn make_callout_result(
     res
 }
 
+/// Attaches structured localization metadata (`i18n_key` and placeholder pairs) to `res` while keeping its English fallback text intact.
+///
+/// # Arguments
+///
+/// - `PluginCommandResult` - Command result carrying English fallback text and blocks.
+/// - `&str` - Canonical `plugin_reply.*` localization key.
+/// - `&[(&str, &str)]` - Ordered `(placeholder_name, value)` interpolation pairs.
+///
+/// # Returns
+///
+/// - `PluginCommandResult` - Updated command result with structured localization payload.
+#[must_use]
+pub(crate) fn with_plugin_i18n(
+    mut res: PluginCommandResult,
+    key: &str,
+    pairs: &[(&str, &str)],
+) -> PluginCommandResult {
+    let _: &mut PluginCommandResult = res.set_i18n_payload(key, pairs);
+    res
+}
+
 /// Returns a canonical snake-case string label for `mode`.
 ///
 /// # Arguments

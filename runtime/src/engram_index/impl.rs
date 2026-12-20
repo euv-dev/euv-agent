@@ -12,18 +12,42 @@ impl Default for SparseIndexRouter {
     }
 }
 
-/// Thin delegation methods for [`SparseIndexRouter`] over [`TextSparseRouter`] and [`WgpuSdrAccelerator`].
+/// Thin delegation methods for [`SparseIndexRouter`] over [`TextSparseRouter`].
 impl SparseIndexRouter {
-    /// Creates an empty [`SparseIndexRouter`] backed by [`TextSparseRouter`].
+    /// Creates an empty [`SparseIndexRouter`] backed by [`TextSparseRouter`] with [`SparseComputeMode::Auto`].
     ///
     /// # Returns
     ///
     /// - `Self` - Newly initialized router with zero entries.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            inner: TextSparseRouter::new(),
-        }
+        Self::with_compute_mode(SparseComputeMode::Auto)
+    }
+
+    /// Creates an empty [`SparseIndexRouter`] configured with the requested [`SparseComputeMode`].
+    ///
+    /// # Arguments
+    ///
+    /// - `SparseComputeMode` - Startup execution mode (`Auto`, `CpuSingle`, `Cpu`, or `Gpu`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Newly initialized router using `mode`.
+    #[must_use]
+    pub fn with_compute_mode(mode: SparseComputeMode) -> Self {
+        let config: TextSparseRouterConfig = TextSparseRouterConfig::with_mode(mode);
+        let inner: TextSparseRouter = TextSparseRouter::with_config(config).unwrap_or_default();
+        Self { inner }
+    }
+
+    /// Returns the active [`SparseComputeMode`] configured on this router.
+    ///
+    /// # Returns
+    ///
+    /// - `SparseComputeMode` - Configured CPU/GPU execution mode.
+    #[must_use]
+    pub fn compute_mode(&self) -> SparseComputeMode {
+        self.get_inner().get_dispatch_policy().get_compute_mode()
     }
 
     /// Inserts or replaces the sparse SDR representation associated with `id`.
@@ -90,7 +114,7 @@ impl SparseIndexRouter {
         self.get_inner().query(query_text, min_overlap, top_k)
     }
 
-    /// Evaluates a batch of text queries via [`WgpuSdrAccelerator::query_text_batch_shared`] with automatic cross-platform CPU fallback.
+    /// Evaluates a batch of text queries via [`TextSparseRouter::query_batch`] with automatic desktop GPU and cross-platform CPU fallback.
     ///
     /// # Arguments
     ///
@@ -108,7 +132,7 @@ impl SparseIndexRouter {
         min_overlap: u16,
         top_k: usize,
     ) -> (Vec<Vec<SparseSearchHit>>, SparseBackendKind) {
-        WgpuSdrAccelerator::query_text_batch_shared(self.get_inner(), queries, min_overlap, top_k)
+        self.get_inner().query_batch(queries, min_overlap, top_k)
     }
 }
 
@@ -126,16 +150,33 @@ impl Default for PaletteSparseMatcher {
 
 /// Thin delegation methods for [`PaletteSparseMatcher`] over [`AliasRouter`].
 impl PaletteSparseMatcher {
-    /// Creates an empty [`PaletteSparseMatcher`] pre-loaded with [`PALETTE_BILINGUAL_ALIASES`].
+    /// Creates an empty [`PaletteSparseMatcher`] with [`SparseComputeMode::Auto`] pre-loaded with [`PALETTE_BILINGUAL_ALIASES`].
     ///
     /// # Returns
     ///
     /// - `Self` - Newly initialized command palette matcher.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            inner: AliasRouter::with_aliases(PALETTE_BILINGUAL_ALIASES),
+        Self::with_compute_mode(SparseComputeMode::Auto)
+    }
+
+    /// Creates an empty [`PaletteSparseMatcher`] configured with `mode` and pre-loaded with [`PALETTE_BILINGUAL_ALIASES`].
+    ///
+    /// # Arguments
+    ///
+    /// - `SparseComputeMode` - Startup execution mode (`Auto`, `CpuSingle`, `Cpu`, or `Gpu`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Newly initialized command palette matcher using `mode`.
+    #[must_use]
+    pub fn with_compute_mode(mode: SparseComputeMode) -> Self {
+        let config: TextSparseRouterConfig = TextSparseRouterConfig::with_mode(mode);
+        let mut inner: AliasRouter = AliasRouter::with_config(config).unwrap_or_default();
+        for &(trigger, expansion) in PALETTE_BILINGUAL_ALIASES {
+            inner.add_alias(trigger, expansion);
         }
+        Self { inner }
     }
 
     /// Registers or updates a command palette entry with bilingual alias expansion.

@@ -166,6 +166,31 @@ fn detect_wasm_browser_locale() -> Option<AppLocale> {
     parse_locale_tag(&lang)
 }
 
+/// Returns `true` when `raw` explicitly specifies the POSIX `"C"` or `"POSIX"` locale tag.
+///
+/// # Arguments
+///
+/// - `&str` - Raw environment locale tag such as `"C"`, `"C.UTF-8"`, or `"POSIX"`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `raw` represents the explicit POSIX `"C"` or `"POSIX"` locale.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn is_posix_c_locale_tag(raw: &str) -> bool {
+    let trimmed: &str = raw.trim().trim_matches(['"', '\'', ',', '(', ')']);
+    if trimmed.is_empty() {
+        return false;
+    }
+    let without_encoding: &str = trimmed.split('.').next().unwrap_or(trimmed);
+    let without_modifier: &str = without_encoding
+        .split('@')
+        .next()
+        .unwrap_or(without_encoding);
+    let normalized: String = without_modifier.trim().to_ascii_lowercase();
+    normalized == I18N_LOCALE_C || normalized == I18N_LOCALE_POSIX
+}
+
 /// Detects the current host operating system language across macOS, Linux, Windows, Android, and Web.
 ///
 /// # Returns
@@ -182,10 +207,13 @@ pub(crate) fn detect_system_locale() -> AppLocale {
             I18N_ENV_LANG,
         ];
         for key in single_vars {
-            if let Ok(value) = env::var(key)
-                && let Some(locale) = parse_locale_tag(&value)
-            {
-                return locale;
+            if let Ok(value) = env::var(key) {
+                if let Some(locale) = parse_locale_tag(&value) {
+                    return locale;
+                }
+                if is_posix_c_locale_tag(&value) {
+                    return AppLocale::En;
+                }
             }
         }
         if let Ok(list) = env::var(I18N_ENV_LANGUAGE)
@@ -388,6 +416,7 @@ pub(crate) fn t(locale: AppLocale, key: &str) -> &'static str {
 /// # Returns
 ///
 /// - `&'static str` - Localized string slice or `default_text`.
+#[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> &'static str {
     let resolved: &'static str = t(locale, key);
@@ -398,7 +427,7 @@ pub(crate) fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> 
     }
 }
 
-/// Translates `key` in `locale` and substitutes ordered `(placeholder, value)` pairs.
+/// Translates `key` in `locale` and substitutes ordered `(placeholder, value)` pairs in a single pre-sized pass.
 ///
 /// # Arguments
 ///
@@ -411,10 +440,45 @@ pub(crate) fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> 
 /// - `String` - Localized template string with all provided placeholder tokens replaced.
 #[must_use]
 pub(crate) fn t_replace(locale: AppLocale, key: &str, pairs: &[(&str, &str)]) -> String {
-    let mut rendered: String = t(locale, key).to_string();
-    for (token, value) in pairs {
-        rendered = rendered.replace(token, value);
+    let template: &str = t(locale, key);
+    if pairs.is_empty() {
+        return template.to_string();
     }
+    let all_braced: bool = pairs
+        .iter()
+        .all(|(token, _): &(&str, &str)| token.starts_with('{') && token.len() >= 2);
+    if !all_braced {
+        let mut rendered: String = template.to_string();
+        for (token, value) in pairs {
+            rendered = rendered.replace(token, value);
+        }
+        return rendered;
+    }
+    let extra_cap: usize = pairs
+        .iter()
+        .map(|(token, value): &(&str, &str)| value.len().saturating_sub(token.len()))
+        .sum();
+    let mut rendered: String = String::with_capacity(template.len().saturating_add(extra_cap));
+    let mut rest: &str = template;
+    while let Some(brace_pos) = rest.find('{') {
+        rendered.push_str(&rest[..brace_pos]);
+        rest = &rest[brace_pos..];
+        let mut matched: Option<(usize, &str)> = None;
+        for &(token, value) in pairs {
+            if rest.starts_with(token) {
+                matched = Some((token.len(), value));
+                break;
+            }
+        }
+        if let Some((tok_len, value)) = matched {
+            rendered.push_str(value);
+            rest = &rest[tok_len..];
+        } else {
+            rendered.push('{');
+            rest = &rest[1..];
+        }
+    }
+    rendered.push_str(rest);
     rendered
 }
 
@@ -689,4 +753,368 @@ pub(crate) fn localized_weekday_label(locale: AppLocale, day_index: usize) -> &'
         _ => I18N_KEY_ANALYTICS_WEEKDAY_SUN,
     };
     t(locale, key)
+}
+
+/// Resolves the localized display name for a built-in voice model specification.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&BuiltInVoiceModelSpec` - Built-in TTS or STT model specification.
+///
+/// # Returns
+///
+/// - `String` - Localized display title for known built-in voice models, or the spec's name otherwise.
+#[must_use]
+pub(crate) fn localized_voice_model_name(
+    locale: AppLocale,
+    spec: &BuiltInVoiceModelSpec,
+) -> String {
+    let key: Option<&str> = match spec.get_id().as_str() {
+        VOICE_MODEL_ID_BREEZE2_TW => Some(I18N_KEY_VOICE_MODEL_BREEZE2_TW_NAME),
+        VOICE_MODEL_ID_KOKORO_V1 => Some(I18N_KEY_VOICE_MODEL_KOKORO_V1_NAME),
+        VOICE_MODEL_ID_PIPER_ZH => Some(I18N_KEY_VOICE_MODEL_PIPER_ZH_NAME),
+        VOICE_MODEL_ID_PIPER_EN => Some(I18N_KEY_VOICE_MODEL_PIPER_EN_NAME),
+        VOICE_MODEL_ID_MATCHA_ZH_EN => Some(I18N_KEY_VOICE_MODEL_MATCHA_ZH_EN_NAME),
+        VOICE_MODEL_ID_API_TTS => Some(I18N_KEY_VOICE_MODEL_API_TTS_NAME),
+        VOICE_MODEL_ID_SYSTEM_NATIVE => Some(I18N_KEY_VOICE_MODEL_SYSTEM_NATIVE_NAME),
+        VOICE_MODEL_ID_SENSEVOICE_SMALL => Some(I18N_KEY_VOICE_MODEL_SENSEVOICE_SMALL_NAME),
+        VOICE_MODEL_ID_WHISPER_TINY => Some(I18N_KEY_VOICE_MODEL_WHISPER_TINY_NAME),
+        VOICE_MODEL_ID_WHISPER_BASE => Some(I18N_KEY_VOICE_MODEL_WHISPER_BASE_NAME),
+        VOICE_MODEL_ID_WHISPER_SMALL => Some(I18N_KEY_VOICE_MODEL_WHISPER_SMALL_NAME),
+        VOICE_MODEL_ID_API_STT => Some(I18N_KEY_VOICE_MODEL_API_STT_NAME),
+        _ => None,
+    };
+    if let Some(lookup_key) = key {
+        let translated: &str = t(locale, lookup_key);
+        if !translated.is_empty() {
+            return translated.to_string();
+        }
+    }
+    spec.get_name().clone()
+}
+
+/// Resolves the localized description for a built-in voice model specification.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&BuiltInVoiceModelSpec` - Built-in TTS or STT model specification.
+///
+/// # Returns
+///
+/// - `String` - Localized model description for known built-in voice models, or the spec's description otherwise.
+#[must_use]
+pub(crate) fn localized_voice_model_desc(
+    locale: AppLocale,
+    spec: &BuiltInVoiceModelSpec,
+) -> String {
+    let key: Option<&str> = match spec.get_id().as_str() {
+        VOICE_MODEL_ID_BREEZE2_TW => Some(I18N_KEY_VOICE_MODEL_BREEZE2_TW_DESC),
+        VOICE_MODEL_ID_KOKORO_V1 => Some(I18N_KEY_VOICE_MODEL_KOKORO_V1_DESC),
+        VOICE_MODEL_ID_PIPER_ZH => Some(I18N_KEY_VOICE_MODEL_PIPER_ZH_DESC),
+        VOICE_MODEL_ID_PIPER_EN => Some(I18N_KEY_VOICE_MODEL_PIPER_EN_DESC),
+        VOICE_MODEL_ID_MATCHA_ZH_EN => Some(I18N_KEY_VOICE_MODEL_MATCHA_ZH_EN_DESC),
+        VOICE_MODEL_ID_API_TTS => Some(I18N_KEY_VOICE_MODEL_API_TTS_DESC),
+        VOICE_MODEL_ID_SYSTEM_NATIVE => Some(I18N_KEY_VOICE_MODEL_SYSTEM_NATIVE_DESC),
+        VOICE_MODEL_ID_SENSEVOICE_SMALL => Some(I18N_KEY_VOICE_MODEL_SENSEVOICE_SMALL_DESC),
+        VOICE_MODEL_ID_WHISPER_TINY => Some(I18N_KEY_VOICE_MODEL_WHISPER_TINY_DESC),
+        VOICE_MODEL_ID_WHISPER_BASE => Some(I18N_KEY_VOICE_MODEL_WHISPER_BASE_DESC),
+        VOICE_MODEL_ID_WHISPER_SMALL => Some(I18N_KEY_VOICE_MODEL_WHISPER_SMALL_DESC),
+        VOICE_MODEL_ID_API_STT => Some(I18N_KEY_VOICE_MODEL_API_STT_DESC),
+        _ => None,
+    };
+    if let Some(lookup_key) = key {
+        let translated: &str = t(locale, lookup_key);
+        if !translated.is_empty() {
+            return translated.to_string();
+        }
+    }
+    spec.get_description().clone()
+}
+
+/// Resolves the localized footprint chip text for a voice model size badge.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&str` - Raw size label from [`BuiltInVoiceModelSpec`] (such as `"Cloud API"`, `"Built-in"`, or `"326 MB"`).
+///
+/// # Returns
+///
+/// - `String` - Localized chip label for non-numeric markers, or the raw size string for byte sizes.
+#[must_use]
+pub(crate) fn localized_voice_model_size_chip(locale: AppLocale, size_label: &str) -> String {
+    if size_label.eq_ignore_ascii_case(I18N_VOICE_SIZE_CLOUD_API_MARKER) {
+        return t(locale, I18N_KEY_VOICE_SIZE_CLOUD_API).to_string();
+    }
+    if size_label.eq_ignore_ascii_case(I18N_VOICE_SIZE_BUILTIN_MARKER) {
+        return t(locale, I18N_KEY_VOICE_SIZE_BUILTIN).to_string();
+    }
+    size_label.to_string()
+}
+
+/// Formats a scheduled task recurrence interval in seconds using the active UI locale.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `u64` - Recurrence interval in seconds.
+///
+/// # Returns
+///
+/// - `String` - Localized recurrence interval label such as `"Every 5m"`.
+#[must_use]
+pub(crate) fn localized_schedule_interval(locale: AppLocale, interval_secs: u64) -> String {
+    let (key, count_val): (&str, u64) = if interval_secs >= I18N_SCHED_SECS_PER_HOUR
+        && interval_secs.is_multiple_of(I18N_SCHED_SECS_PER_HOUR)
+    {
+        (
+            I18N_KEY_COMMON_EVERY_HOURS,
+            interval_secs / I18N_SCHED_SECS_PER_HOUR,
+        )
+    } else if interval_secs >= I18N_SCHED_SECS_PER_MIN
+        && interval_secs.is_multiple_of(I18N_SCHED_SECS_PER_MIN)
+    {
+        (
+            I18N_KEY_COMMON_EVERY_MINUTES,
+            interval_secs / I18N_SCHED_SECS_PER_MIN,
+        )
+    } else {
+        (I18N_KEY_COMMON_EVERY_SECONDS, interval_secs)
+    };
+    let count_text: String = count_val.to_string();
+    t_replace(locale, key, &[(I18N_PH_COUNT, count_text.as_str())])
+}
+
+/// Decodes a packed `euv` updater numeric version code into a `major.minor.patch` string.
+///
+/// # Arguments
+///
+/// - `u64` - Packed numeric version code encoded as `major * 1_000_000 + minor * 1_000 + patch`.
+///
+/// # Returns
+///
+/// - `String` - Dotted semantic version string such as `"0.6.25"`.
+#[must_use]
+pub(crate) fn i18n_format_packed_version_code(code: u64) -> String {
+    let major: u64 = code / I18N_PACKED_VER_MAJOR_DIV;
+    let minor: u64 = (code / I18N_PACKED_VER_MINOR_DIV) % I18N_PACKED_VER_MINOR_DIV;
+    let patch: u64 = code % I18N_PACKED_VER_MINOR_DIV;
+    format!("{major}.{minor}.{patch}")
+}
+
+/// Translates a raw `euv` updater error message into a localized user-facing string.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&str` - Raw error string produced by the `euv` updater subsystem.
+///
+/// # Returns
+///
+/// - `String` - Localized updater error message, or empty string when `raw` is blank.
+#[must_use]
+pub(crate) fn localized_updater_error(locale: AppLocale, raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    for (pattern, key) in I18N_UPD_ERR_RULES {
+        if trimmed.contains(pattern) {
+            return t(locale, key).to_string();
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix(I18N_UPD_ERR_PAT_INVALID_JSON) {
+        return t_replace(
+            locale,
+            I18N_KEY_SETTINGS_UPD_ERR_INVALID_JSON,
+            &[(I18N_PH_DETAIL, rest.trim())],
+        );
+    }
+    if trimmed.starts_with(I18N_UPD_ERR_PAT_DOWNLOAD_FAILED) {
+        return t_replace(
+            locale,
+            I18N_KEY_SETTINGS_UPD_ERR_DOWNLOAD_FAILED,
+            &[(I18N_PH_DETAIL, trimmed)],
+        );
+    }
+    if trimmed.starts_with(I18N_UPD_ERR_PAT_HTTP) {
+        return t_replace(
+            locale,
+            I18N_KEY_SETTINGS_UPD_ERR_HTTP,
+            &[(I18N_PH_DETAIL, trimmed)],
+        );
+    }
+    t_replace(
+        locale,
+        I18N_KEY_SETTINGS_UPD_ERR_GENERIC,
+        &[(I18N_PH_DETAIL, trimmed)],
+    )
+}
+
+/// Synthesizes a localized status detail summary directly from a [`ReleaseUpdateSnapshot`].
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&ReleaseUpdateSnapshot` - Current `euv` updater state snapshot.
+///
+/// # Returns
+///
+/// - `String` - Localized status summary for Settings and CLI update reports.
+#[must_use]
+pub(crate) fn localized_updater_detail(locale: AppLocale, snap: &ReleaseUpdateSnapshot) -> String {
+    let raw_err: &str = snap.get_error().trim();
+    if !raw_err.is_empty() || snap.get_phase() == ReleaseUpdatePhase::Failed {
+        return localized_updater_error(locale, raw_err);
+    }
+    match snap.get_phase() {
+        ReleaseUpdatePhase::Idle => String::new(),
+        ReleaseUpdatePhase::Checking => {
+            t(locale, I18N_KEY_SETTINGS_UPD_DETAIL_CHECKING).to_string()
+        }
+        ReleaseUpdatePhase::UpToDate => {
+            let ver: &str = snap.get_current_version().trim_start_matches('v');
+            t_replace(
+                locale,
+                I18N_KEY_SETTINGS_UPD_DETAIL_UP_TO_DATE,
+                &[(I18N_PH_VERSION, ver)],
+            )
+        }
+        ReleaseUpdatePhase::Available => {
+            let ver: &str = snap.get_latest_version().trim_start_matches('v');
+            let asset: &str = snap.get_asset_name().trim();
+            if asset.is_empty() {
+                t_replace(
+                    locale,
+                    I18N_KEY_SETTINGS_UPD_DETAIL_AVAILABLE_NO_ASSET,
+                    &[(I18N_PH_VERSION, ver)],
+                )
+            } else {
+                t_replace(
+                    locale,
+                    I18N_KEY_SETTINGS_UPD_DETAIL_AVAILABLE,
+                    &[(I18N_PH_VERSION, ver), (I18N_PH_ASSET, asset)],
+                )
+            }
+        }
+        ReleaseUpdatePhase::Downloading => {
+            let asset: &str = snap.get_asset_name().trim();
+            if asset.is_empty() {
+                t(locale, I18N_KEY_SETTINGS_UPD_PHASE_DOWNLOADING).to_string()
+            } else {
+                t_replace(
+                    locale,
+                    I18N_KEY_SETTINGS_UPD_DETAIL_DOWNLOADING,
+                    &[(I18N_PH_ASSET, asset)],
+                )
+            }
+        }
+        ReleaseUpdatePhase::Verifying => t(locale, I18N_KEY_SETTINGS_UPD_NOTIFY_NOTE).to_string(),
+        ReleaseUpdatePhase::ReadyToInstall => {
+            let ver: &str = snap.get_latest_version().trim_start_matches('v');
+            let asset: &str = snap.get_asset_name().trim();
+            t_replace(
+                locale,
+                I18N_KEY_SETTINGS_UPD_DETAIL_READY,
+                &[(I18N_PH_ASSET, asset), (I18N_PH_VERSION, ver)],
+            )
+        }
+        ReleaseUpdatePhase::Installing => {
+            let asset: &str = snap.get_asset_name().trim();
+            t_replace(
+                locale,
+                I18N_KEY_SETTINGS_UPD_DETAIL_INSTALLING,
+                &[(I18N_PH_ASSET, asset)],
+            )
+        }
+        ReleaseUpdatePhase::AppliedWasm => {
+            let ver: String = if snap.get_wasm_version() > 0 {
+                i18n_format_packed_version_code(snap.get_wasm_version())
+            } else {
+                snap.get_latest_version()
+                    .trim_start_matches('v')
+                    .to_string()
+            };
+            let bytes: String = ReleaseInfo::format_bytes(snap.get_downloaded_bytes());
+            let key: &str = if snap.get_detail().contains(I18N_UPD_WEB_RELOAD_HINT) {
+                I18N_KEY_SETTINGS_UPD_DETAIL_WEB_RELOAD
+            } else {
+                I18N_KEY_SETTINGS_UPD_DETAIL_WASM_STAGED
+            };
+            t_replace(
+                locale,
+                key,
+                &[
+                    (I18N_PH_VERSION, ver.as_str()),
+                    (I18N_PH_BYTES, bytes.as_str()),
+                ],
+            )
+        }
+        ReleaseUpdatePhase::Failed => localized_updater_error(locale, raw_err),
+    }
+}
+
+/// Maps a canonical English `runtime` error message to a localized UI message when recognized.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&str` - Raw canonical error text returned by lower runtime layers.
+///
+/// # Returns
+///
+/// - `String` - Localized error message when a canonical runtime error matches, or `raw` unchanged otherwise.
+#[must_use]
+pub(crate) fn localized_runtime_error(locale: AppLocale, raw: &str) -> String {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    for (pattern, key) in I18N_RT_ERR_RULES {
+        if trimmed.contains(pattern) {
+            return t(locale, key).to_string();
+        }
+    }
+    raw.to_string()
+}
+
+/// Translates a structured plugin reply key with placeholder substitution and third-party fallback.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&str` - Catalog key emitted by a built-in plugin (such as `"plugin_reply.term_queued"`).
+/// - `&[(&str, &str)]` - Placeholder pairs accepting either bare names (`"cmd"`) or braced tokens (`"{cmd}"`).
+/// - `&str` - Fallback Markdown string preserved for third-party or custom plugins.
+///
+/// # Returns
+///
+/// - `String` - Localized plugin reply with placeholders resolved, or `fallback` when the key is unknown.
+#[must_use]
+pub(crate) fn localized_plugin_key(
+    locale: AppLocale,
+    key: &str,
+    pairs: &[(&str, &str)],
+    fallback: &str,
+) -> String {
+    let trimmed_key: &str = key.trim();
+    if trimmed_key.is_empty() {
+        return fallback.to_string();
+    }
+    let template: &'static str = t(locale, trimmed_key);
+    if template.is_empty() {
+        return fallback.to_string();
+    }
+    let mut rendered: String = template.to_string();
+    for (raw_token, value) in pairs {
+        if raw_token.starts_with('{') && raw_token.ends_with('}') {
+            rendered = rendered.replace(raw_token, value);
+        } else {
+            let wrapped: String = format!("{{{raw_token}}}");
+            rendered = rendered.replace(wrapped.as_str(), value);
+        }
+    }
+    rendered
 }

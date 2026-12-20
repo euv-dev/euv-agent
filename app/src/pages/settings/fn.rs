@@ -780,7 +780,7 @@ fn mount_general_tab(
         };
         let sys_btn: NodeId = mount_settings_icon_toggle_btn(
             AppIconGlyph::Cpu,
-            SET_MODE_SYSTEM_A11Y,
+            t(loc, I18N_KEY_SETTINGS_A11Y_MODE_SYSTEM),
             cur_pref == ThemeModePreference::System,
             cur_tok,
             on_sys,
@@ -790,7 +790,7 @@ fn mount_general_tab(
         };
         let light_btn: NodeId = mount_settings_icon_toggle_btn(
             AppIconGlyph::Sun,
-            SET_MODE_LIGHT_A11Y,
+            t(loc, I18N_KEY_SETTINGS_A11Y_MODE_LIGHT),
             cur_pref == ThemeModePreference::Light,
             cur_tok,
             on_light,
@@ -800,7 +800,7 @@ fn mount_general_tab(
         };
         let dark_btn: NodeId = mount_settings_icon_toggle_btn(
             AppIconGlyph::Moon,
-            SET_MODE_DARK_A11Y,
+            t(loc, I18N_KEY_SETTINGS_A11Y_MODE_DARK),
             cur_pref == ThemeModePreference::Dark,
             cur_tok,
             on_dark,
@@ -958,7 +958,10 @@ fn build_settings_update_body(
     let wasm_label: String = if snap.get_wasm_version() == 0 {
         t(loc, I18N_KEY_SETTINGS_UPD_BUILTIN).to_string()
     } else {
-        format!("v{}", snap.get_wasm_version())
+        format!(
+            "v{}",
+            I18nLabels::format_packed_version_code(snap.get_wasm_version())
+        )
     };
     let meta_desc: NodeId = EuvDescriptions::new(
         vec![
@@ -980,23 +983,23 @@ fn build_settings_update_body(
     .mount();
     let phase: ReleaseUpdatePhase = snap.get_phase();
     let mut status_nodes: Vec<NodeId> = Vec::new();
-    let raw_summary: &str = if !snap.get_error().trim().is_empty() {
-        snap.get_error().trim()
+    let localized_summary: String = if !snap.get_error().trim().is_empty() {
+        I18nLabels::localize_updater_error(loc, snap.get_error().trim())
     } else {
-        snap.get_detail().trim()
+        I18nLabels::localize_updater_detail(loc, snap)
     };
     let summary_text: String = if snap.get_sha256_verified() && phase != ReleaseUpdatePhase::Failed
     {
         let verified_lbl: &str = t(loc, I18N_KEY_SETTINGS_UPD_SHA256_OK);
-        if raw_summary.is_empty() {
+        if localized_summary.is_empty() {
             verified_lbl.to_string()
-        } else if raw_summary.contains(verified_lbl) {
-            raw_summary.to_string()
+        } else if localized_summary.contains(verified_lbl) {
+            localized_summary
         } else {
-            format!("{raw_summary} · {verified_lbl}")
+            format!("{localized_summary} · {verified_lbl}")
         }
     } else {
-        raw_summary.to_string()
+        localized_summary
     };
     let summary_style: Style = style! {
         Text::Size(Length::Number(12.5))
@@ -3533,7 +3536,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
             };
             let grant_btn: NodeId = mount_a2a_pill_btn(
                 t(loc, I18N_KEY_SETTINGS_BTN_GRANT_STORAGE).to_string(),
-                SET_A11Y_GRANT_STORAGE.to_string(),
+                t(loc, I18N_KEY_SETTINGS_A11Y_GRANT_STORAGE).to_string(),
                 EuvTone::Primary,
                 SET_A2A_FORM_BTN_H,
                 live_tok,
@@ -4892,7 +4895,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
                 column {
                     style: qr_frame_style
                     role: A11yRole::Image
-                    a11y_label: SET_QR_CANVAS_A11Y.to_string()
+                    a11y_label: t(loc, I18N_KEY_SETTINGS_A11Y_QR_CANVAS).to_string()
                     canvas {
                         style: canvas_style
                         painter: paint_qr
@@ -5070,7 +5073,7 @@ fn mount_pair_with_pc_section(state: &AgentClientState, tokens: ThemeTokens) -> 
         column {
             style: input_row_style
             role: A11yRole::Group
-            a11y_label: SET_PAIR_URI_A11Y.to_string()
+            a11y_label: t(loc, I18N_KEY_SETTINGS_A11Y_PAIR_URI).to_string()
             { uri_input }
         }
     };
@@ -5656,10 +5659,15 @@ fn mount_voice_audio_tab(state: &AgentClientState, tokens: ThemeTokens) -> NodeI
             tokens: tokens
         }
     };
+    let voice_name_placeholder: &str = if v_loc == AppLocale::En {
+        SET_VOICE_PLACEHOLDER_VOICE_NAME
+    } else {
+        t(v_loc, I18N_KEY_SETTINGS_PLACEHOLDER_VOICE_NAME)
+    };
     let voice_name_input: NodeId = view! {
         EuvInput {
             value: voice_name_draft
-            placeholder: SET_VOICE_PLACEHOLDER_VOICE_NAME.to_string()
+            placeholder: voice_name_placeholder.to_string()
             tokens: tokens
         }
     };
@@ -7142,6 +7150,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             Space::Gap(Length::Number(SPACE_SM))
             Layout::Overflow(Overflow::Hidden)
         };
+        let mobile_tab_loc: AppLocale = st_layout.active_locale_untracked();
         vec![view! {
             column {
                 style: mobile_col_style
@@ -7150,7 +7159,7 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                     row {
                         style: mobile_tab_bar_style
                         role: A11yRole::TabList
-                        a11y_label: SET_TAB_BAR_A11Y.to_string()
+                        a11y_label: t(mobile_tab_loc, I18N_KEY_SETTINGS_A11Y_TAB_BAR).to_string()
                         bind_children: build_category_nav
                     }
                     view {

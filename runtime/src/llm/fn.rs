@@ -6263,7 +6263,8 @@ pub(crate) fn connect_live_http_stream(
     let _: io::Result<()> = tcp.set_nodelay(true);
     let _: io::Result<()> =
         tcp.set_read_timeout(Some(Duration::from_millis(LIVE_STREAM_READ_POLL_MS)));
-    let _: io::Result<()> = tcp.set_write_timeout(Some(connect_timeout));
+    let _: io::Result<()> =
+        tcp.set_write_timeout(Some(Duration::from_millis(LIVE_STREAM_WRITE_POLL_MS)));
     if !parsed.is_https {
         return Ok(LiveHttpStream::Plain(tcp));
     }
@@ -6279,6 +6280,141 @@ pub(crate) fn connect_live_http_stream(
     Ok(LiveHttpStream::Tls(Box::new(StreamOwned::new(
         tls_conn, tcp,
     ))))
+}
+
+/// Writes `payload` completely to `writer` in bounded chunks while retrying `Interrupted`, `WouldBlock`, and `TimedOut` up to `idle_timeout` and polling `cancel_flag`.
+///
+/// # Arguments
+///
+/// - `&mut W` - Target writable transport (plain TCP or `rustls::StreamOwned`).
+/// - `&[u8]` - Complete request bytes to transmit.
+/// - `&AtomicBool` - Cooperative cancellation flag checked between chunks and transient retries.
+/// - `Duration` - Maximum stall duration allowed without forward write progress.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - `Ok(())` once all bytes are accepted by `writer`, or a cancellation, timeout, or fatal I/O error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_all_with_cancel<W>(
+    writer: &mut W,
+    payload: &[u8],
+    cancel_flag: &AtomicBool,
+    idle_timeout: Duration,
+) -> io::Result<()>
+where
+    W: Write,
+{
+    let effective_timeout: Duration = if idle_timeout.is_zero() {
+        Duration::from_millis(1)
+    } else {
+        idle_timeout
+    };
+    let mut written: usize = 0;
+    let mut last_progress: Instant = Instant::now();
+    while written < payload.len() {
+        if cancel_flag.load(Ordering::Acquire) {
+            return Err(io::Error::new(ErrorKind::Interrupted, STREAM_ERR_CANCELLED));
+        }
+        let end: usize = written
+            .saturating_add(LIVE_STREAM_WRITE_CHUNK_BYTES)
+            .min(payload.len());
+        let attempt_started: Instant = Instant::now();
+        match writer.write(&payload[written..end]) {
+            Ok(0) => {
+                return Err(io::Error::new(ErrorKind::WriteZero, STREAM_ERR_WRITE_ZERO));
+            }
+            Ok(n) => {
+                written = written.saturating_add(n);
+                last_progress = Instant::now();
+            }
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err)
+                if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut =>
+            {
+                if cancel_flag.load(Ordering::Acquire) {
+                    return Err(io::Error::new(ErrorKind::Interrupted, STREAM_ERR_CANCELLED));
+                }
+                if last_progress.elapsed() >= effective_timeout {
+                    return Err(io::Error::new(
+                        ErrorKind::TimedOut,
+                        STREAM_ERR_WRITE_TIMEOUT,
+                    ));
+                }
+                if attempt_started.elapsed() < Duration::from_millis(1) {
+                    let remaining: Duration =
+                        effective_timeout.saturating_sub(last_progress.elapsed());
+                    let pause: Duration =
+                        remaining.min(Duration::from_millis(LIVE_STREAM_WOULDBLOCK_SLEEP_MS));
+                    if !pause.is_zero() {
+                        sleep(pause);
+                    }
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+/// Flushes buffered bytes on `writer` while retrying `Interrupted`, `WouldBlock`, and `TimedOut` up to `idle_timeout` and polling `cancel_flag`.
+///
+/// # Arguments
+///
+/// - `&mut W` - Target writable transport to drain.
+/// - `&AtomicBool` - Cooperative cancellation flag checked before and between transient retries.
+/// - `Duration` - Maximum flush stall duration before returning `TimedOut`.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - `Ok(())` when flushed completely, or a cancellation, timeout, or fatal I/O error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn flush_with_cancel<W>(
+    writer: &mut W,
+    cancel_flag: &AtomicBool,
+    idle_timeout: Duration,
+) -> io::Result<()>
+where
+    W: Write,
+{
+    let effective_timeout: Duration = if idle_timeout.is_zero() {
+        Duration::from_millis(1)
+    } else {
+        idle_timeout
+    };
+    let flush_started: Instant = Instant::now();
+    loop {
+        if cancel_flag.load(Ordering::Acquire) {
+            return Err(io::Error::new(ErrorKind::Interrupted, STREAM_ERR_CANCELLED));
+        }
+        let attempt_started: Instant = Instant::now();
+        match writer.flush() {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err)
+                if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut =>
+            {
+                if cancel_flag.load(Ordering::Acquire) {
+                    return Err(io::Error::new(ErrorKind::Interrupted, STREAM_ERR_CANCELLED));
+                }
+                if flush_started.elapsed() >= effective_timeout {
+                    return Err(io::Error::new(
+                        ErrorKind::TimedOut,
+                        STREAM_ERR_WRITE_TIMEOUT,
+                    ));
+                }
+                if attempt_started.elapsed() < Duration::from_millis(1) {
+                    let remaining: Duration =
+                        effective_timeout.saturating_sub(flush_started.elapsed());
+                    let pause: Duration =
+                        remaining.min(Duration::from_millis(LIVE_STREAM_WOULDBLOCK_SLEEP_MS));
+                    if !pause.is_zero() {
+                        sleep(pause);
+                    }
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 /// Reads an HTTP/1.1 response status code and lowercase header map, skipping intermediate `1xx` responses.
@@ -6434,12 +6570,24 @@ where
         }
         req_head.extend_from_slice(b"\r\n");
         req_head.extend_from_slice(req_bytes);
-        stream
-            .write_all(&req_head)
-            .map_err(|err: io::Error| format!("write LLM request failed: {err}"))?;
-        stream
-            .flush()
-            .map_err(|err: io::Error| format!("flush LLM request failed: {err}"))?;
+        let write_timeout: Duration =
+            connect_timeout.max(Duration::from_secs(LIVE_STREAM_WRITE_TIMEOUT_SECS));
+        write_all_with_cancel(&mut stream, &req_head, cancel_flag, write_timeout).map_err(
+            |err: io::Error| {
+                if cancel_flag.load(Ordering::Acquire) {
+                    STREAM_ERR_CANCELLED.to_string()
+                } else {
+                    format!("write LLM request failed: {err}")
+                }
+            },
+        )?;
+        flush_with_cancel(&mut stream, cancel_flag, write_timeout).map_err(|err: io::Error| {
+            if cancel_flag.load(Ordering::Acquire) {
+                STREAM_ERR_CANCELLED.to_string()
+            } else {
+                format!("flush LLM request failed: {err}")
+            }
+        })?;
         let cancel_reader: CancelAwareStreamReader<'_, LiveHttpStream> = CancelAwareStreamReader {
             inner: stream,
             cancel_flag,

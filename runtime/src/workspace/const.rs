@@ -154,3 +154,12 @@ pub const WORKSPACE_GIT_IGNORED_FLAG: &str = "--ignored=matching";
 
 /// Git flag expanding untracked directories to individual file paths.
 pub const WORKSPACE_GIT_UNTRACKED_FLAG: &str = "-uall";
+
+/// Leading byte sample cap inspected when detecting binary workspace files.
+pub(crate) const WORKSPACE_BINARY_SNIFF_SAMPLE_BYTES: usize = 8_192;
+
+/// Minimum percentage of non-whitespace ASCII control bytes marking a file as binary.
+pub(crate) const WORKSPACE_BINARY_CONTROL_RATIO_PCT: usize = 10;
+
+/// Minimum combined percentage of control and invalid UTF-8 bytes marking a file as binary.
+pub(crate) const WORKSPACE_BINARY_NON_TEXT_RATIO_PCT: usize = 30;

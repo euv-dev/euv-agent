@@ -17,6 +17,9 @@ pub(crate) const CONFIG_STORE_CORRUPT_SEGMENT: &str = ".corrupt.";
 pub(crate) const CONFIG_STORE_BAK_SUFFIX: &str = ".bak";
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) const CONFIG_STORE_SWAP_BAK_SEGMENT: &str = ".bak.";
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const LEGACY_MODELS_FILE_NAME: &str = "models.json";
 
 #[cfg(not(target_arch = "wasm32"))]

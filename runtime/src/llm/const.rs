@@ -1610,6 +1610,22 @@ pub(crate) const JKEY_RESULT_COUNT: &str = "count";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const LIVE_STREAM_READ_POLL_MS: u64 = 250;
 
+/// Short socket write timeout slice in milliseconds allowing responsive cancellation polling during TLS handshakes and large uploads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LIVE_STREAM_WRITE_POLL_MS: u64 = 250;
+
+/// Minimum idle-stall deadline in seconds allowed while completing a TLS handshake and transmitting large LLM request payloads.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LIVE_STREAM_WRITE_TIMEOUT_SECS: u64 = 60;
+
+/// Maximum plaintext chunk size in bytes per write iteration (matches the 16 KiB TLS 1.3 record ceiling for responsive cancel checks).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LIVE_STREAM_WRITE_CHUNK_BYTES: usize = 16 * 1024;
+
+/// Short sleep backoff in milliseconds applied only when `WouldBlock` returns immediately from a non-blocking transport.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const LIVE_STREAM_WOULDBLOCK_SLEEP_MS: u64 = 5;
+
 /// Maximum cumulative HTTP response header section size in bytes accepted by the live SSE transport.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const LIVE_STREAM_MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -1697,6 +1713,14 @@ pub(crate) const STREAM_ERR_CANCELLED: &str = "LLM stream cancelled";
 /// Error diagnostic when an in-flight live LLM stream exceeds its idle read timeout.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const STREAM_ERR_IDLE_TIMEOUT: &str = "LLM stream idle timeout exceeded";
+
+/// Error diagnostic when transmitting or flushing an HTTP/TLS request exceeds its idle write timeout.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_ERR_WRITE_TIMEOUT: &str = "LLM request write timed out";
+
+/// Error diagnostic when a writable transport reports zero bytes accepted before request transmission completes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STREAM_ERR_WRITE_ZERO: &str = "stream closed before request write completed";
 
 /// Parameter description for `read_file.start_line`.
 #[cfg(not(target_arch = "wasm32"))]

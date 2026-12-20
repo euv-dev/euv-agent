@@ -114,34 +114,46 @@ impl AgentPlugin for PeerBridgePlugin {
             }
             CMD_CONNECT => {
                 if args.is_empty() {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Usage: `{CMD_CONNECT_USAGE}`"),
-                        CALLOUT_PEER_TITLE,
-                        format!("Missing peer address. Usage: {CMD_CONNECT_USAGE}"),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Usage: `{CMD_CONNECT_USAGE}`"),
+                            CALLOUT_PEER_TITLE,
+                            format!("Missing peer address. Usage: {CMD_CONNECT_USAGE}"),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_CONNECT_USAGE)],
                     ));
                 }
                 let _: &mut Self = self.set_connected(true).set_endpoint(args.to_string());
-                Some(make_callout_result(
-                    true,
-                    format!("Connected peer bridge to `{args}`."),
-                    CALLOUT_PEER_TITLE,
-                    format!("Remote session active: {args}"),
-                    DynamicTone::Success,
-                    Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Connected peer bridge to `{args}`."),
+                        CALLOUT_PEER_TITLE,
+                        format!("Remote session active: {args}"),
+                        DynamicTone::Success,
+                        Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                    ),
+                    I18N_PLUGIN_REPLY_PEER_CONNECTED,
+                    &[(I18N_ARG_TARGET, args)],
                 ))
             }
             CMD_DISCONNECT => {
                 let _: &mut Self = self.set_connected(false).set_endpoint(String::new());
-                Some(make_callout_result(
-                    true,
-                    format!("Peer bridge `{STATUS_DISCONNECTED}`."),
-                    CALLOUT_PEER_TITLE,
-                    format!("Peer session {STATUS_DISCONNECTED}. Background polling paused."),
-                    DynamicTone::Neutral,
-                    Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Peer bridge `{STATUS_DISCONNECTED}`."),
+                        CALLOUT_PEER_TITLE,
+                        format!("Peer session {STATUS_DISCONNECTED}. Background polling paused."),
+                        DynamicTone::Neutral,
+                        Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                    ),
+                    I18N_PLUGIN_REPLY_PEER_DISCONNECTED,
+                    &[],
                 ))
             }
             CMD_PEERS => {
@@ -155,13 +167,17 @@ impl AgentPlugin for PeerBridgePlugin {
                 } else {
                     self.get_endpoint().as_str()
                 };
-                Some(make_callout_result(
-                    true,
-                    format!("Peer bridge status: `{status}` (`{ep}`)."),
-                    CALLOUT_PEER_TITLE,
-                    format!("Status: {status} · Endpoint: {ep}"),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Peer bridge status: `{status}` (`{ep}`)."),
+                        CALLOUT_PEER_TITLE,
+                        format!("Status: {status} · Endpoint: {ep}"),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS),
+                    ),
+                    I18N_PLUGIN_REPLY_PEER_STATUS,
+                    &[(I18N_ARG_STATE, status), (I18N_ARG_TARGET, ep)],
                 ))
             }
             _ => None,

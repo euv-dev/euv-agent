@@ -867,30 +867,13 @@ pub(crate) fn load_paired_pcs(path: &Path) -> PairedPcStore {
 /// - `Result<(), String>` - `Ok(())` on durable atomic rename or error diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_paired_pcs(path: &Path, store: &PairedPcStore) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|err: io::Error| format!("create paired PCs dir failed: {err}"))?;
-    }
     let json_text: String = to_string_pretty(store)
         .map_err(|err: Error| format!("serialize paired PCs failed: {err}"))?;
-    let tmp_path: PathBuf = path.with_extension(PAIRED_PCS_TMP_EXT);
-    fs::write(&tmp_path, json_text.as_bytes())
-        .map_err(|err: io::Error| format!("write temp paired PCs failed: {err}"))?;
     #[cfg(unix)]
-    {
-        let perms: Permissions = Permissions::from_mode(PAIRED_PCS_UNIX_MODE);
-        let _: Result<(), io::Error> = fs::set_permissions(&tmp_path, perms);
-    }
-    fs::rename(&tmp_path, path)
-        .map_err(|err: io::Error| format!("commit paired PCs failed: {err}"))?;
-    #[cfg(unix)]
-    {
-        let perms: Permissions = Permissions::from_mode(PAIRED_PCS_UNIX_MODE);
-        let _: Result<(), io::Error> = fs::set_permissions(path, perms);
-    }
-    Ok(())
+    let mode_opt: Option<u32> = Some(PAIRED_PCS_UNIX_MODE);
+    #[cfg(not(unix))]
+    let mode_opt: Option<u32> = None;
+    write_file_atomically(path, json_text.as_bytes(), mode_opt, true)
 }
 
 /// No-op paired PC store persistence stub on WebAssembly targets.

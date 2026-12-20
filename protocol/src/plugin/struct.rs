@@ -176,6 +176,7 @@ pub struct PluginCommandRequest {
 
 /// Structured result returned by a plugin after handling a slash command.
 #[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+#[serde(default)]
 pub struct PluginCommandResult {
     /// Whether the command completed without error.
     #[get(type(copy))]
@@ -189,6 +190,13 @@ pub struct PluginCommandResult {
     #[new(skip)]
     #[get(skip)]
     pub(crate) focus_view_id: Option<String>,
+    /// Optional i18n catalog key (`plugin_reply.*`) used to localize `markdown` at presentation time.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) i18n_key: Option<String>,
+    /// Ordered `(placeholder_name, value)` substitution pairs associated with `i18n_key`.
+    #[new(skip)]
+    pub(crate) i18n_args: Vec<(String, String)>,
 }
 
 /// Typed LLM tool invocation payload routed in O(1) to the owning enabled plugin.

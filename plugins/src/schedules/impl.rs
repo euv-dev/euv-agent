@@ -132,13 +132,17 @@ impl AgentPlugin for SchedulesPlugin {
             let prompt_parts: Vec<&str> = parts.collect();
             let prompt: String = prompt_parts.join(" ");
             if prompt.trim().is_empty() {
-                return Some(make_callout_result(
-                    false,
-                    format!("Usage: `{CMD_SCHEDULE_USAGE}`"),
-                    CALLOUT_SCHEDULES_TITLE,
-                    format!("Missing prompt. Usage: {CMD_SCHEDULE_USAGE}"),
-                    DynamicTone::Warning,
-                    Some(VIEW_ID_BUILTIN_SCHEDULES),
+                return Some(with_plugin_i18n(
+                    make_callout_result(
+                        false,
+                        format!("Usage: `{CMD_SCHEDULE_USAGE}`"),
+                        CALLOUT_SCHEDULES_TITLE,
+                        format!("Missing prompt. Usage: {CMD_SCHEDULE_USAGE}"),
+                        DynamicTone::Warning,
+                        Some(VIEW_ID_BUILTIN_SCHEDULES),
+                    ),
+                    I18N_PLUGIN_REPLY_USAGE,
+                    &[(I18N_ARG_CMD, CMD_SCHEDULE_USAGE)],
                 ));
             }
             let seq: u64 = self.get_next_seq();
@@ -156,11 +160,19 @@ impl AgentPlugin for SchedulesPlugin {
             );
             self.get_mut_tasks().push(entry);
             let table: DynamicUiBlock = self.build_table_block();
+            let interval_str: String = format!("{secs}s");
             let mut res: PluginCommandResult =
-                PluginCommandResult::new(true, format!("Scheduled `{id}` every `{secs}s`."));
+                PluginCommandResult::new(true, format!("Scheduled `{id}` every `{interval_str}`."));
             let _: &mut PluginCommandResult = res
                 .set_blocks(vec![table])
-                .set_focus_view_id(Some(VIEW_ID_BUILTIN_SCHEDULES.to_string()));
+                .set_focus_view_id(Some(VIEW_ID_BUILTIN_SCHEDULES.to_string()))
+                .set_i18n_payload(
+                    I18N_PLUGIN_REPLY_SCHED_CREATED,
+                    &[
+                        (I18N_ARG_ID, id.as_str()),
+                        (I18N_ARG_INTERVAL, interval_str.as_str()),
+                    ],
+                );
             return Some(res);
         }
         if self.get_tasks().is_empty() {
@@ -174,12 +186,17 @@ impl AgentPlugin for SchedulesPlugin {
             ));
         }
         let count: usize = self.get_tasks().len();
+        let count_str: String = count.to_string();
         let table: DynamicUiBlock = self.build_table_block();
         let mut res: PluginCommandResult =
             PluginCommandResult::new(true, format!("{count} scheduled task(s) armed."));
         let _: &mut PluginCommandResult = res
             .set_blocks(vec![table])
-            .set_focus_view_id(Some(VIEW_ID_BUILTIN_SCHEDULES.to_string()));
+            .set_focus_view_id(Some(VIEW_ID_BUILTIN_SCHEDULES.to_string()))
+            .set_i18n_payload(
+                I18N_PLUGIN_REPLY_SCHED_LIST,
+                &[(I18N_ARG_COUNT, count_str.as_str())],
+            );
         Some(res)
     }
 

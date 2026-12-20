@@ -54,7 +54,8 @@ pub const VCALL_ORB_BAND_COUNT: usize = 8;
 /// High-resolution angular perimeter point count per smooth anti-aliased orb contour (`>= 128`).
 pub const VCALL_ORB_PERIMETER_POINTS: usize = 128;
 
-/// Accessible label for the animated GPU Voice Orb canvas.
+/// Accessible label preserved for test-mode lookup of the animated GPU Voice Orb canvas.
+#[cfg(test)]
 pub(crate) const VCALL_A11Y_ORB: &str = "Live voice energy orb";
 
 /// Case-insensitive status hint substring indicating active background model download.

@@ -121,13 +121,17 @@ impl AgentPlugin for CorePermissionsPlugin {
             _ => return None,
         };
         let Some(mode) = next_mode else {
-            return Some(make_callout_result(
-                false,
-                format!("Unknown permission mode `{args}`."),
-                CALLOUT_PERMISSIONS_TITLE,
-                format!("Valid modes: {CMD_MODE_USAGE}"),
-                DynamicTone::Warning,
-                None,
+            return Some(with_plugin_i18n(
+                make_callout_result(
+                    false,
+                    format!("Unknown permission mode `{args}`."),
+                    CALLOUT_PERMISSIONS_TITLE,
+                    format!("Valid modes: {CMD_MODE_USAGE}"),
+                    DynamicTone::Warning,
+                    None,
+                ),
+                I18N_PLUGIN_REPLY_PERM_UNKNOWN,
+                &[(I18N_ARG_MODE, args)],
             ));
         };
         let _: &mut PluginHostContext = host.set_permission_mode(mode);
@@ -137,13 +141,17 @@ impl AgentPlugin for CorePermissionsPlugin {
         } else {
             DynamicTone::Success
         };
-        Some(make_callout_result(
-            true,
-            format!("Permission mode active: `{label}`."),
-            CALLOUT_PERMISSIONS_TITLE,
-            format!("Active security posture: {label}"),
-            tone,
-            None,
+        Some(with_plugin_i18n(
+            make_callout_result(
+                true,
+                format!("Permission mode active: `{label}`."),
+                CALLOUT_PERMISSIONS_TITLE,
+                format!("Active security posture: {label}"),
+                tone,
+                None,
+            ),
+            I18N_PLUGIN_REPLY_PERM_ACTIVE,
+            &[(I18N_ARG_MODE, label)],
         ))
     }
 

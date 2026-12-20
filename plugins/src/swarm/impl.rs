@@ -251,16 +251,21 @@ impl SwarmPlugin {
                     .config_store_snapshot()
                     .get_profiles()
                     .len();
-                let mut res: PluginCommandResult = make_callout_result(
-                    true,
-                    format!("Listed {count} configured sub-agent profile(s)."),
-                    CALLOUT_AGENT_TITLE,
-                    format!(
-                        "Profiles: {count} | Active async tasks: {}",
-                        self.get_scheduler().active_task_count()
+                let count_str: String = count.to_string();
+                let mut res: PluginCommandResult = with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Listed {count} configured sub-agent profile(s)."),
+                        CALLOUT_AGENT_TITLE,
+                        format!(
+                            "Profiles: {count} | Active async tasks: {}",
+                            self.get_scheduler().active_task_count()
+                        ),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_SWARM),
                     ),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_SWARM),
+                    I18N_PLUGIN_REPLY_SWARM_PROFILES,
+                    &[(I18N_ARG_COUNT, count_str.as_str())],
                 );
                 let mut blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
                 blocks.push(self.build_profiles_table());
@@ -295,17 +300,24 @@ impl SwarmPlugin {
                 let clean: SubAgentProfile = profile.sanitized();
                 self.get_scheduler().define_dynamic_profile(clean.clone());
                 self.persist_profiles();
-                let mut res: PluginCommandResult = make_callout_result(
-                    true,
-                    format!(
-                        "Defined sub-agent `@{}` ({}).",
-                        clean.get_name(),
-                        clean.get_role()
+                let mut res: PluginCommandResult = with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!(
+                            "Defined sub-agent `@{}` ({}).",
+                            clean.get_name(),
+                            clean.get_role()
+                        ),
+                        CALLOUT_AGENT_TITLE,
+                        format!("Added @{} ({})", clean.get_name(), clean.get_role()),
+                        DynamicTone::Success,
+                        Some(VIEW_ID_BUILTIN_SWARM),
                     ),
-                    CALLOUT_AGENT_TITLE,
-                    format!("Added @{} ({})", clean.get_name(), clean.get_role()),
-                    DynamicTone::Success,
-                    Some(VIEW_ID_BUILTIN_SWARM),
+                    I18N_PLUGIN_REPLY_SWARM_ADDED,
+                    &[
+                        (I18N_ARG_NAME, clean.get_name().as_str()),
+                        (I18N_ARG_ROLE, clean.get_role().as_str()),
+                    ],
                 );
                 let mut blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
                 blocks.push(self.build_profiles_table());
@@ -326,17 +338,24 @@ impl SwarmPlugin {
                 let profile: SubAgentProfile = SwarmSession::starter_subagent_template(kind);
                 self.get_scheduler().define_dynamic_profile(profile.clone());
                 self.persist_profiles();
-                let mut res: PluginCommandResult = make_callout_result(
-                    true,
-                    format!(
-                        "Created starter sub-agent `@{}` ({}).",
-                        profile.get_name(),
-                        profile.get_role()
+                let mut res: PluginCommandResult = with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!(
+                            "Created starter sub-agent `@{}` ({}).",
+                            profile.get_name(),
+                            profile.get_role()
+                        ),
+                        CALLOUT_AGENT_TITLE,
+                        format!("Template: {} -> @{}", kind, profile.get_name()),
+                        DynamicTone::Success,
+                        Some(VIEW_ID_BUILTIN_SWARM),
                     ),
-                    CALLOUT_AGENT_TITLE,
-                    format!("Template: {} -> @{}", kind, profile.get_name()),
-                    DynamicTone::Success,
-                    Some(VIEW_ID_BUILTIN_SWARM),
+                    I18N_PLUGIN_REPLY_SWARM_ADDED,
+                    &[
+                        (I18N_ARG_NAME, profile.get_name().as_str()),
+                        (I18N_ARG_ROLE, profile.get_role().as_str()),
+                    ],
                 );
                 let mut blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
                 blocks.push(self.build_profiles_table());
@@ -402,27 +421,36 @@ impl SwarmPlugin {
                     board_text.clone(),
                     SWARM_PLUGIN_DEFAULT_TS,
                 );
-                make_callout_result(
-                    true,
-                    format!("Dispatched multi-agent collaboration: `{board_text}`"),
-                    CALLOUT_AGENT_TITLE,
-                    format!("Targets: {mention_prefix}\nGoal: {goal}"),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_SWARM),
+                with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Dispatched multi-agent collaboration: `{board_text}`"),
+                        CALLOUT_AGENT_TITLE,
+                        format!("Targets: {mention_prefix}\nGoal: {goal}"),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_SWARM),
+                    ),
+                    I18N_PLUGIN_REPLY_SWARM_COLLAB,
+                    &[(I18N_ARG_TEXT, board_text.as_str())],
                 )
             }
             AGENT_SUBCMD_TASKS => {
                 let total: usize = self.get_scheduler().list_tasks().len();
-                let mut res: PluginCommandResult = make_callout_result(
-                    true,
-                    format!("Tracked {total} async sub-agent task(s)."),
-                    CALLOUT_AGENT_TITLE,
-                    format!(
-                        "Active: {} | Total: {total}",
-                        self.get_scheduler().active_task_count()
+                let total_str: String = total.to_string();
+                let mut res: PluginCommandResult = with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Tracked {total} async sub-agent task(s)."),
+                        CALLOUT_AGENT_TITLE,
+                        format!(
+                            "Active: {} | Total: {total}",
+                            self.get_scheduler().active_task_count()
+                        ),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_SWARM),
                     ),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_SWARM),
+                    I18N_PLUGIN_REPLY_SWARM_TASKS,
+                    &[(I18N_ARG_COUNT, total_str.as_str())],
                 );
                 let mut blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
                 blocks.push(self.build_tasks_table());
@@ -441,30 +469,42 @@ impl SwarmPlugin {
                     );
                 };
                 let cancelled: bool = self.get_scheduler().cancel_task(task_id);
-                make_callout_result(
-                    cancelled,
+                with_plugin_i18n(
+                    make_callout_result(
+                        cancelled,
+                        if cancelled {
+                            format!("Cancelled async sub-agent task `{task_id}`.")
+                        } else {
+                            format!("Task `{task_id}` not found or already finished.")
+                        },
+                        CALLOUT_AGENT_TITLE,
+                        format!("Cancel `{task_id}`: {cancelled}"),
+                        if cancelled {
+                            DynamicTone::Success
+                        } else {
+                            DynamicTone::Warning
+                        },
+                        Some(VIEW_ID_BUILTIN_SWARM),
+                    ),
                     if cancelled {
-                        format!("Cancelled async sub-agent task `{task_id}`.")
+                        I18N_PLUGIN_REPLY_SWARM_CANCELLED
                     } else {
-                        format!("Task `{task_id}` not found or already finished.")
+                        I18N_PLUGIN_REPLY_SWARM_TASK_NOT_FOUND
                     },
-                    CALLOUT_AGENT_TITLE,
-                    format!("Cancel `{task_id}`: {cancelled}"),
-                    if cancelled {
-                        DynamicTone::Success
-                    } else {
-                        DynamicTone::Warning
-                    },
-                    Some(VIEW_ID_BUILTIN_SWARM),
+                    &[(I18N_ARG_ID, task_id)],
                 )
             }
-            other => make_callout_result(
-                false,
-                format!("Unknown `/agent` subcommand `{other}`. {CMD_AGENT_USAGE}"),
-                CALLOUT_AGENT_TITLE,
-                CMD_AGENT_USAGE.to_string(),
-                DynamicTone::Warning,
-                Some(VIEW_ID_BUILTIN_SWARM),
+            other => with_plugin_i18n(
+                make_callout_result(
+                    false,
+                    format!("Unknown `/agent` subcommand `{other}`. {CMD_AGENT_USAGE}"),
+                    CALLOUT_AGENT_TITLE,
+                    CMD_AGENT_USAGE.to_string(),
+                    DynamicTone::Warning,
+                    Some(VIEW_ID_BUILTIN_SWARM),
+                ),
+                I18N_PLUGIN_REPLY_SWARM_UNKNOWN_SUBCMD,
+                &[(I18N_ARG_CMD, other)],
             ),
         }
     }
@@ -509,13 +549,17 @@ impl AgentPlugin for SwarmPlugin {
         } else {
             args
         };
-        Some(make_callout_result(
-            true,
-            format!("Swarm orchestration command `{action}` dispatched inline in Chat."),
-            CALLOUT_SWARM_TITLE,
-            format!("Action: {action}"),
-            DynamicTone::Primary,
-            None,
+        Some(with_plugin_i18n(
+            make_callout_result(
+                true,
+                format!("Swarm orchestration command `{action}` dispatched inline in Chat."),
+                CALLOUT_SWARM_TITLE,
+                format!("Action: {action}"),
+                DynamicTone::Primary,
+                None,
+            ),
+            I18N_PLUGIN_REPLY_SWARM_INLINE,
+            &[(I18N_ARG_CMD, action)],
         ))
     }
 

@@ -103,7 +103,11 @@ impl AgentPlugin for CoreModelsPlugin {
                 );
                 let _: &mut PluginCommandResult = res
                     .set_blocks(vec![block])
-                    .set_focus_view_id(Some(VIEW_ID_CORE_MODELS_MODAL.to_string()));
+                    .set_focus_view_id(Some(VIEW_ID_CORE_MODELS_MODAL.to_string()))
+                    .set_i18n_payload(
+                        I18N_PLUGIN_REPLY_MODELS_ACTIVE,
+                        &[(I18N_ARG_MODEL, selection)],
+                    );
                 Some(res)
             }
             CMD_EFFORT => {
@@ -112,13 +116,17 @@ impl AgentPlugin for CoreModelsPlugin {
                 } else {
                     args
                 };
-                Some(make_callout_result(
-                    true,
-                    format!("Reasoning effort set to `{level}`."),
-                    CALLOUT_EFFORT_TITLE,
-                    format!("Active effort profile: {level}"),
-                    DynamicTone::Primary,
-                    None,
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Reasoning effort set to `{level}`."),
+                        CALLOUT_EFFORT_TITLE,
+                        format!("Active effort profile: {level}"),
+                        DynamicTone::Primary,
+                        None,
+                    ),
+                    I18N_PLUGIN_REPLY_MODELS_EFFORT,
+                    &[(I18N_ARG_VALUE, level)],
                 ))
             }
             CMD_HARNESS => {
@@ -127,13 +135,17 @@ impl AgentPlugin for CoreModelsPlugin {
                 } else {
                     args
                 };
-                Some(make_callout_result(
-                    true,
-                    format!("Execution harness set to `{harness}`."),
-                    CALLOUT_HARNESS_TITLE,
-                    format!("Active harness: {harness}"),
-                    DynamicTone::Primary,
-                    None,
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Execution harness set to `{harness}`."),
+                        CALLOUT_HARNESS_TITLE,
+                        format!("Active harness: {harness}"),
+                        DynamicTone::Primary,
+                        None,
+                    ),
+                    I18N_PLUGIN_REPLY_MODELS_HARNESS,
+                    &[(I18N_ARG_HARNESS, harness)],
                 ))
             }
             _ => None,

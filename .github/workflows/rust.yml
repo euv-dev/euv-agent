@@ -100,7 +100,7 @@ jobs:
           python3 -B scripts/package_version.py
 
   tests:
-    needs: [check, clippy]
+    needs: [check]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -144,13 +144,47 @@ jobs:
           set -euo pipefail
           bash -n .githooks/pre-commit
           bash -n .githooks/commit-msg
-          python3 -B scripts/test/test-githooks.py
-          python3 -B scripts/test/test-cache-cargo.py
-          python3 -B scripts/test/test-staged-snapshot.py
-          python3 -B scripts/test/test-workspace-tests.py
-          python3 -B scripts/test/test-package-version.py
-          python3 -B scripts/test/test-android-cargo.py
-          python3 -B scripts/test/test-mobile-host-scripts.py
+          python3 -B - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import shlex
+          import subprocess
+          import sys
+
+          commands = (
+              "python3 -B scripts/test/test-githooks.py",
+              "python3 -B scripts/test/test-cache-cargo.py",
+              "python3 -B scripts/test/test-staged-snapshot.py",
+              "python3 -B scripts/test/test-workspace-tests.py",
+              "python3 -B scripts/test/test-package-version.py",
+              "python3 -B scripts/test/test-android-cargo.py",
+              "python3 -B scripts/test/test-mobile-host-scripts.py",
+          )
+
+          def run_one(command: str) -> tuple[str, int, str]:
+              proc = subprocess.run(
+                  shlex.split(command),
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  check=False,
+              )
+              return command, proc.returncode, proc.stdout
+
+          with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+              results = list(pool.map(run_one, commands))
+
+          failed = False
+          for command, returncode, output in results:
+              print(f"=== {command} (exit={returncode}) ===", flush=True)
+              if output:
+                  sys.stdout.write(output)
+                  if not output.endswith("\n"):
+                      sys.stdout.write("\n")
+                  sys.stdout.flush()
+              if returncode != 0:
+                  failed = True
+          raise SystemExit(1 if failed else 0)
+          PY
       - name: verify agent ui and interaction scenarios
         timeout-minutes: 20
         run: python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json --timeout 900
@@ -168,7 +202,7 @@ jobs:
           cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .
 
   coverage:
-    needs: [check, clippy]
+    needs: [check]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -315,7 +349,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   android-check:
-    needs: [check, clippy]
+    needs: [check]
     strategy:
       fail-fast: true
       matrix:
@@ -346,6 +380,8 @@ jobs:
 
       - name: configure android ndk toolchain
         uses: ./euv-agent/.github/actions/setup-android-ndk
+        with:
+          ndk-only: 'true'
 
       - name: configure all android abi linkers
         run: |
@@ -389,7 +425,7 @@ jobs:
         run: test "$ANDROID" = success
 
   wasm-check:
-    needs: [check, clippy]
+    needs: [check]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -647,16 +683,25 @@ jobs:
         with:
           lane: clients-native-${{ matrix.target }}-release
 
+      - name: Cache euv-cli binary
+        uses: actions/cache@v4
+        with:
+          path: euv/target/cli-fast/euv${{ matrix.ext }}
+          key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
+
       - name: Build and archive release binaries
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="$VERSION"
           ASSET_NAME="euv-agent-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
           INSTALLER_NAME="${{ matrix.installer_file_prefix }}-${VERSION}-${{ matrix.platform }}-${{ matrix.installer_arch }}${{ matrix.installer_suffix }}"
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
           cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
-          cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          if [ ! -x "../euv/target/cli-fast/euv${{ matrix.ext }}" ]; then
+            cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          fi
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"
           if [ "${{ matrix.smoke }}" = "true" ]; then
@@ -730,13 +775,37 @@ jobs:
           out-dir: dist/web
           version: ${{ needs.setup.outputs.version }}
 
+      - name: Cache euv-cli binary
+        uses: actions/cache@v4
+        with:
+          path: euv/target/cli-fast/euv
+          key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
+
       - name: Archive release Web WASM package
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           mkdir -p dist/release-assets
           tar -czf "dist/release-assets/euv-agent-${VERSION}-web-wasm.tar.gz" -C dist/web .
-          cp "dist/web/euv_agent_app_bg.wasm" "dist/release-assets/euv-agent-${VERSION}-dynamic.wasm"
+          if [ ! -x "../euv/target/cli-fast/euv" ]; then
+            cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          fi
+          DYN_REPORT="$(../euv/target/cli-fast/euv update dynamic-wasm \
+            --title "euv-agent v${VERSION}" \
+            --version "${VERSION}" \
+            --out "dist/release-assets/euv-agent-${VERSION}-dynamic.wasm" \
+            --json)"
+          printf '%s\n' "${DYN_REPORT}"
+          DYN_REPORT="${DYN_REPORT}" EXPECTED_VERSION="${VERSION}" python3 -B - <<'PY'
+          import json
+          import os
+
+          report = json.loads(os.environ["DYN_REPORT"])
+          assert report.get("version") == os.environ["EXPECTED_VERSION"], report
+          assert report.get("exports_abi") is True, report
+          assert report.get("exports_render") is True, report
+          assert int(report.get("byte_length", 0)) > 0, report
+          PY
           test -s "dist/release-assets/euv-agent-${VERSION}-dynamic.wasm"
           ls -lh "dist/release-assets/euv-agent-${VERSION}-web-wasm.tar.gz" "dist/release-assets/euv-agent-${VERSION}-dynamic.wasm"
 
@@ -778,12 +847,21 @@ jobs:
         with:
           lane: clients-macos-darwin-release
 
+      - name: Cache euv-cli binary
+        uses: actions/cache@v4
+        with:
+          path: euv/target/cli-fast/euv
+          key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
+
       - name: Build and archive release macOS binaries
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
-          cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          export EUV_BUILD_VERSION="$VERSION"
+          if [ ! -x "../euv/target/cli-fast/euv" ]; then
+            cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+          fi
           for entry in \
             "arm64:aarch64-apple-darwin:true:true" \
             "x86_64:x86_64-apple-darwin:false:false"; do
@@ -872,6 +950,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="$VERSION"
           python3 scripts/build-ios-sim-app.py \
             --render hardware \
             --release \
@@ -973,47 +1052,47 @@ jobs:
           TAG="${{ needs.setup.outputs.tag }}"
           REPO="${{ github.repository }}"
           BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+          WINDOWS_X86_64_SETUP_ASSET="EuvAgent-${VERSION}-windows-x86_64-setup.exe"
+          WINDOWS_ARM64_SETUP_ASSET="EuvAgent-${VERSION}-windows-aarch64-setup.exe"
+          WINDOWS_X86_64_ASSET="euv-agent-${VERSION}-windows-x86_64.zip"
+          WINDOWS_ARM64_ASSET="euv-agent-${VERSION}-windows-aarch64.zip"
+          MACOS_ARM64_DMG_ASSET="EuvAgent-${VERSION}-macos-arm64.dmg"
+          MACOS_X86_64_DMG_ASSET="EuvAgent-${VERSION}-macos-x86_64.dmg"
+          MACOS_ARM64_ASSET="euv-agent-${VERSION}-macos-arm64.tar.gz"
+          MACOS_X86_64_ASSET="euv-agent-${VERSION}-macos-x86_64.tar.gz"
+          LINUX_X86_64_DEB_ASSET="euv-agent-${VERSION}-linux-amd64.deb"
+          LINUX_ARM64_DEB_ASSET="euv-agent-${VERSION}-linux-arm64.deb"
+          LINUX_X86_64_ASSET="euv-agent-${VERSION}-linux-x86_64.tar.gz"
+          LINUX_ARM64_ASSET="euv-agent-${VERSION}-linux-aarch64.tar.gz"
           APK_ARM64_ASSET="EuvAgent-${VERSION}-android-arm64.apk"
           APK_ARMV7_ASSET="EuvAgent-${VERSION}-android-armeabi-v7a.apk"
           APK_X86_64_ASSET="EuvAgent-${VERSION}-android-x86_64.apk"
-          IOS_SIM_ARM64_ASSET="EuvAgent-${VERSION}-ios-sim.tar.gz"
           IOS_ARM64_ASSET="EuvAgent-${VERSION}-ios-arm64.tar.gz"
+          IOS_SIM_ARM64_ASSET="EuvAgent-${VERSION}-ios-sim.tar.gz"
           IOS_SIM_X86_64_ASSET="EuvAgent-${VERSION}-ios-sim-x86_64.tar.gz"
-          MACOS_ARM64_DMG_ASSET="EuvAgent-${VERSION}-macos-arm64.dmg"
-          MACOS_X86_64_DMG_ASSET="EuvAgent-${VERSION}-macos-x86_64.dmg"
-          WINDOWS_X86_64_SETUP_ASSET="EuvAgent-${VERSION}-windows-x86_64-setup.exe"
-          WINDOWS_ARM64_SETUP_ASSET="EuvAgent-${VERSION}-windows-aarch64-setup.exe"
-          LINUX_X86_64_DEB_ASSET="euv-agent-${VERSION}-linux-amd64.deb"
-          LINUX_ARM64_DEB_ASSET="euv-agent-${VERSION}-linux-arm64.deb"
-          MACOS_ARM64_ASSET="euv-agent-${VERSION}-macos-arm64.tar.gz"
-          MACOS_X86_64_ASSET="euv-agent-${VERSION}-macos-x86_64.tar.gz"
-          WINDOWS_X86_64_ASSET="euv-agent-${VERSION}-windows-x86_64.zip"
-          WINDOWS_ARM64_ASSET="euv-agent-${VERSION}-windows-aarch64.zip"
-          LINUX_X86_64_ASSET="euv-agent-${VERSION}-linux-x86_64.tar.gz"
-          LINUX_ARM64_ASSET="euv-agent-${VERSION}-linux-aarch64.tar.gz"
           WASM_ASSET="euv-agent-${VERSION}-web-wasm.tar.gz"
           DYNAMIC_WASM_ASSET="euv-agent-${VERSION}-dynamic.wasm"
           SRC_ASSET="${{ github.event.repository.name }}-${VERSION}.tar.gz"
           CHECKSUMS_ASSET="SHA256SUMS.txt"
           EXPECTED_ASSETS=(
+            "$WINDOWS_X86_64_SETUP_ASSET"
+            "$WINDOWS_ARM64_SETUP_ASSET"
+            "$WINDOWS_X86_64_ASSET"
+            "$WINDOWS_ARM64_ASSET"
+            "$MACOS_ARM64_DMG_ASSET"
+            "$MACOS_X86_64_DMG_ASSET"
+            "$MACOS_ARM64_ASSET"
+            "$MACOS_X86_64_ASSET"
+            "$LINUX_X86_64_DEB_ASSET"
+            "$LINUX_ARM64_DEB_ASSET"
+            "$LINUX_X86_64_ASSET"
+            "$LINUX_ARM64_ASSET"
             "$APK_ARM64_ASSET"
             "$APK_ARMV7_ASSET"
             "$APK_X86_64_ASSET"
-            "$IOS_SIM_ARM64_ASSET"
             "$IOS_ARM64_ASSET"
+            "$IOS_SIM_ARM64_ASSET"
             "$IOS_SIM_X86_64_ASSET"
-            "$MACOS_ARM64_DMG_ASSET"
-            "$MACOS_X86_64_DMG_ASSET"
-            "$WINDOWS_X86_64_SETUP_ASSET"
-            "$WINDOWS_ARM64_SETUP_ASSET"
-            "$LINUX_X86_64_DEB_ASSET"
-            "$LINUX_ARM64_DEB_ASSET"
-            "$MACOS_ARM64_ASSET"
-            "$MACOS_X86_64_ASSET"
-            "$WINDOWS_X86_64_ASSET"
-            "$WINDOWS_ARM64_ASSET"
-            "$LINUX_X86_64_ASSET"
-            "$LINUX_ARM64_ASSET"
             "$WASM_ASSET"
             "$DYNAMIC_WASM_ASSET"
             "$SRC_ASSET"
@@ -1037,24 +1116,24 @@ jobs:
             printf '### Multi-Platform Installers & Client Packages\n\n'
             printf '| Platform | Architecture | Package | Download |\n'
             printf '| --- | --- | --- | --- |\n'
+            printf '| Windows Installer | `x86_64` | `%s` | [Download Setup EXE](%s/%s) |\n' "$WINDOWS_X86_64_SETUP_ASSET" "$BASE_URL" "$WINDOWS_X86_64_SETUP_ASSET"
+            printf '| Windows Installer | `aarch64` | `%s` | [Download Setup EXE](%s/%s) |\n' "$WINDOWS_ARM64_SETUP_ASSET" "$BASE_URL" "$WINDOWS_ARM64_SETUP_ASSET"
+            printf '| Windows Portable | `x86_64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_X86_64_ASSET" "$BASE_URL" "$WINDOWS_X86_64_ASSET"
+            printf '| Windows Portable | `aarch64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_ARM64_ASSET" "$BASE_URL" "$WINDOWS_ARM64_ASSET"
+            printf '| macOS Installer (Apple Silicon) | `arm64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_ARM64_DMG_ASSET" "$BASE_URL" "$MACOS_ARM64_DMG_ASSET"
+            printf '| macOS Installer (Intel) | `x86_64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_X86_64_DMG_ASSET" "$BASE_URL" "$MACOS_X86_64_DMG_ASSET"
+            printf '| macOS Portable (Apple Silicon) | `arm64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_ARM64_ASSET" "$BASE_URL" "$MACOS_ARM64_ASSET"
+            printf '| macOS Portable (Intel) | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_X86_64_ASSET" "$BASE_URL" "$MACOS_X86_64_ASSET"
+            printf '| Linux Installer (Debian/Ubuntu) | `amd64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_X86_64_DEB_ASSET" "$BASE_URL" "$LINUX_X86_64_DEB_ASSET"
+            printf '| Linux Installer (Debian/Ubuntu) | `arm64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_ARM64_DEB_ASSET" "$BASE_URL" "$LINUX_ARM64_DEB_ASSET"
+            printf '| Linux Portable | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_X86_64_ASSET" "$BASE_URL" "$LINUX_X86_64_ASSET"
+            printf '| Linux Portable | `aarch64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_ARM64_ASSET" "$BASE_URL" "$LINUX_ARM64_ASSET"
             printf '| Android | `arm64-v8a` | `%s` | [Download APK](%s/%s) |\n' "$APK_ARM64_ASSET" "$BASE_URL" "$APK_ARM64_ASSET"
             printf '| Android | `armeabi-v7a` | `%s` | [Download APK](%s/%s) |\n' "$APK_ARMV7_ASSET" "$BASE_URL" "$APK_ARMV7_ASSET"
             printf '| Android | `x86_64` | `%s` | [Download APK](%s/%s) |\n' "$APK_X86_64_ASSET" "$BASE_URL" "$APK_X86_64_ASSET"
-            printf '| iOS / iPadOS Simulator | `arm64` | `%s` | [Download .app Bundle](%s/%s) |\n' "$IOS_SIM_ARM64_ASSET" "$BASE_URL" "$IOS_SIM_ARM64_ASSET"
             printf '| iOS / iPadOS Device Library | `arm64` | `%s` | [Download Library](%s/%s) |\n' "$IOS_ARM64_ASSET" "$BASE_URL" "$IOS_ARM64_ASSET"
+            printf '| iOS / iPadOS Simulator | `arm64` | `%s` | [Download .app Bundle](%s/%s) |\n' "$IOS_SIM_ARM64_ASSET" "$BASE_URL" "$IOS_SIM_ARM64_ASSET"
             printf '| iOS / iPadOS Simulator Library | `x86_64` | `%s` | [Download Library](%s/%s) |\n' "$IOS_SIM_X86_64_ASSET" "$BASE_URL" "$IOS_SIM_X86_64_ASSET"
-            printf '| macOS Installer (Apple Silicon) | `arm64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_ARM64_DMG_ASSET" "$BASE_URL" "$MACOS_ARM64_DMG_ASSET"
-            printf '| macOS Installer (Intel) | `x86_64` | `%s` | [Download DMG](%s/%s) |\n' "$MACOS_X86_64_DMG_ASSET" "$BASE_URL" "$MACOS_X86_64_DMG_ASSET"
-            printf '| Windows Installer | `x86_64` | `%s` | [Download Setup EXE](%s/%s) |\n' "$WINDOWS_X86_64_SETUP_ASSET" "$BASE_URL" "$WINDOWS_X86_64_SETUP_ASSET"
-            printf '| Windows Installer | `aarch64` | `%s` | [Download Setup EXE](%s/%s) |\n' "$WINDOWS_ARM64_SETUP_ASSET" "$BASE_URL" "$WINDOWS_ARM64_SETUP_ASSET"
-            printf '| Linux Installer (Debian/Ubuntu) | `amd64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_X86_64_DEB_ASSET" "$BASE_URL" "$LINUX_X86_64_DEB_ASSET"
-            printf '| Linux Installer (Debian/Ubuntu) | `arm64` | `%s` | [Download DEB](%s/%s) |\n' "$LINUX_ARM64_DEB_ASSET" "$BASE_URL" "$LINUX_ARM64_DEB_ASSET"
-            printf '| macOS Portable (Apple Silicon) | `arm64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_ARM64_ASSET" "$BASE_URL" "$MACOS_ARM64_ASSET"
-            printf '| macOS Portable (Intel) | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$MACOS_X86_64_ASSET" "$BASE_URL" "$MACOS_X86_64_ASSET"
-            printf '| Windows Portable | `x86_64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_X86_64_ASSET" "$BASE_URL" "$WINDOWS_X86_64_ASSET"
-            printf '| Windows Portable | `aarch64` | `%s` | [Download zip](%s/%s) |\n' "$WINDOWS_ARM64_ASSET" "$BASE_URL" "$WINDOWS_ARM64_ASSET"
-            printf '| Linux Portable | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_X86_64_ASSET" "$BASE_URL" "$LINUX_X86_64_ASSET"
-            printf '| Linux Portable | `aarch64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_ARM64_ASSET" "$BASE_URL" "$LINUX_ARM64_ASSET"
             printf '| WebAssembly | `wasm32` | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
             printf '| Dynamic Hot-Update WASM | `wasm32` | `%s` | [Download Dynamic WASM](%s/%s) |\n' "$DYNAMIC_WASM_ASSET" "$BASE_URL" "$DYNAMIC_WASM_ASSET"
             printf '| Source Archive | `src` | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"

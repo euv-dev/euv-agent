@@ -423,24 +423,32 @@ impl AgentPlugin for MemoryPlugin {
         match trigger.as_str() {
             CMD_REMEMBER => {
                 if args.is_empty() {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Usage: `{CMD_REMEMBER_USAGE}`"),
-                        CALLOUT_MEMORY_TITLE,
-                        format!("Provide a fact to store. Usage: {CMD_REMEMBER_USAGE}"),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_MEMORY),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Usage: `{CMD_REMEMBER_USAGE}`"),
+                            CALLOUT_MEMORY_TITLE,
+                            format!("Provide a fact to store. Usage: {CMD_REMEMBER_USAGE}"),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_MEMORY),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_REMEMBER_USAGE)],
                     ));
                 }
                 let (category, content): (String, String) = parse_memory_category_and_content(args);
                 if content.is_empty() {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Usage: `{CMD_REMEMBER_USAGE}`"),
-                        CALLOUT_MEMORY_TITLE,
-                        format!("Memory content cannot be empty. Usage: {CMD_REMEMBER_USAGE}"),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_MEMORY),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Usage: `{CMD_REMEMBER_USAGE}`"),
+                            CALLOUT_MEMORY_TITLE,
+                            format!("Memory content cannot be empty. Usage: {CMD_REMEMBER_USAGE}"),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_MEMORY),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_REMEMBER_USAGE)],
                     ));
                 }
                 let saved: MemoryEntry = match self.remember_entry(category, content) {
@@ -487,7 +495,15 @@ impl AgentPlugin for MemoryPlugin {
                 let mut res: PluginCommandResult = PluginCommandResult::new(true, markdown);
                 let _: &mut PluginCommandResult = res
                     .set_blocks(blocks)
-                    .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()));
+                    .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()))
+                    .set_i18n_payload(
+                        I18N_PLUGIN_REPLY_MEMORY_SAVED,
+                        &[
+                            (I18N_ARG_ID, saved.get_id().as_str()),
+                            (I18N_ARG_CATEGORY, saved.get_category().as_str()),
+                            (I18N_ARG_TEXT, saved.get_content().as_str()),
+                        ],
+                    );
                 Some(res)
             }
             CMD_RECALL => {
@@ -508,10 +524,11 @@ impl AgentPlugin for MemoryPlugin {
                 let metrics: DynamicUiBlock = self.build_metric_block(Some(matches.len()));
                 let table: DynamicUiBlock = Self::build_recall_table(&matches);
                 let mut blocks: Vec<DynamicUiBlock> = vec![metrics, table];
+                let match_count: String = matches.len().to_string();
                 let mut markdown: String = if matches.is_empty() {
                     format!("No persisted memories matched `{args}`.")
                 } else {
-                    format!("Recalled {} memory entry(ies) for `{args}`.", matches.len())
+                    format!("Recalled {match_count} memory entry(ies) for `{args}`.")
                 };
                 if !args.is_empty() && args != "*" {
                     let grounded: GroundedPreCheckResult = self.ask_grounded(args);
@@ -543,17 +560,35 @@ impl AgentPlugin for MemoryPlugin {
                 let _: &mut PluginCommandResult = res
                     .set_blocks(blocks)
                     .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()));
+                if matches.is_empty() {
+                    let _: &mut PluginCommandResult = res.set_i18n_payload(
+                        I18N_PLUGIN_REPLY_MEMORY_NO_MATCH,
+                        &[(I18N_ARG_TEXT, args)],
+                    );
+                } else {
+                    let _: &mut PluginCommandResult = res.set_i18n_payload(
+                        I18N_PLUGIN_REPLY_MEMORY_RECALLED,
+                        &[
+                            (I18N_ARG_COUNT, match_count.as_str()),
+                            (I18N_ARG_TEXT, args),
+                        ],
+                    );
+                }
                 Some(res)
             }
             CMD_FORGET => {
                 if args.is_empty() {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Usage: `{CMD_FORGET_USAGE}`"),
-                        CALLOUT_MEMORY_TITLE,
-                        format!("Specify a memory ID or `all`. Usage: {CMD_FORGET_USAGE}"),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_MEMORY),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Usage: `{CMD_FORGET_USAGE}`"),
+                            CALLOUT_MEMORY_TITLE,
+                            format!("Specify a memory ID or `all`. Usage: {CMD_FORGET_USAGE}"),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_MEMORY),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_FORGET_USAGE)],
                     ));
                 }
                 let removed: usize = match self.forget_entry(args) {
@@ -571,15 +606,20 @@ impl AgentPlugin for MemoryPlugin {
                     }
                 };
                 if removed == 0 {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Memory `{args}` was not found."),
-                        CALLOUT_MEMORY_TITLE,
-                        format!("No memory entry matched `{args}`."),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_MEMORY),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Memory `{args}` was not found."),
+                            CALLOUT_MEMORY_TITLE,
+                            format!("No memory entry matched `{args}`."),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_MEMORY),
+                        ),
+                        I18N_PLUGIN_REPLY_MEMORY_NOT_FOUND,
+                        &[(I18N_ARG_ID, args)],
                     ));
                 }
+                let removed_str: String = removed.to_string();
                 let callout: DynamicUiBlock = DynamicUiBlock::Callout {
                     title: CALLOUT_MEMORY_TITLE.to_string(),
                     description: format!("Removed {removed} memory entry(ies) matching `{args}`."),
@@ -590,7 +630,14 @@ impl AgentPlugin for MemoryPlugin {
                     PluginCommandResult::new(true, format!("Forgot {removed} memory entry(ies)."));
                 let _: &mut PluginCommandResult = res
                     .set_blocks(vec![callout, table])
-                    .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()));
+                    .set_focus_view_id(Some(VIEW_ID_MEMORY.to_string()))
+                    .set_i18n_payload(
+                        I18N_PLUGIN_REPLY_MEMORY_FORGOT,
+                        &[
+                            (I18N_ARG_COUNT, removed_str.as_str()),
+                            (I18N_ARG_TEXT, args),
+                        ],
+                    );
                 Some(res)
             }
             CMD_MEMORY => {

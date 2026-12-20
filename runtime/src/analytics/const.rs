@@ -13,8 +13,6 @@ pub const ANALYTICS_TAU_WEIGHT_CACHED: f64 = 0.2;
 /// Weighted `tau` coefficient applied to output/completion tokens (`alpha_o`).
 pub const ANALYTICS_TAU_WEIGHT_OUTPUT: f64 = 4.0;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ANALYTICS_TMP_EXT: &str = "tmp";
 pub(crate) const ANALYTICS_SECS_PER_MINUTE: i64 = 60;
 pub(crate) const ANALYTICS_SECS_PER_HOUR: i64 = 3_600;
 pub(crate) const ANALYTICS_SECS_PER_DAY: i64 = 86_400;

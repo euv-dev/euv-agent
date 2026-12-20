@@ -192,14 +192,6 @@ pub(crate) const PUI_RPL_DEFAULT_SCORE: &str = "95";
 pub(crate) const PUI_VOICE_RATE_OPTIONS: [&str; 4] = ["0.75x", "1.0x", "1.25x", "1.5x"];
 pub(crate) const PUI_VOICE_RATE_VALUES: [f32; 4] = [0.75, 1.0, 1.25, 1.5];
 pub(crate) const PUI_VOICE_LANG_OPTIONS: [&str; 3] = ["zh-CN", "en-US", "auto"];
-pub(crate) const PUI_VOICE_ERR_FAILED: &str = "failed";
-pub(crate) const PUI_VOICE_ERR_ERROR: &str = "error";
-pub(crate) const PUI_VOICE_ERR_DENIED: &str = "denied";
-pub(crate) const PUI_VOICE_ERR_UNAVAILABLE: &str = "unavailable";
-pub(crate) const PUI_VOICE_ERR_NOT_FOUND: &str = "not found";
-pub(crate) const PUI_VOICE_ERR_MISSING: &str = "missing";
-pub(crate) const PUI_VOICE_ERR_UNSUPPORTED: &str = "unsupported";
-pub(crate) const PUI_VOICE_ERR_INVALID: &str = "invalid";
 pub(crate) const PUI_MAX_WIDTH_DEFAULT_PX: f32 = 960.0;
 pub(crate) const PUI_FALLBACK_VP_HEIGHT_PX: f32 = 720.0;
 /// Error boundary identifier isolating center [`PluginView`] subtrees.

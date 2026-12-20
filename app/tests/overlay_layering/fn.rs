@@ -1052,17 +1052,19 @@ fn settings_agent_safety_sandbox_pairing_and_update_coverage() {
     state.update_preferences(prefs);
     state.open_settings_tab(0);
     let _: FrameStats = settle_app_animations(&mut app);
-    let verified_detail: String = format!("Ready ({})", t(loc, I18N_KEY_SETTINGS_UPD_SHA256_OK));
+    let verified_lbl: &str = t(loc, I18N_KEY_SETTINGS_UPD_SHA256_OK);
     let mut upd_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
     let _: &mut ReleaseUpdateSnapshot = upd_snap
         .set_phase(ReleaseUpdatePhase::ReadyToInstall)
         .set_current_version("0.6.24".to_string())
         .set_latest_version("0.6.25".to_string())
         .set_sha256_verified(true)
-        .set_detail(verified_detail.clone());
+        .set_detail(format!("Ready ({verified_lbl})"));
+    let expected_detail: String = I18nLabels::localize_updater_detail(loc, &upd_snap);
     let _: bool = state.get_release_update_snapshot().set(upd_snap);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert!(ov_scene_contains_text(&app, &verified_detail));
+    assert!(ov_scene_contains_text(&app, verified_lbl));
+    assert!(ov_scene_contains_text(&app, &expected_detail));
     let _: bool = state
         .get_release_update_snapshot()
         .set(ReleaseUpdateSnapshot::default());

@@ -211,6 +211,8 @@ def _open_regular(path: Path):
 
 def _files_equal(left: Path, right: Path) -> bool:
     with _open_regular(left) as left_file, _open_regular(right) as right_file:
+        if os.fstat(left_file.fileno()).st_size != os.fstat(right_file.fileno()).st_size:
+            return False
         while True:
             left_chunk = left_file.read(1024 * 1024)
             right_chunk = right_file.read(1024 * 1024)
@@ -364,6 +366,35 @@ def _sibling_revision(repo: Path, env: dict[str, str]) -> tuple[str, str]:
     raise SnapshotError(f"sibling repository has no committed revision: {repo}")
 
 
+def _sibling_checkout_matches(
+    destination: Path,
+    sibling: Path,
+    root: Path,
+    env: dict[str, str],
+    tree: str,
+    revision: str,
+) -> bool:
+    try:
+        if _entry_kind(destination) != "directory":
+            return False
+        git_dir = destination / ".git"
+        if _entry_kind(git_dir) != "directory":
+            return False
+        alternates = git_dir / "objects" / "info" / "alternates"
+        if _entry_kind(alternates) != "file":
+            return False
+        expected_objects = str(_source_objects(sibling, env, root))
+        if alternates.read_text(encoding="utf-8", errors="surrogateescape").strip() != expected_objects:
+            return False
+        isolated_env = _snapshot_env(env)
+        if _git_text(destination, isolated_env, "rev-parse", "--verify", "--quiet", "HEAD") != revision:
+            return False
+        _verify_checkout(destination, isolated_env, tree)
+        return True
+    except (OSError, SnapshotError):
+        return False
+
+
 def _refresh_siblings(
     root: Path,
     repo: Path,
@@ -398,13 +429,14 @@ def _refresh_siblings(
             if _git(sibling, env, "cat-file", "-t", revision, check=False).stdout != b"commit\n":
                 raise SnapshotError(f"missing sibling commit {name}@{revision}; fetch it in {sibling}")
         tree = _object_id(sibling, env, revision, "tree")
-        generation: Path | None = None
-        try:
-            generation = _build_generation(root, sibling, env, tree, revision)
-            _install_generation(generation, destination, _snapshot_env(env), tree)
-        finally:
-            if generation is not None:
-                _remove_path(generation)
+        if not _sibling_checkout_matches(destination, sibling, root, env, tree, revision):
+            generation: Path | None = None
+            try:
+                generation = _build_generation(root, sibling, env, tree, revision)
+                _install_generation(generation, destination, _snapshot_env(env), tree)
+            finally:
+                if generation is not None:
+                    _remove_path(generation)
         print(f"pre-commit ({flavor}): pinned sibling {name} at {revision} ({source})", flush=True)
 
 

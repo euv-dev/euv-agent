@@ -15,6 +15,9 @@ pub struct ChromeScrollAutoHideTracker {
     /// Remaining downward inertia samples to absorb after a programmatic reveal.
     #[get(type(copy))]
     pub(crate) suppress_hide_ticks: u8,
+    /// Remaining upward bounce or clamp samples to absorb immediately after auto-hiding chrome.
+    #[get(type(copy))]
+    pub(crate) suppress_reveal_ticks: u8,
 }
 
 /// Persistent conversation thread entry displayed in the left Codex-style history sidebar.
@@ -462,6 +465,12 @@ pub struct AgentClientState {
     /// Floating composer attachment `+` menu portal open signal (participates in unified Back/Escape dismissal).
     #[get(type(copy))]
     pub(crate) composer_plus_menu_open: Signal<bool>,
+    /// Floating composer model-picker popover portal open signal (participates in unified Back/Escape dismissal).
+    #[get(type(copy))]
+    pub(crate) composer_model_picker_open: Signal<bool>,
+    /// Monotonic workspace pointer-down counter allowing Chat to re-check dynamic stream input focus without intercepting ancestor edge-swipe gestures.
+    #[get(type(copy))]
+    pub(crate) workspace_pointer_down_nonce: Signal<u64>,
     /// Read-only Code & Git Diff Viewer modal open signal.
     #[get(type(copy))]
     pub(crate) code_modal_open: Signal<bool>,

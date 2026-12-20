@@ -115,13 +115,22 @@ impl AgentPlugin for CommandPalettePlugin {
         } else {
             format!("Opened Command Palette filtered by `{query}`.")
         };
-        Some(make_callout_result(
+        let res: PluginCommandResult = make_callout_result(
             true,
             summary.clone(),
             CALLOUT_PALETTE_TITLE,
             summary,
             DynamicTone::Primary,
             Some(VIEW_ID_BUILTIN_COMMAND_PALETTE_MODAL),
-        ))
+        );
+        if query.is_empty() {
+            Some(res)
+        } else {
+            Some(with_plugin_i18n(
+                res,
+                I18N_PLUGIN_REPLY_PALETTE_OPENED,
+                &[(I18N_ARG_TEXT, query)],
+            ))
+        }
     }
 }

@@ -9,6 +9,8 @@ pub(crate) static THREADS_PENDING_WRITE: OnceLock<
 > = OnceLock::new();
 
 /// Tracks whether a serialized background `threads.json` writer thread is currently draining [`THREADS_PENDING_WRITE`].
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "android"))]
 pub(crate) static THREADS_WRITER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Ensures the desktop `http-request` streaming handler is registered on `ReleaseUpdateController` once per process without overwriting native mobile handlers.

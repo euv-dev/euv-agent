@@ -170,14 +170,44 @@ def render_info_plist(version: str, build_number: str, bundle_id: str) -> str:
             </array>
         </dict>
     </dict>
+    <key>ITSAppUsesNonExemptEncryption</key><false/>
+    <key>LSApplicationQueriesSchemes</key>
+    <array>
+        <string>https</string>
+        <string>http</string>
+        <string>mailto</string>
+        <string>tel</string>
+        <string>shortcuts</string>
+        <string>{URL_SCHEME}</string>
+    </array>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_euv-agent._tcp</string>
+        <string>_http._tcp</string>
+        <string>_https._tcp</string>
+    </array>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
     <key>NSMotionUsageDescription</key><string>Motion sensors support interactive physics and visual effects.</string>
     <key>NSMicrophoneUsageDescription</key><string>Microphone access enables real-time voice calls and speech transcription with Euv Agent.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Speech recognition enables on-device voice dictation in Euv Agent.</string>
     <key>NSCameraUsageDescription</key><string>Camera access enables live multimodal visual assistance and QR code pairing.</string>
+    <key>NSPhotoLibraryUsageDescription</key><string>Photo Library access lets you attach images and media files to Euv Agent prompts.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Photo Library write access lets Euv Agent save exported images and screenshots.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Local network access connects Euv Agent to your paired local PC and LAN peers.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Bluetooth access supports audio headsets and nearby device connectivity.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key><string>Bluetooth peripheral access supports nearby audio and accessory connectivity.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Location access supports local context, Wi-Fi discovery, and user-requested tools.</string>
+    <key>NSFaceIDUsageDescription</key><string>Face ID protects local credentials and sensitive actions in Euv Agent.</string>
+    <key>NSCalendarsUsageDescription</key><string>Calendar access supports user-requested scheduling and reminder integrations.</string>
+    <key>NSContactsUsageDescription</key><string>Contacts access supports user-requested contact lookup integrations.</string>
+    <key>NSRemindersUsageDescription</key><string>Reminders access supports user-requested task and schedule integrations.</string>
+    <key>NFCReaderUsageDescription</key><string>NFC access supports quick pairing and tag-triggered workflows.</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>
+        <string>fetch</string>
+        <string>processing</string>
+        <string>bluetooth-central</string>
     </array>
     <key>UIDeviceFamily</key>
     <array>
@@ -318,7 +348,7 @@ def generate_ios_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "    drop(boxed);",
-        "    boxed.state.sync_active_thread_snapshot();\n    boxed.state.persist_threads_store();\n    boxed.state.stop_local_peer_host();\n    drop(boxed);",
+        "    boxed.state.flush_persistent_state_for_lifecycle();\n    boxed.state.stop_local_peer_host();\n    drop(boxed);",
         "ios host_lib destroy peer cleanup",
     )
     host_lib_rs = replace_exact(
@@ -330,9 +360,8 @@ def generate_ios_host_project(
             "        if tag == 3 {\n"
             "            h.pending_foreground_sync = true;\n"
             "            euv::Context::notify_frame_needed();\n"
-            "        } else if tag == 5 {\n"
-            "            h.state.sync_active_thread_snapshot();\n"
-            "            h.state.persist_threads_store();\n"
+            "        } else if tag == 4 || tag == 5 || tag == 6 {\n"
+            "            h.state.flush_persistent_state_for_lifecycle();\n"
             "        }\n"
             "    }));"
         ),
@@ -1338,7 +1367,7 @@ def generate_ios_host_project(
     )
     new_ios_accept = (
         '    BOOL isApiMeta = ([urlStr containsString:@"api.github.com"] || [urlStr containsString:@"/repos/"])\n'
-        '        && [urlStr containsString:@"/releases/"]\n'
+        '        && [urlStr containsString:@"/releases"]\n'
         '        && ![urlStr containsString:@"/releases/download/"]\n'
         '        && ![urlStr containsString:@"/releases/assets/"];\n'
         '    [req setValue:(isApiMeta ? @"application/vnd.github+json" : @"*/*") forHTTPHeaderField:@"Accept"];'
@@ -1346,47 +1375,8 @@ def generate_ios_host_project(
     if old_ios_accept in main_m:
         main_m = main_m.replace(old_ios_accept, new_ios_accept, 1)
     if "int32_t euv_ios_http_download(" not in main_m:
-        ios_http_fallback = (
-            "int32_t euv_ios_http_download(const char *url_c, const char *dest_c) {\n"
-            "    if (!url_c || !dest_c) { return 0; }\n"
-            "    NSString *urlStr = [NSString stringWithUTF8String:url_c];\n"
-            "    NSString *destStr = [NSString stringWithUTF8String:dest_c];\n"
-            "    NSURL *url = urlStr ? [NSURL URLWithString:urlStr] : nil;\n"
-            "    NSString *scheme = url.scheme.lowercaseString;\n"
-            '    if (!url || !destStr || destStr.length == 0 || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) { return 0; }\n'
-            "    NSString *parent = [destStr stringByDeletingLastPathComponent];\n"
-            "    if (parent.length > 0) {\n"
-            "        [[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];\n"
-            "    }\n"
-            "    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60.0];\n"
-            '    [req setValue:@"euv-updater/1.0" forHTTPHeaderField:@"User-Agent"];\n'
-            '    BOOL isApiMeta = ([urlStr containsString:@"api.github.com"] || [urlStr containsString:@"/repos/"])\n'
-            '        && [urlStr containsString:@"/releases/"]\n'
-            '        && ![urlStr containsString:@"/releases/download/"]\n'
-            '        && ![urlStr containsString:@"/releases/assets/"];\n'
-            '    [req setValue:(isApiMeta ? @"application/vnd.github+json" : @"*/*") forHTTPHeaderField:@"Accept"];\n'
-            "    dispatch_semaphore_t sem = dispatch_semaphore_create(0);\n"
-            "    __block int32_t ok = 0;\n"
-            "    NSURL *destUrl = [NSURL fileURLWithPath:destStr];\n"
-            "    NSURLSessionDownloadTask *task = [[NSURLSession sharedSession] downloadTaskWithRequest:req completionHandler:^(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error) {\n"
-            "        NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;\n"
-            "        if (!error && location && (!http || (http.statusCode >= 200 && http.statusCode < 300))) {\n"
-            "            NSFileManager *fm = [NSFileManager defaultManager];\n"
-            "            [fm removeItemAtURL:destUrl error:nil];\n"
-            "            if ([fm moveItemAtURL:location toURL:destUrl error:nil]) { ok = 1; }\n"
-            "        }\n"
-            "        dispatch_semaphore_signal(sem);\n"
-            "    }];\n"
-            "    [task resume];\n"
-            "    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);\n"
-            "    return ok;\n"
-            "}\n\n"
-        )
-        main_m = replace_exact(
-            main_m,
-            "void euv_ios_request_frame_wakeup(void) {",
-            f"{ios_http_fallback}void euv_ios_request_frame_wakeup(void) {{",
-            "ios main.m http download fallback",
+        raise RuntimeError(
+            "Template missing euv_ios_http_download in ios_main.m.tmpl"
         )
     if '@"notify_progress"' not in main_m:
         main_m = replace_exact(

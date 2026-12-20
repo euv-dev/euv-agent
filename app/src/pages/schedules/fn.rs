@@ -142,7 +142,7 @@ fn format_run_copy_payload(record: &ScheduledTaskRunRecord, locale: AppLocale) -
     );
     let header: String = format!(
         "[{}] {} ({} -> {}, {}, {})",
-        record.get_state().display_label(),
+        I18nLabels::scheduled_run_state(locale, record.get_state()),
         record.get_run_id(),
         record.get_started_at(),
         record.get_finished_at(),
@@ -244,7 +244,7 @@ fn mount_run_history_item(
     let row_radius: f32 = lg.get_radius_sm();
     let rec_badge: NodeId = view! {
         EuvBadge {
-            label: record.get_state().display_label().to_string()
+            label: I18nLabels::scheduled_run_state(locale, record.get_state()).to_string()
             tone: run_state_tone(record.get_state())
             tokens: tokens
         }
@@ -826,8 +826,8 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         Text::Overflow(TextOverflow::Ellipsis)
     };
     let sched_loc: AppLocale = state.active_locale_untracked();
-    let sched_close_lbl: &str = t_or(sched_loc, I18N_KEY_EXPLORER_CLOSE, SCHED_BTN_CLOSE_CREATOR);
-    let sched_new_lbl: &str = t_or(sched_loc, I18N_KEY_SCHEDULES_BTN_NEW, SCHED_BTN_NEW_TASK);
+    let sched_close_lbl: &str = t(sched_loc, I18N_KEY_EXPLORER_CLOSE);
+    let sched_new_lbl: &str = t(sched_loc, I18N_KEY_SCHEDULES_BTN_NEW);
     let build_new_toggle = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let is_open: bool = creator_open.get();
@@ -1004,7 +1004,8 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                         .set_retry_backoff_secs(SCHEDULE_RETRY_BACKOFF_DEFAULT_SECS);
                 }
                 st_add.commit_scheduled_tasks(tasks);
-                let interval_str: String = format_schedule_interval(created.get_interval_secs());
+                let interval_str: String =
+                    I18nLabels::format_schedule_interval(sched_loc, created.get_interval_secs());
                 let timeout_str: String = format_timeout_label(chosen_timeout);
                 let retries_str: String = chosen_retries.to_string();
                 let overlap_lbl: &str = localized_overlap_policy(sched_loc, chosen_overlap);
@@ -1193,7 +1194,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
             };
             let interval_badge: NodeId = view! {
                 EuvBadge {
-                    label: format_schedule_interval(task.get_interval_secs())
+                    label: I18nLabels::format_schedule_interval(sched_loc, task.get_interval_secs())
                     tone: EuvTone::Primary
                     tokens: cur_tok
                 }

@@ -210,13 +210,17 @@ impl AgentPlugin for VoicePlugin {
             CMD_SPEAK | CMD_TTS_ALIAS => {
                 if args.is_empty() {
                     let msg: String = format!("Usage: `{CMD_SPEAK_USAGE}`");
-                    return Some(make_callout_result(
-                        false,
-                        msg.clone(),
-                        VOICE_CALLOUT_TITLE,
-                        msg,
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_VOICE),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            msg.clone(),
+                            VOICE_CALLOUT_TITLE,
+                            msg,
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_VOICE),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_SPEAK_USAGE)],
                     ));
                 }
                 match self.engine().speak_text_async(args) {
@@ -238,13 +242,17 @@ impl AgentPlugin for VoicePlugin {
                     }
                     Err(err) => {
                         let msg: String = format!("TTS failed: {err}");
-                        Some(make_callout_result(
-                            false,
-                            msg.clone(),
-                            VOICE_CALLOUT_TITLE,
-                            msg,
-                            DynamicTone::Destructive,
-                            Some(VIEW_ID_VOICE),
+                        Some(with_plugin_i18n(
+                            make_callout_result(
+                                false,
+                                msg.clone(),
+                                VOICE_CALLOUT_TITLE,
+                                msg,
+                                DynamicTone::Destructive,
+                                Some(VIEW_ID_VOICE),
+                            ),
+                            I18N_PLUGIN_REPLY_VOICE_TTS_FAILED,
+                            &[(I18N_ARG_ERR, err.as_str())],
                         ))
                     }
                 }
@@ -252,13 +260,17 @@ impl AgentPlugin for VoicePlugin {
             CMD_STT => {
                 if args.is_empty() {
                     let msg: String = format!("Usage: `{CMD_STT_USAGE}`");
-                    return Some(make_callout_result(
-                        false,
-                        msg.clone(),
-                        VOICE_CALLOUT_TITLE,
-                        msg,
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_VOICE),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            msg.clone(),
+                            VOICE_CALLOUT_TITLE,
+                            msg,
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_VOICE),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_STT_USAGE)],
                     ));
                 }
                 match self.engine().transcribe_audio_file(Path::new(args)) {
@@ -280,13 +292,17 @@ impl AgentPlugin for VoicePlugin {
                     }
                     Err(err) => {
                         let msg: String = format!("STT failed: {err}");
-                        Some(make_callout_result(
-                            false,
-                            msg.clone(),
-                            VOICE_CALLOUT_TITLE,
-                            msg,
-                            DynamicTone::Destructive,
-                            Some(VIEW_ID_VOICE),
+                        Some(with_plugin_i18n(
+                            make_callout_result(
+                                false,
+                                msg.clone(),
+                                VOICE_CALLOUT_TITLE,
+                                msg,
+                                DynamicTone::Destructive,
+                                Some(VIEW_ID_VOICE),
+                            ),
+                            I18N_PLUGIN_REPLY_VOICE_STT_FAILED,
+                            &[(I18N_ARG_ERR, err.as_str())],
                         ))
                     }
                 }
@@ -311,13 +327,17 @@ impl AgentPlugin for VoicePlugin {
                         }
                         Err(err) => {
                             let msg: String = format!("Start dictation failed: {err}");
-                            Some(make_callout_result(
-                                false,
-                                msg.clone(),
-                                VOICE_CALLOUT_TITLE,
-                                msg,
-                                DynamicTone::Destructive,
-                                Some(VIEW_ID_VOICE),
+                            Some(with_plugin_i18n(
+                                make_callout_result(
+                                    false,
+                                    msg.clone(),
+                                    VOICE_CALLOUT_TITLE,
+                                    msg,
+                                    DynamicTone::Destructive,
+                                    Some(VIEW_ID_VOICE),
+                                ),
+                                I18N_PLUGIN_REPLY_VOICE_LISTEN_START_FAILED,
+                                &[(I18N_ARG_ERR, err.as_str())],
                             ))
                         }
                     }
@@ -340,13 +360,17 @@ impl AgentPlugin for VoicePlugin {
                         }
                         Err(err) => {
                             let msg: String = format!("Stop dictation failed: {err}");
-                            Some(make_callout_result(
-                                false,
-                                msg.clone(),
-                                VOICE_CALLOUT_TITLE,
-                                msg,
-                                DynamicTone::Destructive,
-                                Some(VIEW_ID_VOICE),
+                            Some(with_plugin_i18n(
+                                make_callout_result(
+                                    false,
+                                    msg.clone(),
+                                    VOICE_CALLOUT_TITLE,
+                                    msg,
+                                    DynamicTone::Destructive,
+                                    Some(VIEW_ID_VOICE),
+                                ),
+                                I18N_PLUGIN_REPLY_VOICE_LISTEN_STOP_FAILED,
+                                &[(I18N_ARG_ERR, err.as_str())],
                             ))
                         }
                     }
@@ -381,13 +405,17 @@ impl AgentPlugin for VoicePlugin {
                     Some(res)
                 } else {
                     let msg: String = format!("Usage: `{CMD_LISTEN_USAGE}`");
-                    Some(make_callout_result(
-                        false,
-                        msg.clone(),
-                        VOICE_CALLOUT_TITLE,
-                        msg,
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_VOICE),
+                    Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            msg.clone(),
+                            VOICE_CALLOUT_TITLE,
+                            msg,
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_VOICE),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_LISTEN_USAGE)],
                     ))
                 }
             }

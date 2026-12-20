@@ -89,27 +89,29 @@ fn infer_web_attachment_mime(filename: &str, raw_mime: &str) -> String {
     }
 }
 
-/// Converts raw bytes read from a browser `<input type="file">` selection into a validated [`LlmMediaAttachment`].
+/// Converts raw bytes read from a browser `<input type="file">` selection into a validated [`LlmMediaAttachment`] using `locale` for validation diagnostics.
 ///
 /// # Arguments
 ///
+/// - `AppLocale` - Active UI locale for validation error messages.
 /// - `&str` - Original filename selected by the user.
 /// - `&str` - Raw browser MIME type string (empty triggers extension and UTF-8 detection).
 /// - `&[u8]` - Raw file payload bytes.
 ///
 /// # Returns
 ///
-/// - `Result<LlmMediaAttachment, String>` - Staged multimodal image or text attachment or validation error.
-pub(crate) fn build_web_attachment_from_bytes(
+/// - `Result<LlmMediaAttachment, String>` - Staged multimodal image or text attachment or localized validation error.
+pub(crate) fn build_web_attachment_from_bytes_localized(
+    locale: AppLocale,
     filename: &str,
     mime_type: &str,
     bytes: &[u8],
 ) -> Result<LlmMediaAttachment, String> {
     if bytes.is_empty() {
-        return Err(ERR_WEB_ATTACHMENT_EMPTY.to_string());
+        return Err(t(locale, I18N_KEY_WEB_ERR_ATTACH_EMPTY).to_string());
     }
     if bytes.len() > WEB_MAX_ATTACHMENT_BYTES {
-        return Err(ERR_WEB_ATTACHMENT_TOO_LARGE.to_string());
+        return Err(t(locale, I18N_KEY_WEB_ERR_ATTACH_TOO_LARGE).to_string());
     }
     let clean_name: String = filename.trim().to_string();
     let effective_name: String = if clean_name.is_empty() {
@@ -153,6 +155,26 @@ pub(crate) fn build_web_attachment_from_bytes(
     ))
 }
 
+/// Converts raw bytes read from a browser `<input type="file">` selection into a validated [`LlmMediaAttachment`].
+///
+/// # Arguments
+///
+/// - `&str` - Original filename selected by the user.
+/// - `&str` - Raw browser MIME type string (empty triggers extension and UTF-8 detection).
+/// - `&[u8]` - Raw file payload bytes.
+///
+/// # Returns
+///
+/// - `Result<LlmMediaAttachment, String>` - Staged multimodal image or text attachment or validation error.
+#[cfg(test)]
+pub(crate) fn build_web_attachment_from_bytes(
+    filename: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<LlmMediaAttachment, String> {
+    build_web_attachment_from_bytes_localized(AppLocale::En, filename, mime_type, bytes)
+}
+
 /// Joins a paired PC base URL with an API endpoint path without duplicate slashes.
 ///
 /// # Arguments
@@ -170,6 +192,38 @@ pub(crate) fn build_web_remote_endpoint_url(base_url: &str, path: &str) -> Strin
     format!("{trimmed_base}/{trimmed_path}")
 }
 
+/// Formats a localized connection-test success banner shared by WebAssembly model probes.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Active UI locale.
+/// - `&str` - Human-readable provider profile name.
+/// - `u64` - Measured round-trip latency in milliseconds.
+/// - `usize` - Number of discovered model identifiers.
+///
+/// # Returns
+///
+/// - `String` - Localized human-readable probe status notice.
+#[must_use]
+pub(crate) fn format_web_connection_test_summary_localized(
+    locale: AppLocale,
+    profile_name: &str,
+    latency_ms: u64,
+    model_count: usize,
+) -> String {
+    let ms_str: String = latency_ms.to_string();
+    let count_str: String = model_count.to_string();
+    t_replace(
+        locale,
+        I18N_KEY_WEB_MSG_CONNECTED_PROVIDER,
+        &[
+            (I18N_PH_NAME, profile_name),
+            (I18N_PH_MS, ms_str.as_str()),
+            (I18N_PH_COUNT, count_str.as_str()),
+        ],
+    )
+}
+
 /// Formats a consistent connection-test success banner shared by WebAssembly model probes.
 ///
 /// # Arguments
@@ -181,13 +235,19 @@ pub(crate) fn build_web_remote_endpoint_url(base_url: &str, path: &str) -> Strin
 /// # Returns
 ///
 /// - `String` - Concise human-readable probe status notice.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn format_web_connection_test_summary(
     profile_name: &str,
     latency_ms: u64,
     model_count: usize,
 ) -> String {
-    format!("Connected to {profile_name} ({latency_ms}ms · {model_count} models discovered)")
+    format_web_connection_test_summary_localized(
+        AppLocale::En,
+        profile_name,
+        latency_ms,
+        model_count,
+    )
 }
 
 /// Computes aspect-ratio-preserving capture dimensions bounded by `max_edge` for browser `<canvas>` snapshots.
@@ -255,10 +315,11 @@ fn js_error_to_string(err: &JsValue) -> String {
 /// - `Result<Storage, String>` - Browser `Storage` handle or diagnostic error.
 #[cfg(target_arch = "wasm32")]
 fn web_local_storage() -> Result<Storage, String> {
-    let win: Window = window().ok_or_else(|| ERR_WEB_NO_WINDOW.to_string())?;
+    let loc: AppLocale = current_ui_locale();
+    let win: Window = window().ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string())?;
     win.local_storage()
         .map_err(|err: JsValue| js_error_to_string(&err))?
-        .ok_or_else(|| ERR_WEB_NO_LOCAL_STORAGE.to_string())
+        .ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_NO_LOCAL_STORAGE).to_string())
 }
 
 /// Reads a UTF-8 string value from browser `localStorage` under `key`.
@@ -483,10 +544,11 @@ pub(crate) fn web_trigger_blob_download(
     mime: &str,
     content: &str,
 ) -> Result<(), String> {
-    let win: Window = window().ok_or_else(|| ERR_WEB_NO_WINDOW.to_string())?;
+    let loc: AppLocale = current_ui_locale();
+    let win: Window = window().ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string())?;
     let doc: Document = win
         .document()
-        .ok_or_else(|| ERR_WEB_NO_DOCUMENT.to_string())?;
+        .ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_NO_DOCUMENT).to_string())?;
     let parts: Array = Array::new();
     let _: u32 = parts.push(&JsValue::from_str(content));
     let bag: BlobPropertyBag = BlobPropertyBag::new();
@@ -577,7 +639,10 @@ pub(crate) fn web_pick_attachment_file(state: AgentClientState) {
                             let arr: Uint8Array = Uint8Array::new(&buf);
                             let mut bytes: Vec<u8> = vec![0; arr.length() as usize];
                             arr.copy_to(&mut bytes);
-                            match build_web_attachment_from_bytes(&file_name, &file_mime, &bytes) {
+                            let loc: AppLocale = st_done.active_locale_untracked();
+                            match build_web_attachment_from_bytes_localized(
+                                loc, &file_name, &file_mime, &bytes,
+                            ) {
                                 Ok(att) => {
                                     let label: String = att.get_filename().clone();
                                     let mut staged: Vec<LlmMediaAttachment> =
@@ -585,9 +650,13 @@ pub(crate) fn web_pick_attachment_file(state: AgentClientState) {
                                     staged.push(att);
                                     let _: bool = st_done.get_pending_attachments().set(staged);
                                     st_done.close_overlay(OverlayLayer::AttachModal);
-                                    let _: bool = st_done
-                                        .get_status_banner()
-                                        .set_if_changed(format!("Attached `{label}`."));
+                                    let notice: String = t_replace(
+                                        loc,
+                                        I18N_KEY_WEB_MSG_ATTACHED_FILE,
+                                        &[(I18N_PH_LABEL, label.as_str())],
+                                    );
+                                    let _: bool =
+                                        st_done.get_status_banner().set_if_changed(notice);
                                 }
                                 Err(err_msg) => {
                                     let _: bool =
@@ -635,7 +704,8 @@ async fn web_fetch_response(
     body: Option<&str>,
     abort_ctrl: Option<&AbortController>,
 ) -> Result<Response, String> {
-    let win: Window = window().ok_or_else(|| ERR_WEB_NO_WINDOW.to_string())?;
+    let win: Window =
+        window().ok_or_else(|| t(current_ui_locale(), I18N_KEY_WEB_ERR_NO_WINDOW).to_string())?;
     let init: RequestInit = RequestInit::new();
     init.set_method(method);
     init.set_mode(RequestMode::Cors);
@@ -809,7 +879,11 @@ async fn web_response_text(resp: &Response) -> Result<String, String> {
 /// - `ModelProviderProfile` - Target custom model profile with resolved API key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProviderProfile) {
-    state.update_model_status_notice(MSG_MODEL_FETCHING.to_string(), false);
+    let init_loc: AppLocale = state.active_locale_untracked();
+    state.update_model_status_notice(
+        t(init_loc, I18N_KEY_STATE_MSG_MODEL_FETCHING).to_string(),
+        false,
+    );
     spawn_local(async move {
         let url: String = match ProviderStepResponse::build_provider_models_url(&profile) {
             Ok(u) => u,
@@ -836,9 +910,15 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
             Ok(models) => {
                 let count: usize = models.len();
                 let _: bool = state.get_model_discovered_list().set(models);
-                let msg: String = format!(
-                    "Fetched {count} model(s) from {}.",
-                    profile.normalized_base_url()
+                let count_str: String = count.to_string();
+                let base_url_str: String = profile.normalized_base_url();
+                let msg: String = t_replace(
+                    state.active_locale_untracked(),
+                    I18N_KEY_WEB_MSG_FETCHED_MODELS,
+                    &[
+                        (I18N_PH_COUNT, count_str.as_str()),
+                        (I18N_PH_NAME, base_url_str.as_str()),
+                    ],
                 );
                 state.update_model_status_notice(msg, false);
             }
@@ -857,7 +937,11 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
 /// - `ModelProviderProfile` - Target custom model profile with resolved API key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelProviderProfile) {
-    state.update_model_status_notice(MSG_MODEL_TESTING.to_string(), false);
+    let init_loc: AppLocale = state.active_locale_untracked();
+    state.update_model_status_notice(
+        t(init_loc, I18N_KEY_STATE_MSG_MODEL_TESTING).to_string(),
+        false,
+    );
     spawn_local(async move {
         let started_ms: u64 = current_epoch_ms();
         let url: String = match ProviderStepResponse::build_provider_models_url(&profile) {
@@ -886,8 +970,12 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
             Ok(models) => {
                 let count: usize = models.len();
                 let _: bool = state.get_model_discovered_list().set(models);
-                let summary: String =
-                    format_web_connection_test_summary(profile.get_name(), latency_ms, count);
+                let summary: String = format_web_connection_test_summary_localized(
+                    state.active_locale_untracked(),
+                    profile.get_name(),
+                    latency_ms,
+                    count,
+                );
                 state.update_model_status_notice(summary, false);
             }
             Err(err_msg) => {
@@ -929,7 +1017,7 @@ where
         Option<PromptEpochCacheKeyMeta>,
     ) = stream_ctrl;
     if cancel_flag.get() {
-        return Err(ERR_WEB_STREAM_ABORTED.to_string());
+        return Err(t(current_ui_locale(), I18N_KEY_WEB_ERR_STREAM_ABORTED).to_string());
     }
     let (url, payload): (String, Value) =
         ProviderStepResponse::build_provider_request_payload_with_epoch(
@@ -1264,10 +1352,14 @@ pub(crate) fn web_spawn_direct_llm_turn(
                         ),
                     }
                 } else {
+                    let tool_err_msg: &str = t(
+                        state.active_locale_untracked(),
+                        I18N_KEY_WEB_ERR_TOOL_UNSUPPORTED,
+                    );
                     (
                         ProviderStepResponse::format_tool_error_json(
                             WEB_ERR_CODE_TOOL_UNSUPPORTED,
-                            WEB_ERR_MSG_TOOL_UNSUPPORTED,
+                            tool_err_msg,
                         ),
                         false,
                     )
@@ -1342,9 +1434,10 @@ pub(crate) fn web_spawn_direct_llm_turn(
 /// - `PeerPairingPayload` - Parsed pairing URI payload containing endpoint URL and bearer token.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerPairingPayload) {
+    let init_loc: AppLocale = state.active_locale_untracked();
     let _: bool = state
         .get_status_banner()
-        .set_if_changed(MSG_PAIRING_IN_PROGRESS.to_string());
+        .set_if_changed(t(init_loc, I18N_KEY_STATE_MSG_PAIRING_IN_PROGRESS).to_string());
     spawn_local(async move {
         let url: String =
             build_web_remote_endpoint_url(payload.get_endpoint_url(), PAIR_CLAIM_HTTP_PATH);
@@ -1370,7 +1463,11 @@ pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerP
         {
             Ok(r) => r,
             Err(err_msg) => {
-                let notice: String = format!("Pairing failed: {err_msg}");
+                let notice: String = t_replace(
+                    state.active_locale_untracked(),
+                    I18N_KEY_WEB_ERR_PAIRING_FAILED,
+                    &[(I18N_PH_ERR, err_msg.as_str())],
+                );
                 let _: bool = state.get_status_banner().set_if_changed(notice.clone());
                 state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
                 return;
@@ -1383,7 +1480,12 @@ pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerP
                 let _: PairedPcProfile = state.apply_paired_pc_profile_from_web(profile);
             }
             Err(err) => {
-                let notice: String = format!("Invalid pair claim JSON from `{url}`: {err}");
+                let err_detail: String = format!("{url}: {err}");
+                let notice: String = t_replace(
+                    state.active_locale_untracked(),
+                    I18N_KEY_WEB_ERR_PAIRING_FAILED,
+                    &[(I18N_PH_ERR, err_detail.as_str())],
+                );
                 let _: bool = state.get_status_banner().set_if_changed(notice.clone());
                 state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
             }
@@ -1414,7 +1516,11 @@ pub(crate) fn web_fetch_config_sync_async(state: AgentClientState, payload: Conf
             match web_fetch_response(WEB_HTTP_GET, &url, &headers, None, None).await {
                 Ok(r) => r,
                 Err(err_msg) => {
-                    let notice: String = format!("Config sync failed: {err_msg}");
+                    let notice: String = t_replace(
+                        state.active_locale_untracked(),
+                        I18N_KEY_WEB_ERR_CONFIG_SYNC_FAILED,
+                        &[(I18N_PH_ERR, err_msg.as_str())],
+                    );
                     let _: bool = state.get_status_banner().set_if_changed(notice.clone());
                     state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
                     return;
@@ -1424,7 +1530,12 @@ pub(crate) fn web_fetch_config_sync_async(state: AgentClientState, payload: Conf
         let body_text: String = web_response_text(&resp).await.unwrap_or_default();
         if !(200..300).contains(&status) {
             let snippet: String = body_text.chars().take(240).collect();
-            let notice: String = format!("Config sync HTTP {status} from `{url}`: {snippet}");
+            let err_detail: String = format!("HTTP {status} ({url}): {snippet}");
+            let notice: String = t_replace(
+                state.active_locale_untracked(),
+                I18N_KEY_WEB_ERR_CONFIG_SYNC_FAILED,
+                &[(I18N_PH_ERR, err_detail.as_str())],
+            );
             let _: bool = state.get_status_banner().set_if_changed(notice.clone());
             state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
             return;
@@ -1437,7 +1548,12 @@ pub(crate) fn web_fetch_config_sync_async(state: AgentClientState, payload: Conf
                 }
             }
             Err(err) => {
-                let notice: String = format!("Invalid config export JSON from `{url}`: {err}");
+                let err_detail: String = format!("{url}: {err}");
+                let notice: String = t_replace(
+                    state.active_locale_untracked(),
+                    I18N_KEY_WEB_ERR_CONFIG_SYNC_FAILED,
+                    &[(I18N_PH_ERR, err_detail.as_str())],
+                );
                 let _: bool = state.get_status_banner().set_if_changed(notice.clone());
                 state.push_log(LogLevel::Error, LOG_SRC_PEER, notice);
             }
@@ -1516,11 +1632,16 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
             let err_body: String = web_response_text(&resp).await.unwrap_or_default();
             let snippet: String = err_body.chars().take(360).collect();
             if !cancel_flag.get() {
-                state.complete_web_llm_turn(
-                    &thread_id,
-                    generation,
-                    Err(format!("Remote PC HTTP {status} from `{url}`: {snippet}")),
+                let code_str: String = status.to_string();
+                let err_text: String = t_replace(
+                    state.active_locale_untracked(),
+                    I18N_KEY_WEB_ERR_REMOTE_HTTP,
+                    &[
+                        (I18N_PH_CODE, code_str.as_str()),
+                        (I18N_PH_DETAIL, snippet.as_str()),
+                    ],
                 );
+                state.complete_web_llm_turn(&thread_id, generation, Err(err_text));
             }
             return;
         }
@@ -1717,17 +1838,18 @@ fn snapshot_video_to_live_vision_frame(
     source: VisionCaptureSource,
     facing: Option<CameraFacing>,
 ) -> Result<LiveVisionFrame, String> {
+    let loc: AppLocale = current_ui_locale();
     let src_w: u32 = video.video_width();
     let src_h: u32 = video.video_height();
     if src_w == 0 || src_h == 0 {
-        return Err(ERR_WEB_MEDIA_DEVICES_UNAVAILABLE.to_string());
+        return Err(t(loc, I18N_KEY_WEB_ERR_MEDIA_DEVICES).to_string());
     }
     let (dst_w, dst_h): (u32, u32) =
         compute_web_capture_scaled_dims(src_w, src_h, WEB_VISION_MAX_CAPTURE_EDGE_PX);
-    let win: Window = window().ok_or_else(|| ERR_WEB_NO_WINDOW.to_string())?;
+    let win: Window = window().ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string())?;
     let doc: Document = win
         .document()
-        .ok_or_else(|| ERR_WEB_NO_DOCUMENT.to_string())?;
+        .ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_NO_DOCUMENT).to_string())?;
     let canvas_el: Element = doc
         .create_element(WEB_TAG_CANVAS)
         .map_err(|err: JsValue| js_error_to_string(&err))?;
@@ -1739,7 +1861,7 @@ fn snapshot_video_to_live_vision_frame(
     let ctx_obj: Object = canvas
         .get_context(WEB_CANVAS_CTX_2D)
         .map_err(|err: JsValue| js_error_to_string(&err))?
-        .ok_or_else(|| ERR_WEB_MEDIA_DEVICES_UNAVAILABLE.to_string())?;
+        .ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_MEDIA_DEVICES).to_string())?;
     let ctx: CanvasRenderingContext2d = ctx_obj
         .dyn_into::<CanvasRenderingContext2d>()
         .map_err(|err: Object| format!("2d context cast failed: {err:?}"))?;
@@ -1884,9 +2006,13 @@ pub(crate) fn web_capture_live_vision_frame(
         };
         let Ok(media_devices) = win.navigator().media_devices() else {
             let _: bool = state.get_vision_capture_busy().set_if_changed(false);
-            let _: bool = state
-                .get_status_banner()
-                .set_if_changed(ERR_WEB_MEDIA_DEVICES_UNAVAILABLE.to_string());
+            let _: bool = state.get_status_banner().set_if_changed(
+                t(
+                    state.active_locale_untracked(),
+                    I18N_KEY_WEB_ERR_MEDIA_DEVICES,
+                )
+                .to_string(),
+            );
             return;
         };
         let stream_promise: Result<Promise, String> = match source {
@@ -1934,7 +2060,11 @@ pub(crate) fn web_capture_live_vision_frame(
                                 .map_err(|err: JsValue| js_error_to_string(&err))
                         })
                 } else {
-                    Err(ERR_WEB_MEDIA_DEVICES_UNAVAILABLE.to_string())
+                    Err(t(
+                        state.active_locale_untracked(),
+                        I18N_KEY_WEB_ERR_MEDIA_DEVICES,
+                    )
+                    .to_string())
                 }
             }
         };
@@ -2192,7 +2322,8 @@ fn web_ensure_audio_context() -> Result<AudioContext, String> {
     } else {
         let created: AudioContext = AudioContext::new().map_err(|err: JsValue| {
             format!(
-                "{ERR_WEB_AUDIO_CONTEXT_UNAVAILABLE} ({})",
+                "{} ({})",
+                t(current_ui_locale(), I18N_KEY_WEB_ERR_AUDIO_CTX_UNAVAILABLE),
                 js_error_to_string(&err)
             )
         })?;
@@ -2546,12 +2677,16 @@ fn web_speak_via_speech_synthesis<F>(
 ) where
     F: Fn(bool, Option<String>) + 'static,
 {
+    let loc: AppLocale = current_ui_locale();
     let Some(win) = window() else {
-        on_state(false, Some(ERR_WEB_NO_WINDOW.to_string()));
+        on_state(false, Some(t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string()));
         return;
     };
     let Ok(synth) = win.speech_synthesis() else {
-        on_state(false, Some(ERR_WEB_TTS_SYNTH_UNAVAILABLE.to_string()));
+        on_state(
+            false,
+            Some(t(loc, I18N_KEY_WEB_ERR_TTS_SYNTH_UNAVAILABLE).to_string()),
+        );
         return;
     };
     if synth.speaking() || synth.pending() {
@@ -2561,7 +2696,10 @@ fn web_speak_via_speech_synthesis<F>(
         synth.resume();
     }
     let Ok(utterance) = SpeechSynthesisUtterance::new_with_text(spoken) else {
-        on_state(false, Some(ERR_WEB_TTS_SYNTH_UNAVAILABLE.to_string()));
+        on_state(
+            false,
+            Some(t(loc, I18N_KEY_WEB_ERR_TTS_SYNTH_UNAVAILABLE).to_string()),
+        );
         return;
     };
     let lang: &str = if VoiceEngineHandle::text_contains_cjk(spoken) {
@@ -2634,7 +2772,12 @@ fn web_speak_via_speech_synthesis<F>(
             if err_label == WEB_TTS_ERR_CANCELED || err_label == WEB_TTS_ERR_INTERRUPTED {
                 cb_err(false, None);
             } else {
-                cb_err(false, Some(format!("Browser speech error: {err_label}")));
+                let err_msg: String = t_replace(
+                    current_ui_locale(),
+                    I18N_KEY_WEB_ERR_BROWSER_SPEECH,
+                    &[(I18N_PH_ERR, err_label.as_str())],
+                );
+                cb_err(false, Some(err_msg));
             }
         }
     }) as Box<dyn FnMut(JsValue)>);
@@ -2657,7 +2800,9 @@ fn web_speak_via_speech_synthesis<F>(
         }
     });
     synth.speak(&utterance);
-    let notice: String = start_notice.unwrap_or_else(|| MSG_WEB_TTS_BROWSER_SPEAKING.to_string());
+    let notice: String = start_notice.unwrap_or_else(|| {
+        t(current_ui_locale(), I18N_KEY_WEB_MSG_TTS_BROWSER_SPEAKING).to_string()
+    });
     on_state(true, Some(notice));
 }
 
@@ -2705,7 +2850,10 @@ pub(crate) fn web_tts_speak<F>(
 {
     let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(text);
     if spoken.is_empty() {
-        on_state(false, Some(ERR_WEB_TTS_EMPTY.to_string()));
+        on_state(
+            false,
+            Some(t(current_ui_locale(), I18N_KEY_WEB_ERR_TTS_EMPTY).to_string()),
+        );
         return;
     }
     web_tts_stop();
@@ -2739,19 +2887,28 @@ pub(crate) fn web_tts_speak<F>(
         return;
     }
     if api_key.is_empty() {
-        cb(false, Some(MSG_WEB_TTS_NO_KEY_FALLBACK.to_string()));
+        cb(
+            false,
+            Some(t(current_ui_locale(), I18N_KEY_WEB_MSG_TTS_NO_KEY_FALLBACK).to_string()),
+        );
         return;
     }
     web_tts_unlock_audio();
     let base_url: String = VoiceEngineHandle::resolve_api_base_url(&clean, fb_url_opt);
     let endpoint: String = format!("{base_url}{WEB_TTS_SPEECH_PATH}");
     let payload: Value = VoiceEngineHandle::build_openai_tts_payload(&clean, &spoken, false);
-    let Ok(body_json) = to_string(&payload) else {
-        cb(
-            false,
-            Some("Remote TTS payload encoding failed.".to_string()),
-        );
-        return;
+    let body_json: String = match to_string(&payload) {
+        Ok(json_str) => json_str,
+        Err(err) => {
+            let err_str: String = err.to_string();
+            let err_msg: String = t_replace(
+                current_ui_locale(),
+                I18N_KEY_WEB_ERR_REMOTE_TTS,
+                &[(I18N_PH_ERR, err_str.as_str())],
+            );
+            cb(false, Some(err_msg));
+            return;
+        }
     };
     let abort_ctrl: Option<AbortController> = AbortController::new().ok();
     WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
@@ -2763,7 +2920,10 @@ pub(crate) fn web_tts_speak<F>(
             guard.abort_controller = abort_ctrl.clone();
         }
     });
-    cb(true, Some(MSG_WEB_TTS_CLOUD_LOADING.to_string()));
+    cb(
+        true,
+        Some(t(current_ui_locale(), I18N_KEY_WEB_MSG_TTS_CLOUD_LOADING).to_string()),
+    );
     spawn_local(async move {
         let headers: Vec<(String, String)> = vec![
             (
@@ -2795,7 +2955,12 @@ pub(crate) fn web_tts_speak<F>(
         let resp: Response = match fetch_res {
             Ok(r) => r,
             Err(err) => {
-                web_finish_cloud_tts_error(gen_id, &cb, format!("Remote TTS API failed: {err}"));
+                let err_msg: String = t_replace(
+                    current_ui_locale(),
+                    I18N_KEY_WEB_ERR_REMOTE_TTS,
+                    &[(I18N_PH_ERR, err.as_str())],
+                );
+                web_finish_cloud_tts_error(gen_id, &cb, err_msg);
                 return;
             }
         };
@@ -2813,22 +2978,24 @@ pub(crate) fn web_tts_speak<F>(
         let array_buf: ArrayBuffer = match ab_res {
             Ok(ab) => ab,
             Err(err) => {
-                web_finish_cloud_tts_error(
-                    gen_id,
-                    &cb,
-                    format!("Remote TTS audio read failed: {err}"),
+                let err_msg: String = t_replace(
+                    current_ui_locale(),
+                    I18N_KEY_WEB_ERR_REMOTE_TTS,
+                    &[(I18N_PH_ERR, err.as_str())],
                 );
+                web_finish_cloud_tts_error(gen_id, &cb, err_msg);
                 return;
             }
         };
         let ctx: AudioContext = match web_ensure_audio_context() {
             Ok(c) => c,
             Err(err) => {
-                web_finish_cloud_tts_error(
-                    gen_id,
-                    &cb,
-                    format!("Remote TTS audio playback unavailable: {err}"),
+                let err_msg: String = t_replace(
+                    current_ui_locale(),
+                    I18N_KEY_WEB_ERR_REMOTE_TTS,
+                    &[(I18N_PH_ERR, err.as_str())],
                 );
+                web_finish_cloud_tts_error(gen_id, &cb, err_msg);
                 return;
             }
         };
@@ -2860,11 +3027,12 @@ pub(crate) fn web_tts_speak<F>(
         let audio_buf: AudioBuffer = match decode_res {
             Ok(b) => b,
             Err(err) => {
-                web_finish_cloud_tts_error(
-                    gen_id,
-                    &cb,
-                    format!("Remote TTS audio decode failed: {err}"),
+                let err_msg: String = t_replace(
+                    current_ui_locale(),
+                    I18N_KEY_WEB_ERR_REMOTE_TTS,
+                    &[(I18N_PH_ERR, err.as_str())],
                 );
+                web_finish_cloud_tts_error(gen_id, &cb, err_msg);
                 return;
             }
         };
@@ -2888,15 +3056,12 @@ pub(crate) fn web_tts_speak<F>(
         let (source, analyser): (AudioBufferSourceNode, AnalyserNode) = match play_setup {
             Ok(pair) => pair,
             Err(err) => {
-                web_speak_via_speech_synthesis(
-                    &spoken,
-                    &clean,
-                    gen_id,
-                    cb,
-                    Some(format!(
-                        "Web Audio playback setup failed ({err}); using Browser Speech."
-                    )),
+                let fallback_msg: String = t_replace(
+                    current_ui_locale(),
+                    I18N_KEY_WEB_ERR_REMOTE_TTS,
+                    &[(I18N_PH_ERR, err.as_str())],
                 );
+                web_speak_via_speech_synthesis(&spoken, &clean, gen_id, cb, Some(fallback_msg));
                 return;
             }
         };
@@ -2922,16 +3087,13 @@ pub(crate) fn web_tts_speak<F>(
         sched.set_onended(Some(on_ended.as_ref().unchecked_ref()));
         if let Err(err) = source.start() {
             sched.set_onended(None);
-            web_speak_via_speech_synthesis(
-                &spoken,
-                &clean,
-                gen_id,
-                cb,
-                Some(format!(
-                    "Web Audio start failed ({}); using Browser Speech.",
-                    js_error_to_string(&err)
-                )),
+            let err_str: String = js_error_to_string(&err);
+            let fallback_msg: String = t_replace(
+                current_ui_locale(),
+                I18N_KEY_WEB_ERR_REMOTE_TTS,
+                &[(I18N_PH_ERR, err_str.as_str())],
             );
+            web_speak_via_speech_synthesis(&spoken, &clean, gen_id, cb, Some(fallback_msg));
             return;
         }
         WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
@@ -2946,7 +3108,10 @@ pub(crate) fn web_tts_speak<F>(
                 guard.audio_end_cb = Some(on_ended);
             }
         });
-        cb(true, Some(MSG_WEB_TTS_CLOUD_SPEAKING.to_string()));
+        cb(
+            true,
+            Some(t(current_ui_locale(), I18N_KEY_WEB_MSG_TTS_CLOUD_SPEAKING).to_string()),
+        );
     });
 }
 
@@ -2968,13 +3133,14 @@ where
             .unwrap_or(0)
     });
     spawn_local(async move {
+        let loc: AppLocale = current_ui_locale();
         let Some(win) = window() else {
-            on_ready(Err(ERR_WEB_NO_WINDOW.to_string()));
+            on_ready(Err(t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string()));
             return;
         };
         let nav: Navigator = win.navigator();
         let Ok(devices): Result<MediaDevices, JsValue> = nav.media_devices() else {
-            on_ready(Err(ERR_WEB_MIC_UNAVAILABLE.to_string()));
+            on_ready(Err(t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE).to_string()));
             return;
         };
         let constraints: MediaStreamConstraints = MediaStreamConstraints::new();
@@ -2984,7 +3150,8 @@ where
             Ok(p) => p,
             Err(err) => {
                 on_ready(Err(format!(
-                    "{ERR_WEB_MIC_UNAVAILABLE} ({})",
+                    "{} ({})",
+                    t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE),
                     js_error_to_string(&err)
                 )));
                 return;
@@ -2994,14 +3161,15 @@ where
             Ok(v) => v,
             Err(err) => {
                 on_ready(Err(format!(
-                    "{ERR_WEB_MIC_UNAVAILABLE} ({})",
+                    "{} ({})",
+                    t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE),
                     js_error_to_string(&err)
                 )));
                 return;
             }
         };
         let Ok(stream): Result<MediaStream, JsValue> = stream_val.dyn_into::<MediaStream>() else {
-            on_ready(Err(ERR_WEB_MIC_UNAVAILABLE.to_string()));
+            on_ready(Err(t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE).to_string()));
             return;
         };
         let still_current: bool = WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {

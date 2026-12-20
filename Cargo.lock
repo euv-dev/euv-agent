@@ -562,9 +562,9 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.73.29"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6de9d10cf0b53f9ce3a22ce08a4b69b058877fa7340190768f7333be6a83750"
+checksum = "e0f2fa797e2ceddce7a8c7516c45955a6792eade49e3f1dd80682282b058ef8d"
 dependencies = [
  "console_error_panic_hook",
  "euv-core",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.6.25"
+version = "0.6.26"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-kernel"
-version = "0.6.25"
+version = "0.6.26"
 dependencies = [
  "euv-agent-protocol",
  "lombok-macros 12.3.0",
@@ -610,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.6.25"
+version = "0.6.26"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.6.25"
+version = "0.6.26"
 dependencies = [
  "flate2",
  "lombok-macros 12.3.0",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.6.25"
+version = "0.6.26"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
@@ -644,15 +644,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sparse-engram",
- "sparse-engram-gpu",
  "tokio",
 ]
 
 [[package]]
 name = "euv-automation"
-version = "0.73.29"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46223bdf3aa20bb3f6c7ec273a2fe97d570d2c9a3b12227f7075d77736597c74"
+checksum = "00c79554589a6d1f6be4ef68e705b7649c61562e31088b31eba1bad295601ac1"
 dependencies = [
  "euv",
  "euv-ui",
@@ -665,9 +664,9 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.73.29"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b202a4e9f6e264980e8fe3b918e406e9c56b164a7205078c85f1333d15e7736"
+checksum = "05642d4f1845ae67eae7c4f75bacdb4fc9213bbbef8d7c6459888336d613d43e"
 dependencies = [
  "js-sys",
  "lombok-macros 12.3.0",
@@ -681,9 +680,9 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.73.29"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99c7766c6b69a8330bc9bce0bd1b9869bc4cf20b19ccfe5fbc954316b83092a8"
+checksum = "74dd09c344db12064b4ea8520d449d9f06546c6dc5ba308cddcb13891eaedb81"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -692,9 +691,9 @@ dependencies = [
 
 [[package]]
 name = "euv-ui"
-version = "0.73.29"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8960d7b681a10f7f92822fa3e5bc6c276cb047c721a1d0eb32f56f0ed5243b9"
+checksum = "46d5bd709007bb515a1233d64c6ee406710173cb5cc095601e3f6a607325bf72"
 dependencies = [
  "euv",
  "flate2",
@@ -1388,6 +1387,17 @@ name = "lombok-macros"
 version = "12.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31a7de2d95048fd2ebe593a43fe80bec601f8d3f872500d1add100230c06a016"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "lombok-macros"
+version = "14.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "086e4db04c67990ec3aee239444a7f62ae2061ddbe148a5f49b4c085b13923a3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2221,22 +2231,12 @@ dependencies = [
 
 [[package]]
 name = "sparse-engram"
-version = "12.3.0"
+version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7835c4f60fbdc381ae306c6bea425e59ff1c8f4ebc60020a482ed8ecf38b46d6"
+checksum = "55229b7069856ed975eed3d15b9d461c2a00710a6bddfbc6ebe6b3bfa4ff511d"
 dependencies = [
- "lombok-macros 12.3.0",
-]
-
-[[package]]
-name = "sparse-engram-gpu"
-version = "12.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da9ef01884b9b4f77dd5849851cba444b01bc2c96b95ea0dc39010f6f45402d5"
-dependencies = [
- "lombok-macros 12.3.0",
+ "lombok-macros 14.0.0",
  "pollster",
- "sparse-engram",
  "wgpu",
 ]
 

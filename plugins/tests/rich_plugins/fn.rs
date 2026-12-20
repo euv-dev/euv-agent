@@ -1568,3 +1568,286 @@ fn command_palette_plugin_matches_bilingual_cjk_and_english_queries() {
         CommandPalettePlugin::match_natural_language_command("theme", &candidates, 0).is_empty()
     );
 }
+
+#[test]
+fn voice_plugin_error_and_usage_command_paths_emit_localized_callouts() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-voice-errors");
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(VoiceConfig::default(), tmp.clone());
+    let mut plugin: VoicePlugin = VoicePlugin::with_engine(engine);
+    let exec: SharedToolExecutor = Arc::new(NoopExternalToolExecutor);
+    let mut host: PluginHostContext =
+        PluginHostContext::create(tmp.clone(), PermissionMode::default(), exec);
+    let speak_fail_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/speak".to_string(),
+        "<think>hidden thoughts only</think>".to_string(),
+        "/speak <think>hidden thoughts only</think>".to_string(),
+    );
+    let speak_fail: PluginCommandResult = plugin
+        .handle_command(&speak_fail_req, &mut host)
+        .expect("speak failure should emit callout");
+    assert!(!speak_fail.get_ok());
+    assert_eq!(speak_fail.focus_view_id_ref(), Some(VIEW_ID_VOICE));
+    assert_eq!(
+        speak_fail.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_VOICE_TTS_FAILED)
+    );
+    let stt_empty_req: PluginCommandRequest =
+        PluginCommandRequest::new("/stt".to_string(), String::new(), "/stt".to_string());
+    let stt_empty: PluginCommandResult = plugin
+        .handle_command(&stt_empty_req, &mut host)
+        .expect("empty stt should emit usage");
+    assert!(!stt_empty.get_ok());
+    assert_eq!(stt_empty.i18n_key_ref(), Some(I18N_PLUGIN_REPLY_USAGE));
+    let stt_fail_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/stt".to_string(),
+        tmp.join("missing_audio_cov.wav").display().to_string(),
+        "/stt missing".to_string(),
+    );
+    let stt_fail: PluginCommandResult = plugin
+        .handle_command(&stt_fail_req, &mut host)
+        .expect("missing audio stt should fail");
+    assert!(!stt_fail.get_ok());
+    assert_eq!(
+        stt_fail.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_VOICE_STT_FAILED)
+    );
+    let listen_stop_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/listen".to_string(),
+        "stop".to_string(),
+        "/listen stop".to_string(),
+    );
+    let listen_stop_fail: PluginCommandResult = plugin
+        .handle_command(&listen_stop_req, &mut host)
+        .expect("idle listen stop should fail");
+    assert!(!listen_stop_fail.get_ok());
+    assert_eq!(
+        listen_stop_fail.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_VOICE_LISTEN_STOP_FAILED)
+    );
+    let listen_start_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/listen".to_string(),
+        "start".to_string(),
+        "/listen start".to_string(),
+    );
+    let first_start: PluginCommandResult = plugin
+        .handle_command(&listen_start_req, &mut host)
+        .expect("listen start should respond");
+    if first_start.get_ok() {
+        let second_start: PluginCommandResult = plugin
+            .handle_command(&listen_start_req, &mut host)
+            .expect("duplicate listen start should fail");
+        assert!(!second_start.get_ok());
+        assert_eq!(
+            second_start.i18n_key_ref(),
+            Some(I18N_PLUGIN_REPLY_VOICE_LISTEN_START_FAILED)
+        );
+        let cancel_req: PluginCommandRequest = PluginCommandRequest::new(
+            "/listen".to_string(),
+            "cancel".to_string(),
+            "/listen cancel".to_string(),
+        );
+        let cancel_res: PluginCommandResult = plugin
+            .handle_command(&cancel_req, &mut host)
+            .expect("listen cancel should respond");
+        assert!(cancel_res.get_ok());
+    } else {
+        assert_eq!(
+            first_start.i18n_key_ref(),
+            Some(I18N_PLUGIN_REPLY_VOICE_LISTEN_START_FAILED)
+        );
+    }
+    let listen_usage_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/listen".to_string(),
+        "unknown_arg".to_string(),
+        "/listen unknown_arg".to_string(),
+    );
+    let listen_usage: PluginCommandResult = plugin
+        .handle_command(&listen_usage_req, &mut host)
+        .expect("unknown listen subcommand should emit usage");
+    assert!(!listen_usage.get_ok());
+    assert_eq!(listen_usage.i18n_key_ref(), Some(I18N_PLUGIN_REPLY_USAGE));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn swarm_plugin_tasks_cancel_unknown_and_inline_swarm_commands_emit_i18n_callouts() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-swarm-cmds");
+    let cfg_path: PathBuf = tmp.join("subagents.json");
+    let mut plugin: SwarmPlugin = SwarmPlugin::with_config_path(cfg_path);
+    let exec: SharedToolExecutor = Arc::new(NoopExternalToolExecutor);
+    let mut host: PluginHostContext =
+        PluginHostContext::create(tmp.clone(), PermissionMode::default(), exec);
+    let dispatch_req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "auditor".to_string(),
+        "Reviewer".to_string(),
+        "Hold active task for cancel coverage".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        "coordinator".to_string(),
+    );
+    let task: AsyncSubAgentTaskRecord = plugin.get_scheduler().spawn_async(
+        dispatch_req,
+        move |_req: SubAgentDispatchRequest, flag: Arc<AtomicBool>| {
+            while !flag.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            Ok("cancelled cleanly".to_string())
+        },
+    );
+    let tasks_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        "tasks".to_string(),
+        "/agent tasks".to_string(),
+    );
+    let tasks_res: PluginCommandResult = plugin
+        .handle_command(&tasks_req, &mut host)
+        .expect("agent tasks should return table");
+    assert!(tasks_res.get_ok());
+    assert_eq!(tasks_res.focus_view_id_ref(), Some(VIEW_ID_BUILTIN_SWARM));
+    assert_eq!(
+        tasks_res.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_SWARM_TASKS)
+    );
+    let cancel_ok_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        format!("cancel {}", task.get_task_id()),
+        format!("/agent cancel {}", task.get_task_id()),
+    );
+    let cancel_ok: PluginCommandResult = plugin
+        .handle_command(&cancel_ok_req, &mut host)
+        .expect("agent cancel active task should succeed");
+    assert!(cancel_ok.get_ok());
+    assert_eq!(
+        cancel_ok.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_SWARM_CANCELLED)
+    );
+    let cancel_miss_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        "cancel task-does-not-exist".to_string(),
+        "/agent cancel task-does-not-exist".to_string(),
+    );
+    let cancel_miss: PluginCommandResult = plugin
+        .handle_command(&cancel_miss_req, &mut host)
+        .expect("agent cancel missing task should return warning");
+    assert!(!cancel_miss.get_ok());
+    assert_eq!(
+        cancel_miss.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_SWARM_TASK_NOT_FOUND)
+    );
+    let unknown_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/agent".to_string(),
+        "bogus_subcmd".to_string(),
+        "/agent bogus_subcmd".to_string(),
+    );
+    let unknown_res: PluginCommandResult = plugin
+        .handle_command(&unknown_req, &mut host)
+        .expect("unknown agent subcommand should warn");
+    assert!(!unknown_res.get_ok());
+    assert_eq!(
+        unknown_res.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_SWARM_UNKNOWN_SUBCMD)
+    );
+    let swarm_default_req: PluginCommandRequest =
+        PluginCommandRequest::new("/swarm".to_string(), String::new(), "/swarm".to_string());
+    let swarm_default: PluginCommandResult = plugin
+        .handle_command(&swarm_default_req, &mut host)
+        .expect("swarm default should dispatch inline");
+    assert!(swarm_default.get_ok());
+    assert_eq!(
+        swarm_default.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_SWARM_INLINE)
+    );
+    let swarm_custom_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/swarm".to_string(),
+        "audit".to_string(),
+        "/swarm audit".to_string(),
+    );
+    let swarm_custom: PluginCommandResult = plugin
+        .handle_command(&swarm_custom_req, &mut host)
+        .expect("swarm custom action should dispatch inline");
+    assert!(swarm_custom.get_ok());
+    assert!(swarm_custom.get_markdown().contains("audit"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn replay_schedules_deepsearch_and_permissions_usage_and_error_paths() {
+    let tmp: PathBuf = make_rich_tmp_dir("euv-plugins-usage-cov");
+    let mut reg: PluginRegistry = create_rich_registry(&tmp, &tmp);
+    let evals_no_suite_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/evals".to_string(),
+        "add".to_string(),
+        "/evals add".to_string(),
+    );
+    let evals_no_suite: PluginCommandResult = reg.dispatch_command(&evals_no_suite_req).unwrap();
+    assert!(!evals_no_suite.get_ok());
+    assert_eq!(evals_no_suite.i18n_key_ref(), Some(I18N_PLUGIN_REPLY_USAGE));
+    let evals_bad_score_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/evals".to_string(),
+        "add suite_cov not_a_number".to_string(),
+        "/evals add suite_cov not_a_number".to_string(),
+    );
+    let evals_bad_score: PluginCommandResult = reg.dispatch_command(&evals_bad_score_req).unwrap();
+    assert!(!evals_bad_score.get_ok());
+    assert_eq!(
+        evals_bad_score.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_USAGE)
+    );
+    let sched_no_prompt_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/schedule".to_string(),
+        "add 60".to_string(),
+        "/schedule add 60".to_string(),
+    );
+    let sched_no_prompt: PluginCommandResult = reg.dispatch_command(&sched_no_prompt_req).unwrap();
+    assert!(!sched_no_prompt.get_ok());
+    assert_eq!(
+        sched_no_prompt.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_USAGE)
+    );
+    let sched_add_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/schedule".to_string(),
+        "add 60 run nightly audit".to_string(),
+        "/schedule add 60 run nightly audit".to_string(),
+    );
+    let sched_add: PluginCommandResult = reg.dispatch_command(&sched_add_req).unwrap();
+    assert!(sched_add.get_ok());
+    let sched_list_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/schedule".to_string(),
+        String::new(),
+        "/schedule".to_string(),
+    );
+    let sched_list: PluginCommandResult = reg.dispatch_command(&sched_list_req).unwrap();
+    assert!(sched_list.get_ok());
+    assert_eq!(
+        sched_list.focus_view_id_ref(),
+        Some(VIEW_ID_BUILTIN_SCHEDULES)
+    );
+    assert_eq!(
+        sched_list.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_SCHED_LIST)
+    );
+    let ds_empty_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/deepsearch".to_string(),
+        String::new(),
+        "/deepsearch".to_string(),
+    );
+    let ds_empty: PluginCommandResult = reg.dispatch_command(&ds_empty_req).unwrap();
+    assert!(!ds_empty.get_ok());
+    assert_eq!(ds_empty.focus_view_id_ref(), Some(VIEW_ID_DEEPSEARCH));
+    assert_eq!(
+        ds_empty.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_DS_USAGE_DESC)
+    );
+    let mode_unknown_req: PluginCommandRequest = PluginCommandRequest::new(
+        "/mode".to_string(),
+        "unknown_mode_cov".to_string(),
+        "/mode unknown_mode_cov".to_string(),
+    );
+    let mode_unknown: PluginCommandResult = reg.dispatch_command(&mode_unknown_req).unwrap();
+    assert!(!mode_unknown.get_ok());
+    assert_eq!(
+        mode_unknown.i18n_key_ref(),
+        Some(I18N_PLUGIN_REPLY_PERM_UNKNOWN)
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}

@@ -106,42 +106,62 @@ impl AgentPlugin for ExplorerPlugin {
         };
         let ws_name: String = host.workspace_name();
         match trigger.as_str() {
-            CMD_DIFF => Some(make_callout_result(
-                true,
-                format!("Opened git diff viewer for `{target}` in `{ws_name}`."),
-                CALLOUT_EXPLORER_TITLE,
-                format!("Diff target: {target}"),
-                DynamicTone::Primary,
-                Some(VIEW_ID_BUILTIN_EXPLORER_VIEWER),
+            CMD_DIFF => Some(with_plugin_i18n(
+                make_callout_result(
+                    true,
+                    format!("Opened git diff viewer for `{target}` in `{ws_name}`."),
+                    CALLOUT_EXPLORER_TITLE,
+                    format!("Diff target: {target}"),
+                    DynamicTone::Primary,
+                    Some(VIEW_ID_BUILTIN_EXPLORER_VIEWER),
+                ),
+                I18N_PLUGIN_REPLY_EXPLORER_DIFF,
+                &[(I18N_ARG_TARGET, target), (I18N_ARG_WS, ws_name.as_str())],
             )),
-            CMD_LS | CMD_SEARCH => Some(make_callout_result(
-                true,
-                format!("Explorer `{trigger}` targeting `{target}` in `{ws_name}`."),
-                CALLOUT_EXPLORER_TITLE,
-                format!("Workspace `{ws_name}` target: {target}"),
-                DynamicTone::Neutral,
-                Some(VIEW_ID_BUILTIN_EXPLORER_PANE),
+            CMD_LS | CMD_SEARCH => Some(with_plugin_i18n(
+                make_callout_result(
+                    true,
+                    format!("Explorer `{trigger}` targeting `{target}` in `{ws_name}`."),
+                    CALLOUT_EXPLORER_TITLE,
+                    format!("Workspace `{ws_name}` target: {target}"),
+                    DynamicTone::Neutral,
+                    Some(VIEW_ID_BUILTIN_EXPLORER_PANE),
+                ),
+                I18N_PLUGIN_REPLY_EXPLORER_TARGET,
+                &[
+                    (I18N_ARG_CMD, trigger.as_str()),
+                    (I18N_ARG_TARGET, target),
+                    (I18N_ARG_WS, ws_name.as_str()),
+                ],
             )),
             CMD_READ => {
                 if !args.is_empty() {
                     let _: &mut PluginHostContext = host.set_active_file(Some(args.to_string()));
                 }
-                Some(make_callout_result(
-                    true,
-                    format!("Previewing `{target}` in Code Viewer."),
-                    CALLOUT_EXPLORER_TITLE,
-                    format!("Active file: {target}"),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_EXPLORER_VIEWER),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Previewing `{target}` in Code Viewer."),
+                        CALLOUT_EXPLORER_TITLE,
+                        format!("Active file: {target}"),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_EXPLORER_VIEWER),
+                    ),
+                    I18N_PLUGIN_REPLY_EXPLORER_PREVIEW,
+                    &[(I18N_ARG_TARGET, target)],
                 ))
             }
-            CMD_EDIT => Some(make_callout_result(
-                true,
-                format!("Edit session requested for `{target}`."),
-                CALLOUT_EXPLORER_TITLE,
-                format!("Scoped write target: {target}"),
-                DynamicTone::Warning,
-                Some(VIEW_ID_BUILTIN_EXPLORER_VIEWER),
+            CMD_EDIT => Some(with_plugin_i18n(
+                make_callout_result(
+                    true,
+                    format!("Edit session requested for `{target}`."),
+                    CALLOUT_EXPLORER_TITLE,
+                    format!("Scoped write target: {target}"),
+                    DynamicTone::Warning,
+                    Some(VIEW_ID_BUILTIN_EXPLORER_VIEWER),
+                ),
+                I18N_PLUGIN_REPLY_EXPLORER_EDIT,
+                &[(I18N_ARG_TARGET, target)],
             )),
             _ => None,
         }

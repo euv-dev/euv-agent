@@ -339,15 +339,19 @@ impl AgentPlugin for DeepSearchPlugin {
         }
         let query: &str = request.get_args().trim();
         if query.is_empty() {
-            return Some(make_callout_result(
-                false,
-                format!("Usage: `{CMD_DEEPSEARCH_USAGE}`"),
-                CALLOUT_DEEPSEARCH_TITLE,
-                format!(
-                    "Provide a query to search workspace evidence. Usage: {CMD_DEEPSEARCH_USAGE}"
+            return Some(with_plugin_i18n(
+                make_callout_result(
+                    false,
+                    format!("Usage: `{CMD_DEEPSEARCH_USAGE}`"),
+                    CALLOUT_DEEPSEARCH_TITLE,
+                    format!(
+                        "Provide a query to search workspace evidence. Usage: {CMD_DEEPSEARCH_USAGE}"
+                    ),
+                    DynamicTone::Warning,
+                    Some(VIEW_ID_DEEPSEARCH),
                 ),
-                DynamicTone::Warning,
-                Some(VIEW_ID_DEEPSEARCH),
+                I18N_PLUGIN_REPLY_DS_USAGE_DESC,
+                &[(I18N_ARG_CMD, CMD_DEEPSEARCH_USAGE)],
             ));
         }
         let report: DeepSearchReport = self.run_workspace_deepsearch_cached(

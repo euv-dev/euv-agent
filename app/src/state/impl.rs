@@ -12,7 +12,8 @@ impl ChromeScrollAutoHideTracker {
             .set_has_sample(false)
             .set_last_scroll_y(0.0)
             .set_accum_delta_y(0.0)
-            .set_suppress_hide_ticks(ticks);
+            .set_suppress_hide_ticks(ticks)
+            .set_suppress_reveal_ticks(0);
     }
 
     /// Processes a vertical scroll sample and returns `Some(next_hidden)` when topbar and composer chrome visibility should change.
@@ -37,8 +38,43 @@ impl ChromeScrollAutoHideTracker {
         enabled: bool,
         force_visible: bool,
     ) -> Option<bool> {
-        if !enabled || force_visible {
-            let _: &mut Self = self.set_accum_delta_y(0.0).set_suppress_hide_ticks(0);
+        self.on_scroll_with_bounds(
+            (scroll_y, f32::INFINITY, event_dy),
+            (currently_hidden, enabled, force_visible, false),
+        )
+    }
+
+    /// Processes a vertical scroll sample with scrollable range and symmetric post-toggle suppression guards so layout clamp jitter never oscillates chrome visibility.
+    ///
+    /// # Arguments
+    ///
+    /// - `(f32, f32, f32)` - Scroll metrics `(scroll_y, max_scroll_y, event_dy)` in logical pixels.
+    /// - `(bool, bool, bool, bool)` - State flags `(currently_hidden, enabled, force_visible, suppress_post_toggle)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Desired next `chrome_hidden` state, or `None` when unchanged.
+    #[must_use]
+    pub fn on_scroll_with_bounds(
+        &mut self,
+        scroll: (f32, f32, f32),
+        flags: (bool, bool, bool, bool),
+    ) -> Option<bool> {
+        let (scroll_y, max_scroll_y, event_dy): (f32, f32, f32) = scroll;
+        let (currently_hidden, enabled, force_visible, suppress_post_toggle): (
+            bool,
+            bool,
+            bool,
+            bool,
+        ) = flags;
+        let insufficient_range: bool =
+            max_scroll_y.is_finite() && max_scroll_y < CHROME_AUTO_HIDE_MIN_SCROLLABLE_RANGE_PX;
+        let force_reveal: bool = !enabled || force_visible;
+        if force_reveal || insufficient_range {
+            let _: &mut Self = self
+                .set_accum_delta_y(0.0)
+                .set_suppress_hide_ticks(0)
+                .set_suppress_reveal_ticks(0);
             return if currently_hidden { Some(false) } else { None };
         }
         let clamped_y: f32 = if scroll_y.is_finite() {
@@ -70,21 +106,34 @@ impl ChromeScrollAutoHideTracker {
             }
         };
         if clamped_y <= CHROME_AUTO_HIDE_TOP_REVEAL_Y {
-            let _: &mut Self = self.set_accum_delta_y(0.0).set_suppress_hide_ticks(0);
+            let _: &mut Self = self
+                .set_accum_delta_y(0.0)
+                .set_suppress_hide_ticks(0)
+                .set_suppress_reveal_ticks(0);
             return if currently_hidden { Some(false) } else { None };
         }
         if dy.abs() <= 0.5 {
             return None;
         }
-        let suppress: u8 = self.get_suppress_hide_ticks();
-        if dy > 0.0 && suppress > 0 {
+        let suppress_hide: u8 = self.get_suppress_hide_ticks();
+        if dy > 0.0 && suppress_hide > 0 {
             let _: &mut Self = self
-                .set_suppress_hide_ticks(suppress - 1)
+                .set_suppress_hide_ticks(suppress_hide - 1)
                 .set_accum_delta_y(0.0);
             return None;
         }
-        if dy < 0.0 && suppress > 0 {
+        if dy < 0.0 && suppress_hide > 0 {
             let _: &mut Self = self.set_suppress_hide_ticks(0);
+        }
+        let suppress_reveal: u8 = self.get_suppress_reveal_ticks();
+        if dy < 0.0 && suppress_reveal > 0 {
+            let _: &mut Self = self
+                .set_suppress_reveal_ticks(suppress_reveal - 1)
+                .set_accum_delta_y(0.0);
+            return None;
+        }
+        if dy > 0.0 && suppress_reveal > 0 {
+            let _: &mut Self = self.set_suppress_reveal_ticks(0);
         }
         let prev_acc: f32 = self.get_accum_delta_y();
         let next_acc: f32 = if (prev_acc > 0.0 && dy < 0.0) || (prev_acc < 0.0 && dy > 0.0) {
@@ -97,11 +146,25 @@ impl ChromeScrollAutoHideTracker {
             && clamped_y > CHROME_AUTO_HIDE_MIN_SCROLL_Y
             && next_acc >= CHROME_AUTO_HIDE_DOWN_THRESHOLD
         {
-            let _: &mut Self = self.set_accum_delta_y(0.0);
+            let next_sup: u8 = if suppress_post_toggle {
+                CHROME_AUTO_HIDE_SUPPRESS_TICKS
+            } else {
+                0
+            };
+            let _: &mut Self = self
+                .set_accum_delta_y(0.0)
+                .set_suppress_reveal_ticks(next_sup);
             return Some(true);
         }
         if currently_hidden && next_acc <= -CHROME_AUTO_HIDE_UP_THRESHOLD {
-            let _: &mut Self = self.set_accum_delta_y(0.0);
+            let next_sup: u8 = if suppress_post_toggle {
+                CHROME_AUTO_HIDE_SUPPRESS_TICKS
+            } else {
+                0
+            };
+            let _: &mut Self = self
+                .set_accum_delta_y(0.0)
+                .set_suppress_hide_ticks(next_sup);
             return Some(false);
         }
         None
@@ -210,6 +273,7 @@ impl AgentClientState {
         mode: PermissionMode,
         defer_startup_scans: bool,
     ) -> Self {
+        let user_home: Option<PathBuf> = resolve_accessible_user_home(user_home);
         let (
             client_config_path,
             preferences_path,
@@ -806,6 +870,8 @@ impl AgentClientState {
             tablet_history_drawer_open: Signal::new(false),
             mobile_files_drawer_open: Signal::new(false),
             composer_plus_menu_open: Signal::new(false),
+            composer_model_picker_open: Signal::new(false),
+            workspace_pointer_down_nonce: Signal::new(0),
             code_modal_open: Signal::new(false),
             overlay_stack: Signal::new(Vec::new()),
             center_view: Signal::new(WorkspaceCenterView::Chat),
@@ -890,7 +956,7 @@ impl AgentClientState {
             last_turn_elapsed_ms: Rc::new(Cell::new(0)),
             last_context_tokens: Rc::new(Cell::new(0)),
             selected_model_idx: Signal::new(0),
-            status_banner: Signal::new(STATUS_READY.to_string()),
+            status_banner: Signal::new(t(init_loc, I18N_KEY_STATE_STATUS_READY).to_string()),
             export_notice: Signal::new(String::new()),
             workspace_tree: Signal::new(initial_tree),
             workspace_path: Signal::new(initial_ws_path_str),
@@ -1099,7 +1165,11 @@ impl AgentClientState {
             let _: bool = client.get_status_banner().set_if_changed(warn_msg.clone());
             client.push_log(LogLevel::Warn, LOG_SRC_STORAGE, warn_msg);
         }
-        client.push_log(LogLevel::Info, LOG_SRC_POLICY, STATUS_READY.to_string());
+        client.push_log(
+            LogLevel::Info,
+            LOG_SRC_POLICY,
+            client.t_state(I18N_KEY_STATE_STATUS_READY),
+        );
         client
     }
 
@@ -1464,12 +1534,27 @@ impl AgentClientState {
             self.get_active_thread_id().get_untracked(),
             self.get_threads().get_untracked(),
         );
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if threads_path.is_file() {
             enqueue_threads_bundle_write(threads_path, bundle);
             return;
         }
-        let _: Result<(), String> = save_threads_bundle(&threads_path, &bundle);
+        #[cfg(target_os = "android")]
+        let save_res: Result<(), String> = drain_and_save_threads_bundle(&threads_path, &bundle);
+        #[cfg(not(target_os = "android"))]
+        let save_res: Result<(), String> = save_threads_bundle(&threads_path, &bundle);
+        if let Err(err) = save_res {
+            let Self {
+                threads_persist_dirty,
+                ..
+            } = self;
+            threads_persist_dirty.set(true);
+            self.push_log(
+                LogLevel::Warn,
+                LOG_SRC_PREFS,
+                format!("Failed to persist threads store: {err}"),
+            );
+        }
     }
 
     /// Captures all session-scoped runtime and UI state from the active foreground signals into [`Self::session_isolations`] for the current thread.
@@ -1777,6 +1862,7 @@ impl AgentClientState {
             .get_chat_inspector_tab()
             .set_if_changed(restored.try_get_chat_inspector_tab());
         let _: bool = self.get_composer_plus_menu_open().set_if_changed(false);
+        let _: bool = self.get_composer_model_picker_open().set_if_changed(false);
         self.update_voice_notice(String::new(), false);
         self.get_session_total_tokens()
             .set(restored.get_session_total_tokens());
@@ -2446,6 +2532,10 @@ impl AgentClientState {
             let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
             return true;
         }
+        if self.get_composer_model_picker_open().get_untracked() {
+            let _: bool = self.get_composer_model_picker_open().set_if_changed(false);
+            return true;
+        }
         if self.get_composer_plus_menu_open().get_untracked() {
             let _: bool = self.get_composer_plus_menu_open().set_if_changed(false);
             return true;
@@ -2736,13 +2826,10 @@ impl AgentClientState {
             .any(|id: &String| id.as_str() == active_id.as_str());
         if threads.is_empty() {
             let _: String = self.create_new_thread();
-        } else if active_deleted {
-            if let Some(first) = threads.first() {
-                self.select_thread(first.get_id());
-            }
-        } else {
-            self.persist_threads_store();
+        } else if active_deleted && let Some(first) = threads.first() {
+            self.select_thread(first.get_id());
         }
+        self.persist_threads_store();
         removed_count
     }
 
@@ -3182,7 +3269,7 @@ impl AgentClientState {
                 pending_voice_rxs.borrow_mut().push(rx);
             }
             let _: bool = self.get_voice_busy().set_if_changed(true);
-            self.update_model_status_notice(MSG_MODEL_FETCHING.to_string(), false);
+            self.update_model_status_notice(self.t_state(I18N_KEY_STATE_MSG_MODEL_FETCHING), false);
             let _: JoinHandle<()> = spawn(move || {
                 let outcome: Result<Vec<String>, String> =
                     ProviderStepResponse::fetch_provider_models(&profile);
@@ -3211,7 +3298,7 @@ impl AgentClientState {
                 pending_voice_rxs.borrow_mut().push(rx);
             }
             let _: bool = self.get_voice_busy().set_if_changed(true);
-            self.update_model_status_notice(MSG_MODEL_TESTING.to_string(), false);
+            self.update_model_status_notice(self.t_state(I18N_KEY_STATE_MSG_MODEL_TESTING), false);
             let _: JoinHandle<()> = spawn(move || {
                 let probe: ModelConnectionTestResult =
                     ProviderStepResponse::test_provider_connection(&profile);
@@ -3230,13 +3317,16 @@ impl AgentClientState {
             .active_persistent_home_dir()
             .or_else(AgentConfigStore::resolve_persistent_home_dir);
         let Some(home) = home_dir else {
-            self.update_model_status_notice(ERR_IMPORT_HOME_UNAVAILABLE.to_string(), true);
+            self.update_model_status_notice(self.t_state(I18N_KEY_STATE_ERR_IMPORT_NO_HOME), true);
             return;
         };
         let discovered: Vec<ModelProviderProfile> =
             ProviderStepResponse::import_external_agent_model_configs(&home);
         if discovered.is_empty() {
-            self.update_model_status_notice(MSG_IMPORT_NO_PROVIDERS.to_string(), false);
+            self.update_model_status_notice(
+                self.t_state(I18N_KEY_STATE_MSG_IMPORT_NO_PROVIDERS),
+                false,
+            );
             return;
         }
         let imported_count: usize = discovered.len();
@@ -3727,7 +3817,7 @@ impl AgentClientState {
                 live_timeline,
                 client_control_rx: None,
                 queued_prompts: queued,
-                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                active_tool_hint: self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 provider_name: ANALYTICS_FALLBACK_MODEL_ID.to_string(),
                 model_id: active_model,
                 voice_call_bound: false,
@@ -3746,7 +3836,7 @@ impl AgentClientState {
                     ThreadRunStatus::Running,
                     0,
                     0,
-                    THREAD_RUN_HINT_STARTING.to_string(),
+                    self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 ),
             );
         }
@@ -4057,7 +4147,7 @@ impl AgentClientState {
         self.sync_active_thread_snapshot();
         let _: bool = self
             .get_status_banner()
-            .set_if_changed(MSG_REGENERATING_TURN.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_REGENERATING));
         let store: ModelConfigStore = self.get_model_store().get_untracked();
         if !self.thread_execution_target(&active_id).is_remote() && store.active_profile().is_none()
         {
@@ -4107,7 +4197,7 @@ impl AgentClientState {
         }
         let _: bool = self
             .get_status_banner()
-            .set_if_changed(MSG_RETRY_NO_FAILED_TURN.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_RETRY_NO_TURN));
         false
     }
 
@@ -4117,6 +4207,7 @@ impl AgentClientState {
     ///
     /// - `&mut [AgentCallRecord]` - Mutable call record slice to sanitize on user cancellation or voice barge-in.
     fn mark_in_flight_calls_cancelled(records: &mut [AgentCallRecord]) {
+        let cancelled_lbl: &str = t(current_ui_locale(), I18N_KEY_STATE_MSG_CANCELLED_BY_USER);
         for rec in records.iter_mut() {
             if matches!(
                 rec.get_status(),
@@ -4124,8 +4215,7 @@ impl AgentClientState {
             ) {
                 let _: &mut AgentCallRecord = rec.set_status(AgentCallStatus::Cancelled);
                 if rec.get_output_text().trim().is_empty() {
-                    let _: &mut AgentCallRecord =
-                        rec.set_output_text(MSG_CALL_CANCELLED_BY_USER.to_string());
+                    let _: &mut AgentCallRecord = rec.set_output_text(cancelled_lbl.to_string());
                 }
             }
         }
@@ -4468,7 +4558,7 @@ impl AgentClientState {
                 let _: &mut AgentCallRecord = rec.set_status(AgentCallStatus::Cancelled);
                 if rec.get_output_text().trim().is_empty() {
                     let _: &mut AgentCallRecord =
-                        rec.set_output_text(MSG_CALL_CANCELLED_BY_USER.to_string());
+                        rec.set_output_text(self.t_state(I18N_KEY_STATE_MSG_CANCELLED_BY_USER));
                 }
                 records_changed = true;
             }
@@ -4671,23 +4761,28 @@ impl AgentClientState {
                                 } else {
                                     delta_chunk.push_str(&chunk);
                                 }
-                                if run.get_active_tool_hint().as_str() != THREAD_RUN_HINT_STREAMING
-                                {
-                                    let _: &mut ActiveThreadRun = run.set_active_tool_hint(
-                                        THREAD_RUN_HINT_STREAMING.to_string(),
-                                    );
+                                let streaming_hint: &str = t(
+                                    self.active_locale_untracked(),
+                                    I18N_KEY_STATE_RUN_HINT_STREAMING,
+                                );
+                                if run.get_active_tool_hint().as_str() != streaming_hint {
+                                    let _: &mut ActiveThreadRun =
+                                        run.set_active_tool_hint(streaming_hint.to_string());
                                 }
                             }
                             Ok(LlmStreamEvent::ReasoningDelta(chunk)) => {
                                 reasoning_chunk.push_str(&chunk);
                                 run.get_mut_streaming_reasoning().push_str(&chunk);
                                 push_timeline_reasoning_delta(run.get_mut_live_timeline(), &chunk);
+                                let thinking_hint: &str = t(
+                                    self.active_locale_untracked(),
+                                    I18N_KEY_STATE_RUN_HINT_THINKING,
+                                );
                                 if run.get_streaming_text().is_empty()
-                                    && run.get_active_tool_hint().as_str()
-                                        != THREAD_RUN_HINT_THINKING
+                                    && run.get_active_tool_hint().as_str() != thinking_hint
                                 {
-                                    let _: &mut ActiveThreadRun = run
-                                        .set_active_tool_hint(THREAD_RUN_HINT_THINKING.to_string());
+                                    let _: &mut ActiveThreadRun =
+                                        run.set_active_tool_hint(thinking_hint.to_string());
                                 }
                             }
                             Ok(LlmStreamEvent::ToolStarted(tool_name)) => {
@@ -4737,7 +4832,7 @@ impl AgentClientState {
                             Err(TryRecvError::Empty) => break,
                             Err(TryRecvError::Disconnected) => {
                                 completed_outcome =
-                                    Some(Err(MSG_LLM_WORKER_DISCONNECTED.to_string()));
+                                    Some(Err(self.t_state(I18N_KEY_STATE_MSG_LLM_DISCONNECTED)));
                                 break;
                             }
                         }
@@ -4936,9 +5031,12 @@ impl AgentClientState {
                         let _: bool = self.get_coordination_metrics().set(merged);
                     }
                     if let Some(tool_name) = tool_notice {
-                        let _: bool = self
-                            .get_status_banner()
-                            .set_if_changed(format!("Running `{tool_name}`…"));
+                        let tool_banner: String = t_replace(
+                            self.active_locale_untracked(),
+                            I18N_KEY_STATE_BANNER_RUNNING_TOOL,
+                            &[(I18N_PH_TOOL, tool_name.as_str())],
+                        );
+                        let _: bool = self.get_status_banner().set_if_changed(tool_banner);
                     }
                     let timeline_changed: bool = !delta_chunk.is_empty()
                         || !reasoning_chunk.is_empty()
@@ -5174,7 +5272,7 @@ impl AgentClientState {
                                 ThreadRunStatus::Running,
                                 final_secs,
                                 0,
-                                THREAD_RUN_HINT_APPROVAL_EXEC.to_string(),
+                                self.t_state(I18N_KEY_STATE_RUN_HINT_APPROVAL_EXEC),
                             ),
                         );
                     } else {
@@ -5184,7 +5282,7 @@ impl AgentClientState {
                                 ThreadRunStatus::AwaitingApproval,
                                 final_secs,
                                 pending_count,
-                                THREAD_RUN_HINT_APPROVAL.to_string(),
+                                self.t_state(I18N_KEY_STATE_RUN_HINT_APPROVAL),
                             ),
                         );
                     }
@@ -5248,20 +5346,30 @@ impl AgentClientState {
                     }
                 }
                 let author: String = turn.get_model_id().clone();
+                let turn_loc: AppLocale = self.active_locale_untracked();
                 let body: String = if turn.get_assistant_markdown().trim().is_empty() {
                     if let Some(first_pending) = turn.get_pending_approvals().first() {
                         if pending_count == 1 {
-                            format!(
-                                "Awaiting permission approval to run `{}`.",
-                                first_pending.get_command_or_path()
+                            t_replace(
+                                turn_loc,
+                                I18N_KEY_STATE_BANNER_AWAITING_APPROVAL_TOOL,
+                                &[(I18N_PH_TOOL, first_pending.get_command_or_path().as_str())],
                             )
                         } else {
-                            format!(
-                                "Awaiting permission approval for {pending_count} pending operation(s)."
+                            let cnt_str: String = pending_count.to_string();
+                            t_replace(
+                                turn_loc,
+                                I18N_KEY_STATE_BANNER_AWAITING_APPROVAL_COUNT,
+                                &[(I18N_PH_COUNT, cnt_str.as_str())],
                             )
                         }
                     } else if turn.get_tool_calls_executed() > 0 {
-                        format!("Completed {} tool call(s).", turn.get_tool_calls_executed())
+                        let cnt_str: String = turn.get_tool_calls_executed().to_string();
+                        t_replace(
+                            turn_loc,
+                            I18N_KEY_STATE_BANNER_COMPLETED_TOOLS,
+                            &[(I18N_PH_COUNT, cnt_str.as_str())],
+                        )
                     } else {
                         String::new()
                     }
@@ -5633,14 +5741,15 @@ impl AgentClientState {
                 }
                 let loc: AppLocale = self.active_locale_untracked();
                 let err_title: &str = t(loc, I18N_KEY_STATE_MSG_LLM_ERROR_TITLE);
+                let localized_err: String = I18nLabels::localize_runtime_error(loc, &err_msg);
                 let err_block: DynamicUiBlock = DynamicUiBlock::Callout {
                     title: err_title.to_string(),
-                    description: err_msg.clone(),
+                    description: localized_err.clone(),
                     tone: DynamicTone::Destructive,
                 };
                 let retry_panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
                     title: err_title.to_string(),
-                    subtitle: err_msg.clone(),
+                    subtitle: localized_err.clone(),
                     actions: vec![
                         DynamicActionItem::new(
                             t(loc, I18N_KEY_SETTINGS_UPD_BTN_RETRY).to_string(),
@@ -5658,7 +5767,7 @@ impl AgentClientState {
                     &thread_id,
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    (format!("Model request error: {err_msg}"), String::new()),
+                    (format!("{err_title}: {localized_err}"), String::new()),
                     vec![err_block, retry_panel],
                     None,
                 );
@@ -5775,13 +5884,13 @@ impl AgentClientState {
             if remote_cwd_unsafe {
                 return AgentRpcResponse::Error {
                     code: RPC_ERR_PERMISSION_DENIED.to_string(),
-                    message: ERR_REMOTE_CWD_UNSAFE.to_string(),
+                    message: self.t_state(I18N_KEY_STATE_ERR_REMOTE_CWD_UNSAFE),
                 };
             }
             let Some(peer) = self.find_paired_pc(&pc_id) else {
                 return AgentRpcResponse::Error {
                     code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message: ERR_PAIRED_PC_NOT_FOUND.to_string(),
+                    message: self.t_state(I18N_KEY_STATE_ERR_PAIRED_PC_NOT_FOUND),
                 };
             };
             let client: PeerBridgeClient =
@@ -5805,14 +5914,14 @@ impl AgentClientState {
             if remote_cwd_unsafe {
                 return AgentRpcResponse::Error {
                     code: RPC_ERR_PERMISSION_DENIED.to_string(),
-                    message: ERR_REMOTE_CWD_UNSAFE.to_string(),
+                    message: self.t_state(I18N_KEY_STATE_ERR_REMOTE_CWD_UNSAFE),
                 };
             }
             let conn: PeerConnectionConfig = self.get_peer_connection().get_untracked();
             if !conn.get_connected() {
                 return AgentRpcResponse::Error {
                     code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                    message: MSG_REMOTE_NOT_CONNECTED.to_string(),
+                    message: self.t_state(I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED),
                 };
             }
             let client: PeerBridgeClient = PeerBridgeClient::new(
@@ -5931,13 +6040,16 @@ impl AgentClientState {
     /// - `u64` - Context window size in tokens.
     #[must_use]
     pub fn active_context_window_tokens(&self) -> u64 {
-        let store: ModelConfigStore = self.get_model_store().get_untracked();
-        if let Some(profile) = store.active_profile()
-            && profile.get_context_window() > 0
-        {
-            return u64::from(profile.get_context_window());
-        }
-        u64::from(DEFAULT_MODEL_CONTEXT_WINDOW)
+        self.get_model_store()
+            .try_with_ref_untracked(|store: &ModelConfigStore| {
+                if let Some(profile) = store.active_profile()
+                    && profile.get_context_window() > 0
+                {
+                    return u64::from(profile.get_context_window());
+                }
+                u64::from(DEFAULT_MODEL_CONTEXT_WINDOW)
+            })
+            .unwrap_or_else(|| u64::from(DEFAULT_MODEL_CONTEXT_WINDOW))
     }
 
     /// Computes current conversation context occupancy as an integer percentage (`0..=100`).
@@ -5947,11 +6059,15 @@ impl AgentClientState {
     /// - `u8` - Current context occupancy percentage clamped to `0..=100`.
     #[must_use]
     pub fn context_occupancy_pct(&self) -> u8 {
-        let messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-        let est_ctx: u64 = messages
-            .iter()
-            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
-            .sum::<u64>();
+        let est_ctx: u64 = self
+            .get_chat_messages()
+            .try_with_ref_untracked(|messages: &Vec<ChatMessageData>| {
+                messages
+                    .iter()
+                    .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+                    .sum::<u64>()
+            })
+            .unwrap_or(0);
         let last_ctx: u64 = self.get_last_context_tokens().get();
         let ctx_tokens: u64 = last_ctx.max(est_ctx);
         let ctx_limit: u64 = self.active_context_window_tokens().max(1);
@@ -6127,7 +6243,8 @@ impl AgentClientState {
         let tail_len: usize = max_chars.saturating_sub(head_len);
         let head: &str = take_graphemes(raw, head_len);
         let tail: &str = take_graphemes_tail(raw, tail_len);
-        Some(format!("{head}{COMPACT_BODY_TRUNCATED_NOTE}{tail}"))
+        let note: &str = t(current_ui_locale(), I18N_KEY_STATE_TRUNCATED_NOTE);
+        Some(format!("{head}{note}{tail}"))
     }
 
     /// Compacts older turns in the active conversation into a single structured `[Context Compacted]` summary while preserving the newest turns verbatim, lowering `effective_keep` or trimming oversized bodies when overflowing with few messages.
@@ -6487,30 +6604,62 @@ impl AgentClientState {
         }
         let ctx_limit: u64 = self.active_context_window_tokens().max(1);
         let pct_f: f64 = ((ctx_tokens as f64) * 100.0) / (ctx_limit as f64);
-        let ctx_pct: String = if ctx_tokens == 0 {
-            "0%".to_string()
+        let ctx_pct: Cow<'static, str> = if ctx_tokens == 0 {
+            Cow::Borrowed("0%")
         } else if pct_f < 1.0 {
-            "<1%".to_string()
+            Cow::Borrowed("<1%")
         } else {
-            format!("{}%", pct_f.round().min(100.0) as u64)
+            Cow::Owned(format!("{}%", pct_f.round().min(100.0) as u64))
         };
-        let tok_str: String = format!("{} tok", Self::format_compact_tokens(total_tokens));
+        let tele_loc: AppLocale = self.active_locale_untracked();
+        let compact_tok: String = Self::format_compact_tokens(total_tokens);
+        let tok_str: String = t_replace(
+            tele_loc,
+            I18N_KEY_STATE_TOK_PLAIN,
+            &[(I18N_PH_COUNT, compact_tok.as_str())],
+        );
         let next_caption: String = if streaming {
             if elapsed_ms > 0 {
-                format!(
-                    "{} · {tok_str} · ctx {ctx_pct}",
-                    Self::format_compact_duration(elapsed_ms)
+                let dur_str: String = Self::format_compact_duration(elapsed_ms);
+                t_replace(
+                    tele_loc,
+                    I18N_KEY_STATE_BANNER_ACTIVE_CTX,
+                    &[
+                        (I18N_PH_DETAIL, dur_str.as_str()),
+                        (I18N_PH_TOKENS, tok_str.as_str()),
+                        (I18N_PH_PCT, ctx_pct.as_ref()),
+                    ],
                 )
             } else {
-                format!("Streaming… · {tok_str} · ctx {ctx_pct}")
+                t_replace(
+                    tele_loc,
+                    I18N_KEY_STATE_BANNER_STREAMING_CTX,
+                    &[
+                        (I18N_PH_TOKENS, tok_str.as_str()),
+                        (I18N_PH_PCT, ctx_pct.as_ref()),
+                    ],
+                )
             }
         } else if elapsed_ms > 0 {
-            format!(
-                "{} · {tok_str} · ctx {ctx_pct}",
-                Self::format_compact_duration(elapsed_ms)
+            let dur_str: String = Self::format_compact_duration(elapsed_ms);
+            t_replace(
+                tele_loc,
+                I18N_KEY_STATE_BANNER_ACTIVE_CTX,
+                &[
+                    (I18N_PH_DETAIL, dur_str.as_str()),
+                    (I18N_PH_TOKENS, tok_str.as_str()),
+                    (I18N_PH_PCT, ctx_pct.as_ref()),
+                ],
             )
         } else {
-            format!("{tok_str} · ctx {ctx_pct}")
+            t_replace(
+                tele_loc,
+                I18N_KEY_STATE_BANNER_IDLE_CTX,
+                &[
+                    (I18N_PH_TOKENS, tok_str.as_str()),
+                    (I18N_PH_PCT, ctx_pct.as_ref()),
+                ],
+            )
         };
         let _: bool = self.get_composer_telemetry().set_if_changed(next_caption);
     }
@@ -7657,7 +7806,7 @@ impl AgentClientState {
                     ThreadRunStatus::AwaitingApproval,
                     cur_secs,
                     rem_count,
-                    THREAD_RUN_HINT_APPROVAL.to_string(),
+                    self.t_state(I18N_KEY_STATE_RUN_HINT_APPROVAL),
                 ),
             );
         }
@@ -7946,7 +8095,7 @@ impl AgentClientState {
                     ThreadRunStatus::Running,
                     cur_rt.get_elapsed_secs(),
                     0,
-                    THREAD_RUN_HINT_APPROVAL_EXEC.to_string(),
+                    self.t_state(I18N_KEY_STATE_RUN_HINT_APPROVAL_EXEC),
                 ),
             );
             let approval_owned: String = approval_id.to_string();
@@ -7987,14 +8136,16 @@ impl AgentClientState {
                     } else {
                         AgentRpcResponse::Error {
                             code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                            message: ERR_PAIRED_PC_NOT_FOUND.to_string(),
+                            message: t(current_ui_locale(), I18N_KEY_STATE_ERR_PAIRED_PC_NOT_FOUND)
+                                .to_string(),
                         }
                     }
                 } else if legacy_target == ExecutionTarget::RemotePeer {
                     if !legacy_conn.get_connected() {
                         AgentRpcResponse::Error {
                             code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                            message: MSG_REMOTE_NOT_CONNECTED.to_string(),
+                            message: t(current_ui_locale(), I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED)
+                                .to_string(),
                         }
                     } else {
                         let client: PeerBridgeClient = PeerBridgeClient::new(
@@ -8070,7 +8221,7 @@ impl AgentClientState {
                 } else {
                     AgentRpcResponse::Error {
                         code: RPC_ERR_EXECUTION_FAILED.to_string(),
-                        message: ERR_PAIRED_PC_NOT_FOUND.to_string(),
+                        message: self.t_state(I18N_KEY_STATE_ERR_PAIRED_PC_NOT_FOUND),
                     }
                 }
             } else {
@@ -8651,9 +8802,10 @@ impl AgentClientState {
                 }
             },
             None => {
+                let loc: AppLocale = self.active_locale_untracked();
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(STATUS_READY.to_string());
+                    .set_if_changed(t(loc, I18N_KEY_STATE_STATUS_READY).to_string());
                 Ok(None)
             }
         }
@@ -8673,7 +8825,7 @@ impl AgentClientState {
             {
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(MSG_WORKSPACE_PICKER_OPEN.to_string());
+                    .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_WS_PICKER_OPEN));
             }
             cb();
             return;
@@ -8683,7 +8835,7 @@ impl AgentClientState {
             if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_PICK_DIRECTORY, "", "") {
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(MSG_WORKSPACE_PICKER_OPEN.to_string());
+                    .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_WS_PICKER_OPEN));
                 return;
             }
         }
@@ -8700,7 +8852,7 @@ impl AgentClientState {
             let _: bool = self.get_voice_busy().set_if_changed(true);
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_WORKSPACE_PICKER_OPEN.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_WS_PICKER_OPEN));
             let _: JoinHandle<()> = spawn(move || {
                 let outcome: Result<Option<String>, String> =
                     FirstPartyPlugins::pick_native_directory_dialog(&initial_dir);
@@ -8752,29 +8904,131 @@ impl AgentClientState {
                 ));
             }
             AgentRpcResponse::Error { message, .. } => {
+                let err_loc: AppLocale = self.active_locale_untracked();
+                let localized_err: String = I18nLabels::localize_runtime_error(err_loc, &message);
+                let err_preview: FilePreviewPayload = FilePreviewPayload::new(
+                    trimmed.to_string(),
+                    EXP_PREVIEW_ERROR_SENTINEL.to_string(),
+                    message.clone(),
+                    0,
+                    0,
+                    false,
+                );
+                let _: bool = self
+                    .get_selected_file_path()
+                    .set_if_changed(Some(trimmed.to_string()));
+                let _: bool = self.get_latest_diff().set(None);
+                let _: bool = self.get_file_preview().set(Some(err_preview));
+                let _: bool = self
+                    .get_code_stage_mode()
+                    .set_if_changed(CodeStageMode::Preview);
+                self.push_overlay(OverlayLayer::CodeViewer);
+                let _: bool = self.get_status_banner().set_if_changed(localized_err);
                 self.push_log(LogLevel::Error, LOG_SRC_EXEC, message);
             }
             _ => {}
         }
     }
 
-    /// Loads and previews a read-only local document (such as a discovered `SKILL.md` or MCP config file) directly in the Code Viewer.
+    /// Loads and previews a read-only local document (such as a discovered `SKILL.md` or MCP config file) directly in the Code Viewer with bounded streaming reads and binary/error safeguards.
     ///
     /// # Arguments
     ///
     /// - `&str` - Absolute or local filesystem path to inspect read-only.
     /// - `&str` - Concise display label shown in the viewer header.
     pub fn open_local_file_preview(&self, full_path: &str, display_title: &str) {
-        let Ok(raw) = fs::read_to_string(full_path) else {
+        let loc: AppLocale = self.active_locale_untracked();
+        let file: fs::File = match fs::File::open(full_path) {
+            Ok(f) => f,
+            Err(err) => {
+                let err_str: String = err.to_string();
+                let err_preview: FilePreviewPayload = FilePreviewPayload::new(
+                    display_title.to_string(),
+                    EXP_PREVIEW_ERROR_SENTINEL.to_string(),
+                    err_str.clone(),
+                    0,
+                    0,
+                    false,
+                );
+                let _: bool = self.get_latest_diff().set(None);
+                let _: bool = self.get_file_preview().set(Some(err_preview));
+                let _: bool = self
+                    .get_code_stage_mode()
+                    .set_if_changed(CodeStageMode::Preview);
+                self.push_overlay(OverlayLayer::CodeViewer);
+                let desc: String = t_replace(
+                    loc,
+                    I18N_KEY_EXPLORER_PREVIEW_READ_ERROR_DESC,
+                    &[
+                        (I18N_PH_PATH, display_title),
+                        (
+                            I18N_PH_ERR,
+                            I18nLabels::localize_runtime_error(loc, &err_str).as_str(),
+                        ),
+                    ],
+                );
+                let _: bool = self.get_status_banner().set_if_changed(desc);
+                self.push_log(
+                    LogLevel::Error,
+                    LOG_SRC_EXEC,
+                    format!("Unable to read local document: {full_path} ({err_str})"),
+                );
+                return;
+            }
+        };
+        let meta_size: u64 = file.metadata().map(|m: fs::Metadata| m.len()).unwrap_or(0);
+        let read_cap: u64 = (DEFAULT_MAX_PREVIEW_BYTES as u64).saturating_add(1);
+        let mut raw_bytes: Vec<u8> = Vec::new();
+        if let Err(err) = file.take(read_cap).read_to_end(&mut raw_bytes) {
+            let err_str: String = err.to_string();
+            let err_preview: FilePreviewPayload = FilePreviewPayload::new(
+                display_title.to_string(),
+                EXP_PREVIEW_ERROR_SENTINEL.to_string(),
+                err_str.clone(),
+                0,
+                meta_size,
+                false,
+            );
+            let _: bool = self.get_latest_diff().set(None);
+            let _: bool = self.get_file_preview().set(Some(err_preview));
+            let _: bool = self
+                .get_code_stage_mode()
+                .set_if_changed(CodeStageMode::Preview);
+            self.push_overlay(OverlayLayer::CodeViewer);
             self.push_log(
                 LogLevel::Error,
                 LOG_SRC_EXEC,
-                format!("Unable to read local document: {full_path}"),
+                format!("Unable to read local document: {full_path} ({err_str})"),
             );
+            return;
+        }
+        let truncated: bool = raw_bytes.len() > DEFAULT_MAX_PREVIEW_BYTES
+            || meta_size > DEFAULT_MAX_PREVIEW_BYTES as u64;
+        if raw_bytes.len() > DEFAULT_MAX_PREVIEW_BYTES {
+            raw_bytes.truncate(DEFAULT_MAX_PREVIEW_BYTES);
+        }
+        let total_size: u64 = meta_size.max(raw_bytes.len() as u64);
+        let Some(raw) = decode_preview_utf8_bytes(&raw_bytes, truncated) else {
+            let bin_preview: FilePreviewPayload = FilePreviewPayload::new(
+                display_title.to_string(),
+                EXP_PREVIEW_BINARY_SENTINEL.to_string(),
+                String::new(),
+                0,
+                total_size,
+                false,
+            );
+            let _: bool = self.get_latest_diff().set(None);
+            let _: bool = self.get_file_preview().set(Some(bin_preview));
+            let _: bool = self
+                .get_code_stage_mode()
+                .set_if_changed(CodeStageMode::Preview);
+            self.push_overlay(OverlayLayer::CodeViewer);
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(t(loc, I18N_KEY_EXPLORER_PREVIEW_BINARY_TITLE).to_string());
             return;
         };
         let line_count: usize = raw.lines().count().max(1);
-        let size_bytes: u64 = raw.len() as u64;
         let ext: String = Path::new(full_path)
             .extension()
             .and_then(|val: &OsStr| val.to_str())
@@ -8801,8 +9055,8 @@ impl AgentClientState {
             lang.clone(),
             raw,
             line_count,
-            size_bytes,
-            false,
+            total_size,
+            truncated,
         );
         let _: bool = self.get_latest_diff().set(None);
         let _: bool = self.get_file_preview().set(Some(preview));
@@ -9262,7 +9516,9 @@ impl AgentClientState {
                   on_event: &mut dyn FnMut(LlmStreamEvent)|
                   -> Result<LlmAgentTurnResult, String> {
                 let Some(profile) = bg_model_slot.blocking_read().clone() else {
-                    return Err(ERR_PC_NO_ACTIVE_MODEL.to_string());
+                    return Err(
+                        t(current_ui_locale(), I18N_KEY_STATE_ERR_PC_NO_ACTIVE_MODEL).to_string(),
+                    );
                 };
                 let active_plugin_tools: Vec<PluginToolSpec> = bg_registry
                     .blocking_read()
@@ -9469,7 +9725,7 @@ impl AgentClientState {
     pub fn start_local_pc_bridge_with_qr(&self) -> Result<String, String> {
         #[cfg(target_arch = "wasm32")]
         {
-            let msg: String = ERR_WASM_REMOTE_PAIR_UNSUPPORTED.to_string();
+            let msg: String = self.t_state(I18N_KEY_STATE_ERR_WASM_REMOTE_PAIR);
             let _: bool = self.get_status_banner().set_if_changed(msg.clone());
             Err(msg)
         }
@@ -9566,7 +9822,7 @@ impl AgentClientState {
         self.stop_local_peer_host();
         let _: bool = self
             .get_status_banner()
-            .set_if_changed(PAIR_STATUS_BRIDGE_STOPPED.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_PAIR_BRIDGE_STOPPED));
     }
 
     /// Upserts a verified [`PairedPcProfile`] into `paired_pcs`, persists `paired_pcs.json`, and updates the status banner.
@@ -9643,7 +9899,7 @@ impl AgentClientState {
             let _: bool = self.get_voice_busy().set_if_changed(true);
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_PAIRING_IN_PROGRESS.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_PAIRING_IN_PROGRESS));
             let _: JoinHandle<()> = spawn(move || {
                 let client: PeerBridgeClient = PeerBridgeClient::new(
                     payload.get_endpoint_url().clone(),
@@ -9683,7 +9939,8 @@ impl AgentClientState {
                 let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
             }
             self.persist_paired_pcs_store();
-            let msg: String = format!("Removed paired PC `{pc_id}`.");
+            let msg: String =
+                self.t_state_replace(I18N_KEY_STATE_MSG_PAIRED_PC_REMOVED, &[(I18N_PH_ID, pc_id)]);
             let _: bool = self.get_status_banner().set_if_changed(msg.clone());
             self.push_log(LogLevel::Info, LOG_SRC_PEER, msg);
         }
@@ -9736,7 +9993,7 @@ impl AgentClientState {
         if let Some(cb) = registered_cb {
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_QR_SCANNER_OPEN.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_QR_SCANNER_OPEN));
             cb();
             return;
         }
@@ -9745,7 +10002,7 @@ impl AgentClientState {
             if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_SCAN_QR, "", "") {
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(MSG_QR_SCANNER_OPEN.to_string());
+                    .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_QR_SCANNER_OPEN));
                 return;
             }
         }
@@ -9758,7 +10015,7 @@ impl AgentClientState {
                     return;
                 }
             }
-            let msg: String = ERR_QR_SCANNER_UNAVAILABLE.to_string();
+            let msg: String = state_clip.t_state(I18N_KEY_STATE_ERR_QR_SCANNER_UNAVAILABLE);
             let _: bool = state_clip.get_status_banner().set_if_changed(msg.clone());
             state_clip.push_log(LogLevel::Info, LOG_SRC_PEER, msg);
         }));
@@ -9778,7 +10035,7 @@ impl AgentClientState {
         if trimmed.is_empty() {
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_PAIRING_CANCELLED.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_PAIRING_CANCELLED));
             return false;
         }
         let _: Result<QrScanDispatchOutcome, String> = self.handle_scanned_qr_payload(trimmed);
@@ -9847,10 +10104,12 @@ impl AgentClientState {
                 self.push_log(
                     LogLevel::Info,
                     LOG_SRC_PEER,
-                    format!(
-                        "Connected to peer {} ({})",
-                        info.get_display_name(),
-                        info.get_platform().display_label()
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_PEER_CONNECTED,
+                        &[
+                            (I18N_PH_NAME, info.get_display_name().as_str()),
+                            (I18N_PH_DETAIL, info.get_platform().display_label()),
+                        ],
                     ),
                 );
                 self.refresh_workspace_tree();
@@ -9858,7 +10117,7 @@ impl AgentClientState {
                 Ok(info)
             }
             AgentRpcResponse::Error { message, .. } => Err(message),
-            _ => Err(MSG_REMOTE_NOT_CONNECTED.to_string()),
+            _ => Err(self.t_state(I18N_KEY_STATE_MSG_PEER_NOT_CONNECTED)),
         }
     }
 
@@ -10187,13 +10446,17 @@ impl AgentClientState {
                         } else {
                             partial_author.as_str()
                         };
+                        let interrupted_suffix: &str = t(
+                            self.active_locale_untracked(),
+                            I18N_KEY_STATE_INTERRUPTED_SUFFIX,
+                        );
                         let interrupted_body: String = if partial_stream.trim().is_empty() {
                             String::new()
                         } else {
-                            format!("{partial_stream}{MSG_INTERRUPTED_SUFFIX}")
+                            format!("{partial_stream}{interrupted_suffix}")
                         };
                         if !interrupted_body.is_empty() {
-                            push_timeline_text_delta(&mut partial_timeline, MSG_INTERRUPTED_SUFFIX);
+                            push_timeline_text_delta(&mut partial_timeline, interrupted_suffix);
                         }
                         let partial_msg_id: String = self.append_message_to_thread_returning_id(
                             &active_id,
@@ -10684,7 +10947,10 @@ impl AgentClientState {
                 let new_id: String = self.create_new_thread();
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(format!("Started fresh session `{new_id}`."));
+                    .set_if_changed(self.t_state_replace(
+                        I18N_KEY_STATE_MSG_SESSION_STARTED,
+                        &[(I18N_PH_ID, new_id.as_str())],
+                    ));
             }
             AgentCommand::Status => {
                 let block: DynamicUiBlock = self.build_status_metric_grid();
@@ -10695,8 +10961,9 @@ impl AgentClientState {
                 };
                 let epoch_suffix: String = self.format_prompt_epoch_status_suffix();
                 let pairing_suffix: String = self.format_subagent_pairing_status_suffix();
+                let ready_lbl: String = self.t_state(I18N_KEY_STATE_STATUS_READY);
                 let summary: String = format!(
-                    "{STATUS_READY} · {snap_count} snapshot(s) · {} · {epoch_suffix}{pairing_suffix}{wf_suffix}",
+                    "{ready_lbl} · {snap_count} snapshot(s) · {} · {epoch_suffix}{pairing_suffix}{wf_suffix}",
                     self.sandbox_status_brief()
                 );
                 self.push_chat_turn(
@@ -10864,7 +11131,10 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Unloaded skill `{id}` back to Tier 0 metadata."),
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_SKILL_UNLOADED,
+                        &[(I18N_PH_ID, id.as_str())],
+                    ),
                     Vec::new(),
                 );
             }
@@ -10873,7 +11143,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_RELOAD_DONE.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_RELOAD_DONE),
                     Vec::new(),
                 );
             }
@@ -10906,13 +11176,17 @@ impl AgentClientState {
                     waiting_workers: waiting,
                     completed_tasks: killed,
                 };
+                let members_str: String = session.get_members().len().to_string();
+                let posts_str: String = session.get_board().len().to_string();
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!(
-                        "Swarm updated: {} member(s), {} board post(s).",
-                        session.get_members().len(),
-                        session.get_board().len()
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_MODE_SWARM_UPDATED,
+                        &[
+                            (I18N_PH_COUNT, members_str.as_str()),
+                            (I18N_PH_RUNS, posts_str.as_str()),
+                        ],
                     ),
                     vec![block],
                 );
@@ -10921,10 +11195,13 @@ impl AgentClientState {
                 let effective_token: String =
                     token.unwrap_or_else(|| self.get_peer_token_input().get_untracked());
                 let reply: String = match self.connect_remote_peer(&endpoint, &effective_token) {
-                    Ok(info) => format!(
-                        "Connected to **{}** ({}) at `{endpoint}`.",
-                        info.get_display_name(),
-                        info.get_platform().display_label()
+                    Ok(info) => self.t_state_replace(
+                        I18N_KEY_STATE_MSG_PEER_CONNECTED_AT,
+                        &[
+                            (I18N_PH_NAME, info.get_display_name().as_str()),
+                            (I18N_PH_DETAIL, info.get_platform().display_label()),
+                            (I18N_PH_PATH, endpoint.as_str()),
+                        ],
                     ),
                     Err(err_msg) => format!("Peer connection failed: {err_msg}"),
                 };
@@ -10935,7 +11212,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_PEER_DISCONNECTED.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_PEER_DISCONNECTED),
                     Vec::new(),
                 );
             }
@@ -10989,14 +11266,14 @@ impl AgentClientState {
                     })
                     .collect();
                 let count: usize = rows.len();
+                let mcp_loc: AppLocale = self.active_locale_untracked();
                 let block: DynamicUiBlock = DynamicUiBlock::DataTable {
-                    title: t(self.active_locale_untracked(), I18N_KEY_STATE_DYN_TITLE_MCP)
-                        .to_string(),
+                    title: t(mcp_loc, I18N_KEY_STATE_DYN_TITLE_MCP).to_string(),
                     columns: vec![
-                        "Server".to_string(),
-                        "Transport".to_string(),
-                        "Scope".to_string(),
-                        "Target".to_string(),
+                        t(mcp_loc, I18N_KEY_STATE_COL_SERVER).to_string(),
+                        t(mcp_loc, I18N_KEY_STATE_COL_TRANSPORT).to_string(),
+                        t(mcp_loc, I18N_KEY_STATE_COL_SCOPE).to_string(),
+                        t(mcp_loc, I18N_KEY_STATE_COL_TARGET).to_string(),
                     ],
                     rows,
                 };
@@ -11331,17 +11608,31 @@ impl AgentClientState {
             let cc_handler: ClientControlHandler = Arc::new(
                 move |action: ClientControlAction| -> Result<Value, String> {
                     if cc_cancel.load(Ordering::Acquire) {
-                        return Err(ERR_CLIENT_CONTROL_CLOSED.to_string());
+                        return Err(t(
+                            current_ui_locale(),
+                            I18N_KEY_STATE_ERR_CLIENT_CONTROL_CLOSED,
+                        )
+                        .to_string());
                     }
                     let (resp_tx, resp_rx): ClientControlResponseChannel = channel();
                     cc_tx.send((action, resp_tx)).map_err(
                         |_: SendError<PendingClientControlRequest>| {
-                            ERR_CLIENT_CONTROL_CLOSED.to_string()
+                            t(
+                                current_ui_locale(),
+                                I18N_KEY_STATE_ERR_CLIENT_CONTROL_CLOSED,
+                            )
+                            .to_string()
                         },
                     )?;
                     resp_rx
                         .recv_timeout(Duration::from_secs(CLIENT_CONTROL_TIMEOUT_SECS))
-                        .map_err(|_: RecvTimeoutError| ERR_CLIENT_CONTROL_TIMEOUT.to_string())?
+                        .map_err(|_: RecvTimeoutError| {
+                            t(
+                                current_ui_locale(),
+                                I18N_KEY_STATE_ERR_CLIENT_CONTROL_TIMEOUT,
+                            )
+                            .to_string()
+                        })?
                 },
             );
             let active_id: String = self.get_active_thread_id().get_untracked();
@@ -11362,7 +11653,7 @@ impl AgentClientState {
                 live_timeline: Vec::new(),
                 client_control_rx: Some(cc_rx),
                 queued_prompts: carry_queued_prompts.clone(),
-                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                active_tool_hint: self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 provider_name: provider_name.clone(),
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
@@ -11381,7 +11672,7 @@ impl AgentClientState {
                     ThreadRunStatus::Running,
                     0,
                     0,
-                    THREAD_RUN_HINT_STARTING.to_string(),
+                    self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 ),
             );
             if is_foreground {
@@ -11545,7 +11836,7 @@ impl AgentClientState {
                 streaming_dynamic_blocks: Vec::new(),
                 live_timeline: Vec::new(),
                 queued_prompts: carry_queued_prompts.clone(),
-                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                active_tool_hint: self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 provider_name: provider_name.clone(),
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
@@ -11566,7 +11857,7 @@ impl AgentClientState {
                     ThreadRunStatus::Running,
                     0,
                     0,
-                    THREAD_RUN_HINT_STARTING.to_string(),
+                    self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 ),
             );
             if is_foreground {
@@ -11641,7 +11932,7 @@ impl AgentClientState {
         carry_queued_prompts: Vec<String>,
     ) {
         let Some(peer) = self.find_paired_pc(pc_id) else {
-            let err_msg: String = ERR_PAIRED_PC_NOT_FOUND.to_string();
+            let err_msg: String = self.t_state(I18N_KEY_STATE_ERR_PAIRED_PC_NOT_FOUND);
             let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
             let _: String = self.append_message_to_thread_returning_id(
                 thread_id,
@@ -11688,7 +11979,7 @@ impl AgentClientState {
                 live_timeline: Vec::new(),
                 client_control_rx: None,
                 queued_prompts: carry_queued_prompts.clone(),
-                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                active_tool_hint: self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 provider_name: display_pc_name.clone(),
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
@@ -11707,7 +11998,7 @@ impl AgentClientState {
                     ThreadRunStatus::Running,
                     0,
                     0,
-                    THREAD_RUN_HINT_STARTING.to_string(),
+                    self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 ),
             );
             if is_foreground {
@@ -11841,7 +12132,7 @@ impl AgentClientState {
                 streaming_dynamic_blocks: Vec::new(),
                 live_timeline: Vec::new(),
                 queued_prompts: carry_queued_prompts.clone(),
-                active_tool_hint: THREAD_RUN_HINT_STARTING.to_string(),
+                active_tool_hint: self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 provider_name: display_pc_name.clone(),
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
@@ -11862,7 +12153,7 @@ impl AgentClientState {
                     ThreadRunStatus::Running,
                     0,
                     0,
-                    THREAD_RUN_HINT_STARTING.to_string(),
+                    self.t_state(I18N_KEY_STATE_RUN_HINT_STARTING),
                 ),
             );
             if is_foreground {
@@ -12005,16 +12296,26 @@ impl AgentClientState {
                 LlmStreamEvent::Delta(chunk) => {
                     run.get_mut_streaming_text().push_str(&chunk);
                     push_timeline_text_delta(run.get_mut_live_timeline(), &chunk);
-                    let _: &mut WebActiveThreadRun =
-                        run.set_active_tool_hint(THREAD_RUN_HINT_STREAMING.to_string());
+                    let _: &mut WebActiveThreadRun = run.set_active_tool_hint(
+                        t(
+                            self.active_locale_untracked(),
+                            I18N_KEY_STATE_RUN_HINT_STREAMING,
+                        )
+                        .to_string(),
+                    );
                     delta_changed = true;
                 }
                 LlmStreamEvent::ReasoningDelta(chunk) => {
                     run.get_mut_streaming_reasoning().push_str(&chunk);
                     push_timeline_reasoning_delta(run.get_mut_live_timeline(), &chunk);
                     if run.get_streaming_text().is_empty() {
-                        let _: &mut WebActiveThreadRun =
-                            run.set_active_tool_hint(THREAD_RUN_HINT_THINKING.to_string());
+                        let _: &mut WebActiveThreadRun = run.set_active_tool_hint(
+                            t(
+                                self.active_locale_untracked(),
+                                I18N_KEY_STATE_RUN_HINT_THINKING,
+                            )
+                            .to_string(),
+                        );
                     }
                     reasoning_changed = true;
                 }
@@ -12105,9 +12406,12 @@ impl AgentClientState {
                 let _: bool = self.get_coordination_metrics().set(merged);
             }
             if let Some(tool_name) = tool_notice {
-                let _: bool = self
-                    .get_status_banner()
-                    .set_if_changed(format!("Running `{tool_name}`…"));
+                let tool_banner: String = t_replace(
+                    self.active_locale_untracked(),
+                    I18N_KEY_STATE_BANNER_RUNNING_TOOL,
+                    &[(I18N_PH_TOOL, tool_name.as_str())],
+                );
+                let _: bool = self.get_status_banner().set_if_changed(tool_banner);
             }
             if delta_changed {
                 let _: bool = self.get_streaming_msg_content().set(text_snap);
@@ -12340,7 +12644,7 @@ impl AgentClientState {
                 ThreadRunStatus::AwaitingApproval,
                 cur_rt.get_elapsed_secs(),
                 cur_rt.get_pending_approval_count().saturating_add(1),
-                THREAD_RUN_HINT_APPROVAL.to_string(),
+                self.t_state(I18N_KEY_STATE_RUN_HINT_APPROVAL),
             ),
         );
         self.push_chat_turn(
@@ -12911,12 +13215,13 @@ impl AgentClientState {
                     } else {
                         LogLevel::Warn
                     };
+                    let sched_loc: AppLocale = self.active_locale_untracked();
                     self.push_log(
                         lvl,
                         LOG_SRC_SCHED,
                         format!(
                             "Scheduled task `{task_id}` finished [{}] in {}ms",
-                            record.get_state().display_label(),
+                            I18nLabels::scheduled_run_state(sched_loc, record.get_state()),
                             record.get_duration_ms()
                         ),
                     );
@@ -13206,7 +13511,8 @@ impl AgentClientState {
                     outcome.get_manifest().get_name(),
                 );
                 let notice: String = format!(
-                    "{MSG_PLUGIN_IMPORT_OK}: {display_name} ({})",
+                    "{}: {display_name} ({})",
+                    t(loc, I18N_KEY_STATE_MSG_PLUGIN_IMPORTED),
                     outcome.get_manifest().get_id()
                 );
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
@@ -13248,7 +13554,8 @@ impl AgentClientState {
                     outcome.get_manifest().get_name(),
                 );
                 let notice: String = format!(
-                    "{MSG_PLUGIN_IMPORT_OK}: {display_name} ({})",
+                    "{}: {display_name} ({})",
+                    t(loc, I18N_KEY_STATE_MSG_PLUGIN_IMPORTED),
                     outcome.get_manifest().get_id()
                 );
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
@@ -13303,7 +13610,8 @@ impl AgentClientState {
                 let display_name: String =
                     localized_plugin_name(loc, manifest.get_id(), manifest.get_name());
                 let notice: String = format!(
-                    "{MSG_PLUGIN_RELOAD_OK}: {display_name} v{}",
+                    "{}: {display_name} v{}",
+                    t(loc, I18N_KEY_STATE_MSG_PLUGIN_RELOADED),
                     manifest.get_version()
                 );
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
@@ -13343,7 +13651,10 @@ impl AgentClientState {
                 }
                 self.refresh_plugin_snapshots();
                 self.persist_unified_client_config();
-                let notice: String = format!("{MSG_PLUGIN_UNINSTALL_OK}: '{plugin_id}'.");
+                let notice: String = format!(
+                    "{}: '{plugin_id}'.",
+                    self.t_state(I18N_KEY_STATE_MSG_PLUGIN_UNINSTALLED)
+                );
                 let _: bool = self.get_plugin_status_notice().set(notice.clone());
                 self.push_log(LogLevel::Info, LOG_SRC_PLUGIN, notice);
                 Ok(())
@@ -13418,6 +13729,33 @@ impl AgentClientState {
         self.get_active_locale().get_untracked()
     }
 
+    /// Looks up a localized UI string in the current active locale without creating a reactive subscription.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - I18n catalog key.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized text for the active locale.
+    pub(crate) fn t_state(&self, key: &str) -> String {
+        t(self.active_locale_untracked(), key).to_string()
+    }
+
+    /// Looks up and interpolates a localized UI string in the current active locale without tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - I18n catalog key.
+    /// - `&[(&str, &str)]` - Placeholder replacement pairs.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Interpolated localized text for the active locale.
+    pub(crate) fn t_state_replace(&self, key: &str, pairs: &[(&str, &str)]) -> String {
+        t_replace(self.active_locale_untracked(), key, pairs)
+    }
+
     /// Synchronizes cached locale-dependent status labels after an active UI locale change.
     ///
     /// # Arguments
@@ -13445,6 +13783,46 @@ impl AgentClientState {
                 .get_active_model()
                 .set_if_changed(t(loc, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
         }
+        let cur_banner: String = self.get_status_banner().get_untracked();
+        let is_default_ready: bool = cur_banner == STATUS_READY
+            || AppLocale::all_concrete()
+                .iter()
+                .any(|cand: &AppLocale| cur_banner == t(*cand, I18N_KEY_STATE_STATUS_READY));
+        if is_default_ready {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(t(loc, I18N_KEY_STATE_STATUS_READY).to_string());
+        }
+        let cur_wv_title: String = self.get_dynamic_webview_title().get_untracked();
+        let is_default_wv: bool = cur_wv_title == DEFAULT_SHELL_WEBVIEW_TITLE
+            || AppLocale::all_concrete().iter().any(|cand: &AppLocale| {
+                cur_wv_title == t(*cand, I18N_KEY_STATE_DEFAULT_WEBVIEW_TITLE)
+            });
+        if is_default_wv {
+            let _: bool = self
+                .get_dynamic_webview_title()
+                .set_if_changed(t(loc, I18N_KEY_STATE_DEFAULT_WEBVIEW_TITLE).to_string());
+        }
+        let target_ready: &str = t(loc, I18N_KEY_STATE_STATUS_READY);
+        let mut logs: Vec<LogEntry> = self.get_log_entries().get_untracked();
+        let mut logs_changed: bool = false;
+        for entry in logs.iter_mut() {
+            if entry.get_source().as_str() == LOG_SRC_POLICY {
+                let msg_str: &str = entry.get_message().as_str();
+                let is_boot_ready: bool = msg_str == STATUS_READY
+                    || AppLocale::all_concrete()
+                        .iter()
+                        .any(|cand: &AppLocale| msg_str == t(*cand, I18N_KEY_STATE_STATUS_READY));
+                if is_boot_ready && msg_str != target_ready {
+                    let _: &mut LogEntry = entry.set_message(target_ready.to_string());
+                    logs_changed = true;
+                }
+            }
+        }
+        if logs_changed {
+            let _: bool = self.get_log_entries().set(logs);
+        }
+        self.refresh_composer_telemetry();
     }
 
     /// Switches the user's preferred UI language (`Auto` or any concrete locale) live with zero restart and persists it atomically.
@@ -13474,7 +13852,7 @@ impl AgentClientState {
         self.push_log(
             LogLevel::Info,
             LOG_SRC_PREFS,
-            MSG_PREFS_RESET_DONE.to_string(),
+            self.t_state(I18N_KEY_STATE_MSG_PREFS_RESET),
         );
     }
 
@@ -13766,12 +14144,30 @@ impl AgentClientState {
         res: PluginCommandResult,
         emit_to_chat: bool,
     ) {
-        let md: String = if res.get_markdown().trim().is_empty() {
-            MSG_PLUGIN_CMD_EMPTY.to_string()
+        let loc: AppLocale = self.active_locale_untracked();
+        let raw_md: &str = res.get_markdown().as_str();
+        let md: String = if let Some(key) = res.i18n_key_ref() {
+            let pairs: Vec<(&str, &str)> = res
+                .get_i18n_args()
+                .iter()
+                .map(|(k, v): &(String, String)| (k.as_str(), v.as_str()))
+                .collect();
+            I18nLabels::localize_plugin_key(loc, key, &pairs, raw_md)
+        } else if raw_md.trim().is_empty() {
+            t(loc, I18N_KEY_STATE_MSG_PLUGIN_CMD_EMPTY).to_string()
         } else {
-            res.get_markdown().clone()
+            raw_md.to_string()
         };
-        let blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
+        let mut blocks: Vec<DynamicUiBlock> = res.get_blocks().clone();
+        if md != raw_md && !raw_md.is_empty() {
+            for blk in blocks.iter_mut() {
+                if let DynamicUiBlock::Callout { description, .. } = blk
+                    && description.as_str() == raw_md
+                {
+                    *description = md.clone();
+                }
+            }
+        }
         let wb_blocks: Vec<DynamicUiBlock> = if !blocks.is_empty() {
             blocks.clone()
         } else {
@@ -13875,7 +14271,10 @@ impl AgentClientState {
             match (subcmd, target_id) {
                 (Some(sub), Some(pid)) if sub.eq_ignore_ascii_case(CMD_PLUGIN_ENABLE_SUBCMD) => {
                     let msg: String = match self.toggle_plugin(pid, true) {
-                        Ok(()) => format!("Enabled plugin **{pid}**."),
+                        Ok(()) => self.t_state_replace(
+                            I18N_KEY_STATE_MSG_PLUGIN_ENABLED,
+                            &[(I18N_PH_ID, pid)],
+                        ),
                         Err(err) => err.summary(),
                     };
                     self.emit_scoped_command_notice(Some(pid), msg, Vec::new(), emit_to_chat);
@@ -13915,7 +14314,7 @@ impl AgentClientState {
                 };
                 self.emit_scoped_command_notice(
                     Some(PLUGIN_ID_BUILTIN_COMMAND_PALETTE),
-                    MSG_PALETTE_DISABLED.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_PALETTE_DISABLED),
                     vec![block],
                     emit_to_chat,
                 );
@@ -14318,7 +14717,7 @@ impl AgentClientState {
         let _: bool = self.get_voice_busy().set_if_changed(false);
         let _: bool = self.get_voice_is_speaking().set_if_changed(false);
         let _: bool = self.get_speaking_message_id().set_if_changed(None);
-        self.set_voice_notice_unified(MSG_VOICE_STOPPED.to_string());
+        self.set_voice_notice_unified(self.t_state(I18N_KEY_STATE_MSG_VOICE_STOPPED));
         self.refresh_voice_status();
     }
 
@@ -14368,7 +14767,7 @@ impl AgentClientState {
         if let Some(spoken_text) = self.latest_speakable_assistant_text() {
             self.speak_text_now(&spoken_text);
         } else {
-            self.set_voice_notice_unified(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
+            self.set_voice_notice_unified(self.t_state(I18N_KEY_STATE_MSG_VOICE_NO_REPLY));
         }
     }
 
@@ -14423,7 +14822,7 @@ impl AgentClientState {
         let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(text);
         if spoken.is_empty() {
             let _: bool = self.get_speaking_message_id().set_if_changed(None);
-            self.set_voice_notice_unified(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
+            self.set_voice_notice_unified(self.t_state(I18N_KEY_STATE_MSG_VOICE_NO_REPLY));
             return;
         }
         self.sync_voice_engine_config_and_credentials();
@@ -14459,10 +14858,10 @@ impl AgentClientState {
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let _: bool = self.get_voice_is_speaking().set_if_changed(true);
         let _: bool = self.get_speaking_message_id().set_if_changed(message_id);
-        let initial_notice: &str = if needs_auto_setup {
-            MSG_VOICE_AUTO_SETUP
+        let initial_notice: String = if needs_auto_setup {
+            self.t_state(I18N_KEY_STATE_MSG_VOICE_AUTO_SETUP)
         } else {
-            MSG_VOICE_SPEAKING_STARTING
+            self.t_state(I18N_KEY_STATE_MSG_VOICE_STARTING)
         };
         if needs_auto_setup {
             {
@@ -14479,9 +14878,9 @@ impl AgentClientState {
                 .set_if_changed(Some(active_tts_id.clone()));
             let _: bool = self
                 .get_voice_download_progress()
-                .set_if_changed(MSG_VOICE_AUTO_SETUP.to_string());
+                .set_if_changed(initial_notice.clone());
         }
-        self.set_voice_notice_unified(initial_notice.to_string());
+        self.set_voice_notice_unified(initial_notice);
         let expected_engine_gen: u64 = engine.playback_generation();
         ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
             let mut setup_warn: Option<String> = None;
@@ -14572,7 +14971,7 @@ impl AgentClientState {
         let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(text);
         if spoken.is_empty() {
             let _: bool = self.get_speaking_message_id().set_if_changed(None);
-            self.set_voice_notice_unified(MSG_VOICE_NO_REPLY_TO_SPEAK.to_string());
+            self.set_voice_notice_unified(self.t_state(I18N_KEY_STATE_MSG_VOICE_NO_REPLY));
             return;
         }
         web_tts_unlock_audio();
@@ -14582,7 +14981,7 @@ impl AgentClientState {
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let _: bool = self.get_voice_is_speaking().set_if_changed(true);
         let _: bool = self.get_speaking_message_id().set_if_changed(message_id);
-        self.set_voice_notice_unified(MSG_VOICE_SPEAKING_STARTING.to_string());
+        self.set_voice_notice_unified(self.t_state(I18N_KEY_STATE_MSG_VOICE_STARTING));
         let st_cb: Self = self.clone();
         web_tts_speak(
             &spoken,
@@ -14662,7 +15061,10 @@ impl AgentClientState {
     /// WebAssembly stub for `start_voice_recording`.
     #[cfg(target_arch = "wasm32")]
     pub fn start_voice_recording(&self) {
-        self.update_voice_notice(MSG_VOICE_WASM_UNAVAILABLE.to_string(), true);
+        self.update_voice_notice(
+            self.t_state(I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE),
+            true,
+        );
     }
 
     /// Stops active microphone dictation idempotently and launches asynchronous STT transcription into `composer_draft` (used by Push-to-Talk pointer release or cancel).
@@ -14703,7 +15105,10 @@ impl AgentClientState {
                 }
                 let _: bool = self.get_voice_is_recording().set_if_changed(false);
                 let _: bool = self.get_voice_busy().set_if_changed(true);
-                self.update_voice_notice(MSG_VOICE_TRANSCRIBING.to_string(), false);
+                self.update_voice_notice(
+                    self.t_state(I18N_KEY_STATE_MSG_VOICE_TRANSCRIBING),
+                    false,
+                );
                 ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
                     let mut prev_len: u64 = 0;
                     for _ in 0..16 {
@@ -14752,7 +15157,7 @@ impl AgentClientState {
         }
         let _: bool = self.get_voice_is_recording().set_if_changed(false);
         let _: bool = self.get_voice_busy().set_if_changed(true);
-        self.update_voice_notice(MSG_VOICE_TRANSCRIBING.to_string(), false);
+        self.update_voice_notice(self.t_state(I18N_KEY_STATE_MSG_VOICE_TRANSCRIBING), false);
         ResourceIsolationPool::global().submit(ResourcePriority::Media, move || {
             let outcome: Result<VoiceTranscriptionResult, String> =
                 engine.stop_mic_recording_and_transcribe();
@@ -14839,7 +15244,7 @@ impl AgentClientState {
         let _: &str = audio_path;
         let _: bool = self
             .get_voice_studio_notice()
-            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+            .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE));
     }
 
     /// Installs the portable cross-platform `sherpa-onnx` voice runtime asynchronously without freezing the UI thread.
@@ -14874,7 +15279,7 @@ impl AgentClientState {
             .set_if_changed(Some(VOICE_RUNTIME_DOWNLOAD_KEY.to_string()));
         let _: bool = self
             .get_voice_download_progress()
-            .set_if_changed(MSG_VOICE_AUTO_SETUP.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_VOICE_AUTO_SETUP));
         let _: bool = self
             .get_voice_studio_notice()
             .set(MSG_VOICE_DOWNLOADING_RUNTIME.to_string());
@@ -14911,7 +15316,7 @@ impl AgentClientState {
     pub fn install_voice_runtime_async(&self) {
         let _: bool = self
             .get_voice_studio_notice()
-            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+            .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE));
     }
 
     /// Downloads a local neural voice model (plus the portable `sherpa-onnx` runner if missing) asynchronously with live progress updates and zero UI freeze.
@@ -15001,7 +15406,7 @@ impl AgentClientState {
         let _: &str = model_id;
         let _: bool = self
             .get_voice_studio_notice()
-            .set(MSG_VOICE_WASM_UNAVAILABLE.to_string());
+            .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE));
     }
 
     /// Non-blockingly drains all queued background voice, download-progress, and model-probe events and refreshes live playback/recording flags.
@@ -15341,35 +15746,46 @@ impl AgentClientState {
                         }
                     }
                     Ok(None) => {
+                        let loc: AppLocale = self.active_locale_untracked();
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed(STATUS_READY.to_string());
+                            .set_if_changed(t(loc, I18N_KEY_STATE_STATUS_READY).to_string());
                     }
                     Err(err_msg) => {
-                        let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                        let loc: AppLocale = self.active_locale_untracked();
+                        let localized: String = I18nLabels::localize_runtime_error(loc, &err_msg);
+                        let _: bool = self.get_status_banner().set_if_changed(localized);
                         self.push_log(LogLevel::Warn, LOG_SRC_EXEC, err_msg);
                     }
                 },
                 VoiceAsyncEvent::AttachmentPicked(outcome) => match outcome {
                     Ok(Some(chosen_path)) => match self.attach_file_from_path(&chosen_path) {
                         Ok(att) => {
-                            let msg: String = format!(
-                                "Attached `{}` ({}).",
-                                att.get_filename(),
-                                att.get_mime_type()
+                            let loc: AppLocale = self.active_locale_untracked();
+                            let msg: String = t_replace(
+                                loc,
+                                I18N_KEY_STATE_MSG_ATTACHED_SUMMARY,
+                                &[
+                                    (I18N_PH_NAME, att.get_filename().as_str()),
+                                    (I18N_PH_DETAIL, att.get_mime_type().as_str()),
+                                ],
                             );
                             let _: bool = self.get_status_banner().set_if_changed(msg.clone());
                             self.push_log(LogLevel::Info, LOG_SRC_DYNAMIC_UI, msg);
                         }
                         Err(err_msg) => {
-                            let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
+                            let loc: AppLocale = self.active_locale_untracked();
+                            let localized: String =
+                                I18nLabels::localize_runtime_error(loc, &err_msg);
+                            let _: bool = self.get_status_banner().set_if_changed(localized);
                             self.push_log(LogLevel::Error, LOG_SRC_DYNAMIC_UI, err_msg);
                         }
                     },
                     Ok(None) => {
+                        let loc: AppLocale = self.active_locale_untracked();
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed(STATUS_READY.to_string());
+                            .set_if_changed(t(loc, I18N_KEY_STATE_STATUS_READY).to_string());
                     }
                     Err(err_msg) => {
                         let _: bool = self.get_status_banner().set_if_changed(err_msg.clone());
@@ -16247,7 +16663,7 @@ impl AgentClientState {
         if let Some(cb) = registered_cb {
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_PERSISTENT_STORAGE_SETTINGS_OPEN.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_STORAGE_SETTINGS_OPEN));
             cb();
             return;
         }
@@ -16260,11 +16676,11 @@ impl AgentClientState {
             ) {
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(MSG_PERSISTENT_STORAGE_SETTINGS_OPEN.to_string());
+                    .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_STORAGE_SETTINGS_OPEN));
                 return;
             }
         }
-        let msg: String = ERR_PERSISTENT_STORAGE_ACTION_UNAVAILABLE.to_string();
+        let msg: String = self.t_state(I18N_KEY_STATE_ERR_STORAGE_ANDROID_ONLY);
         let _: bool = self.get_status_banner().set_if_changed(msg.clone());
         self.push_log(LogLevel::Info, LOG_SRC_STORAGE, msg);
     }
@@ -16699,12 +17115,16 @@ impl AgentClientState {
             }
         }
         self.set_release_update_download_dir(target_data_dir.join(UPDATER_DOWNLOAD_SUBDIR));
+        let _: bool = self.restore_persisted_release_wasm();
         self.refresh_active_thread_snapshots();
         self.sync_shared_config_export();
         self.refresh_live_config_fingerprints();
         self.sync_pc_bridge_active_model();
         self.refresh_composer_telemetry();
-        let notice: String = format!("{MSG_PERSISTENT_STORAGE_RELOCATED_PREFIX}{data_dir_str}");
+        let notice: String = self.t_state_replace(
+            I18N_KEY_STATE_MSG_STORAGE_RELOCATED,
+            &[(I18N_PH_PATH, data_dir_str.as_str())],
+        );
         let _: bool = self.get_status_banner().set_if_changed(notice.clone());
         self.push_log(LogLevel::Info, LOG_SRC_STORAGE, notice);
         Ok(data_dir_str)
@@ -16763,7 +17183,7 @@ impl AgentClientState {
             self.push_log(
                 LogLevel::Warn,
                 LOG_SRC_STORAGE,
-                MSG_CONFIG_PERSIST_BLOCKED.to_string(),
+                self.t_state(I18N_KEY_STATE_ERR_CONFIG_QUARANTINED),
             );
             return;
         }
@@ -16863,7 +17283,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    COMPACT_ERR_THRESHOLD.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_COMPACT_THRESHOLD),
                     Vec::new(),
                 );
                 return;
@@ -16898,7 +17318,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    COMPACT_ERR_AUTO.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_COMPACT_AUTO),
                     Vec::new(),
                 );
                 return;
@@ -16925,7 +17345,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    COMPACT_ERR_KEEP.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_COMPACT_KEEP),
                     Vec::new(),
                 );
                 return;
@@ -16955,7 +17375,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    COMPACT_ERR_WINDOW.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_COMPACT_WINDOW),
                     Vec::new(),
                 );
                 return;
@@ -16977,7 +17397,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    COMPACT_ERR_WINDOW_NO_MODEL.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_COMPACT_NO_MODEL),
                     Vec::new(),
                 );
                 return;
@@ -16989,12 +17409,16 @@ impl AgentClientState {
                 .set_if_changed(clamped.to_string());
             self.commit_model_store(store);
             let effective: u64 = self.active_context_window_tokens();
+            let win_str: String = Self::format_compact_tokens(effective);
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                format!(
-                    "Model **{model_name}** context window set to **{} tok** (saved to `config.json`).",
-                    Self::format_compact_tokens(effective)
+                self.t_state_replace(
+                    I18N_KEY_STATE_MSG_MODEL_WINDOW_SET,
+                    &[
+                        (I18N_PH_MODEL, model_name.as_str()),
+                        (I18N_PH_WINDOW, win_str.as_str()),
+                    ],
                 ),
                 Vec::new(),
             );
@@ -17023,14 +17447,22 @@ impl AgentClientState {
             } else {
                 t(loc, I18N_KEY_SKILLS_BADGE_DISABLED)
             };
+            let occ_str: String = occ.to_string();
+            let win_str: String = Self::format_compact_tokens(win);
+            let thresh_str: String = prefs.get_auto_compact_threshold_pct().to_string();
+            let keep_str: String = prefs.get_auto_compact_keep_recent_turns().to_string();
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                format!(
-                    "Context occupancy: **{occ}%** of `{}` tok · Auto-compact: **{auto_label}** at **{}%** · Keep recent: **{}** turns.",
-                    Self::format_compact_tokens(win),
-                    prefs.get_auto_compact_threshold_pct(),
-                    prefs.get_auto_compact_keep_recent_turns()
+                self.t_state_replace(
+                    I18N_KEY_STATE_MSG_COMPACT_STATUS,
+                    &[
+                        (I18N_PH_PCT, occ_str.as_str()),
+                        (I18N_PH_WINDOW, win_str.as_str()),
+                        (I18N_PH_MODE, auto_label),
+                        (I18N_PH_THRESH, thresh_str.as_str()),
+                        (I18N_PH_COUNT, keep_str.as_str()),
+                    ],
                 ),
                 Vec::new(),
             );
@@ -17043,19 +17475,24 @@ impl AgentClientState {
         };
         if self.compact_active_conversation(trigger) {
             let occ: u8 = self.context_occupancy_pct();
+            let done_msg: String = self.t_state(I18N_KEY_STATE_MSG_COMPACT_DONE);
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(format!("{MSG_COMPACT_DONE} (ctx {occ}%)"));
+                .set_if_changed(format!("{done_msg} ({occ}%)"));
         } else {
             let keep: usize = self
                 .get_user_preferences()
                 .get_untracked()
                 .sanitized()
                 .get_auto_compact_keep_recent_turns();
+            let keep_str: String = keep.to_string();
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                format!("No older turns to compact (current thread has <= {keep} retained turns)."),
+                self.t_state_replace(
+                    I18N_KEY_STATE_MSG_COMPACT_NONE,
+                    &[(I18N_PH_COUNT, keep_str.as_str())],
+                ),
                 Vec::new(),
             );
         }
@@ -17235,15 +17672,12 @@ impl AgentClientState {
             self.coordination_blackboard().clear();
             self.refresh_blackboard_snapshot();
             self.sync_active_thread_snapshot();
-            self.push_log(
-                LogLevel::Info,
-                LOG_SRC_COORD,
-                MSG_CHARTER_RESET_DONE.to_string(),
-            );
+            let reset_msg: String = self.t_state(I18N_KEY_STATE_MSG_CHARTER_RESET);
+            self.push_log(LogLevel::Info, LOG_SRC_COORD, reset_msg.clone());
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                MSG_CHARTER_RESET_DONE.to_string(),
+                reset_msg,
                 Vec::new(),
             );
             return;
@@ -17260,7 +17694,7 @@ impl AgentClientState {
                         tail
                     };
                 if constraint_text.is_empty() {
-                    MSG_CHARTER_USAGE.to_string()
+                    self.t_state(I18N_KEY_STATE_MSG_CHARTER_USAGE)
                 } else {
                     let _: bool = charter.pin_constraint(constraint_text);
                     format!("Pinned hard constraint: `{constraint_text}`")
@@ -17275,7 +17709,7 @@ impl AgentClientState {
                     tail
                 };
                 if title_text.is_empty() {
-                    MSG_CHARTER_USAGE.to_string()
+                    self.t_state(I18N_KEY_STATE_MSG_CHARTER_USAGE)
                 } else {
                     let _: bool = charter.upsert_milestone(
                         "",
@@ -17285,12 +17719,21 @@ impl AgentClientState {
                         "",
                     );
                     let (done, total): (usize, usize) = charter.milestone_progress();
-                    format!("Added milestone: `{title_text}` ({done}/{total})")
+                    let done_str: String = done.to_string();
+                    let total_str: String = total.to_string();
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_CHARTER_MILESTONE_ADDED,
+                        &[
+                            (I18N_PH_LABEL, title_text),
+                            (I18N_PH_DONE, done_str.as_str()),
+                            (I18N_PH_TOTAL, total_str.as_str()),
+                        ],
+                    )
                 }
             }
             CHARTER_SUBCMD_DONE => {
                 if tail.is_empty() {
-                    MSG_CHARTER_USAGE.to_string()
+                    self.t_state(I18N_KEY_STATE_MSG_CHARTER_USAGE)
                 } else if charter.complete_milestone(tail, "") {
                     let (done, total): (usize, usize) = charter.milestone_progress();
                     format!("Marked milestone `{tail}` done ({done}/{total}).")
@@ -17300,15 +17743,18 @@ impl AgentClientState {
             }
             CHARTER_SUBCMD_FOCUS => {
                 if tail.is_empty() {
-                    MSG_CHARTER_USAGE.to_string()
+                    self.t_state(I18N_KEY_STATE_MSG_CHARTER_USAGE)
                 } else {
                     let _: bool = charter.update_focus(tail);
-                    format!("Updated active recency focus: `{tail}`")
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_CHARTER_FOCUS_UPDATED,
+                        &[(I18N_PH_TEXT, tail)],
+                    )
                 }
             }
             CHARTER_SUBCMD_DECIDE => {
                 if tail.is_empty() {
-                    MSG_CHARTER_USAGE.to_string()
+                    self.t_state(I18N_KEY_STATE_MSG_CHARTER_USAGE)
                 } else {
                     let _: bool = charter.record_decision(tail);
                     format!("Recorded settled decision: `{tail}`")
@@ -17316,13 +17762,16 @@ impl AgentClientState {
             }
             CHARTER_SUBCMD_GOAL => {
                 if tail.is_empty() {
-                    MSG_CHARTER_USAGE.to_string()
+                    self.t_state(I18N_KEY_STATE_MSG_CHARTER_USAGE)
                 } else {
                     let _: bool = charter.update_goal(tail);
-                    format!("Updated Mission Charter goal: `{tail}`")
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_CHARTER_GOAL_UPDATED,
+                        &[(I18N_PH_TEXT, tail)],
+                    )
                 }
             }
-            _ => MSG_CHARTER_USAGE.to_string(),
+            _ => self.t_state(I18N_KEY_STATE_MSG_CHARTER_USAGE),
         };
         let _: bool = self.get_task_charter().set(charter);
         self.sync_active_thread_snapshot();
@@ -17791,8 +18240,9 @@ impl AgentClientState {
         move |ctx: ScheduleRunContext| -> Result<ScheduleRunOutput, String> {
             let prompt_text: String = ctx.effective_prompt();
             let Some(profile) = active_profile.as_ref() else {
+                let no_model_msg: &str = t(current_ui_locale(), I18N_KEY_STATE_MSG_SCHED_NO_MODEL);
                 return Ok(ScheduleRunOutput::from_text(format!(
-                    "{MSG_SCHED_NO_MODEL} ({prompt_text})"
+                    "{no_model_msg} ({prompt_text})"
                 )));
             };
             #[cfg(not(target_arch = "wasm32"))]
@@ -17834,8 +18284,9 @@ impl AgentClientState {
                     &active_plugin_tools,
                     &custom_persona,
                 );
+                let hint_msg: &str = t(current_ui_locale(), I18N_KEY_WEB_MSG_SCHEDULE_HINT);
                 Ok(ScheduleRunOutput::from_text(format!(
-                    "{MSG_WEB_SCHEDULE_DIRECT_HINT} ({prompt_text})"
+                    "{hint_msg} ({prompt_text})"
                 )))
             }
         }
@@ -18805,6 +19256,62 @@ impl AgentClientState {
         keyboard_visible: bool,
         composer_focused: bool,
     ) {
+        self.handle_chat_scroll_inner(
+            scroll_y,
+            f32::INFINITY,
+            event_dy,
+            keyboard_visible,
+            composer_focused,
+            false,
+        );
+    }
+
+    /// Processes a live chat stream viewport scroll event with scrollable range and symmetric post-toggle suppression guards so layout clamp jitter never oscillates topbar/composer visibility.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Latest vertical scroll offset of the chat stream container in logical pixels.
+    /// - `f32` - Maximum vertical scroll range (`content_h - viewport_h`) in logical pixels.
+    /// - `f32` - Signed vertical scroll event delta in logical pixels (positive = scrolling down).
+    /// - `bool` - Whether the OS virtual keyboard is currently visible.
+    /// - `bool` - Whether the bottom composer input currently holds keyboard focus.
+    pub fn handle_chat_scroll_with_bounds(
+        &self,
+        scroll_y: f32,
+        max_scroll_y: f32,
+        event_dy: f32,
+        keyboard_visible: bool,
+        composer_focused: bool,
+    ) {
+        self.handle_chat_scroll_inner(
+            scroll_y,
+            max_scroll_y,
+            event_dy,
+            keyboard_visible,
+            composer_focused,
+            true,
+        );
+    }
+
+    /// Shared internal chrome auto-hide scroll handler parameterized by scrollable range and post-toggle suppression.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Latest vertical scroll offset in logical pixels.
+    /// - `f32` - Maximum vertical scroll range in logical pixels.
+    /// - `f32` - Signed vertical scroll event delta in logical pixels.
+    /// - `bool` - Whether the OS virtual keyboard is currently visible.
+    /// - `bool` - Whether the bottom composer input currently holds focus.
+    /// - `bool` - Whether to arm symmetric post-toggle suppression ticks on transitions.
+    fn handle_chat_scroll_inner(
+        &self,
+        scroll_y: f32,
+        max_scroll_y: f32,
+        event_dy: f32,
+        keyboard_visible: bool,
+        composer_focused: bool,
+        suppress_post_toggle: bool,
+    ) {
         let enabled: bool = self.active_device_platform().is_mobile()
             && self
                 .get_user_preferences()
@@ -18823,8 +19330,15 @@ impl AgentClientState {
             ..
         } = self;
         let mut tracker: ChromeScrollAutoHideTracker = chrome_scroll_tracker.get();
-        let next_opt: Option<bool> =
-            tracker.on_scroll(scroll_y, event_dy, currently_hidden, enabled, force_visible);
+        let next_opt: Option<bool> = tracker.on_scroll_with_bounds(
+            (scroll_y, max_scroll_y, event_dy),
+            (
+                currently_hidden,
+                enabled,
+                force_visible,
+                suppress_post_toggle,
+            ),
+        );
         chrome_scroll_tracker.set(tracker);
         if let Some(next_hidden) = next_opt {
             let _: bool = self.get_chrome_hidden().set_if_changed(next_hidden);
@@ -19332,14 +19846,14 @@ impl AgentClientState {
             self.submit_user_input(&interim);
             return;
         }
-        let hint: &str = if !snap.get_models_ready() {
-            MSG_VOICE_CALL_FLUSH_NO_MODELS
+        let hint_key: &str = if !snap.get_models_ready() {
+            I18N_KEY_STATE_MSG_VOICE_CALL_NO_MODELS
         } else if snap.get_muted() {
-            MSG_VOICE_CALL_FLUSH_MUTED
+            I18N_KEY_STATE_MSG_VOICE_CALL_MUTED
         } else {
-            MSG_VOICE_CALL_FLUSH_EMPTY
+            I18N_KEY_STATE_MSG_VOICE_CALL_EMPTY
         };
-        let _: &mut VoiceCallSnapshot = snap.set_status_hint(hint.to_string());
+        let _: &mut VoiceCallSnapshot = snap.set_status_hint(self.t_state(hint_key));
         let _: bool = self.get_voice_call_snapshot().set(snap);
     }
 
@@ -19395,17 +19909,17 @@ impl AgentClientState {
             let _: bool = self
                 .get_voice_download_progress()
                 .set_if_changed(String::new());
-            self.set_voice_notice_unified(MSG_VOICE_CALL_MODELS_REUSED.to_string());
+            self.set_voice_notice_unified(self.t_state(I18N_KEY_STATE_MSG_VOICE_CALL_REUSED));
             self.sync_voice_call_snapshot();
             return;
         }
+        let dl_msg: String = self.t_state(I18N_KEY_STATE_MSG_VOICE_CALL_DOWNLOADING);
         let _: bool = self
             .get_voice_download_progress()
-            .set_if_changed(MSG_VOICE_CALL_DOWNLOADING_MODELS.to_string());
-        self.set_voice_notice_unified(MSG_VOICE_CALL_DOWNLOADING_MODELS.to_string());
+            .set_if_changed(dl_msg.clone());
+        self.set_voice_notice_unified(dl_msg.clone());
         let mut snap: VoiceCallSnapshot = self.voice_call_controller().snapshot();
-        let _: &mut VoiceCallSnapshot =
-            snap.set_status_hint(MSG_VOICE_CALL_DOWNLOADING_MODELS.to_string());
+        let _: &mut VoiceCallSnapshot = snap.set_status_hint(dl_msg);
         let _: bool = self.get_voice_call_snapshot().set(snap);
         if stt_missing {
             self.download_voice_model_async(stt_id);
@@ -19725,7 +20239,10 @@ impl AgentClientState {
         let lang_hint: String = self.voice_engine().config().get_stt_language().clone();
         web_audio_start_mic_meter(move |res: Result<(), String>| {
             if let Err(err) = res {
-                let diag: String = format!("{MSG_VOICE_CALL_MIC_ERROR_PREFIX}{err}");
+                let diag: String = st_cb.t_state_replace(
+                    I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR,
+                    &[(I18N_PH_ERR, err.as_str())],
+                );
                 ctrl_err.set_error(&diag);
                 st_cb.set_voice_notice_unified_with_severity(diag.clone(), true);
                 st_cb.sync_voice_call_snapshot();
@@ -19807,8 +20324,12 @@ impl AgentClientState {
                         }
                         return;
                     }
-                    let _: Result<(), SendError<Result<String, String>>> =
-                        tx.send(Err(format!("{MSG_VOICE_CALL_MIC_ERROR_PREFIX}{err}")));
+                    let diag: String = t_replace(
+                        current_ui_locale(),
+                        I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR,
+                        &[(I18N_PH_ERR, err.as_str())],
+                    );
+                    let _: Result<(), SendError<Result<String, String>>> = tx.send(Err(diag));
                     return;
                 }
             };
@@ -20100,7 +20621,7 @@ impl AgentClientState {
         }
     }
 
-    /// Binds a live `DynamicUpdateHub` so verified `.wasm` release patches mount directly into `RELEASE_HOT_UPDATE_SLOT`.
+    /// Binds a live `DynamicUpdateHub` so verified `.wasm` release patches mount into `RELEASE_HOT_UPDATE_SLOT`, route interactive `"wasm_interact"` actions, and auto-restore persisted updates on cold start.
     ///
     /// # Arguments
     ///
@@ -20108,7 +20629,23 @@ impl AgentClientState {
     pub fn bind_dynamic_hub(&self, hub: DynamicUpdateHub) {
         let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
         let manager: WasmDynamicManager =
-            WasmDynamicManager::new(hub, Rc::new(registry), WasmSandboxConfig::default());
+            WasmDynamicManager::new(hub.clone(), Rc::new(registry), WasmSandboxConfig::default());
+        let mgr_for_action: WasmDynamicManager = manager.clone();
+        hub.on_action(move |ui_event: &DynamicActionEvent| {
+            if ui_event.get_action().as_str() == DYNAMIC_ACTION_WASM_INTERACT {
+                let target_slot: String = if ui_event.get_source_id().trim().is_empty() {
+                    RELEASE_HOT_UPDATE_SLOT.to_string()
+                } else {
+                    ui_event.get_source_id().clone()
+                };
+                let scope: WasmDynamicScope = WasmDynamicScope::Partial {
+                    slot_id: target_slot,
+                };
+                let _: Result<i32, WasmDynamicError> =
+                    mgr_for_action.dispatch_wasm_event(&scope, 1);
+                Context::notify_frame_needed();
+            }
+        });
         let Self {
             wasm_dynamic_manager,
             ..
@@ -20116,6 +20653,38 @@ impl AgentClientState {
         if let Ok(mut slot) = wasm_dynamic_manager.try_borrow_mut() {
             *slot = Some(manager);
         }
+        let _: bool = self.restore_persisted_release_wasm();
+    }
+
+    /// Restores and live-mounts a previously persisted verified `.wasm` release hot update into `RELEASE_HOT_UPDATE_SLOT` when newer than the running binary.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a persisted dynamic `.wasm` update was verified and mounted.
+    pub fn restore_persisted_release_wasm(&self) -> bool {
+        let Self {
+            release_updater,
+            wasm_dynamic_manager,
+            ..
+        } = self;
+        let mgr_guard: Option<Ref<'_, Option<WasmDynamicManager>>> =
+            wasm_dynamic_manager.try_borrow().ok();
+        let mgr_ref: Option<&WasmDynamicManager> = mgr_guard
+            .as_deref()
+            .and_then(|opt: &Option<WasmDynamicManager>| opt.as_ref());
+        let restored_snap: Option<ReleaseUpdateSnapshot> = release_updater
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                ctrl.restore_persisted_wasm(mgr_ref, RELEASE_HOT_UPDATE_SLOT)
+            });
+        drop(mgr_guard);
+        if let Some(snap) = restored_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+            return true;
+        }
+        false
     }
 
     /// Configures the local staging directory used by the built-in GitHub Release updater.
@@ -20490,7 +21059,7 @@ impl AgentClientState {
     pub fn add_allowed_workspace_root(&self, raw_path: &str) -> Result<String, String> {
         let trimmed: &str = raw_path.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
-            return Err(ERR_SB_PATH_EMPTY.to_string());
+            return Err(self.t_state(I18N_KEY_STATE_ERR_SB_PATH_EMPTY));
         }
         let stored: String = {
             #[cfg(not(target_arch = "wasm32"))]
@@ -20506,14 +21075,14 @@ impl AgentClientState {
                         .to_string()
                     })?;
                 if path_is_filesystem_root(&canon) {
-                    return Err(ERR_SB_ALLOWED_ROOT_FORBIDDEN.to_string());
+                    return Err(self.t_state(I18N_KEY_STATE_ERR_SB_ROOT_FORBIDDEN));
                 }
                 canon.to_string_lossy().into_owned()
             }
             #[cfg(target_arch = "wasm32")]
             {
                 if trimmed == "/" {
-                    return Err(ERR_SB_ALLOWED_ROOT_FORBIDDEN.to_string());
+                    return Err(self.t_state(I18N_KEY_STATE_ERR_SB_ROOT_FORBIDDEN));
                 }
                 trimmed.to_string()
             }
@@ -20567,7 +21136,7 @@ impl AgentClientState {
     pub fn add_sandbox_read_path(&self, raw_path: &str) -> Result<String, String> {
         let trimmed: &str = raw_path.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
-            return Err(ERR_SB_PATH_EMPTY.to_string());
+            return Err(self.t_state(I18N_KEY_STATE_ERR_SB_PATH_EMPTY));
         }
         let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
         let mut list: Vec<String> = prefs.get_sandbox_allowed_read_paths().clone();
@@ -20618,7 +21187,7 @@ impl AgentClientState {
     pub fn add_sandbox_write_path(&self, raw_path: &str) -> Result<String, String> {
         let trimmed: &str = raw_path.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
-            return Err(ERR_SB_PATH_EMPTY.to_string());
+            return Err(self.t_state(I18N_KEY_STATE_ERR_SB_PATH_EMPTY));
         }
         let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
         let mut list: Vec<String> = prefs.get_sandbox_allowed_write_paths().clone();
@@ -20669,7 +21238,7 @@ impl AgentClientState {
     pub fn add_sandbox_denied_path(&self, raw_path: &str) -> Result<String, String> {
         let trimmed: &str = raw_path.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
-            return Err(ERR_SB_PATH_EMPTY.to_string());
+            return Err(self.t_state(I18N_KEY_STATE_ERR_SB_PATH_EMPTY));
         }
         let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
         let mut list: Vec<String> = prefs.get_sandbox_denied_paths().clone();
@@ -21101,7 +21670,7 @@ impl AgentClientState {
     ) -> Result<SessionSnapshotSummary, String> {
         let active_id: String = self.get_active_thread_id().get_untracked();
         if active_id.is_empty() {
-            return Err(SNAP_ERR_NO_ACTIVE_THREAD.to_string());
+            return Err(self.t_state(I18N_KEY_STATE_ERR_SNAP_NO_THREAD));
         }
         let bundle: SessionSnapshotBundle = self.load_thread_snapshot_bundle_cached(&active_id);
         let clean_sel: &str = selector.trim();
@@ -21266,10 +21835,12 @@ impl AgentClientState {
         self.refresh_active_thread_snapshots();
         self.refresh_composer_telemetry();
         let summary: SessionSnapshotSummary = target.to_summary();
-        let banner: String = format!(
-            "Rolled back session to `{}` ({}).",
-            summary.get_id(),
-            summary.get_label()
+        let banner: String = self.t_state_replace(
+            I18N_KEY_STATE_MSG_SNAP_ROLLED_BACK,
+            &[
+                (I18N_PH_ID, summary.get_id().as_str()),
+                (I18N_PH_LABEL, summary.get_label().as_str()),
+            ],
         );
         let _: bool = self.get_status_banner().set_if_changed(banner.clone());
         self.push_log(LogLevel::Info, LOG_SRC_SNAPSHOT, banner);
@@ -21292,7 +21863,7 @@ impl AgentClientState {
     ) -> Result<SessionSnapshotSummary, String> {
         let active_id: String = self.get_active_thread_id().get_untracked();
         if active_id.is_empty() {
-            return Err(SNAP_ERR_NO_ACTIVE_THREAD.to_string());
+            return Err(self.t_state(I18N_KEY_STATE_ERR_SNAP_NO_THREAD));
         }
         let mut bundle: SessionSnapshotBundle = self.load_thread_snapshot_bundle_cached(&active_id);
         let idx: usize = SessionSnapshotStore::resolve_index(bundle.get_snapshots(), selector)?;
@@ -21339,16 +21910,18 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    SNAP_ERR_MISSING_DELETE_ID.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_SNAP_MISSING_DELETE),
                     Vec::new(),
                 );
                 return;
             }
             let reply: String = match self.delete_active_session_snapshot(selector) {
-                Ok(removed) => format!(
-                    "Deleted snapshot `{}` ({}).",
-                    removed.get_id(),
-                    removed.get_label()
+                Ok(removed) => self.t_state_replace(
+                    I18N_KEY_STATE_MSG_SNAP_DELETED,
+                    &[
+                        (I18N_PH_ID, removed.get_id().as_str()),
+                        (I18N_PH_LABEL, removed.get_label().as_str()),
+                    ],
                 ),
                 Err(err_msg) => format!("Could not delete snapshot: {err_msg}"),
             };
@@ -21387,14 +21960,17 @@ impl AgentClientState {
                         DynamicButtonVariant::Primary,
                     )],
                 };
+                let count_str: String = summary.get_message_count().to_string();
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!(
-                        "Saved snapshot `{}` (**{}**, {} msg(s)).",
-                        summary.get_id(),
-                        summary.get_label(),
-                        summary.get_message_count()
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_SNAP_SAVED,
+                        &[
+                            (I18N_PH_ID, summary.get_id().as_str()),
+                            (I18N_PH_LABEL, summary.get_label().as_str()),
+                            (I18N_PH_COUNT, count_str.as_str()),
+                        ],
                     ),
                     vec![panel],
                 );
@@ -21411,7 +21987,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    SNAP_ERR_NO_ACTIVE_THREAD.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_SNAP_NO_THREAD),
                     Vec::new(),
                 );
             }
@@ -21424,9 +22000,10 @@ impl AgentClientState {
         let snap_title: &str = t(loc, I18N_KEY_CHAT_SNAPSHOTS_TITLE);
         let items: Vec<SessionSnapshotSummary> = self.list_active_session_snapshots();
         if items.is_empty() {
+            let empty_msg: String = self.t_state(I18N_KEY_STATE_ERR_SNAP_EMPTY);
             let panel: DynamicUiBlock = DynamicUiBlock::ActionPanel {
                 title: snap_title.to_string(),
-                subtitle: SNAP_ERR_EMPTY_LIST.to_string(),
+                subtitle: empty_msg.clone(),
                 actions: vec![DynamicActionItem::new(
                     t(loc, I18N_KEY_STATE_BTN_SNAPSHOT_SAVE).to_string(),
                     CMD_SNAPSHOT.to_string(),
@@ -21436,7 +22013,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                SNAP_ERR_EMPTY_LIST.to_string(),
+                empty_msg,
                 vec![panel],
             );
             return;
@@ -21578,7 +22155,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    PLUG_USAGE_ERR.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_PLUGINS_USAGE),
                     Vec::new(),
                 );
                 return;
@@ -21604,7 +22181,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                PLUG_USAGE_ERR.to_string(),
+                self.t_state(I18N_KEY_STATE_ERR_PLUGINS_USAGE),
                 Vec::new(),
             );
             return;
@@ -21672,7 +22249,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                UPD_USAGE_ERR.to_string(),
+                self.t_state(I18N_KEY_STATE_ERR_UPDATE_USAGE),
                 Vec::new(),
             );
             return;
@@ -21690,14 +22267,17 @@ impl AgentClientState {
         } else {
             format!("{:?}", snap.get_phase())
         };
+        let upd_loc: AppLocale = self.active_locale_untracked();
+        let localized_detail: String = if !snap.get_error().trim().is_empty() {
+            I18nLabels::localize_updater_error(upd_loc, snap.get_error().trim())
+        } else {
+            let d: String = I18nLabels::localize_updater_detail(upd_loc, &snap);
+            if d.is_empty() { detail.clone() } else { d }
+        };
         let block: DynamicUiBlock = DynamicUiBlock::Callout {
-            title: t(
-                self.active_locale_untracked(),
-                I18N_KEY_SETTINGS_SEC_UPDATES,
-            )
-            .to_string(),
+            title: t(upd_loc, I18N_KEY_SETTINGS_SEC_UPDATES).to_string(),
             description: format!(
-                "v{} -> {latest_str} · {:?} · {detail}",
+                "v{} -> {latest_str} · {:?} · {localized_detail}",
                 snap.get_current_version(),
                 snap.get_phase()
             ),
@@ -21713,7 +22293,7 @@ impl AgentClientState {
             ChatRole::Assistant,
             CHAT_AUTHOR_CLIENT,
             format!(
-                "Updater (`{AGENT_RELEASE_REPO_SLUG}`): **{:?}** ({detail}).",
+                "Updater (`{AGENT_RELEASE_REPO_SLUG}`): **{:?}** ({localized_detail}).",
                 snap.get_phase()
             ),
             vec![block],
@@ -21734,15 +22314,24 @@ impl AgentClientState {
         } else {
             false
         };
+        let cancel_loc: AppLocale = self.active_locale_untracked();
         let reply: String = match (node_opt, cancelled_llm, cancelled_wf) {
             (Some(nid), _, true) => format!("Cancelled workflow node `{nid}`."),
-            (Some(nid), _, false) => format!("No active workflow node `{nid}` to cancel."),
+            (Some(nid), _, false) => t_replace(
+                cancel_loc,
+                I18N_KEY_STATE_MSG_CANCEL_NO_NODE,
+                &[(I18N_PH_ID, nid)],
+            ),
             (None, true, true) => {
                 format!("Cancelled active LLM turn and workflow for `{active_id}`.")
             }
             (None, true, false) => format!("Cancelled active LLM turn for `{active_id}`."),
             (None, false, true) => format!("Cancelled active workflow for `{active_id}`."),
-            (None, false, false) => format!("No active turn or workflow running in `{active_id}`."),
+            (None, false, false) => t_replace(
+                cancel_loc,
+                I18N_KEY_STATE_MSG_CANCEL_NONE,
+                &[(I18N_PH_ID, active_id.as_str())],
+            ),
         };
         self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
     }
@@ -21803,16 +22392,21 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    SB_MODE_MISSING_ARG.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_SB_MODE_MISSING),
                     Vec::new(),
                 );
                 return;
             };
             let Some(mode) = SandboxMode::parse(mode_tok) else {
+                let unknown: String = self.t_state_replace(
+                    I18N_KEY_STATE_ERR_SB_UNKNOWN_MODE,
+                    &[(I18N_PH_MODE, mode_tok)],
+                );
+                let usage: String = self.t_state(I18N_KEY_STATE_ERR_SB_MODE_MISSING);
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Unknown sandbox mode `{mode_tok}`. {SB_MODE_MISSING_ARG}"),
+                    format!("{unknown} {usage}"),
                     Vec::new(),
                 );
                 return;
@@ -21827,10 +22421,11 @@ impl AgentClientState {
                     true
                 }
                 Some(other) => {
+                    let usage: String = self.t_state(I18N_KEY_STATE_ERR_SB_MODE_MISSING);
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!("Unexpected token `{other}`. {SB_MODE_MISSING_ARG}"),
+                        format!("`{other}` — {usage}"),
                         Vec::new(),
                     );
                     return;
@@ -21840,14 +22435,17 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    SB_MODE_MISSING_ARG.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_SB_MODE_MISSING),
                     Vec::new(),
                 );
                 return;
             }
             match self.set_sandbox_mode(mode, confirmed) {
                 Ok(()) => {
-                    let msg: String = format!("Switched sandbox mode to **{}**.", mode.as_str());
+                    let msg: String = self.t_state_replace(
+                        I18N_KEY_STATE_MSG_SB_MODE_SWITCHED,
+                        &[(I18N_PH_MODE, mode.as_str())],
+                    );
                     self.push_log(LogLevel::Info, LOG_SRC_SANDBOX, msg.clone());
                     self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, msg, Vec::new());
                 }
@@ -21869,7 +22467,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    SB_AUDIT_EMPTY.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_SB_AUDIT_EMPTY),
                     Vec::new(),
                 );
                 return;
@@ -21915,7 +22513,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    SB_CHECK_MISSING_CMD.to_string(),
+                    self.t_state(I18N_KEY_STATE_ERR_SB_CHECK_MISSING),
                     Vec::new(),
                 );
                 return;
@@ -21943,10 +22541,13 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                format!(
-                    "Sandbox check for `{cmd_str}`: **{}** ({}).",
-                    dec.get_verdict().as_str(),
-                    dec.get_reason()
+                self.t_state_replace(
+                    I18N_KEY_STATE_MSG_SB_CHECK_RESULT,
+                    &[
+                        (I18N_PH_CMD, cmd_str),
+                        (I18N_PH_VERDICT, dec.get_verdict().as_str()),
+                        (I18N_PH_DETAIL, dec.get_reason().as_str()),
+                    ],
                 ),
                 vec![block],
             );
@@ -21957,7 +22558,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                SB_AUDIT_CLEARED.to_string(),
+                self.t_state(I18N_KEY_STATE_MSG_SB_AUDIT_CLEARED),
                 Vec::new(),
             );
             return;
@@ -21965,7 +22566,7 @@ impl AgentClientState {
         self.push_chat_turn(
             ChatRole::Assistant,
             CHAT_AUTHOR_CLIENT,
-            SB_USAGE_ERR.to_string(),
+            self.t_state(I18N_KEY_STATE_ERR_SB_USAGE),
             Vec::new(),
         );
     }
@@ -22025,7 +22626,7 @@ impl AgentClientState {
         if trimmed.eq_ignore_ascii_case(ORCH_SUBCMD_STATUS) {
             let reply: String = match self.active_workflow_snapshot() {
                 Some(snap) => snap.format_summary(),
-                None => ORCH_NO_ACTIVE_WORKFLOW.to_string(),
+                None => self.t_state(I18N_KEY_STATE_MSG_ORCH_NO_WORKFLOW),
             };
             self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
             return;
@@ -22042,7 +22643,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                ORCH_MSG_RESET.to_string(),
+                self.t_state(I18N_KEY_STATE_MSG_ORCH_RESET),
                 Vec::new(),
             );
             return;
@@ -22098,10 +22699,14 @@ impl AgentClientState {
             if let Some(prev) = prev_id.as_ref()
                 && let Err(err) = graph.add_edge(prev.clone(), nid.clone())
             {
+                let err_str: String = err.to_string();
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!("Invalid workflow plan: {err}"),
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_ORCH_INVALID_PLAN,
+                        &[(I18N_PH_ERR, err_str.as_str())],
+                    ),
                     Vec::new(),
                 );
                 return;
@@ -22192,7 +22797,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                ORCH_NO_ACTIVE_WORKFLOW.to_string(),
+                self.t_state(I18N_KEY_STATE_MSG_ORCH_NO_WORKFLOW),
                 Vec::new(),
             );
             return;
@@ -22213,7 +22818,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                ORCH_MSG_PAUSED.to_string(),
+                self.t_state(I18N_KEY_STATE_MSG_ORCH_PAUSED),
                 Vec::new(),
             );
             return;
@@ -22224,7 +22829,7 @@ impl AgentClientState {
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
-                ORCH_MSG_RESUMED.to_string(),
+                self.t_state(I18N_KEY_STATE_MSG_ORCH_RESUMED),
                 Vec::new(),
             );
             return;
@@ -22574,13 +23179,13 @@ impl AgentClientState {
         if clean_url.is_empty() {
             let _: bool = self
                 .get_a2a_status_notice()
-                .set_if_changed(MSG_A2A_USAGE.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_A2A_USAGE));
             return;
         }
         let clean_tok: String = bearer_token.unwrap_or_default().trim().to_string();
         let _: bool = self
             .get_a2a_status_notice()
-            .set_if_changed(MSG_A2A_DISCOVERING.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_A2A_DISCOVERING));
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
         let Self {
@@ -22622,7 +23227,7 @@ impl AgentClientState {
         let _: (&str, Option<String>, Option<String>) = (url, bearer_token, save_name);
         let _: bool = self
             .get_a2a_status_notice()
-            .set_if_changed(ERR_A2A_UI_WASM_UNSUPPORTED.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_ERR_A2A_WASM));
     }
 
     /// Probes a single MCP server's `tools/list` asynchronously on a background worker and updates `mcp_discovered_tools` or `mcp_probe_errors`.
@@ -22825,7 +23430,7 @@ impl AgentClientState {
         let peer_label: String = peer_profile.get_name().clone();
         let _: bool = self
             .get_a2a_status_notice()
-            .set_if_changed(MSG_A2A_SENDING.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_A2A_SENDING));
         let _: bool = self.get_voice_busy().set_if_changed(true);
         let (tx, rx): (Sender<VoiceAsyncEvent>, Receiver<VoiceAsyncEvent>) = channel();
         let Self {
@@ -22864,7 +23469,7 @@ impl AgentClientState {
         let _: (&str, &str) = (peer_ref, message);
         let _: bool = self
             .get_a2a_status_notice()
-            .set_if_changed(ERR_A2A_UI_WASM_UNSUPPORTED.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_ERR_A2A_WASM));
     }
 
     /// Executes `/a2a [status|start|stop|discover|add|send|tasks]` slash commands from chat or command palette.
@@ -22959,7 +23564,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_A2A_USAGE.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_A2A_USAGE),
                     Vec::new(),
                 );
                 return;
@@ -22972,7 +23577,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_A2A_USAGE.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_A2A_USAGE),
                     Vec::new(),
                 );
                 return;
@@ -22982,10 +23587,12 @@ impl AgentClientState {
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!(
-                            "Added A2A peer `{}` ({}) — discovering Agent Card…",
-                            saved.get_name(),
-                            saved.get_url()
+                        self.t_state_replace(
+                            I18N_KEY_STATE_MSG_A2A_PEER_ADDED,
+                            &[
+                                (I18N_PH_NAME, saved.get_name().as_str()),
+                                (I18N_PH_DETAIL, saved.get_url().as_str()),
+                            ],
                         ),
                         Vec::new(),
                     );
@@ -23011,7 +23618,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_A2A_USAGE.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_A2A_USAGE),
                     Vec::new(),
                 );
                 return;
@@ -23027,7 +23634,7 @@ impl AgentClientState {
         if sub.eq_ignore_ascii_case(A2A_SUBCMD_TASKS) {
             let tasks: Vec<A2aTask> = self.list_local_a2a_tasks();
             let reply: String = if tasks.is_empty() {
-                MSG_A2A_NO_TASKS.to_string()
+                self.t_state(I18N_KEY_STATE_MSG_A2A_NO_TASKS)
             } else {
                 let mut lines: Vec<String> = vec![format!("Local A2A tasks ({}):", tasks.len())];
                 for task in tasks.iter() {
@@ -23046,7 +23653,7 @@ impl AgentClientState {
         self.push_chat_turn(
             ChatRole::Assistant,
             CHAT_AUTHOR_CLIENT,
-            MSG_A2A_USAGE.to_string(),
+            self.t_state(I18N_KEY_STATE_MSG_A2A_USAGE),
             Vec::new(),
         );
     }
@@ -23156,7 +23763,7 @@ impl AgentClientState {
     pub fn attach_file_from_path(&self, raw_path: &str) -> Result<LlmMediaAttachment, String> {
         let trimmed: &str = raw_path.trim().trim_matches('"').trim_matches('\'');
         if trimmed.is_empty() {
-            return Err(ERR_ATTACHMENT_NOT_FOUND.to_string());
+            return Err(self.t_state(I18N_KEY_STATE_ERR_ATTACH_NOT_FOUND));
         }
         let candidate: PathBuf = PathBuf::from(trimmed);
         let resolved: PathBuf = if candidate.is_absolute() {
@@ -23215,7 +23822,7 @@ impl AgentClientState {
             if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_PICK_ATTACHMENT, "", "") {
                 let _: bool = self
                     .get_status_banner()
-                    .set_if_changed(MSG_ATTACHMENT_PICKER_OPEN.to_string());
+                    .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_ATTACH_PICKER_OPEN));
                 return;
             }
             self.open_attach_file_sheet();
@@ -23237,7 +23844,7 @@ impl AgentClientState {
             let _: bool = self.get_voice_busy().set_if_changed(true);
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_ATTACHMENT_PICKER_OPEN.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_ATTACH_PICKER_OPEN));
             let _: JoinHandle<()> = spawn(move || {
                 let outcome: Result<Option<String>, String> =
                     pick_native_attachment_file_dialog(&initial_dir);
@@ -23248,7 +23855,7 @@ impl AgentClientState {
         {
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_ATTACHMENT_PICKER_OPEN.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_ATTACH_PICKER_OPEN));
             web_pick_attachment_file(self.clone());
         }
     }
@@ -23707,14 +24314,14 @@ impl AgentClientState {
     /// Stops any active inline Swarm, Goal, or Loop execution mode and returns Chat to `Standard` mode.
     pub fn stop_active_chat_mode(&self) {
         let current: ChatExecutionMode = self.get_chat_execution_mode().get_untracked();
-        let notice: &str = match current {
+        let notice_key: &str = match current {
             ChatExecutionMode::Swarm { .. } => {
                 self.swarm_board_engine().stop_swarm();
                 self.refresh_swarm_board_snapshot();
-                MSG_CHAT_MODE_SWARM_STOPPED
+                I18N_KEY_STATE_MSG_MODE_SWARM_STOPPED
             }
-            ChatExecutionMode::Goal { .. } => MSG_CHAT_MODE_GOAL_STOPPED,
-            ChatExecutionMode::Loop { .. } => MSG_CHAT_MODE_LOOP_STOPPED,
+            ChatExecutionMode::Goal { .. } => I18N_KEY_STATE_MSG_MODE_GOAL_STOPPED,
+            ChatExecutionMode::Loop { .. } => I18N_KEY_STATE_MSG_MODE_LOOP_STOPPED,
             ChatExecutionMode::Plan { .. } => {
                 self.exit_plan_mode();
                 return;
@@ -23729,7 +24336,9 @@ impl AgentClientState {
         let _: bool = self
             .get_chat_execution_mode()
             .set(ChatExecutionMode::Standard);
-        let _: bool = self.get_status_banner().set_if_changed(notice.to_string());
+        let _: bool = self
+            .get_status_banner()
+            .set_if_changed(self.t_state(notice_key));
     }
 
     /// Exits read-only Plan mode and restores `PermissionMode::AutoSafe` when currently in `PlanReadOnly`.
@@ -23747,7 +24356,7 @@ impl AgentClientState {
         }
         let _: bool = self
             .get_status_banner()
-            .set_if_changed(MSG_CHAT_MODE_PLAN_EXITED.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_PLAN_EXITED));
     }
 
     /// Polls active `/loop` execution timing and dispatches the next bounded tick when due.
@@ -23841,19 +24450,19 @@ impl AgentClientState {
                         );
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed(MSG_CHAT_MODE_GOAL_VERIFIED.to_string());
+                            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_GOAL_VERIFIED));
                     }
                     GoalTurnDecision::Cancelled => {
                         self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed(MSG_CHAT_MODE_GOAL_STOPPED.to_string());
+                            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_GOAL_STOPPED));
                     }
                     GoalTurnDecision::ReachedLimit => {
                         self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed(MSG_CHAT_MODE_GOAL_LIMIT.to_string());
+                            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_GOAL_LIMIT));
                     }
                     GoalTurnDecision::ContinueWithAudit(audit_prompt) => {
                         let next_iter: u32 = iteration.saturating_add(1);
@@ -23882,7 +24491,7 @@ impl AgentClientState {
                     self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                     let _: bool = self
                         .get_status_banner()
-                        .set_if_changed(MSG_CHAT_MODE_LOOP_FINISHED.to_string());
+                        .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_LOOP_FINISHED));
                 } else {
                     let next_due: u64 = current_epoch_secs().saturating_add(interval_secs.max(1));
                     self.set_chat_mode_for_thread(
@@ -23926,7 +24535,7 @@ impl AgentClientState {
                         self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed("Swarm completed and verified.".to_string());
+                            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_SWARM_COMPLETED));
                     }
                     GoalTurnDecision::Cancelled | GoalTurnDecision::ReachedLimit => {
                         self.swarm_board_engine().stop_swarm();
@@ -23934,7 +24543,7 @@ impl AgentClientState {
                         self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed("Swarm stopped.".to_string());
+                            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_SWARM_STOPPED));
                     }
                     GoalTurnDecision::ContinueWithAudit(next_prompt) => {
                         self.dispatch_user_prompt_for_thread(thread_id, &next_prompt, Vec::new());
@@ -23992,8 +24601,12 @@ impl AgentClientState {
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!(
-                            "Inline Swarm **{derived_title}** started inside Chat (`{task}`). Run `/swarm board` to inspect the live board."
+                        self.t_state_replace(
+                            I18N_KEY_STATE_MSG_MODE_SWARM_STARTED,
+                            &[
+                                (I18N_PH_LABEL, derived_title.as_str()),
+                                (I18N_PH_TEXT, task.as_str()),
+                            ],
                         ),
                         Vec::new(),
                     );
@@ -24006,14 +24619,23 @@ impl AgentClientState {
                     .get_untracked()
                     .is_swarm_board_open();
                 let snap: SwarmBoardSnapshot = self.get_swarm_board_snapshot().get_untracked();
+                let board_state: String = if open {
+                    self.t_state(I18N_KEY_COMMON_ENABLED)
+                } else {
+                    self.t_state(I18N_KEY_SKILLS_BADGE_DISABLED)
+                };
+                let workers_str: String = snap.get_workers().len().to_string();
+                let head_str: String = snap.get_head_seq().to_string();
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    format!(
-                        "Inline Swarm Board **{}** ({} worker(s), head #{}).",
-                        if open { "opened" } else { "collapsed" },
-                        snap.get_workers().len(),
-                        snap.get_head_seq()
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_MODE_SWARM_BOARD,
+                        &[
+                            (I18N_PH_LABEL, board_state.as_str()),
+                            (I18N_PH_COUNT, workers_str.as_str()),
+                            (I18N_PH_ID, head_str.as_str()),
+                        ],
                     ),
                     Vec::new(),
                 );
@@ -24022,15 +24644,20 @@ impl AgentClientState {
                 self.refresh_swarm_board_snapshot();
                 let snap: SwarmBoardSnapshot = self.get_swarm_board_snapshot().get_untracked();
                 let reply: String = if self.swarm_board_engine().is_active() {
-                    format!(
-                        "Swarm **{}** active — {} worker(s), {} board post(s) (head #{}).",
-                        snap.get_title(),
-                        snap.get_workers().len(),
-                        snap.get_messages().len(),
-                        snap.get_head_seq()
+                    let workers_str: String = snap.get_workers().len().to_string();
+                    let posts_str: String = snap.get_messages().len().to_string();
+                    let head_str: String = snap.get_head_seq().to_string();
+                    self.t_state_replace(
+                        I18N_KEY_STATE_MSG_MODE_SWARM_ACTIVE,
+                        &[
+                            (I18N_PH_LABEL, snap.get_title().as_str()),
+                            (I18N_PH_COUNT, workers_str.as_str()),
+                            (I18N_PH_RUNS, posts_str.as_str()),
+                            (I18N_PH_ID, head_str.as_str()),
+                        ],
                     )
                 } else {
-                    MSG_SWARM_IDLE_STATUS.to_string()
+                    self.t_state(I18N_KEY_STATE_MSG_MODE_SWARM_IDLE)
                 };
                 self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
             }
@@ -24051,7 +24678,10 @@ impl AgentClientState {
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!("Swarm title updated to **{clean}**."),
+                        self.t_state_replace(
+                            I18N_KEY_STATE_MSG_MODE_SWARM_TITLE,
+                            &[(I18N_PH_LABEL, clean.as_str())],
+                        ),
                         Vec::new(),
                     );
                 }
@@ -24061,7 +24691,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_CHAT_MODE_SWARM_STOPPED.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_MODE_SWARM_STOPPED),
                     Vec::new(),
                 );
             }
@@ -24085,11 +24715,16 @@ impl AgentClientState {
                 if has_model {
                     self.dispatch_chat_mode_prompt(&directive);
                 } else {
+                    let total_str: String = max_iterations.to_string();
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!(
-                            "Goal mode active (1/{max_iterations}): `{objective}`. Configure a model to execute autonomously."
+                        self.t_state_replace(
+                            I18N_KEY_STATE_MSG_MODE_GOAL_ACTIVE,
+                            &[
+                                (I18N_PH_TOTAL, total_str.as_str()),
+                                (I18N_PH_TEXT, objective.as_str()),
+                            ],
                         ),
                         Vec::new(),
                     );
@@ -24102,10 +24737,21 @@ impl AgentClientState {
                         iteration,
                         max_iterations,
                         verified,
-                    } => format!(
-                        "Goal ({iteration}/{max_iterations}, verified={verified}): `{objective}`"
-                    ),
-                    _ => MSG_GOAL_IDLE_STATUS.to_string(),
+                    } => {
+                        let done_str: String = iteration.to_string();
+                        let total_str: String = max_iterations.to_string();
+                        let state_str: String = verified.to_string();
+                        self.t_state_replace(
+                            I18N_KEY_STATE_MSG_MODE_GOAL_PROGRESS,
+                            &[
+                                (I18N_PH_DONE, done_str.as_str()),
+                                (I18N_PH_TOTAL, total_str.as_str()),
+                                (I18N_PH_STATE, state_str.as_str()),
+                                (I18N_PH_TEXT, objective.as_str()),
+                            ],
+                        )
+                    }
+                    _ => self.t_state(I18N_KEY_STATE_MSG_MODE_GOAL_IDLE),
                 };
                 self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
             }
@@ -24114,7 +24760,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_CHAT_MODE_GOAL_STOPPED.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_MODE_GOAL_STOPPED),
                     Vec::new(),
                 );
             }
@@ -24148,11 +24794,18 @@ impl AgentClientState {
                         completed_runs: 0,
                         next_tick_epoch_secs: next_due,
                     });
+                    let secs_str: String = interval_secs.to_string();
+                    let total_str: String = max_iterations.to_string();
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        format!(
-                            "Loop mode armed ({interval_secs}s interval, max={max_iterations}): `{prompt}`."
+                        self.t_state_replace(
+                            I18N_KEY_STATE_MSG_MODE_LOOP_ARMED,
+                            &[
+                                (I18N_PH_SECS, secs_str.as_str()),
+                                (I18N_PH_TOTAL, total_str.as_str()),
+                                (I18N_PH_TEXT, prompt.as_str()),
+                            ],
                         ),
                         Vec::new(),
                     );
@@ -24166,10 +24819,21 @@ impl AgentClientState {
                         max_iterations,
                         completed_runs,
                         ..
-                    } => format!(
-                        "Loop active (completed={completed_runs}, max={max_iterations}, every {interval_secs}s): `{prompt}`"
-                    ),
-                    _ => MSG_LOOP_IDLE_STATUS.to_string(),
+                    } => {
+                        let done_str: String = completed_runs.to_string();
+                        let total_str: String = max_iterations.to_string();
+                        let secs_str: String = interval_secs.to_string();
+                        self.t_state_replace(
+                            I18N_KEY_STATE_MSG_MODE_LOOP_ACTIVE,
+                            &[
+                                (I18N_PH_DONE, done_str.as_str()),
+                                (I18N_PH_TOTAL, total_str.as_str()),
+                                (I18N_PH_SECS, secs_str.as_str()),
+                                (I18N_PH_TEXT, prompt.as_str()),
+                            ],
+                        )
+                    }
+                    _ => self.t_state(I18N_KEY_STATE_MSG_MODE_LOOP_IDLE),
                 };
                 self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, reply, Vec::new());
             }
@@ -24178,7 +24842,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_CHAT_MODE_LOOP_STOPPED.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_MODE_LOOP_STOPPED),
                     Vec::new(),
                 );
             }
@@ -24201,7 +24865,7 @@ impl AgentClientState {
                     self.push_chat_turn(
                         ChatRole::Assistant,
                         CHAT_AUTHOR_CLIENT,
-                        MSG_PLAN_MODE_ENTERED.to_string(),
+                        self.t_state(I18N_KEY_STATE_MSG_MODE_PLAN_ENTERED),
                         Vec::new(),
                     );
                 } else {
@@ -24216,7 +24880,10 @@ impl AgentClientState {
                         self.push_chat_turn(
                             ChatRole::Assistant,
                             CHAT_AUTHOR_CLIENT,
-                            format!("Plan mode active (`PlanReadOnly`): `{objective}`."),
+                            self.t_state_replace(
+                                I18N_KEY_STATE_MSG_MODE_PLAN_ACTIVE,
+                                &[(I18N_PH_TEXT, objective.as_str())],
+                            ),
                             Vec::new(),
                         );
                     }
@@ -24227,7 +24894,7 @@ impl AgentClientState {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
-                    MSG_CHAT_MODE_PLAN_EXITED.to_string(),
+                    self.t_state(I18N_KEY_STATE_MSG_MODE_PLAN_EXITED),
                     Vec::new(),
                 );
             }
@@ -24260,14 +24927,9 @@ impl AgentClientState {
         let _: bool = self.get_camera_active().set(next);
         self.get_engine().set_camera_enabled(next);
         if next {
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(MSG_VISION_CAMERA_ENABLED.to_string());
-            self.push_log(
-                LogLevel::Info,
-                LOG_SRC_VISION,
-                MSG_VISION_CAMERA_ENABLED.to_string(),
-            );
+            let notice: String = self.t_state(I18N_KEY_STATE_MSG_VISION_CAMERA_ON);
+            let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_VISION, notice);
             self.capture_live_vision_frame_async_internal(VisionCaptureSource::Camera, true);
         } else {
             #[cfg(target_arch = "wasm32")]
@@ -24288,14 +24950,9 @@ impl AgentClientState {
                     last_vision_refresh.set(None);
                 }
             }
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(MSG_VISION_CAMERA_STOPPED.to_string());
-            self.push_log(
-                LogLevel::Info,
-                LOG_SRC_VISION,
-                MSG_VISION_CAMERA_STOPPED.to_string(),
-            );
+            let notice: String = self.t_state(I18N_KEY_STATE_MSG_VISION_CAMERA_OFF);
+            let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_VISION, notice);
         }
         next
     }
@@ -24340,12 +24997,13 @@ impl AgentClientState {
         let _: u64 = self.bump_camera_facing_generation();
         let _: bool = self.get_camera_facing().set(next);
         let _: CameraFacing = self.get_engine().set_camera_facing(next);
-        let notice: &str = match next {
-            CameraFacing::Front => MSG_VISION_FLIPPED_FRONT,
-            CameraFacing::Back => MSG_VISION_FLIPPED_BACK,
+        let notice_key: &str = match next {
+            CameraFacing::Front => I18N_KEY_STATE_MSG_VISION_FLIPPED_FRONT,
+            CameraFacing::Back => I18N_KEY_STATE_MSG_VISION_FLIPPED_BACK,
         };
-        let _: bool = self.get_status_banner().set_if_changed(notice.to_string());
-        self.push_log(LogLevel::Info, LOG_SRC_VISION, notice.to_string());
+        let notice: String = self.t_state(notice_key);
+        let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+        self.push_log(LogLevel::Info, LOG_SRC_VISION, notice);
         if self.get_camera_active().get_untracked() {
             self.capture_live_vision_frame_async_internal(VisionCaptureSource::Camera, true);
         }
@@ -24362,14 +25020,9 @@ impl AgentClientState {
         let _: bool = self.get_screen_share_active().set(next);
         self.get_engine().set_screen_share_enabled(next);
         if next {
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(MSG_VISION_SCREEN_ENABLED.to_string());
-            self.push_log(
-                LogLevel::Info,
-                LOG_SRC_VISION,
-                MSG_VISION_SCREEN_ENABLED.to_string(),
-            );
+            let notice: String = self.t_state(I18N_KEY_STATE_MSG_VISION_SCREEN_ON);
+            let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_VISION, notice);
             self.capture_live_vision_frame_async_internal(VisionCaptureSource::Screen, true);
         } else {
             #[cfg(target_arch = "wasm32")]
@@ -24390,14 +25043,9 @@ impl AgentClientState {
                     last_vision_refresh.set(None);
                 }
             }
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(MSG_VISION_SCREEN_STOPPED.to_string());
-            self.push_log(
-                LogLevel::Info,
-                LOG_SRC_VISION,
-                MSG_VISION_SCREEN_STOPPED.to_string(),
-            );
+            let notice: String = self.t_state(I18N_KEY_STATE_MSG_VISION_SCREEN_OFF);
+            let _: bool = self.get_status_banner().set_if_changed(notice.clone());
+            self.push_log(LogLevel::Info, LOG_SRC_VISION, notice);
         }
         next
     }
@@ -24548,7 +25196,7 @@ impl AgentClientState {
         let _: bool = self.get_pending_attachments().set(current);
         let _: bool = self
             .get_status_banner()
-            .set_if_changed(MSG_VISION_FRAME_SNAPPED.to_string());
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_VISION_FRAME_SNAPPED));
         true
     }
 
@@ -24843,7 +25491,7 @@ impl AgentClientState {
                         self.push_log(LogLevel::Warn, LOG_SRC_VISION, err_msg);
                         let _: bool = self
                             .get_status_banner()
-                            .set_if_changed(MSG_VISION_CAPTURE_UNAVAILABLE.to_string());
+                            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_VISION_UNAVAILABLE));
                     }
                 }
             }
@@ -24926,7 +25574,7 @@ impl AgentClientState {
                     | ClientControlAction::SetWorkspace { .. }
             );
             if mutates_local {
-                return Err(ERR_REMOTE_LOCAL_CONFIG_BLOCKED.to_string());
+                return Err(self.t_state(I18N_KEY_STATE_ERR_REMOTE_LOCAL_CFG_BLOCKED));
             }
         }
         self.execute_client_control_action(action)
@@ -25226,7 +25874,7 @@ impl AgentClientState {
             let _: bool = self.get_voice_busy().set_if_changed(true);
             let _: bool = self
                 .get_status_banner()
-                .set_if_changed(MSG_PAIRING_IN_PROGRESS.to_string());
+                .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_PAIRING_IN_PROGRESS));
             let _: JoinHandle<()> = spawn(move || {
                 let client: PeerBridgeClient = PeerBridgeClient::new(
                     payload.get_endpoint_url().clone(),
@@ -25294,12 +25942,34 @@ impl AgentClientState {
         let clean_bundle: ClientConfigBundle = bundle.sanitized();
         let prefs: UserPreferences = clean_bundle.get_preferences().sanitized();
         let next_scheme: DesignScheme = resolve_design_scheme_by_name(prefs.get_design_scheme());
-        let next_mode: ThemeMode = if prefs.is_dark_mode() {
-            ThemeMode::Dark
+        let next_pref: ThemeModePreference = if prefs.is_dark_mode() {
+            ThemeModePreference::Dark
+        } else if prefs.is_light_mode() {
+            ThemeModePreference::Light
         } else {
-            ThemeMode::Light
+            ThemeModePreference::System
+        };
+        let sys_dark: bool = if Context::has() {
+            Context::current().get_system_prefers_dark().get_untracked()
+        } else {
+            false
+        };
+        let next_mode: ThemeMode = match next_pref {
+            ThemeModePreference::Dark => ThemeMode::Dark,
+            ThemeModePreference::Light => ThemeMode::Light,
+            ThemeModePreference::System => {
+                if sys_dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                }
+            }
         };
         self.get_theme().select_scheme(next_scheme);
+        let _: bool = self
+            .get_theme()
+            .get_mode_preference()
+            .set_if_changed(next_pref);
         let _: bool = self.get_theme().get_mode().set_if_changed(next_mode);
         let _: bool = self
             .get_reduced_motion()

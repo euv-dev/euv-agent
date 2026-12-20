@@ -79,42 +79,58 @@ impl AgentPlugin for TerminalPlugin {
         match trigger.as_str() {
             CMD_RUN | CMD_EXEC => {
                 if args.is_empty() {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Usage: `{CMD_RUN_USAGE}`"),
-                        CALLOUT_TERMINAL_TITLE,
-                        format!("Missing shell command. Active mode: {mode_label}"),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_TERMINAL),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Usage: `{CMD_RUN_USAGE}`"),
+                            CALLOUT_TERMINAL_TITLE,
+                            format!("Missing shell command. Active mode: {mode_label}"),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_BUILTIN_TERMINAL),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_RUN_USAGE)],
                     ));
                 }
-                Some(make_callout_result(
-                    true,
-                    format!("Queued `{args}` in Terminal (`{mode_label}`)."),
-                    CALLOUT_TERMINAL_TITLE,
-                    format!("Command: {args} (policy: {mode_label})"),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_TERMINAL),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Queued `{args}` in Terminal (`{mode_label}`)."),
+                        CALLOUT_TERMINAL_TITLE,
+                        format!("Command: {args} (policy: {mode_label})"),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_TERMINAL),
+                    ),
+                    I18N_PLUGIN_REPLY_TERM_QUEUED,
+                    &[(I18N_ARG_CMD, args), (I18N_ARG_MODE, mode_label)],
                 ))
             }
             CMD_CLONE => {
                 if args.is_empty() {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Usage: `{CMD_CLONE_USAGE}`"),
-                        CALLOUT_TERMINAL_TITLE,
-                        format!("Missing repository URL. Usage: {CMD_CLONE_USAGE}"),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_TERMINAL),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Usage: `{CMD_CLONE_USAGE}`"),
+                            CALLOUT_TERMINAL_TITLE,
+                            format!("Missing repository URL. Usage: {CMD_CLONE_USAGE}"),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_BUILTIN_TERMINAL),
+                        ),
+                        I18N_PLUGIN_REPLY_USAGE,
+                        &[(I18N_ARG_CMD, CMD_CLONE_USAGE)],
                     ));
                 }
-                Some(make_callout_result(
-                    true,
-                    format!("Repository clone queued for `{args}` (`{mode_label}`)."),
-                    CALLOUT_TERMINAL_TITLE,
-                    format!("Clone target: {args}"),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_TERMINAL),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Repository clone queued for `{args}` (`{mode_label}`)."),
+                        CALLOUT_TERMINAL_TITLE,
+                        format!("Clone target: {args}"),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_TERMINAL),
+                    ),
+                    I18N_PLUGIN_REPLY_TERM_CLONE_QUEUED,
+                    &[(I18N_ARG_TARGET, args), (I18N_ARG_MODE, mode_label)],
                 ))
             }
             CMD_GIT => {
@@ -123,13 +139,17 @@ impl AgentPlugin for TerminalPlugin {
                 } else {
                     args
                 };
-                Some(make_callout_result(
-                    true,
-                    format!("Queued `git {subcmd}` (`{mode_label}`)."),
-                    CALLOUT_TERMINAL_TITLE,
-                    format!("Git operation: git {subcmd}"),
-                    DynamicTone::Primary,
-                    Some(VIEW_ID_BUILTIN_TERMINAL),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Queued `git {subcmd}` (`{mode_label}`)."),
+                        CALLOUT_TERMINAL_TITLE,
+                        format!("Git operation: git {subcmd}"),
+                        DynamicTone::Primary,
+                        Some(VIEW_ID_BUILTIN_TERMINAL),
+                    ),
+                    I18N_PLUGIN_REPLY_TERM_GIT_QUEUED,
+                    &[(I18N_ARG_CMD, subcmd), (I18N_ARG_MODE, mode_label)],
                 ))
             }
             _ => None,

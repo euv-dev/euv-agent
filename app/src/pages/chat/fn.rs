@@ -340,17 +340,66 @@ pub(crate) fn is_latest_chat_message_below_viewport(
     latest_bottom > visible_viewport_bottom_y + margin
 }
 
-/// Measures screen-space `(latest_item_bottom_y, visible_viewport_bottom_y)` for the active chat stream, excluding `bottom_safe_spacer` and accounting for the floating `composer_dock`.
+/// Resolves the Jump to Latest hysteresis threshold (`64px` to show, `28px` to hide) to prevent boundary flicker.
+///
+/// # Arguments
+///
+/// - `bool` - `true` when the Jump to Latest pill is currently visible.
+///
+/// # Returns
+///
+/// - `f32` - Hysteresis overhang threshold in logical pixels.
+#[must_use]
+pub(crate) fn resolve_chat_unread_threshold_px(currently_shown: bool) -> f32 {
+    if currently_shown {
+        CHAT_UNREAD_PILL_HIDE_THRESHOLD_PX
+    } else {
+        CHAT_UNREAD_PILL_SHOW_THRESHOLD_PX
+    }
+}
+
+/// Returns whether the currently focused scene node is a `NodeKind::Input` nested inside `stream_scroll_node` (for example a dynamic UI input card inside the chat stream).
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Active retained scene tree.
+/// - `NodeId` - Chat stream scroll container handle.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an editable input inside the chat stream currently owns focus.
+#[must_use]
+fn is_dynamic_stream_input_focused(tree: &SceneTree, stream_scroll_node: NodeId) -> bool {
+    let Some(focused_id) = tree.get_focus().focused_node() else {
+        return false;
+    };
+    let is_input: bool = tree
+        .get_node(focused_id)
+        .is_some_and(|node: &SceneNode| matches!(node.get_kind(), NodeKind::Input(_)));
+    if !is_input {
+        return false;
+    }
+    let mut cursor: Option<NodeId> = tree
+        .get_node(focused_id)
+        .and_then(|node: &SceneNode| node.parent_id());
+    while let Some(nid) = cursor {
+        if nid == stream_scroll_node {
+            return true;
+        }
+        cursor = tree
+            .get_node(nid)
+            .and_then(|node: &SceneNode| node.parent_id());
+    }
+    false
+}
+
+/// Measures screen-space `(latest_item_bottom_y, visible_viewport_bottom_y)` for the active chat stream, excluding `bottom_safe_spacer` and keeping `visible_viewport_bottom_y` invariant across composer chrome auto-hide via `cached_dock_h`.
 ///
 /// # Arguments
 ///
 /// - `&SceneTree` - Active laid-out scene tree.
-/// - `NodeId` - Main chat `ScrollView` node.
-/// - `NodeId` - Persisted chat messages host column node.
-/// - `NodeId` - Live streaming assistant turn host column node.
-/// - `NodeId` - Floating bottom composer dock node.
-/// - `bool` - `true` while an assistant turn is actively streaming.
-/// - `f32` - Optional estimated streaming turn height when live streaming has not yet completed a layout pass.
+/// - `(NodeId, NodeId, NodeId, NodeId)` - Scene nodes `(stream_scroll_node, messages_host, streaming_host, composer_dock)`.
+/// - `(f32, bool, f32)` - Stream metrics `(cached_dock_h, is_streaming_now, est_stream_h)`.
 ///
 /// # Returns
 ///
@@ -358,19 +407,27 @@ pub(crate) fn is_latest_chat_message_below_viewport(
 #[must_use]
 fn measure_chat_latest_vs_viewport_bottom(
     tree: &SceneTree,
-    stream_scroll_node: NodeId,
-    messages_host: NodeId,
-    streaming_host: NodeId,
-    composer_dock: NodeId,
-    is_streaming_now: bool,
-    est_stream_h: f32,
+    nodes: (NodeId, NodeId, NodeId, NodeId),
+    metrics: (f32, bool, f32),
 ) -> Option<(Option<f32>, f32)> {
+    let (stream_scroll_node, messages_host, streaming_host, composer_dock): (
+        NodeId,
+        NodeId,
+        NodeId,
+        NodeId,
+    ) = nodes;
+    let (cached_dock_h, is_streaming_now, est_stream_h): (f32, bool, f32) = metrics;
     let scroll_rect: Rect = tree.node_screen_bounds(stream_scroll_node)?;
     if scroll_rect.get_height() <= 1.0 {
         return None;
     }
     let scroll_top: f32 = scroll_rect.get_y();
     let scroll_bottom: f32 = scroll_top + scroll_rect.get_height();
+    let fallback_visible_bottom: f32 = if cached_dock_h.is_finite() && cached_dock_h > 1.0 {
+        (scroll_bottom - cached_dock_h).max(scroll_top + 24.0)
+    } else {
+        scroll_bottom
+    };
     let visible_bottom: f32 = tree
         .get_node(composer_dock)
         .filter(|n: &&SceneNode| n.style_ref().get_layout().get_display() != Display::None)
@@ -383,10 +440,10 @@ fn measure_chat_latest_vs_viewport_bottom(
             {
                 dock_top
             } else {
-                scroll_bottom
+                fallback_visible_bottom
             }
         })
-        .unwrap_or(scroll_bottom);
+        .unwrap_or(fallback_visible_bottom);
     let mut latest_bottom: Option<f32> = None;
     if is_streaming_now {
         let stream_last: Option<f32> = tree
@@ -475,6 +532,34 @@ pub(crate) fn compute_chat_has_unread_below(
     (max_scroll_y - scroll_y).max(0.0) > CHAT_UNREAD_PILL_THRESHOLD_PX
 }
 
+/// Returns whether the chat scroll container has more than `threshold_px` of remaining downward scroll travel.
+///
+/// # Arguments
+///
+/// - `f32` - Current vertical scroll offset in logical pixels.
+/// - `f32` - Maximum vertical scroll offset in logical pixels.
+/// - `f32` - Hysteresis overhang threshold in logical pixels.
+///
+/// # Returns
+///
+/// - `bool` - `true` only when the container overflows and sits further than `threshold_px` above physical bottom.
+#[must_use]
+pub(crate) fn chat_scroll_can_advance_down_with_threshold(
+    scroll_y: f32,
+    max_scroll_y: f32,
+    threshold_px: f32,
+) -> bool {
+    if !scroll_y.is_finite() || !max_scroll_y.is_finite() {
+        return false;
+    }
+    let margin: f32 = if threshold_px.is_finite() {
+        threshold_px.max(0.0)
+    } else {
+        CHAT_UNREAD_PILL_THRESHOLD_PX
+    };
+    max_scroll_y > margin && (max_scroll_y - scroll_y).max(0.0) > margin
+}
+
 /// Returns whether the chat scroll container has more than `CHAT_UNREAD_PILL_THRESHOLD_PX` of remaining downward scroll travel.
 ///
 /// # Arguments
@@ -487,11 +572,11 @@ pub(crate) fn compute_chat_has_unread_below(
 /// - `bool` - `true` only when the container overflows and sits further than the threshold above physical bottom.
 #[must_use]
 fn chat_scroll_can_advance_down(scroll_y: f32, max_scroll_y: f32) -> bool {
-    if !scroll_y.is_finite() || !max_scroll_y.is_finite() {
-        return false;
-    }
-    max_scroll_y > CHAT_UNREAD_PILL_THRESHOLD_PX
-        && (max_scroll_y - scroll_y).max(0.0) > CHAT_UNREAD_PILL_THRESHOLD_PX
+    chat_scroll_can_advance_down_with_threshold(
+        scroll_y,
+        max_scroll_y,
+        CHAT_UNREAD_PILL_THRESHOLD_PX,
+    )
 }
 
 /// Schedules a coalesced post-layout check to sync measured top chrome heights and clear stale jump-to-latest state.
@@ -578,13 +663,14 @@ fn schedule_chat_layout_resync(
         );
         let (prev_banner, prev_insp, prev_dock, prev_content): (f32, f32, f32, f32) =
             metrics_cb.get();
+        let stable_dock: f32 = if cur_dock > 1.0 { cur_dock } else { prev_dock };
         let geom_changed: bool = (cur_banner - prev_banner).abs() > CHAT_LAYOUT_RESYNC_EPS_PX
             || (cur_insp - prev_insp).abs() > CHAT_LAYOUT_RESYNC_EPS_PX
-            || (cur_dock - prev_dock).abs() > CHAT_LAYOUT_RESYNC_EPS_PX
+            || (stable_dock - prev_dock).abs() > CHAT_LAYOUT_RESYNC_EPS_PX
             || (cur_content - prev_content).abs() > CHAT_LAYOUT_RESYNC_EPS_PX;
         let stale_unread: bool = unread_sig.get_untracked() && !scroll_dirty && !can_scroll_down;
         if geom_changed || stale_unread {
-            metrics_cb.set((cur_banner, cur_insp, cur_dock, cur_content));
+            metrics_cb.set((cur_banner, cur_insp, stable_dock, cur_content));
             let next_tick: u64 = resync_sig.get_untracked().wrapping_add(1);
             let _: bool = resync_sig.set_if_changed(next_tick);
         }
@@ -2425,7 +2511,7 @@ fn mount_live_vision_preview_card(
         action_btns.push(mount_vision_card_action_btn(
             ICON_KEY_FLIP_CAMERA,
             t(loc, I18N_KEY_VISION_FLIP),
-            CHAT_VISION_A11Y_FLIP,
+            t(loc, I18N_KEY_CHAT_A11Y_VISION_FLIP),
             ComposerChipTone::Neutral,
             is_compact,
             tokens,
@@ -2438,7 +2524,7 @@ fn mount_live_vision_preview_card(
     action_btns.push(mount_vision_card_action_btn(
         ICON_KEY_PLUS,
         t(loc, I18N_KEY_VISION_SNAP),
-        CHAT_VISION_A11Y_SNAP,
+        t(loc, I18N_KEY_CHAT_A11Y_VISION_SNAP),
         ComposerChipTone::PrimaryActive,
         is_compact,
         tokens,
@@ -2450,7 +2536,7 @@ fn mount_live_vision_preview_card(
     action_btns.push(mount_vision_card_action_btn(
         ICON_KEY_CLOSE,
         t(loc, I18N_KEY_VISION_STOP),
-        CHAT_VISION_A11Y_STOP,
+        t(loc, I18N_KEY_CHAT_A11Y_VISION_STOP),
         ComposerChipTone::WarningActive,
         is_compact,
         tokens,
@@ -2719,11 +2805,12 @@ fn mount_push_to_talk_mic_btn(
         Interact::Cursor(CursorIcon::Pointer)
     };
     let mut icon_node: NodeId = NodeId::default();
+    let mic_loc: AppLocale = state.active_locale_untracked();
     let btn_node: NodeId = view! {
         row {
             style: btn_style
             role: A11yRole::Button
-            a11y_label: CHAT_VOICE_A11Y_MIC.to_string()
+            a11y_label: t(mic_loc, I18N_KEY_CHAT_A11Y_VOICE_MIC).to_string()
             canvas {
                 node_ref: icon_node
                 style: icon_style
@@ -3037,7 +3124,7 @@ fn mount_composer_voice_notice(
             row {
                 style: dismiss_btn_style
                 role: A11yRole::Button
-                a11y_label: CHAT_VOICE_NOTICE_DISMISS_A11Y.to_string()
+                a11y_label: t(init_loc, I18N_KEY_CHAT_A11Y_VOICE_NOTICE_DISMISS).to_string()
                 on_click: move |_: &Event| {
                     let _: bool = voice_notice_err_sig.set_if_changed(false);
                     let _: bool = voice_notice_sig.set_if_changed(String::new());
@@ -3303,6 +3390,7 @@ where
 /// - `u8` - Context window occupancy percentage (`0..=100`).
 /// - `u64` - Active context window capacity in tokens.
 /// - `f32` - Pill height in logical pixels matching sibling composer toolbar controls.
+/// - `AppLocale` - Active UI locale for accessible labeling.
 /// - `ThemeTokens` - Active design tokens.
 /// - `ClickFn` - Click callback triggering compaction or opening the Charter inspector.
 ///
@@ -3313,6 +3401,7 @@ fn mount_context_ring_pill<ClickFn>(
     pct: u8,
     window_tokens: u64,
     chip_h: f32,
+    loc: AppLocale,
     tokens: ThemeTokens,
     on_click_fn: ClickFn,
 ) -> NodeId
@@ -3361,7 +3450,8 @@ where
     };
     let pct_text: String = format!("{pct}%");
     let win_compact: String = AgentClientState::format_compact_tokens(window_tokens);
-    let a11y_text: String = format!("{CHAT_CONTEXT_RING_A11Y}: {pct}% ({win_compact})");
+    let ring_a11y_lbl: &str = t(loc, I18N_KEY_CHAT_A11Y_CONTEXT_RING);
+    let a11y_text: String = format!("{ring_a11y_lbl}: {pct}% ({win_compact})");
     let pill_node: NodeId = view! {
         row {
             style: chip_style
@@ -4388,7 +4478,7 @@ fn mount_reasoning_card(
     let copy_btn: NodeId = mount_inspector_mini_chip(
         Some(ICON_KEY_COPY),
         t(reason_loc, I18N_KEY_CHAT_BTN_COPY),
-        CHAT_REASONING_A11Y_COPY,
+        t(reason_loc, I18N_KEY_CHAT_A11Y_REASONING_COPY),
         false,
         tokens,
         move |_: &Event| {
@@ -4828,9 +4918,9 @@ fn mount_assistant_read_aloud_bar(
         t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
     };
     let init_a11y: &str = if init_active {
-        CHAT_MSG_STOP_READING_A11Y
+        t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_STOP_READING)
     } else {
-        CHAT_MSG_READ_ALOUD_A11Y
+        t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_READ_ALOUD)
     };
     let st_click: AgentClientState = state.clone();
     let mid_click: String = message_id.clone();
@@ -4936,7 +5026,7 @@ fn mount_assistant_read_aloud_bar(
             row {
                 style: copy_btn_style
                 role: A11yRole::Button
-                a11y_label: CHAT_MSG_REGEN_A11Y.to_string()
+                a11y_label: t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_REGEN).to_string()
                 on_click: move |_: &Event| {
                     let _: bool = st_regen_btn.regenerate_message(&mid_regen);
                 }
@@ -5029,9 +5119,9 @@ fn mount_assistant_read_aloud_bar(
                 t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
             };
             let next_a11y: &str = if is_this_speaking {
-                CHAT_MSG_STOP_READING_A11Y
+                t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_STOP_READING)
             } else {
-                CHAT_MSG_READ_ALOUD_A11Y
+                t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_READ_ALOUD)
             };
             let next_hover: PaintStyle = style! {
                 Paint::Background(hov)
@@ -5131,6 +5221,8 @@ fn mount_primary_chat_message_bubble(
     let on_regen_msg = move |mid: &str| {
         let _: bool = st_regen.regenerate_message(mid);
     };
+    let msg_loc: AppLocale = state.active_locale_untracked();
+    let display_author: String = I18nLabels::chat_author_label(msg_loc, msg.get_author());
     let mounted_msg: NodeId = if !msg.get_citations().is_empty() {
         let citations_sig: Signal<Vec<CitationSource>> = Signal::new(msg.get_citations().clone());
         view! {
@@ -5140,7 +5232,7 @@ fn mount_primary_chat_message_bubble(
                 is_streaming: is_streaming_sig
                 tokens: tokens
                 message_id: msg.get_id().clone()
-                author: msg.get_author().clone()
+                author: display_author
                 timestamp: msg.get_timestamp().clone()
                 attachments: msg.get_attachments().clone()
                 tool_calls: msg.get_tool_calls().clone()
@@ -5161,7 +5253,7 @@ fn mount_primary_chat_message_bubble(
                 is_streaming: is_streaming_sig
                 tokens: tokens
                 message_id: msg.get_id().clone()
-                author: msg.get_author().clone()
+                author: display_author
                 timestamp: msg.get_timestamp().clone()
                 attachments: msg.get_attachments().clone()
                 tool_calls: msg.get_tool_calls().clone()
@@ -7855,7 +7947,7 @@ fn mount_chat_inspector_drawer_inner(
         row {
             style: close_btn_style
             role: A11yRole::Button
-            a11y_label: CHAT_INSPECTOR_CLOSE_A11Y.to_string()
+            a11y_label: t(loc, I18N_KEY_CHAT_A11Y_INSPECTOR_CLOSE).to_string()
             on_click: move |_: &Event| {
                 st_close.close_chat_inspector();
             }
@@ -8752,7 +8844,7 @@ fn mount_chat_inspector_drawer_inner(
         column {
             style: drawer_style
             role: A11yRole::Group
-            a11y_label: CHAT_INSPECTOR_DRAWER_A11Y.to_string()
+            a11y_label: t(loc, I18N_KEY_CHAT_A11Y_INSPECTOR_DRAWER).to_string()
             row {
                 style: hdr_row_style
                 text {
@@ -8889,7 +8981,11 @@ fn mount_remote_pc_strip_badge(
     .get_paint();
     let badge_loc: AppLocale = state.active_locale_untracked();
     let badge_text: String = format!("{}{pc_name}", t(badge_loc, I18N_KEY_CHAT_REMOTE_PC_PREFIX));
-    let badge_a11y: String = format!("{CHAT_REMOTE_PC_A11Y_PREFIX}{pc_name}");
+    let badge_a11y: String = t_replace(
+        badge_loc,
+        I18N_KEY_CHAT_A11Y_REMOTE_PC_TARGET,
+        &[(I18N_PH_NAME, pc_name)],
+    );
     let st_open: AgentClientState = state.clone();
     let on_open_settings = move |_: &Event| {
         st_open.select_plugin_view(VIEW_ID_BUILTIN_PEER_BRIDGE_SETTINGS);
@@ -9031,7 +9127,7 @@ fn mount_load_earlier_messages_btn(
                 node_ref: btn_node
                 style: btn_style
                 role: A11yRole::Button
-                a11y_label: CHAT_LOAD_EARLIER_A11Y.to_string()
+                a11y_label: t(locale, I18N_KEY_CHAT_A11Y_LOAD_EARLIER).to_string()
                 on_click: move |_: &Event| {
                     let next_win: usize = visible_window_sig
                     .get_untracked()
@@ -9148,34 +9244,40 @@ fn mount_composer_plus_menu_row(
     item_node
 }
 
-/// Anchors a top-layer `Position::Fixed` composer floating portal directly above `dock_id` within viewport safe bounds without disturbing sibling layout.
+/// Anchors a top-layer `Position::Fixed` composer floating portal directly above `dock_id` within viewport safe bounds and below the top workspace header without disturbing sibling layout.
 ///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
-/// - `NodeId` - Composer dock node serving as the horizontal and vertical anchor.
-/// - `NodeId` - Floating portal node positioned above `dock_id`.
-/// - `Size` - Active logical viewport size.
-/// - `SafeAreaInsets` - Active logical safe-area insets.
-/// - `bool` - When `true`, matches the dock's inner content width; otherwise sizes to content capped at dock width.
+/// - `(NodeId, NodeId)` - Anchor and floating portal handles `(dock_id, portal_id)`.
+/// - `(Size, SafeAreaInsets, PlatformKind, f32)` - Active viewport metrics `(vp, safe, host_platform, kb_h)`.
+/// - `(bool, Option<f32>)` - Sizing constraints `(match_dock_width, cap_max_h)`.
 fn position_composer_floating_portal(
     tree: &mut SceneTree,
-    dock_id: NodeId,
-    portal_id: NodeId,
-    vp: Size,
-    safe: SafeAreaInsets,
-    match_dock_width: bool,
+    nodes: (NodeId, NodeId),
+    viewport: (Size, SafeAreaInsets, PlatformKind, f32),
+    sizing: (bool, Option<f32>),
 ) {
+    let (dock_id, portal_id): (NodeId, NodeId) = nodes;
+    let (vp, safe, host_platform, kb_h): (Size, SafeAreaInsets, PlatformKind, f32) = viewport;
+    let (match_dock_width, cap_max_h): (bool, Option<f32>) = sizing;
     let vp_w: f32 = vp.get_width().max(240.0);
     let vp_h: f32 = vp.get_height().max(240.0);
     let safe_l: f32 = safe.get_left().max(0.0);
     let safe_r: f32 = safe.get_right().max(0.0);
     let safe_t: f32 = safe.get_top().max(0.0);
     let safe_b: f32 = safe.get_bottom().max(0.0);
+    let kb_clearance: f32 = if kb_h.is_finite() { kb_h.max(0.0) } else { 0.0 };
+    let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(vp_w);
+    let (hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry_for_platform(vp, safe, vp_mode, false, host_platform);
+    let top_guard: f32 = hdr_h.max(safe_t) + 8.0;
     let (dock_x, dock_y, dock_w, pad_l, pad_r): (f32, f32, f32, f32, f32) = tree
         .get_node(dock_id)
         .map(|node: &SceneNode| {
-            let b: Rect = node.get_layout_box().get_bounds();
+            let b: Rect = tree
+                .node_screen_bounds(dock_id)
+                .unwrap_or_else(|| node.get_layout_box().get_bounds());
             let pad: Edges = node.style_ref().get_layout().get_padding();
             (
                 b.get_x(),
@@ -9185,17 +9287,28 @@ fn position_composer_floating_portal(
                 pad.get_right().max(0.0),
             )
         })
-        .unwrap_or((safe_l, vp_h - 120.0, vp_w - safe_l - safe_r, 12.0, 12.0));
+        .unwrap_or((
+            safe_l,
+            vp_h - kb_clearance - 120.0,
+            vp_w - safe_l - safe_r,
+            12.0,
+            12.0,
+        ));
     let avail_w: f32 = (vp_w - safe_l - safe_r - 16.0).max(160.0);
     let inner_w: f32 = (dock_w - pad_l - pad_r).clamp(160.0, avail_w);
     let anchor_x: f32 =
         (dock_x + pad_l).clamp(safe_l + 8.0, (vp_w - safe_r - 168.0).max(safe_l + 8.0));
+    let min_bottom: f32 = safe_b.max(kb_clearance) + 8.0;
     let bottom_offset: f32 = if dock_y > 0.0 {
-        (vp_h - dock_y + CHAT_FLOATING_PORTAL_GAP_PX).max(safe_b + 8.0)
+        (vp_h - dock_y + CHAT_FLOATING_PORTAL_GAP_PX).max(min_bottom)
     } else {
-        safe_b + 128.0
+        min_bottom + 120.0
     };
-    let max_h: f32 = (vp_h - bottom_offset - safe_t - 12.0).max(120.0);
+    let avail_above: f32 = (vp_h - bottom_offset - top_guard).max(96.0);
+    let max_h: f32 = match cap_max_h {
+        Some(cap) if cap.is_finite() && cap > 0.0 => avail_above.min(cap),
+        _ => avail_above,
+    };
     if let Some(node) = tree.get_node_mut(portal_id) {
         let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
         let _: &mut LayoutStyle = lay
@@ -9213,6 +9326,16 @@ fn position_composer_floating_portal(
             let _: &mut LayoutStyle = lay
                 .set_width(Length::Auto)
                 .set_max_width(Length::Number(inner_w));
+        }
+    }
+    if let Some(tray_id) = tree.children_iter(portal_id).next()
+        && let Some(tray_node) = tree.get_node_mut(tray_id)
+    {
+        let tray_lay: &mut LayoutStyle = tray_node.get_mut_style().get_mut_layout();
+        if tray_lay.get_max_height() != Length::Number(max_h) {
+            let _: &mut LayoutStyle = tray_lay.set_max_height(Length::Number(max_h));
+            let dirty_flags: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            tree.mark_dirty(tray_id, dirty_flags | DIRTY_PAINT);
         }
     }
 }
@@ -9251,7 +9374,7 @@ fn mount_composer_plus_menu(
     let attach_row: NodeId = mount_composer_plus_menu_row(
         ICON_KEY_FILES,
         t(loc, I18N_KEY_ATTACH_MODAL_TITLE).to_string(),
-        CHAT_PLUS_ACTION_ATTACH_A11Y.to_string(),
+        t(loc, I18N_KEY_CHAT_A11Y_PLUS_ATTACH).to_string(),
         false,
         row_h,
         tokens,
@@ -9305,24 +9428,366 @@ fn mount_composer_plus_menu(
     let tray_style: Style = style! {
         Width::Size(if is_compact { Length::Percent(100.0) } else { Length::Number(220.0) })
         Flex::Direction(FlexDirection::Column)
-        Space::Gap(Length::Number(2.0))
-        Space::Padding(Edges::all(4.0))
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_md()))
         Paint::Shadow(geo.get_shadow_md())
-        Flex::Shrink(FlexFactor::None)
+        Layout::Overflow(Overflow::Hidden)
+        Height::Min(Length::Number(0.0))
+        Flex::Shrink(FlexFactor::One)
+    };
+    let list_scroll_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Space::Padding(Edges::all(4.0))
+        Layout::Overflow(Overflow::Scroll)
+        Interact::StopScroll(Toggle::On)
+        Height::Min(Length::Number(0.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
     };
     view! {
         column {
             style: tray_style
             role: A11yRole::Menu
-            a11y_label: CHAT_PLUS_MENU_A11Y.to_string()
-            { attach_row }
-            { cam_row }
-            { scr_row }
+            a11y_label: t(loc, I18N_KEY_CHAT_A11Y_PLUS_MENU).to_string()
+            scroll {
+                style: list_scroll_style
+                { attach_row }
+                { cam_row }
+                { scr_row }
+            }
         }
     }
+}
+
+/// Mounts one selectable profile row inside the floating composer model-picker popover.
+///
+/// # Arguments
+///
+/// - `&ModelProviderProfile` - Configured model profile displayed by this row.
+/// - `bool` - Whether this profile is currently active.
+/// - `f32` - Row height in logical pixels.
+/// - `AppLocale` - Active UI locale for localized active badge accessibility text.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `Rc<dyn Fn()>` - Click callback activating this profile and dismissing the popover.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted model-picker profile row handle.
+#[must_use]
+fn mount_composer_model_picker_row(
+    profile: &ModelProviderProfile,
+    is_active: bool,
+    row_h: f32,
+    loc: AppLocale,
+    tokens: ThemeTokens,
+    on_click: Rc<dyn Fn()>,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let active_tint: Color = pal.get_primary().with_alpha(30);
+    let active_surface: Color = ThemeTokens::blend_over(active_tint, pal.get_card());
+    let (row_bg, row_fg, row_hov): (Color, Color, Color) = if is_active {
+        (
+            active_tint,
+            pal.readable_foreground_with(pal.get_primary(), active_surface),
+            pal.get_primary().with_alpha(48),
+        )
+    } else {
+        (
+            COLOR_TRANSPARENT,
+            pal.readable_foreground_with(pal.get_foreground(), pal.get_card()),
+            pal.get_muted(),
+        )
+    };
+    let sub_surface_bg: Color = if is_active {
+        active_surface
+    } else {
+        pal.get_card()
+    };
+    let sub_fg: Color = pal.readable_foreground_with(pal.get_muted_foreground(), sub_surface_bg);
+    let icon_key: &'static str = if is_active {
+        ICON_KEY_CHECK
+    } else {
+        ICON_KEY_CPU
+    };
+    let ic_style: Style = style! {
+        Width::Size(Length::Number(16.0))
+        Height::Size(Length::Number(16.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_ic = move |bounds: Rect, dl: &mut DisplayList| {
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
+        let fg: Color = if is_active {
+            let live_surf: Color =
+                ThemeTokens::blend_over(lp.get_primary().with_alpha(30), lp.get_card());
+            lp.readable_foreground_with(lp.get_primary(), live_surf)
+        } else {
+            lp.get_muted_foreground()
+        };
+        draw_exquisite_icon_by_key(icon_key, bounds, dl, fg);
+    };
+    let raw_name: &str = profile.get_name().trim();
+    let raw_model: &str = profile.get_model_id().trim();
+    let primary_label: String = if raw_name.is_empty() {
+        raw_model.to_string()
+    } else {
+        raw_name.to_string()
+    };
+    let wire_lbl: &str = profile.get_wire_api().as_str();
+    let subtitle: String = if raw_model.is_empty() || raw_model == primary_label.as_str() {
+        wire_lbl.to_string()
+    } else {
+        format!("{raw_model} · {wire_lbl}")
+    };
+    let base_a11y: String = if raw_model.is_empty() || raw_model == primary_label.as_str() {
+        primary_label.clone()
+    } else {
+        format!("{primary_label} · {raw_model}")
+    };
+    let row_a11y: String = if is_active {
+        format!("{base_a11y} · {}", t(loc, I18N_KEY_MODELS_BADGE_ACTIVE))
+    } else {
+        base_a11y
+    };
+    let text_col_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(1.0))
+        Layout::Overflow(Overflow::Hidden)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let title_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.0))
+        Text::Weight(if is_active { FontWeight::SemiBold } else { FontWeight::Medium })
+        Text::Color(row_fg)
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let sub_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::Normal)
+        Text::Color(sub_fg)
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(row_h))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(10.0))
+        Space::Padding(Edges::new(4.0, 10.0, 4.0, 10.0))
+        Paint::Background(if is_active { row_bg } else { COLOR_TRANSPARENT })
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+        Layout::Overflow(Overflow::Hidden)
+        Flex::Shrink(FlexFactor::None)
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let item_node: NodeId = view! {
+        row {
+            style: row_style
+            role: A11yRole::Button
+            a11y_label: row_a11y
+            on_click: move |_: &Event| {
+                on_click();
+            }
+            canvas {
+                style: ic_style
+                painter: paint_ic
+            }
+            column {
+                style: text_col_style
+                text {
+                    style: title_style
+                    { primary_label }
+                }
+                text {
+                    style: sub_style
+                    { subtitle }
+                }
+            }
+        }
+    };
+    let hov_paint: PaintStyle = style! {
+        Paint::Background(row_hov)
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
+    }
+    .get_paint();
+    attach_chat_hover_paint(item_node, hov_paint);
+    item_node
+}
+
+/// Mounts the scrollable floating model-picker popover list above the chat composer with active checkmark indicators and a quick Settings footer action.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<bool>` - Reactive model-picker open state signal closed on selection or dismissal.
+/// - `bool` - `true` on compact mobile viewports.
+/// - `ThemeTokens` - Active live design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted floating model-picker tray handle.
+#[must_use]
+fn mount_composer_model_picker_menu(
+    state: &AgentClientState,
+    picker_open_sig: Signal<bool>,
+    is_compact: bool,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let loc: AppLocale = state.active_locale_untracked();
+    let store: ModelConfigStore = state.get_model_store().get_untracked();
+    let active_id: &str = store.get_active_profile_id().as_str();
+    let row_h: f32 = if is_compact {
+        CHAT_MODEL_PICKER_ROW_MOBILE_PX
+    } else {
+        CHAT_MODEL_PICKER_ROW_DESKTOP_PX
+    };
+    let cap_h: f32 = if is_compact {
+        CHAT_MODEL_PICKER_MAX_H_MOBILE_PX
+    } else {
+        CHAT_MODEL_PICKER_MAX_H_DESKTOP_PX
+    };
+    let footer_row_h: f32 = if is_compact {
+        CHAT_PLUS_MENU_ROW_MOBILE_PX
+    } else {
+        CHAT_PLUS_MENU_ROW_DESKTOP_PX
+    };
+    let mut rows: Vec<NodeId> = Vec::with_capacity(store.get_profiles().len().max(1));
+    if store.get_profiles().is_empty() {
+        let empty_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::new(10.0, 12.0, 10.0, 12.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(pal.get_muted_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+        };
+        rows.push(view! {
+            text {
+                style: empty_st
+                { t(loc, I18N_KEY_MODELS_EMPTY_TITLE) }
+            }
+        });
+    } else {
+        for profile in store.get_profiles().iter() {
+            let is_active: bool = profile.get_id().as_str() == active_id;
+            let pid: String = profile.get_id().clone();
+            let st_pick: AgentClientState = state.clone();
+            rows.push(mount_composer_model_picker_row(
+                profile,
+                is_active,
+                row_h,
+                loc,
+                tokens,
+                Rc::new(move || {
+                    let _: bool = picker_open_sig.set_if_changed(false);
+                    let _: bool = st_pick.select_model_profile(&pid);
+                }),
+            ));
+        }
+    }
+    let st_add: AgentClientState = state.clone();
+    let add_row: NodeId = mount_composer_plus_menu_row(
+        ICON_KEY_PLUS,
+        t(loc, I18N_KEY_MODELS_BTN_ADD).to_string(),
+        t(loc, I18N_KEY_CHAT_BTN_CONFIG_MODEL).to_string(),
+        false,
+        footer_row_h,
+        tokens,
+        Rc::new(move || {
+            let _: bool = picker_open_sig.set_if_changed(false);
+            st_add.open_models_settings();
+        }),
+    );
+    let border_w: f32 = geo.get_border_width();
+    let divider_h: f32 = border_w.max(1.0);
+    let footer_reserve_h: f32 = border_w * 2.0 + divider_h + footer_row_h + 6.0;
+    let list_max_h: f32 = (cap_h - footer_reserve_h).max(80.0);
+    let tray_style: Style = style! {
+        Width::Size(if is_compact {
+            Length::Percent(100.0)
+        } else {
+            Length::Number(CHAT_MODEL_PICKER_WIDTH_DESKTOP_PX)
+        })
+        Height::Max(Length::Number(cap_h))
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Paint::Background(pal.get_card())
+        Paint::Border(Border::new(border_w, pal.get_border()))
+        Paint::Radius(Length::Number(geo.get_radius_md()))
+        Paint::Shadow(geo.get_shadow_md())
+        Layout::Overflow(Overflow::Hidden)
+        Flex::Shrink(FlexFactor::One)
+    };
+    let list_scroll_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Max(Length::Number(list_max_h))
+        Height::Min(Length::Number(0.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(2.0))
+        Space::Padding(Edges::all(4.0))
+        Layout::Overflow(Overflow::Scroll)
+        Interact::StopScroll(Toggle::On)
+    };
+    let divider_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(divider_h))
+        Paint::Background(pal.get_border().with_alpha(160))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let footer_wrap_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::new(2.0, 4.0, 4.0, 4.0))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let scroll_list: NodeId = view! {
+        scroll {
+            style: list_scroll_style
+        }
+    };
+    let tray: NodeId = view! {
+        column {
+            style: tray_style
+            role: A11yRole::Menu
+            a11y_label: t(loc, I18N_KEY_MODELS_TITLE).to_string()
+            { scroll_list }
+            view {
+                style: divider_style
+            }
+            column {
+                style: footer_wrap_style
+                { add_row }
+            }
+        }
+    };
+    let ctx: Context = Context::current();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for row_node in rows {
+                tree.append_child(scroll_list, row_node);
+            }
+            tree.set_scroll_offset(scroll_list, Point::new(0.0, 0.0));
+        },
+        (),
+    );
+    tray
 }
 
 /// Hashes one [`ChatTimelineSegment`] directly into `hasher` without intermediate heap formatting.
@@ -9578,6 +10043,7 @@ pub(crate) fn render_chat_panel(
     let (safe_sig, _): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = EuvHooks::use_window();
     let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let kb_vis_sig: Signal<bool> = Context::current().get_keyboard_visible();
+    let kb_h_sig: Signal<f32> = Context::current().get_keyboard_height();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let init_prefs: UserPreferences = prefs_sig.get_untracked();
@@ -10303,11 +10769,12 @@ pub(crate) fn render_chat_panel(
         if init_popover_open { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
         if init_popover_open { Interact::PointerEvents(PointerEvents::Auto) } else { Interact::PointerEvents(PointerEvents::None) }
     };
+    let chat_init_loc: AppLocale = state.active_locale_untracked();
     let inspector_popover_host: NodeId = view! {
         scroll {
             style: inspector_popover_style
             role: A11yRole::Group
-            a11y_label: CHAT_DETACHED_POPOVER_A11Y.to_string()
+            a11y_label: t(chat_init_loc, I18N_KEY_CHAT_A11Y_DETACHED_POPOVER).to_string()
             bind_children: build_detached_inspector_popover
         }
     };
@@ -10948,6 +11415,16 @@ pub(crate) fn render_chat_panel(
         (),
     );
     let draft_sig: Signal<String> = state.get_composer_draft();
+    let slash_selected_idx: Signal<usize> = Signal::new(0);
+    let slash_dismissed_sig: Signal<bool> = Signal::new(false);
+    let slash_items_ref: Rc<RefCell<Vec<(String, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+    let slash_row_nodes_ref: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let slash_scroll_node_ref: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let prev_slash_query_ref: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let slash_items_build: Rc<RefCell<Vec<(String, bool)>>> = Rc::clone(&slash_items_ref);
+    let slash_rows_build: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&slash_row_nodes_ref);
+    let slash_scroll_build: Rc<Cell<Option<NodeId>>> = Rc::clone(&slash_scroll_node_ref);
+    let prev_slash_q_build: Rc<RefCell<String>> = Rc::clone(&prev_slash_query_ref);
     let st_slash: AgentClientState = state.clone();
     let build_slash_suggestions = move || -> Vec<NodeId> {
         let head_opt: Option<String> = draft_sig
@@ -10967,8 +11444,32 @@ pub(crate) fn render_chat_panel(
             })
             .flatten();
         let Some(head_query): Option<String> = head_opt else {
+            prev_slash_q_build.borrow_mut().clear();
+            slash_items_build.borrow_mut().clear();
+            slash_rows_build.borrow_mut().clear();
+            slash_scroll_build.set(None);
+            let _: bool = slash_dismissed_sig.set_if_changed(false);
+            let _: bool = slash_selected_idx.set_if_changed(0);
             return Vec::new();
         };
+        let query_changed: bool = {
+            let mut prev_q: RefMut<'_, String> = prev_slash_q_build.borrow_mut();
+            if *prev_q != head_query {
+                *prev_q = head_query.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if query_changed {
+            let _: bool = slash_dismissed_sig.set_if_changed(false);
+            let _: bool = slash_selected_idx.set_if_changed(0);
+        }
+        if slash_dismissed_sig.get() {
+            slash_rows_build.borrow_mut().clear();
+            slash_scroll_build.set(None);
+            return Vec::new();
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let slash_loc: AppLocale = locale_sig.get();
         let lp: ThemePalette = live_tok.get_palette();
@@ -11023,21 +11524,34 @@ pub(crate) fn render_chat_panel(
                 core_source.to_string(),
             ));
         }
-        merged.truncate(8);
         if merged.is_empty() {
+            slash_items_build.borrow_mut().clear();
+            slash_rows_build.borrow_mut().clear();
+            slash_scroll_build.set(None);
             return Vec::new();
         }
+        let meta_items: Vec<(String, bool)> = merged
+            .iter()
+            .map(|(c, _, inst, _): &(String, String, bool, String)| (c.clone(), *inst))
+            .collect();
+        *slash_items_build.borrow_mut() = meta_items;
+        let cur_sel: usize = slash_selected_idx
+            .get_untracked()
+            .min(merged.len().saturating_sub(1));
+        let _: bool = slash_selected_idx.set_if_changed(cur_sel);
         let mut items: Vec<NodeId> = Vec::with_capacity(merged.len());
-        for (cmd, desc, instant_exec, source_name) in merged.into_iter() {
+        for (idx, (cmd, desc, instant_exec, source_name)) in merged.into_iter().enumerate() {
             let st_pick: AgentClientState = st_slash.clone();
             let draft_target: Signal<String> = draft_sig;
             let cmd_action: String = cmd.clone();
+            let is_selected: bool = idx == cur_sel;
             let on_pick = move |_: &Event| {
                 if instant_exec {
                     let _: bool = draft_target.set(String::new());
                     st_pick.submit_user_input(&cmd_action);
                 } else {
                     let _: bool = draft_target.set(format!("{cmd_action} "));
+                    let _: bool = slash_dismissed_sig.set_if_changed(true);
                 }
             };
             let cmd_style: Style = style! {
@@ -11069,8 +11583,10 @@ pub(crate) fn render_chat_panel(
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Center)
+                Flex::Shrink(FlexFactor::None)
                 Space::Gap(Length::Number(SPACE_SM))
-                Space::Padding(Edges::new(4.0, SPACE_SM, 4.0, SPACE_SM))
+                Space::Padding(Edges::new(5.0, SPACE_SM, 5.0, SPACE_SM))
+                Paint::Background(if is_selected { lp.get_accent() } else { COLOR_TRANSPARENT })
                 Paint::Radius(Length::Number(lg.get_radius_sm()))
                 Interact::Cursor(CursorIcon::Pointer)
             };
@@ -11108,41 +11624,67 @@ pub(crate) fn render_chat_panel(
             );
             items.push(row_node);
         }
+        *slash_rows_build.borrow_mut() = items.clone();
+        let slash_cap_h: f32 = if is_compact {
+            CHAT_SLASH_POPOVER_MAX_H_MOBILE_PX
+        } else {
+            CHAT_SLASH_POPOVER_MAX_H_DESKTOP_PX
+        };
         let tray_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Height::Max(Length::Number(slash_cap_h))
+            Height::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(2.0))
-            Space::Padding(Edges::all(4.0))
             Paint::Background(lp.get_card())
             Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
             Paint::Radius(Length::Number(lg.get_radius_md()))
             Paint::Shadow(lg.get_shadow_md())
-            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
+            Flex::Shrink(FlexFactor::One)
+        };
+        let scroll_list_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(2.0))
+            Space::Padding(Edges::all(4.0))
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopScroll(Toggle::On)
+        };
+        let scroll_list: NodeId = view! {
+            scroll {
+                style: scroll_list_style
+            }
         };
         let tray: NodeId = view! {
             column {
                 style: tray_style
                 role: A11yRole::Menu
-                a11y_label: CHAT_SLASH_SUGGESTIONS_A11Y.to_string()
+                a11y_label: t(slash_loc, I18N_KEY_CHAT_A11Y_SLASH_SUGGESTIONS).to_string()
+                { scroll_list }
             }
         };
         let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for item in items {
-                    tree.append_child(tray, item);
+                    tree.append_child(scroll_list, item);
                 }
+                tree.set_scroll_offset(scroll_list, Point::new(0.0, 0.0));
             },
             (),
         );
-        mark_chat_nodes_theme_owned(&[tray]);
+        slash_scroll_build.set(Some(scroll_list));
+        mark_chat_nodes_theme_owned(&[tray, scroll_list]);
         vec![tray]
     };
     let slash_host_style: Style = style! {
         Layout::Position(Position::Fixed)
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 3))
         Flex::Direction(FlexDirection::Column)
-        Layout::Overflow(Overflow::Scroll)
+        Layout::Overflow(Overflow::Hidden)
         Interact::StopScroll(Toggle::On)
         Layout::Display(Display::None)
         Interact::PointerEvents(PointerEvents::None)
@@ -11199,7 +11741,7 @@ pub(crate) fn render_chat_panel(
             row {
                 style: strip_style
                 role: A11yRole::Group
-                a11y_label: CHAT_VISION_STRIP_A11Y.to_string()
+                a11y_label: t(st_vision.active_locale_untracked(), I18N_KEY_CHAT_A11Y_VISION_STRIP).to_string()
             }
         };
         let ctx_v: Context = Context::current();
@@ -11250,7 +11792,7 @@ pub(crate) fn render_chat_panel(
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 3))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
-        Layout::Overflow(Overflow::Scroll)
+        Layout::Overflow(Overflow::Hidden)
         Interact::StopScroll(Toggle::On)
         Layout::Display(Display::None)
         Interact::PointerEvents(PointerEvents::None)
@@ -11261,9 +11803,78 @@ pub(crate) fn render_chat_panel(
             bind_children: build_plus_menu
         }
     };
+    let model_picker_open_sig: Signal<bool> = state.get_composer_model_picker_open();
+    let st_model_picker: AgentClientState = state.clone();
+    let build_model_picker = move || -> Vec<NodeId> {
+        if !model_picker_open_sig.get() {
+            return Vec::new();
+        }
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let _store: ModelConfigStore = store_sig.get();
+        let _loc: AppLocale = locale_sig.get();
+        let menu_node: NodeId = mount_composer_model_picker_menu(
+            &st_model_picker,
+            model_picker_open_sig,
+            is_compact,
+            live_tok,
+        );
+        mark_chat_nodes_theme_owned(&[menu_node]);
+        vec![menu_node]
+    };
+    let model_picker_backdrop_style: Style = style! {
+        Layout::Position(Position::Fixed)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 2))
+        Layout::Display(Display::None)
+        Interact::PointerEvents(PointerEvents::None)
+        Interact::StopEvent(Toggle::On)
+        Interact::StopScroll(Toggle::On)
+    }
+    .disable_auto_interactive_tint(true);
+    let model_picker_backdrop: NodeId = view! {
+        portal {
+            style: model_picker_backdrop_style
+        }
+    };
+    let model_picker_host_style: Style = style! {
+        Layout::Position(Position::Fixed)
+        Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 3))
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Start)
+        Layout::Overflow(Overflow::Hidden)
+        Interact::StopEvent(Toggle::On)
+        Interact::StopScroll(Toggle::On)
+        Layout::Display(Display::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let model_picker_host: NodeId = view! {
+        portal {
+            style: model_picker_host_style
+            bind_children: build_model_picker
+        }
+    };
+    let mut ctx_model_picker: Context = Context::current();
+    ctx_model_picker.on_pointer_down(model_picker_backdrop, move |ev: &Event| {
+        if ev.get_target() == model_picker_backdrop {
+            let _: bool = model_picker_open_sig.set_if_changed(false);
+        }
+    });
+    ctx_model_picker.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(model_picker_backdrop) {
+                let _: &mut PaintStyle = node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_cursor(CursorIcon::Default);
+            }
+        },
+        (),
+    );
     let attach_btn: NodeId = mount_permanent_composer_icon_btn(
         ICON_KEY_PLUS,
-        CHAT_ATTACH_A11Y_BTN,
+        t(tb_loc_init, I18N_KEY_CHAT_A11Y_ATTACH_BTN),
         is_compact,
         move || {
             let open_now: bool = plus_menu_open_sig.get();
@@ -11278,6 +11889,9 @@ pub(crate) fn render_chat_panel(
         tokens,
         move |_: &Event| {
             let next_open: bool = !plus_menu_open_sig.get_untracked();
+            if next_open {
+                let _: bool = model_picker_open_sig.set_if_changed(false);
+            }
             let _: bool = plus_menu_open_sig.set_if_changed(next_open);
         },
     );
@@ -11291,7 +11905,7 @@ pub(crate) fn render_chat_panel(
     let st_call: AgentClientState = state.clone();
     let call_btn: NodeId = mount_permanent_composer_icon_btn(
         ICON_KEY_PHONE,
-        CHAT_VOICE_CALL_A11Y_BTN,
+        t(tb_loc_init, I18N_KEY_CHAT_A11Y_VOICE_CALL_BTN),
         is_compact,
         move || {
             if voice_call_open_sig.get() {
@@ -11303,6 +11917,7 @@ pub(crate) fn render_chat_panel(
         tokens,
         move |_: &Event| {
             let _: bool = plus_menu_open_sig.set_if_changed(false);
+            let _: bool = model_picker_open_sig.set_if_changed(false);
             st_call.start_voice_call();
         },
     );
@@ -11411,7 +12026,7 @@ pub(crate) fn render_chat_panel(
         row {
             style: mode_chip_style
             role: A11yRole::Button
-            a11y_label: CHAT_DISPATCH_A11Y_TOGGLE.to_string()
+            a11y_label: t(tb_loc_init, I18N_KEY_CHAT_A11Y_DISPATCH_TOGGLE).to_string()
             on_click: move |_: &Event| {
                 let _: SendDispatchMode = st_mode_btn.toggle_send_dispatch_mode();
             }
@@ -11623,7 +12238,7 @@ pub(crate) fn render_chat_panel(
         row {
             style: queue_chip_style
             role: A11yRole::Button
-            a11y_label: CHAT_DISPATCH_A11Y_CLEAR_QUEUE.to_string()
+            a11y_label: t(tb_loc_init, I18N_KEY_CHAT_A11Y_DISPATCH_CLEAR_QUEUE).to_string()
             on_click: move |_: &Event| {
                 st_clear_perm.clear_queued_user_prompts();
             }
@@ -11728,16 +12343,23 @@ pub(crate) fn render_chat_panel(
         let mut pills: Vec<NodeId> = Vec::with_capacity(2);
         if show_ring {
             let ctx_win: u64 = st_context.active_context_window_tokens();
+            let ring_loc: AppLocale = locale_refresh_sig.get();
             let st_ctx_ring: AgentClientState = st_context.clone();
-            let ring_pill: NodeId =
-                mount_context_ring_pill(ctx_pct, ctx_win, tb_btn_h, live_tok, move |_: &Event| {
+            let ring_pill: NodeId = mount_context_ring_pill(
+                ctx_pct,
+                ctx_win,
+                tb_btn_h,
+                ring_loc,
+                live_tok,
+                move |_: &Event| {
                     if st_ctx_ring.context_occupancy_pct() > 0 {
                         let _: bool =
                             st_ctx_ring.compact_active_conversation(SET_COMPACT_TRIGGER_MANUAL);
                     } else {
                         st_ctx_ring.toggle_chat_inspector_tab(ChatInspectorTab::Charter);
                     }
-                });
+                },
+            );
             pills.push(ring_pill);
         }
         if has_pending_refresh {
@@ -11770,10 +12392,12 @@ pub(crate) fn render_chat_panel(
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let staged_attachments: Vec<LlmMediaAttachment> = pending_attachments_sig.get();
         let mut chips: Vec<NodeId> = Vec::with_capacity(staged_attachments.len());
+        let att_loc: AppLocale = locale_sig.get();
+        let remove_prefix: &str = t(att_loc, I18N_KEY_CHAT_A11Y_ATTACH_REMOVE);
         for (att_idx, att) in staged_attachments.iter().enumerate() {
             let st_rm: AgentClientState = st_toolbar.clone();
             let short_name: String = take_graphemes(att.get_filename(), 18).to_string();
-            let remove_label: String = format!("{CHAT_ATTACH_A11Y_REMOVE}: {}", att.get_filename());
+            let remove_label: String = format!("{remove_prefix}: {}", att.get_filename());
             let att_chip: NodeId = mount_dismissible_composer_chip(
                 ICON_KEY_FILES,
                 &short_name,
@@ -11837,7 +12461,7 @@ pub(crate) fn render_chat_panel(
         row {
             style: composer_toolbar_host_style
             role: A11yRole::Group
-            a11y_label: CHAT_COMPOSER_TOOLBAR_A11Y.to_string()
+            a11y_label: t(tb_loc_init, I18N_KEY_CHAT_A11Y_COMPOSER_TOOLBAR).to_string()
             { attach_btn }
             { mic_btn }
             { call_btn }
@@ -11859,6 +12483,7 @@ pub(crate) fn render_chat_panel(
     let stick_on_send: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
     let hold_rel_on_send: Rc<Cell<bool>> = Rc::clone(&turn_hold_released);
     let st_composer: AgentClientState = state.clone();
+    let slash_items_key: Rc<RefCell<Vec<(String, bool)>>> = Rc::clone(&slash_items_ref);
     let build_composer_slot = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let _store: ModelConfigStore = store_sig.get();
@@ -11884,6 +12509,7 @@ pub(crate) fn render_chat_panel(
                     stick_send_cb.set(true);
                     hold_rel_send_cb.set(false);
                     let _: bool = plus_menu_open_sig.set_if_changed(false);
+                    let _: bool = model_picker_open_sig.set_if_changed(false);
                     let _: bool = has_unread_below_sig.set_if_changed(false);
                     st_send.submit_user_input(prompt);
                 }
@@ -11893,21 +12519,116 @@ pub(crate) fn render_chat_panel(
             }
         };
         let mut ctx_comp: Context = Context::current();
-        let pill_opt: Option<NodeId> = ctx_comp.get_scene().with_read(
-            |tree: &SceneTree| find_composer_model_pill(tree, composer, &expected_pill_label),
-            None,
+        let (pill_opt, input_opt, prev_key_opt): (
+            Option<NodeId>,
+            Option<NodeId>,
+            Option<EventHandler>,
+        ) = ctx_comp.get_scene().with_read(
+            |tree: &SceneTree| {
+                let pill: Option<NodeId> =
+                    find_composer_model_pill(tree, composer, &expected_pill_label);
+                let inp: Option<NodeId> = find_composer_text_input(tree, composer);
+                let prev_key: Option<EventHandler> = inp.and_then(|iid: NodeId| {
+                    tree.get_node(iid).and_then(|node: &SceneNode| {
+                        node.get_handlers()
+                            .handler_for(&EventKind::KeyDown(KeyCode::Enter, Modifiers::default()))
+                    })
+                });
+                (pill, inp, prev_key)
+            },
+            (None, None, None),
         );
+        if let Some(input_id) = input_opt {
+            let st_slash_key: AgentClientState = st_composer.clone();
+            let draft_key_sig: Signal<String> = st_composer.get_composer_draft();
+            let items_for_key: Rc<RefCell<Vec<(String, bool)>>> = Rc::clone(&slash_items_key);
+            ctx_comp.on_key(input_id, move |ev: &Event| {
+                if let EventKind::KeyDown(code, mods) = ev.get_kind() {
+                    if matches!(code, KeyCode::Escape | KeyCode::Back)
+                        && model_picker_open_sig.get_untracked()
+                    {
+                        let _: bool = model_picker_open_sig.set_if_changed(false);
+                        return;
+                    }
+                    let raw_draft: String = draft_key_sig.get_untracked();
+                    let trimmed: &str = raw_draft.trim_start();
+                    let slash_open: bool = trimmed.starts_with('/')
+                        && !trimmed.contains('\n')
+                        && !slash_dismissed_sig.get_untracked();
+                    let count: usize = items_for_key.borrow().len();
+                    if slash_open && count > 0 {
+                        match code {
+                            KeyCode::ArrowDown => {
+                                let cur: usize = slash_selected_idx.get_untracked();
+                                let next: usize = (cur + 1) % count;
+                                let _: bool = slash_selected_idx.set_if_changed(next);
+                                return;
+                            }
+                            KeyCode::ArrowUp => {
+                                let cur: usize = slash_selected_idx.get_untracked();
+                                let next: usize = if cur == 0 { count - 1 } else { cur - 1 };
+                                let _: bool = slash_selected_idx.set_if_changed(next);
+                                return;
+                            }
+                            KeyCode::PageDown => {
+                                let cur: usize = slash_selected_idx.get_untracked();
+                                let next: usize =
+                                    cur.saturating_add(CHAT_SLASH_PAGE_STEP).min(count - 1);
+                                let _: bool = slash_selected_idx.set_if_changed(next);
+                                return;
+                            }
+                            KeyCode::PageUp => {
+                                let cur: usize = slash_selected_idx.get_untracked();
+                                let next: usize = cur.saturating_sub(CHAT_SLASH_PAGE_STEP);
+                                let _: bool = slash_selected_idx.set_if_changed(next);
+                                return;
+                            }
+                            KeyCode::Escape => {
+                                let _: bool = slash_dismissed_sig.set_if_changed(true);
+                                return;
+                            }
+                            KeyCode::Enter
+                                if !mods.get_shift()
+                                    && !trimmed.chars().any(char::is_whitespace) =>
+                            {
+                                let idx: usize = slash_selected_idx.get_untracked().min(count - 1);
+                                let picked: Option<(String, bool)> =
+                                    items_for_key.borrow().get(idx).cloned();
+                                if let Some((cmd_action, instant_exec)) = picked {
+                                    if instant_exec {
+                                        let _: bool = draft_key_sig.set(String::new());
+                                        st_slash_key.submit_user_input(&cmd_action);
+                                    } else {
+                                        let _: bool = draft_key_sig.set(format!("{cmd_action} "));
+                                        let _: bool = slash_dismissed_sig.set_if_changed(true);
+                                    }
+                                    return;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if let Some(prev_handler) = &prev_key_opt {
+                    (prev_handler.borrow_mut())(ev);
+                }
+            });
+        }
         if let Some(pill_id) = pill_opt {
             let st_pill: AgentClientState = st_composer.clone();
             ctx_comp.on_click(pill_id, move |_: &Event| {
                 let live_store: ModelConfigStore = st_pill.get_model_store().get_untracked();
-                let count: usize = live_store.get_profiles().len();
-                if count <= 1 {
+                if live_store.get_profiles().is_empty() {
+                    let _: bool = plus_menu_open_sig.set_if_changed(false);
+                    let _: bool = model_picker_open_sig.set_if_changed(false);
                     st_pill.open_models_settings();
                 } else {
-                    let next_idx: usize =
-                        (st_pill.get_selected_model_idx().get_untracked() + 1) % count;
-                    let _: bool = st_pill.get_selected_model_idx().set_if_changed(next_idx);
+                    let next_open: bool = !model_picker_open_sig.get_untracked();
+                    if next_open {
+                        let _: bool = plus_menu_open_sig.set_if_changed(false);
+                        let _: bool = slash_dismissed_sig.set_if_changed(true);
+                    }
+                    let _: bool = model_picker_open_sig.set_if_changed(next_open);
                 }
             });
         }
@@ -12025,7 +12746,9 @@ pub(crate) fn render_chat_panel(
         Interact::PointerEvents(PointerEvents::Auto)
         Flex::Shrink(FlexFactor::None)
     };
-    let init_kb_open: bool = kb_vis_sig.get_untracked();
+    let init_kb_h: f32 = kb_h_sig.get_untracked();
+    let init_kb_open: bool =
+        kb_vis_sig.get_untracked() && init_kb_h > init_safe.get_bottom().max(0.0);
     let dock_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -12316,7 +13039,7 @@ pub(crate) fn render_chat_panel(
             row {
                 style: banner_st
                 role: A11yRole::Group
-                a11y_label: CHAT_TASK_RECOVERY_BANNER_A11Y.to_string()
+                a11y_label: t(cur_loc, I18N_KEY_CHAT_A11Y_TASK_RECOVERY_BANNER).to_string()
                 column {
                     style: col_st
                     text {
@@ -12432,7 +13155,7 @@ pub(crate) fn render_chat_panel(
                     node_ref: stream_scroll_node
                     style: stream_scroll_style
                     role: A11yRole::Group
-                    a11y_label: CHAT_STREAM_SCROLL_A11Y.to_string()
+                    a11y_label: t(chat_init_loc, I18N_KEY_CHAT_A11Y_STREAM_SCROLL).to_string()
                     column {
                         node_ref: stream_inner_node
                         style: stream_inner_style
@@ -12440,7 +13163,7 @@ pub(crate) fn render_chat_panel(
                             node_ref: top_safe_spacer
                             style: top_spacer_style
                             role: A11yRole::Group
-                            a11y_label: CHAT_TOP_SPACER_A11Y.to_string()
+                            a11y_label: t(chat_init_loc, I18N_KEY_CHAT_A11Y_TOP_SPACER).to_string()
                         }
                         { task_recovery_host }
                         column {
@@ -12452,7 +13175,7 @@ pub(crate) fn render_chat_panel(
                                 node_ref: bottom_safe_spacer
                                 style: bottom_spacer_style
                                 role: A11yRole::Group
-                                a11y_label: CHAT_BOTTOM_SPACER_A11Y.to_string()
+                                a11y_label: t(chat_init_loc, I18N_KEY_CHAT_A11Y_BOTTOM_SPACER).to_string()
                             }
                         }
                         column {
@@ -12464,6 +13187,8 @@ pub(crate) fn render_chat_panel(
                 { inspector_host }
                 { slash_host }
                 { plus_menu_host }
+                { model_picker_backdrop }
+                { model_picker_host }
                 portal {
                     node_ref: bottom_chrome_portal
                     style: bottom_chrome_portal_style
@@ -12484,6 +13209,9 @@ pub(crate) fn render_chat_panel(
     anchor_cell.set(stream_anchor);
     scroll_node_cell.set(stream_scroll_node);
     let mut ctx: Context = Context::current();
+    let last_visible_dock_h: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let dynamic_input_focus_nonce: Signal<u64> = state.get_workspace_pointer_down_nonce();
+    let dock_h_on_scroll: Rc<Cell<f32>> = Rc::clone(&last_visible_dock_h);
     let st_scroll_chat: AgentClientState = state.clone();
     let scroll_scene_handle: SceneHandle = ctx.get_scene().clone();
     let stick_on_scroll: Rc<Cell<bool>> = Rc::clone(&stick_to_bottom);
@@ -12499,6 +13227,9 @@ pub(crate) fn render_chat_panel(
                 .get_chat_messages()
                 .get_untracked()
                 .is_empty();
+        let unread_thresh_px: f32 =
+            resolve_chat_unread_threshold_px(has_unread_below_sig.get_untracked());
+        let cached_dock_h: f32 = dock_h_on_scroll.get();
         let (scroll_y, max_scroll_y, focused_input, latest_below_vp): (
             f32,
             f32,
@@ -12528,19 +13259,16 @@ pub(crate) fn render_chat_panel(
                 }
                 let below_vp: Option<bool> = measure_chat_latest_vs_viewport_bottom(
                     tree,
-                    stream_scroll_node,
-                    messages_host,
-                    streaming_host,
-                    composer_dock,
-                    is_streaming_scroll,
-                    0.0,
+                    (
+                        stream_scroll_node,
+                        messages_host,
+                        streaming_host,
+                        composer_dock,
+                    ),
+                    (cached_dock_h, is_streaming_scroll, 0.0),
                 )
                 .map(|(latest_y, vis_bottom): (Option<f32>, f32)| {
-                    is_latest_chat_message_below_viewport(
-                        latest_y,
-                        vis_bottom,
-                        CHAT_UNREAD_PILL_THRESHOLD_PX,
-                    )
+                    is_latest_chat_message_below_viewport(latest_y, vis_bottom, unread_thresh_px)
                 });
                 (sy, max_sy, has_focus, below_vp)
             },
@@ -12553,7 +13281,8 @@ pub(crate) fn render_chat_panel(
             event_dy,
         );
         stick_on_scroll.set(next_sticky);
-        let can_scroll_down: bool = chat_scroll_can_advance_down(scroll_y, max_scroll_y);
+        let can_scroll_down: bool =
+            chat_scroll_can_advance_down_with_threshold(scroll_y, max_scroll_y, unread_thresh_px);
         let is_below_viewport: bool = if !has_messages_scroll || !can_scroll_down {
             false
         } else {
@@ -12569,7 +13298,13 @@ pub(crate) fn render_chat_panel(
             }
         }
         let kb_open: bool = kb_vis_sig.get_untracked();
-        st_scroll_chat.handle_chat_scroll(scroll_y, event_dy, kb_open, focused_input);
+        st_scroll_chat.handle_chat_scroll_with_bounds(
+            scroll_y,
+            max_scroll_y,
+            event_dy,
+            kb_open,
+            focused_input,
+        );
     });
     let st_ptt_cancel: AgentClientState = state.clone();
     ctx.on_pointer_cancel(root, move |_: &Event| {
@@ -12583,6 +13318,11 @@ pub(crate) fn render_chat_panel(
     let handle_chrome_vis: SceneHandle = ctx.get_scene().clone();
     let handle_optional_hosts: SceneHandle = ctx.get_scene().clone();
     let handle_jump_vis: SceneHandle = ctx.get_scene().clone();
+    let handle_slash_sel: SceneHandle = ctx.get_scene().clone();
+    let slash_rows_sel: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&slash_row_nodes_ref);
+    let slash_scroll_opt: Rc<Cell<Option<NodeId>>> = Rc::clone(&slash_scroll_node_ref);
+    let dock_h_for_prefs: Rc<Cell<f32>> = Rc::clone(&last_visible_dock_h);
+    let dock_h_for_scroll: Rc<Cell<f32>> = Rc::clone(&last_visible_dock_h);
     let model_idx_sig: Signal<usize> = state.get_selected_model_idx();
     let st_model_watch: AgentClientState = state.clone();
     let st_chrome_guard: AgentClientState = state.clone();
@@ -12638,6 +13378,7 @@ pub(crate) fn render_chat_panel(
             let _: bool = has_unread_below_sig.set_if_changed(false);
             let _: bool = visible_window_sig.set_if_changed(CHAT_MESSAGE_WINDOW_INITIAL);
             let _: bool = plus_menu_open_sig.set_if_changed(false);
+            let _: bool = model_picker_open_sig.set_if_changed(false);
         });
         let _: Effect = Effect::new(move || {
             let has_overlay: bool = chat_overlay_sig.with_ref(|layers: &Vec<OverlayLayer>| {
@@ -12701,10 +13442,12 @@ pub(crate) fn render_chat_panel(
                     let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
                     if let Some(node) = tree.get_node_mut(jump_latest_host) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        let _: &mut LayoutStyle =
-                            layout.set_display(next_disp).set_padding(jump_pad);
-                        tree.mark_dirty(jump_latest_host, dirty_all);
-                        tree.mark_dirty(bottom_chrome_portal, dirty_all);
+                        if layout.get_display() != next_disp || layout.get_padding() != jump_pad {
+                            let _: &mut LayoutStyle =
+                                layout.set_display(next_disp).set_padding(jump_pad);
+                            tree.mark_dirty(jump_latest_host, dirty_all);
+                            tree.mark_dirty(bottom_chrome_portal, dirty_all);
+                        }
                     }
                 },
                 (),
@@ -12713,25 +13456,89 @@ pub(crate) fn render_chat_panel(
                 let _: bool = has_unread_below_sig.set_if_changed(false);
             }
         });
+        let _: Effect = Effect::new(move || {
+            let sel_idx: usize = slash_selected_idx.get();
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+            let accent_col: Color = live_tok.get_palette().get_accent();
+            let rows_snapshot: Vec<NodeId> = slash_rows_sel.borrow().clone();
+            if rows_snapshot.is_empty() {
+                return;
+            }
+            let clamped: usize = sel_idx.min(rows_snapshot.len() - 1);
+            handle_slash_sel.with_write(
+                |tree: &mut SceneTree| {
+                    for (idx, row_id) in rows_snapshot.iter().copied().enumerate() {
+                        let target_bg: Color = if idx == clamped {
+                            accent_col
+                        } else {
+                            COLOR_TRANSPARENT
+                        };
+                        if let Some(node) = tree.get_node_mut(row_id) {
+                            let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                            if paint.background_color() != Some(target_bg) {
+                                let _: &mut PaintStyle = paint.set_background(Some(target_bg));
+                                tree.mark_dirty(row_id, DIRTY_PAINT);
+                            }
+                        }
+                    }
+                    if let Some(&target_row) = rows_snapshot.get(clamped) {
+                        tree.request_scroll_into_view(target_row);
+                    }
+                },
+                (),
+            );
+        });
         let prev_popover_open: Cell<bool> = Cell::new(init_popover_open);
+        let prev_slash_portal_open: Cell<bool> = Cell::new(false);
         let st_opt_hosts: AgentClientState = state.clone();
         let _: Effect = Effect::new(move || {
             let has_approval: bool = dyn_blocks_sig
                 .get()
                 .iter()
                 .any(|blk: &DynamicUiBlock| matches!(blk, DynamicUiBlock::ApprovalGate { .. }));
-            let has_slash: bool = draft_sig
+            let has_slash_draft: bool = draft_sig
                 .with(|d: &String| {
                     let tr: &str = d.trim_start();
                     tr.starts_with('/') && !tr.contains('\n')
                 })
                 .unwrap_or(false);
+            let has_slash: bool = has_slash_draft && !slash_dismissed_sig.get();
             let has_vision: bool = cam_active_sig.get() || scr_active_sig.get();
             let has_plus_menu: bool = plus_menu_open_sig.get();
-            let (live_vp, live_safe): (Size, SafeAreaInsets) = if has_slash || has_plus_menu {
-                (vp_sig.get(), safe_sig.get())
+            let has_model_picker: bool = model_picker_open_sig.get() && !has_slash;
+            if has_slash && model_picker_open_sig.get_untracked() {
+                let _: bool = model_picker_open_sig.set_if_changed(false);
+            }
+            let has_floating_portal: bool = has_slash || has_plus_menu;
+            let (live_vp, live_safe, live_kb_h): (Size, SafeAreaInsets, f32) =
+                if has_floating_portal || has_model_picker {
+                    let _kb_vis_opt: bool = kb_vis_sig.get();
+                    let _resync_opt: u64 = layout_resync_sig.get();
+                    if has_model_picker {
+                        let _store_len_opt: usize = store_sig
+                            .with_ref(|store: &ModelConfigStore| store.get_profiles().len());
+                    }
+                    (vp_sig.get(), safe_sig.get(), kb_h_sig.get())
+                } else {
+                    (
+                        vp_sig.get_untracked(),
+                        safe_sig.get_untracked(),
+                        kb_h_sig.get_untracked(),
+                    )
+                };
+            let slash_just_opened: bool = has_slash && !prev_slash_portal_open.replace(has_slash);
+            if !has_slash {
+                prev_slash_portal_open.set(false);
+            }
+            let slash_cap_h: f32 = if is_compact {
+                CHAT_SLASH_POPOVER_MAX_H_MOBILE_PX
             } else {
-                (vp_sig.get_untracked(), safe_sig.get_untracked())
+                CHAT_SLASH_POPOVER_MAX_H_DESKTOP_PX
+            };
+            let model_picker_cap_h: f32 = if is_compact {
+                CHAT_MODEL_PICKER_MAX_H_MOBILE_PX
+            } else {
+                CHAT_MODEL_PICKER_MAX_H_DESKTOP_PX
             };
             let has_attachments: bool = !pending_attachments_sig.get().is_empty();
             let has_recovery: bool = !recovered_tasks_sig.get().is_empty();
@@ -12772,9 +13579,39 @@ pub(crate) fn render_chat_panel(
                             }
                         }
                     }
-                    for (portal_id, show_portal, match_dock_w) in [
-                        (slash_host, has_slash, true),
-                        (plus_menu_host, has_plus_menu, false),
+                    if let Some(bd_node) = tree.get_node_mut(model_picker_backdrop) {
+                        let bd_disp: Display = if has_model_picker {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        };
+                        let bd_pe: PointerEvents = if has_model_picker {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        };
+                        let st_bd: &mut Style = bd_node.get_mut_style();
+                        if st_bd.get_layout().get_display() != bd_disp
+                            || st_bd.get_paint().get_pointer_events() != bd_pe
+                        {
+                            let _: &mut LayoutStyle = st_bd.get_mut_layout().set_display(bd_disp);
+                            let _: &mut PaintStyle =
+                                st_bd.get_mut_paint().set_pointer_events(bd_pe);
+                            tree.mark_dirty(model_picker_backdrop, dirty_all);
+                        }
+                    }
+                    if !has_model_picker {
+                        tree.clear_subtree_hover(model_picker_backdrop);
+                    }
+                    for (portal_id, show_portal, match_dock_w, cap_h) in [
+                        (slash_host, has_slash, true, Some(slash_cap_h)),
+                        (plus_menu_host, has_plus_menu, false, None),
+                        (
+                            model_picker_host,
+                            has_model_picker,
+                            is_compact,
+                            Some(model_picker_cap_h),
+                        ),
                     ] {
                         let next_disp: Display = if show_portal {
                             Display::Flex
@@ -12789,16 +13626,20 @@ pub(crate) fn render_chat_panel(
                         if show_portal {
                             position_composer_floating_portal(
                                 tree,
-                                composer_dock,
-                                portal_id,
-                                live_vp,
-                                live_safe,
-                                match_dock_w,
+                                (composer_dock, portal_id),
+                                (live_vp, live_safe, chat_host_platform, live_kb_h),
+                                (match_dock_w, cap_h),
                             );
+                            if portal_id == slash_host
+                                && slash_just_opened
+                                && let Some(scroll_id) = slash_scroll_opt.get()
+                            {
+                                tree.set_scroll_offset(scroll_id, Point::new(0.0, 0.0));
+                            }
                         } else {
                             tree.clear_subtree_hover(portal_id);
                         }
-                        let mut focus_plus_portal: bool = false;
+                        let mut focus_portal: Option<NodeId> = None;
                         let mut portal_dirty: bool = false;
                         if let Some(node) = tree.get_node_mut(portal_id) {
                             let st_mut: &mut Style = node.get_mut_style();
@@ -12812,20 +13653,20 @@ pub(crate) fn render_chat_panel(
                                 portal_dirty = true;
                             }
                             if show_portal
-                                && portal_id == plus_menu_host
+                                && (portal_id == plus_menu_host || portal_id == model_picker_host)
                                 && prev_disp == Display::None
                             {
                                 let _: &mut InteractionState =
                                     node.get_mut_interaction().set_focusable(true);
-                                focus_plus_portal = true;
+                                focus_portal = Some(portal_id);
                             }
                         }
                         if portal_dirty {
                             tree.mark_dirty(portal_id, dirty_all);
                         }
-                        if focus_plus_portal {
+                        if let Some(focus_target) = focus_portal {
                             let _: Vec<(EventHandler, Event)> =
-                                tree.update_focus(Some(plus_menu_host));
+                                tree.update_focus(Some(focus_target));
                         }
                     }
                     if dock_changed {
@@ -12945,6 +13786,8 @@ pub(crate) fn render_chat_panel(
         });
         let _: Effect = Effect::new(move || {
             let kb_open: bool = kb_vis_sig.get();
+            let _kb_h_vis: f32 = kb_h_sig.get();
+            let _focus_tick: u64 = dynamic_input_focus_nonce.get();
             let is_live: bool = streaming_sig.get();
             let is_rec: bool = voice_rec_sig.get();
             let is_vis: bool =
@@ -12959,6 +13802,7 @@ pub(crate) fn render_chat_panel(
                 ThreadExecutionTarget::RemotePc { .. }
             );
             let has_plus_open: bool = plus_menu_open_sig.get();
+            let has_model_picker_open: bool = model_picker_open_sig.get();
             let allow_hide: bool = st_chrome_guard.active_device_platform().is_mobile()
                 && prefs_sig.get().get_auto_hide_chrome_on_scroll();
             let keep_visible: bool = [
@@ -12969,6 +13813,7 @@ pub(crate) fn render_chat_panel(
                 has_approval,
                 has_inspector_drawer,
                 has_plus_open,
+                has_model_picker_open,
                 !allow_hide,
             ]
             .into_iter()
@@ -12984,6 +13829,7 @@ pub(crate) fn render_chat_panel(
                 || chat_picker_sig.get();
             if has_overlay {
                 let _: bool = plus_menu_open_sig.set_if_changed(false);
+                let _: bool = model_picker_open_sig.set_if_changed(false);
             }
             let hidden_now: bool = has_overlay || (chrome_hidden_sig.get() && !keep_visible);
             let inspector_hidden_now: bool =
@@ -13019,6 +13865,30 @@ pub(crate) fn render_chat_panel(
                             MOTION_CHROME_BOTTOM_FALLBACK_Y_PX,
                             snap_now,
                         );
+                    }
+                    let hide_bottom_for_dyn_input: bool =
+                        kb_open && is_dynamic_stream_input_focused(tree, stream_scroll_node);
+                    let target_portal_disp: Display = if hide_bottom_for_dyn_input {
+                        Display::None
+                    } else {
+                        Display::Flex
+                    };
+                    let target_portal_pe: PointerEvents = if hide_bottom_for_dyn_input {
+                        PointerEvents::None
+                    } else {
+                        PointerEvents::Auto
+                    };
+                    if let Some(node) = tree.get_node_mut(bottom_chrome_portal) {
+                        let st_mut: &mut Style = node.get_mut_style();
+                        if st_mut.get_layout().get_display() != target_portal_disp
+                            || st_mut.get_paint().get_pointer_events() != target_portal_pe
+                        {
+                            let _: &mut LayoutStyle =
+                                st_mut.get_mut_layout().set_display(target_portal_disp);
+                            let _: &mut PaintStyle =
+                                st_mut.get_mut_paint().set_pointer_events(target_portal_pe);
+                            tree.mark_dirty(bottom_chrome_portal, dirty_all);
+                        }
                     }
                     if (has_overlay
                         || popover_disp == Display::Flex
@@ -13088,6 +13958,8 @@ pub(crate) fn render_chat_panel(
             let safe: SafeAreaInsets = safe_sig.get();
             let vp_now: Size = vp_sig_chat.get();
             let kb_vis: bool = kb_vis_sig.get();
+            let kb_h_now: f32 = kb_h_sig.get();
+            let eff_kb_open: bool = kb_vis && kb_h_now > safe.get_bottom().max(0.0);
             let prefs: UserPreferences = prefs_sig.get();
             let mode_active_now: bool = chat_mode_sig.get().is_active();
             let inspector_open_now: bool = inspector_tab_sig.get().is_some();
@@ -13115,7 +13987,8 @@ pub(crate) fn render_chat_panel(
             let next_max_w: Length = chat_reading_lane_max_width(prefs.get_reading_lane_width());
             let (lane_pad, msg_gap, _): (f32, f32, f32) =
                 chat_density_metrics(prefs.get_density(), is_compact);
-            let next_dock_pad: Edges = compute_dock_pad(is_compact, prefs.get_density(), kb_vis);
+            let next_dock_pad: Edges =
+                compute_dock_pad(is_compact, prefs.get_density(), eff_kb_open);
             let next_inner_pad: Edges = Edges::new(0.0, lane_pad, 0.0, lane_pad);
             let vp_mode_now: WorkspaceViewportMode =
                 AgentClientState::classify_viewport(vp_now.get_width());
@@ -13128,11 +14001,7 @@ pub(crate) fn render_chat_panel(
                     chat_host_platform,
                 );
             let is_remote_now: bool = active_target_sig.get().is_remote();
-            let base_top_pad: f32 = if chrome_hidden_now {
-                4.0
-            } else {
-                compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform)
-            };
+            let base_top_pad: f32 = compute_chat_top_chrome_pad(vp_now, safe, chat_host_platform);
             let next_sym_pad: f32 = compute_chat_symmetric_chrome_pad(vp_now, safe, is_compact);
             let next_pop_max_h: f32 =
                 AgentSafeSync::clamp_f32(vp_now.get_height() * 0.52, 180.0, 460.0);
@@ -13152,12 +14021,14 @@ pub(crate) fn render_chat_panel(
                         0.0,
                     );
                     if let Some(node) = tree.get_node_mut(reading_lane_node) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_max_width(next_max_w)
-                            .set_padding(lane_safe_pad);
-                        tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_max_width() != next_max_w
+                            || layout.get_padding() != lane_safe_pad
+                        {
+                            let _: &mut LayoutStyle =
+                                layout.set_max_width(next_max_w).set_padding(lane_safe_pad);
+                            tree.mark_dirty(reading_lane_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                     let banner_top: f32 = (next_hdr_h - safe.get_top().max(0.0)).max(0.0)
                         + 1.0
@@ -13170,12 +14041,15 @@ pub(crate) fn render_chat_panel(
                         } else {
                             Display::None
                         };
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_padding(next_mode_banner_pad)
-                            .set_display(banner_disp);
-                        tree.mark_dirty(mode_banner_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_mode_banner_pad
+                            || layout.get_display() != banner_disp
+                        {
+                            let _: &mut LayoutStyle = layout
+                                .set_padding(next_mode_banner_pad)
+                                .set_display(banner_disp);
+                            tree.mark_dirty(mode_banner_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                     let measured_banner_h: f32 = if mode_active_now {
                         tree.get_node(mode_banner_host)
@@ -13199,11 +14073,11 @@ pub(crate) fn render_chat_panel(
                         banner_top
                     };
                     if let Some(node) = tree.get_node_mut(inspector_host) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_top(Some(inspector_top));
-                        tree.mark_dirty(inspector_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.top_offset() != Some(inspector_top) {
+                            let _: &mut LayoutStyle = layout.set_top(Some(inspector_top));
+                            tree.mark_dirty(inspector_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                     let measured_inspector_h: f32 = if inspector_open_now || is_remote_now {
                         tree.get_node(inspector_host)
@@ -13233,23 +14107,36 @@ pub(crate) fn render_chat_panel(
                         base_top_pad + inspector_extra_pad
                     };
                     if let Some(node) = tree.get_node_mut(inspector_strip_host) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_padding(next_inspector_pad);
-                        tree.mark_dirty(inspector_strip_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_padding() != next_inspector_pad {
+                            let _: &mut LayoutStyle = layout.set_padding(next_inspector_pad);
+                            tree.mark_dirty(inspector_strip_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                     if let Some(node) = tree.get_node_mut(inspector_popover_host) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        let _: &mut LayoutStyle = layout
-                            .set_padding(next_pop_pad)
-                            .set_max_height(Length::Number(next_pop_max_h));
-                        tree.mark_dirty(inspector_popover_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        if layout.get_padding() != next_pop_pad
+                            || layout.get_max_height() != Length::Number(next_pop_max_h)
+                        {
+                            let _: &mut LayoutStyle = layout
+                                .set_padding(next_pop_pad)
+                                .set_max_height(Length::Number(next_pop_max_h));
+                            tree.mark_dirty(inspector_popover_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
-                    let measured_dock_h: f32 = tree
+                    let raw_dock_h: f32 = tree
                         .get_node(composer_dock)
+                        .filter(|n: &&SceneNode| {
+                            n.style_ref().get_layout().get_display() != Display::None
+                        })
                         .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
                         .unwrap_or(0.0);
+                    let measured_dock_h: f32 = if !chrome_hidden_now && raw_dock_h > 1.0 {
+                        dock_h_for_prefs.set(raw_dock_h);
+                        raw_dock_h
+                    } else {
+                        dock_h_for_prefs.get()
+                    };
                     let next_bottom_spacer_h: f32 = compute_chat_bottom_spacer_height(
                         next_sym_pad,
                         has_vision_now,
@@ -13283,19 +14170,26 @@ pub(crate) fn render_chat_panel(
                     }
                     if let Some(node) = tree.get_node_mut(stream_inner_node) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                        let _: &mut LayoutStyle = layout.set_padding(next_inner_pad);
-                        let _: &mut LayoutStyle = layout.set_row_gap(msg_gap);
-                        tree.mark_dirty(stream_inner_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        if layout.get_padding() != next_inner_pad || layout.get_row_gap() != msg_gap
+                        {
+                            let _: &mut LayoutStyle = layout.set_padding(next_inner_pad);
+                            let _: &mut LayoutStyle = layout.set_row_gap(msg_gap);
+                            tree.mark_dirty(stream_inner_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                     if let Some(node) = tree.get_node_mut(stream_body_node) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_row_gap(msg_gap);
-                        tree.mark_dirty(stream_body_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_row_gap() != msg_gap {
+                            let _: &mut LayoutStyle = layout.set_row_gap(msg_gap);
+                            tree.mark_dirty(stream_body_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                     if let Some(node) = tree.get_node_mut(messages_host) {
-                        let _: &mut LayoutStyle =
-                            node.get_mut_style().get_mut_layout().set_row_gap(msg_gap);
-                        tree.mark_dirty(messages_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                        if layout.get_row_gap() != msg_gap {
+                            let _: &mut LayoutStyle = layout.set_row_gap(msg_gap);
+                            tree.mark_dirty(messages_host, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
                     }
                     if let Some(node) = tree.get_node_mut(composer_dock) {
                         let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
@@ -13312,7 +14206,12 @@ pub(crate) fn render_chat_panel(
                         measured_dock_h,
                         prev_content_h,
                     ));
-                    if (kb_vis || bottom_spacer_grew) && stick_for_spacer.get() {
+                    let dyn_input_focused: bool =
+                        kb_vis && is_dynamic_stream_input_focused(tree, stream_scroll_node);
+                    if (kb_vis || bottom_spacer_grew)
+                        && stick_for_spacer.get()
+                        && !dyn_input_focused
+                    {
                         tree.request_scroll_into_view(stream_anchor);
                     }
                     bottom_spacer_grew
@@ -13327,7 +14226,7 @@ pub(crate) fn render_chat_panel(
             ]
             .into_iter()
             .any(|flag: bool| flag);
-            if !from_resync && should_resync_chrome {
+            if !from_resync && should_resync_chrome && !chrome_hidden_now {
                 schedule_chat_layout_resync(
                     &ctx_resync_prefs,
                     &timer_resync_prefs,
@@ -13356,7 +14255,7 @@ pub(crate) fn render_chat_panel(
             let live_dyn_len: usize = stream_dyn_blocks_sig.with_ref(Vec::len);
             let _vp_scroll: Size = vp_sig_chat.get();
             let _safe_scroll: SafeAreaInsets = safe_sig.get();
-            let _kb_scroll: bool = kb_vis_sig.get();
+            let kb_scroll_open: bool = kb_vis_sig.get();
             let _mode_scroll: bool = chat_mode_sig.with_ref(ChatExecutionMode::is_active);
             let _inspector_scroll: bool = inspector_tab_sig.get().is_some();
             let _charter_scroll: bool = charter_sig.with_ref(TaskCharter::has_active_content);
@@ -13456,8 +14355,12 @@ pub(crate) fn render_chat_panel(
                     };
                     let (pb, pi, pd, _): (f32, f32, f32, f32) = metrics_scroll.get();
                     metrics_scroll.set((pb, pi, pd, content_h.max(0.0)));
+                    let dyn_input_focused_scroll: bool =
+                        kb_scroll_open && is_dynamic_stream_input_focused(tree, stream_scroll_node);
+                    let scroll_unread_thresh: f32 =
+                        resolve_chat_unread_threshold_px(has_unread_below_sig.get_untracked());
                     if hold_rel_for_auto_scroll.get() && stick_for_auto_scroll.get() {
-                        if content_changed {
+                        if content_changed && !dyn_input_focused_scroll {
                             tree.request_scroll_into_view(stream_anchor);
                         }
                         next_unread = false;
@@ -13466,12 +14369,13 @@ pub(crate) fn render_chat_panel(
                     let measured_latest_vp: Option<(Option<f32>, f32)> =
                         measure_chat_latest_vs_viewport_bottom(
                             tree,
-                            stream_scroll_node,
-                            messages_host,
-                            streaming_host,
-                            composer_dock,
-                            is_streaming_now,
-                            est_stream_h,
+                            (
+                                stream_scroll_node,
+                                messages_host,
+                                streaming_host,
+                                composer_dock,
+                            ),
+                            (dock_h_for_scroll.get(), is_streaming_now, est_stream_h),
                         );
                     let measured_content_h: f32 = if is_streaming_now {
                         effective_content_h
@@ -13479,8 +14383,11 @@ pub(crate) fn render_chat_panel(
                         content_h
                     };
                     let measured_max_scroll_y: f32 = (measured_content_h - viewport_h).max(0.0);
-                    let at_physical_bottom: bool =
-                        !chat_scroll_can_advance_down(scroll_y, measured_max_scroll_y);
+                    let at_physical_bottom: bool = !chat_scroll_can_advance_down_with_threshold(
+                        scroll_y,
+                        measured_max_scroll_y,
+                        scroll_unread_thresh,
+                    );
                     let action: SmartScrollAction = resolve_smart_chat_auto_scroll(
                         stick_for_auto_scroll.get(),
                         scroll_y,
@@ -13490,7 +14397,7 @@ pub(crate) fn render_chat_panel(
                     );
                     match action {
                         SmartScrollAction::FollowBottom => {
-                            if content_changed {
+                            if content_changed && !dyn_input_focused_scroll {
                                 tree.request_scroll_into_view(stream_anchor);
                             }
                             next_unread = false;
@@ -13507,20 +14414,24 @@ pub(crate) fn render_chat_panel(
                             } else {
                                 scroll_y
                             };
-                            let applied_delta_y: f32 =
-                                if content_changed && (scroll_y - clamped_desired_y).abs() > 2.0 {
-                                    tree.set_scroll_offset(
-                                        stream_scroll_node,
-                                        Point::new(0.0, clamped_desired_y),
-                                    );
-                                    clamped_desired_y - scroll_y
-                                } else {
-                                    0.0
-                                };
-                            let can_scroll_after_hold: bool = chat_scroll_can_advance_down(
-                                clamped_desired_y,
-                                measured_max_scroll_y,
-                            );
+                            let applied_delta_y: f32 = if content_changed
+                                && !dyn_input_focused_scroll
+                                && (scroll_y - clamped_desired_y).abs() > 2.0
+                            {
+                                tree.set_scroll_offset(
+                                    stream_scroll_node,
+                                    Point::new(0.0, clamped_desired_y),
+                                );
+                                clamped_desired_y - scroll_y
+                            } else {
+                                0.0
+                            };
+                            let can_scroll_after_hold: bool =
+                                chat_scroll_can_advance_down_with_threshold(
+                                    clamped_desired_y,
+                                    measured_max_scroll_y,
+                                    scroll_unread_thresh,
+                                );
                             next_unread = if !can_scroll_after_hold {
                                 false
                             } else {
@@ -13529,7 +14440,7 @@ pub(crate) fn render_chat_panel(
                                         is_latest_chat_message_below_viewport(
                                             Some(latest_y - applied_delta_y),
                                             vis_bottom,
-                                            CHAT_UNREAD_PILL_THRESHOLD_PX,
+                                            scroll_unread_thresh,
                                         )
                                     }
                                     _ => compute_chat_has_unread_below(
@@ -13551,7 +14462,7 @@ pub(crate) fn render_chat_panel(
                                         is_latest_chat_message_below_viewport(
                                             Some(latest_y),
                                             vis_bottom,
-                                            CHAT_UNREAD_PILL_THRESHOLD_PX,
+                                            scroll_unread_thresh,
                                         )
                                     }
                                     Some((None, _)) => false,
@@ -13878,10 +14789,11 @@ pub(crate) fn render_topology_fullscreen_modal(
             }
         }
     };
+    let topo_fs_loc: AppLocale = state.active_locale_untracked();
     mount_fullscreen_overlay(
         state,
         OverlayLayer::TopologyFullscreenModal,
-        CHAT_TOPOLOGY_FULLSCREEN_DIALOG_A11Y,
+        t(topo_fs_loc, I18N_KEY_CHAT_A11Y_TOPOLOGY_FULLSCREEN_DIALOG),
         CHAT_TOPOLOGY_FULLSCREEN_OVERLAY_NAME,
         body,
         true,

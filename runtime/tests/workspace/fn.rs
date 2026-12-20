@@ -92,3 +92,36 @@ fn workspace_rejects_nul_bytes_symlink_escapes_and_hardlinks() {
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn workspace_read_file_detects_control_byte_and_invalid_utf8_binary_blobs_but_keeps_cjk_text() {
+    let root: PathBuf = make_temp_dir("ws-binary-guard");
+    let ctrl_blob: Vec<u8> = [
+        0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0E, 0x0F, 0x10, 0x1F, 0x7F, b'A',
+    ]
+    .repeat(8);
+    fs::write(root.join("ctrl.bin"), &ctrl_blob).unwrap();
+    let ctrl_preview: FilePreviewPayload = read_workspace_file(&root, "ctrl.bin", 0).unwrap();
+    assert_eq!(ctrl_preview.get_language(), LANG_TEXT);
+    assert!(ctrl_preview.get_content().contains("[Binary file"));
+    assert!(is_likely_binary_bytes(&ctrl_blob, false));
+
+    let bad_utf8_blob: Vec<u8> = [0xFFu8, 0xFE, 0x80, 0x91, 0xC0, 0xC1, 0xF5, b'x'].repeat(12);
+    fs::write(root.join("raw.dat"), &bad_utf8_blob).unwrap();
+    let bad_preview: FilePreviewPayload = read_workspace_file(&root, "raw.dat", 0).unwrap();
+    assert_eq!(bad_preview.get_language(), LANG_TEXT);
+    assert!(bad_preview.get_content().contains("[Binary file"));
+    assert!(is_likely_binary_bytes(&bad_utf8_blob, false));
+
+    let cjk_text: String = "你好世界\tRust 代码预览\n第二行 🚀\n\x1b[32mOK\x1b[0m\n".repeat(4);
+    fs::write(root.join("notes.md"), &cjk_text).unwrap();
+    let text_preview: FilePreviewPayload = read_workspace_file(&root, "notes.md", 0).unwrap();
+    assert_eq!(text_preview.get_language(), LANG_MARKDOWN);
+    assert!(text_preview.get_content().contains("你好世界"));
+    assert!(!text_preview.get_content().contains("[Binary file"));
+
+    let trunc_preview: FilePreviewPayload = read_workspace_file(&root, "notes.md", 10).unwrap();
+    assert!(trunc_preview.get_truncated());
+    assert!(!trunc_preview.get_content().contains("[Binary file"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+}

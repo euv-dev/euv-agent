@@ -181,15 +181,19 @@ impl ComputerUsePlugin {
             if segs.len() < 3 {
                 return (
                     None,
-                    Some(make_callout_result(
-                        false,
-                        format!("Usage: `{CMD_COMPUTER_USE_USAGE}`"),
-                        CU_CALLOUT_TITLE,
-                        format!(
-                            "Provide `<app> | <selector> | <action> [| <value>]`. Usage: {CMD_COMPUTER_USE_USAGE}"
+                    Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Usage: `{CMD_COMPUTER_USE_USAGE}`"),
+                            CU_CALLOUT_TITLE,
+                            format!(
+                                "Provide `<app> | <selector> | <action> [| <value>]`. Usage: {CMD_COMPUTER_USE_USAGE}"
+                            ),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_COMPUTER_USE),
                         ),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_COMPUTER_USE),
+                        I18N_PLUGIN_REPLY_CU_USAGE_DESC,
+                        &[(I18N_ARG_CMD, CMD_COMPUTER_USE_USAGE)],
                     )),
                 );
             }
@@ -202,16 +206,20 @@ impl ComputerUsePlugin {
             let Some(action_kind) = parse_computer_use_action(segs[2]) else {
                 return (
                     None,
-                    Some(make_callout_result(
-                        false,
-                        format!("Unknown accessibility action `{}`.", segs[2]),
-                        CU_CALLOUT_TITLE,
-                        format!(
-                            "Unsupported action `{}`. Use press, focus, toggle, set_value, type_text, etc.",
-                            segs[2]
+                    Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Unknown accessibility action `{}`.", segs[2]),
+                            CU_CALLOUT_TITLE,
+                            format!(
+                                "Unsupported action `{}`. Use press, focus, toggle, set_value, type_text, etc.",
+                                segs[2]
+                            ),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_COMPUTER_USE),
                         ),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_COMPUTER_USE),
+                        I18N_PLUGIN_REPLY_CU_UNKNOWN_ACTION,
+                        &[(I18N_ARG_ACTION, segs[2])],
                     )),
                 );
             };
