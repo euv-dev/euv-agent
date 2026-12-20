@@ -1034,8 +1034,6 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             (runtime_trim.to_string(), runtime_is_err)
         } else if runtime_trim.is_empty() || studio_trim == runtime_trim {
             (studio_trim.to_string(), studio_is_err)
-        } else if runtime_is_err && !studio_is_err {
-            (runtime_trim.to_string(), true)
         } else {
             (
                 format!("{studio_trim} · {runtime_trim}"),

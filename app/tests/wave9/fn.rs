@@ -176,9 +176,13 @@ fn wave9_voice_download_error_isolation_and_studio_click_stability() {
     let _: FrameStats = app.step_frame().unwrap();
     let error_marker: &str = "WAVE9_SYNTH_DL_ERR_ISOLATED";
     state.download_voice_model_async("nonexistent-wave9-model-id");
-    for _ in 0..30 {
+    for _ in 0..100 {
         let _: bool = state.poll_voice_events();
-        if !state.get_voice_studio_notice().get_untracked().is_empty() {
+        if state
+            .get_voice_downloading_model_id()
+            .get_untracked()
+            .is_none()
+        {
             break;
         }
         sleep(Duration::from_millis(10));

@@ -304,24 +304,39 @@ pub(crate) const VOICE_AVFOUNDATION_RETRYABLE_PATTERNS: [&str; 6] = [
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) const VOICE_FFMPEG_INPUT_MACOS_DEFAULT: &str = ":default";
 
-/// Maximum wait duration in milliseconds when probing macOS AVFoundation devices with `ffmpeg -list_devices`.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+/// Maximum wait duration in milliseconds when probing capture devices with `ffmpeg -list_devices`.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_LIST_TIMEOUT_MS: u64 = 3_000;
 
-/// Polling interval in milliseconds while awaiting `ffmpeg -list_devices` exit on macOS.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+/// Polling interval in milliseconds while awaiting `ffmpeg -list_devices` exit.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_LIST_POLL_MS: u64 = 15;
 
 /// CLI flag passed to `ffmpeg` to suppress the startup version banner during device discovery.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_ARG_HIDE_BANNER: &str = "-hide_banner";
 
-/// CLI flag passed to `ffmpeg` to enumerate AVFoundation capture devices.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+/// CLI flag passed to `ffmpeg` to enumerate OS capture devices.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_ARG_LIST_DEVICES: &str = "-list_devices";
 
 /// Boolean value enabling `ffmpeg -list_devices`.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", target_os = "windows")
+))]
 pub(crate) const VOICE_FFMPEG_VAL_TRUE: &str = "true";
 
 /// Diagnostic returned when `ffmpeg -list_devices` hangs past [`VOICE_FFMPEG_LIST_TIMEOUT_MS`] on macOS.

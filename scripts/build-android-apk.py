@@ -966,6 +966,34 @@ fn android_voice_stt_transcribe_hook(
     }
 }
 
+unsafe fn jni_read_utf_string(env: JniEnv, j_str: JObject) -> String {
+    if env.is_null() || j_str.is_null() {
+        return String::new();
+    }
+    unsafe {
+        let vtable: *const *const std::ffi::c_void = (*env).cast::<*const std::ffi::c_void>();
+        let get_utf_ptr: *const std::ffi::c_void = *vtable.add(169);
+        let release_utf_ptr: *const std::ffi::c_void = *vtable.add(170);
+        if get_utf_ptr.is_null() || release_utf_ptr.is_null() {
+            return String::new();
+        }
+        let get_utf: unsafe extern "C" fn(JniEnv, JObject, *mut u8) -> *const std::ffi::c_char =
+            std::mem::transmute(get_utf_ptr);
+        let release_utf: unsafe extern "C" fn(JniEnv, JObject, *const std::ffi::c_char) =
+            std::mem::transmute(release_utf_ptr);
+        let chars: *const std::ffi::c_char = get_utf(env, j_str, std::ptr::null_mut());
+        if chars.is_null() {
+            return String::new();
+        }
+        let text: String = std::ffi::CStr::from_ptr(chars)
+            .to_string_lossy()
+            .trim()
+            .to_string();
+        release_utf(env, j_str, chars);
+        text
+    }
+}
+
 fn android_voice_get_audio_route_hook() -> Option<String> {
     let mid: JMethodId = VOICE_GET_AUDIO_ROUTE_METHOD.load(Ordering::Acquire);
     if mid.is_null() {
@@ -978,18 +1006,7 @@ fn android_voice_get_audio_route_hook() -> Option<String> {
         if threw || j_str.is_null() {
             return String::new();
         }
-        let chars: *const std::ffi::c_char =
-            (table.get_string_utf_chars)(env, j_str, std::ptr::null_mut());
-        let out: String = if chars.is_null() {
-            String::new()
-        } else {
-            let text: String = std::ffi::CStr::from_ptr(chars)
-                .to_string_lossy()
-                .trim()
-                .to_string();
-            (table.release_string_utf_chars)(env, j_str, chars);
-            text
-        };
+        let out: String = jni_read_utf_string(env, j_str);
         (table.delete_local_ref)(env, j_str);
         out
     })
@@ -1020,18 +1037,7 @@ fn android_voice_set_audio_route_hook(route: &str) -> Option<String> {
         if threw || j_res.is_null() {
             return String::new();
         }
-        let chars: *const std::ffi::c_char =
-            (table.get_string_utf_chars)(env, j_res, std::ptr::null_mut());
-        let out: String = if chars.is_null() {
-            String::new()
-        } else {
-            let text: String = std::ffi::CStr::from_ptr(chars)
-                .to_string_lossy()
-                .trim()
-                .to_string();
-            (table.release_string_utf_chars)(env, j_res, chars);
-            text
-        };
+        let out: String = jni_read_utf_string(env, j_res);
         (table.delete_local_ref)(env, j_res);
         out
     })
