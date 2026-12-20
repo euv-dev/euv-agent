@@ -236,7 +236,9 @@ pub(crate) fn engram_sidecar_path(storage_path: &Path) -> PathBuf {
 /// - `EngramMemoryIndex` - Freshly observed associative memory index.
 #[must_use]
 pub(crate) fn rebuild_engram_index(store: &MemoryStoreFile) -> EngramMemoryIndex {
-    let mut index: EngramMemoryIndex = EngramMemoryIndex::new();
+    let mut index: EngramMemoryIndex =
+        EngramMemoryIndex::with_config(BrainConfig::with_compute_mode(ComputeMode::Auto))
+            .unwrap_or_default();
     for entry in store.get_entries().iter() {
         let _: Option<String> =
             index.observe_entry(entry.get_id(), entry.get_category(), entry.get_content());
@@ -261,7 +263,8 @@ pub(crate) fn hydrate_engram_index(
     store: &MemoryStoreFile,
 ) -> EngramMemoryIndex {
     if store.get_entries().is_empty() {
-        return EngramMemoryIndex::new();
+        return EngramMemoryIndex::with_config(BrainConfig::with_compute_mode(ComputeMode::Auto))
+            .unwrap_or_default();
     }
     let sidecar: PathBuf = engram_sidecar_path(storage_path);
     if let Ok(bytes) = fs::read(&sidecar)

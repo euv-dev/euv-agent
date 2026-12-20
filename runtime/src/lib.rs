@@ -47,7 +47,7 @@ pub use {
     snapshot_store::*, swarm_runner::*, sync_lock::*, vision_capture::*, voice::*, workspace::*,
 };
 
-pub use sparse_engram::{GroundedVerdictKind, SparseSearchHit};
+pub use sparse_engram::*;
 
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 use std::ffi::c_int;
@@ -116,10 +116,6 @@ use {
     lombok_macros::{Data, Getter, GetterMut, New},
     serde::{Deserialize, Serialize},
     serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty, to_value},
-    sparse_engram::{
-        AliasRouter, ComputeBackend, DataFormat, GroundedMemory, GroundedMemoryResult,
-        MemoryExchangeRecord, MemoryRecallHit, TextSparseRouter,
-    },
     tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 #[cfg(not(target_arch = "wasm32"))]

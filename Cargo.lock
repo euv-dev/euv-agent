@@ -562,9 +562,9 @@ dependencies = [
 
 [[package]]
 name = "euv"
-version = "0.73.35"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdf0347a23d650af83af4b3a173221fbbf0d70b427c3044c8e877eb68e3ed12a"
+checksum = "e0f2fa797e2ceddce7a8c7516c45955a6792eade49e3f1dd80682282b058ef8d"
 dependencies = [
  "console_error_panic_hook",
  "euv-core",
@@ -649,9 +649,9 @@ dependencies = [
 
 [[package]]
 name = "euv-automation"
-version = "0.73.35"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16483d67896a59710cd37bb4c05610225cb43e4379f5c118df49278d91781bc6"
+checksum = "00c79554589a6d1f6be4ef68e705b7649c61562e31088b31eba1bad295601ac1"
 dependencies = [
  "euv",
  "euv-ui",
@@ -664,9 +664,9 @@ dependencies = [
 
 [[package]]
 name = "euv-core"
-version = "0.73.35"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "482f1a1077c9d449ea54b8f477c88b3f1dcc8a56bb60348cdd0206b9f81a9e2a"
+checksum = "05642d4f1845ae67eae7c4f75bacdb4fc9213bbbef8d7c6459888336d613d43e"
 dependencies = [
  "js-sys",
  "lombok-macros 12.3.0",
@@ -680,9 +680,9 @@ dependencies = [
 
 [[package]]
 name = "euv-macros"
-version = "0.73.35"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a61ccdec04619fa83dbb34c0f6ac786d36c314fcef40b13b14d02e22a335036a"
+checksum = "74dd09c344db12064b4ea8520d449d9f06546c6dc5ba308cddcb13891eaedb81"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -691,9 +691,9 @@ dependencies = [
 
 [[package]]
 name = "euv-ui"
-version = "0.73.35"
+version = "0.73.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecfdb7614622f1a0f6a8512025fa663e17f2a3f3e6176c6824e785b8d74bd8ef"
+checksum = "46d5bd709007bb515a1233d64c6ee406710173cb5cc095601e3f6a607325bf72"
 dependencies = [
  "euv",
  "flate2",
@@ -1395,9 +1395,9 @@ dependencies = [
 
 [[package]]
 name = "lombok-macros"
-version = "13.0.0"
+version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df3b06aa667d595013f891a013bc0e869f20208932acfc9edd3c731b1649e7bb"
+checksum = "086e4db04c67990ec3aee239444a7f62ae2061ddbe148a5f49b4c085b13923a3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2231,11 +2231,11 @@ dependencies = [
 
 [[package]]
 name = "sparse-engram"
-version = "13.0.0"
+version = "14.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5e5aa3bfef6176daa7c3d5bbdc389e88ebc16d49ee1ae80dd036cbdb89e7859"
+checksum = "55229b7069856ed975eed3d15b9d461c2a00710a6bddfbc6ebe6b3bfa4ff511d"
 dependencies = [
- "lombok-macros 13.0.0",
+ "lombok-macros 14.0.0",
  "pollster",
  "wgpu",
 ]

@@ -168,6 +168,8 @@ fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-order");
     seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -177,7 +179,7 @@ fn terminal_log_rows_keep_newest_250_order_and_expand_collapse_interactions() {
         PermissionMode::Yolo,
     );
     let (mut app, state): (App, AgentClientState) =
-        AgentClientState::create_app_for_platform(spec).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let mut entries: Vec<LogEntry> = Vec::with_capacity(260);
     for index in 0..260 {
         entries.push(LogEntry::new(
@@ -228,6 +230,8 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-case");
     seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
     for query in [
         "  netWORK timeout  ",
         "workerABC",
@@ -246,7 +250,7 @@ fn terminal_log_search_preserves_case_insensitive_fields_and_id_matches() {
             PermissionMode::Yolo,
         );
         let (mut app, state): (App, AgentClientState) =
-            AgentClientState::create_app_for_platform(spec).unwrap();
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
         let entry: LogEntry = LogEntry::new(
             42,
             "12:34:56".to_string(),
@@ -276,6 +280,8 @@ fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("ux-parity-terminal-log-search");
     seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,
@@ -285,7 +291,7 @@ fn terminal_log_level_unicode_search_empty_and_clear_stay_consistent() {
         PermissionMode::Yolo,
     );
     let (mut app, state): (App, AgentClientState) =
-        AgentClientState::create_app_for_platform(spec).unwrap();
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
     let entries: Vec<LogEntry> = vec![
         LogEntry::new(
             0,

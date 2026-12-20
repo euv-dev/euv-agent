@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import collections
+import json
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
@@ -358,6 +360,9 @@ def make_agent_fixture(root: Path) -> None:
         edition = "2024"
         autotests = false
 
+        [lib]
+        crate-type = ["cdylib", "rlib"]
+
         [[bin]]
         name = "agent-bin"
         path = "src/main.rs"
@@ -373,17 +378,53 @@ def make_agent_fixture(root: Path) -> None:
         #[cfg(test)]
         mod tests {
             use super::*;
+            mod perf {
+                use super::*;
+                #[test]
+                fn latency_budget() {
+                    record("START", "app:perf", "app-serial");
+                    std::thread::sleep(std::time::Duration::from_millis(140));
+                    record("END", "app:perf", "app-serial");
+                }
+            }
+            fn record_isolated_env(item: &str) {
+                let home = std::env::var("HOME").unwrap_or_default();
+                let agent_home = std::env::var("EUV_AGENT_HOME").unwrap_or_default();
+                let xdg_cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_default();
+                let xdg_data = std::env::var("XDG_DATA_HOME").unwrap_or_default();
+                let tmpdir = std::env::var("TMPDIR").unwrap_or_default();
+                if let Ok(env_log) = std::env::var("WORKSPACE_APP_ENV_LOG") {
+                    use std::io::Write;
+                    let mut file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(env_log)
+                        .expect("open env log");
+                    file.write_all(
+                        format!("{item}\\t{}\\t{home}\\t{agent_home}\\t{xdg_cfg}\\t{xdg_data}\\t{tmpdir}\\n", std::process::id()).as_bytes(),
+                    )
+                    .expect("write env log");
+                }
+            }
             #[test]
             fn first() {
-                record("START", "app:first", "app");
-                std::thread::sleep(std::time::Duration::from_millis(140));
-                record("END", "app:first", "app");
+                record_isolated_env("app:first");
+                record("START", "app:first", "app-parallel");
+                std::thread::sleep(std::time::Duration::from_millis(180));
+                record("END", "app:first", "app-parallel");
             }
             #[test]
             fn second() {
-                record("START", "app:second", "app");
-                std::thread::sleep(std::time::Duration::from_millis(140));
-                record("END", "app:second", "app");
+                record_isolated_env("app:second");
+                record("START", "app:second", "app-parallel");
+                std::thread::sleep(std::time::Duration::from_millis(180));
+                record("END", "app:second", "app-parallel");
+            }
+            #[test]
+            #[ignore]
+            fn ignored() {
+                record("START", "app:ignored", "app-parallel");
+                record("END", "app:ignored", "app-parallel");
             }
         }
 
@@ -440,11 +481,35 @@ def make_agent_fixture(root: Path) -> None:
         #[cfg(test)]
         mod tests {
             use super::*;
-            #[test]
-            fn shared_state() {
-                record("START", "runtime:shared-state", "runtime");
-                std::thread::sleep(std::time::Duration::from_millis(140));
-                record("END", "runtime:shared-state", "runtime");
+            mod sandbox {
+                use super::*;
+                #[test]
+                fn env_mutation() {
+                    record("START", "runtime:sandbox", "runtime-serial");
+                    std::thread::sleep(std::time::Duration::from_millis(140));
+                    record("END", "runtime:sandbox", "runtime-serial");
+                }
+            }
+            mod voice {
+                use super::*;
+                #[test]
+                fn native_hook() {
+                    record("START", "runtime:voice", "runtime-serial");
+                    std::thread::sleep(std::time::Duration::from_millis(140));
+                    record("END", "runtime:voice", "runtime-serial");
+                }
+            }
+            mod ordinary {
+                use super::*;
+                fn parallel_test(item: &str) {
+                    record("START", item, "runtime-parallel");
+                    std::thread::sleep(std::time::Duration::from_millis(180));
+                    record("END", item, "runtime-parallel");
+                }
+                #[test]
+                fn parallel_a() { parallel_test("runtime:parallel-a"); }
+                #[test]
+                fn parallel_b() { parallel_test("runtime:parallel-b"); }
             }
         }
         ''' + RECORD_HELPER,
@@ -707,7 +772,7 @@ class WorkspaceSchedulerTests(unittest.TestCase):
         b_end = next(row[0] for row in b_events if row[1] == "END")
         self.assertTrue(a_start < b_end and b_start < a_end, "ordinary tests did not run in parallel")
 
-    def test_agent_scheduler_matches_lib_inventory_and_serializes_shared_state_packages(self) -> None:
+    def test_agent_scheduler_matches_lib_inventory_and_isolates_sharded_and_env_suites(self) -> None:
         make_agent_fixture(self.root)
         baseline_log = self.root / "baseline.log"
         baseline = run(
@@ -718,10 +783,14 @@ class WorkspaceSchedulerTests(unittest.TestCase):
         self.assertEqual(baseline.returncode, 0, baseline.stdout)
 
         scheduled_log = self.root / "scheduled.log"
+        env_log = self.root / "app-env.log"
+        scheduled_env = cargo_env(self.root, scheduled_log)
+        scheduled_env["WORKSPACE_APP_ENV_LOG"] = str(env_log)
+        parent_home = scheduled_env.get("HOME", "")
         scheduled = run(
             [sys.executable, "-B", str(SCHEDULER), "--test-threads", "4"],
             self.root,
-            cargo_env(self.root, scheduled_log),
+            scheduled_env,
         )
         self.assertEqual(scheduled.returncode, 0, scheduled.stdout)
         self.assertEqual(
@@ -731,7 +800,17 @@ class WorkspaceSchedulerTests(unittest.TestCase):
         )
         self.assertEqual(
             set(starts(scheduled_log)),
-            {"app:first", "app:second", "runtime:shared-state", "kernel:parallel-a", "kernel:parallel-b"},
+            {
+                "app:perf",
+                "app:first",
+                "app:second",
+                "runtime:sandbox",
+                "runtime:voice",
+                "runtime:parallel-a",
+                "runtime:parallel-b",
+                "kernel:parallel-a",
+                "kernel:parallel-b",
+            },
         )
 
         by_item: dict[str, list[tuple[int, str]]] = collections.defaultdict(list)
@@ -745,24 +824,56 @@ class WorkspaceSchedulerTests(unittest.TestCase):
             )
 
         groups = [
-            (*interval("app:first"), "app"),
-            (*interval("runtime:shared-state"), "runtime"),
+            (*interval("app:perf"), "app-serial"),
+            (*interval("app:first"), "app-parallel"),
+            (*interval("runtime:sandbox"), "runtime-serial"),
+            (*interval("runtime:parallel-a"), "runtime-parallel"),
             (*interval("kernel:parallel-a"), "ordinary"),
         ]
         for index, (start_a, end_a, group_a) in enumerate(groups):
             for start_b, end_b, group_b in groups[index + 1 :]:
                 self.assertTrue(end_a <= start_b or end_b <= start_a, f"{group_a} overlapped {group_b}")
+
         self.assertTrue(
-            interval("app:first")[1] <= interval("app:second")[0]
-            or interval("app:second")[1] <= interval("app:first")[0],
-            "app tests overlapped despite --test-threads=1",
+            interval("runtime:sandbox")[1] <= interval("runtime:voice")[0]
+            or interval("runtime:voice")[1] <= interval("runtime:sandbox")[0],
+            "env-mutating runtime tests overlapped despite --test-threads=1",
         )
+        self.assertLess(
+            interval("app:first")[0],
+            interval("app:second")[1],
+            "sharded app tests did not run in parallel",
+        )
+        self.assertLess(interval("app:second")[0], interval("app:first")[1])
+        self.assertLess(
+            interval("runtime:parallel-a")[0],
+            interval("runtime:parallel-b")[1],
+            "parallel runtime tests did not run in parallel",
+        )
+        self.assertLess(interval("runtime:parallel-b")[0], interval("runtime:parallel-a")[1])
         self.assertLess(
             interval("kernel:parallel-a")[0],
             interval("kernel:parallel-b")[1],
             "ordinary agent tests did not run in parallel",
         )
         self.assertLess(interval("kernel:parallel-b")[0], interval("kernel:parallel-a")[1])
+
+        env_rows = {
+            fields[0]: fields[1:]
+            for line in env_log.read_text(encoding="utf-8").splitlines()
+            for fields in [line.split("\t")]
+        }
+        self.assertEqual(set(env_rows), {"app:first", "app:second"})
+        first_pid, first_home, first_agent_home, first_cfg, first_data, first_tmp = env_rows["app:first"]
+        second_pid, second_home, second_agent_home, second_cfg, second_data, second_tmp = env_rows["app:second"]
+        self.assertNotEqual(first_pid, second_pid, "sharded app batches must run in separate OS processes")
+        self.assertNotEqual(first_home, parent_home)
+        self.assertNotEqual(second_home, parent_home)
+        self.assertNotEqual(first_home, second_home)
+        self.assertNotEqual(first_agent_home, second_agent_home)
+        self.assertNotEqual(first_cfg, second_cfg)
+        self.assertNotEqual(first_data, second_data)
+        self.assertNotEqual(first_tmp, second_tmp)
 
     def test_ambiguous_profiles_require_an_explicit_flavor(self) -> None:
         make_euv_fixture(self.root)
@@ -814,6 +925,52 @@ class WorkspaceSchedulerTests(unittest.TestCase):
         self.assertIn("performance:benchmark", starts(scheduled_log))
         self.assertIn("core:parallel-a", starts(scheduled_log))
         self.assertIn("core:parallel-b", starts(scheduled_log))
+
+    def test_parse_lib_test_executables_matches_cdylib_rlib_and_ignores_non_lib_targets(self) -> None:
+        helpers = runpy.run_path(str(SCHEDULER))
+        parse_lib_test_executables = helpers["parse_lib_test_executables"]
+        payload = "\n".join(
+            json.dumps(item)
+            for item in (
+                {
+                    "reason": "compiler-artifact",
+                    "target": {"name": "euv_agent_app", "kind": ["cdylib", "rlib"]},
+                    "profile": {"test": False},
+                    "executable": None,
+                },
+                {
+                    "reason": "compiler-artifact",
+                    "target": {"name": "agent-bin", "kind": ["bin"]},
+                    "profile": {"test": True},
+                    "executable": "/tmp/target/fast/deps/agent_bin-1234",
+                },
+                {
+                    "reason": "compiler-artifact",
+                    "target": {"name": "app-integration", "kind": ["test"]},
+                    "profile": {"test": True},
+                    "executable": "/tmp/target/fast/deps/app_integration-1234",
+                },
+                {
+                    "reason": "compiler-artifact",
+                    "target": {"name": "euv_agent_app", "kind": ["cdylib", "rlib"]},
+                    "profile": {"test": True},
+                    "executable": "/tmp/target/fast/deps/euv_agent_app-abcd",
+                },
+                {
+                    "reason": "compiler-artifact",
+                    "target": {"name": "plain_lib", "kind": ["lib"]},
+                    "profile": {"test": True},
+                    "executable": "/tmp/target/fast/deps/plain_lib-ef01",
+                },
+            )
+        )
+        self.assertEqual(
+            parse_lib_test_executables(payload),
+            [
+                "/tmp/target/fast/deps/euv_agent_app-abcd",
+                "/tmp/target/fast/deps/plain_lib-ef01",
+            ],
+        )
 
 
 if __name__ == "__main__":

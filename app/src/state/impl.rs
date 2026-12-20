@@ -2826,13 +2826,10 @@ impl AgentClientState {
             .any(|id: &String| id.as_str() == active_id.as_str());
         if threads.is_empty() {
             let _: String = self.create_new_thread();
-        } else if active_deleted {
-            if let Some(first) = threads.first() {
-                self.select_thread(first.get_id());
-            }
-        } else {
-            self.persist_threads_store();
+        } else if active_deleted && let Some(first) = threads.first() {
+            self.select_thread(first.get_id());
         }
+        self.persist_threads_store();
         removed_count
     }
 

@@ -192,6 +192,20 @@ class AgentGitHooksTests(unittest.TestCase):
         make_executable(self.bin_dir / "crate", script)
 
     def _install_cargo_stub(self) -> None:
+        fake_app = self.bin_dir / "fake-app-tests"
+        make_executable(
+            fake_app,
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "if [[ \"${1:-}\" == \"--list\" ]]; then\n"
+            "    printf 'tests::demo::test_ok: test\\n1 test, 0 benchmarks\\n'\n"
+            "    exit 0\n"
+            "fi\n"
+            "CMD=\"fake-app-tests $*\"\n"
+            'if [[ "${CHECK_INCREMENTAL:-}" == 1 && "${CARGO_INCREMENTAL:-}" != 0 ]]; then echo "incremental compilation enabled" >&2; exit 91; fi\n'
+            "printf '%s\\n' \"$CMD\" >> \"$STUB_LOG\"\n"
+            "if [[ -n \"${FAIL_PATTERN:-}\" && \"$CMD\" == *\"${FAIL_PATTERN}\"* ]]; then exit 1; fi\n",
+        )
         script = (
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
@@ -209,6 +223,9 @@ class AgentGitHooksTests(unittest.TestCase):
             "fi\n"
             "if [[ \"$*\" == *\"--target wasm32-unknown-unknown\"* ]]; then\n"
             "    if [[ \"${RUSTFLAGS:-}\" != '-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend=\"wasm_js\"' ]]; then exit 1; fi\n"
+            "fi\n"
+            "if [[ \"$*\" == *\"--no-run --message-format=json\"* ]]; then\n"
+            f"    printf '{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"euv_agent_app\",\"kind\":[\"lib\"]}},\"profile\":{{\"test\":true}},\"executable\":\"{fake_app}\"}}\\n'\n"
             "fi\n"
             "if [[ \"${FORMAT_MARKER:-0}\" == \"1\" && \"$*\" == \"fmt --all\" && -n \"${FORMAT_PATH:-}\" && -f \"$FORMAT_PATH\" ]]; then\n"
             "    if ! grep -Fq '// formatted-by-hook' \"$FORMAT_PATH\"; then\n"
@@ -492,8 +509,10 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-mobile-host-scripts.py",
             "ui_verify.py agent --agent-root . --suite quick",
             "cargo clippy --workspace --all-targets -- -D warnings",
-            "cargo test --profile fast -p euv-agent-app --lib -- --nocapture --test-threads=1",
-            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1",
+            "cargo test --profile fast -p euv-agent-app --lib --no-run --message-format=json",
+            "fake-app-tests --nocapture --test-threads=1 --exact tests::demo::test_ok",
+            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1 tests::sandbox:: tests::voice:: tests::voice_backends_cov:: tests::voice_installer_cov::",
+            "--skip tests::sandbox:: --skip tests::voice:: --skip tests::voice_backends_cov:: --skip tests::voice_installer_cov::",
             "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app -- --headless --software --workspace .",
             "crate coverage",
@@ -524,8 +543,10 @@ class AgentGitHooksTests(unittest.TestCase):
             "test-mobile-host-scripts.py",
             "ui_verify.py agent --agent-root . --suite quick",
             "cargo clippy --workspace --all-targets",
-            "cargo test --profile fast -p euv-agent-app --lib",
-            "cargo test --profile fast -p euv-agent-runtime --lib",
+            "cargo test --profile fast -p euv-agent-app --lib --no-run",
+            "fake-app-tests",
+            "cargo test --profile fast -p euv-agent-runtime --lib -- --nocapture --test-threads=1 tests::sandbox::",
+            "--skip tests::sandbox::",
             "cargo test --profile fast --workspace --exclude euv-agent-app --exclude euv-agent-runtime --lib",
             "cargo run --profile fast -p euv-agent-app",
             "crate coverage",

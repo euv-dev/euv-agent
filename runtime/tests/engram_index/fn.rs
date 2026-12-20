@@ -58,6 +58,21 @@ fn sparse_index_router_query_batch_returns_aligned_results_and_backend() {
         backend,
         SparseBackendKind::CpuSingle | SparseBackendKind::CpuMulti | SparseBackendKind::Gpu
     ));
+    assert_eq!(router.compute_mode(), SparseComputeMode::Auto);
+    let mut cpu_router: SparseIndexRouter =
+        SparseIndexRouter::with_compute_mode(SparseComputeMode::Cpu);
+    assert_eq!(cpu_router.compute_mode(), SparseComputeMode::Cpu);
+    cpu_router.upsert("doc-rust", "rust cargo clippy borrow checker ownership");
+    let (cpu_hits, cpu_backend): (Vec<Vec<SparseSearchHit>>, SparseBackendKind) =
+        cpu_router.query_batch(&["cargo clippy ownership"], 1, 2);
+    assert_eq!(cpu_backend, SparseBackendKind::CpuSingle);
+    assert_eq!(cpu_hits[0][0].get_id(), "doc-rust");
+    let single_router: SparseIndexRouter =
+        SparseIndexRouter::with_compute_mode(SparseComputeMode::CpuSingle);
+    assert_eq!(single_router.compute_mode(), SparseComputeMode::CpuSingle);
+    let gpu_router: SparseIndexRouter =
+        SparseIndexRouter::with_compute_mode(SparseComputeMode::Gpu);
+    assert_eq!(gpu_router.compute_mode(), SparseComputeMode::Gpu);
 }
 
 #[test]
@@ -266,6 +281,20 @@ fn palette_sparse_matcher_bilingual_cjk_and_english_queries() {
     let new_hits: Vec<SparseSearchHit> = matcher.match_query("清除新建", 2);
     assert!(!new_hits.is_empty());
     assert_eq!(new_hits[0].get_id(), "cmd-new");
+    let mut cpu_matcher: PaletteSparseMatcher =
+        PaletteSparseMatcher::with_compute_mode(SparseComputeMode::Cpu);
+    cpu_matcher.register(
+        "cmd-theme",
+        "Toggle Dark Theme",
+        "appearance color mode dark light",
+    );
+    let cpu_theme_hits: Vec<SparseSearchHit> = cpu_matcher.match_query("切换暗色主题", 2);
+    assert!(!cpu_theme_hits.is_empty());
+    assert_eq!(cpu_theme_hits[0].get_id(), "cmd-theme");
+    let mem_cpu: EngramMemoryIndex =
+        EngramMemoryIndex::with_config(BrainConfig::with_compute_mode(ComputeMode::Cpu))
+            .expect("valid brain config");
+    assert!(mem_cpu.is_empty());
 }
 
 #[test]
@@ -276,6 +305,9 @@ fn engram_index_public_types_are_send_and_sync() {
     {
     }
     assert_send_sync::<SparseBackendKind>();
+    assert_send_sync::<SparseComputeMode>();
+    assert_send_sync::<ComputeMode>();
+    assert_send_sync::<BrainConfig>();
     assert_send_sync::<SparseSearchHit>();
     assert_send_sync::<SparseIndexRouter>();
     assert_send_sync::<GroundedVerdictKind>();
