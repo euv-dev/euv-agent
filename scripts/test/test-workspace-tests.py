@@ -655,6 +655,7 @@ class WorkspaceSchedulerFailureTests(unittest.TestCase):
 
     def check_signal(self, requested: int) -> None:
         self.env["WORKSPACE_TEST_SCENARIO"] = "interrupt"
+        preexec = (lambda: signal.signal(requested, signal.SIG_DFL)) if os.name == "posix" else None
         process = subprocess.Popen(
             self.command(),
             cwd=self.root,
@@ -663,6 +664,7 @@ class WorkspaceSchedulerFailureTests(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             start_new_session=True,
+            preexec_fn=preexec,
         )
         try:
             deadline = time.monotonic() + 5

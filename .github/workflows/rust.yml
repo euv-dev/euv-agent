@@ -144,21 +144,47 @@ jobs:
           set -euo pipefail
           bash -n .githooks/pre-commit
           bash -n .githooks/commit-msg
-          pids=()
-          python3 -B scripts/test/test-githooks.py & pids+=($!)
-          python3 -B scripts/test/test-cache-cargo.py & pids+=($!)
-          python3 -B scripts/test/test-staged-snapshot.py & pids+=($!)
-          python3 -B scripts/test/test-workspace-tests.py & pids+=($!)
-          python3 -B scripts/test/test-package-version.py & pids+=($!)
-          python3 -B scripts/test/test-android-cargo.py & pids+=($!)
-          python3 -B scripts/test/test-mobile-host-scripts.py & pids+=($!)
-          status=0
-          for pid in "${pids[@]}"; do
-            if ! wait "$pid"; then
-              status=1
-            fi
-          done
-          exit "$status"
+          python3 -B - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import shlex
+          import subprocess
+          import sys
+
+          commands = (
+              "python3 -B scripts/test/test-githooks.py",
+              "python3 -B scripts/test/test-cache-cargo.py",
+              "python3 -B scripts/test/test-staged-snapshot.py",
+              "python3 -B scripts/test/test-workspace-tests.py",
+              "python3 -B scripts/test/test-package-version.py",
+              "python3 -B scripts/test/test-android-cargo.py",
+              "python3 -B scripts/test/test-mobile-host-scripts.py",
+          )
+
+          def run_one(command: str) -> tuple[str, int, str]:
+              proc = subprocess.run(
+                  shlex.split(command),
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  check=False,
+              )
+              return command, proc.returncode, proc.stdout
+
+          with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+              results = list(pool.map(run_one, commands))
+
+          failed = False
+          for command, returncode, output in results:
+              print(f"=== {command} (exit={returncode}) ===", flush=True)
+              if output:
+                  sys.stdout.write(output)
+                  if not output.endswith("\n"):
+                      sys.stdout.write("\n")
+                  sys.stdout.flush()
+              if returncode != 0:
+                  failed = True
+          raise SystemExit(1 if failed else 0)
+          PY
       - name: verify agent ui and interaction scenarios
         timeout-minutes: 20
         run: python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick --json-out target/ui/quick.json --timeout 900
