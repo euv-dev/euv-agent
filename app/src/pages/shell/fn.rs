@@ -5207,20 +5207,21 @@ pub(crate) fn mount_workspace_header(
     let handle_hdr_vis: SceneHandle = ctx_hdr.get_scene().clone();
     let is_mobile_platform: bool = state.active_device_platform().is_mobile();
     if !is_mobile_platform {
-        let last_hdr_click_ms: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let last_hdr_click_at: Rc<Cell<Option<MonotonicInstant>>> = Rc::new(Cell::new(None));
         ctx_hdr.on_click(header_row, move |ev: &Event| {
             let target: NodeId = ev.get_target();
             if target != header_row && target != left_group {
-                last_hdr_click_ms.set(0);
+                last_hdr_click_at.set(None);
                 return;
             }
-            let now_ms: u64 = current_epoch_ms();
-            let prev_ms: u64 = last_hdr_click_ms.get();
-            if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 380 {
-                last_hdr_click_ms.set(0);
+            let now: MonotonicInstant = MonotonicInstant::now();
+            if let Some(prev) = last_hdr_click_at.get()
+                && prev.elapsed_ms() <= 380.0
+            {
+                last_hdr_click_at.set(None);
                 Context::request_toggle_window_maximize();
             } else {
-                last_hdr_click_ms.set(now_ms);
+                last_hdr_click_at.set(Some(now));
             }
         });
     }
@@ -6751,7 +6752,7 @@ where
     let dragging: Signal<bool> = Signal::new(false);
     let drag_start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
     let drag_start_w: Rc<Cell<f32>> = Rc::new(Cell::new(default_w));
-    let last_click_ms: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let last_click_at: Rc<Cell<Option<MonotonicInstant>>> = Rc::new(Cell::new(None));
     let on_commit_rc: Rc<PersistFn> = Rc::new(on_commit);
     let gutter_style = move || -> Style {
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -6814,13 +6815,15 @@ where
     };
     let start_x_down: Rc<Cell<f32>> = Rc::clone(&drag_start_x);
     let start_w_down: Rc<Cell<f32>> = Rc::clone(&drag_start_w);
-    let click_ts: Rc<Cell<u64>> = Rc::clone(&last_click_ms);
+    let click_ts: Rc<Cell<Option<MonotonicInstant>>> = Rc::clone(&last_click_at);
     let commit_reset: Rc<PersistFn> = Rc::clone(&on_commit_rc);
     let on_down = move |ev: &Event| {
         if let EventKind::PointerDown(pt) = ev.get_kind() {
-            let now_ms: u64 = current_epoch_ms();
-            let prev_ms: u64 = click_ts.replace(now_ms);
-            if prev_ms > 0 && now_ms.saturating_sub(prev_ms) <= 360 {
+            let now: MonotonicInstant = MonotonicInstant::now();
+            let prev_opt: Option<MonotonicInstant> = click_ts.replace(Some(now));
+            if let Some(prev) = prev_opt
+                && prev.elapsed_ms() <= 360.0
+            {
                 let reset_val: f32 = default_w.clamp(min_w, max_w);
                 let _: bool = width_sig.set_if_changed(reset_val);
                 commit_reset(reset_val);

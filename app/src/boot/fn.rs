@@ -102,11 +102,8 @@ pub(crate) fn create_agent_app_with_viewport(
     } else {
         1.0
     };
-    let prefer_direct_gpu: bool = headless
-        || cfg!(target_os = "macos")
-        || cfg!(target_arch = "wasm32")
-        || cfg!(target_os = "windows")
-        || cfg!(target_os = "linux");
+    let host_platform: PlatformKind = PlatformKind::current();
+    let prefer_direct_gpu: bool = headless || host_platform.is_desktop() || host_platform.is_web();
     let render_cfg: RenderConfig = default_agent_render_config(mode, prefer_direct_gpu);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
@@ -347,7 +344,7 @@ pub(crate) fn create_agent_app_for_mobile_host(
 ) -> Result<(App, AgentClientState), PlatformError> {
     PanicForensicsRecord::install_hook();
     let workspace_root: PathBuf = resolve_mobile_workspace_root();
-    let mobile_home: Option<PathBuf> = if cfg!(any(target_os = "android", target_os = "ios")) {
+    let mobile_home: Option<PathBuf> = if PlatformKind::current().is_mobile() {
         AgentConfigStore::resolve_persistent_home_dir().or_else(|| Some(workspace_root.clone()))
     } else {
         AgentConfigStore::resolve_persistent_home_dir()
@@ -396,20 +393,7 @@ pub(crate) fn create_agent_app_for_mobile_host(
             },
         );
         #[cfg(not(target_os = "android"))]
-        VoiceEngineHandle::register_platform_audio_output_route_hooks(
-            None,
-            Some(Arc::new(|route: AudioOutputRoute| {
-                if SystemCapabilities::dispatch_native_action(
-                    NATIVE_ACTION_SET_AUDIO_ROUTE,
-                    route.as_wire_str(),
-                    "",
-                ) {
-                    Some(route)
-                } else {
-                    None
-                }
-            })),
-        );
+        AgentClientState::wire_platform_audio_bridge();
     }
     Ok((app, state))
 }

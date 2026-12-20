@@ -1372,6 +1372,41 @@ fn find_composer_send_button(
     }
 }
 
+/// Paints the crisp upward arrow glyph inside the circular composer Send button using `color`.
+///
+/// # Arguments
+///
+/// - `Rect` - Logical canvas bounds of the Send button icon slot.
+/// - `&mut DisplayList` - Target frame display list receiving vector line commands.
+/// - `Color` - Foreground stroke color matching the active enabled or disabled button surface.
+fn draw_composer_send_arrow(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let w: f32 = bounds.get_width().max(8.0);
+    let h: f32 = bounds.get_height().max(8.0);
+    let side: f32 = w.min(h);
+    let ox: f32 = bounds.get_x() + (w - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (h - side) * 0.5;
+    let u: f32 = side / 16.0;
+    let sw: f32 = (side * 0.13).clamp(1.5, 2.2);
+    dl.push(DrawCommand::Line {
+        from: Point::new(ox + 8.0 * u, oy + 12.8 * u),
+        to: Point::new(ox + 8.0 * u, oy + 3.6 * u),
+        color,
+        width: sw,
+    });
+    dl.push(DrawCommand::Line {
+        from: Point::new(ox + 4.0 * u, oy + 7.6 * u),
+        to: Point::new(ox + 8.0 * u, oy + 3.4 * u),
+        color,
+        width: sw,
+    });
+    dl.push(DrawCommand::Line {
+        from: Point::new(ox + 12.0 * u, oy + 7.6 * u),
+        to: Point::new(ox + 8.0 * u, oy + 3.4 * u),
+        color,
+        width: sw,
+    });
+}
+
 /// Marks every node subtree in `nodes` as reactively theme-owned inside the current scene tree.
 ///
 /// # Arguments
@@ -9383,7 +9418,7 @@ fn mount_composer_plus_menu(
         tokens,
         Rc::new(move || {
             let _: bool = menu_open_sig.set_if_changed(false);
-            if cfg!(any(target_os = "android", target_os = "ios")) {
+            if PlatformKind::current().is_mobile() {
                 st_att.pick_attachment_file_native();
             } else {
                 st_att.open_attach_file_sheet();
@@ -12671,32 +12706,56 @@ pub(crate) fn render_chat_panel(
                 let is_streaming_now: bool = stream_sig_btn.get();
                 let has_text: bool = !draft_sig_btn.get().trim().is_empty();
                 let cur_pal: ThemePalette = cur_tok.get_palette();
-                let enabled_bg: Color = cur_pal.surface(SurfaceRole::Primary).get_bg();
+                let cur_geo: ThemeGeometry = cur_tok.get_geometry();
+                let primary_surf: SurfaceColors = cur_pal.surface(SurfaceRole::Primary);
+                let enabled_bg: Color = primary_surf.get_bg();
+                let enabled_fg: Color = primary_surf.get_fg();
                 let disabled_bg: Color = cur_pal.get_muted();
+                let disabled_fg: Color = cur_pal.get_muted_foreground();
+                let disabled_border: Border =
+                    Border::new(cur_geo.get_border_width().max(1.0), cur_pal.get_border());
+                let no_border: Border = Border::new(0.0, COLOR_TRANSPARENT);
+                let icon_fg: Color = if has_text { enabled_fg } else { disabled_fg };
                 scene_send_btn.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(btn_id) =
                             find_composer_send_button(tree, composer, pill_opt, is_streaming_now)
-                            && let Some(btn_node) = tree.get_node_mut(btn_id)
                         {
-                            let paint: &mut PaintStyle = btn_node.get_mut_style().get_mut_paint();
-                            if has_text {
-                                let _: &mut PaintStyle = paint
-                                    .set_background(Some(enabled_bg))
-                                    .set_opacity(1.0)
-                                    .set_cursor(CursorIcon::Pointer)
-                                    .set_pointer_events(PointerEvents::Auto);
-                            } else {
-                                let _: &mut PaintStyle = paint
-                                    .set_background(Some(disabled_bg))
-                                    .set_opacity(0.45)
-                                    .set_cursor(CursorIcon::Default)
-                                    .set_pointer_events(PointerEvents::None);
+                            let icon_id_opt: Option<NodeId> = tree.children_iter(btn_id).next();
+                            if let Some(btn_node) = tree.get_node_mut(btn_id) {
+                                let paint: &mut PaintStyle =
+                                    btn_node.get_mut_style().get_mut_paint();
+                                if has_text {
+                                    let _: &mut PaintStyle = paint
+                                        .set_background(Some(enabled_bg))
+                                        .set_border(no_border)
+                                        .set_opacity(1.0)
+                                        .set_cursor(CursorIcon::Pointer)
+                                        .set_pointer_events(PointerEvents::Auto);
+                                } else {
+                                    let _: &mut PaintStyle = paint
+                                        .set_background(Some(disabled_bg))
+                                        .set_border(disabled_border)
+                                        .set_opacity(1.0)
+                                        .set_cursor(CursorIcon::Default)
+                                        .set_pointer_events(PointerEvents::None);
+                                }
+                                if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
+                                    let _: &mut A11yProps = a11y.set_disabled(!has_text);
+                                }
+                                tree.mark_dirty(btn_id, DIRTY_PAINT);
                             }
-                            if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
-                                let _: &mut A11yProps = a11y.set_disabled(!has_text);
+                            if let Some(icon_id) = icon_id_opt
+                                && let Some(icon_node) = tree.get_node_mut(icon_id)
+                            {
+                                let painter: CanvasDrawCallback = Rc::new(RefCell::new(
+                                    move |bounds: Rect, dl: &mut DisplayList| {
+                                        draw_composer_send_arrow(bounds, dl, icon_fg);
+                                    },
+                                ));
+                                let _: &mut SceneNode = icon_node.set_canvas_painter(Some(painter));
+                                tree.mark_dirty(icon_id, DIRTY_PAINT);
                             }
-                            tree.mark_dirty(btn_id, DIRTY_PAINT);
                         }
                     },
                     (),
@@ -14172,9 +14231,13 @@ pub(crate) fn render_chat_panel(
                         measured_dock_h,
                         prev_content_h,
                     ));
+                    let has_chat_content_now: bool =
+                        !st_hdr_geom.get_chat_messages().get_untracked().is_empty()
+                            || st_hdr_geom.get_composer_streaming().get_untracked();
                     let dyn_input_focused: bool =
                         kb_vis && is_dynamic_stream_input_focused(tree, stream_scroll_node);
-                    if (kb_vis || bottom_spacer_grew)
+                    if has_chat_content_now
+                        && (kb_vis || bottom_spacer_grew)
                         && stick_for_spacer.get()
                         && !dyn_input_focused
                     {
@@ -14251,6 +14314,14 @@ pub(crate) fn render_chat_panel(
                 || live_dyn_len > 0;
             if !has_content {
                 let _: bool = has_unread_below_sig.set_if_changed(false);
+                if content_changed {
+                    handle_scroll.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_scroll_offset(stream_scroll_node, Point::new(0.0, 0.0));
+                        },
+                        (),
+                    );
+                }
                 return;
             }
             let mut next_unread: bool = false;

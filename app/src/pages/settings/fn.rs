@@ -3569,7 +3569,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
         };
         let mut action_nodes: Vec<NodeId> = Vec::new();
         let show_grant: bool = !survives
-            && (cfg!(target_os = "android")
+            && (PlatformKind::current() == PlatformKind::Android
                 || st_card.active_device_platform() == DevicePlatform::Android);
         if show_grant {
             let st_grant: AgentClientState = st_card.clone();

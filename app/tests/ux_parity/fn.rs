@@ -2846,3 +2846,292 @@ fn popover_motion_history_subtrees_and_explorer_selection_coverage() {
     let _: FrameStats = app.step_frame().unwrap();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn explorer_large_2000_line_file_mounts_virtualized_code_block_fast_with_zero_blur() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-explorer-2000-lines-v071");
+    seed_sample_workspace(&ws);
+    let mut big_src: String = String::with_capacity(2000 * 48);
+    for idx in 1..=2000_usize {
+        big_src.push_str(&format!(
+            "pub fn line_{idx:04}(val: usize) -> usize {{ val + {idx} }}\n"
+        ));
+    }
+    fs::write(ws.join("src/large_2000.rs"), &big_src).unwrap();
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: bool = state.get_right_pane_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    if !state.get_expanded_dirs().get_untracked().contains("src") {
+        state.toggle_tree_dir("src");
+    }
+    let _: FrameStats = app.step_frame().unwrap();
+    let mount_start: MonotonicInstant = MonotonicInstant::now();
+    assert!(ux_invoke_click_by_exact_text(&app, "large_2000.rs"));
+    let mount_ms: f64 = mount_start.elapsed_ms();
+    assert!(
+        mount_ms < 50.0,
+        "2000-line virtualized EuvCodeBlock mount must finish in <50ms, took {mount_ms:.2}ms"
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let preview: FilePreviewPayload = state
+        .get_file_preview()
+        .get_untracked()
+        .expect("clicking large_2000.rs must open FilePreviewPayload");
+    assert_eq!(preview.get_line_count(), 2000);
+    assert!(ux_scene_contains_text(&app, "line_0001"));
+    let (alive_count, blurred_shadows): (usize, usize) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (usize, usize) {
+            let mut alive: usize = 0;
+            let mut blurred: usize = 0;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                alive += 1;
+                if let Some(shadow) = node.style_ref().get_paint().box_shadow()
+                    && shadow.get_blur_radius() > 0.0
+                {
+                    blurred += 1;
+                }
+            }
+            (alive, blurred)
+        },
+        (0, 0),
+    );
+    assert_eq!(blurred_shadows, 0);
+    assert!(
+        alive_count < 2_500,
+        "virtualized 2000-line EuvCodeBlock must stay bounded (<2500 live nodes), got {alive_count}"
+    );
+    let slider_bounds: Option<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let is_slider: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Slider);
+                if is_slider {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(b) = tree.node_screen_bounds(nid)
+                        && b.get_width() > 0.0
+                        && b.get_height() > 0.0
+                    {
+                        return Some((nid, b));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some((gutter_id, _)) = slider_bounds {
+        let down_cb_opt: Option<EventHandler> = app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<EventHandler> {
+                tree.get_node(gutter_id).and_then(|n: &SceneNode| {
+                    n.get_handlers()
+                        .handler_for(&EventKind::PointerDown(Point::default()))
+                })
+            },
+            None,
+        );
+        if let Some(down_cb) = down_cb_opt {
+            let ev: Event = Event::new(gutter_id, EventKind::PointerDown(Point::new(4.0, 200.0)));
+            down_cb.borrow_mut()(&ev);
+            down_cb.borrow_mut()(&ev);
+            down_cb.borrow_mut()(&ev);
+            sleep(Duration::from_millis(380));
+            down_cb.borrow_mut()(&ev);
+        }
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn mobile_360x800_empty_chat_hero_unclipped_and_light_disabled_send_crisp() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-hero-and-send");
+    seed_sample_workspace(&ws);
+    let safe_insets: SafeAreaInsets = SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0);
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        360,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(3.0);
+    spec.set_safe_area(safe_insets);
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(ws.join("isolated-home")))
+            .unwrap();
+    state.set_ui_locale(AppLocale::En);
+    state.set_theme_mode_preference(ThemeModePreference::Light, false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    for _ in 0..4 {
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let (_, hdr_btn_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT)
+            .expect("mobile header New Chat button must be visible");
+    let hdr_btn_bottom: f32 = hdr_btn_rect.get_y() + hdr_btn_rect.get_height();
+    let (expected_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+        compute_workspace_header_geometry_for_platform(
+            Size::new(360.0, 800.0),
+            safe_insets,
+            WorkspaceViewportMode::Mobile,
+            false,
+            PlatformKind::Android,
+        );
+    let top_header_bottom: f32 = hdr_btn_bottom.max(expected_hdr_h);
+    let (_, hero_rect): (NodeId, Rect) = find_visible_text_bounds(&app, CHAT_WELCOME_HEADLINE)
+        .expect("empty chat hero headline must be visible on 360x800 mobile");
+    assert!(
+        hero_rect.get_y() >= top_header_bottom,
+        "hero heading top ({}) must stay >= mobile top header bottom ({})",
+        hero_rect.get_y(),
+        top_header_bottom
+    );
+    let scroll_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| -> f32 {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_label() == t(AppLocale::En, I18N_KEY_CHAT_A11Y_STREAM_SCROLL)
+                }) {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    return tree
+                        .get_node(nid)
+                        .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                        .unwrap_or(-1.0);
+                }
+            }
+            -1.0
+        },
+        -1.0,
+    );
+    assert!(
+        scroll_y.abs() <= 0.5,
+        "empty chat scroll_y must remain 0.0 on mobile boot, got {scroll_y}"
+    );
+    let light_tok: ThemeTokens = state.get_theme().get_tokens().get();
+    let light_pal: ThemePalette = light_tok.get_palette();
+    let (send_id, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Send")
+        .expect("composer Send button must be mounted");
+    let (dis_bg, dis_border, dis_opacity, dis_disabled, dis_cb): (
+        Option<Color>,
+        Border,
+        f32,
+        bool,
+        Option<CanvasDrawCallback>,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (Option<Color>, Border, f32, bool, Option<CanvasDrawCallback>) {
+            let btn: &SceneNode = tree.get_node(send_id).expect("send node alive");
+            let paint: PaintStyle = btn.style_ref().get_paint();
+            let is_dis: bool = btn
+                .a11y_props_ref()
+                .is_some_and(|a: &A11yProps| a.get_disabled());
+            let cb: Option<CanvasDrawCallback> = tree
+                .children_iter(send_id)
+                .next()
+                .and_then(|cid: NodeId| tree.get_node(cid))
+                .and_then(|cn: &SceneNode| cn.canvas_callback());
+            (
+                paint.background_color(),
+                paint.get_border(),
+                paint.get_opacity(),
+                is_dis,
+                cb,
+            )
+        },
+        (None, Border::default(), 0.0, false, None),
+    );
+    assert!(dis_disabled);
+    assert_eq!(dis_bg, Some(light_pal.get_muted()));
+    assert!(dis_border.get_width() >= 1.0);
+    assert_eq!(dis_border.get_color(), light_pal.get_border());
+    assert!(dis_opacity >= 0.99);
+    let mut dis_dl: DisplayList = DisplayList::default();
+    let dis_painter: CanvasDrawCallback = dis_cb.expect("disabled send icon canvas callback");
+    dis_painter.borrow_mut()(Rect::new(0.0, 0.0, 15.0, 15.0), &mut dis_dl);
+    let dis_line_colors: Vec<Color> = dis_dl
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::Line { color, .. } => Some(*color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dis_line_colors.len(), 3);
+    assert!(
+        dis_line_colors
+            .iter()
+            .all(|c: &Color| *c == light_pal.get_muted_foreground())
+    );
+
+    let _: bool = state.get_composer_draft().set("Build it".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let primary_surf: SurfaceColors = light_pal.surface(SurfaceRole::Primary);
+    let (en_bg, en_border, en_disabled, en_cb): (
+        Option<Color>,
+        Border,
+        bool,
+        Option<CanvasDrawCallback>,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (Option<Color>, Border, bool, Option<CanvasDrawCallback>) {
+            let btn: &SceneNode = tree.get_node(send_id).expect("send node alive");
+            let paint: PaintStyle = btn.style_ref().get_paint();
+            let is_dis: bool = btn
+                .a11y_props_ref()
+                .is_some_and(|a: &A11yProps| a.get_disabled());
+            let cb: Option<CanvasDrawCallback> = tree
+                .children_iter(send_id)
+                .next()
+                .and_then(|cid: NodeId| tree.get_node(cid))
+                .and_then(|cn: &SceneNode| cn.canvas_callback());
+            (paint.background_color(), paint.get_border(), is_dis, cb)
+        },
+        (None, Border::default(), true, None),
+    );
+    assert!(!en_disabled);
+    assert_eq!(en_bg, Some(primary_surf.get_bg()));
+    assert!(en_border.get_width() <= 0.01);
+    let mut en_dl: DisplayList = DisplayList::default();
+    let en_painter: CanvasDrawCallback = en_cb.expect("enabled send icon canvas callback");
+    en_painter.borrow_mut()(Rect::new(0.0, 0.0, 15.0, 15.0), &mut en_dl);
+    let en_line_colors: Vec<Color> = en_dl
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::Line { color, .. } => Some(*color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(en_line_colors.len(), 3);
+    assert!(
+        en_line_colors
+            .iter()
+            .all(|c: &Color| *c == primary_surf.get_fg())
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
