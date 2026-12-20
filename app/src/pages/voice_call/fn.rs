@@ -1535,7 +1535,7 @@ pub(crate) fn render_voice_call_overlay(
     let dl_label_busy: Rc<Cell<bool>> = Rc::new(Cell::new(init_dl_busy));
     let cb_min: VoiceCallActionHandler = Rc::clone(&on_minimize);
     let (minimize_btn, minimize_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-        VCALL_A11Y_MINIMIZE,
+        t(init_loc, I18N_KEY_VOICE_CALL_A11Y_MINIMIZE),
         (VCALL_MINIMIZE_BTN_PX, VCALL_MINIMIZE_ICON_PX),
         (false, false),
         init_tok,
@@ -1597,7 +1597,7 @@ pub(crate) fn render_voice_call_overlay(
         row {
             style: status_pill_style
             role: A11yRole::Text
-            a11y_label: VCALL_A11Y_STATUS_BADGE.to_string()
+            a11y_label: t(init_loc, I18N_KEY_VOICE_CALL_A11Y_STATUS_BADGE).to_string()
             { status_dot }
             { status_text_node }
         }
@@ -1638,12 +1638,12 @@ pub(crate) fn render_voice_call_overlay(
             VCALL_LOGO_CARD_RADIUS_PX
         },
         VCALL_LOGO_CARD_PX,
-        VCALL_A11Y_APP_LOGO,
+        t(init_loc, I18N_KEY_VOICE_CALL_A11Y_APP_LOGO),
     );
     let resolved_title: String = if caller_title.trim().is_empty() {
         VCALL_TITLE.to_string()
     } else {
-        caller_title
+        I18nLabels::default_thread_title(init_loc, &caller_title)
     };
     let title_style: Style = style! {
         Text::Size(Length::Number(18.0))
@@ -1670,7 +1670,7 @@ pub(crate) fn render_voice_call_overlay(
         text {
             style: timer_style
             role: A11yRole::Text
-            a11y_label: VCALL_A11Y_TIMER.to_string()
+            a11y_label: t(init_loc, I18N_KEY_VOICE_CALL_A11Y_TIMER).to_string()
             { init_timer_text.clone() }
         }
     };
@@ -1706,7 +1706,7 @@ pub(crate) fn render_voice_call_overlay(
         canvas {
             style: orb_canvas_style
             role: A11yRole::Image
-            a11y_label: VCALL_A11Y_ORB.to_string()
+            a11y_label: t(init_loc, I18N_KEY_VOICE_CALL_A11Y_ORB).to_string()
             painter: paint_orb
         }
     };
@@ -1802,7 +1802,7 @@ pub(crate) fn render_voice_call_overlay(
     };
     let cb_speaker: VoiceCallActionHandler = Rc::clone(&on_speaker);
     let (speaker_btn, speaker_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-        VCALL_A11Y_SPEAKER,
+        t(init_loc, I18N_KEY_VOICE_CALL_A11Y_SPEAKER),
         (VCALL_ACTION_BTN_PX, VCALL_ACTION_ICON_PX),
         (false, init_route_active),
         init_tok,
@@ -1827,7 +1827,7 @@ pub(crate) fn render_voice_call_overlay(
     );
     let cb_end: VoiceCallActionHandler = Rc::clone(&on_end);
     let (hangup_btn, hangup_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-        VCALL_A11Y_END_CALL,
+        t(init_loc, I18N_KEY_VOICE_CALL_A11Y_END_CALL),
         (VCALL_ACTION_BTN_PX, VCALL_ACTION_ICON_PX),
         (true, false),
         init_tok,
@@ -1844,7 +1844,7 @@ pub(crate) fn render_voice_call_overlay(
     );
     let cb_mute: VoiceCallActionHandler = Rc::clone(&on_mute);
     let (mute_btn, mute_icon_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-        VCALL_A11Y_MUTE,
+        t(init_loc, I18N_KEY_VOICE_CALL_A11Y_MUTE),
         (VCALL_ACTION_BTN_PX, VCALL_ACTION_ICON_PX),
         (false, init_muted),
         init_tok,
@@ -1953,7 +1953,7 @@ pub(crate) fn render_voice_call_overlay(
         column {
             style: root_style
             role: A11yRole::Group
-            a11y_label: VCALL_OVERLAY_A11Y.to_string()
+            a11y_label: t(init_loc, I18N_KEY_VOICE_CALL_A11Y_OVERLAY).to_string()
             { top_zone }
             { center_zone }
             { bottom_dock }
@@ -2512,11 +2512,13 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             .set_top(Some(saved_top))
             .set_right(None);
     }
+    let pill_loc_sig: Signal<AppLocale> = state.get_active_locale();
+    let init_pill_loc: AppLocale = pill_loc_sig.get_untracked();
     let pill: NodeId = view! {
         portal {
             style: stack_style
             role: A11yRole::Group
-            a11y_label: VCALL_A11Y_MINI_PILL.to_string()
+            a11y_label: t(init_pill_loc, I18N_KEY_VOICE_CALL_A11Y_MINI_PILL).to_string()
         }
     };
     let st_items: AgentClientState = state.clone();
@@ -2525,13 +2527,13 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let drag_active_items: Rc<Cell<bool>> = Rc::clone(&drag_active);
     let drag_start_pt_items: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_pt);
     let drag_start_origin_items: Rc<Cell<(f32, f32)>> = Rc::clone(&drag_start_origin);
-    let pill_loc_sig: Signal<AppLocale> = state.get_active_locale();
     ctx.bind_children_keyed(
         pill,
         move || minimized_ids_sig.get(),
         |tid: &String| tid.clone(),
         move |tid: String| -> NodeId {
             let item_ctx: Context = Context::current();
+            let item_loc: AppLocale = pill_loc_sig.get_untracked();
             let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
             let pal: ThemePalette = cur_tok.get_palette();
             let geo: ThemeGeometry = cur_tok.get_geometry();
@@ -2559,7 +2561,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 VCALL_MINI_LOGO_PX,
                 7.0,
                 VCALL_MINI_LOGO_PX,
-                VCALL_A11Y_APP_LOGO,
+                t(item_loc, I18N_KEY_VOICE_CALL_A11Y_APP_LOGO),
             );
             let dot_style: Style = style! {
                 Width::Size(Length::Number(7.0))
@@ -2620,7 +2622,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 row {
                     style: restore_btn_style
                     role: A11yRole::Button
-                    a11y_label: VCALL_A11Y_MINI_PILL.to_string()
+                    a11y_label: t(item_loc, I18N_KEY_VOICE_CALL_A11Y_MINI_PILL).to_string()
                     on_click: move |_: &Event| {
                         if suppress_click_cb.replace(false) {
                             return;
@@ -2779,7 +2781,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             let tid_mute_click: String = thread_id.clone();
             let st_mute: AgentClientState = st_items.clone();
             let (mini_mute_btn, mini_mute_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-                VCALL_A11Y_MINI_MUTE,
+                t(item_loc, I18N_KEY_VOICE_CALL_A11Y_MINI_MUTE),
                 (VCALL_MINI_BTN_PX, VCALL_MINI_ICON_PX),
                 (false, init_muted),
                 cur_tok,
@@ -2808,7 +2810,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             let tid_end_click: String = thread_id.clone();
             let st_end: AgentClientState = st_items.clone();
             let (mini_end_btn, mini_end_canvas): (NodeId, NodeId) = mount_stable_circle_btn(
-                VCALL_A11Y_MINI_END,
+                t(item_loc, I18N_KEY_VOICE_CALL_A11Y_MINI_END),
                 (VCALL_MINI_BTN_PX, VCALL_MINI_ICON_PX),
                 (true, false),
                 cur_tok,
@@ -2865,14 +2867,14 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                     s.get_thread_id() == &tid_watch
                                 })?;
                             let raw_title: &str = session.get_thread_title().trim();
-                            let title_src: &str = if raw_title.is_empty() {
-                                fallback_title
+                            let title_resolved: String = if raw_title.is_empty() {
+                                fallback_title.to_string()
                             } else {
-                                raw_title
+                                I18nLabels::default_thread_title(live_loc, raw_title)
                             };
                             Some((
                                 format_voice_call_elapsed(session.get_elapsed_secs()),
-                                format_session_badge_label(title_src),
+                                format_session_badge_label(title_resolved.as_str()),
                                 session.get_muted(),
                             ))
                         });

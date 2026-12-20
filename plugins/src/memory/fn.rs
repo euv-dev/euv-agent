@@ -265,7 +265,7 @@ pub(crate) fn hydrate_engram_index(
     }
     let sidecar: PathBuf = engram_sidecar_path(storage_path);
     if let Ok(bytes) = fs::read(&sidecar)
-        && let Some(restored) = EngramMemoryIndex::from_bytes(&bytes)
+        && let Ok(restored) = EngramMemoryIndex::from_bytes(&bytes)
         && !restored.is_empty()
     {
         return restored;
@@ -308,7 +308,7 @@ pub(crate) fn save_engram_sidecar_best_effort(storage_path: &Path, index: &Engra
         }
         return;
     }
-    let bytes: Vec<u8> = index.to_bytes();
+    let bytes: Vec<u8> = index.to_bytes().unwrap_or_default();
     if !bytes.is_empty() {
         let _: bool = AgentConfigStore::write_file_atomically(&sidecar, &bytes, None, true).is_ok();
     }

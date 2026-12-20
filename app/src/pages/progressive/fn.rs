@@ -459,10 +459,14 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 let meta_line: String = if srv.get_env_keys().is_empty() {
                     srv.get_source_path().clone()
                 } else {
-                    format!(
-                        "env: {} · {}",
-                        srv.get_env_keys().join(", "),
-                        srv.get_source_path()
+                    let env_joined: String = srv.get_env_keys().join(", ");
+                    t_replace(
+                        prog_loc,
+                        I18N_KEY_PROGRESSIVE_ENV_PREFIX,
+                        &[
+                            (I18N_PH_VALUE, env_joined.as_str()),
+                            (I18N_PH_DETAIL, srv.get_source_path().as_str()),
+                        ],
                     )
                 };
                 let tr_badge: NodeId = view! {

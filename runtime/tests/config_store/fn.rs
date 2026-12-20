@@ -234,3 +234,111 @@ fn load_client_config_bundle_imports_legacy_subagents_when_existing_config_is_em
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn write_file_atomically_and_backup_swap_commit_and_rollback_preserve_data() {
+    let dir: PathBuf = make_temp_dir("config-store-backup-swap");
+    let target: PathBuf = dir.join("state.json");
+    AgentConfigStore::write_file_atomically(&target, b"{\"v\":1}", None, true).unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":1}");
+    assert!(!AgentConfigStore::backup_path_for(&target).exists());
+    AgentConfigStore::write_file_atomically(&target, b"{\"v\":2}", None, true).unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":2}");
+    assert_eq!(
+        fs::read_to_string(AgentConfigStore::backup_path_for(&target)).unwrap(),
+        "{\"v\":1}"
+    );
+    let swap_target: PathBuf = dir.join("swap.json");
+    fs::write(&swap_target, b"original-payload").unwrap();
+    let missing_tmp: PathBuf = dir.join("missing.tmp");
+    assert!(replace_file_via_backup_swap(&missing_tmp, &swap_target, true).is_err());
+    assert_eq!(
+        fs::read_to_string(&swap_target).unwrap(),
+        "original-payload"
+    );
+    let staged_tmp: PathBuf = dir.join("staged.tmp");
+    fs::write(&staged_tmp, b"replacement-payload").unwrap();
+    replace_file_via_backup_swap(&staged_tmp, &swap_target, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(&swap_target).unwrap(),
+        "replacement-payload"
+    );
+    assert_eq!(
+        fs::read_to_string(AgentConfigStore::backup_path_for(&swap_target)).unwrap(),
+        "original-payload"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn save_client_config_bundle_skips_rewriting_unmodified_secrets_on_non_secret_save() {
+    let dir: PathBuf = make_temp_dir("config-store-non-secret-save");
+    let config_path: PathBuf = dir.join(CLIENT_CONFIG_FILE_NAME);
+    let mut empty_bundle: ClientConfigBundle = ClientConfigBundle::default();
+    let mut empty_prefs: UserPreferences = UserPreferences::default();
+    let _: &mut UserPreferences = empty_prefs.set_reduced_motion(true);
+    let _: &mut ClientConfigBundle = empty_bundle.set_preferences(empty_prefs);
+    let (saved_empty, _): (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::save_bundle(&config_path, &empty_bundle).unwrap();
+    let vault_path: PathBuf =
+        AgentConfigStore::resolve_secrets_vault_path(&config_path, &saved_empty);
+    assert!(!vault_path.exists());
+    let mut models: ModelConfigStore = ModelConfigStore::default();
+    let profile: ModelProviderProfile = ModelProviderProfile::new(
+        "p-non-secret".to_string(),
+        "Non Secret Test".to_string(),
+        ProviderWireApi::OpenAiResponses,
+        "https://api.openai.com/v1".to_string(),
+        "sk-keep-me-untouched".to_string(),
+        "gpt-5.4".to_string(),
+    );
+    models.upsert_profile(profile, true).unwrap();
+    let mut with_secret: ClientConfigBundle = saved_empty;
+    let _: &mut ClientConfigBundle = with_secret.set_models(models);
+    let (mut redacted, initial_vault): (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::save_bundle(&config_path, &with_secret).unwrap();
+    assert!(vault_path.is_file());
+    assert_eq!(
+        initial_vault.get_secret("model.p-non-secret.api_key"),
+        Some("sk-keep-me-untouched")
+    );
+    #[cfg(unix)]
+    let initial_ino: u64 = fs::metadata(&vault_path).unwrap().ino();
+    let vault_bak: PathBuf = AgentConfigStore::backup_path_for(&vault_path);
+    assert!(!vault_bak.exists());
+    let mut updated_prefs: UserPreferences = redacted.get_preferences().clone();
+    let _: &mut UserPreferences = updated_prefs.set_reduced_motion(false);
+    let _: &mut ClientConfigBundle = redacted.set_preferences(updated_prefs);
+    let (resaved, reloaded_vault): (ClientConfigBundle, SecretVaultStore) =
+        AgentConfigStore::save_bundle(&config_path, &redacted).unwrap();
+    assert!(!resaved.get_preferences().get_reduced_motion());
+    assert_eq!(
+        reloaded_vault.get_secret("model.p-non-secret.api_key"),
+        Some("sk-keep-me-untouched")
+    );
+    assert!(!vault_bak.exists());
+    #[cfg(unix)]
+    assert_eq!(fs::metadata(&vault_path).unwrap().ino(), initial_ino);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn replace_file_via_backup_swap_handles_existing_backup_and_no_backup_modes() {
+    let dir: PathBuf = make_temp_dir("config-store-backup-swap-cov");
+    let target: PathBuf = dir.join("settings.json");
+    let bak: PathBuf = AgentConfigStore::backup_path_for(&target);
+    let tmp_a: PathBuf = dir.join("settings.json.tmp.a");
+    let tmp_b: PathBuf = dir.join("settings.json.tmp.b");
+    fs::write(&target, b"v1").unwrap();
+    fs::write(&bak, b"existing-bak").unwrap();
+    fs::write(&tmp_a, b"v2").unwrap();
+    replace_file_via_backup_swap(&tmp_a, &target, true).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"v2");
+    assert_eq!(fs::read(&bak).unwrap(), b"existing-bak");
+    fs::write(&tmp_b, b"v3").unwrap();
+    replace_file_via_backup_swap(&tmp_b, &target, false).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"v3");
+    assert_eq!(fs::read(&bak).unwrap(), b"existing-bak");
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

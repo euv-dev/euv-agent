@@ -120,7 +120,6 @@ use {
         AliasRouter, ComputeBackend, DataFormat, GroundedMemory, GroundedMemoryResult,
         MemoryExchangeRecord, MemoryRecallHit, TextSparseRouter,
     },
-    sparse_engram_gpu::WgpuSdrAccelerator,
     tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 #[cfg(not(target_arch = "wasm32"))]

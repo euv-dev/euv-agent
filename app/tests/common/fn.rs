@@ -7,6 +7,9 @@ pub(crate) fn lock_ui_runtime() -> MutexGuard<'static, ()> {
     let guard: MutexGuard<'static, ()> = UI_TEST_MUTEX
         .lock()
         .unwrap_or_else(|err: PoisonError<MutexGuard<'static, ()>>| err.into_inner());
+    unsafe {
+        env::set_var(I18N_ENV_APP_LOCALE, "en-US");
+    }
     ReactiveRuntime::reset();
     guard
 }

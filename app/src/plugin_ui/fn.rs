@@ -81,28 +81,6 @@ fn voice_lang_to_index(lang: &str) -> usize {
     }
 }
 
-/// Returns `true` when `notice` represents a voice error or permission diagnostic.
-///
-/// # Arguments
-///
-/// - `&str` - Reactive voice notice message.
-///
-/// # Returns
-///
-/// - `bool` - `true` for destructive alert styling, `false` for informational styling.
-#[must_use]
-fn is_voice_error_notice(notice: &str) -> bool {
-    let lower: String = notice.to_ascii_lowercase();
-    lower.contains(PUI_VOICE_ERR_FAILED)
-        || lower.contains(PUI_VOICE_ERR_ERROR)
-        || lower.contains(PUI_VOICE_ERR_DENIED)
-        || lower.contains(PUI_VOICE_ERR_UNAVAILABLE)
-        || lower.contains(PUI_VOICE_ERR_NOT_FOUND)
-        || lower.contains(PUI_VOICE_ERR_MISSING)
-        || lower.contains(PUI_VOICE_ERR_UNSUPPORTED)
-        || lower.contains(PUI_VOICE_ERR_INVALID)
-}
-
 /// Mounts a compact `FitContent` metadata chip used on model cards and external dynamic plugin views.
 ///
 /// # Arguments
@@ -532,7 +510,9 @@ fn mount_voice_model_card(
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_loc: AppLocale = state.active_locale_untracked();
     let langs_label: String = spec.get_languages().join(" · ");
-    let size_label: String = spec.get_size_label().clone();
+    let size_label: String = I18nLabels::voice_model_size_chip(card_loc, spec.get_size_label());
+    let model_name: String = I18nLabels::voice_model_name(card_loc, spec);
+    let model_desc: String = I18nLabels::voice_model_desc(card_loc, spec);
     let lang_chip: NodeId = mount_pui_chip(langs_label, tokens);
     let size_chip: NodeId = mount_pui_chip(size_label, tokens);
     let mut right_nodes: Vec<NodeId> = Vec::new();
@@ -672,7 +652,7 @@ fn mount_voice_model_card(
                     style: left_style
                     text {
                         style: name_style
-                        { spec.get_name().clone() }
+                        { model_name }
                     }
                     { lang_chip }
                     { size_chip }
@@ -681,7 +661,7 @@ fn mount_voice_model_card(
             }
             text {
                 style: desc_style
-                { spec.get_description().clone() }
+                { model_desc }
             }
         }
     }
@@ -1045,11 +1025,7 @@ fn mount_minimal_voice_view(state: &AgentClientState, tokens: ThemeTokens) -> No
             .get()
             .and_then(|(saved, flag): (String, bool)| (saved == studio_trim).then_some(flag))
             .unwrap_or_else(|| {
-                if !runtime_trim.is_empty() && studio_trim == runtime_trim {
-                    runtime_err_flag
-                } else {
-                    is_voice_error_notice(studio_trim)
-                }
+                !runtime_trim.is_empty() && studio_trim == runtime_trim && runtime_err_flag
             });
         let runtime_is_err: bool = !runtime_trim.is_empty() && runtime_err_flag;
         let (msg, is_err): (String, bool) = if studio_trim.is_empty() && runtime_trim.is_empty() {

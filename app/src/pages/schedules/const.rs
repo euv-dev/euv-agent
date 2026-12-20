@@ -56,10 +56,11 @@ pub const SCHED_FIELD_NAME_PLACEHOLDER: &str = "Task name (e.g. Nightly repo aud
 /// Placeholder for the agent prompt or command field.
 pub const SCHED_FIELD_PROMPT_PLACEHOLDER: &str = "Prompt or /command (e.g. /status)";
 
-pub(crate) const SCHED_BTN_NEW_TASK: &str = "+ New Task";
+/// Canonical stored status marker indicating a scheduled task is queued.
 pub(crate) const SCHED_STATE_QUEUED: &str = "Queued";
+
+/// Canonical stored status marker indicating a scheduled task is running.
 pub(crate) const SCHED_STATE_RUNNING: &str = "Running";
-pub(crate) const SCHED_BTN_CLOSE_CREATOR: &str = "Close";
 pub(crate) const SCHED_RETRY_PRESET_LABELS: [&str; 4] = ["0", "1", "2", "3"];
 pub(crate) const SCHED_RETRY_PRESET_COUNTS: [u32; 4] = [0, 1, 2, 3];
 pub(crate) const SCHED_SEG_WIDTH_OVERLAP_PX: f32 = 216.0;

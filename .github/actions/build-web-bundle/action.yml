@@ -126,6 +126,7 @@ runs:
         rm -rf "${OUT_DIR}"
         mkdir -p "${OUT_DIR}"
 
+        EUV_BUILD_VERSION="${WORKSPACE_VERSION}" \
         RUSTFLAGS='-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"' \
         CARGO_PROFILE_RELEASE_OPT_LEVEL=z \
         CARGO_PROFILE_RELEASE_PANIC=abort \

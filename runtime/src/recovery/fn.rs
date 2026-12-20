@@ -37,20 +37,10 @@ pub(crate) fn save_cold_start_recovery(
     path: &Path,
     bundle: &ColdStartRecoveryBundle,
 ) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|err: io::Error| format!("create recovery dir failed: {err}"))?;
-    }
     let clean: ColdStartRecoveryBundle = bundle.clone().sanitized();
     let json_text: String = to_string_pretty(&clean)
         .map_err(|err: Error| format!("serialize cold-start recovery failed: {err}"))?;
-    let tmp_path: PathBuf = path.with_extension(COLD_START_RECOVERY_TMP_EXT);
-    fs::write(&tmp_path, json_text.as_bytes())
-        .map_err(|err: io::Error| format!("write temp recovery file failed: {err}"))?;
-    fs::rename(&tmp_path, path)
-        .map_err(|err: io::Error| format!("commit recovery file failed: {err}"))
+    write_file_atomically(path, json_text.as_bytes(), None, true)
 }
 
 /// No-op filesystem recovery persistence stub on WebAssembly (browser persistence uses `web_save_cold_start_recovery`).

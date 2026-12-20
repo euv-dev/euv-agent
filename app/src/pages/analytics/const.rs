@@ -98,6 +98,3 @@ pub(crate) const ANALYTICS_FILTER_PILL_HEIGHT_PX: f32 = 28.0;
 
 /// Overlay stack registration name of the unified fullscreen chart viewer.
 pub(crate) const ANALYTICS_CHART_FULLSCREEN_OVERLAY_NAME: &str = "ChartFullscreenModal";
-
-/// Accessibility label of the unified fullscreen chart viewer dialog.
-pub(crate) const ANALYTICS_CHART_FULLSCREEN_DIALOG_A11Y: &str = "Fullscreen Data Chart Viewer";

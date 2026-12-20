@@ -141,7 +141,7 @@ fn engram_memory_index_consolidate_and_bytes_roundtrip() {
     );
     let consolidated: usize = index.consolidate();
     assert!(consolidated >= 1);
-    let bytes: Vec<u8> = index.to_bytes();
+    let bytes: Vec<u8> = index.to_bytes().expect("valid snapshot should encode");
     assert!(!bytes.is_empty());
     let restored: EngramMemoryIndex =
         EngramMemoryIndex::from_bytes(&bytes).expect("valid snapshot should decode");
@@ -152,13 +152,13 @@ fn engram_memory_index_consolidate_and_bytes_roundtrip() {
     let hits: Vec<EngramRecallHit> = restored.recall_text("verify wasm32 target", 2);
     assert!(!hits.is_empty());
     assert!(hits[0].get_text().contains("wasm32"));
-    assert!(EngramMemoryIndex::from_bytes(&[]).is_none());
-    assert!(EngramMemoryIndex::from_bytes(b"corrupt-engram-bytes").is_none());
+    assert!(EngramMemoryIndex::from_bytes(&[]).is_err());
+    assert!(EngramMemoryIndex::from_bytes(b"corrupt-engram-bytes").is_err());
     let mut tampered: Vec<u8> = bytes.clone();
     if let Some(last) = tampered.last_mut() {
         *last ^= 0xFF;
     }
-    assert!(EngramMemoryIndex::from_bytes(&tampered).is_none());
+    assert!(EngramMemoryIndex::from_bytes(&tampered).is_err());
 }
 
 #[test]

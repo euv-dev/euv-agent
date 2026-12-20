@@ -267,7 +267,7 @@ pub(crate) fn mount_profiles_tab(
             };
             let ws_badge: NodeId = view! {
                 EuvBadge {
-                    label: prof.get_workspace_mode().as_str().to_string()
+                    label: I18nLabels::swarm_workspace_mode(cur_loc, prof.get_workspace_mode()).to_string()
                     tone: EuvTone::Neutral
                     tokens: cur_tok
                 }
@@ -596,9 +596,9 @@ pub(crate) fn mount_profiles_tab(
     let ws_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
-                SWARM_WS_INHERIT.to_string(),
-                SWARM_WS_SHARE.to_string(),
-                SWARM_WS_BRANCH.to_string(),
+                I18nLabels::swarm_workspace_mode(loc, SwarmWorkspaceMode::Inherit).to_string(),
+                I18nLabels::swarm_workspace_mode(loc, SwarmWorkspaceMode::Share).to_string(),
+                I18nLabels::swarm_workspace_mode(loc, SwarmWorkspaceMode::Branch).to_string(),
             ]
             selected: prof_ws_idx
             tokens: live_tok
@@ -1143,9 +1143,9 @@ fn mount_roster_kanban_tab(
     let ws_seg: NodeId = view! {
         EuvSegmented {
             options: vec![
-                SWARM_WS_INHERIT.to_string(),
-                SWARM_WS_SHARE.to_string(),
-                SWARM_WS_BRANCH.to_string(),
+                I18nLabels::swarm_workspace_mode(loc, SwarmWorkspaceMode::Inherit).to_string(),
+                I18nLabels::swarm_workspace_mode(loc, SwarmWorkspaceMode::Share).to_string(),
+                I18nLabels::swarm_workspace_mode(loc, SwarmWorkspaceMode::Branch).to_string(),
             ]
             selected: state.get_swarm_ws_mode_idx()
             tokens: live_tok

@@ -484,9 +484,10 @@ fn build_thread_status_decoration(
     let locale: AppLocale = current_ui_locale();
     let elapsed_text: String = format_elapsed_compact(elapsed_secs);
     let msgs_lbl: &str = t(locale, I18N_KEY_SIDEBAR_MSGS_SUFFIX);
-    let approval_lbl: &str = t(locale, I18N_KEY_SIDEBAR_STATUS_APPROVAL);
-    let running_lbl: &str = t(locale, I18N_KEY_SIDEBAR_STATUS_RUNNING);
-    let failed_lbl: &str = t(locale, I18N_KEY_SIDEBAR_STATUS_FAILED);
+    let approval_lbl: &str =
+        I18nLabels::thread_run_status(locale, ThreadRunStatus::AwaitingApproval);
+    let running_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Running);
+    let failed_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Failed);
     match status {
         ThreadRunStatus::AwaitingApproval => {
             let warn_col: Color = lp.get_warning();
@@ -1236,7 +1237,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             { sec_label_node }
             scroll {
                 style: nav_scroll_style
-                a11y_label: HIST_WORKSPACE_SCROLL_A11Y.to_string()
+                a11y_label: t(hist_loc, I18N_KEY_HISTORY_A11Y_WORKSPACE_SCROLL).to_string()
                 column {
                     style: nav_rows_host_style
                     bind_children: build_nav_rows
@@ -1733,7 +1734,8 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     Layout::Overflow(Overflow::Hidden)
                     Interact::PointerEvents(PointerEvents::None)
                 };
-                let title_text: String = entry.get_title().clone();
+                let title_text: String =
+                    I18nLabels::default_thread_title(list_loc, entry.get_title());
                 let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
                 let pc_prefix: &str = t(list_loc, I18N_KEY_COMMON_PC_PREFIX);
                 let remote_a11y: String = remote_pc_name_opt
@@ -2141,7 +2143,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     node_ref: menu_card
                     style: card_style
                     role: A11yRole::Group
-                    a11y_label: HIST_CONTEXT_MENU_A11Y.to_string()
+                    a11y_label: t(hist_loc, I18N_KEY_HISTORY_A11Y_CONTEXT_MENU).to_string()
                     bind_children: build_ctx_menu_items
                 }
             }
@@ -2263,7 +2265,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     { multi_select_bar_host }
                     scroll {
                         style: pane_scroll_style
-                        a11y_label: HIST_THREADS_SCROLL_A11Y.to_string()
+                        a11y_label: t(hist_loc, I18N_KEY_HISTORY_A11Y_THREADS_SCROLL).to_string()
                         column {
                             style: pane_inner_style
                             { thread_list_col }

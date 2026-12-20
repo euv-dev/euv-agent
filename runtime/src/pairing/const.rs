@@ -13,10 +13,6 @@ pub const ERR_QR_DATA_EMPTY: &str = "QR code payload cannot be empty";
 /// Error returned when payload exceeds Version 12 Level L byte-mode capacity.
 pub const ERR_QR_DATA_TOO_LONG: &str = "QR code payload exceeds Version 12 byte-mode capacity";
 
-/// Temporary file extension used during atomic paired PCs store writes.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const PAIRED_PCS_TMP_EXT: &str = "json.tmp";
-
 /// Owner-only Unix permission mode (`0600`) applied to `paired_pcs.json` because it stores pairing tokens.
 #[cfg(all(not(target_arch = "wasm32"), unix))]
 pub(crate) const PAIRED_PCS_UNIX_MODE: u32 = 0o600;

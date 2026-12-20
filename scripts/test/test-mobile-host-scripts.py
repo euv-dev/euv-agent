@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import plistlib
 import py_compile
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -14,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = ROOT / "scripts"
 ANDROID_SCRIPT = SCRIPTS_DIR / "build-android-apk.py"
 IOS_SCRIPT = SCRIPTS_DIR / "build-ios-sim-app.py"
-SIBLING_EUV = (ROOT.parent / "euv").resolve()
+_ENV_EUV = os.environ.get("EUV_REPO_ROOT", "").strip()
+SIBLING_EUV = Path(_ENV_EUV).resolve() if _ENV_EUV else (ROOT.parent / "euv").resolve()
 
 
 def _load_module(name: str, path: Path):
@@ -44,16 +48,25 @@ class MobileHostScriptsTests(unittest.TestCase):
             '"XDG_DATA_HOME"',
             '"XDG_CONFIG_HOME"',
             '"EUV_AGENT_DATA_DIR"',
+            '"EUV_AGENT_APP_FILES_DIR"',
             '"EUV_AGENT_HOME"',
             '"HOME"',
             "dispatchSystemLifecycleSync(5)",
             "STATUS_FAILURE_ABORTED",
-            "euv-updater/1.0",
-            "httpDownload",
+            "httpDownloadResult",
+            "canAccessAndWritePersistentDir(dataDir)",
+            "hasPersistentStorageAccess() && canAccessAndWritePersistentDir(dataDir)",
+            "flush_persistent_state_for_lifecycle();",
+            "tag == 4 || tag == 5 || tag == 6",
+            "pendingImeShowRunnable",
+            "cancelPendingImeShow",
+            "imeShrinking",
+            "network_security_config.xml",
             ".getFD().sync()",
             '.commit();',
         ):
             self.assertIn(token, android_src, f"missing {token!r} in build-android-apk.py")
+        self.assertNotIn("public static boolean httpDownload(", android_src)
         for token in (
             '"EUV_BUILD_VERSION": version',
             '"TMPDIR"',
@@ -63,9 +76,86 @@ class MobileHostScriptsTests(unittest.TestCase):
             '"EUV_AGENT_DATA_DIR"',
             '"EUV_AGENT_HOME"',
             "euv_ios_http_download",
-            "euv-updater/1.0",
+            "flush_persistent_state_for_lifecycle();",
+            "tag == 4 || tag == 5 || tag == 6",
+            "ITSAppUsesNonExemptEncryption",
+            "NSBonjourServices",
+            "LSApplicationQueriesSchemes",
         ):
             self.assertIn(token, ios_src, f"missing {token!r} in build-ios-sim-app.py")
+
+    def test_manifest_and_info_plist_full_permission_supersets(self) -> None:
+        android_mod = _load_module("euv_agent_build_android_apk_manifest", ANDROID_SCRIPT)
+        ios_mod = _load_module("euv_agent_build_ios_sim_app_plist", IOS_SCRIPT)
+        manifest_xml = android_mod.render_manifest_xml("0.6.25", 625, "35")
+        ET.fromstring(manifest_xml)
+        for perm in (
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_WIFI_STATE",
+            "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+            "android.permission.NEARBY_WIFI_DEVICES",
+            "android.permission.BLUETOOTH_CONNECT",
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.CAMERA",
+            "android.permission.RECORD_AUDIO",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.REQUEST_INSTALL_PACKAGES",
+            "android.permission.USE_BIOMETRIC",
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.NFC",
+            "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+            "android.permission.FOREGROUND_SERVICE_CAMERA",
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+            "android.permission.MANAGE_EXTERNAL_STORAGE",
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.READ_MEDIA_VIDEO",
+            "android.permission.READ_MEDIA_AUDIO",
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        ):
+            self.assertIn(perm, manifest_xml)
+        for feat in (
+            'android:name="android.hardware.camera" android:required="false"',
+            'android:name="android.hardware.microphone" android:required="false"',
+            'android:name="android.hardware.bluetooth_le" android:required="false"',
+            'android:name="android.hardware.location.gps" android:required="false"',
+            'android:name="android.hardware.nfc" android:required="false"',
+        ):
+            self.assertIn(feat, manifest_xml)
+        self.assertIn('android:preserveLegacyExternalStorage="true"', manifest_xml)
+        self.assertIn('android:usesCleartextTraffic="true"', manifest_xml)
+        self.assertIn('android:networkSecurityConfig="@xml/network_security_config"', manifest_xml)
+        self.assertNotIn("FileProvider", manifest_xml)
+        net_sec_xml = android_mod.NETWORK_SECURITY_CONFIG_XML
+        ET.fromstring(net_sec_xml)
+        self.assertIn('<certificates src="system" />', net_sec_xml)
+        self.assertIn('<certificates src="user" />', net_sec_xml)
+
+        plist_xml = ios_mod.render_info_plist("0.6.25", "625", "dev.euv.agent")
+        parsed_plist = plistlib.loads(plist_xml.encode("utf-8"))
+        for key in (
+            "NSCameraUsageDescription",
+            "NSMicrophoneUsageDescription",
+            "NSSpeechRecognitionUsageDescription",
+            "NSPhotoLibraryUsageDescription",
+            "NSPhotoLibraryAddUsageDescription",
+            "NSLocalNetworkUsageDescription",
+            "NSBluetoothAlwaysUsageDescription",
+            "NSBluetoothPeripheralUsageDescription",
+            "NSLocationWhenInUseUsageDescription",
+            "NSFaceIDUsageDescription",
+            "NSMotionUsageDescription",
+            "NSCalendarsUsageDescription",
+            "NSContactsUsageDescription",
+            "NSRemindersUsageDescription",
+            "NFCReaderUsageDescription",
+        ):
+            self.assertTrue(parsed_plist.get(key), f"missing {key} in Info.plist")
+        self.assertIs(parsed_plist.get("ITSAppUsesNonExemptEncryption"), False)
+        for mode in ("audio", "fetch", "processing", "bluetooth-central"):
+            self.assertIn(mode, parsed_plist.get("UIBackgroundModes", []))
+        self.assertIn("_euv-agent._tcp", parsed_plist.get("NSBonjourServices", []))
+        for scheme in ("https", "http", "mailto", "tel", "shortcuts", "euv-agent"):
+            self.assertIn(scheme, parsed_plist.get("LSApplicationQueriesSchemes", []))
 
     def test_generated_android_and_ios_hosts_when_sibling_euv_present(self) -> None:
         if not (SIBLING_EUV / "cli/src/builder/android/host_lib.rs.tmpl").is_file():
@@ -77,7 +167,7 @@ class MobileHostScriptsTests(unittest.TestCase):
             android_dir = tmp_dir / "android-host"
             with mock.patch.object(android_mod, "write_resources"):
                 android_mod.generate_host_project(
-                    ROOT, SIBLING_EUV, android_dir, "0.6.24", 624, 34, "hardware"
+                    ROOT, SIBLING_EUV, android_dir, "0.6.25", 625, 35, "hardware"
                 )
             pkg_dir = android_dir / "java" / Path(*android_mod.PACKAGE_ID.split("."))
             activity = (pkg_dir / "EuvActivity.java").read_text(encoding="utf-8")
@@ -90,13 +180,21 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertLess(idx_prep, idx_view)
             self.assertIn('Os.setenv("TMPDIR", cacheDir.getAbsolutePath(), true);', activity)
             self.assertIn('Os.setenv("EUV_AGENT_DATA_DIR", dataDir.getAbsolutePath(), true);', activity)
+            self.assertIn('Os.setenv("EUV_AGENT_APP_FILES_DIR", appFilesDir, true);', activity)
+            self.assertIn("if (hasPersistentStorageAccess() && canAccessAndWritePersistentDir(dataDir))", activity)
+            self.assertIn("if (target.exists() && target.isFile() && target.length() > 0L)", activity)
+            self.assertIn("pendingImeShowRunnable", activity)
+            self.assertIn("cancelPendingImeShow()", activity)
+            self.assertIn("imeShrinking", activity)
             self.assertIn("canvasView.dispatchSystemLifecycleSync(5);", activity)
             self.assertIn("PackageInstaller.STATUS_FAILURE_ABORTED", activity)
-            self.assertIn("public static boolean httpDownload(String urlStr, String destPath)", bridge)
+            self.assertIn("public static byte[] httpDownloadResult(String urlStr, String destPath)", bridge)
             self.assertIn("euv-updater/1.0", bridge)
             self.assertIn("out.getFD().sync();", bridge)
             self.assertIn("ReleaseUpdateController::register_http_handler", host_lib)
             self.assertIn("android_http_download_handler", host_lib)
+            self.assertIn("self.state.flush_persistent_state_for_lifecycle();", host_lib)
+            self.assertIn("else if tag == 4 || tag == 5 || tag == 6", host_lib)
 
             ios_dir = tmp_dir / "ios-host"
             ios_bundle = tmp_dir / "EuvAgent.app"
@@ -106,8 +204,8 @@ class MobileHostScriptsTests(unittest.TestCase):
                     euv_root=SIBLING_EUV,
                     build_dir=ios_dir,
                     app_bundle=ios_bundle,
-                    version="0.6.24",
-                    build_number="624",
+                    version="0.6.25",
+                    build_number="625",
                     bundle_id="dev.euv.agent",
                     render_mode="hardware",
                 )
@@ -120,8 +218,11 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn('setenv("TMPDIR"', main_m)
             self.assertIn('setenv("EUV_AGENT_DATA_DIR"', main_m)
             self.assertIn("int32_t euv_ios_http_download(", main_m)
+            self.assertIn('containsString:@"/releases"', main_m)
             self.assertIn("ReleaseUpdateController::register_http_handler", ios_lib)
             self.assertIn("ios_http_download_handler", ios_lib)
+            self.assertIn("boxed.state.flush_persistent_state_for_lifecycle();", ios_lib)
+            self.assertIn("else if tag == 4 || tag == 5 || tag == 6", ios_lib)
 
 
 if __name__ == "__main__":

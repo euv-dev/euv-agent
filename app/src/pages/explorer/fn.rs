@@ -1153,10 +1153,29 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
             },
             (),
         );
+        let filter_icon_fg: Color = lp.get_muted_foreground();
+        let filter_icon_style: Style = style! {
+            Width::Size(Length::Number(EXP_SEARCH_ICON_SIZE_PX))
+            Height::Size(Length::Number(EXP_SEARCH_ICON_SIZE_PX))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let paint_filter_search = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
+            let fg: Color = UiThemeState::remap_color(filter_icon_fg, live_tok, cur_tok);
+            draw_app_icon_glyph(AppIconGlyph::Search, bounds, dl, fg);
+        };
+        let filter_search_icon: NodeId = view! {
+            canvas {
+                style: filter_icon_style
+                painter: paint_filter_search
+            }
+        };
         let filter_input: NodeId = view! {
             EuvInput {
                 value: st_pane.get_tree_filter_query()
                 placeholder: t(exp_loc, I18N_KEY_EXPLORER_FILTER).to_string()
+                leading: filter_search_icon
                 tokens: live_tok
             }
         };
@@ -1448,6 +1467,198 @@ pub(crate) fn sanitize_code_preview_utf8_boundaries(raw: &str) -> String {
         .join("\n")
 }
 
+/// Formats a byte count into a concise human-readable unit string (`B`, `KiB`, or `MiB`).
+///
+/// # Arguments
+///
+/// - `u64` - Raw byte length.
+///
+/// # Returns
+///
+/// - `String` - Formatted byte label.
+#[must_use]
+fn format_preview_byte_label(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        let mib: f64 = bytes as f64 / (1024.0 * 1024.0);
+        format!("{mib:.1} {EXP_BYTES_UNIT_MIB}")
+    } else if bytes >= 1024 {
+        let kib: f64 = bytes as f64 / 1024.0;
+        format!("{kib:.1} {EXP_BYTES_UNIT_KIB}")
+    } else {
+        format!("{bytes} {EXP_BYTES_UNIT_B}")
+    }
+}
+
+/// Returns the longest valid UTF-8 prefix of `raw` whose byte length is at most `max_bytes`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 string slice.
+/// - `usize` - Maximum prefix length in UTF-8 bytes.
+///
+/// # Returns
+///
+/// - `&str` - Valid UTF-8 prefix slice bounded by `max_bytes`.
+#[must_use]
+fn clip_utf8_prefix_bytes(raw: &str, max_bytes: usize) -> &str {
+    if raw.len() <= max_bytes {
+        return raw;
+    }
+    let mut end: usize = max_bytes;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    raw.get(..end).unwrap_or("")
+}
+
+/// Bounds a raw preview string by line count, total bytes, and per-line byte length on valid UTF-8 boundaries, then sanitizes trailing escape edges for `EuvCodeBlock`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw preview source text.
+///
+/// # Returns
+///
+/// - `(String, bool, usize, bool)` - Tuple of `(bounded_code, truncated, shown_lines, any_line_clipped)`.
+#[must_use]
+pub(crate) fn bound_code_preview_for_render(raw: &str) -> (String, bool, usize, bool) {
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut emitted_bytes: usize = 0;
+    let mut truncated: bool = false;
+    let mut any_line_clipped: bool = false;
+    for raw_line in raw.split('\n') {
+        if out_lines.len() >= EXP_PREVIEW_MAX_LINES {
+            truncated = true;
+            break;
+        }
+        let clipped_line: String = if raw_line.len() > EXP_PREVIEW_MAX_LINE_BYTES {
+            any_line_clipped = true;
+            let prefix: &str = clip_utf8_prefix_bytes(raw_line, EXP_PREVIEW_MAX_LINE_BYTES);
+            format!("{prefix}{EXP_PREVIEW_LINE_CLIP_SUFFIX}")
+        } else {
+            raw_line.to_string()
+        };
+        let extra_bytes: usize = clipped_line.len() + usize::from(!out_lines.is_empty());
+        if emitted_bytes + extra_bytes > EXP_PREVIEW_MAX_BYTES {
+            if out_lines.is_empty() {
+                let first_cap: usize = EXP_PREVIEW_MAX_BYTES.min(EXP_PREVIEW_MAX_LINE_BYTES);
+                let prefix: &str = clip_utf8_prefix_bytes(raw_line, first_cap);
+                out_lines.push(format!("{prefix}{EXP_PREVIEW_LINE_CLIP_SUFFIX}"));
+                any_line_clipped = true;
+            }
+            truncated = true;
+            break;
+        }
+        emitted_bytes += extra_bytes;
+        out_lines.push(clipped_line);
+    }
+    let shown_lines: usize = out_lines.len().max(1);
+    let joined: String = out_lines.join("\n");
+    let safe_code: String = sanitize_code_preview_utf8_boundaries(&joined);
+    (safe_code, truncated, shown_lines, any_line_clipped)
+}
+
+/// Renders a slim localized preview banner (truncation or clipped-line notice) above the code viewer.
+///
+/// # Arguments
+///
+/// - `&str` - Localized banner text.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted banner node handle.
+#[must_use]
+fn mount_preview_notice_banner(message: &str, tokens: ThemeTokens) -> NodeId {
+    let pal: ThemePalette = tokens.get_palette();
+    let bar_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+        Paint::Background(pal.get_muted())
+        Flex::Shrink(FlexFactor::None)
+    };
+    let text_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
+        Text::Color(pal.get_muted_foreground())
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+    };
+    let msg_owned: String = message.to_string();
+    view! {
+        row {
+            style: bar_style
+            text {
+                style: text_style
+                { msg_owned }
+            }
+        }
+    }
+}
+
+/// Renders a compact top close bar paired with a localized `EuvEmpty` state inside the Code Viewer.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - `true` when rendered inside the compact mobile full-screen sheet.
+/// - `&str` - Localized heading text.
+/// - `&str` - Localized description text.
+///
+/// # Returns
+///
+/// - `Vec<NodeId>` - Header bar and empty-state card nodes.
+#[must_use]
+fn mount_code_viewer_empty_nodes(
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    is_mobile: bool,
+    title: &str,
+    description: &str,
+) -> Vec<NodeId> {
+    let lp: ThemePalette = tokens.get_palette();
+    let stage_loc: AppLocale = state.active_locale_untracked();
+    let st_close: AgentClientState = state.clone();
+    let close_btn: NodeId = mount_icon_action_btn(
+        AppIconGlyph::Close,
+        t(stage_loc, I18N_KEY_EXPLORER_CLOSE),
+        SHELL_ICON_BTN_SIZE_PX,
+        tokens,
+        move |_: &Event| {
+            st_close.close_overlay(OverlayLayer::CodeViewer);
+        },
+    );
+    let hdr_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::End)
+        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+        Paint::Background(lp.get_card())
+        Flex::Shrink(FlexFactor::None)
+    };
+    let empty: NodeId = view! {
+        EuvEmpty {
+            title: title.to_string()
+            description: description.to_string()
+            tokens: tokens
+        }
+    };
+    vec![
+        view! {
+            row {
+                style: hdr_style
+                { close_btn }
+            }
+        },
+        empty,
+    ]
+}
+
 /// Renders the code viewer and editor surface backing [`CodeEditorSurface`].
 ///
 /// # Arguments
@@ -1470,206 +1681,8 @@ pub(crate) fn render_code_editor_surface(
     let mode_sig: Signal<CodeStageMode> = state.get_code_stage_mode();
     let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
     let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
-    let st_stage: AgentClientState = state.clone();
-    let build_stage_body = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
-        let lp: ThemePalette = live_tok.get_palette();
-        let active_mode: CodeStageMode = mode_sig.get();
-        let has_changes: bool = diff_sig
-            .get()
-            .as_ref()
-            .is_some_and(|d: &FileDiffPayload| d.get_old_text() != d.get_new_text());
-        let Some(preview) = preview_sig.get() else {
-            let stage_loc: AppLocale = st_stage.active_locale_untracked();
-            let st_close_empty: AgentClientState = st_stage.clone();
-            let empty_close_btn: NodeId = mount_icon_action_btn(
-                AppIconGlyph::Close,
-                t(stage_loc, I18N_KEY_EXPLORER_CLOSE),
-                SHELL_ICON_BTN_SIZE_PX,
-                live_tok,
-                move |_: &Event| {
-                    st_close_empty.close_overlay(OverlayLayer::CodeViewer);
-                },
-            );
-            let empty_hdr_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Center)
-                Flex::JustifyContent(JustifyContent::End)
-                Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                Paint::Background(lp.get_card())
-                Flex::Shrink(FlexFactor::None)
-            };
-            let empty: NodeId = view! {
-                EuvEmpty {
-                    title: t(stage_loc, I18N_KEY_EXPLORER_EMPTY_TITLE).to_string()
-                    description: t(stage_loc, I18N_KEY_EXPLORER_EMPTY_DESC).to_string()
-                    tokens: live_tok
-                }
-            };
-            return vec![
-                view! {
-                    row {
-                        style: empty_hdr_style
-                        { empty_close_btn }
-                    }
-                },
-                empty,
-            ];
-        };
-        match active_mode {
-            CodeStageMode::Preview => {
-                let safe_code: String =
-                    sanitize_code_preview_utf8_boundaries(preview.get_content());
-                let mut header_actions: Vec<EuvCodeBlockAction> = Vec::with_capacity(2);
-                let stage_loc: AppLocale = st_stage.active_locale_untracked();
-                if has_changes {
-                    let st_diff_btn: AgentClientState = st_stage.clone();
-                    header_actions.push(EuvCodeBlockAction::text(
-                        t(stage_loc, I18N_KEY_EXPLORER_DIFF).to_string(),
-                        move |_: &Event| {
-                            st_diff_btn.refresh_active_file_git_diff();
-                            let _: bool = st_diff_btn
-                                .get_code_stage_mode()
-                                .set_if_changed(CodeStageMode::Diff);
-                        },
-                    ));
-                }
-                let st_close_preview: AgentClientState = st_stage.clone();
-                header_actions.push(EuvCodeBlockAction::icon(
-                    EuvIconName::Close,
-                    t(stage_loc, I18N_KEY_EXPLORER_CLOSE).to_string(),
-                    move |_: &Event| {
-                        st_close_preview.close_overlay(OverlayLayer::CodeViewer);
-                    },
-                ));
-                let code_block: NodeId = view! {
-                    EuvCodeBlock {
-                        code: safe_code
-                        tokens: live_tok
-                        language: preview.get_language().clone()
-                        show_line_numbers: true
-                        show_collapse_button: false
-                        show_fullscreen_button: false
-                        header_actions: header_actions
-                        size_mode: EuvCodeBlockSizeMode::Fixed
-                        fill_height: true
-                    }
-                };
-                let ctx_cb: Context = Context::current();
-                let reduced_stage: bool = st_stage.get_reduced_motion().get_untracked();
-                ctx_cb.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(cb_node) = tree.get_node_mut(code_block) {
-                            let _: &mut LayoutStyle = cb_node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Percent(100.0))
-                                .set_height(Length::Percent(100.0))
-                                .set_flex_grow(1.0)
-                                .set_min_height(Length::Number(0.0));
-                            let _: &mut PaintStyle = cb_node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_radius(CornerRadius::all(0.0));
-                            tree.mark_dirty(code_block, DIRTY_LAYOUT | DIRTY_PAINT);
-                        }
-                        animate_tab_content_enter(tree, code_block, reduced_stage);
-                    },
-                    (),
-                );
-                vec![code_block]
-            }
-            CodeStageMode::Diff => {
-                let stage_loc: AppLocale = st_stage.active_locale_untracked();
-                let st_prev_btn: AgentClientState = st_stage.clone();
-                let preview_btn: NodeId = view! {
-                    EuvButton {
-                        label: t(stage_loc, I18N_KEY_EXPLORER_CODE).to_string()
-                        tokens: live_tok
-                        outline()
-                        small()
-                        on_click: move |_: &Event| {
-                            let _: bool = st_prev_btn
-                            .get_code_stage_mode()
-                            .set_if_changed(CodeStageMode::Preview);
-                        }
-                    }
-                };
-                let st_close_diff: AgentClientState = st_stage.clone();
-                let diff_close_btn: NodeId = mount_icon_action_btn(
-                    AppIconGlyph::Close,
-                    t(stage_loc, I18N_KEY_EXPLORER_CLOSE),
-                    SHELL_ICON_BTN_SIZE_PX,
-                    live_tok,
-                    move |_: &Event| {
-                        st_close_diff.close_overlay(OverlayLayer::CodeViewer);
-                    },
-                );
-                let diff_hdr_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
-                    Flex::Direction(FlexDirection::Row)
-                    Flex::AlignItems(AlignItems::Center)
-                    Flex::JustifyContent(JustifyContent::SpaceBetween)
-                    Space::Gap(Length::Number(SPACE_SM))
-                    Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                    Paint::Background(lp.get_card())
-                    Flex::Shrink(FlexFactor::None)
-                };
-                let diff_hdr: NodeId = view! {
-                    row {
-                        style: diff_hdr_style
-                        { preview_btn }
-                        { diff_close_btn }
-                    }
-                };
-                let diff_div: NodeId = view! {
-                    EuvDivider {
-                        tokens: live_tok
-                    }
-                };
-                let Some(diff) = diff_sig.get() else {
-                    let empty: NodeId = view! {
-                        EuvEmpty {
-                            title: t(stage_loc, I18N_KEY_EXPLORER_DIFF_EMPTY_TITLE).to_string()
-                            description: t(stage_loc, I18N_KEY_EXPLORER_DIFF_EMPTY_DESC).to_string()
-                            tokens: live_tok
-                        }
-                    };
-                    return vec![diff_hdr, diff_div, empty];
-                };
-                let diff_item_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Min(Length::Number(0.0))
-                    Flex::Grow(FlexFactor::One)
-                    Flex::Shrink(FlexFactor::One)
-                };
-                let viewer: NodeId = view! {
-                    EuvDiffViewer {
-                        old_text: diff.get_old_text().clone()
-                        new_text: diff.get_new_text().clone()
-                        tokens: live_tok
-                        old_title: format!(
-                            "{} ({})",
-                            t(stage_loc, I18N_KEY_COMMON_BEFORE),
-                            diff.get_rel_path()
-                        )
-                        new_title: format!(
-                            "{} ({})",
-                            t(stage_loc, I18N_KEY_COMMON_AFTER),
-                            diff.get_rel_path()
-                        )
-                        mode: DiffViewMode::Unified
-                        fill_height: true
-                        style: diff_item_style
-                    }
-                };
-                vec![diff_hdr, diff_div, viewer]
-            }
-        }
-    };
+    let st_content: AgentClientState = state.clone();
+    let st_fallback: AgentClientState = state.clone();
     let body_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
@@ -1681,12 +1694,298 @@ pub(crate) fn render_code_editor_surface(
         Paint::Background(pal.get_background())
         Layout::Overflow(Overflow::Hidden)
     };
-    let body_host: NodeId = view! {
-        column {
-            style: body_host_style
-            bind_children: build_stage_body
-        }
+    let eb_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Hidden)
     };
+    let mut boundary: EuvErrorBoundary =
+        EuvErrorBoundary::new(EB_NAME_CODE_VIEWER.to_string(), init_tok)
+            .content(move || {
+                let st_stage: AgentClientState = st_content.clone();
+                let build_stage_body = move || -> Vec<NodeId> {
+                    let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
+                    let lp: ThemePalette = live_tok.get_palette();
+                    let active_mode: CodeStageMode = mode_sig.get();
+                    let has_changes: bool = diff_sig
+                        .get()
+                        .as_ref()
+                        .is_some_and(|d: &FileDiffPayload| d.get_old_text() != d.get_new_text());
+                    let Some(preview) = preview_sig.get() else {
+                        let stage_loc: AppLocale = st_stage.active_locale_untracked();
+                        return mount_code_viewer_empty_nodes(
+                            &st_stage,
+                            live_tok,
+                            is_mobile,
+                            t(stage_loc, I18N_KEY_EXPLORER_EMPTY_TITLE),
+                            t(stage_loc, I18N_KEY_EXPLORER_EMPTY_DESC),
+                        );
+                    };
+                    let stage_loc: AppLocale = st_stage.active_locale_untracked();
+                    if preview.get_language().as_str() == EXP_PREVIEW_BINARY_SENTINEL {
+                        let byte_label: String = format_preview_byte_label(preview.get_size_bytes());
+                        let desc: String = t_replace(
+                            stage_loc,
+                            I18N_KEY_EXPLORER_PREVIEW_BINARY_DESC,
+                            &[
+                                (I18N_PH_PATH, preview.get_rel_path().as_str()),
+                                (I18N_PH_BYTES, byte_label.as_str()),
+                            ],
+                        );
+                        return mount_code_viewer_empty_nodes(
+                            &st_stage,
+                            live_tok,
+                            is_mobile,
+                            t(stage_loc, I18N_KEY_EXPLORER_PREVIEW_BINARY_TITLE),
+                            &desc,
+                        );
+                    }
+                    if preview.get_language().as_str() == EXP_PREVIEW_ERROR_SENTINEL {
+                        let localized_err: String =
+                            I18nLabels::localize_runtime_error(stage_loc, preview.get_content());
+                        let desc: String = t_replace(
+                            stage_loc,
+                            I18N_KEY_EXPLORER_PREVIEW_READ_ERROR_DESC,
+                            &[
+                                (I18N_PH_PATH, preview.get_rel_path().as_str()),
+                                (I18N_PH_ERR, localized_err.as_str()),
+                            ],
+                        );
+                        return mount_code_viewer_empty_nodes(
+                            &st_stage,
+                            live_tok,
+                            is_mobile,
+                            t(stage_loc, I18N_KEY_EXPLORER_PREVIEW_READ_ERROR_TITLE),
+                            &desc,
+                        );
+                    }
+                    match active_mode {
+                        CodeStageMode::Preview => {
+                            let (safe_code, render_truncated, shown_lines, any_line_clipped): (
+                                String,
+                                bool,
+                                usize,
+                                bool,
+                            ) = bound_code_preview_for_render(preview.get_content());
+                            let mut header_actions: Vec<EuvCodeBlockAction> = Vec::with_capacity(2);
+                            if has_changes {
+                                let st_diff_btn: AgentClientState = st_stage.clone();
+                                header_actions.push(EuvCodeBlockAction::text(
+                                    t(stage_loc, I18N_KEY_EXPLORER_DIFF).to_string(),
+                                    move |_: &Event| {
+                                        st_diff_btn.refresh_active_file_git_diff();
+                                        let _: bool = st_diff_btn
+                                            .get_code_stage_mode()
+                                            .set_if_changed(CodeStageMode::Diff);
+                                    },
+                                ));
+                            }
+                            let st_close_preview: AgentClientState = st_stage.clone();
+                            header_actions.push(EuvCodeBlockAction::icon(
+                                EuvIconName::Close,
+                                t(stage_loc, I18N_KEY_EXPLORER_CLOSE).to_string(),
+                                move |_: &Event| {
+                                    st_close_preview.close_overlay(OverlayLayer::CodeViewer);
+                                },
+                            ));
+                            let mut out_nodes: Vec<NodeId> = Vec::with_capacity(3);
+                            if render_truncated || preview.get_truncated() {
+                                let lines_str: String = shown_lines.to_string();
+                                let shown_bytes_str: String =
+                                    format_preview_byte_label(safe_code.len() as u64);
+                                let total_bytes_str: String =
+                                    format_preview_byte_label(preview.get_size_bytes());
+                                let trunc_msg: String = t_replace(
+                                    stage_loc,
+                                    I18N_KEY_EXPLORER_PREVIEW_TRUNCATED,
+                                    &[
+                                        (I18N_PH_LINES, lines_str.as_str()),
+                                        (I18N_PH_BYTES, shown_bytes_str.as_str()),
+                                        (I18N_PH_TOTAL, total_bytes_str.as_str()),
+                                    ],
+                                );
+                                out_nodes.push(mount_preview_notice_banner(&trunc_msg, live_tok));
+                            } else if any_line_clipped {
+                                let limit_str: String =
+                                    format_preview_byte_label(EXP_PREVIEW_MAX_LINE_BYTES as u64);
+                                let clip_msg: String = t_replace(
+                                    stage_loc,
+                                    I18N_KEY_EXPLORER_PREVIEW_LINE_CLIPPED,
+                                    &[(I18N_PH_BYTES, limit_str.as_str())],
+                                );
+                                out_nodes.push(mount_preview_notice_banner(&clip_msg, live_tok));
+                            }
+                            let code_block: NodeId = view! {
+                                EuvCodeBlock {
+                                    code: safe_code
+                                    tokens: live_tok
+                                    language: preview.get_language().clone()
+                                    show_line_numbers: true
+                                    show_collapse_button: false
+                                    show_fullscreen_button: false
+                                    header_actions: header_actions
+                                    size_mode: EuvCodeBlockSizeMode::Fixed
+                                    fill_height: true
+                                }
+                            };
+                            let ctx_cb: Context = Context::current();
+                            let reduced_stage: bool =
+                                st_stage.get_reduced_motion().get_untracked();
+                            ctx_cb.get_scene().with_write(
+                                |tree: &mut SceneTree| {
+                                    if let Some(cb_node) = tree.get_node_mut(code_block) {
+                                        let _: &mut LayoutStyle = cb_node
+                                            .get_mut_style()
+                                            .get_mut_layout()
+                                            .set_width(Length::Percent(100.0))
+                                            .set_height(Length::Percent(100.0))
+                                            .set_flex_grow(1.0)
+                                            .set_min_height(Length::Number(0.0));
+                                        let _: &mut PaintStyle = cb_node
+                                            .get_mut_style()
+                                            .get_mut_paint()
+                                            .set_radius(CornerRadius::all(0.0));
+                                        tree.mark_dirty(code_block, DIRTY_LAYOUT | DIRTY_PAINT);
+                                    }
+                                    if !is_mobile {
+                                        animate_tab_content_enter(tree, code_block, reduced_stage);
+                                    }
+                                },
+                                (),
+                            );
+                            out_nodes.push(code_block);
+                            out_nodes
+                        }
+                        CodeStageMode::Diff => {
+                            let st_prev_btn: AgentClientState = st_stage.clone();
+                            let preview_btn: NodeId = view! {
+                                EuvButton {
+                                    label: t(stage_loc, I18N_KEY_EXPLORER_CODE).to_string()
+                                    tokens: live_tok
+                                    outline()
+                                    small()
+                                    on_click: move |_: &Event| {
+                                        let _: bool = st_prev_btn
+                                            .get_code_stage_mode()
+                                            .set_if_changed(CodeStageMode::Preview);
+                                    }
+                                }
+                            };
+                            let st_close_diff: AgentClientState = st_stage.clone();
+                            let diff_close_btn: NodeId = mount_icon_action_btn(
+                                AppIconGlyph::Close,
+                                t(stage_loc, I18N_KEY_EXPLORER_CLOSE),
+                                SHELL_ICON_BTN_SIZE_PX,
+                                live_tok,
+                                move |_: &Event| {
+                                    st_close_diff.close_overlay(OverlayLayer::CodeViewer);
+                                },
+                            );
+                            let diff_hdr_style: Style = style! {
+                                Width::Size(Length::Percent(100.0))
+                                Height::Size(Length::Number(if is_mobile { EXP_CODE_HDR_MOBILE_H } else { EXP_CODE_HDR_DESKTOP_H }))
+                                Flex::Direction(FlexDirection::Row)
+                                Flex::AlignItems(AlignItems::Center)
+                                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                                Space::Gap(Length::Number(SPACE_SM))
+                                Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+                                Paint::Background(lp.get_card())
+                                Flex::Shrink(FlexFactor::None)
+                            };
+                            let diff_hdr: NodeId = view! {
+                                row {
+                                    style: diff_hdr_style
+                                    { preview_btn }
+                                    { diff_close_btn }
+                                }
+                            };
+                            let diff_div: NodeId = view! {
+                                EuvDivider {
+                                    tokens: live_tok
+                                }
+                            };
+                            let Some(diff) = diff_sig.get() else {
+                                let empty: NodeId = view! {
+                                    EuvEmpty {
+                                        title: t(stage_loc, I18N_KEY_EXPLORER_DIFF_EMPTY_TITLE).to_string()
+                                        description: t(stage_loc, I18N_KEY_EXPLORER_DIFF_EMPTY_DESC).to_string()
+                                        tokens: live_tok
+                                    }
+                                };
+                                return vec![diff_hdr, diff_div, empty];
+                            };
+                            let diff_item_style: Style = style! {
+                                Width::Size(Length::Percent(100.0))
+                                Height::Min(Length::Number(0.0))
+                                Flex::Grow(FlexFactor::One)
+                                Flex::Shrink(FlexFactor::One)
+                            };
+                            let viewer: NodeId = view! {
+                                EuvDiffViewer {
+                                    old_text: diff.get_old_text().clone()
+                                    new_text: diff.get_new_text().clone()
+                                    tokens: live_tok
+                                    old_title: format!(
+                                        "{} ({})",
+                                        t(stage_loc, I18N_KEY_COMMON_BEFORE),
+                                        diff.get_rel_path()
+                                    )
+                                    new_title: format!(
+                                        "{} ({})",
+                                        t(stage_loc, I18N_KEY_COMMON_AFTER),
+                                        diff.get_rel_path()
+                                    )
+                                    mode: DiffViewMode::Unified
+                                    fill_height: true
+                                    style: diff_item_style
+                                }
+                            };
+                            vec![diff_hdr, diff_div, viewer]
+                        }
+                    }
+                };
+                view! {
+                    column {
+                        style: body_host_style
+                        bind_children: build_stage_body
+                    }
+                }
+            })
+            .fallback(
+                move |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                    let fb_tok: ThemeTokens = UiThemeState::live_tokens_untracked(init_tok);
+                    let fb_pal: ThemePalette = fb_tok.get_palette();
+                    let fb_loc: AppLocale = st_fallback.active_locale_untracked();
+                    let fb_nodes: Vec<NodeId> = mount_code_viewer_empty_nodes(
+                        &st_fallback,
+                        fb_tok,
+                        is_mobile,
+                        t(fb_loc, I18N_KEY_EXPLORER_PREVIEW_ERROR_BOUNDARY_TITLE),
+                        t(fb_loc, I18N_KEY_EXPLORER_PREVIEW_ERROR_BOUNDARY_DESC),
+                    );
+                    let fb_wrap_style: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Percent(100.0))
+                        Flex::Direction(FlexDirection::Column)
+                        Paint::Background(fb_pal.get_background())
+                        Layout::Overflow(Overflow::Hidden)
+                    };
+                    view! {
+                        column {
+                            style: fb_wrap_style
+                            for fb_node in fb_nodes {
+                                { fb_node }
+                            }
+                        }
+                    }
+                },
+            );
+    let _: &mut EuvErrorBoundary = boundary.set_style(Some(eb_style));
+    let body_host: NodeId = boundary.mount();
     let surface_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))

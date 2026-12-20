@@ -81,6 +81,10 @@ pub const HTTP_ERR_INVALID_MAGIC_HEADER: &str =
 /// Diagnostic returned when an HTTP 4xx/5xx body is an HTML gateway error page.
 pub(crate) const HTTP_ERR_HTML_UPSTREAM_SUMMARY: &str = "upstream returned HTML error page";
 
+/// Additional platform-specific lowercase transport error substrings treated as retryable before response output starts.
+pub(crate) const HTTP_EXTRA_TRANSIENT_ERROR_MARKERS: [&str; 4] =
+    ["would block", "eagain", "non-blocking socket", "write zero"];
+
 /// JSON key `error` inspected during structured upstream error extraction.
 pub(crate) const HTTP_ERR_JKEY_ERROR: &str = "error";
 
@@ -206,7 +210,7 @@ pub(crate) const STREAM_GET_GITHUB_API_MARKER: &str = "/repos/";
 
 /// URL path marker identifying release metadata endpoints.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const STREAM_GET_RELEASES_MARKER: &str = "/releases/";
+pub(crate) const STREAM_GET_RELEASES_MARKER: &str = "/releases";
 
 /// URL path marker identifying direct release asset downloads (must not request API JSON).
 #[cfg(not(target_arch = "wasm32"))]

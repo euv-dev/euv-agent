@@ -185,7 +185,7 @@ pub(crate) fn current_epoch_secs() -> u64 {
     Local::now().timestamp().max(0) as u64
 }
 
-/// Formats a schedule recurrence interval in seconds into a concise human-readable label (e.g. `"Every 5m"`).
+/// Formats a schedule recurrence interval in seconds into a concise localized label (e.g. `"Every 5m"`).
 ///
 /// # Arguments
 ///
@@ -193,15 +193,128 @@ pub(crate) fn current_epoch_secs() -> u64 {
 ///
 /// # Returns
 ///
-/// - `String` - Concise interval label.
+/// - `String` - Concise localized interval label.
 #[must_use]
 pub(crate) fn format_schedule_interval(interval_secs: u64) -> String {
-    if interval_secs >= 3600 && interval_secs.is_multiple_of(3600) {
-        format!("Every {}h", interval_secs / 3600)
-    } else if interval_secs >= 60 && interval_secs.is_multiple_of(60) {
-        format!("Every {}m", interval_secs / 60)
-    } else {
-        format!("Every {interval_secs}s")
+    I18nLabels::format_schedule_interval(current_ui_locale(), interval_secs)
+}
+
+/// Checks whether a sampled byte slice from a local file preview looks binary (contains NUL or more than 10% non-whitespace control bytes).
+///
+/// # Arguments
+///
+/// - `&[u8]` - Leading raw bytes read from the candidate file.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the payload should be treated as binary rather than plain text.
+#[must_use]
+pub(crate) fn is_binary_preview_bytes(buf: &[u8]) -> bool {
+    let sample_len: usize = buf.len().min(STATE_PREVIEW_BINARY_SAMPLE_LEN);
+    let sample: &[u8] = &buf[..sample_len];
+    if sample.is_empty() {
+        return false;
+    }
+    if sample.contains(&0u8) {
+        return true;
+    }
+    let ctrl_count: usize = sample
+        .iter()
+        .filter(|byte: &&u8| {
+            let b: u8 = **byte;
+            b < 0x20 && b != b'\t' && b != b'\n' && b != b'\r'
+        })
+        .count();
+    ctrl_count.saturating_mul(STATE_PREVIEW_BINARY_CONTROL_RATIO_DEN) > sample.len()
+}
+
+/// Decodes a possibly truncated UTF-8 byte slice safely, trimming up to 3 trailing incomplete UTF-8 continuation bytes when `was_truncated` is `true`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw byte buffer read from disk.
+/// - `bool` - `true` when reading stopped at a byte cap mid-file.
+///
+/// # Returns
+///
+/// - `Option<String>` - Valid UTF-8 string when decodable, or `None` for non-UTF-8 binary data.
+#[must_use]
+pub(crate) fn decode_preview_utf8_bytes(buf: &[u8], was_truncated: bool) -> Option<String> {
+    if is_binary_preview_bytes(buf) {
+        return None;
+    }
+    if let Ok(text) = String::from_utf8(buf.to_vec()) {
+        return Some(text);
+    }
+    if was_truncated {
+        let mut end: usize = buf.len();
+        for _ in 0..3 {
+            if end == 0 {
+                break;
+            }
+            end -= 1;
+            if let Ok(text) = String::from_utf8(buf[..end].to_vec()) {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+/// Validates read/write access on `user_home`'s `.euv-agent` data directory and falls back cleanly to `EUV_AGENT_APP_FILES_DIR` whenever Android external storage denies permission (`ErrorKind::PermissionDenied`).
+///
+/// # Arguments
+///
+/// - `Option<PathBuf>` - Requested persistent home directory.
+///
+/// # Returns
+///
+/// - `Option<PathBuf>` - Accessible home directory (`user_home` when usable, or `EUV_AGENT_APP_FILES_DIR` fallback on permission denial).
+#[must_use]
+pub(crate) fn resolve_accessible_user_home(user_home: Option<PathBuf>) -> Option<PathBuf> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        user_home
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let home_dir: PathBuf = user_home?;
+        let fallback_opt: Option<PathBuf> = env::var(ENV_VAR_EUV_AGENT_APP_FILES_DIR)
+            .ok()
+            .map(|raw: String| raw.trim().to_string())
+            .filter(|s: &String| !s.is_empty())
+            .map(PathBuf::from)
+            .filter(|fb: &PathBuf| fb != &home_dir);
+        let Some(fallback_dir) = fallback_opt else {
+            return Some(home_dir);
+        };
+        let base_dir: PathBuf = home_dir.join(AGENT_CONFIG_DIR_NAME);
+        if let Err(err) = fs::create_dir_all(&base_dir)
+            && err.kind() == ErrorKind::PermissionDenied
+        {
+            return Some(fallback_dir);
+        }
+        for file_name in [
+            CLIENT_CONFIG_FILE_NAME,
+            THREADS_FILE_NAME,
+            SECRETS_VAULT_FILE_NAME,
+        ] {
+            let candidate: PathBuf = base_dir.join(file_name);
+            if let Err(err) = File::open(&candidate)
+                && err.kind() == ErrorKind::PermissionDenied
+            {
+                return Some(fallback_dir);
+            }
+        }
+        let probe_path: PathBuf = base_dir.join(STATE_STORAGE_ACCESS_PROBE_FILE);
+        match fs::write(&probe_path, b"ok") {
+            Ok(()) => {
+                let _: Result<(), io::Error> = fs::remove_file(&probe_path);
+                Some(home_dir)
+            }
+            Err(err) if err.kind() == ErrorKind::PermissionDenied => Some(fallback_dir),
+            Err(_) => Some(home_dir),
+        }
     }
 }
 
@@ -324,7 +437,11 @@ where
         Ok(outcome) => outcome,
         Err(payload) => {
             let detail: String = format_panic_payload(payload.as_ref());
-            Err(format!("{MSG_LLM_WORKER_PANICKED_PREFIX}{detail}"))
+            Err(t_replace(
+                current_ui_locale(),
+                I18N_KEY_STATE_MSG_LLM_PANICKED,
+                &[(I18N_PH_DETAIL, detail.as_str())],
+            ))
         }
     }
 }
@@ -1449,6 +1566,7 @@ pub(crate) fn save_threads_bundle(
 /// - `PathBuf` - Destination `threads.json` path.
 /// - `PersistedThreadsBundle` - Latest thread bundle snapshot.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_os = "android"))]
 pub(crate) fn enqueue_threads_bundle_write(path: PathBuf, bundle: PersistedThreadsBundle) {
     {
         let mut slot: RwLockWriteGuard<'_, Option<(PathBuf, PersistedThreadsBundle)>> =
@@ -1692,7 +1810,8 @@ fn collect_attachment_dir_lines(
     let indent: String = "  ".repeat(depth);
     for (name, path, is_dir, size_bytes) in entries.into_iter() {
         if *remaining == 0 {
-            lines.push(format!("{indent}- … (truncated)"));
+            let trunc_lbl: &str = t(current_ui_locale(), I18N_KEY_STATE_TRUNCATED_INLINE);
+            lines.push(format!("{indent}- … {trunc_lbl}"));
             break;
         }
         *remaining = remaining.saturating_sub(1);
@@ -1722,7 +1841,13 @@ fn read_directory_attachment(path: &Path) -> Result<LlmMediaAttachment, String> 
         .filter(|s: &&str| !s.trim().is_empty())
         .unwrap_or(DEFAULT_ATTACHMENT_DIR_NAME)
         .to_string();
-    let mut lines: Vec<String> = vec![format!("Directory: {}", path.display()), String::new()];
+    let path_str: String = path.display().to_string();
+    let dir_hdr: String = t_replace(
+        current_ui_locale(),
+        I18N_KEY_STATE_DIR_HEADER,
+        &[(I18N_PH_PATH, path_str.as_str())],
+    );
+    let mut lines: Vec<String> = vec![dir_hdr, String::new()];
     let mut remaining: usize = ATTACHMENT_DIR_MAX_ENTRIES;
     collect_attachment_dir_lines(path, 0, &mut remaining, &mut lines);
     let mut summary: String = lines.join("\n");
@@ -1756,8 +1881,11 @@ pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachmen
         if path.is_dir() {
             return read_directory_attachment(path);
         }
-        let raw_bytes: Vec<u8> = fs::read(path)
-            .map_err(|err: io::Error| format!("{ERR_ATTACHMENT_NOT_FOUND}: {err}"))?;
+        let loc: AppLocale = current_ui_locale();
+        let raw_bytes: Vec<u8> = fs::read(path).map_err(|err: io::Error| {
+            let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_NOT_FOUND);
+            format!("{base}: {err}")
+        })?;
         let filename: String = path
             .file_name()
             .and_then(OsStr::to_str)
@@ -1766,8 +1894,9 @@ pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachmen
         let (mime_type, is_image): (&'static str, bool) = detect_attachment_mime_and_is_image(path);
         if is_image {
             if raw_bytes.len() > MAX_ATTACHMENT_IMAGE_BYTES {
+                let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_TOO_LARGE);
                 return Err(format!(
-                    "{ERR_ATTACHMENT_TOO_LARGE} ({} bytes > {} bytes)",
+                    "{base} ({} / {})",
                     raw_bytes.len(),
                     MAX_ATTACHMENT_IMAGE_BYTES
                 ));
@@ -1781,8 +1910,9 @@ pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachmen
             ));
         }
         if raw_bytes.len() > MAX_ATTACHMENT_TEXT_BYTES {
+            let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_TOO_LARGE);
             return Err(format!(
-                "{ERR_ATTACHMENT_TOO_LARGE} ({} bytes > {} bytes)",
+                "{base} ({} / {})",
                 raw_bytes.len(),
                 MAX_ATTACHMENT_TEXT_BYTES
             ));
@@ -1798,7 +1928,7 @@ pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachmen
     #[cfg(target_arch = "wasm32")]
     {
         let _: &Path = path;
-        Err(ERR_ATTACHMENT_WASM_UNSUPPORTED.to_string())
+        Err(t(current_ui_locale(), I18N_KEY_STATE_ERR_ATTACH_WASM).to_string())
     }
 }
 
@@ -1844,7 +1974,13 @@ pub(crate) fn pick_native_attachment_file_dialog(
             .arg(OS_ARG_END_OPTS)
             .arg(&start_str)
             .output()
-            .map_err(|err: io::Error| format!("{ERR_NATIVE_FILE_PICKER_UNAVAILABLE}: {err}"))?;
+            .map_err(|err: io::Error| {
+                let base: &str = t(
+                    current_ui_locale(),
+                    I18N_KEY_STATE_ERR_FILE_PICKER_UNAVAILABLE,
+                );
+                format!("{base}: {err}")
+            })?;
         if !output.status.success() {
             return Ok(None);
         }
@@ -1867,7 +2003,13 @@ pub(crate) fn pick_native_attachment_file_dialog(
             .arg(OS_ARG_ZENITY_FILE)
             .arg(&start_arg)
             .output()
-            .map_err(|err: io::Error| format!("{ERR_NATIVE_FILE_PICKER_UNAVAILABLE}: {err}"))?;
+            .map_err(|err: io::Error| {
+                let base: &str = t(
+                    current_ui_locale(),
+                    I18N_KEY_STATE_ERR_FILE_PICKER_UNAVAILABLE,
+                );
+                format!("{base}: {err}")
+            })?;
         if !output.status.success() {
             return Ok(None);
         }
@@ -1888,7 +2030,13 @@ pub(crate) fn pick_native_attachment_file_dialog(
                 OS_SCRIPT_PS_PICK_FILE,
             ])
             .output()
-            .map_err(|err: io::Error| format!("{ERR_NATIVE_FILE_PICKER_UNAVAILABLE}: {err}"))?;
+            .map_err(|err: io::Error| {
+                let base: &str = t(
+                    current_ui_locale(),
+                    I18N_KEY_STATE_ERR_FILE_PICKER_UNAVAILABLE,
+                );
+                format!("{base}: {err}")
+            })?;
         if !output.status.success() {
             return Ok(None);
         }
@@ -2805,10 +2953,20 @@ pub(crate) fn validate_workspace_root_candidate(
     }
     let candidate: PathBuf = resolve_candidate_workspace_path(current_root, trimmed);
     if !candidate.exists() {
-        return Err(format!("Directory does not exist: {}", candidate.display()));
+        let disp: String = candidate.display().to_string();
+        return Err(t_replace(
+            current_ui_locale(),
+            I18N_KEY_STATE_ERR_DIR_NOT_FOUND,
+            &[(I18N_PH_PATH, disp.as_str())],
+        ));
     }
     if !candidate.is_dir() {
-        return Err(format!("Path is not a directory: {}", candidate.display()));
+        let disp: String = candidate.display().to_string();
+        return Err(t_replace(
+            current_ui_locale(),
+            I18N_KEY_STATE_ERR_NOT_A_DIR,
+            &[(I18N_PH_PATH, disp.as_str())],
+        ));
     }
     let canonical: PathBuf = SandboxEngine::canonicalize_path(current_root, &candidate)
         .map_err(|_: String| ERR_WORKSPACE_INVALID_PATH.to_string())?;

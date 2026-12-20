@@ -155,6 +155,17 @@ DATA_EXTRACTION_RULES_XML = """<?xml version="1.0" encoding="utf-8"?>
 </data-extraction-rules>
 """
 
+NETWORK_SECURITY_CONFIG_XML = """<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+"""
+
 
 def run_checked(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     merged_env = os.environ.copy()
@@ -254,21 +265,64 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
     android:versionCode="{version_code}"
     android:versionName="{version}">
     <uses-sdk android:minSdkVersion="{MIN_SDK_LEVEL}" android:targetSdkVersion="{api_level}" />
-    <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />
+    <uses-feature android:name="android.hardware.biometrics.face" android:required="false" />
+    <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -282,8 +336,10 @@ def render_manifest_xml(version: str, version_code: int, api_level: str) -> str:
         android:allowBackup="true"
         android:hasFragileUserData="true"
         android:requestLegacyExternalStorage="true"
+        android:preserveLegacyExternalStorage="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -336,6 +392,7 @@ def write_resources(res_dir: Path, euv_root: Path) -> None:
     xml_dir.mkdir(parents=True, exist_ok=True)
     (xml_dir / "backup_rules.xml").write_text(BACKUP_RULES_XML, encoding="utf-8")
     (xml_dir / "data_extraction_rules.xml").write_text(DATA_EXTRACTION_RULES_XML, encoding="utf-8")
+    (xml_dir / "network_security_config.xml").write_text(NETWORK_SECURITY_CONFIG_XML, encoding="utf-8")
 
     icon_gen_script = Path(__file__).resolve().parent / "generate_euv_icons.py"
     run_checked(
@@ -669,7 +726,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {",
-        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.sync_active_thread_snapshot();\n        self.state.persist_threads_store();\n        self.state.stop_local_peer_host();",
+        "impl Drop for EuvAndroidHandle {\n    fn drop(&mut self) {\n        self.state.flush_persistent_state_for_lifecycle();\n        self.state.stop_local_peer_host();",
         "host_lib drop hook",
     )
     needs_frame_old = (
@@ -706,9 +763,8 @@ def generate_host_project(
             "    h.app.dispatch_system_event(ev);\n"
             "    if tag == 3 {\n"
             "        let _: bool = AgentClientState::on_mobile_foreground_resume(&h.state);\n"
-            "    } else if tag == 5 {\n"
-            "        h.state.sync_active_thread_snapshot();\n"
-            "        h.state.persist_threads_store();\n"
+            "    } else if tag == 4 || tag == 5 || tag == 6 {\n"
+            "        h.state.flush_persistent_state_for_lifecycle();\n"
             "    }"
         ),
         "host_lib foreground lifecycle flush",
@@ -1521,137 +1577,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             ),
             "bridge install_package fallback",
         )
-    bridge_http_fallback = (
-        "    public static boolean httpDownload(String urlStr, String destPath) {\n"
-        "        if (urlStr == null || destPath == null || urlStr.isEmpty() || destPath.isEmpty()) {\n"
-        "            return false;\n"
-        "        }\n"
-        "        HttpURLConnection conn = null;\n"
-        "        File partFile = null;\n"
-        "        try {\n"
-        "            File outFile = new File(destPath);\n"
-        "            File parent = outFile.getParentFile();\n"
-        "            if (parent != null && !parent.exists()) {\n"
-        "                parent.mkdirs();\n"
-        "            }\n"
-        "            String currentUrl = urlStr;\n"
-        "            for (int hop = 0; hop < 8; hop++) {\n"
-        '                if (!(currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {\n'
-        "                    return false;\n"
-        "                }\n"
-        "                conn = (HttpURLConnection) new URL(currentUrl).openConnection();\n"
-        "                conn.setInstanceFollowRedirects(false);\n"
-        "                conn.setConnectTimeout(15000);\n"
-        "                conn.setReadTimeout(60000);\n"
-        '                conn.setRequestProperty("User-Agent", "euv-updater/1.0");\n'
-        '                boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))\n'
-        '                    && currentUrl.contains("/releases/")\n'
-        '                    && !currentUrl.contains("/releases/download/")\n'
-        '                    && !currentUrl.contains("/releases/assets/");\n'
-        '                conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");\n'
-        "                int code = conn.getResponseCode();\n"
-        "                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {\n"
-        '                    String loc = conn.getHeaderField("Location");\n'
-        "                    conn.disconnect();\n"
-        "                    conn = null;\n"
-        "                    if (loc == null || loc.isEmpty()) {\n"
-        "                        return false;\n"
-        "                    }\n"
-        "                    currentUrl = new URL(new URL(currentUrl), loc).toString();\n"
-        "                    continue;\n"
-        "                }\n"
-        "                if (code < 200 || code >= 300) {\n"
-        '                    Log.w("euv-native", "httpDownload HTTP " + code + " for " + currentUrl);\n'
-        "                    return false;\n"
-        "                }\n"
-        '                partFile = new File(parent, outFile.getName() + ".dl.part");\n'
-        "                try (InputStream in = conn.getInputStream();\n"
-        "                     FileOutputStream out = new FileOutputStream(partFile)) {\n"
-        "                    byte[] buf = new byte[32768];\n"
-        "                    int n;\n"
-        "                    while ((n = in.read(buf)) >= 0) {\n"
-        "                        out.write(buf, 0, n);\n"
-        "                    }\n"
-        "                    out.flush();\n"
-        "                    out.getFD().sync();\n"
-        "                }\n"
-        "                if (outFile.exists()) {\n"
-        "                    outFile.delete();\n"
-        "                }\n"
-        "                if (!partFile.renameTo(outFile)) {\n"
-        "                    partFile.delete();\n"
-        "                    return false;\n"
-        "                }\n"
-        "                partFile = null;\n"
-        "                return true;\n"
-        "            }\n"
-        '            Log.w("euv-native", "httpDownload exceeded redirect limit for " + urlStr);\n'
-        "            return false;\n"
-        "        } catch (Throwable err) {\n"
-        '            Log.w("euv-native", "httpDownload failed for " + urlStr + ": " + err.getMessage());\n'
-        "            return false;\n"
-        "        } finally {\n"
-        "            if (partFile != null) {\n"
-        "                partFile.delete();\n"
-        "            }\n"
-        "            if (conn != null) {\n"
-        "                conn.disconnect();\n"
-        "            }\n"
-        "        }\n"
-        "    }\n\n"
-    )
-    if "public static boolean httpDownload(" not in bridge_java:
-        bridge_java = replace_exact(
-            bridge_java,
-            "    public static native long nativeCreate(",
-            f"{bridge_http_fallback}    public static native long nativeCreate(",
-            "bridge httpDownload fallback",
+    if "public static byte[] httpDownloadResult(" not in bridge_java:
+        raise RuntimeError(
+            "Template missing euv v0.73.31 httpDownloadResult in euv_native_bridge.java.tmpl"
         )
-    else:
-        for old_snip, new_snip in (
-            ("for (int hop = 0; hop < 6; hop++) {", "for (int hop = 0; hop < 8; hop++) {"),
-            (
-                '                if (currentUrl.contains("/releases/")) {\n'
-                '                    conn.setRequestProperty("Accept", "application/vnd.github+json");\n'
-                "                }",
-                '                boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))\n'
-                '                    && currentUrl.contains("/releases/")\n'
-                '                    && !currentUrl.contains("/releases/download/")\n'
-                '                    && !currentUrl.contains("/releases/assets/");\n'
-                '                conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");',
-            ),
-            (
-                "                if (code < 200 || code >= 300) {\n"
-                "                    return false;\n"
-                "                }",
-                "                if (code < 200 || code >= 300) {\n"
-                '                    Log.w("euv-native", "httpDownload HTTP " + code + " for " + currentUrl);\n'
-                "                    return false;\n"
-                "                }",
-            ),
-            (
-                "                try (InputStream in = conn.getInputStream();\n"
-                "                     OutputStream out = new FileOutputStream(outFile)) {\n"
-                "                    byte[] buf = new byte[32768];\n"
-                "                    int n;\n"
-                "                    while ((n = in.read(buf)) >= 0) {\n"
-                "                        out.write(buf, 0, n);\n"
-                "                    }\n"
-                "                }",
-                "                try (InputStream in = conn.getInputStream();\n"
-                "                     FileOutputStream out = new FileOutputStream(outFile)) {\n"
-                "                    byte[] buf = new byte[32768];\n"
-                "                    int n;\n"
-                "                    while ((n = in.read(buf)) >= 0) {\n"
-                "                        out.write(buf, 0, n);\n"
-                "                    }\n"
-                "                    out.flush();\n"
-                "                    out.getFD().sync();\n"
-                "                }",
-            ),
-        ):
-            if old_snip in bridge_java:
-                bridge_java = bridge_java.replace(old_snip, new_snip, 1)
 
     activity_java = activity_java_tmpl
     activity_java = replace_exact(activity_java, "package dev.euv.showcase;", f"package {PACKAGE_ID};", "activity package")
@@ -1807,7 +1736,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            while ((read = in.read(buf)) > 0) {\n"
             "                out.write(buf, 0, read);\n"
             "            }\n"
-            "            out.getFD().sync();\n"
+            "            out.flush();\n"
+            "            try {\n"
+            "                out.getFD().sync();\n"
+            "            } catch (Throwable ignored) {}\n"
             "        } catch (java.io.IOException ioe) {\n"
             "            tmp.delete();\n"
             "            throw ioe;\n"
@@ -1848,31 +1780,21 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '                if (name.endsWith(".tmp") || name.endsWith(".part") || name.endsWith(".bak")) {\n'
             "                    continue;\n"
             "                }\n"
-            "                boolean replacing = target.exists() && target.isFile();\n"
-            "                if (replacing) {\n"
-            "                    long srcLen = child.length();\n"
-            "                    long dstLen = target.length();\n"
-            "                    if (srcLen == 0L && dstLen > 0L) {\n"
-            "                        continue;\n"
-            "                    }\n"
-            "                    long srcMod = child.lastModified();\n"
-            "                    long dstMod = target.lastModified();\n"
-            "                    if (srcMod < dstMod || (srcMod == dstMod && dstLen > 0L)) {\n"
-            "                        continue;\n"
-            "                    }\n"
-            "                    try {\n"
-            '                        copyFileAtomic(target, new File(dst, name + ".bak"), buf);\n'
-            "                    } catch (Throwable ignored) {}\n"
+            "                if (target.exists() && target.isFile() && target.length() > 0L) {\n"
+            "                    continue;\n"
+            "                }\n"
+            "                if (child.length() == 0L && target.exists() && target.isFile()) {\n"
+            "                    continue;\n"
             "                }\n"
             "                try {\n"
             "                    copyFileAtomic(child, target, buf);\n"
             "                } catch (Throwable t) {\n"
-            '                    Log.w("euv-storage", "Migration merge skipped for " + name + ": " + t.getMessage());\n'
+            '                    Log.w("euv-storage", "Migration copy skipped for " + name + ": " + t.getMessage());\n'
             "                }\n"
             "            }\n"
             "        }\n"
             "    }\n\n"
-            "    private boolean canWritePersistentDir(File dir) {\n"
+            "    private boolean canAccessAndWritePersistentDir(File dir) {\n"
             "        try {\n"
             "            if (dir == null) {\n"
             "                return false;\n"
@@ -1880,14 +1802,32 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            if (!dir.isDirectory() && !dir.mkdirs()) {\n"
             "                return false;\n"
             "            }\n"
+            '            String[] criticalFiles = new String[] { "config.json", "secrets.json", "threads.json" };\n'
+            "            for (String relName : criticalFiles) {\n"
+            "                File existing = new File(dir, relName);\n"
+            "                if (existing.exists() && existing.isFile()) {\n"
+            "                    try (FileInputStream in = new FileInputStream(existing)) {\n"
+            "                        in.read();\n"
+            "                    }\n"
+            '                    try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(existing, "rw")) {\n'
+            "                        raf.length();\n"
+            "                    }\n"
+            "                }\n"
+            "            }\n"
             '            File probe = new File(dir, ".euv_probe.tmp");\n'
             '            File probeDst = new File(dir, ".euv_probe.ok");\n'
-            "            probeDst.delete();\n"
-            "            try (FileOutputStream out = new FileOutputStream(probe)) {\n"
-            "                out.write(1);\n"
-            "                out.getFD().sync();\n"
+            "            try (FileOutputStream seed = new FileOutputStream(probeDst)) {\n"
+            "                seed.write(1);\n"
+            "                seed.flush();\n"
             "            }\n"
-            "            boolean renamed = probe.renameTo(probeDst);\n"
+            "            try (FileOutputStream out = new FileOutputStream(probe)) {\n"
+            "                out.write(new byte[] { 2, 3 });\n"
+            "                out.flush();\n"
+            "                try {\n"
+            "                    out.getFD().sync();\n"
+            "                } catch (Throwable ignored) {}\n"
+            "            }\n"
+            "            boolean renamed = probe.renameTo(probeDst) && probeDst.exists() && probeDst.length() == 2L;\n"
             "            probe.delete();\n"
             "            probeDst.delete();\n"
             "            return renamed;\n"
@@ -1948,11 +1888,11 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             '        File dataDir = new File(persistentRoot, ".euv-agent");\n'
             '        File workspaceDir = new File(persistentRoot, "workspace");\n'
             '        File agentsDir = new File(persistentRoot, ".agents");\n'
-            "        if (hasPersistentStorageAccess() || canWritePersistentDir(dataDir)) {\n"
+            "        if (hasPersistentStorageAccess() && canAccessAndWritePersistentDir(dataDir)) {\n"
             "            try {\n"
             "                boolean dataReady = dataDir.isDirectory() || dataDir.mkdirs();\n"
             "                boolean wsReady = workspaceDir.isDirectory() || workspaceDir.mkdirs();\n"
-            "                if (dataReady && wsReady && canWritePersistentDir(dataDir)) {\n"
+            "                if (dataReady && wsReady && canAccessAndWritePersistentDir(dataDir)) {\n"
             '                    migrateDirectoryNonDestructive(new File(appFiles, ".euv-agent"), dataDir);\n'
             '                    migrateDirectoryNonDestructive(new File(appFiles, ".agents"), agentsDir);\n'
             "                    String rootPath = persistentRoot.getAbsolutePath();\n"
@@ -3979,6 +3919,75 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             ),
             "activity ime animation insets callback",
         )
+    if "pendingImeShowRunnable" not in activity_java:
+        activity_java = replace_exact(
+            activity_java,
+            "        private boolean imeWasVisible = false;",
+            (
+                "        private boolean imeWasVisible = false;\n"
+                "        private volatile Runnable pendingImeShowRunnable = null;"
+            ),
+            "activity pendingImeShowRunnable field",
+        )
+        if "boolean imeShrinking = false;" not in activity_java and "imeHeight = rawImeHeight;" in activity_java:
+            activity_java = replace_exact(
+                activity_java,
+                "            boolean imeHiddenNow;\n",
+                "            boolean imeHiddenNow;\n            boolean imeShrinking = false;\n",
+                "activity imeShrinking decl",
+            )
+            activity_java = replace_exact(
+                activity_java,
+                "                    imeHeight = rawImeHeight;",
+                "                    imeShrinking = rawImeHeight < cachedImeHeight;\n                    imeHeight = rawImeHeight;",
+                "activity imeShrinking update",
+            )
+            activity_java = replace_exact(
+                activity_java,
+                "            if (!shouldSync) {",
+                "            if (imeHiddenNow || imeShrinking) {\n                cancelPendingImeShow();\n            }\n            if (!shouldSync) {",
+                "activity imeShrinking cancel",
+            )
+        if "private void cancelPendingImeShow()" not in activity_java:
+            activity_java = replace_exact(
+                activity_java,
+                "        void setSoftKeyboardVisible(boolean show) {",
+                (
+                    "        private void cancelPendingImeShow() {\n"
+                    "            Runnable pending = pendingImeShowRunnable;\n"
+                    "            pendingImeShowRunnable = null;\n"
+                    "            if (pending != null) {\n"
+                    "                removeCallbacks(pending);\n"
+                    "            }\n"
+                    "        }\n\n"
+                    "        void setSoftKeyboardVisible(boolean show) {"
+                ),
+                "activity cancelPendingImeShow helper",
+            )
+        if "cancelPendingImeShow();" in activity_java and "alreadyVisible && hasFocus()" not in activity_java:
+            activity_java = replace_exact(
+                activity_java,
+                "                if (show) {\n                    requestFocus();",
+                (
+                    "                cancelPendingImeShow();\n"
+                    "                if (show) {\n"
+                    "                    boolean alreadyVisible;\n"
+                    "                    synchronized (safeLock) {\n"
+                    "                        alreadyVisible = lastSyncedImeVisible;\n"
+                    "                    }\n"
+                    "                    if (alreadyVisible && hasFocus()) {\n"
+                    "                        return;\n"
+                    "                    }\n"
+                    "                    requestFocus();"
+                ),
+                "activity setSoftKeyboardVisible guard",
+            )
+        if "stopLoopOnRenderThread();" in activity_java:
+            activity_java = activity_java.replace(
+                "                stopLoopOnRenderThread();",
+                "                cancelPendingImeShow();\n                stopLoopOnRenderThread();",
+                1,
+            )
     ime_hide_legacy = "                imm.hideSoftInputFromWindow(getWindowToken(), 0);\n            }\n        }"
     ime_hide_v64 = (
         "                    android.os.IBinder token = getWindowToken();\n"

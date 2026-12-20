@@ -4,6 +4,14 @@ pub const WEB_STORAGE_HOME_DIR: &str = "web-local-storage";
 /// Maximum longest-edge pixel dimension for browser camera and screen-share vision captures.
 pub const WEB_VISION_MAX_CAPTURE_EDGE_PX: u32 = 1280;
 
+/// Diagnostic returned when browser `window()` is unavailable.
+#[cfg(target_arch = "wasm32")]
+pub const ERR_WEB_NO_WINDOW: &str = "Browser window object is unavailable.";
+
+/// Guidance message emitted when a synchronous background schedule executor runs inside a Web browser tab.
+#[cfg(target_arch = "wasm32")]
+pub const MSG_WEB_SCHEDULE_DIRECT_HINT: &str = "Run scheduled prompts directly in Web Chat or pair with a local euv-agent PC for background execution";
+
 /// Browser `localStorage` key persisting the unified [`ClientConfigBundle`] (model profiles, preferences, voice, peer, plugins, schedules, subagents).
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_STORAGE_KEY_CONFIG: &str = "euv_agent_config_v1";
@@ -107,15 +115,6 @@ pub(crate) const WEB_MAX_TEXT_ATTACHMENT_CHARS: usize = 65_536;
 /// Maximum binary file attachment byte size (12 MiB) accepted from the browser file picker.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) const WEB_MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
-
-/// Validation error returned when an attached browser file is empty.
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) const ERR_WEB_ATTACHMENT_EMPTY: &str = "Selected file is empty and cannot be attached.";
-
-/// Validation error returned when an attached browser file exceeds the size limit.
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) const ERR_WEB_ATTACHMENT_TOO_LARGE: &str =
-    "Selected file exceeds the 12 MiB browser attachment limit.";
 
 /// Maximum tool-execution steps allowed per direct WebAssembly browser LLM turn (`render_euv_ui`).
 #[cfg(target_arch = "wasm32")]
@@ -225,27 +224,6 @@ pub(crate) const WEB_STYLE_HIDDEN: &str = "display:none";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_DATA_URI_BASE64_MARKER: &str = ";base64,";
 
-/// Diagnostic returned when browser `window()` is unavailable.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_NO_WINDOW: &str = "Browser window object is unavailable.";
-
-/// Diagnostic returned when browser `document()` is unavailable.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_NO_DOCUMENT: &str = "Browser document object is unavailable.";
-
-/// Diagnostic returned when browser `localStorage` is unavailable or blocked.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_NO_LOCAL_STORAGE: &str = "Browser localStorage is unavailable.";
-
-/// Diagnostic returned when browser `navigator.mediaDevices` is unavailable (for example over insecure HTTP).
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_MEDIA_DEVICES_UNAVAILABLE: &str =
-    "Browser camera/screen capture requires HTTPS or localhost with mediaDevices permission.";
-
-/// Diagnostic returned when browser `AbortController` cancels an in-flight stream.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_STREAM_ABORTED: &str = "Request cancelled by user.";
-
 /// Tool source label recorded for client-side `render_euv_ui` invocations on WebAssembly.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_CALL_SOURCE_CLIENT: &str = "web-client";
@@ -254,17 +232,9 @@ pub(crate) const WEB_CALL_SOURCE_CLIENT: &str = "web-client";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_ERR_CODE_TOOL_UNSUPPORTED: &str = "web_tool_unavailable";
 
-/// Error hint emitted when a model calls a native-only tool during direct browser chat.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_ERR_MSG_TOOL_UNSUPPORTED: &str = "Direct browser chat only supports client-safe UI tools (`render_euv_ui`). Pair with a local euv-agent PC for workspace file or shell execution.";
-
 /// JPEG encoding quality passed to `HTMLCanvasElement::toDataURL` for Web live vision frames.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_VISION_JPEG_QUALITY: f64 = 0.82;
-
-/// Guidance message emitted when a synchronous background schedule executor runs inside a Web browser tab.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const MSG_WEB_SCHEDULE_DIRECT_HINT: &str = "Run scheduled prompts directly in Web Chat or pair with a local euv-agent PC for background execution";
 
 /// OpenAI-compatible audio speech endpoint path appended to the resolved base URL on WebAssembly.
 #[cfg(target_arch = "wasm32")]
@@ -309,41 +279,6 @@ pub(crate) const WEB_TTS_PREFIX_ZH: &str = "zh";
 /// Lowercase locale prefix matching English browser speech voices.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_TTS_PREFIX_EN: &str = "en";
-
-/// Notice shown while fetching audio from an OpenAI-compatible `/audio/speech` endpoint in the browser.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const MSG_WEB_TTS_CLOUD_LOADING: &str = "Synthesizing cloud speech…";
-
-/// Notice shown while playing decoded OpenAI-compatible TTS audio via Web Audio.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const MSG_WEB_TTS_CLOUD_SPEAKING: &str = "Speaking via OpenAI-compatible TTS.";
-
-/// Notice shown while speaking via browser Web Speech API (`window.speechSynthesis`).
-#[cfg(target_arch = "wasm32")]
-pub(crate) const MSG_WEB_TTS_BROWSER_SPEAKING: &str = "Speaking via Browser Speech.";
-
-/// Diagnostic shown when `web_tts_speak` receives empty or markdown-only text.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_TTS_EMPTY: &str = "Nothing to speak.";
-
-/// Diagnostic shown when browser `window.speechSynthesis` is unavailable.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_TTS_SYNTH_UNAVAILABLE: &str =
-    "Browser SpeechSynthesis API is unavailable in this browser.";
-
-/// Diagnostic shown when Web Audio `AudioContext` cannot be created.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_AUDIO_CONTEXT_UNAVAILABLE: &str =
-    "Browser Web Audio AudioContext is unavailable.";
-
-/// Diagnostic shown when browser microphone access is unavailable or denied.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WEB_MIC_UNAVAILABLE: &str =
-    "Browser microphone access requires HTTPS or localhost and audio permission.";
-
-/// Error shown when `api-openai-tts` is selected on Web without a configured API key.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const MSG_WEB_TTS_NO_KEY_FALLBACK: &str = "Remote TTS API key is not configured; set it in Settings > Voice & Audio or switch TTS Engine to Native.";
 
 /// Eight log-spaced frequency bin ranges `[start, end)` inside a 128-bin `AnalyserNode` spectrum.
 #[cfg(target_arch = "wasm32")]

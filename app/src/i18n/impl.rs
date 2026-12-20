@@ -377,6 +377,35 @@ impl I18nLabels {
             I18N_SLASH_THEME => Some(I18N_KEY_SLASH_THEME),
             I18N_SLASH_UNLOAD => Some(I18N_KEY_SLASH_UNLOAD),
             I18N_SLASH_VOICE => Some(I18N_KEY_SLASH_VOICE),
+            I18N_SLASH_A2A => Some(I18N_KEY_SLASH_A2A),
+            I18N_SLASH_CANCEL => Some(I18N_KEY_SLASH_CANCEL),
+            I18N_SLASH_CD => Some(I18N_KEY_SLASH_CD),
+            I18N_SLASH_CONTEXT => Some(I18N_KEY_SLASH_CONTEXT),
+            I18N_SLASH_COST => Some(I18N_KEY_SLASH_COST),
+            I18N_SLASH_LANG => Some(I18N_KEY_SLASH_LANG),
+            I18N_SLASH_LANGUAGE => Some(I18N_KEY_SLASH_LANGUAGE),
+            I18N_SLASH_OPEN => Some(I18N_KEY_SLASH_OPEN),
+            I18N_SLASH_PERMISSION => Some(I18N_KEY_SLASH_PERMISSION),
+            I18N_SLASH_PREVIEW => Some(I18N_KEY_SLASH_PREVIEW),
+            I18N_SLASH_RESET => Some(I18N_KEY_SLASH_RESET),
+            I18N_SLASH_RETRY => Some(I18N_KEY_SLASH_RETRY),
+            I18N_SLASH_ROLLBACK => Some(I18N_KEY_SLASH_ROLLBACK),
+            I18N_SLASH_SANDBOX => Some(I18N_KEY_SLASH_SANDBOX),
+            I18N_SLASH_SNAPSHOT => Some(I18N_KEY_SLASH_SNAPSHOT),
+            I18N_SLASH_SNAPSHOTS => Some(I18N_KEY_SLASH_SNAPSHOTS),
+            I18N_SLASH_STOP => Some(I18N_KEY_SLASH_STOP),
+            I18N_SLASH_SYNC => Some(I18N_KEY_SLASH_SYNC),
+            I18N_SLASH_TREE => Some(I18N_KEY_SLASH_TREE),
+            I18N_SLASH_UPDATE => Some(I18N_KEY_SLASH_UPDATE),
+            I18N_SLASH_USAGE => Some(I18N_KEY_SLASH_USAGE),
+            I18N_SLASH_WORKSPACE => Some(I18N_KEY_SLASH_WORKSPACE),
+            I18N_SLASH_A11Y => Some(I18N_KEY_SLASH_A11Y),
+            I18N_SLASH_CU => Some(I18N_KEY_SLASH_CU),
+            I18N_SLASH_DS => Some(I18N_KEY_SLASH_DS),
+            I18N_SLASH_PLUGIN => Some(I18N_KEY_SLASH_PLUGIN),
+            I18N_SLASH_SCHEDULES => Some(I18N_KEY_SLASH_SCHEDULES),
+            I18N_SLASH_SKILL => Some(I18N_KEY_SLASH_SKILL),
+            I18N_SLASH_TTS => Some(I18N_KEY_SLASH_TTS),
             _ => None,
         };
         if let Some(lookup_key) = key {
@@ -408,5 +437,272 @@ impl I18nLabels {
             return desc.to_string();
         }
         hint
+    }
+
+    /// Resolves the localized display label for a [`ScheduledTaskRunState`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `ScheduledTaskRunState` - Scheduled task execution attempt state.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized compact status badge label.
+    #[must_use]
+    pub fn scheduled_run_state(locale: AppLocale, state: ScheduledTaskRunState) -> &'static str {
+        let key: &str = match state {
+            ScheduledTaskRunState::Queued => I18N_KEY_SCHEDULES_STATE_QUEUED,
+            ScheduledTaskRunState::Running => I18N_KEY_SIDEBAR_STATUS_RUNNING,
+            ScheduledTaskRunState::Succeeded => I18N_KEY_SCHEDULES_STATE_SUCCEEDED,
+            ScheduledTaskRunState::Failed => I18N_KEY_SIDEBAR_STATUS_FAILED,
+            ScheduledTaskRunState::TimedOut => I18N_KEY_SWARM_TASK_STATE_TIMED_OUT,
+            ScheduledTaskRunState::Cancelled => I18N_KEY_SWARM_TASK_STATE_CANCELLED,
+        };
+        t(locale, key)
+    }
+
+    /// Resolves the localized display label for a [`SwarmWorkspaceMode`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `SwarmWorkspaceMode` - Swarm worker workspace isolation strategy.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized workspace isolation badge label.
+    #[must_use]
+    pub fn swarm_workspace_mode(locale: AppLocale, mode: SwarmWorkspaceMode) -> &'static str {
+        let key: &str = match mode {
+            SwarmWorkspaceMode::Inherit => I18N_KEY_SWARM_WS_MODE_INHERIT,
+            SwarmWorkspaceMode::Share => I18N_KEY_SWARM_WS_MODE_SHARE,
+            SwarmWorkspaceMode::Branch => I18N_KEY_SWARM_WS_MODE_BRANCH,
+        };
+        t(locale, key)
+    }
+
+    /// Resolves the localized display label for a [`SwarmMemberState`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `SwarmMemberState` - Swarm roster member lifecycle state.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized roster state badge label.
+    #[must_use]
+    pub fn swarm_member_state(locale: AppLocale, state: SwarmMemberState) -> &'static str {
+        let key: &str = match state {
+            SwarmMemberState::Waiting => I18N_KEY_DYN_SWARM_WAITING,
+            SwarmMemberState::Working => I18N_KEY_DYN_SWARM_WORKING,
+            SwarmMemberState::Stopped => I18N_KEY_COMMON_STOPPED,
+            SwarmMemberState::Killed => I18N_KEY_CHAT_MODES_WORKER_KILLED,
+        };
+        t(locale, key)
+    }
+
+    /// Resolves the localized display label for a [`ThreadRunStatus`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `ThreadRunStatus` - Conversation thread execution lifecycle status.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Localized compact status badge label.
+    #[must_use]
+    pub fn thread_run_status(locale: AppLocale, status: ThreadRunStatus) -> &'static str {
+        let key: &str = match status {
+            ThreadRunStatus::Idle => I18N_KEY_SIDEBAR_STATUS_IDLE,
+            ThreadRunStatus::Running => I18N_KEY_SIDEBAR_STATUS_RUNNING,
+            ThreadRunStatus::AwaitingApproval => I18N_KEY_SIDEBAR_STATUS_APPROVAL,
+            ThreadRunStatus::Completed => I18N_KEY_SWARM_TASK_STATE_COMPLETED,
+            ThreadRunStatus::Failed => I18N_KEY_SIDEBAR_STATUS_FAILED,
+        };
+        t(locale, key)
+    }
+
+    /// Translates canonical stored chat author sentinels (`"You"` / `"Agent Client"`) at display time.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&str` - Canonical stored author string from a conversation message.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized display name for built-in sentinels, or custom model/agent names unchanged.
+    #[must_use]
+    pub fn chat_author_label(locale: AppLocale, author: &str) -> String {
+        if author == CHAT_AUTHOR_USER {
+            return t(locale, I18N_KEY_COMMON_YOU).to_string();
+        }
+        if author == CHAT_AUTHOR_CLIENT {
+            return t(locale, I18N_KEY_COMMON_AGENT_CLIENT).to_string();
+        }
+        author.to_string()
+    }
+
+    /// Translates the canonical default thread title sentinel (`"New Conversation"`) at display time.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&str` - Stored conversation thread title.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized default title when empty or equal to [`DEFAULT_THREAD_TITLE`], else `title`.
+    #[must_use]
+    pub fn default_thread_title(locale: AppLocale, title: &str) -> String {
+        let trimmed: &str = title.trim();
+        if trimmed.is_empty() || trimmed == DEFAULT_THREAD_TITLE {
+            return t(locale, I18N_KEY_STATE_DEFAULT_THREAD_TITLE).to_string();
+        }
+        title.to_string()
+    }
+
+    /// Resolves the localized display name for a built-in voice model specification.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&BuiltInVoiceModelSpec` - Built-in TTS or STT model specification.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized model title for known built-in voice models, or fallback spec name.
+    #[must_use]
+    pub fn voice_model_name(locale: AppLocale, spec: &BuiltInVoiceModelSpec) -> String {
+        localized_voice_model_name(locale, spec)
+    }
+
+    /// Resolves the localized description for a built-in voice model specification.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&BuiltInVoiceModelSpec` - Built-in TTS or STT model specification.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized model description for known built-in voice models, or fallback spec description.
+    #[must_use]
+    pub fn voice_model_desc(locale: AppLocale, spec: &BuiltInVoiceModelSpec) -> String {
+        localized_voice_model_desc(locale, spec)
+    }
+
+    /// Resolves the localized size chip label for a built-in voice model footprint badge.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&str` - Raw size label such as `"Cloud API"`, `"Built-in"`, or `"326 MB"`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized size chip text.
+    #[must_use]
+    pub fn voice_model_size_chip(locale: AppLocale, size_label: &str) -> String {
+        localized_voice_model_size_chip(locale, size_label)
+    }
+
+    /// Formats a schedule recurrence interval in seconds into a localized human-readable label.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `u64` - Recurrence interval in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized recurrence interval label such as `"Every 5m"`.
+    #[must_use]
+    pub fn format_schedule_interval(locale: AppLocale, interval_secs: u64) -> String {
+        localized_schedule_interval(locale, interval_secs)
+    }
+
+    /// Decodes a packed `euv` updater numeric version code into a dotted semantic version string.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Packed numeric version code encoded as `major * 1_000_000 + minor * 1_000 + patch`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Dotted semantic version string such as `"0.6.25"`.
+    #[must_use]
+    pub fn format_packed_version_code(code: u64) -> String {
+        i18n_format_packed_version_code(code)
+    }
+
+    /// Synthesizes a localized update status summary from a [`ReleaseUpdateSnapshot`].
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&ReleaseUpdateSnapshot` - Current `euv` updater state snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized status summary text for Settings and CLI update output.
+    #[must_use]
+    pub fn localize_updater_detail(locale: AppLocale, snap: &ReleaseUpdateSnapshot) -> String {
+        localized_updater_detail(locale, snap)
+    }
+
+    /// Translates a raw `euv` updater error message into a localized user-facing string.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&str` - Raw error string emitted by the `euv` updater subsystem.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized updater error text.
+    #[must_use]
+    pub fn localize_updater_error(locale: AppLocale, raw: &str) -> String {
+        localized_updater_error(locale, raw)
+    }
+
+    /// Maps a canonical English `runtime` error message to a localized UI message when recognized.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&str` - Raw canonical error string returned by lower runtime layers.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized error message when recognized, or `raw` unchanged otherwise.
+    #[must_use]
+    pub fn localize_runtime_error(locale: AppLocale, raw: &str) -> String {
+        localized_runtime_error(locale, raw)
+    }
+
+    /// Translates a structured built-in plugin reply key with placeholder substitution and fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active or preferred UI locale.
+    /// - `&str` - Translation catalog key emitted by a built-in plugin.
+    /// - `&[(&str, &str)]` - Placeholder pairs accepting bare names (`"cmd"`) or braced tokens (`"{cmd}"`).
+    /// - `&str` - Fallback Markdown string preserved for third-party or custom plugins.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized plugin reply with placeholders resolved, or `fallback` when unrecognized.
+    #[must_use]
+    pub fn localize_plugin_key(
+        locale: AppLocale,
+        key: &str,
+        pairs: &[(&str, &str)],
+        fallback: &str,
+    ) -> String {
+        localized_plugin_key(locale, key, pairs, fallback)
     }
 }

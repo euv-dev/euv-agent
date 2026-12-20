@@ -52,6 +52,7 @@ fn analytics_store_persists_atomically_and_aggregates_all_five_granularities_hea
     store.record_event(ev1).unwrap();
     store.record_event(ev2).unwrap();
     store.record_event(ev3).unwrap();
+    assert!(AgentConfigStore::backup_path_for(&file_path).is_file());
     let reloaded: AnalyticsStore = AnalyticsStore::open(file_path);
     assert_eq!(reloaded.event_count(), 3);
     for gran in AnalyticsGranularity::all() {

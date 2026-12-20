@@ -80,19 +80,9 @@ pub(crate) fn save_analytics_events(
     path: &Path,
     events: &[SessionUsageEvent],
 ) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|err: io::Error| format!("create analytics dir failed: {err}"))?;
-    }
     let json_text: String = to_string_pretty(events)
         .map_err(|err: Error| format!("serialize analytics events failed: {err}"))?;
-    let tmp_path: PathBuf = path.with_extension(ANALYTICS_TMP_EXT);
-    fs::write(&tmp_path, json_text.as_bytes())
-        .map_err(|err: io::Error| format!("write temp analytics failed: {err}"))?;
-    fs::rename(&tmp_path, path)
-        .map_err(|err: io::Error| format!("commit analytics file failed: {err}"))
+    write_file_atomically(path, json_text.as_bytes(), None, true)
 }
 
 /// No-op analytics persistence stub on WebAssembly targets.

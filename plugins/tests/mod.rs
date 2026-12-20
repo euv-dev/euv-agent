@@ -13,8 +13,9 @@ use std::{
     process,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    thread,
 };
 
 use {
@@ -25,7 +26,7 @@ use {
     euv_agent_protocol::*,
     euv_agent_runtime::{
         AnalyticsStore, EngramRecallHit, GroundedPreCheckResult, GroundedVerdictKind,
-        SparseBackendKind, SparseSearchHit,
+        SparseBackendKind, SparseSearchHit, VoiceEngineHandle,
     },
     serde_json::from_str,
 };

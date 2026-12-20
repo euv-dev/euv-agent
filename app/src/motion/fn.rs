@@ -418,7 +418,8 @@ pub(crate) fn animate_drawer_enter(
     } else {
         from_offset_x
     };
-    tree.cancel_subtree_transitions(backdrop);
+    tree.cancel_node_transitions(backdrop);
+    tree.cancel_node_transitions(panel);
     if let Some(node) = tree.get_node_mut(backdrop) {
         let style_mut: &mut Style = node.get_mut_style();
         let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
@@ -528,7 +529,8 @@ pub(crate) fn animate_drawer_snap_back(
     }
     let cur_bg_op: f32 = read_node_opacity(tree, backdrop, 1.0);
     let (cur_tx, cur_ty, _): (f32, f32, f32) = read_node_transform_metrics(tree, panel);
-    tree.cancel_subtree_transitions(backdrop);
+    tree.cancel_node_transitions(backdrop);
+    tree.cancel_node_transitions(panel);
     if cur_tx.abs() <= 0.5 && cur_ty.abs() <= 0.5 && (1.0 - cur_bg_op).abs() <= 0.01 {
         snap_node_motion_rest(tree, backdrop);
         snap_node_motion_rest(tree, panel);
@@ -577,7 +579,8 @@ pub(crate) fn animate_bottom_sheet_enter(
     } else {
         slide_y
     };
-    tree.cancel_subtree_transitions(backdrop);
+    tree.cancel_node_transitions(backdrop);
+    tree.cancel_node_transitions(panel);
     if let Some(node) = tree.get_node_mut(backdrop) {
         let style_mut: &mut Style = node.get_mut_style();
         let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
@@ -748,7 +751,8 @@ pub(crate) fn animate_fullscreen_sheet_enter(
     } else {
         (slide_y, MOTION_FULLSCREEN_FROM_SCALE)
     };
-    tree.cancel_subtree_transitions(backdrop);
+    tree.cancel_node_transitions(backdrop);
+    tree.cancel_node_transitions(surface);
     if let Some(node) = tree.get_node_mut(backdrop) {
         let style_mut: &mut Style = node.get_mut_style();
         let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
@@ -947,7 +951,8 @@ pub(crate) fn animate_popover_enter(
     } else {
         (0.0, MOTION_POPOVER_OFFSET_Y_PX, MOTION_POPOVER_FROM_SCALE)
     };
-    tree.cancel_subtree_transitions(backdrop);
+    tree.cancel_node_transitions(backdrop);
+    tree.cancel_node_transitions(card);
     if let Some(node) = tree.get_node_mut(backdrop) {
         let style_mut: &mut Style = node.get_mut_style();
         let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);

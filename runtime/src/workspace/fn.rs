@@ -192,6 +192,60 @@ fn build_tree_node(
     ))
 }
 
+/// Returns `true` when `bytes` appears to be binary data due to NUL bytes, high control-byte density, or pervasive invalid UTF-8 sequences.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Leading file bytes to inspect.
+/// - `bool` - Whether `bytes` was truncated at a byte cap (tolerates an incomplete trailing multi-byte UTF-8 sequence).
+///
+/// # Returns
+///
+/// - `bool` - `true` when the payload should be treated as a binary file rather than UTF-8 text.
+#[must_use]
+pub(crate) fn is_likely_binary_bytes(bytes: &[u8], truncated: bool) -> bool {
+    let sample_len: usize = bytes.len().min(WORKSPACE_BINARY_SNIFF_SAMPLE_BYTES);
+    let sample: &[u8] = &bytes[..sample_len];
+    if sample.is_empty() {
+        return false;
+    }
+    if sample.contains(&0) {
+        return true;
+    }
+    let mut control_bytes: usize = 0;
+    for byte in sample {
+        let b: u8 = *byte;
+        let is_suspicious_ctrl: bool = (0x01..=0x08).contains(&b)
+            || (0x0E..=0x1A).contains(&b)
+            || (0x1C..=0x1F).contains(&b)
+            || b == 0x7F;
+        if is_suspicious_ctrl {
+            control_bytes = control_bytes.saturating_add(1);
+        }
+    }
+    if control_bytes.saturating_mul(100)
+        >= sample_len.saturating_mul(WORKSPACE_BINARY_CONTROL_RATIO_PCT)
+    {
+        return true;
+    }
+    let mut invalid_utf8: usize = 0;
+    let mut trailing_incomplete: usize = 0;
+    for chunk in sample.utf8_chunks() {
+        let bad: &[u8] = chunk.invalid();
+        if !bad.is_empty() {
+            invalid_utf8 = invalid_utf8.saturating_add(bad.len());
+            trailing_incomplete = bad.len();
+        } else {
+            trailing_incomplete = 0;
+        }
+    }
+    if truncated && trailing_incomplete <= 3 {
+        invalid_utf8 = invalid_utf8.saturating_sub(trailing_incomplete);
+    }
+    let non_text: usize = control_bytes.saturating_add(invalid_utf8);
+    non_text.saturating_mul(100) >= sample_len.saturating_mul(WORKSPACE_BINARY_NON_TEXT_RATIO_PCT)
+}
+
 /// Reads a workspace source file with byte-cap safety and automatic syntax language detection.
 ///
 /// # Arguments
@@ -244,7 +298,7 @@ pub(crate) fn read_workspace_file(
     };
     let slice: &[u8] = raw_bytes.as_slice();
     let norm_rel: String = rel_path.trim().replace('\\', "/");
-    if slice.contains(&0) {
+    if is_likely_binary_bytes(slice, truncated) {
         let placeholder: String = format!(
             "[Binary file — {} bytes, text preview unavailable]",
             meta.len()

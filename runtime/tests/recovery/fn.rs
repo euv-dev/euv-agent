@@ -84,6 +84,7 @@ fn cold_start_recovery_roundtrip_marks_running_interrupted_and_handles_resume_di
     assert!(restarted.complete_task("task-1"));
     assert_eq!(restarted.get_tasks().len(), 1);
     ColdStartRecoveryBundle::save(&path, &restarted).expect("save updated bundle");
+    assert!(AgentConfigStore::backup_path_for(&path).is_file());
 
     let reloaded: ColdStartRecoveryBundle =
         ColdStartRecoveryBundle::load_and_mark_interrupted(&path);

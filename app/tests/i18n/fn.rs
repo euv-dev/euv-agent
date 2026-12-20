@@ -1505,3 +1505,1145 @@ fn round10_dynamic_renderer_fallbacks_and_empty_swarm_board_coverage() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+fn i18n_gate_has_han(text: &str) -> bool {
+    text.chars()
+        .any(|ch: char| ('\u{4E00}'..='\u{9FFF}').contains(&ch))
+}
+
+fn i18n_gate_has_kana(text: &str) -> bool {
+    text.chars()
+        .any(|ch: char| ('\u{3040}'..='\u{30FF}').contains(&ch))
+}
+
+fn i18n_gate_has_hangul(text: &str) -> bool {
+    text.chars()
+        .any(|ch: char| ('\u{AC00}'..='\u{D7A3}').contains(&ch))
+}
+
+fn i18n_gate_has_cyrillic(text: &str) -> bool {
+    text.chars()
+        .any(|ch: char| ('\u{0400}'..='\u{04FF}').contains(&ch))
+}
+
+fn i18n_gate_has_arabic(text: &str) -> bool {
+    text.chars()
+        .any(|ch: char| ('\u{0600}'..='\u{06FF}').contains(&ch))
+}
+
+fn i18n_gate_strip_backticks(text: &str) -> String {
+    let mut out: String = String::with_capacity(text.len());
+    let mut in_code: bool = false;
+    for ch in text.chars() {
+        if ch == '`' {
+            in_code = !in_code;
+        } else if !in_code {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn i18n_gate_contains_whole_ascii_word(text: &str, needle: &str) -> bool {
+    let lower: String = text.to_ascii_lowercase();
+    let needle_lower: String = needle.to_ascii_lowercase();
+    let bytes: &[u8] = lower.as_bytes();
+    let nlen: usize = needle_lower.len();
+    if nlen == 0 || bytes.len() < nlen {
+        return false;
+    }
+    let mut start: usize = 0;
+    while let Some(rel) = lower[start..].find(needle_lower.as_str()) {
+        let pos: usize = start + rel;
+        let end: usize = pos + nlen;
+        let left_ok: bool = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let right_ok: bool = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
+fn i18n_gate_allowed_exact_keys_for_locale(locale: AppLocale) -> BTreeSet<&'static str> {
+    let mut set: BTreeSet<&'static str> = BTreeSet::from([
+        "approval.yolo",
+        "chat.topology_legend_peers",
+        "export.format_json",
+        "export.format_markdown",
+        "inspector.filter_mcp",
+        "skills.source_url",
+        "skills.tab_mcp",
+        "voice.title",
+    ]);
+    match locale {
+        AppLocale::Ru => {
+            let _: bool = set.insert("models.field_id");
+        }
+        AppLocale::Ja | AppLocale::Ko => {
+            let _: bool = set.insert("models.field_id");
+            let _: bool = set.insert("common.pc_prefix");
+        }
+        AppLocale::De => {
+            let extra: [&str; 28] = [
+                "analytics.gran_min",
+                "analytics.model_cache_badge",
+                "call.cat_badge_client",
+                "call.status_ok",
+                "common.auto",
+                "common.pc_prefix",
+                "common.version",
+                "explorer.mode_code",
+                "logs.filter_info",
+                "models.field_id",
+                "models.field_name",
+                "models.status_title",
+                "nav.chat",
+                "nav.plugins",
+                "nav.terminal",
+                "plugins.badge_optional",
+                "plugins.cat_integration",
+                "plugins.page_title",
+                "plugins.tab_optional",
+                "schedules.btn_details",
+                "schedules.overlap_parallel",
+                "settings.opt_standard",
+                "settings.sec_persona",
+                "settings.tab_agent",
+                "sidebar.group_system",
+                "skills.scope_btn_global",
+                "skills.scope_global",
+                "voice.btn_bluetooth",
+            ];
+            for item in extra.into_iter() {
+                let _: bool = set.insert(item);
+            }
+        }
+        AppLocale::Es => {
+            let extra: [&str; 22] = [
+                "analytics.gran_min",
+                "analytics.series_total",
+                "call.status_ok",
+                "chat.snapshot_trigger_manual",
+                "common.auto",
+                "common.duration_ms",
+                "common.pc_prefix",
+                "dyn.streaming_bytes",
+                "logs.filter_error",
+                "logs.filter_info",
+                "models.field_id",
+                "nav.chat",
+                "nav.plugins",
+                "nav.terminal",
+                "plugins.page_title",
+                "settings.sec_persona",
+                "settings.tab_general",
+                "skills.scope_btn_global",
+                "skills.scope_global",
+                "status.error",
+                "terminal.target_local",
+                "voice.btn_bluetooth",
+            ];
+            for item in extra.into_iter() {
+                let _: bool = set.insert(item);
+            }
+        }
+        AppLocale::Fr => {
+            let extra: [&str; 25] = [
+                "analytics.gran_min",
+                "analytics.model_cache_badge",
+                "analytics.series_total",
+                "call.cat_badge_client",
+                "call.status_ok",
+                "common.auto",
+                "common.pc_prefix",
+                "common.version",
+                "explorer.mode_code",
+                "logs.filter_info",
+                "models.field_id",
+                "nav.plugins",
+                "nav.terminal",
+                "palette.pill_action",
+                "plugins.cat_orchestration",
+                "plugins.page_title",
+                "settings.field_persona",
+                "settings.opt_standard",
+                "settings.sec_persona",
+                "settings.tab_agent",
+                "skills.scope_btn_global",
+                "skills.scope_global",
+                "terminal.target_local",
+                "voice.btn_bluetooth",
+                "voice.session_fallback",
+            ];
+            for item in extra.into_iter() {
+                let _: bool = set.insert(item);
+            }
+        }
+        AppLocale::Pt => {
+            let extra: [&str; 21] = [
+                "analytics.gran_min",
+                "analytics.model_cache_badge",
+                "analytics.series_total",
+                "call.status_ok",
+                "chat.snapshot_trigger_manual",
+                "common.auto",
+                "common.duration_ms",
+                "common.pc_prefix",
+                "dyn.streaming_bytes",
+                "logs.filter_info",
+                "models.field_id",
+                "models.status_title",
+                "nav.chat",
+                "nav.plugins",
+                "nav.terminal",
+                "plugins.page_title",
+                "settings.sec_persona",
+                "skills.scope_btn_global",
+                "skills.scope_global",
+                "terminal.target_local",
+                "voice.btn_bluetooth",
+            ];
+            for item in extra.into_iter() {
+                let _: bool = set.insert(item);
+            }
+        }
+        AppLocale::Auto | AppLocale::En | AppLocale::ZhCn | AppLocale::ZhTw | AppLocale::Ar => {}
+    }
+    set
+}
+
+fn collect_scene_visible_texts_and_a11y(app: &App) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let visible: bool = tree.node_screen_bounds(nid).is_some_and(|bounds: Rect| {
+                    bounds.get_width() > 0.0 && bounds.get_height() > 0.0
+                });
+                if !visible {
+                    continue;
+                }
+                if let NodeKind::Text(ref content) = *node.get_kind() {
+                    items.push(content.clone());
+                }
+                if let Some(a11y) = node.a11y_props_ref() {
+                    let lbl: &str = a11y.get_label();
+                    if !lbl.is_empty() {
+                        items.push(lbl.to_string());
+                    }
+                }
+            }
+        },
+        (),
+    );
+    items
+}
+
+fn collect_rs_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries: fs::ReadDir = fs::read_dir(dir).expect("read source directory");
+    for entry_res in entries {
+        let entry: fs::DirEntry = entry_res.expect("read dir entry");
+        let path: PathBuf = entry.path();
+        if path.is_dir() {
+            collect_rs_files_recursive(&path, out);
+        } else if path.extension().and_then(|ext: &OsStr| ext.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn i18n_per_locale_catalog_quality_and_script_purity_gate() {
+    let en_catalog: &BTreeMap<String, String> = locale_catalog(AppLocale::En);
+    assert!(en_catalog.len() >= 1800);
+    let zh_tw_sc_chars: &str = "设软认网络链数缓权弹扫执时节务语键码标签检显隐关删复贴录载连断远简页换错败启写读请输选确归档压缩测验证暂释获";
+    let zh_tw_banned_idioms: [&str; 14] = [
+        "掃碼",
+        "本地",
+        "執行時",
+        "數據",
+        "彈窗",
+        "軟件",
+        "默認",
+        "服務器",
+        "客戶端",
+        "緩存",
+        "內存",
+        "字節",
+        "接口",
+        "設置",
+    ];
+    let banned_english_phrases: [&str; 3] = ["Base URL", "Voice Studio", "GitHub Releases"];
+    for locale_ref in AppLocale::all_concrete() {
+        let locale: AppLocale = *locale_ref;
+        if locale == AppLocale::En {
+            continue;
+        }
+        let catalog: &BTreeMap<String, String> = locale_catalog(locale);
+        assert_eq!(
+            catalog.len(),
+            en_catalog.len(),
+            "key count mismatch for {}",
+            locale.tag()
+        );
+        let allowed_exact: BTreeSet<&'static str> = i18n_gate_allowed_exact_keys_for_locale(locale);
+        for (key, en_val) in en_catalog.iter() {
+            let loc_val: &str = catalog
+                .get(key)
+                .map(|val: &String| val.as_str())
+                .unwrap_or("");
+            assert!(
+                !loc_val.trim().is_empty(),
+                "empty translation {}[{key}]",
+                locale.tag()
+            );
+            let en_ctx: String = format!("en[{key}]");
+            let loc_ctx: String = format!("{}[{key}]", locale.tag());
+            assert_eq!(
+                extract_sorted_brace_tokens(loc_val, &loc_ctx),
+                extract_sorted_brace_tokens(en_val, &en_ctx),
+                "placeholder mismatch in {loc_ctx}"
+            );
+            assert_eq!(
+                loc_val.matches("**").count(),
+                en_val.matches("**").count(),
+                "bold marker count mismatch in {loc_ctx}"
+            );
+            assert_eq!(
+                loc_val.matches('\n').count(),
+                en_val.matches('\n').count(),
+                "newline count mismatch in {loc_ctx}"
+            );
+            if key.starts_with("locale.native.") {
+                continue;
+            }
+            if has_ascii_letter_outside_braces(en_val) && loc_val == en_val.as_str() {
+                assert!(
+                    allowed_exact.contains(key.as_str()),
+                    "unexpected exact EN copy in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if !allowed_exact.contains(key.as_str()) {
+                match locale {
+                    AppLocale::ZhCn | AppLocale::ZhTw => {
+                        assert!(
+                            i18n_gate_has_han(loc_val),
+                            "missing Han characters in {loc_ctx}: {loc_val:?}"
+                        );
+                    }
+                    AppLocale::Ja => {
+                        assert!(
+                            i18n_gate_has_kana(loc_val) || i18n_gate_has_han(loc_val),
+                            "missing Japanese script in {loc_ctx}: {loc_val:?}"
+                        );
+                    }
+                    AppLocale::Ko => {
+                        assert!(
+                            i18n_gate_has_hangul(loc_val),
+                            "missing Hangul characters in {loc_ctx}: {loc_val:?}"
+                        );
+                    }
+                    AppLocale::Ru => {
+                        assert!(
+                            i18n_gate_has_cyrillic(loc_val),
+                            "missing Cyrillic characters in {loc_ctx}: {loc_val:?}"
+                        );
+                    }
+                    AppLocale::Ar => {
+                        assert!(
+                            i18n_gate_has_arabic(loc_val),
+                            "missing Arabic characters in {loc_ctx}: {loc_val:?}"
+                        );
+                    }
+                    AppLocale::Auto
+                    | AppLocale::En
+                    | AppLocale::De
+                    | AppLocale::Es
+                    | AppLocale::Fr
+                    | AppLocale::Pt => {}
+                }
+            }
+            if !matches!(locale, AppLocale::ZhCn | AppLocale::ZhTw | AppLocale::Ja) {
+                assert!(
+                    !i18n_gate_has_han(loc_val),
+                    "wrong-script Han leak in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if locale != AppLocale::Ja {
+                assert!(
+                    !i18n_gate_has_kana(loc_val),
+                    "wrong-script Kana leak in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if locale != AppLocale::Ko {
+                assert!(
+                    !i18n_gate_has_hangul(loc_val),
+                    "wrong-script Hangul leak in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if locale != AppLocale::Ru {
+                assert!(
+                    !i18n_gate_has_cyrillic(loc_val),
+                    "wrong-script Cyrillic leak in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if locale != AppLocale::Ar {
+                assert!(
+                    !i18n_gate_has_arabic(loc_val),
+                    "wrong-script Arabic leak in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            for banned in banned_english_phrases.into_iter() {
+                assert!(
+                    !loc_val.contains(banned),
+                    "partial English leak `{banned}` in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if matches!(locale, AppLocale::Fr | AppLocale::Pt) {
+                let prose: String = i18n_gate_strip_backticks(loc_val);
+                assert!(
+                    !i18n_gate_contains_whole_ascii_word(&prose, "worker")
+                        && !i18n_gate_contains_whole_ascii_word(&prose, "workers"),
+                    "untranslated worker leak in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if matches!(
+                locale,
+                AppLocale::ZhCn | AppLocale::ZhTw | AppLocale::Ja | AppLocale::Ko | AppLocale::Ar
+            ) {
+                assert!(
+                    !loc_val.contains("S:{schema}"),
+                    "untranslated S:/F:/C: leak in {loc_ctx}: {loc_val:?}"
+                );
+            }
+            if locale == AppLocale::ZhTw {
+                for sc_char in zh_tw_sc_chars.chars() {
+                    assert!(
+                        !loc_val.contains(sc_char),
+                        "Simplified Chinese char `{sc_char}` leaked into {loc_ctx}: {loc_val:?}"
+                    );
+                }
+                for idiom in zh_tw_banned_idioms.into_iter() {
+                    assert!(
+                        !loc_val.contains(idiom),
+                        "Mainland idiom `{idiom}` leaked into {loc_ctx}: {loc_val:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn i18n_all_registered_plugins_views_slash_commands_and_voice_models_localized() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("i18n-reg-home");
+    let ws: PathBuf = make_app_temp_dir("i18n-reg-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let snapshots: Vec<PluginStatusSnapshot> = state.get_plugin_snapshots().get_untracked();
+    assert!(snapshots.len() >= 17);
+    let non_latin: [AppLocale; 6] = [
+        AppLocale::ZhCn,
+        AppLocale::ZhTw,
+        AppLocale::Ja,
+        AppLocale::Ko,
+        AppLocale::Ru,
+        AppLocale::Ar,
+    ];
+    let eu_locales: [AppLocale; 4] = [AppLocale::De, AppLocale::Es, AppLocale::Fr, AppLocale::Pt];
+    for snap in snapshots.iter() {
+        let manifest: &PluginManifest = snap.get_manifest();
+        let pid: &str = manifest.get_id().as_str();
+        let en_name: String = localized_plugin_name(AppLocale::En, pid, "__MISSING__");
+        let en_desc: String = localized_plugin_desc(AppLocale::En, pid, "__MISSING__");
+        assert_ne!(en_name, "__MISSING__", "unmapped plugin name {pid}");
+        assert_ne!(en_desc, "__MISSING__", "unmapped plugin desc {pid}");
+        for loc in non_latin.into_iter() {
+            let loc_name: String = localized_plugin_name(loc, pid, "__MISSING__");
+            let loc_desc: String = localized_plugin_desc(loc, pid, "__MISSING__");
+            assert_ne!(
+                loc_name,
+                "__MISSING__",
+                "missing plugin name {pid} in {}",
+                loc.tag()
+            );
+            assert_ne!(
+                loc_desc,
+                "__MISSING__",
+                "missing plugin desc {pid} in {}",
+                loc.tag()
+            );
+            assert_ne!(
+                loc_name,
+                en_name,
+                "untranslated plugin name {pid} in {}",
+                loc.tag()
+            );
+            assert_ne!(
+                loc_desc,
+                en_desc,
+                "untranslated plugin desc {pid} in {}",
+                loc.tag()
+            );
+        }
+        for loc in eu_locales.into_iter() {
+            assert_ne!(
+                localized_plugin_name(loc, pid, "__MISSING__"),
+                "__MISSING__",
+                "missing EU plugin name {pid} in {}",
+                loc.tag()
+            );
+            assert_ne!(
+                localized_plugin_desc(loc, pid, "__MISSING__"),
+                "__MISSING__",
+                "missing EU plugin desc {pid} in {}",
+                loc.tag()
+            );
+        }
+        for view in manifest.get_views().iter() {
+            let vid: &str = view.get_id().as_str();
+            let en_title: String = localized_plugin_view_title(AppLocale::En, vid, "__MISSING__");
+            assert_ne!(en_title, "__MISSING__", "unmapped plugin view {vid}");
+            for loc in non_latin.into_iter() {
+                let loc_title: String = localized_plugin_view_title(loc, vid, "__MISSING__");
+                assert_ne!(
+                    loc_title,
+                    "__MISSING__",
+                    "missing view title {vid} in {}",
+                    loc.tag()
+                );
+                assert_ne!(
+                    loc_title,
+                    en_title,
+                    "untranslated view title {vid} in {}",
+                    loc.tag()
+                );
+            }
+        }
+        for cmd in manifest.get_commands().iter() {
+            let mut triggers: Vec<&str> = vec![cmd.get_trigger().as_str()];
+            for alias in cmd.get_aliases().iter() {
+                triggers.push(alias.as_str());
+            }
+            for trigger in triggers.into_iter() {
+                let en_hint: String =
+                    I18nLabels::slash_suggestion_hint(AppLocale::En, trigger, "__MISSING__");
+                assert_ne!(
+                    en_hint, "__MISSING__",
+                    "unmapped plugin slash trigger {trigger}"
+                );
+                for loc in non_latin.into_iter() {
+                    let loc_hint: String =
+                        I18nLabels::slash_suggestion_hint(loc, trigger, "__MISSING__");
+                    assert_ne!(
+                        loc_hint,
+                        "__MISSING__",
+                        "missing slash trigger {trigger} in {}",
+                        loc.tag()
+                    );
+                    assert_ne!(
+                        loc_hint,
+                        en_hint,
+                        "untranslated slash trigger {trigger} in {}",
+                        loc.tag()
+                    );
+                }
+                for loc in eu_locales.into_iter() {
+                    assert_ne!(
+                        I18nLabels::slash_suggestion_hint(loc, trigger, "__MISSING__"),
+                        "__MISSING__",
+                        "missing EU slash trigger {trigger} in {}",
+                        loc.tag()
+                    );
+                }
+            }
+        }
+    }
+    for (trigger, _, _) in HERMES_SLASH_SUGGESTIONS.iter() {
+        let en_hint: String =
+            I18nLabels::slash_suggestion_hint(AppLocale::En, trigger, "__MISSING__");
+        assert_ne!(
+            en_hint, "__MISSING__",
+            "unmapped HERMES slash trigger {trigger}"
+        );
+        for loc in non_latin.into_iter() {
+            let loc_hint: String = I18nLabels::slash_suggestion_hint(loc, trigger, "__MISSING__");
+            assert_ne!(
+                loc_hint,
+                "__MISSING__",
+                "missing HERMES trigger {trigger} in {}",
+                loc.tag()
+            );
+            assert_ne!(
+                loc_hint,
+                en_hint,
+                "untranslated HERMES trigger {trigger} in {}",
+                loc.tag()
+            );
+        }
+    }
+    let voice_catalog: Vec<BuiltInVoiceModelSpec> = VoiceEngineHandle::builtin_model_catalog();
+    assert_eq!(voice_catalog.len(), 12);
+    for model_spec in voice_catalog.iter() {
+        let en_name: String = I18nLabels::voice_model_name(AppLocale::En, model_spec);
+        let en_desc: String = I18nLabels::voice_model_desc(AppLocale::En, model_spec);
+        for loc in non_latin.into_iter() {
+            let loc_name: String = I18nLabels::voice_model_name(loc, model_spec);
+            let loc_desc: String = I18nLabels::voice_model_desc(loc, model_spec);
+            assert_ne!(
+                loc_name,
+                en_name,
+                "untranslated voice model name {} in {}",
+                model_spec.get_id(),
+                loc.tag()
+            );
+            assert_ne!(
+                loc_desc,
+                en_desc,
+                "untranslated voice model desc {} in {}",
+                model_spec.get_id(),
+                loc.tag()
+            );
+        }
+    }
+    for loc in non_latin.into_iter().chain(eu_locales) {
+        assert_ne!(
+            I18nLabels::voice_model_size_chip(loc, "Cloud API"),
+            "Cloud API"
+        );
+        assert_ne!(
+            I18nLabels::voice_model_size_chip(loc, "Built-in"),
+            "Built-in"
+        );
+        assert_eq!(I18nLabels::voice_model_size_chip(loc, "326 MB"), "326 MB");
+        assert_ne!(
+            I18nLabels::chat_author_label(loc, CHAT_AUTHOR_USER),
+            CHAT_AUTHOR_USER
+        );
+        assert_ne!(
+            I18nLabels::chat_author_label(loc, CHAT_AUTHOR_CLIENT),
+            CHAT_AUTHOR_CLIENT
+        );
+        assert_eq!(I18nLabels::chat_author_label(loc, "Claude"), "Claude");
+        assert_ne!(
+            I18nLabels::default_thread_title(loc, DEFAULT_THREAD_TITLE),
+            DEFAULT_THREAD_TITLE
+        );
+        assert_ne!(
+            I18nLabels::default_thread_title(loc, ""),
+            DEFAULT_THREAD_TITLE
+        );
+        assert_eq!(
+            I18nLabels::default_thread_title(loc, "Custom Thread"),
+            "Custom Thread"
+        );
+        assert_ne!(I18nLabels::format_schedule_interval(loc, 7_200), "Every 2h");
+        assert_ne!(I18nLabels::format_schedule_interval(loc, 300), "Every 5m");
+        assert_ne!(I18nLabels::format_schedule_interval(loc, 45), "Every 45s");
+        for run_state in [
+            ScheduledTaskRunState::Queued,
+            ScheduledTaskRunState::Running,
+            ScheduledTaskRunState::Succeeded,
+            ScheduledTaskRunState::Failed,
+            ScheduledTaskRunState::TimedOut,
+            ScheduledTaskRunState::Cancelled,
+        ] {
+            assert!(!I18nLabels::scheduled_run_state(loc, run_state).is_empty());
+        }
+        for ws_mode in [
+            SwarmWorkspaceMode::Inherit,
+            SwarmWorkspaceMode::Share,
+            SwarmWorkspaceMode::Branch,
+        ] {
+            assert!(!I18nLabels::swarm_workspace_mode(loc, ws_mode).is_empty());
+        }
+        for member_state in [
+            SwarmMemberState::Waiting,
+            SwarmMemberState::Working,
+            SwarmMemberState::Stopped,
+            SwarmMemberState::Killed,
+        ] {
+            assert!(!I18nLabels::swarm_member_state(loc, member_state).is_empty());
+        }
+        for run_status in [
+            ThreadRunStatus::Idle,
+            ThreadRunStatus::Running,
+            ThreadRunStatus::AwaitingApproval,
+            ThreadRunStatus::Completed,
+            ThreadRunStatus::Failed,
+        ] {
+            assert!(!I18nLabels::thread_run_status(loc, run_status).is_empty());
+        }
+    }
+    assert_eq!(I18nLabels::format_packed_version_code(6_025), "0.6.25");
+    assert_eq!(I18nLabels::format_packed_version_code(1_002_003), "1.2.3");
+    for phase in [
+        ReleaseUpdatePhase::Idle,
+        ReleaseUpdatePhase::Checking,
+        ReleaseUpdatePhase::UpToDate,
+        ReleaseUpdatePhase::Available,
+        ReleaseUpdatePhase::Downloading,
+        ReleaseUpdatePhase::Verifying,
+        ReleaseUpdatePhase::ReadyToInstall,
+        ReleaseUpdatePhase::AppliedWasm,
+        ReleaseUpdatePhase::Installing,
+        ReleaseUpdatePhase::Failed,
+    ] {
+        let mut upd: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+        let _: &mut ReleaseUpdateSnapshot = upd
+            .set_phase(phase)
+            .set_current_version("0.6.24".to_string())
+            .set_latest_version("0.6.25".to_string())
+            .set_asset_name("euv-agent.dmg".to_string())
+            .set_downloaded_bytes(2048)
+            .set_wasm_version(6_025)
+            .set_error(if phase == ReleaseUpdatePhase::Failed {
+                "download cancelled".to_string()
+            } else {
+                String::new()
+            });
+        let zh_detail: String = I18nLabels::localize_updater_detail(AppLocale::ZhCn, &upd);
+        if phase == ReleaseUpdatePhase::Idle {
+            assert!(zh_detail.is_empty());
+        } else {
+            assert!(
+                i18n_gate_has_han(&zh_detail),
+                "unlocalized updater phase {phase:?}: {zh_detail:?}"
+            );
+        }
+    }
+    let mut web_reload_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = web_reload_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_wasm_version(6_025)
+        .set_downloaded_bytes(4096)
+        .set_detail("Verified .wasm update in browser; reload the page to activate.".to_string());
+    assert!(i18n_gate_has_han(&I18nLabels::localize_updater_detail(
+        AppLocale::ZhCn,
+        &web_reload_snap
+    )));
+    for err_sample in [
+        "download cancelled",
+        "invalid release JSON: unexpected EOF",
+        "download failed (503): service unavailable",
+        "HTTP 502",
+        "custom upstream error",
+    ] {
+        let zh_err: String = I18nLabels::localize_updater_error(AppLocale::ZhCn, err_sample);
+        assert!(
+            i18n_gate_has_han(&zh_err),
+            "unlocalized updater err {err_sample:?}: {zh_err:?}"
+        );
+    }
+    assert!(I18nLabels::localize_updater_error(AppLocale::ZhCn, "   ").is_empty());
+    let zh_rt_err: String = I18nLabels::localize_runtime_error(
+        AppLocale::ZhCn,
+        "no custom model profile configured; open Models to add one",
+    );
+    assert!(i18n_gate_has_han(&zh_rt_err));
+    assert_eq!(
+        I18nLabels::localize_runtime_error(AppLocale::ZhCn, "unrecognized io error"),
+        "unrecognized io error"
+    );
+    assert!(I18nLabels::localize_runtime_error(AppLocale::ZhCn, "").is_empty());
+    let plugin_msg_bare: String = I18nLabels::localize_plugin_key(
+        AppLocale::ZhCn,
+        I18N_KEY_PLUGIN_REPLY_TERM_QUEUED,
+        &[("cmd", "ls"), ("mode", "Auto")],
+        "fallback",
+    );
+    let plugin_msg_braced: String = I18nLabels::localize_plugin_key(
+        AppLocale::ZhCn,
+        I18N_KEY_PLUGIN_REPLY_TERM_QUEUED,
+        &[(I18N_PH_CMD, "ls"), (I18N_PH_MODE, "Auto")],
+        "fallback",
+    );
+    assert_eq!(plugin_msg_bare, plugin_msg_braced);
+    assert!(plugin_msg_bare.contains("ls"));
+    assert!(i18n_gate_has_han(&plugin_msg_bare));
+    assert_eq!(
+        I18nLabels::localize_plugin_key(
+            AppLocale::ZhCn,
+            "plugin_reply.nonexistent",
+            &[],
+            "fallback"
+        ),
+        "fallback"
+    );
+    assert_eq!(
+        I18nLabels::localize_plugin_key(AppLocale::ZhCn, "", &[], "fallback"),
+        "fallback"
+    );
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn i18n_source_code_hardcoded_ui_text_and_display_label_guard() {
+    let manifest_dir: &Path = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<PathBuf> = Vec::new();
+    collect_rs_files_recursive(&manifest_dir.join("src").join("pages"), &mut files);
+    collect_rs_files_recursive(&manifest_dir.join("src").join("plugin_ui"), &mut files);
+    files.sort();
+    assert!(!files.is_empty());
+    let prop_prefixes: [&str; 5] = [
+        "label: \"",
+        "title: \"",
+        "subtitle: \"",
+        "placeholder: \"",
+        "a11y_label: \"",
+    ];
+    let banned_fmt_units: [&str; 9] = [
+        " turns", " threads", " tools", "Avg ", "% ok", "Every ", " entries", " entry", "env: ",
+    ];
+    for file_path in files.iter() {
+        let src: String = fs::read_to_string(file_path).expect("read ui source file");
+        let lines: Vec<&str> = src.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            let trimmed: &str = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if trimmed.contains(".display_label()") {
+                let allowed_brand: bool = trimmed.contains("get_wire_api().display_label()")
+                    || trimmed.contains("get_trigger().display_label()");
+                assert!(
+                    allowed_brand,
+                    "raw .display_label() UI leak at {}:{}: {trimmed}",
+                    file_path.display(),
+                    idx + 1
+                );
+            }
+            for prop in prop_prefixes.into_iter() {
+                if let Some(pos) = trimmed.find(prop) {
+                    let after: &str = &trimmed[pos + prop.len()..];
+                    let literal: &str = after.split('"').next().unwrap_or("");
+                    let has_alpha_prose: bool = literal.len() >= 3
+                        && literal.chars().any(|ch: char| ch.is_ascii_alphabetic());
+                    assert!(
+                        !has_alpha_prose,
+                        "hardcoded English UI prop literal at {}:{}: {trimmed}",
+                        file_path.display(),
+                        idx + 1
+                    );
+                }
+            }
+            let prev_is_format: bool = idx > 0 && lines[idx - 1].contains("format!(");
+            if trimmed.contains("format!(") || (prev_is_format && trimmed.contains('"')) {
+                for unit in banned_fmt_units.into_iter() {
+                    assert!(
+                        !trimmed.contains(unit),
+                        "hardcoded English format! unit `{unit}` at {}:{}: {trimmed}",
+                        file_path.display(),
+                        idx + 1
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn i18n_live_multi_locale_full_workbench_sweep() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("i18n-full-sweep-home");
+    let ws: PathBuf = make_app_temp_dir("i18n-full-sweep-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        960,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let _: bool = state.get_log_entries().set(Vec::new());
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "Hello world".to_string(),
+        Vec::new(),
+    );
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Done".to_string(),
+        Vec::new(),
+    );
+    let now_epoch: u64 = current_epoch_secs();
+    let run_ok: ScheduledTaskRunRecord = ScheduledTaskRunRecord::new(
+        "run-sweep-1".to_string(),
+        "sched-sweep-1".to_string(),
+        "10:00:00".to_string(),
+        "10:00:02".to_string(),
+        2_000,
+        ScheduledTaskRunState::Succeeded,
+    );
+    let mut sched_task: ScheduledAgentTask = ScheduledAgentTask::new(
+        "sched-sweep-1".to_string(),
+        "Audit Sweep".to_string(),
+        "/status".to_string(),
+        300,
+        true,
+    );
+    let _: &mut ScheduledAgentTask = sched_task
+        .set_next_run_epoch_secs(now_epoch.saturating_add(300))
+        .set_run_count(1)
+        .set_run_history(vec![run_ok]);
+    let _: bool = state.get_scheduled_tasks().set(vec![sched_task]);
+    let mut upd_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = upd_snap
+        .set_phase(ReleaseUpdatePhase::Available)
+        .set_current_version("0.6.24".to_string())
+        .set_latest_version("0.6.25".to_string())
+        .set_asset_name("euv-agent-0.6.25.dmg".to_string())
+        .set_detail("Downloaded euv-agent-0.6.25.dmg (v0.6.25)".to_string());
+    let _: bool = state.get_release_update_snapshot().set(upd_snap);
+    let banned_non_latin: [&str; 22] = [
+        "New Conversation",
+        "Agent Client",
+        "Plan (Read-Only)",
+        "Filter logs...",
+        "Collapse All",
+        "No execution logs yet",
+        " turns",
+        " threads",
+        " tools",
+        "Avg ",
+        "% ok",
+        "Every ",
+        "Cloud API",
+        "Built-in",
+        "Ready · 0 built-in",
+        "Streaming…",
+        "Dynamic WebView",
+        "MCP Server",
+        "Base URL",
+        "Downloaded ",
+        "ready to install",
+        "download cancelled",
+    ];
+    let non_latin_locales: [AppLocale; 6] = [
+        AppLocale::ZhCn,
+        AppLocale::ZhTw,
+        AppLocale::Ja,
+        AppLocale::Ko,
+        AppLocale::Ru,
+        AppLocale::Ar,
+    ];
+    let views: [&str; 6] = [
+        VIEW_ID_CORE_CHAT,
+        VIEW_ID_BUILTIN_TERMINAL,
+        VIEW_ID_ANALYTICS,
+        VIEW_ID_BUILTIN_SCHEDULES,
+        VIEW_ID_VOICE,
+        VIEW_ID_BUILTIN_SWARM,
+    ];
+    for loc in non_latin_locales.into_iter() {
+        state.set_ui_locale(loc);
+        for view_id in views.into_iter() {
+            state.select_plugin_view(view_id);
+            let _: FrameStats = settle_app_animations(&mut app);
+            let rendered: Vec<String> = collect_scene_visible_texts_and_a11y(&app);
+            assert!(
+                !rendered.is_empty(),
+                "expected visible scene text on {view_id} in {}",
+                loc.tag()
+            );
+            for item in rendered.iter() {
+                for banned in banned_non_latin.into_iter() {
+                    assert!(
+                        !item.contains(banned),
+                        "English UI leak `{banned}` rendered on {view_id} ({}) in node {item:?}",
+                        loc.tag()
+                    );
+                }
+            }
+        }
+        state.open_settings_tab(0);
+        let _: FrameStats = settle_app_animations(&mut app);
+        let settings_rendered: Vec<String> = collect_scene_visible_texts_and_a11y(&app);
+        for item in settings_rendered.iter() {
+            for banned in banned_non_latin.into_iter() {
+                assert!(
+                    !item.contains(banned),
+                    "English UI leak `{banned}` rendered in Settings ({}) in node {item:?}",
+                    loc.tag()
+                );
+            }
+        }
+        state.close_overlay(OverlayLayer::SettingsModal);
+    }
+    let eu_spot_locales: [AppLocale; 4] =
+        [AppLocale::De, AppLocale::Es, AppLocale::Fr, AppLocale::Pt];
+    let eu_banned: [&str; 12] = [
+        "New Conversation",
+        "Plan (Read-Only)",
+        "Filter logs...",
+        "Collapse All",
+        "No execution logs yet",
+        "Cloud API",
+        "Built-in",
+        "Base URL",
+        "Downloaded ",
+        "ready to install",
+        "download cancelled",
+        "Voice Studio",
+    ];
+    for loc in eu_spot_locales.into_iter() {
+        state.set_ui_locale(loc);
+        for view_id in [VIEW_ID_CORE_CHAT, VIEW_ID_BUILTIN_TERMINAL, VIEW_ID_VOICE] {
+            state.select_plugin_view(view_id);
+            let _: FrameStats = settle_app_animations(&mut app);
+            let rendered: Vec<String> = collect_scene_visible_texts_and_a11y(&app);
+            for item in rendered.iter() {
+                for banned in eu_banned.into_iter() {
+                    assert!(
+                        !item.contains(banned),
+                        "EU English UI leak `{banned}` rendered on {view_id} ({}) in node {item:?}",
+                        loc.tag()
+                    );
+                }
+                if matches!(loc, AppLocale::Fr | AppLocale::Pt) {
+                    assert!(
+                        item != "worker" && item != "workers",
+                        "untranslated worker chip rendered on {view_id} ({}) in node {item:?}",
+                        loc.tag()
+                    );
+                }
+            }
+        }
+    }
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn i18n_slash_hints_t_replace_voice_fallback_and_posix_locale_coverage() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let triggers: [&str; 23] = [
+        I18N_SLASH_A2A,
+        I18N_SLASH_CANCEL,
+        I18N_SLASH_CD,
+        I18N_SLASH_CONTEXT,
+        I18N_SLASH_COST,
+        I18N_SLASH_LANG,
+        I18N_SLASH_LANGUAGE,
+        I18N_SLASH_OPEN,
+        I18N_SLASH_PERMISSION,
+        I18N_SLASH_PREVIEW,
+        I18N_SLASH_RESET,
+        I18N_SLASH_RETRY,
+        I18N_SLASH_ROLLBACK,
+        I18N_SLASH_SANDBOX,
+        I18N_SLASH_SNAPSHOT,
+        I18N_SLASH_SNAPSHOTS,
+        I18N_SLASH_STOP,
+        I18N_SLASH_SYNC,
+        I18N_SLASH_TREE,
+        I18N_SLASH_UPDATE,
+        I18N_SLASH_USAGE,
+        I18N_SLASH_WORKSPACE,
+        I18N_SLASH_SKILL,
+    ];
+    for trigger in triggers {
+        let zh_hint: String =
+            I18nLabels::slash_suggestion_hint(AppLocale::ZhCn, trigger, "fallback-slash-hint");
+        assert!(!zh_hint.trim().is_empty());
+        assert_ne!(zh_hint, "fallback-slash-hint", "untranslated {trigger}");
+        let en_hint: String =
+            I18nLabels::slash_suggestion_hint(AppLocale::En, trigger, "fallback-slash-hint");
+        assert!(!en_hint.trim().is_empty());
+        assert_ne!(en_hint, "fallback-slash-hint", "missing en {trigger}");
+    }
+    assert_eq!(
+        I18nLabels::slash_suggestion_hint(AppLocale::ZhCn, "/not-a-real-cmd", "fallback-hint"),
+        "fallback-hint"
+    );
+    let empty_pairs_out: String =
+        t_replace(AppLocale::En, I18N_KEY_SETTINGS_UPD_DETAIL_UP_TO_DATE, &[]);
+    assert_eq!(
+        empty_pairs_out,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPD_DETAIL_UP_TO_DATE)
+    );
+    let non_braced_out: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_SETTINGS_UPD_DETAIL_UP_TO_DATE,
+        &[("version", "VER")],
+    );
+    assert!(non_braced_out.contains("VER"));
+    let unmatched_brace_out: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_SETTINGS_UPD_DETAIL_AVAILABLE,
+        &[("{unmatched_placeholder}", "VAL")],
+    );
+    assert!(unmatched_brace_out.contains('{'));
+    let custom_voice: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        "custom-unknown-voice-id".to_string(),
+        "Custom Voice Display".to_string(),
+        VoiceModelKind::Tts,
+        VoiceBackendKind::Tts(TtsBackendKind::LocalNeuralModel),
+        vec!["en".to_string()],
+        "12 MB".to_string(),
+        "Custom Voice Description".to_string(),
+    );
+    assert_eq!(
+        localized_voice_model_name(AppLocale::ZhCn, &custom_voice),
+        "Custom Voice Display"
+    );
+    assert_eq!(
+        localized_voice_model_desc(AppLocale::ZhCn, &custom_voice),
+        "Custom Voice Description"
+    );
+    let mut wasm_zero_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = wasm_zero_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_wasm_version(0)
+        .set_latest_version("v0.6.26".to_string())
+        .set_downloaded_bytes(4096);
+    let wasm_zero_detail: String = localized_updater_detail(AppLocale::ZhCn, &wasm_zero_snap);
+    assert!(wasm_zero_detail.contains("0.6.26"));
+    let prev_app_locale: Option<String> = env::var(I18N_ENV_APP_LOCALE).ok();
+    unsafe {
+        env::set_var(I18N_ENV_APP_LOCALE, "C.UTF-8");
+    }
+    assert_eq!(detect_system_locale(), AppLocale::En);
+    unsafe {
+        env::set_var(I18N_ENV_APP_LOCALE, "   ");
+    }
+    let _: AppLocale = detect_system_locale();
+    match prev_app_locale {
+        Some(val) => unsafe {
+            env::set_var(I18N_ENV_APP_LOCALE, val);
+        },
+        None => unsafe {
+            env::remove_var(I18N_ENV_APP_LOCALE);
+        },
+    }
+}

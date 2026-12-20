@@ -255,7 +255,7 @@ fn mount_analytics_kpi_grid(
     let cache_val: String = if snap.get_total_prompt_tokens() > 0 {
         format!("{:.1}%", snap.get_cache_hit_rate_pct())
     } else {
-        "--".to_string()
+        ANALYTICS_DASH_EMPTY.to_string()
     };
     let cached_prefix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_CACHED_PREFIX);
     let input_suffix: &str = t(locale, I18N_KEY_ANALYTICS_CACHE_INPUT_SUFFIX);
@@ -274,15 +274,32 @@ fn mount_analytics_kpi_grid(
             format_analytics_tokens(snap.get_total_prompt_tokens())
         )
     };
-    let turns_val: String = format!("{} turns", snap.get_total_turns());
-    let turns_cap: String = format!("{} threads", snap.get_active_threads());
-    let tools_val: String = format!("{} tools", snap.get_total_tool_calls());
+    let turns_count_str: String = snap.get_total_turns().to_string();
+    let turns_val: String = t_replace(
+        locale,
+        I18N_KEY_ANALYTICS_TURNS_COUNT,
+        &[(I18N_PH_COUNT, turns_count_str.as_str())],
+    );
+    let threads_count_str: String = snap.get_active_threads().to_string();
+    let turns_cap: String = t_replace(
+        locale,
+        I18N_KEY_ANALYTICS_THREADS_COUNT,
+        &[(I18N_PH_COUNT, threads_count_str.as_str())],
+    );
+    let tools_count_str: String = snap.get_total_tool_calls().to_string();
+    let tools_val: String = t_replace(
+        locale,
+        I18N_KEY_ANALYTICS_TOOLS_COUNT,
+        &[(I18N_PH_COUNT, tools_count_str.as_str())],
+    );
     let tools_cap: String = if snap.get_total_turns() == 0 {
         ANALYTICS_DASH_EMPTY.to_string()
     } else {
-        format!(
-            "Avg {}",
-            format_analytics_latency(snap.get_avg_latency_ms())
+        let avg_latency: String = format_analytics_latency(snap.get_avg_latency_ms());
+        t_replace(
+            locale,
+            I18N_KEY_ANALYTICS_AVG_VALUE,
+            &[(I18N_PH_VALUE, avg_latency.as_str())],
         )
     };
     let model_val: String = if snap.get_top_model().is_empty() {
@@ -293,7 +310,12 @@ fn mount_analytics_kpi_grid(
     let model_cap: String = if snap.get_total_turns() == 0 {
         ANALYTICS_DASH_EMPTY.to_string()
     } else {
-        format!("{:.0}% ok", snap.get_success_rate_pct())
+        let pct_str: String = format!("{:.0}", snap.get_success_rate_pct());
+        t_replace(
+            locale,
+            I18N_KEY_ANALYTICS_PCT_OK,
+            &[(I18N_PH_PCT, pct_str.as_str())],
+        )
     };
     let card_tokens: NodeId = mount_analytics_kpi_card(
         t(locale, I18N_KEY_ANALYTICS_KPI_TOKENS),
@@ -829,7 +851,7 @@ fn mount_activity_heatmap_card(
             canvas {
                 style: canvas_style
                 role: A11yRole::Image
-                a11y_label: ANALYTICS_A11Y_HEATMAP.to_string()
+                a11y_label: t(loc, I18N_KEY_ANALYTICS_A11Y_HEATMAP).to_string()
                 painter: paint_heatmap
             }
         }
@@ -1226,7 +1248,7 @@ fn mount_sessions_breakdown_card(
             Text::Color(pal.get_muted_foreground())
             Flex::Shrink(FlexFactor::None)
         };
-        let title_str: String = thread.get_thread_title().clone();
+        let title_str: String = I18nLabels::default_thread_title(loc, thread.get_thread_title());
         let model_str: String = thread.get_primary_model().clone();
         let tok_str: String = format_analytics_tokens(thread.get_total_tokens());
         let stat_str: String = format!(
@@ -1552,7 +1574,7 @@ pub(crate) fn render_analytics_dashboard_view(
     };
     let refresh_btn: NodeId = mount_icon_action_btn(
         AppIconGlyph::Refresh,
-        ANALYTICS_A11Y_REFRESH,
+        t(gran_loc, I18N_KEY_ANALYTICS_A11Y_REFRESH),
         SHELL_ICON_BTN_SIZE_PX,
         tokens,
         move |_: &Event| {
@@ -2003,7 +2025,7 @@ pub(crate) fn render_chart_fullscreen_modal(
                     canvas {
                         style: fs_canvas_style
                         role: A11yRole::Image
-                        a11y_label: ANALYTICS_A11Y_HEATMAP.to_string()
+                        a11y_label: t(loc, I18N_KEY_ANALYTICS_A11Y_HEATMAP).to_string()
                         painter: paint_fs_heatmap
                     }
                 }
@@ -2095,10 +2117,14 @@ pub(crate) fn render_chart_fullscreen_modal(
             bind_children: build_fs_body
         }
     };
+    let dialog_a11y: &'static str = t(
+        state.active_locale_untracked(),
+        I18N_KEY_ANALYTICS_A11Y_CHART_FULLSCREEN_DIALOG,
+    );
     mount_fullscreen_overlay(
         state,
         OverlayLayer::ChartFullscreenModal,
-        ANALYTICS_CHART_FULLSCREEN_DIALOG_A11Y,
+        dialog_a11y,
         ANALYTICS_CHART_FULLSCREEN_OVERLAY_NAME,
         body,
         true,

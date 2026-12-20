@@ -6246,3 +6246,372 @@ fn provider_step_response_precheck_grounded_context_note_emits_only_for_grounded
         ProviderStepResponse::precheck_grounded_context_note(&bb, "deploy_region is ?").is_none()
     );
 }
+
+#[test]
+fn write_all_and_flush_with_cancel_recover_from_wouldblock_interrupted_and_large_payload() {
+    struct FlakyStreamWriter {
+        captured: Vec<u8>,
+        write_calls: usize,
+        flush_calls: usize,
+        max_chunk: usize,
+        flushed: bool,
+    }
+
+    impl Write for FlakyStreamWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let Self {
+                captured,
+                write_calls,
+                max_chunk,
+                ..
+            } = self;
+            *write_calls = write_calls.saturating_add(1);
+            let call_idx: usize = *write_calls;
+            if call_idx <= 2 || call_idx.is_multiple_of(5) {
+                return Err(io::Error::new(
+                    ErrorKind::WouldBlock,
+                    "Resource temporarily unavailable",
+                ));
+            }
+            if call_idx.is_multiple_of(7) {
+                return Err(io::Error::new(ErrorKind::Interrupted, "interrupted write"));
+            }
+            let take: usize = buf.len().min(*max_chunk);
+            captured.extend_from_slice(&buf[..take]);
+            Ok(take)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            let Self {
+                flush_calls,
+                flushed,
+                ..
+            } = self;
+            *flush_calls = flush_calls.saturating_add(1);
+            if *flush_calls == 1 {
+                return Err(io::Error::new(
+                    ErrorKind::WouldBlock,
+                    "Resource temporarily unavailable",
+                ));
+            }
+            if *flush_calls == 2 {
+                return Err(io::Error::new(ErrorKind::Interrupted, "interrupted flush"));
+            }
+            *flushed = true;
+            Ok(())
+        }
+    }
+
+    let payload: Vec<u8> = (0..(320 * 1024))
+        .map(|idx: usize| ((idx * 31 + 17) % 251) as u8)
+        .collect();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mut writer: FlakyStreamWriter = FlakyStreamWriter {
+        captured: Vec::new(),
+        write_calls: 0,
+        flush_calls: 0,
+        max_chunk: 7_000,
+        flushed: false,
+    };
+    write_all_with_cancel(&mut writer, &payload, &cancel, Duration::from_secs(5))
+        .expect("write_all_with_cancel must survive WouldBlock and Interrupted");
+    flush_with_cancel(&mut writer, &cancel, Duration::from_secs(5))
+        .expect("flush_with_cancel must survive WouldBlock and Interrupted");
+    let FlakyStreamWriter {
+        captured,
+        write_calls,
+        flush_calls,
+        flushed,
+        ..
+    } = writer;
+    assert_eq!(captured, payload);
+    assert!(write_calls > 40);
+    assert_eq!(flush_calls, 3);
+    assert!(flushed);
+}
+
+#[test]
+fn write_all_and_flush_with_cancel_abort_promptly_on_cancel_timeout_and_write_zero() {
+    struct AlwaysWouldBlockWriter;
+
+    impl Write for AlwaysWouldBlockWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(
+                ErrorKind::WouldBlock,
+                "Resource temporarily unavailable",
+            ))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::new(
+                ErrorKind::WouldBlock,
+                "Resource temporarily unavailable",
+            ))
+        }
+    }
+
+    struct WriteZeroWriter;
+
+    impl Write for WriteZeroWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let cancel_bg: Arc<AtomicBool> = Arc::clone(&cancel);
+    let stopper: JoinHandle<()> = spawn(move || {
+        sleep(Duration::from_millis(20));
+        cancel_bg.store(true, Ordering::Release);
+    });
+    let mut blocked_writer: AlwaysWouldBlockWriter = AlwaysWouldBlockWriter;
+    let started: Instant = Instant::now();
+    let cancel_err: io::Error = write_all_with_cancel(
+        &mut blocked_writer,
+        b"payload",
+        &cancel,
+        Duration::from_secs(5),
+    )
+    .expect_err("cancel must interrupt blocked write");
+    assert_eq!(cancel_err.kind(), ErrorKind::Interrupted);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    stopper.join().expect("join stopper");
+
+    let flush_cancel_err: io::Error =
+        flush_with_cancel(&mut blocked_writer, &cancel, Duration::from_secs(5))
+            .expect_err("cancel must interrupt blocked flush");
+    assert_eq!(flush_cancel_err.kind(), ErrorKind::Interrupted);
+
+    let no_cancel: AtomicBool = AtomicBool::new(false);
+    let timeout_write_err: io::Error = write_all_with_cancel(
+        &mut blocked_writer,
+        b"payload",
+        &no_cancel,
+        Duration::from_millis(35),
+    )
+    .expect_err("stalled write must time out");
+    assert_eq!(timeout_write_err.kind(), ErrorKind::TimedOut);
+
+    let timeout_flush_err: io::Error =
+        flush_with_cancel(&mut blocked_writer, &no_cancel, Duration::from_millis(35))
+            .expect_err("stalled flush must time out");
+    assert_eq!(timeout_flush_err.kind(), ErrorKind::TimedOut);
+
+    let mut zero_writer: WriteZeroWriter = WriteZeroWriter;
+    let zero_err: io::Error = write_all_with_cancel(
+        &mut zero_writer,
+        b"payload",
+        &no_cancel,
+        Duration::from_secs(1),
+    )
+    .expect_err("write zero must abort immediately");
+    assert_eq!(zero_err.kind(), ErrorKind::WriteZero);
+}
+
+#[test]
+fn live_stream_post_transmits_large_payload_over_real_loopback_tcp() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind large post srv");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let srv: JoinHandle<usize> = spawn(move || {
+        let (mut s, _): (TcpStream, SocketAddr) = listener.accept().expect("accept");
+        let _: io::Result<()> = s.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut raw: Vec<u8> = Vec::new();
+        let mut buf: [u8; 8192] = [0_u8; 8192];
+        let mut expected_total: Option<usize> = None;
+        loop {
+            let n: usize = s.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&buf[..n]);
+            if expected_total.is_none()
+                && let Some(pos) = raw.windows(4).position(|w: &[u8]| w == b"\r\n\r\n")
+            {
+                let head_str: String = String::from_utf8_lossy(&raw[..pos]).into_owned();
+                let content_len: usize = head_str
+                    .lines()
+                    .find(|l: &&str| l.to_ascii_lowercase().starts_with("content-length:"))
+                    .and_then(|l: &str| l.split_once(':'))
+                    .and_then(|(_, v): (&str, &str)| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                expected_total = Some(pos + 4 + content_len);
+            }
+            if let Some(target) = expected_total
+                && raw.len() >= target
+            {
+                break;
+            }
+        }
+        let resp: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"large-ok\"}}]}\n\n";
+        s.write_all(resp.as_bytes()).expect("write sse");
+        s.flush().expect("flush sse");
+        raw.len()
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "large-post".to_string(),
+        "Large Post".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-large".to_string(),
+        "gpt-5.4".to_string(),
+    );
+    let client: HttpClient = build_llm_http_client(10);
+    let large_prompt: String = "x".repeat(256 * 1024);
+    let msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(LlmMessageRole::User, large_prompt)];
+    let cancel_flag: AtomicBool = AtomicBool::new(false);
+    let res: ProviderStepResponse = call_provider_once_streaming_dispatch(
+        &client,
+        &profile,
+        "sk-large",
+        &msgs,
+        &[],
+        (true, &cancel_flag),
+        &mut |_: bool, _: &str| {},
+    )
+    .expect("large streaming POST must succeed");
+    assert_eq!(res.get_text(), "large-ok");
+    let received_bytes: usize = srv.join().expect("join large post srv");
+    assert!(received_bytes > 256 * 1024);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ScriptedCancelWriter<'a> {
+    write_events: VecDeque<io::Result<usize>>,
+    flush_events: VecDeque<io::Result<()>>,
+    cancel_on_wouldblock: Option<&'a AtomicBool>,
+    bytes: Vec<u8>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> Write for ScriptedCancelWriter<'a> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self.write_events.pop_front() {
+            Some(Ok(n)) => {
+                let take: usize = n.min(buf.len());
+                self.bytes.extend_from_slice(&buf[..take]);
+                Ok(take)
+            }
+            Some(Err(err)) => {
+                if err.kind() == ErrorKind::WouldBlock
+                    && let Some(flag) = self.cancel_on_wouldblock
+                {
+                    flag.store(true, Ordering::Release);
+                }
+                Err(err)
+            }
+            None => {
+                self.bytes.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.flush_events.pop_front() {
+            Some(Ok(())) => Ok(()),
+            Some(Err(err)) => {
+                if err.kind() == ErrorKind::WouldBlock
+                    && let Some(flag) = self.cancel_on_wouldblock
+                {
+                    flag.store(true, Ordering::Release);
+                }
+                Err(err)
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn write_all_and_flush_with_cancel_cover_zero_timeout_wouldblock_cancel_and_fatal_io() {
+    let cancel_false: AtomicBool = AtomicBool::new(false);
+    let mut zero_writer: ScriptedCancelWriter<'_> = ScriptedCancelWriter {
+        write_events: VecDeque::new(),
+        flush_events: VecDeque::new(),
+        cancel_on_wouldblock: None,
+        bytes: Vec::new(),
+    };
+    write_all_with_cancel(&mut zero_writer, b"ok", &cancel_false, Duration::ZERO)
+        .expect("zero timeout clamps to 1ms and succeeds");
+    flush_with_cancel(&mut zero_writer, &cancel_false, Duration::ZERO)
+        .expect("zero timeout flush clamps to 1ms and succeeds");
+    assert_eq!(zero_writer.bytes, b"ok");
+    let cancel_on_write: AtomicBool = AtomicBool::new(false);
+    let mut wb_cancel_writer: ScriptedCancelWriter<'_> = ScriptedCancelWriter {
+        write_events: VecDeque::from([Err(io::Error::new(ErrorKind::WouldBlock, "wb"))]),
+        flush_events: VecDeque::new(),
+        cancel_on_wouldblock: Some(&cancel_on_write),
+        bytes: Vec::new(),
+    };
+    let wb_write_err: io::Error = write_all_with_cancel(
+        &mut wb_cancel_writer,
+        b"payload",
+        &cancel_on_write,
+        Duration::from_millis(50),
+    )
+    .expect_err("wouldblock followed by cancel must return Interrupted");
+    assert_eq!(wb_write_err.kind(), ErrorKind::Interrupted);
+    let mut wb_retry_writer: ScriptedCancelWriter<'_> = ScriptedCancelWriter {
+        write_events: VecDeque::from([
+            Err(io::Error::new(ErrorKind::WouldBlock, "wb-once")),
+            Ok(4),
+        ]),
+        flush_events: VecDeque::from([
+            Err(io::Error::new(ErrorKind::WouldBlock, "wb-flush-once")),
+            Ok(()),
+        ]),
+        cancel_on_wouldblock: None,
+        bytes: Vec::new(),
+    };
+    write_all_with_cancel(
+        &mut wb_retry_writer,
+        b"data",
+        &cancel_false,
+        Duration::from_millis(100),
+    )
+    .expect("wouldblock retry should sleep and succeed");
+    flush_with_cancel(
+        &mut wb_retry_writer,
+        &cancel_false,
+        Duration::from_millis(100),
+    )
+    .expect("flush wouldblock retry should sleep and succeed");
+    assert_eq!(wb_retry_writer.bytes, b"data");
+    let mut fatal_writer: ScriptedCancelWriter<'_> = ScriptedCancelWriter {
+        write_events: VecDeque::from([Err(io::Error::new(ErrorKind::BrokenPipe, "pipe"))]),
+        flush_events: VecDeque::from([Err(io::Error::new(ErrorKind::BrokenPipe, "pipe"))]),
+        cancel_on_wouldblock: None,
+        bytes: Vec::new(),
+    };
+    let fatal_write_err: io::Error = write_all_with_cancel(
+        &mut fatal_writer,
+        b"x",
+        &cancel_false,
+        Duration::from_millis(50),
+    )
+    .expect_err("fatal write error must propagate");
+    assert_eq!(fatal_write_err.kind(), ErrorKind::BrokenPipe);
+    let fatal_flush_err: io::Error =
+        flush_with_cancel(&mut fatal_writer, &cancel_false, Duration::from_millis(50))
+            .expect_err("fatal flush error must propagate");
+    assert_eq!(fatal_flush_err.kind(), ErrorKind::BrokenPipe);
+    let cancel_on_flush: AtomicBool = AtomicBool::new(false);
+    let mut wb_flush_cancel: ScriptedCancelWriter<'_> = ScriptedCancelWriter {
+        write_events: VecDeque::new(),
+        flush_events: VecDeque::from([Err(io::Error::new(ErrorKind::WouldBlock, "wb-flush"))]),
+        cancel_on_wouldblock: Some(&cancel_on_flush),
+        bytes: Vec::new(),
+    };
+    let wb_flush_err: io::Error = flush_with_cancel(
+        &mut wb_flush_cancel,
+        &cancel_on_flush,
+        Duration::from_millis(50),
+    )
+    .expect_err("flush wouldblock followed by cancel must return Interrupted");
+    assert_eq!(wb_flush_err.kind(), ErrorKind::Interrupted);
+}

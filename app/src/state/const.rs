@@ -1115,10 +1115,6 @@ pub(crate) const TURN_MSG_ID_PREFIX: &str = "turn-";
 pub(crate) const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// Warning logged when automatic `config.json` persistence is paused because an existing file failed to parse and was quarantined.
-pub(crate) const MSG_CONFIG_PERSIST_BLOCKED: &str =
-    "Skipped overwriting quarantined config.json; repair or remove it first.";
-
 /// MIME type for PNG image attachments.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MIME_IMAGE_PNG: &str = "image/png";
@@ -1186,41 +1182,6 @@ pub(crate) const EXPORT_ROLE_SYSTEM: &str = "system";
 pub(crate) const LEGACY_SWARM_RPC_SUBCMDS: [&str; 7] =
     ["add", "kill", "post", "template", "models", "model", "wait"];
 
-/// Status banner notice displayed when an inline Swarm session is stopped.
-pub(crate) const MSG_CHAT_MODE_SWARM_STOPPED: &str = "Swarm mode stopped.";
-
-/// Status banner notice displayed when an active `/goal` loop is cancelled or stopped.
-pub(crate) const MSG_CHAT_MODE_GOAL_STOPPED: &str = "Goal loop stopped.";
-
-/// Status banner notice displayed when an active `/loop` schedule is stopped.
-pub(crate) const MSG_CHAT_MODE_LOOP_STOPPED: &str = "Loop mode stopped.";
-
-/// Status banner notice displayed when exiting read-only Plan mode.
-pub(crate) const MSG_CHAT_MODE_PLAN_EXITED: &str = "Exited Plan mode (AutoSafe restored).";
-
-/// Status banner notice displayed when `/goal` reaches verified completion.
-pub(crate) const MSG_CHAT_MODE_GOAL_VERIFIED: &str = "Goal verified complete.";
-
-/// Status banner notice displayed when `/goal` reaches its maximum iteration budget.
-pub(crate) const MSG_CHAT_MODE_GOAL_LIMIT: &str = "Goal loop reached maximum iteration limit.";
-
-/// Status banner notice displayed when `/loop` completes all requested iterations.
-pub(crate) const MSG_CHAT_MODE_LOOP_FINISHED: &str = "Loop completed all scheduled iterations.";
-
-/// Reply shown when `/swarm status` is invoked with no active inline Swarm session.
-pub(crate) const MSG_SWARM_IDLE_STATUS: &str = "Swarm mode is idle. Start one inside Chat with `/swarm <task>`, or toggle board with `/swarm board`.";
-
-/// Reply shown when `/goal status` is invoked with no active Goal loop.
-pub(crate) const MSG_GOAL_IDLE_STATUS: &str = "Goal mode is idle. Start an autonomous loop with `/goal <objective>` or `/goal 5x <objective>`.";
-
-/// Reply shown when `/loop status` is invoked with no active Loop schedule.
-pub(crate) const MSG_LOOP_IDLE_STATUS: &str =
-    "Loop mode is idle. Start a recurring loop with `/loop 30s <prompt>` or `/loop 3x <prompt>`.";
-
-/// Reply shown when `/plan` enters read-only planning mode without an immediate task prompt.
-pub(crate) const MSG_PLAN_MODE_ENTERED: &str =
-    "Plan mode enabled (`PlanReadOnly`). Type your task or run `/plan off` to exit.";
-
 /// Maximum UTF-8 characters kept when auto-deriving a Swarm banner title from a task string.
 pub(crate) const INLINE_SWARM_TITLE_MAX_CHARS: usize = 44;
 
@@ -1280,13 +1241,6 @@ pub(crate) const OS_TOOL_ZENITY: &str = "zenity";
 /// Windows `powershell` binary name for native file selection dialog.
 #[cfg(target_os = "windows")]
 pub(crate) const OS_TOOL_POWERSHELL: &str = "powershell";
-
-/// Diagnostic returned when native file picker is invoked on unsupported mobile/headless OS.
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg(not(target_os = "android"))]
-#[cfg(not(target_os = "ios"))]
-pub(crate) const ERR_NATIVE_FILE_PICKER_UNAVAILABLE: &str =
-    "Native file picker unavailable on this platform — use `/attach <path>` instead";
 
 /// Fallback filename used when an attached filesystem path has no UTF-8 basename.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1359,35 +1313,6 @@ pub(crate) const PC_BRIDGE_LOCALHOST_PREFIX: &str = "localhost:";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PC_BRIDGE_WILDCARD_PREFIX: &str = "0.0.0.0:";
 
-/// Status banner notice displayed when opening the native Android QR scanner.
-pub(crate) const MSG_QR_SCANNER_OPEN: &str = "Opening QR scanner…";
-
-/// Status banner notice displayed while verifying a scanned or pasted PC pairing URI.
-pub(crate) const MSG_PAIRING_IN_PROGRESS: &str = "Pairing with PC…";
-
-/// Status banner notice displayed when a QR scan is cancelled without payload.
-pub(crate) const MSG_PAIRING_CANCELLED: &str = "QR scan cancelled.";
-
-/// Status banner notice displayed when a desktop or unsupported host clicks Scan QR.
-pub(crate) const ERR_QR_SCANNER_UNAVAILABLE: &str =
-    "Camera QR scanner unavailable on this platform — paste the euv-pair:// URI to pair.";
-
-/// Diagnostic shown when a Remote PC thread references a paired PC profile that was removed.
-pub(crate) const ERR_PAIRED_PC_NOT_FOUND: &str =
-    "Paired PC not found — please re-pair this PC in Settings > Peer.";
-
-/// Diagnostic returned by the PC bridge executor when no active LLM model is configured on the PC.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ERR_PC_NO_ACTIVE_MODEL: &str = "Remote PC has no active LLM model configured.";
-
-/// Diagnostic returned on WebAssembly where native TCP pairing bridges are unavailable.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const ERR_WASM_REMOTE_PAIR_UNSUPPORTED: &str =
-    "Remote PC pairing requires a native desktop or mobile build.";
-
-/// Status notice emitted when the local PC pair bridge stops.
-pub(crate) const PAIR_STATUS_BRIDGE_STOPPED: &str = "PC pair bridge stopped.";
-
 /// Default device identifier fallback when local device info returns an empty ID.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DEFAULT_LOCAL_PC_DEVICE_ID: &str = "euv-pc-local";
@@ -1407,27 +1332,8 @@ pub(crate) const ANDROID_SANDBOX_PATH_PREFIXES: [&str; 2] = ["/data/user/", "/da
 /// Android external app-private path marker wiped on uninstall.
 pub(crate) const ANDROID_SANDBOX_PATH_MARKER: &str = "/Android/data/";
 
-/// Status banner shown while opening Android All Files Access storage settings.
-pub(crate) const MSG_PERSISTENT_STORAGE_SETTINGS_OPEN: &str =
-    "Opening Android storage access settings…";
-
-/// Status notice when persistent storage relocation succeeds.
-pub(crate) const MSG_PERSISTENT_STORAGE_RELOCATED_PREFIX: &str = "Persistent storage active at ";
-
 /// Diagnostic returned when attempting to relocate persistent storage to an empty path.
 pub(crate) const ERR_PERSISTENT_HOME_EMPTY: &str = "persistent home path must not be empty";
-
-/// Diagnostic displayed when host storage access settings are unavailable on non-Android platforms.
-pub(crate) const ERR_PERSISTENT_STORAGE_ACTION_UNAVAILABLE: &str =
-    "Storage access grant is only required on Android; desktop configs already survive reinstall.";
-
-/// Status notice shown when external agent config import cannot find a user home directory.
-pub(crate) const ERR_IMPORT_HOME_UNAVAILABLE: &str =
-    "Unable to locate user home directory for config import.";
-
-/// Status notice shown when no external agent providers are discovered during import.
-pub(crate) const MSG_IMPORT_NO_PROVIDERS: &str =
-    "No custom providers found in ~/.codex, ~/.config/opencode, or ~/.cline.";
 
 /// Log source tag for persistent storage lifecycle events.
 pub(crate) const LOG_SRC_STORAGE: &str = "storage";
@@ -1456,31 +1362,6 @@ pub(crate) const CMD_CALL_NO_OUTPUT: &str = "(no output)";
 /// Lowercase command prefix identifying Git clone invocations for clean card labeling.
 pub(crate) const CMD_GIT_CLONE_PREFIX: &str = "git clone ";
 
-/// Status banner emitted when live camera sharing is enabled.
-pub(crate) const MSG_VISION_CAMERA_ENABLED: &str = "Live camera enabled";
-
-/// Status banner emitted when live camera sharing is stopped.
-pub(crate) const MSG_VISION_CAMERA_STOPPED: &str = "Live camera stopped";
-
-/// Status banner emitted when live screen sharing is enabled.
-pub(crate) const MSG_VISION_SCREEN_ENABLED: &str = "Live screen share enabled";
-
-/// Status banner emitted when live screen sharing is stopped.
-pub(crate) const MSG_VISION_SCREEN_STOPPED: &str = "Live screen share stopped";
-
-/// Status banner emitted when camera facing flips to Front.
-pub(crate) const MSG_VISION_FLIPPED_FRONT: &str = "Camera switched to Front lens";
-
-/// Status banner emitted when camera facing flips to Back.
-pub(crate) const MSG_VISION_FLIPPED_BACK: &str = "Camera switched to Back lens";
-
-/// Status banner emitted when a live vision frame is snapped into staged chat attachments.
-pub(crate) const MSG_VISION_FRAME_SNAPPED: &str = "Live vision frame attached to prompt";
-
-/// Status banner emitted when a live capture attempt fails.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const MSG_VISION_CAPTURE_UNAVAILABLE: &str = "Live capture unavailable on this device";
-
 /// Top vertical scroll offset threshold (px) below which hidden chrome immediately reveals.
 pub(crate) const CHROME_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
 
@@ -1493,11 +1374,21 @@ pub(crate) const CHROME_AUTO_HIDE_DOWN_THRESHOLD: f32 = 16.0;
 /// Accumulated upward scroll delta (px) required to reveal hidden topbar and composer chrome (aligned with `euv`).
 pub(crate) const CHROME_AUTO_HIDE_UP_THRESHOLD: f32 = 12.0;
 
-/// Number of residual downward scroll momentum samples suppressed immediately after programmatic chrome reveal.
+/// Minimum vertical scrollable range (`max_scroll_y`) in logical pixels required before auto-hide activates.
+pub(crate) const CHROME_AUTO_HIDE_MIN_SCROLLABLE_RANGE_PX: f32 = 120.0;
+
+/// Number of residual downward scroll momentum samples suppressed immediately after programmatic chrome reveal or toggle.
 pub(crate) const CHROME_AUTO_HIDE_SUPPRESS_TICKS: u8 = 2;
 
-/// Diagnostic prefix emitted when live Voice Call microphone capture fails to start.
-pub(crate) const MSG_VOICE_CALL_MIC_ERROR_PREFIX: &str = "Microphone unavailable: ";
+/// Maximum prefix bytes inspected when probing whether a local file preview is binary.
+pub(crate) const STATE_PREVIEW_BINARY_SAMPLE_LEN: usize = 8_192;
+
+/// Denominator (`1 / 10 = 10%`) for non-whitespace control-byte ratio classifying a local preview as binary.
+pub(crate) const STATE_PREVIEW_BINARY_CONTROL_RATIO_DEN: usize = 10;
+
+/// Probe filename used to verify write access before committing to an external persistent storage root.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STATE_STORAGE_ACCESS_PROBE_FILE: &str = ".euv-storage-probe.tmp";
 
 /// Tab index selecting the Models configuration panel inside the unified Settings modal.
 pub(crate) const SETTINGS_TAB_MODELS_IDX: usize = 1;
@@ -1641,9 +1532,6 @@ pub(crate) const PLUG_SUBCMD_ENABLE: &str = "enable";
 pub(crate) const PLUG_SUBCMD_DISABLE: &str = "disable";
 pub(crate) const LANG_WORD_AUTO: &str = "auto";
 pub(crate) const UPDATER_DOWNLOAD_SUBDIR: &str = "updates";
-pub(crate) const SNAP_ERR_MISSING_DELETE_ID: &str = "expected `/snapshot delete <id|latest|N>`";
-pub(crate) const SNAP_ERR_EMPTY_LIST: &str = "no snapshots saved for this session yet";
-pub(crate) const SNAP_ERR_NO_ACTIVE_THREAD: &str = "no active conversation thread";
 #[cfg(test)]
 pub(crate) const SNAP_MSG_UNCHANGED: &str = "No changes since the latest snapshot.";
 pub(crate) const SB_SUBCMD_STATUS: &str = "status";
@@ -1651,16 +1539,9 @@ pub(crate) const SB_SUBCMD_MODE: &str = "mode";
 pub(crate) const SB_SUBCMD_AUDIT: &str = "audit";
 pub(crate) const SB_SUBCMD_CHECK: &str = "check";
 pub(crate) const SB_SUBCMD_CLEAR: &str = "clear";
-pub(crate) const SB_USAGE_ERR: &str = "expected `/sandbox [status|mode <read-only|workspace-write|restricted|full-access|disabled>|audit|check <cmd>|clear]`";
-pub(crate) const SB_AUDIT_EMPTY: &str = "No sandbox audit entries recorded yet.";
-pub(crate) const SB_AUDIT_CLEARED: &str = "Cleared sandbox audit log.";
-pub(crate) const SB_CHECK_MISSING_CMD: &str = "expected `/sandbox check <command>`";
-pub(crate) const SB_MODE_MISSING_ARG: &str = "expected `/sandbox mode <read-only|workspace-write|restricted|full-access|disabled> [confirm]`";
 pub(crate) const SB_AUDIT_LIMIT: usize = 20;
 pub(crate) const ORCH_ID_PREFIX: &str = "wf-";
 pub(crate) const ORCH_NODE_PREFIX: &str = "step-";
-pub(crate) const ORCH_NO_ACTIVE_WORKFLOW: &str =
-    "No active workflow plan. Run `/plan <step 1 -> step 2>` or `/plan <goal>` first.";
 pub(crate) const ORCH_CMD_PREFIX_SHELL: &str = "cmd:";
 pub(crate) const ORCH_PAYLOAD_KEY_COMMAND: &str = "command";
 pub(crate) const ORCH_PAYLOAD_KEY_TEXT: &str = "text";
@@ -1669,18 +1550,12 @@ pub(crate) const ORCH_SUBCMD_STATUS: &str = "status";
 pub(crate) const ORCH_SUBCMD_PAUSE: &str = "pause";
 pub(crate) const ORCH_SUBCMD_RESUME: &str = "resume";
 pub(crate) const ORCH_SUBCMD_RESET: &str = "reset";
-pub(crate) const ORCH_MSG_PAUSED: &str = "Paused active workflow orchestrator.";
-pub(crate) const ORCH_MSG_RESUMED: &str = "Resumed active workflow orchestrator.";
-pub(crate) const ORCH_MSG_RESET: &str = "Cleared active workflow plan and checkpoint.";
 pub(crate) const COL_SB_SEQ: &str = "#";
 pub(crate) const LOG_SRC_SANDBOX: &str = "sandbox";
 pub(crate) const LOG_SRC_ORCHESTRATOR: &str = "orchestrator";
 pub(crate) const MEM_CMD_FALLBACK_PREFIX: &str = "/memory";
 pub(crate) const LANG_SUPPORTED_LIST: &str =
     "auto, en, zh-CN, zh-TW, ja, ko, es, fr, de, pt, ru, ar";
-pub(crate) const PLUG_USAGE_ERR: &str = "expected `/plugins [list|enable <id>|disable <id>]`";
-pub(crate) const UPD_USAGE_ERR: &str =
-    "expected `/update [check|status|wasm|installer|install|cancel|restore]`";
 pub(crate) const ASYNC_COMPACT_HEADER: &str = "[Async Context Compacted]";
 pub(crate) const SUBAGENT_BILLING_QUEUE_MAX: usize = 256;
 /// Source tag for MCP servers imported from a full-configuration transfer envelope.
@@ -1694,10 +1569,5 @@ pub(crate) const SB_STATE_CASE_INSENSITIVE_PATHS: bool =
 /// Alternate explicit confirmation flag accepted by `/sandbox mode <full_access|disabled> --confirm`.
 pub(crate) const SB_MODE_CONFIRM_FLAG: &str = "--confirm";
 
-/// Error returned when a sandbox path list entry is empty or contains a NUL byte.
-pub(crate) const ERR_SB_PATH_EMPTY: &str =
-    "Sandbox path entry cannot be empty or contain NUL bytes.";
-
-/// Error returned when attempting to add the filesystem root to `allowed_workspace_roots`.
-pub(crate) const ERR_SB_ALLOWED_ROOT_FORBIDDEN: &str =
-    "Filesystem root cannot be added to allowed workspace roots.";
+/// Dynamic action identifier emitted by interactive controls inside hot-updated `.wasm` widgets.
+pub(crate) const DYNAMIC_ACTION_WASM_INTERACT: &str = "wasm_interact";

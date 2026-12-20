@@ -606,12 +606,28 @@ fn open_voice_range_stream<'a>(
             "GET {} HTTP/1.1\r\nHost: {}\r\n{VOICE_HEADER_USER_AGENT}: {VOICE_USER_AGENT}\r\nAccept: */*\r\nAccept-Encoding: identity\r\n{VOICE_HEADER_RANGE}: bytes=0-{probe_end}\r\nConnection: close\r\n\r\n",
             parsed.path_and_query, parsed.host_header
         );
-        stream
-            .write_all(req_head.as_bytes())
-            .map_err(|err: io::Error| format!("write HTTP range request failed: {err}"))?;
-        stream
-            .flush()
-            .map_err(|err: io::Error| format!("flush HTTP range request failed: {err}"))?;
+        write_all_with_cancel(
+            &mut stream,
+            req_head.as_bytes(),
+            cancel_flag,
+            connect_timeout,
+        )
+        .map_err(|err: io::Error| {
+            if cancel_flag.load(Ordering::Acquire) {
+                HTTP_ERR_CANCELLED.to_string()
+            } else {
+                format!("write HTTP range request failed: {err}")
+            }
+        })?;
+        flush_with_cancel(&mut stream, cancel_flag, connect_timeout).map_err(
+            |err: io::Error| {
+                if cancel_flag.load(Ordering::Acquire) {
+                    HTTP_ERR_CANCELLED.to_string()
+                } else {
+                    format!("flush HTTP range request failed: {err}")
+                }
+            },
+        )?;
         let cancel_reader: CancelAwareStreamReader<'a, LiveHttpStream> = CancelAwareStreamReader {
             inner: stream,
             cancel_flag,

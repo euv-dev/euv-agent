@@ -151,6 +151,24 @@ fn paired_pcs_store_atomic_persistence_and_local_helpers_work() {
     QrCodeMatrix::save_paired_pcs(&store_path, &store).unwrap();
     let loaded: PairedPcStore = QrCodeMatrix::load_paired_pcs(&store_path);
     assert_eq!(loaded, store);
+    let mut second_peer: PairedPcProfile = PairedPcProfile::new(
+        "pc-office".to_string(),
+        "Office Workstation".to_string(),
+        "http://192.168.1.51:47890".to_string(),
+        "token-secret-777".to_string(),
+        "euv".to_string(),
+        "gpt-5.4".to_string(),
+    );
+    let _: &mut PairedPcProfile = second_peer.set_online(true);
+    store.upsert_peer(second_peer);
+    QrCodeMatrix::save_paired_pcs(&store_path, &store).unwrap();
+    assert!(AgentConfigStore::backup_path_for(&store_path).is_file());
+    #[cfg(unix)]
+    {
+        let mode: u32 = fs::metadata(&store_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    assert_eq!(QrCodeMatrix::load_paired_pcs(&store_path), store);
     assert!(!QrCodeMatrix::detect_local_device_name().trim().is_empty());
     if let Some(lan_ip) = detect_local_lan_ipv4() {
         assert!(!lan_ip.starts_with("198.18."));

@@ -37,50 +37,6 @@ fn resolve_plugin_card_radius(geo: ThemeGeometry, preset: CornerRadiusPreset) ->
     }
 }
 
-/// Returns the human-readable display label for a [`PluginCategory`].
-///
-/// # Arguments
-///
-/// - `PluginCategory` - Plugin functional category.
-///
-/// # Returns
-///
-/// - `&'static str` - Concise category badge label.
-#[must_use]
-fn plugin_category_label(category: PluginCategory) -> &'static str {
-    match category {
-        PluginCategory::Core => PLG_CAT_CORE,
-        PluginCategory::Workspace => PLG_CAT_WORKSPACE,
-        PluginCategory::Automation => PLG_CAT_AUTOMATION,
-        PluginCategory::Orchestration => PLG_CAT_ORCHESTRATION,
-        PluginCategory::Knowledge => PLG_CAT_KNOWLEDGE,
-        PluginCategory::Integration => PLG_CAT_INTEGRATION,
-        PluginCategory::Appearance => PLG_CAT_APPEARANCE,
-        PluginCategory::Custom => PLG_CAT_CUSTOM,
-    }
-}
-
-/// Returns `true` when `notice` represents an error or validation warning message.
-///
-/// # Arguments
-///
-/// - `&str` - Status notice text displayed in the Import Studio banner.
-///
-/// # Returns
-///
-/// - `bool` - `true` for error/warning tone, `false` for informational/success tone.
-#[must_use]
-fn is_error_notice(notice: &str) -> bool {
-    let lower: String = notice.to_ascii_lowercase();
-    lower.contains(PLG_ERR_MARKER_FAILED)
-        || lower.contains(PLG_ERR_MARKER_ERROR)
-        || lower.contains(PLG_ERR_MARKER_LOCKED)
-        || lower.contains(PLG_ERR_MARKER_INVALID)
-        || lower.contains(PLG_ERR_MARKER_MISSING)
-        || lower.contains(PLG_ERR_MARKER_ENTER)
-        || lower.contains(PLG_ERR_MARKER_PASTE)
-}
-
 /// Returns `true` when `snap` matches the active filter tab (`0=All`, `1=Core`, `2=Optional`, `3=Imported`) and search query.
 ///
 /// # Arguments
@@ -113,7 +69,8 @@ fn matches_plugin_filters(
     if query_lower.is_empty() {
         return true;
     }
-    let cat_lower: String = plugin_category_label(manifest.get_category()).to_ascii_lowercase();
+    let cat_lower: String =
+        localized_plugin_category(AppLocale::En, manifest.get_category()).to_ascii_lowercase();
     let cat_loc_lower: String =
         localized_plugin_category(locale, manifest.get_category()).to_lowercase();
     let name_loc_lower: String =
@@ -291,6 +248,7 @@ fn mount_locked_core_toggle(plugin_name: &str, locale: AppLocale, tokens: ThemeT
 /// - `String` - Plugin identifier toggled on click.
 /// - `&str` - Plugin display name used for accessibility labeling.
 /// - `bool` - Current runtime enabled state.
+/// - `Signal<Option<(String, bool)>>` - Shared structured notice severity signal recording error state.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active design tokens.
 ///
@@ -302,6 +260,7 @@ fn mount_optional_toggle_switch(
     plugin_id: String,
     plugin_name: &str,
     is_enabled: bool,
+    notice_severity_sig: Signal<Option<(String, bool)>>,
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
@@ -356,7 +315,9 @@ fn mount_optional_toggle_switch(
     let st_toggle: AgentClientState = state.clone();
     let target_next: bool = !is_enabled;
     let on_click = move |_: &Event| {
-        let _: Result<(), PluginActionError> = st_toggle.toggle_plugin(&plugin_id, target_next);
+        let res: Result<(), PluginActionError> = st_toggle.toggle_plugin(&plugin_id, target_next);
+        let latest: String = st_toggle.get_plugin_status_notice().get_untracked();
+        let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
     };
     let a11y_label: String = format!("{action_word} {plugin_name}");
     let btn: NodeId = view! {
@@ -510,6 +471,7 @@ fn mount_plugin_kpi_strip(
 /// # Arguments
 ///
 /// - `&AgentClientState` - Shared reactive client state.
+/// - `Signal<Option<(String, bool)>>` - Shared structured notice severity signal recording error state.
 /// - `f32` - Card padding in logical pixels.
 /// - `f32` - Card corner radius in logical pixels.
 /// - `ThemeTokens` - Active design tokens.
@@ -520,6 +482,7 @@ fn mount_plugin_kpi_strip(
 #[must_use]
 fn mount_dynamic_import_studio(
     state: &AgentClientState,
+    notice_severity_sig: Signal<Option<(String, bool)>>,
     card_pad: f32,
     card_radius: f32,
     tokens: ThemeTokens,
@@ -527,7 +490,6 @@ fn mount_dynamic_import_studio(
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let studio_loc: AppLocale = state.active_locale_untracked();
-    let notice_severity_sig: Signal<Option<(String, bool)>> = Signal::new(None);
     let equal_sample_btn_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
@@ -722,27 +684,28 @@ fn mount_dynamic_import_studio(
         }
     };
     let notice_sig: Signal<String> = state.get_plugin_status_notice();
-    let st_notice: AgentClientState = state.clone();
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let build_notice = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let msg: String = notice_sig.get();
         if msg.trim().is_empty() {
             return Vec::new();
         }
-        let is_err: bool = notice_severity_sig
+        let tone: EuvTone = notice_severity_sig
             .get()
-            .and_then(
-                |(saved, flag): (String, bool)| {
-                    if saved == msg { Some(flag) } else { None }
-                },
-            )
-            .unwrap_or_else(|| is_error_notice(&msg));
-        let tone: EuvTone = if is_err {
-            EuvTone::Destructive
-        } else {
-            EuvTone::Success
-        };
-        let loc: AppLocale = st_notice.active_locale_untracked();
+            .and_then(|(saved, is_err): (String, bool)| {
+                if saved == msg {
+                    Some(if is_err {
+                        EuvTone::Destructive
+                    } else {
+                        EuvTone::Success
+                    })
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(EuvTone::Primary);
+        let loc: AppLocale = locale_sig.get();
         let alert: NodeId = view! {
             EuvAlert {
                 title: t(loc, I18N_KEY_PLUGINS_STUDIO).to_string()
@@ -857,6 +820,7 @@ fn mount_dynamic_import_studio(
 /// # Arguments
 ///
 /// - `&PluginStatusSnapshot` - Snapshot for the plugin to render.
+/// - `Signal<Option<(String, bool)>>` - Shared structured notice severity signal recording error state.
 /// - `f32` - Card padding in logical pixels.
 /// - `f32` - Card corner radius in logical pixels.
 /// - `f32` - Typography scale factor from user preferences.
@@ -869,6 +833,7 @@ fn mount_dynamic_import_studio(
 #[must_use]
 fn mount_plugin_card(
     snap: &PluginStatusSnapshot,
+    notice_severity_sig: Signal<Option<(String, bool)>>,
     card_pad: f32,
     card_radius: f32,
     font_scale: f32,
@@ -912,7 +877,14 @@ fn mount_plugin_card(
     let control_node: NodeId = if is_locked {
         mount_locked_core_toggle(&localized_name, loc, tokens)
     } else {
-        mount_optional_toggle_switch(pid.clone(), &localized_name, is_enabled, state, tokens)
+        mount_optional_toggle_switch(
+            pid.clone(),
+            &localized_name,
+            is_enabled,
+            notice_severity_sig,
+            state,
+            tokens,
+        )
     };
     let meta_sub_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -960,33 +932,49 @@ fn mount_plugin_card(
     let mut chip_nodes: Vec<NodeId> = Vec::new();
     let view_cnt: usize = manifest.get_views().len();
     if view_cnt > 0 {
+        let view_cnt_str: String = view_cnt.to_string();
         chip_nodes.push(mount_contribution_chip(
-            t(loc, I18N_KEY_PLUGINS_CHIP_VIEWS)
-                .replace(PLG_PLACEHOLDER_COUNT, &view_cnt.to_string()),
+            t_replace(
+                loc,
+                I18N_KEY_PLUGINS_CHIP_VIEWS,
+                &[(I18N_PH_COUNT, view_cnt_str.as_str())],
+            ),
             tokens,
         ));
     }
     let cmd_cnt: usize = manifest.get_commands().len();
     if cmd_cnt > 0 {
+        let cmd_cnt_str: String = cmd_cnt.to_string();
         chip_nodes.push(mount_contribution_chip(
-            t(loc, I18N_KEY_PLUGINS_CHIP_COMMANDS)
-                .replace(PLG_PLACEHOLDER_COUNT, &cmd_cnt.to_string()),
+            t_replace(
+                loc,
+                I18N_KEY_PLUGINS_CHIP_COMMANDS,
+                &[(I18N_PH_COUNT, cmd_cnt_str.as_str())],
+            ),
             tokens,
         ));
     }
     let tool_cnt: usize = manifest.get_tools().len();
     if tool_cnt > 0 {
+        let tool_cnt_str: String = tool_cnt.to_string();
         chip_nodes.push(mount_contribution_chip(
-            t(loc, I18N_KEY_PLUGINS_CHIP_TOOLS)
-                .replace(PLG_PLACEHOLDER_COUNT, &tool_cnt.to_string()),
+            t_replace(
+                loc,
+                I18N_KEY_PLUGINS_CHIP_TOOLS,
+                &[(I18N_PH_COUNT, tool_cnt_str.as_str())],
+            ),
             tokens,
         ));
     }
     let skill_cnt: usize = manifest.get_skill_packs().len();
     if skill_cnt > 0 {
+        let skill_cnt_str: String = skill_cnt.to_string();
         chip_nodes.push(mount_contribution_chip(
-            t(loc, I18N_KEY_PLUGINS_CHIP_SKILLS)
-                .replace(PLG_PLACEHOLDER_COUNT, &skill_cnt.to_string()),
+            t_replace(
+                loc,
+                I18N_KEY_PLUGINS_CHIP_SKILLS,
+                &[(I18N_PH_COUNT, skill_cnt_str.as_str())],
+            ),
             tokens,
         ));
     }
@@ -1061,7 +1049,9 @@ fn mount_plugin_card(
         let st_rel: AgentClientState = state.clone();
         let rel_pid: String = pid.clone();
         let on_rel = move |_: &Event| {
-            let _: Result<PluginManifest, PluginActionError> = st_rel.reload_plugin(&rel_pid);
+            let res: Result<PluginManifest, PluginActionError> = st_rel.reload_plugin(&rel_pid);
+            let latest: String = st_rel.get_plugin_status_notice().get_untracked();
+            let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
         };
         let rel_btn: NodeId = view! {
             EuvButton {
@@ -1079,7 +1069,9 @@ fn mount_plugin_card(
         let st_rm: AgentClientState = state.clone();
         let rm_pid: String = pid;
         let on_rm = move |_: &Event| {
-            let _: Result<(), PluginActionError> = st_rm.uninstall_plugin(&rm_pid);
+            let res: Result<(), PluginActionError> = st_rm.uninstall_plugin(&rm_pid);
+            let latest: String = st_rm.get_plugin_status_notice().get_untracked();
+            let _: bool = notice_severity_sig.set(Some((latest, res.is_err())));
         };
         let rm_btn: NodeId = view! {
             EuvButton {
@@ -1164,7 +1156,7 @@ fn mount_plugin_card(
     if let Some(err_text) = snap.last_error_ref() {
         let err_alert: NodeId = view! {
             EuvAlert {
-                title: manifest.get_name().clone()
+                title: localized_name
                 description: err_text.to_string()
                 tone: EuvTone::Destructive
                 tokens: tokens
@@ -1311,8 +1303,14 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
-    let import_studio: NodeId =
-        mount_dynamic_import_studio(state, init_card_pad, init_card_radius, live_tok);
+    let notice_severity_sig: Signal<Option<(String, bool)>> = Signal::new(None);
+    let import_studio: NodeId = mount_dynamic_import_studio(
+        state,
+        notice_severity_sig,
+        init_card_pad,
+        init_card_radius,
+        live_tok,
+    );
     let filter_tabs: NodeId = view! {
         EuvSegmented {
             options: vec![
@@ -1325,10 +1323,29 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
             tokens: live_tok
         }
     };
+    let search_icon_fg: Color = pal.get_muted_foreground();
+    let search_icon_style: Style = style! {
+        Width::Size(Length::Number(PLG_SEARCH_ICON_PX))
+        Height::Size(Length::Number(PLG_SEARCH_ICON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
+        let fg: Color = UiThemeState::remap_color(search_icon_fg, live_tok, cur_tok);
+        draw_app_icon_glyph(AppIconGlyph::Search, bounds, dl, fg);
+    };
+    let search_icon: NodeId = view! {
+        canvas {
+            style: search_icon_style
+            painter: paint_search
+        }
+    };
     let search_input: NodeId = view! {
         EuvInput {
             value: state.get_plugin_search_query()
             placeholder: t(plg_loc, I18N_KEY_PLUGINS_SEARCH).to_string()
+            leading: search_icon
             tokens: live_tok
         }
     };
@@ -1383,6 +1400,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
             }
             nodes.push(mount_plugin_card(
                 snap,
+                notice_severity_sig,
                 card_pad,
                 card_radius,
                 font_scale,

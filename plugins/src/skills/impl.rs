@@ -73,40 +73,61 @@ impl AgentPlugin for SkillsPlugin {
         let args: &str = request.get_args().trim();
         let ws_name: String = host.workspace_name();
         match trigger.as_str() {
-            CMD_SKILLS | CMD_MCP | CMD_RULES => Some(make_callout_result(
-                true,
-                format!("Opened `{trigger}` inspector for `{ws_name}`."),
-                CALLOUT_SKILLS_TITLE,
-                SKILLS_DEFAULT_SUMMARY.to_string(),
-                DynamicTone::Primary,
-                Some(VIEW_ID_BUILTIN_SKILLS),
+            CMD_SKILLS | CMD_MCP | CMD_RULES => Some(with_plugin_i18n(
+                make_callout_result(
+                    true,
+                    format!("Opened `{trigger}` inspector for `{ws_name}`."),
+                    CALLOUT_SKILLS_TITLE,
+                    SKILLS_DEFAULT_SUMMARY.to_string(),
+                    DynamicTone::Primary,
+                    Some(VIEW_ID_BUILTIN_SKILLS),
+                ),
+                I18N_PLUGIN_REPLY_SKILLS_OPENED,
+                &[
+                    (I18N_ARG_CMD, trigger.as_str()),
+                    (I18N_ARG_WS, ws_name.as_str()),
+                ],
             )),
-            CMD_RELOAD => Some(make_callout_result(
-                true,
-                format!("Reloaded progressive skills, rules, and MCP registry for `{ws_name}`."),
-                CALLOUT_SKILLS_TITLE,
-                format!("Workspace `{ws_name}` re-indexed."),
-                DynamicTone::Success,
-                Some(VIEW_ID_BUILTIN_SKILLS),
+            CMD_RELOAD => Some(with_plugin_i18n(
+                make_callout_result(
+                    true,
+                    format!(
+                        "Reloaded progressive skills, rules, and MCP registry for `{ws_name}`."
+                    ),
+                    CALLOUT_SKILLS_TITLE,
+                    format!("Workspace `{ws_name}` re-indexed."),
+                    DynamicTone::Success,
+                    Some(VIEW_ID_BUILTIN_SKILLS),
+                ),
+                I18N_PLUGIN_REPLY_SKILLS_RELOADED,
+                &[(I18N_ARG_WS, ws_name.as_str())],
             )),
             CMD_LOAD | CMD_UNLOAD => {
                 if args.is_empty() {
-                    return Some(make_callout_result(
-                        false,
-                        format!("Specify a skill identifier for `{trigger}`."),
-                        CALLOUT_SKILLS_TITLE,
-                        format!("Missing target for {trigger}."),
-                        DynamicTone::Warning,
-                        Some(VIEW_ID_BUILTIN_SKILLS),
+                    return Some(with_plugin_i18n(
+                        make_callout_result(
+                            false,
+                            format!("Specify a skill identifier for `{trigger}`."),
+                            CALLOUT_SKILLS_TITLE,
+                            format!("Missing target for {trigger}."),
+                            DynamicTone::Warning,
+                            Some(VIEW_ID_BUILTIN_SKILLS),
+                        ),
+                        I18N_PLUGIN_REPLY_SKILLS_MISSING_ID,
+                        &[(I18N_ARG_CMD, trigger.as_str())],
                     ));
                 }
-                Some(make_callout_result(
-                    true,
-                    format!("Processed `{trigger}` for skill `{args}`."),
-                    CALLOUT_SKILLS_TITLE,
-                    format!("Skill `{args}` updated via {trigger}."),
-                    DynamicTone::Success,
-                    Some(VIEW_ID_BUILTIN_SKILLS),
+                Some(with_plugin_i18n(
+                    make_callout_result(
+                        true,
+                        format!("Processed `{trigger}` for skill `{args}`."),
+                        CALLOUT_SKILLS_TITLE,
+                        format!("Skill `{args}` updated via {trigger}."),
+                        DynamicTone::Success,
+                        Some(VIEW_ID_BUILTIN_SKILLS),
+                    ),
+                    I18N_PLUGIN_REPLY_SKILLS_PROCESSED,
+                    &[(I18N_ARG_CMD, trigger.as_str()), (I18N_ARG_ID, args)],
                 ))
             }
             _ => None,

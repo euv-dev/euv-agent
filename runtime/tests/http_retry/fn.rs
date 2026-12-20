@@ -33,6 +33,31 @@ fn http_retry_classifies_retryable_vs_non_retryable_statuses_and_transport_error
         HttpRetryDisposition::Retryable
     );
     assert_eq!(
+        HttpRetryPolicy::classify_failure(
+            None,
+            "write LLM request failed: Resource temporarily unavailable (os error 35)"
+        ),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
+        HttpRetryPolicy::classify_failure(
+            None,
+            "write LLM request failed: A non-blocking socket operation could not be completed immediately. (os error 10035)"
+        ),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
+        HttpRetryPolicy::classify_failure(None, "write LLM request failed: operation would block"),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
+        HttpRetryPolicy::classify_failure(
+            None,
+            "write LLM request failed: LLM request write timed out"
+        ),
+        HttpRetryDisposition::Retryable
+    );
+    assert_eq!(
         HttpRetryPolicy::classify_failure(None, "Upstream HTTP 401: invalid API key"),
         HttpRetryDisposition::NonRetryable
     );
@@ -382,13 +407,39 @@ fn stream_http_get_sends_updater_headers_updates_accept_across_redirects_and_han
         HTTP_ACCEPT_GITHUB_JSON
     );
     assert_eq!(
+        select_stream_get_accept(
+            "https://api.github.com/repos/euv-dev/euv-agent/releases?per_page=20",
+            false
+        ),
+        HTTP_ACCEPT_GITHUB_JSON
+    );
+    assert_eq!(
+        select_stream_get_accept("https://example.invalid/releases?per_page=20", false),
+        HTTP_ACCEPT_GITHUB_JSON
+    );
+    assert_eq!(
+        select_stream_get_accept("https://example.invalid/releases", false),
+        HTTP_ACCEPT_GITHUB_JSON
+    );
+    assert_eq!(
         select_stream_get_accept("https://example.invalid/releases/latest", false),
         HTTP_ACCEPT_GITHUB_JSON
+    );
+    assert_eq!(
+        select_stream_get_accept("https://example.invalid/releases-notes/v1", false),
+        HTTP_ACCEPT_ANY
     );
     assert_eq!(
         select_stream_get_accept(
             "https://github.com/euv-dev/euv-agent/releases/download/v1.0.0/SHA256SUMS.txt",
             false
+        ),
+        HTTP_ACCEPT_ANY
+    );
+    assert_eq!(
+        select_stream_get_accept(
+            "https://github.com/euv-dev/euv-agent/releases/download/v1.0.0/euv-agent.apk",
+            true
         ),
         HTTP_ACCEPT_ANY
     );

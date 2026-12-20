@@ -12,7 +12,7 @@ impl Default for SparseIndexRouter {
     }
 }
 
-/// Thin delegation methods for [`SparseIndexRouter`] over [`TextSparseRouter`] and [`WgpuSdrAccelerator`].
+/// Thin delegation methods for [`SparseIndexRouter`] over [`TextSparseRouter`].
 impl SparseIndexRouter {
     /// Creates an empty [`SparseIndexRouter`] backed by [`TextSparseRouter`].
     ///
@@ -90,7 +90,7 @@ impl SparseIndexRouter {
         self.get_inner().query(query_text, min_overlap, top_k)
     }
 
-    /// Evaluates a batch of text queries via [`WgpuSdrAccelerator::query_text_batch_shared`] with automatic cross-platform CPU fallback.
+    /// Evaluates a batch of text queries via [`TextSparseRouter::query_batch`] with automatic desktop GPU and cross-platform CPU fallback.
     ///
     /// # Arguments
     ///
@@ -108,7 +108,7 @@ impl SparseIndexRouter {
         min_overlap: u16,
         top_k: usize,
     ) -> (Vec<Vec<SparseSearchHit>>, SparseBackendKind) {
-        WgpuSdrAccelerator::query_text_batch_shared(self.get_inner(), queries, min_overlap, top_k)
+        self.get_inner().query_batch(queries, min_overlap, top_k)
     }
 }
 

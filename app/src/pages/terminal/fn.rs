@@ -378,6 +378,7 @@ where
 /// # Arguments
 ///
 /// - `bool` - Whether `PermissionMode::PlanReadOnly` is currently active.
+/// - `AppLocale` - Active UI locale.
 /// - `ThemeTokens` - Active design tokens.
 /// - `F` - Click event handler toggling read-only plan mode.
 ///
@@ -385,7 +386,12 @@ where
 ///
 /// - `NodeId` - Mounted Plan (Read-Only) toggle pill handle.
 #[must_use]
-fn mount_plan_readonly_pill<F>(is_active: bool, tokens: ThemeTokens, on_toggle: F) -> NodeId
+fn mount_plan_readonly_pill<F>(
+    is_active: bool,
+    locale: AppLocale,
+    tokens: ThemeTokens,
+    on_toggle: F,
+) -> NodeId
 where
     F: Fn(&Event) + 'static,
 {
@@ -465,7 +471,7 @@ where
         row {
             style: btn_style
             role: A11yRole::Button
-            a11y_label: TERM_PLAN_READONLY_A11Y.to_string()
+            a11y_label: t(locale, I18N_KEY_TERMINAL_A11Y_PLAN_READONLY).to_string()
             on_click: on_toggle
             canvas {
                 style: dot_style
@@ -473,7 +479,7 @@ where
             }
             text {
                 style: lbl_style
-                { TERM_PLAN_READONLY_LABEL.to_string() }
+                { t(locale, I18N_KEY_APPROVAL_PLAN_READONLY).to_string() }
             }
         }
     };
@@ -495,10 +501,9 @@ where
 ///
 /// - `usize` - Visual row index for subtle alternating row shading.
 /// - `&LogEntry` - Structured log record to display.
-/// - `bool` - Whether this entry is currently expanded.
-/// - `bool` - Whether this entry was most recently copied to clipboard.
-/// - `Signal<BTreeSet<u64>>` - Reactive set of expanded entry IDs.
-/// - `Signal<Option<u64>>` - Reactive ID of the most recently copied entry.
+/// - `(bool, bool)` - Row state flags `(is_expanded, is_copied)`.
+/// - `(Signal<BTreeSet<u64>>, Signal<Option<u64>>)` - Reactive `(expanded_ids, copied_id)` signals.
+/// - `AppLocale` - Active UI locale.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -508,12 +513,13 @@ where
 fn mount_expandable_log_row(
     vis_idx: usize,
     entry: &LogEntry,
-    is_expanded: bool,
-    is_copied: bool,
-    expanded_ids: Signal<BTreeSet<u64>>,
-    copied_id: Signal<Option<u64>>,
+    flags: (bool, bool),
+    signals: (Signal<BTreeSet<u64>>, Signal<Option<u64>>),
+    locale: AppLocale,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let (is_expanded, is_copied): (bool, bool) = flags;
+    let (expanded_ids, copied_id): (Signal<BTreeSet<u64>>, Signal<Option<u64>>) = signals;
     let pal: ThemePalette = tokens.get_palette();
     let entry_id: u64 = entry.get_id();
     let (lvl_lbl, lvl_tone): (&'static str, EuvTone) =
@@ -625,9 +631,9 @@ fn mount_expandable_log_row(
     }
     .get_paint();
     let a11y_prefix: &str = if is_expanded {
-        TERM_ROW_A11Y_COLLAPSE
+        t(locale, I18N_KEY_TERMINAL_A11Y_ROW_COLLAPSE)
     } else {
-        TERM_ROW_A11Y_EXPAND
+        t(locale, I18N_KEY_TERMINAL_A11Y_ROW_EXPAND)
     };
     let a11y_row: String = format!("{a11y_prefix} #{entry_id}");
     let on_toggle_row = move |_: &Event| {
@@ -740,17 +746,22 @@ fn mount_expandable_log_row(
     };
     let copy_payload: String = term_format_copy_payload(entry);
     let copy_lbl: &str = if is_copied {
-        TERM_BTN_COPIED
+        t(locale, I18N_KEY_CHAT_BTN_COPIED)
     } else {
-        TERM_BTN_COPY
+        t(locale, I18N_KEY_CHAT_BTN_COPY)
     };
     let on_copy = move |_: &Event| {
         let copy_ctx: Context = Context::current();
         let _: bool = copy_ctx.copy_to_clipboard(copy_payload.as_str());
         let _: bool = copied_id.set(Some(entry_id));
     };
-    let copy_btn: NodeId =
-        mount_term_pill_button(copy_lbl, TERM_COPY_A11Y, is_copied, tokens, on_copy);
+    let copy_btn: NodeId = mount_term_pill_button(
+        copy_lbl,
+        t(locale, I18N_KEY_TERMINAL_A11Y_COPY_ENTRY),
+        is_copied,
+        tokens,
+        on_copy,
+    );
     let meta_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
@@ -863,6 +874,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             0
         },
     );
+    let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let term_loc: AppLocale = state.active_locale_untracked();
     let target_seg: NodeId = view! {
         EuvSegmented {
@@ -923,19 +935,22 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let st_plan: AgentClientState = state.clone();
     let build_plan_pill = move || -> Vec<NodeId> {
         let is_plan: bool = plan_active.get();
+        let cur_loc: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let st_toggle: AgentClientState = st_plan.clone();
-        let pill: NodeId = mount_plan_readonly_pill(is_plan, live_tok, move |_: &Event| {
-            let currently_plan: bool = st_toggle.get_permission_policy().get_untracked().get_mode()
-                == PermissionMode::PlanReadOnly;
-            if currently_plan {
-                let restore: PermissionMode =
-                    term_sanitize_approval_mode(last_approval_mode.get_untracked());
-                st_toggle.set_permission_mode(restore);
-            } else {
-                st_toggle.set_permission_mode(PermissionMode::PlanReadOnly);
-            }
-        });
+        let pill: NodeId =
+            mount_plan_readonly_pill(is_plan, cur_loc, live_tok, move |_: &Event| {
+                let currently_plan: bool =
+                    st_toggle.get_permission_policy().get_untracked().get_mode()
+                        == PermissionMode::PlanReadOnly;
+                if currently_plan {
+                    let restore: PermissionMode =
+                        term_sanitize_approval_mode(last_approval_mode.get_untracked());
+                    st_toggle.set_permission_mode(restore);
+                } else {
+                    st_toggle.set_permission_mode(PermissionMode::PlanReadOnly);
+                }
+            });
         vec![pill]
     };
     let plan_slot_style: Style = style! {
@@ -996,7 +1011,6 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         Width::Size(Length::FitContent)
         Flex::Shrink(FlexFactor::None)
     };
-    let term_loc: AppLocale = state.active_locale_untracked();
     let run_btn: NodeId = view! {
         EuvButton {
             label: t(term_loc, I18N_KEY_LOGS_BTN_RUN).to_string()
@@ -1023,7 +1037,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let cmd_input: NodeId = view! {
         EuvInput {
             value: state.get_terminal_cmd_input()
-            placeholder: TERM_CMD_PLACEHOLDER.to_string()
+            placeholder: t(term_loc, I18N_KEY_TERMINAL_CMD_PLACEHOLDER).to_string()
             tokens: tokens
             trailing_actions(vec![run_btn, git_btn])
         }
@@ -1046,19 +1060,20 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let logs_sig: Signal<Vec<LogEntry>> = state.get_log_entries();
     let build_filter_pills = move || -> Vec<NodeId> {
         let active_filter: usize = level_filter.get();
+        let cur_loc: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let labels: [(&str, &str); 4] = [
-            (t(term_loc, I18N_KEY_LOGS_FILTER_ALL), TERM_FILTER_ALL),
-            (t(term_loc, I18N_KEY_LOGS_FILTER_INFO), TERM_FILTER_INFO),
-            (t(term_loc, I18N_KEY_LOGS_FILTER_WARN), TERM_FILTER_WARN),
-            (t(term_loc, I18N_KEY_LOGS_FILTER_ERROR), TERM_FILTER_ERROR),
+        let labels: [&str; 4] = [
+            t(cur_loc, I18N_KEY_LOGS_FILTER_ALL),
+            t(cur_loc, I18N_KEY_LOGS_FILTER_INFO),
+            t(cur_loc, I18N_KEY_LOGS_FILTER_WARN),
+            t(cur_loc, I18N_KEY_LOGS_FILTER_ERROR),
         ];
         let mut pills: Vec<NodeId> = Vec::with_capacity(4);
         let ctx_pills: Context = Context::current();
-        for (idx, (lbl, a11y_lbl)) in labels.iter().enumerate() {
+        for (idx, lbl) in labels.into_iter().enumerate() {
             let btn: NodeId = mount_term_pill_button(
                 lbl,
-                a11y_lbl,
+                lbl,
                 active_filter == idx,
                 live_tok,
                 move |_: &Event| {
@@ -1101,18 +1116,20 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         let active_filter: usize = level_filter.get();
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
+        let cur_loc: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
         let (shown_count, total_count): (usize, usize) =
             term_log_summary(logs_sig, active_filter, needle_lower.as_str());
-        let count_unit: &str = if shown_count == 1 {
-            TERM_COUNT_SINGULAR
-        } else {
-            TERM_COUNT_PLURAL
-        };
         let count_label: String = if active_filter == 0 && needle_lower.is_empty() {
-            format!("{shown_count} {count_unit}")
+            let count_key: &str = if shown_count == 1 {
+                I18N_KEY_TERMINAL_ENTRY_SINGULAR
+            } else {
+                I18N_KEY_TERMINAL_ENTRY_PLURAL
+            };
+            let shown_text: String = shown_count.to_string();
+            t_replace(cur_loc, count_key, &[(I18N_PH_COUNT, shown_text.as_str())])
         } else {
             format!("{shown_count} / {total_count}")
         };
@@ -1136,7 +1153,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             };
             let collapse_btn: NodeId = view! {
                 EuvButton {
-                    label: TERM_BTN_COLLAPSE_ALL.to_string()
+                    label: t(cur_loc, I18N_KEY_LOGS_BTN_COLLAPSE_ALL).to_string()
                     tokens: live_tok
                     ghost()
                     small()
@@ -1154,7 +1171,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         };
         let clear_btn: NodeId = view! {
             EuvButton {
-                label: TERM_BTN_CLEAR_LOGS.to_string()
+                label: t(cur_loc, I18N_KEY_TERMINAL_BTN_CLEAR_SHORT).to_string()
                 tokens: live_tok
                 ghost()
                 small()
@@ -1182,10 +1199,29 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             bind_children: build_stream_actions
         }
     };
+    let search_icon_fg: Color = pal.get_muted_foreground();
+    let search_icon_style: Style = style! {
+        Width::Size(Length::Number(TERM_SEARCH_ICON_PX))
+        Height::Size(Length::Number(TERM_SEARCH_ICON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_search = move |bounds: Rect, dl: &mut DisplayList| {
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let fg: Color = UiThemeState::remap_color(search_icon_fg, tokens, live_tok);
+        draw_app_icon_glyph(AppIconGlyph::Search, bounds, dl, fg);
+    };
+    let search_icon: NodeId = view! {
+        canvas {
+            style: search_icon_style
+            painter: paint_search
+        }
+    };
     let search_input: NodeId = view! {
         EuvInput {
             value: search_query
-            placeholder: TERM_SEARCH_PLACEHOLDER.to_string()
+            placeholder: t(term_loc, I18N_KEY_LOGS_SEARCH_PLACEHOLDER).to_string()
+            leading: search_icon
             trailing: stream_actions_host
             tokens: tokens
         }
@@ -1200,6 +1236,8 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let search_wrap: NodeId = view! {
         column {
             style: search_wrap_style
+            role: A11yRole::Group
+            a11y_label: t(term_loc, I18N_KEY_TERMINAL_A11Y_FILTER_LOGS).to_string()
             { search_input }
         }
     };
@@ -1238,6 +1276,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         let query_raw: String = search_query.get();
         let expanded: BTreeSet<u64> = expanded_log_ids.get();
         let copied: Option<u64> = copied_log_id.get();
+        let cur_loc: AppLocale = locale_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let needle_lower: String = query_raw.trim().to_lowercase();
@@ -1245,9 +1284,9 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             term_visible_log_rows(logs_sig, active_filter, needle_lower.as_str());
         if entries.is_empty() {
             let empty_msg: &str = if total_count == 0 {
-                TERM_EMPTY_NO_LOGS
+                t(cur_loc, I18N_KEY_LOGS_EMPTY)
             } else {
-                TERM_EMPTY_FILTERED
+                t(cur_loc, I18N_KEY_TERMINAL_EMPTY_FILTERED)
             };
             let empty_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -1280,10 +1319,9 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             let row_node: NodeId = mount_expandable_log_row(
                 vis_idx,
                 entry,
-                is_exp,
-                is_cp,
-                expanded_log_ids,
-                copied_log_id,
+                (is_exp, is_cp),
+                (expanded_log_ids, copied_log_id),
+                cur_loc,
                 live_tok,
             );
             row_nodes.push(row_node);
@@ -1339,7 +1377,6 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     };
     let recovered_terms_sig: Signal<Vec<TerminalSessionCheckpoint>> =
         state.get_recovered_terminal_sessions();
-    let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let st_rec_term: AgentClientState = state.clone();
     let build_term_recovery_banner = move || -> Vec<NodeId> {
         let sessions: Vec<TerminalSessionCheckpoint> = recovered_terms_sig.get();
@@ -1354,14 +1391,21 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
         let detail_str: String = if first.get_was_running_at_exit()
             && let Some(cmd) = first.last_running_command()
         {
-            t(cur_loc, I18N_KEY_RECOVERY_TERM_RUNNING).replace(TERM_RECOVERY_TPL_CMD, cmd)
+            t_replace(
+                cur_loc,
+                I18N_KEY_RECOVERY_TERM_RUNNING,
+                &[(I18N_PH_CMD, cmd)],
+            )
         } else {
-            t(cur_loc, I18N_KEY_RECOVERY_TERM_RESTORED)
-                .replace(
-                    TERM_RECOVERY_TPL_COUNT,
-                    &first.get_command_history().len().to_string(),
-                )
-                .replace(TERM_RECOVERY_TPL_CWD, first.get_working_dir())
+            let hist_count: String = first.get_command_history().len().to_string();
+            t_replace(
+                cur_loc,
+                I18N_KEY_RECOVERY_TERM_RESTORED,
+                &[
+                    (I18N_PH_COUNT, hist_count.as_str()),
+                    (I18N_PH_CWD, first.get_working_dir().as_str()),
+                ],
+            )
         };
         let sid_rerun: String = first.get_session_id().clone();
         let sid_dismiss: String = first.get_session_id().clone();
@@ -1462,7 +1506,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             row {
                 style: banner_style
                 role: A11yRole::Group
-                a11y_label: TERM_RECOVERY_BANNER_A11Y.to_string()
+                a11y_label: t(cur_loc, I18N_KEY_TERMINAL_A11Y_RECOVERY_BANNER).to_string()
                 column {
                     style: text_col_style
                     text {

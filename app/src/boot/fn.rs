@@ -1919,7 +1919,12 @@ fn web_agent_attach_ime_proxy(doc: &Document) {
     drop(el.set_attribute(WEB_IME_ATTR_AUTOCORRECT, WEB_IME_ATTR_OFF));
     drop(el.set_attribute(WEB_IME_ATTR_AUTOCAPITALIZE, WEB_IME_ATTR_OFF));
     drop(el.set_attribute(WEB_IME_ATTR_SPELLCHECK, WEB_IME_ATTR_FALSE));
-    drop(el.set_attribute(WEB_IME_ATTR_ARIA_LABEL, WEB_IME_ARIA_LABEL));
+    let ime_aria_label: &str = t_or(
+        current_ui_locale(),
+        I18N_KEY_BOOT_A11Y_IME_INPUT,
+        WEB_IME_ARIA_LABEL,
+    );
+    drop(el.set_attribute(WEB_IME_ATTR_ARIA_LABEL, ime_aria_label));
     drop(el.set_attribute(WEB_IME_ATTR_STYLE, WEB_IME_STYLE));
     let Ok(html_el) = el.dyn_into::<HtmlElement>() else {
         return;

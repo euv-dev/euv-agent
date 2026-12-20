@@ -867,15 +867,11 @@ pub(crate) const CHAT_TOPOLOGY_PREVIEW_MAX_CHARS: usize = 160;
 /// Overlay stack registration name of the fullscreen Agent Call Topology viewer.
 pub(crate) const CHAT_TOPOLOGY_FULLSCREEN_OVERLAY_NAME: &str = "TopologyFullscreenModal";
 
-/// Accessibility label of the fullscreen Agent Call Topology viewer dialog.
-pub(crate) const CHAT_TOPOLOGY_FULLSCREEN_DIALOG_A11Y: &str =
-    "Fullscreen Agent Call Topology Viewer";
-
 /// Compact top padding in logical pixels for the floating bottom chat composer dock (`8.0px`).
 pub(crate) const CHAT_COMPOSER_DOCK_PAD_TOP_PX: f32 = 8.0;
 
-/// Bottom padding in logical pixels between the composer card and the open software keyboard (`8.0px`).
-pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX: f32 = 8.0;
+/// Bottom padding in logical pixels between the composer card and the open software keyboard (`16.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX: f32 = 16.0;
 
 /// Bottom padding in logical pixels for the floating bottom chat composer dock on compact idle mobile (`8.0px`).
 pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_IDLE_MOBILE_PX: f32 = 8.0;
@@ -887,19 +883,20 @@ pub(crate) const CHAT_TOP_CHROME_GAP_PX: f32 = 8.0;
 pub(crate) const CHAT_SYMMETRIC_CHROME_MIN_PAD_PX: f32 = 136.0;
 
 /// Accessibility label for the full-height invariant chat message scroll viewport.
+#[cfg(test)]
 pub(crate) const CHAT_STREAM_SCROLL_A11Y: &str = "Chat conversation scroll viewport";
 
 /// Accessibility label for the top safe-scroll spacer inside the chat stream.
+#[cfg(test)]
 pub(crate) const CHAT_TOP_SPACER_A11Y: &str = "Chat top safe scroll zone";
 
 /// Accessibility label for the bottom safe-scroll spacer inside the chat stream.
+#[cfg(test)]
 pub(crate) const CHAT_BOTTOM_SPACER_A11Y: &str = "Chat bottom safe scroll zone";
 
 /// Accessibility label for the detached floating top inspector popover container.
+#[cfg(test)]
 pub(crate) const CHAT_DETACHED_POPOVER_A11Y: &str = "Chat detached inspector popover";
-
-/// Accessibility label for the cold-start interrupted task recovery banner in Chat.
-pub(crate) const CHAT_TASK_RECOVERY_BANNER_A11Y: &str = "Interrupted task recovery banner";
 
 /// Template placeholder replaced with the completed step count in the Chat cold-start recovery banner.
 pub(crate) const CHAT_RECOVERY_TPL_STEPS: &str = "{steps}";
@@ -945,3 +942,33 @@ pub(crate) const CHAT_LAYOUT_RESYNC_MAX_TICKS: u8 = 24;
 
 /// Minimum pixel delta that triggers re-applying measured top chrome heights and scroll spacers.
 pub(crate) const CHAT_LAYOUT_RESYNC_EPS_PX: f32 = 1.0;
+
+/// Hysteresis threshold in logical pixels above which the Jump to Latest pill appears (`> 64.0px`).
+pub(crate) const CHAT_UNREAD_PILL_SHOW_THRESHOLD_PX: f32 = 64.0;
+
+/// Hysteresis threshold in logical pixels at or below which the Jump to Latest pill hides (`<= 28.0px`).
+pub(crate) const CHAT_UNREAD_PILL_HIDE_THRESHOLD_PX: f32 = 28.0;
+
+/// Maximum height in logical pixels for the `/` slash command suggestions popover on desktop viewports.
+pub(crate) const CHAT_SLASH_POPOVER_MAX_H_DESKTOP_PX: f32 = 280.0;
+
+/// Maximum height in logical pixels for the `/` slash command suggestions popover on compact mobile viewports.
+pub(crate) const CHAT_SLASH_POPOVER_MAX_H_MOBILE_PX: f32 = 220.0;
+
+/// Row step size used by `PageUp` and `PageDown` inside the `/` slash command suggestions popover.
+pub(crate) const CHAT_SLASH_PAGE_STEP: usize = 5;
+
+/// Fixed width in logical pixels for the floating composer model-picker popover on desktop viewports.
+pub(crate) const CHAT_MODEL_PICKER_WIDTH_DESKTOP_PX: f32 = 300.0;
+
+/// Logical height in pixels for selectable profile rows inside the floating composer model-picker on desktop viewports.
+pub(crate) const CHAT_MODEL_PICKER_ROW_DESKTOP_PX: f32 = 46.0;
+
+/// Logical height in pixels for selectable profile rows inside the floating composer model-picker on compact mobile viewports.
+pub(crate) const CHAT_MODEL_PICKER_ROW_MOBILE_PX: f32 = 50.0;
+
+/// Maximum height in logical pixels for the floating composer model-picker popover on desktop viewports.
+pub(crate) const CHAT_MODEL_PICKER_MAX_H_DESKTOP_PX: f32 = 300.0;
+
+/// Maximum height in logical pixels for the floating composer model-picker popover on compact mobile viewports.
+pub(crate) const CHAT_MODEL_PICKER_MAX_H_MOBILE_PX: f32 = 240.0;

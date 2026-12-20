@@ -100,6 +100,7 @@ pub(crate) fn copy_dir_non_destructive(src: &Path, dst: &Path) -> Result<usize, 
             if ext == Some(CONFIG_STORE_TMP_EXT)
                 || ext == Some(CONFIG_STORE_PART_EXT)
                 || name_lossy.contains(CONFIG_STORE_TMP_SEGMENT)
+                || name_lossy.contains(CONFIG_STORE_SWAP_BAK_SEGMENT)
                 || name_lossy.contains(CONFIG_STORE_CORRUPT_SEGMENT)
             {
                 continue;
@@ -261,6 +262,71 @@ fn unique_temp_path_for(path: &Path) -> PathBuf {
     PathBuf::from(raw)
 }
 
+/// Generates a collision-free sibling staging backup path (`<file>.bak.<pid>.<seq>`) for safe replacement fallback.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination file path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Unique sibling staging backup file path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn unique_swap_backup_path_for(path: &Path) -> PathBuf {
+    let seq: u64 = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid: u32 = process::id();
+    let mut raw: OsString = path.as_os_str().to_os_string();
+    raw.push(format!("{CONFIG_STORE_SWAP_BAK_SEGMENT}{pid}.{seq}"));
+    PathBuf::from(raw)
+}
+
+/// Replaces an existing destination file with `tmp_path` by staging the current file into a sibling backup and rolling back on failure.
+///
+/// # Arguments
+///
+/// - `&Path` - Fully written temporary file path ready to commit.
+/// - `&Path` - Existing regular destination file path to replace.
+/// - `bool` - When `true`, preserves the staged backup at `<file>.bak` if no `.bak` exists yet.
+///
+/// # Returns
+///
+/// - `Result<(), io::Error>` - `Ok(())` on successful replacement, or the underlying I/O error after restoring `path`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn replace_file_via_backup_swap(
+    tmp_path: &Path,
+    path: &Path,
+    keep_backup: bool,
+) -> Result<(), io::Error> {
+    let stage_bak: PathBuf = unique_swap_backup_path_for(path);
+    if fs::rename(path, &stage_bak).is_err() {
+        let _: u64 = fs::copy(path, &stage_bak)?;
+        if let Err(rm_err) = fs::remove_file(path) {
+            let _: Result<(), io::Error> = fs::remove_file(&stage_bak);
+            return Err(rm_err);
+        }
+    }
+    match fs::rename(tmp_path, path) {
+        Ok(()) => {
+            if keep_backup {
+                let bak_path: PathBuf = backup_path_for(path);
+                if bak_path.is_file() || fs::rename(&stage_bak, &bak_path).is_err() {
+                    let _: Result<(), io::Error> = fs::remove_file(&stage_bak);
+                }
+            } else {
+                let _: Result<(), io::Error> = fs::remove_file(&stage_bak);
+            }
+            Ok(())
+        }
+        Err(commit_err) => {
+            if fs::rename(&stage_bak, path).is_err() && fs::copy(&stage_bak, path).is_ok() {
+                let _: Result<(), io::Error> = fs::remove_file(&stage_bak);
+            }
+            Err(commit_err)
+        }
+    }
+}
+
 /// Writes `bytes` to `path` durably using a unique sibling temporary file, `sync_all`, optional Unix mode, and optional `.bak` rotation.
 ///
 /// # Arguments
@@ -315,13 +381,28 @@ pub(crate) fn write_file_atomically(
     }
     #[cfg(not(unix))]
     let _: Option<u32> = unix_mode;
-    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+    if let Err(err) = file.write_all(bytes) {
         drop(file);
         let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
         return Err(format!(
             "write temp file '{}' failed: {err}",
             tmp_path.display()
         ));
+    }
+    if let Err(err) = file.sync_all() {
+        #[cfg(target_os = "android")]
+        let tolerate_sync: bool =
+            matches!(err.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported);
+        #[cfg(not(target_os = "android"))]
+        let tolerate_sync: bool = false;
+        if !tolerate_sync {
+            drop(file);
+            let _: Result<(), io::Error> = fs::remove_file(&tmp_path);
+            return Err(format!(
+                "sync temp file '{}' failed: {err}",
+                tmp_path.display()
+            ));
+        }
     }
     drop(file);
     if keep_backup
@@ -340,13 +421,9 @@ pub(crate) fn write_file_atomically(
     let rename_res: Result<(), io::Error> = match fs::rename(&tmp_path, path) {
         Ok(()) => Ok(()),
         Err(first_err) => {
-            #[cfg(windows)]
-            {
-                let _: Result<(), io::Error> = fs::remove_file(path);
-                fs::rename(&tmp_path, path).or(Err(first_err))
-            }
-            #[cfg(not(windows))]
-            {
+            if path.is_file() {
+                replace_file_via_backup_swap(&tmp_path, path, keep_backup).or(Err(first_err))
+            } else {
                 Err(first_err)
             }
         }
@@ -642,10 +719,17 @@ pub(crate) fn save_client_config_bundle(
     config_path: &Path,
     bundle: &ClientConfigBundle,
 ) -> Result<(ClientConfigBundle, SecretVaultStore), String> {
-    let clean: ClientConfigBundle = bundle.sanitized();
+    let mut clean: ClientConfigBundle = bundle.sanitized();
     let vault_path: PathBuf = resolve_secrets_vault_path(config_path, &clean);
-    let existing_vault: SecretVaultStore = try_load_secret_vault(&vault_path)?.unwrap_or_default();
-    save_client_config_bundle_with_vault(config_path, &clean, &existing_vault)
+    let mut next_vault: SecretVaultStore = try_load_secret_vault(&vault_path)?.unwrap_or_default();
+    let redacted_any: bool = redact_bundle_secrets(&mut clean, &mut next_vault);
+    if redacted_any {
+        save_secret_vault(&vault_path, &next_vault)?;
+    }
+    let json_text: String = to_string_pretty(&clean)
+        .map_err(|err: Error| format!("serialize client config bundle failed: {err}"))?;
+    write_file_atomically(config_path, json_text.as_bytes(), None, true)?;
+    Ok((clean, next_vault))
 }
 
 /// WebAssembly stub redacting secrets in memory without writing to disk.
@@ -691,7 +775,14 @@ pub(crate) fn save_client_config_bundle_with_vault(
     let mut next_vault: SecretVaultStore = vault.clone();
     let vault_path: PathBuf = resolve_secrets_vault_path(config_path, &clean);
     let redacted_any: bool = redact_bundle_secrets(&mut clean, &mut next_vault);
-    if redacted_any || !next_vault.get_secrets().is_empty() || vault_path.is_file() {
+    let vault_matches_disk: bool = !redacted_any
+        && matches!(
+            try_load_secret_vault(&vault_path),
+            Ok(Some(disk_vault)) if disk_vault == next_vault
+        );
+    if redacted_any
+        || (!vault_matches_disk && (!next_vault.get_secrets().is_empty() || vault_path.is_file()))
+    {
         save_secret_vault(&vault_path, &next_vault)?;
     }
     let json_text: String = to_string_pretty(&clean)

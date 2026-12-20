@@ -25,8 +25,10 @@ chrono = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
 sparse-engram = { workspace = true }
-sparse-engram-gpu = { workspace = true }
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 http-request = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "rt-multi-thread"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+sparse-engram = { workspace = true, features = ["gpu"] }
