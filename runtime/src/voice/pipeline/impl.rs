@@ -3292,7 +3292,10 @@ impl VoiceCallController {
     pub fn active_audio_output_route(&self) -> AudioOutputRoute {
         let detected: AudioOutputRoute = detect_active_audio_output_route();
         let current: AudioOutputRoute = self.read_call_inner().audio_output_route;
-        if detected.is_external_headset() && current != detected {
+        if detected.is_external_headset() {
+            return detected;
+        }
+        if current.is_external_headset() {
             return detected;
         }
         current
@@ -3341,11 +3344,14 @@ impl VoiceCallController {
     pub fn set_speaker_enabled(&self, enabled: bool) -> bool {
         let Self { engine, .. } = self;
         let detected: AudioOutputRoute = detect_active_audio_output_route();
+        let previous: AudioOutputRoute = self.read_call_inner().audio_output_route;
         let target_route: AudioOutputRoute = if enabled {
             if detected.is_external_headset() {
                 detected
-            } else {
+            } else if previous == AudioOutputRoute::Earpiece {
                 set_audio_output_route(AudioOutputRoute::Speaker)
+            } else {
+                detected
             }
         } else {
             AudioOutputRoute::Earpiece
@@ -3701,10 +3707,22 @@ impl VoiceCallController {
         }
         match engine.transcribe_audio_file(wav_path) {
             Ok(result) => {
+                let trimmed_text: &str = result.get_text().trim();
                 let mut guard: RwLockWriteGuard<'_, VoiceCallInner> = self.write_call_inner();
                 guard.last_stt_ms = result.get_duration_ms();
-                guard.user_transcript = result.get_text().clone();
                 guard.interim_transcript.clear();
+                if trimmed_text.is_empty() {
+                    if guard.state != VoiceCallState::Inactive {
+                        guard.state = if guard.muted {
+                            VoiceCallState::Muted
+                        } else {
+                            VoiceCallState::Listening
+                        };
+                        guard.status_hint = VOICE_CALL_HINT_READY.to_string();
+                    }
+                    return Ok(result);
+                }
+                guard.user_transcript = trimmed_text.to_string();
                 guard.ai_transcript.clear();
                 guard.splitter.clear();
                 guard.turn_first_chunk_queued = false;
@@ -4076,20 +4094,86 @@ impl VoiceCallController {
                                                 }
                                             }
                                             Err(err) => {
-                                                let mut guard: RwLockWriteGuard<
-                                                    '_,
-                                                    VoiceCallInner,
-                                                > = controller.inner.write().await;
-                                                if guard.generation_id == chunk.generation_id
-                                                    && guard.state != VoiceCallState::Inactive
-                                                {
-                                                    guard.status_hint = err;
-                                                    guard.playback_queue.next_play_seq = guard
-                                                        .playback_queue
-                                                        .next_play_seq
-                                                        .max(chunk.seq.saturating_add(1));
+                                                let speaker_on: bool = {
+                                                    let guard: RwLockReadGuard<'_, VoiceCallInner> =
+                                                        controller.inner.read().await;
+                                                    guard.generation_id == chunk.generation_id
+                                                        && guard.state != VoiceCallState::Inactive
+                                                        && guard.speaker_enabled
+                                                };
+                                                let native_start: Instant = Instant::now();
+                                                let voice_label: String =
+                                                    cfg.get_tts_voice_name().clone();
+                                                let rate_val: f32 = cfg.get_tts_rate();
+                                                let native_spoke: bool = speaker_on
+                                                    && matches!(
+                                                        invoke_native_tts_speak_hook(
+                                                            &chunk.text,
+                                                            &voice_label,
+                                                            rate_val,
+                                                        ),
+                                                        Some(Ok(()))
+                                                    );
+                                                if native_spoke {
+                                                    if chunk.is_first_of_turn {
+                                                        controller
+                                                            .record_first_audio_reached(
+                                                                chunk.generation_id,
+                                                                native_start.elapsed().as_millis()
+                                                                    as u64,
+                                                            )
+                                                            .await;
+                                                    }
+                                                    loop {
+                                                        let keep_playing: bool = {
+                                                            let guard: RwLockReadGuard<
+                                                                '_,
+                                                                VoiceCallInner,
+                                                            > = controller.inner.read().await;
+                                                            guard.generation_id
+                                                                == chunk.generation_id
+                                                                && guard.state
+                                                                    != VoiceCallState::Inactive
+                                                        };
+                                                        if !keep_playing {
+                                                            invoke_native_tts_stop_hook();
+                                                            break;
+                                                        }
+                                                        if !invoke_native_tts_is_speaking_hook() {
+                                                            break;
+                                                        }
+                                                        time::sleep(Duration::from_millis(
+                                                            VOICE_NATIVE_TTS_POLL_MS,
+                                                        ))
+                                                        .await;
+                                                    }
+                                                    let mut guard: RwLockWriteGuard<
+                                                        '_,
+                                                        VoiceCallInner,
+                                                    > = controller.inner.write().await;
+                                                    if guard.generation_id == chunk.generation_id {
+                                                        guard.playback_queue.next_play_seq = guard
+                                                            .playback_queue
+                                                            .next_play_seq
+                                                            .max(chunk.seq.saturating_add(1));
+                                                    }
+                                                    controller.playback_notify.notify_one();
+                                                } else {
+                                                    let mut guard: RwLockWriteGuard<
+                                                        '_,
+                                                        VoiceCallInner,
+                                                    > = controller.inner.write().await;
+                                                    if guard.generation_id == chunk.generation_id
+                                                        && guard.state != VoiceCallState::Inactive
+                                                    {
+                                                        guard.status_hint = err;
+                                                        guard.playback_queue.next_play_seq = guard
+                                                            .playback_queue
+                                                            .next_play_seq
+                                                            .max(chunk.seq.saturating_add(1));
+                                                    }
+                                                    controller.playback_notify.notify_one();
                                                 }
-                                                controller.playback_notify.notify_one();
                                             }
                                         }
                                         continue;
@@ -4617,6 +4701,77 @@ impl VoiceEngineHandle {
         register_native_voice_extended_hooks(is_speaking_hook, stt_transcribe_hook)
     }
 
+    /// Registers pluggable native live 16 kHz mono PCM microphone capture hooks (`AVAudioEngine` on iOS / `AudioRecord` on Android).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<NativeMicPcmStartHook>` - Optional callback starting live PCM capture.
+    /// - `Option<NativeMicPcmReadHook>` - Optional callback reading up to `max_samples` live PCM samples.
+    /// - `Option<NativeMicPcmStopHook>` - Optional callback stopping live PCM capture.
+    pub fn register_native_mic_pcm_hooks(
+        start_hook: Option<NativeMicPcmStartHook>,
+        read_hook: Option<NativeMicPcmReadHook>,
+        stop_hook: Option<NativeMicPcmStopHook>,
+    ) {
+        register_native_mic_pcm_hooks(start_hook, read_hook, stop_hook)
+    }
+
+    /// Returns `true` when complete native live PCM microphone capture hooks are registered.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when native live PCM capture is available on this host.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn has_native_mic_pcm_hook() -> bool {
+        has_native_mic_pcm_hook()
+    }
+
+    /// Starts native live PCM microphone capture via the registered host bridge hook.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when capture started or diagnostic error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_native_mic_pcm() -> Result<(), String> {
+        invoke_native_mic_pcm_start_hook()
+    }
+
+    /// Reads up to `max_samples` live 16 kHz mono signed-16-bit PCM samples from the registered host bridge hook.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Maximum number of 16-bit PCM samples to read.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<i16>, String>` - Captured PCM samples or diagnostic error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_native_mic_pcm_frame(max_samples: usize) -> Result<Vec<i16>, String> {
+        invoke_native_mic_pcm_read_hook(max_samples)
+    }
+
+    /// Stops native live PCM microphone capture via the registered host bridge hook.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stop_native_mic_pcm() {
+        invoke_native_mic_pcm_stop_hook()
+    }
+
+    /// Parses Windows `ffmpeg -f dshow -list_devices true -i dummy` output into DirectShow `"audio=..."` selectors.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw stderr listing from `ffmpeg -f dshow -list_devices`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Deduplicated `"audio=..."` input selectors.
+    #[cfg(any(test, target_os = "windows"))]
+    #[must_use]
+    pub fn parse_windows_dshow_audio_devices(listing: &str) -> Vec<String> {
+        parse_dshow_audio_device_candidates(listing)
+    }
+
     /// Registers optional platform-specific audio output route query and setter hooks (for example Android `AudioManager` or iOS `AVAudioSession` FFI bridges).
     ///
     /// # Arguments
@@ -4628,6 +4783,32 @@ impl VoiceEngineHandle {
         set_hook: Option<AudioRouteSetHook>,
     ) {
         register_platform_audio_output_route_hooks(query_hook, set_hook)
+    }
+
+    /// Registers string-based platform audio output route query and setter hooks so mobile FFI/JNI hosts do not need to import `AudioOutputRoute` directly.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<AudioRouteStrQueryHook>` - Optional callback returning the active wire route string (`"bluetooth"`, `"headphones"`, `"earpiece"`, `"speaker"`).
+    /// - `Option<AudioRouteStrSetHook>` - Optional callback requesting a route change by wire string and returning the resulting wire string.
+    pub fn register_platform_audio_output_route_hooks_str(
+        query_hook: Option<AudioRouteStrQueryHook>,
+        set_hook: Option<AudioRouteStrSetHook>,
+    ) {
+        let typed_query: Option<AudioRouteQueryHook> =
+            query_hook.map(|hook: AudioRouteStrQueryHook| -> AudioRouteQueryHook {
+                Arc::new(move || -> Option<AudioOutputRoute> {
+                    hook().map(|raw: String| AudioOutputRoute::from_wire_str(&raw))
+                })
+            });
+        let typed_set: Option<AudioRouteSetHook> =
+            set_hook.map(|hook: AudioRouteStrSetHook| -> AudioRouteSetHook {
+                Arc::new(move |route: AudioOutputRoute| -> Option<AudioOutputRoute> {
+                    hook(route.as_wire_str())
+                        .map(|raw: String| AudioOutputRoute::from_wire_str(&raw))
+                })
+            });
+        register_platform_audio_output_route_hooks(typed_query, typed_set);
     }
 
     /// Resolves the OpenAI-compatible audio API base URL for `config`, inheriting `fallback_base_url` from the active LLM `ModelProviderProfile` whenever `VoiceConfig` leaves its own credentials blank or uses the default placeholder URL without a dedicated voice API key.

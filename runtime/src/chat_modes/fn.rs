@@ -288,3 +288,90 @@ fn parse_plan_subcommand(rest: &str) -> Option<ParsedChatModeCommand> {
         _ => Some(ParsedChatModeCommand::PlanStart(rest.to_string())),
     }
 }
+
+/// Strips Markdown fenced code blocks and inline backtick code spans from `text` so quoted sentinel documentation never triggers false completion or cancellation decisions.
+///
+/// # Arguments
+///
+/// - `&str` - Raw assistant response Markdown text.
+///
+/// # Returns
+///
+/// - `String` - Prose-only text outside code fences and inline code spans.
+#[must_use]
+pub(crate) fn strip_markdown_code_for_sentinel_scan(text: &str) -> String {
+    let mut out: String = String::with_capacity(text.len());
+    let mut in_fence: bool = false;
+    let mut fence_is_tilde: bool = false;
+    for line in text.lines() {
+        let trimmed: &str = line.trim_start();
+        if !in_fence {
+            if trimmed.starts_with(SENTINEL_FENCE_BACKTICK) {
+                in_fence = true;
+                fence_is_tilde = false;
+                continue;
+            }
+            if trimmed.starts_with(SENTINEL_FENCE_TILDE) {
+                in_fence = true;
+                fence_is_tilde = true;
+                continue;
+            }
+        } else {
+            let closes: bool = if fence_is_tilde {
+                trimmed.starts_with(SENTINEL_FENCE_TILDE)
+            } else {
+                trimmed.starts_with(SENTINEL_FENCE_BACKTICK)
+            };
+            if closes {
+                in_fence = false;
+            }
+            continue;
+        }
+        let mut in_inline: bool = false;
+        for ch in line.chars() {
+            if ch == '`' {
+                in_inline = !in_inline;
+                continue;
+            }
+            if !in_inline {
+                out.push(ch);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Resolves whether assistant prose outside code spans concludes with a completion (`Some(true)`) or cancellation (`Some(false)`) sentinel, preferring the latest emitted sentinel when both appear.
+///
+/// # Arguments
+///
+/// - `&str` - Raw assistant response text.
+/// - `&[&str]` - Completion sentinel markers to detect.
+/// - `&[&str]` - Cancellation sentinel markers to detect.
+///
+/// # Returns
+///
+/// - `Option<bool>` - `Some(true)` for completion, `Some(false)` for cancellation, or `None` when neither sentinel appears outside code spans.
+#[must_use]
+pub(crate) fn resolve_sentinel_decision(
+    text: &str,
+    complete_markers: &[&str],
+    cancel_markers: &[&str],
+) -> Option<bool> {
+    let prose: String = strip_markdown_code_for_sentinel_scan(text);
+    let last_complete: Option<usize> = complete_markers
+        .iter()
+        .filter_map(|marker: &&str| prose.rfind(marker))
+        .max();
+    let last_cancel: Option<usize> = cancel_markers
+        .iter()
+        .filter_map(|marker: &&str| prose.rfind(marker))
+        .max();
+    match (last_complete, last_cancel) {
+        (Some(comp_idx), Some(cancel_idx)) => Some(comp_idx >= cancel_idx),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        (None, None) => None,
+    }
+}

@@ -215,6 +215,9 @@ pub(crate) type ThreadSnapshotCache = Rc<RefCell<BTreeMap<String, SessionSnapsho
 /// UI-thread shared reference to the active GitHub Release update controller.
 pub(crate) type ReleaseUpdaterSlot = Rc<RefCell<ReleaseUpdateController>>;
 
+/// UI-thread shared Full-App Dynamic WASM ABI v2 hot-swap manager slot.
+pub(crate) type GuestHotSwapManagerSlot = Rc<RefCell<GuestHotSwapManager>>;
+
 /// UI-thread shared optional `WasmDynamicManager` bound to the live `App`'s `DynamicUpdateHub`.
 pub(crate) type WasmDynamicManagerSlot = Rc<RefCell<Option<WasmDynamicManager>>>;
 

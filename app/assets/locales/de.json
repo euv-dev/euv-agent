@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "Integriert wiederherstellen",
   "settings.upd_btn_open_release": "Release öffnen",
   "settings.upd_slot_fallback": "Integriertes Modul aktiv (kein Hot-Update-WASM geladen).",
+  "settings.update_effective_version": "Aktive Version",
+  "settings.update_rollback_wasm": "WASM zurücksetzen",
+  "settings.update_restore_builtin": "Integrierte Version wiederherstellen",
   "shell.upd_downloading": "Lädt…",
   "shell.upd_verifying": "Prüft…",
   "chat.tab_snapshots": "Schnappschüsse",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "Bitte zuerst einen lokalen Plugin-Ordner oder plugin.json-Pfad eingeben.",
   "plugins.err_empty_json": "Bitte zuerst ein plugin.json-Manifest einfügen oder eine Beispielvorlage wählen.",
   "plugins.a11y_locked_core": "{name} ist ein erforderliches Kern-Plugin und kann nicht deaktiviert werden",
+  "plugins.pin_sidebar": "In Seitenleiste anzeigen",
+  "plugins.pin_sidebar_a11y": "Anzeige von {name} in der Seitenleiste umschalten",
   "progressive.empty_desc": "Durchsucht ~/.gemini/config/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills sowie .agents/skills, AGENTS.md und CLAUDE.md im Arbeitsbereich (0 integriert).",
   "progressive.mcp_empty_desc": "Durchsucht .mcp.json/.cursor/mcp.json/.vscode/mcp.json im Arbeitsbereich sowie ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json und ~/.codex/config.toml (schreibgeschützt).",
   "progressive.files_header": "FÄHIGKEITSRESSOURCEN",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "Die A2A-URL muss mit http:// oder https:// beginnen und einen gültigen Host enthalten.",
   "runtime_err.a2a_unauthorized": "Nicht autorisiert: fehlender oder ungültiger Bearer-Token.",
   "runtime_err.subagent_no_model": "Kein konfiguriertes Modellprofil für die Sub-Agent-Ausführung verfügbar.",
-  "runtime_err.subagent_not_found": "Sub-Agent-Profil nicht gefunden."
+  "runtime_err.subagent_not_found": "Sub-Agent-Profil nicht gefunden.",
+  "history.expand_subagents": "{count} Sub-Agent-Threads ausklappen",
+  "history.collapse_subagents": "{count} Sub-Agent-Threads einklappen"
 }

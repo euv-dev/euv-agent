@@ -667,6 +667,12 @@ pub const I18N_KEY_HISTORY_CTX_SELECT: &str = "history.ctx_select";
 /// Context menu action label for exporting a conversation thread directly from the sidebar.
 pub const I18N_KEY_HISTORY_CTX_EXPORT: &str = "history.ctx_export";
 
+/// Accessible label for expanding a collapsed sub-agent subtree under a parent conversation thread (`{count}`).
+pub const I18N_KEY_HISTORY_EXPAND_SUBAGENTS: &str = "history.expand_subagents";
+
+/// Accessible label for collapsing an expanded sub-agent subtree under a parent conversation thread (`{count}`).
+pub const I18N_KEY_HISTORY_COLLAPSE_SUBAGENTS: &str = "history.collapse_subagents";
+
 /// Translation key for live running tool-call burst summary bar template (`{tool}`, `{done}`, `{total}`, `{duration}`).
 pub const I18N_KEY_CHAT_CALL_BURST_RUNNING: &str = "chat.call_burst_running";
 
@@ -2227,6 +2233,15 @@ pub const I18N_KEY_SETTINGS_UPD_BTN_OPEN_RELEASE: &str = "settings.upd_btn_open_
 /// Translation key for `settings.upd_slot_fallback`.
 pub const I18N_KEY_SETTINGS_UPD_SLOT_FALLBACK: &str = "settings.upd_slot_fallback";
 
+/// Translation key for `settings.update_effective_version`.
+pub const I18N_KEY_SETTINGS_UPDATE_EFFECTIVE_VERSION: &str = "settings.update_effective_version";
+
+/// Translation key for `settings.update_rollback_wasm`.
+pub const I18N_KEY_SETTINGS_UPDATE_ROLLBACK_WASM: &str = "settings.update_rollback_wasm";
+
+/// Translation key for `settings.update_restore_builtin`.
+pub const I18N_KEY_SETTINGS_UPDATE_RESTORE_BUILTIN: &str = "settings.update_restore_builtin";
+
 /// Translation key for `shell.upd_downloading`.
 pub const I18N_KEY_SHELL_UPD_DOWNLOADING: &str = "shell.upd_downloading";
 
@@ -2694,6 +2709,12 @@ pub const I18N_KEY_PLUGINS_ERR_EMPTY_JSON: &str = "plugins.err_empty_json";
 
 /// Translation key for `plugins.a11y_locked_core`.
 pub const I18N_KEY_PLUGINS_A11Y_LOCKED_CORE: &str = "plugins.a11y_locked_core";
+
+/// Translation key for `plugins.pin_sidebar`.
+pub const I18N_KEY_PLUGINS_PIN_SIDEBAR: &str = "plugins.pin_sidebar";
+
+/// Translation key for `plugins.pin_sidebar_a11y`.
+pub const I18N_KEY_PLUGINS_PIN_SIDEBAR_A11Y: &str = "plugins.pin_sidebar_a11y";
 
 /// Translation key for `progressive.empty_desc`.
 pub const I18N_KEY_PROGRESSIVE_EMPTY_DESC: &str = "progressive.empty_desc";

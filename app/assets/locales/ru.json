@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "Восстановить встроенный",
   "settings.upd_btn_open_release": "Открыть релиз",
   "settings.upd_slot_fallback": "Работает встроенный модуль (WASM-обновление не загружено).",
+  "settings.update_effective_version": "Активная версия",
+  "settings.update_rollback_wasm": "Откатить WASM",
+  "settings.update_restore_builtin": "Восстановить встроенную версию",
   "shell.upd_downloading": "Загрузка",
   "shell.upd_verifying": "Проверка",
   "chat.tab_snapshots": "Снимки",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "Сначала укажите папку плагина или путь к plugin.json.",
   "plugins.err_empty_json": "Сначала вставьте plugin.json или выберите шаблон-пример.",
   "plugins.a11y_locked_core": "{name} — обязательный системный плагин, его нельзя отключить",
+  "plugins.pin_sidebar": "Показать на боковой панели",
+  "plugins.pin_sidebar_a11y": "Переключить отображение {name} на боковой панели",
   "progressive.empty_desc": "Сканирует ~/.gemini/config/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills и .agents/skills, AGENTS.md, CLAUDE.md проекта (0 встроенных).",
   "progressive.mcp_empty_desc": "Сканирует .mcp.json/.cursor/mcp.json/.vscode/mcp.json проекта и ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml (только чтение).",
   "progressive.files_header": "РЕСУРСЫ НАВЫКА",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "URL A2A должен начинаться с http:// или https:// и содержать корректный хост.",
   "runtime_err.a2a_unauthorized": "Не авторизовано: отсутствует или неверен Bearer-токен.",
   "runtime_err.subagent_no_model": "Нет настроенного профиля модели для запуска субагента.",
-  "runtime_err.subagent_not_found": "Профиль субагента не найден."
+  "runtime_err.subagent_not_found": "Профиль субагента не найден.",
+  "history.expand_subagents": "Развернуть {count} веток субагентов",
+  "history.collapse_subagents": "Свернуть {count} веток субагентов"
 }

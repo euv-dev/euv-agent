@@ -319,6 +319,8 @@ impl AsyncSubAgentScheduler {
         };
         let created_ts: String = current_runtime_timestamp();
         let owner_thread_id: String = req.get_thread_id().clone();
+        let parent_thread_id: Option<String> = req.try_get_parent_thread_id().map(str::to_string);
+        let child_thread_id: Option<String> = req.try_get_child_thread_id().map(str::to_string);
         let initial_record: AsyncSubAgentTaskRecord = self
             .run_blocking(async {
                 let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
@@ -334,7 +336,10 @@ impl AsyncSubAgentScheduler {
                     AsyncSubAgentTaskState::Queued,
                     created_ts.clone(),
                 );
-                let _: &mut AsyncSubAgentTaskRecord = rec.set_thread_id(owner_thread_id.clone());
+                let _: &mut AsyncSubAgentTaskRecord = rec
+                    .set_thread_id(owner_thread_id.clone())
+                    .set_parent_thread_id(parent_thread_id.clone())
+                    .set_child_thread_id(child_thread_id.clone());
                 guard.tasks.push(rec.clone());
                 let _: Option<Arc<AtomicBool>> =
                     guard.cancel_flags.insert(task_id, Arc::clone(&cancel_flag));
@@ -351,6 +356,8 @@ impl AsyncSubAgentScheduler {
                 );
                 let _: &mut AsyncSubAgentTaskRecord = failed
                     .set_thread_id(owner_thread_id)
+                    .set_parent_thread_id(parent_thread_id)
+                    .set_child_thread_id(child_thread_id)
                     .set_error(ERR_SCHEDULER_RUNTIME_UNAVAILABLE.to_string())
                     .set_finished_at(created_ts);
                 failed
@@ -514,6 +521,8 @@ impl AsyncSubAgentScheduler {
         };
         let brief: String = req.get_brief().clone();
         let owner_thread_id: String = req.get_thread_id().clone();
+        let parent_thread_id: Option<String> = req.try_get_parent_thread_id().map(str::to_string);
+        let child_thread_id: Option<String> = req.try_get_child_thread_id().map(str::to_string);
         let outcome: Result<String, String> = work_fn(req, Arc::clone(&cancel_flag));
         let (state, output, error): (AsyncSubAgentTaskState, String, String) = match outcome {
             Ok(out) => (AsyncSubAgentTaskState::Completed, out, String::new()),
@@ -527,7 +536,10 @@ impl AsyncSubAgentScheduler {
             state,
             DEFAULT_SCHEDULER_TS.to_string(),
         );
-        let _: &mut AsyncSubAgentTaskRecord = record.set_thread_id(owner_thread_id);
+        let _: &mut AsyncSubAgentTaskRecord = record
+            .set_thread_id(owner_thread_id)
+            .set_parent_thread_id(parent_thread_id)
+            .set_child_thread_id(child_thread_id);
         if let Ok(mut guard) = inner.try_write() {
             let seq: u64 = guard.next_task_seq;
             guard.next_task_seq = seq.saturating_add(1);
@@ -879,6 +891,8 @@ impl AsyncSubAgentScheduler {
         };
         let created_ts: String = current_runtime_timestamp();
         let owner_thread_id: String = req.get_thread_id().clone();
+        let parent_thread_id: Option<String> = req.try_get_parent_thread_id().map(str::to_string);
+        let child_thread_id: Option<String> = req.try_get_child_thread_id().map(str::to_string);
         let initial_record: AsyncSubAgentTaskRecord = self
             .run_blocking(async {
                 let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
@@ -894,7 +908,10 @@ impl AsyncSubAgentScheduler {
                     AsyncSubAgentTaskState::Queued,
                     created_ts.clone(),
                 );
-                let _: &mut AsyncSubAgentTaskRecord = rec.set_thread_id(owner_thread_id.clone());
+                let _: &mut AsyncSubAgentTaskRecord = rec
+                    .set_thread_id(owner_thread_id.clone())
+                    .set_parent_thread_id(parent_thread_id.clone())
+                    .set_child_thread_id(child_thread_id.clone());
                 guard.tasks.push(rec.clone());
                 let _: Option<Arc<AtomicBool>> =
                     guard.cancel_flags.insert(task_id, Arc::clone(&cancel_flag));
@@ -911,6 +928,8 @@ impl AsyncSubAgentScheduler {
                 );
                 let _: &mut AsyncSubAgentTaskRecord = failed
                     .set_thread_id(owner_thread_id)
+                    .set_parent_thread_id(parent_thread_id)
+                    .set_child_thread_id(child_thread_id)
                     .set_error(ERR_SCHEDULER_RUNTIME_UNAVAILABLE.to_string())
                     .set_finished_at(created_ts);
                 failed
@@ -1190,7 +1209,10 @@ impl AsyncSubAgentScheduler {
             state,
             DEFAULT_SCHEDULER_TS.to_string(),
         );
-        let _: &mut AsyncSubAgentTaskRecord = record.set_thread_id(req.get_thread_id().clone());
+        let _: &mut AsyncSubAgentTaskRecord = record
+            .set_thread_id(req.get_thread_id().clone())
+            .set_parent_thread_id(req.try_get_parent_thread_id().map(str::to_string))
+            .set_child_thread_id(req.try_get_child_thread_id().map(str::to_string));
         if let Ok(mut guard) = inner.try_write() {
             let seq: u64 = guard.next_task_seq;
             guard.next_task_seq = seq.saturating_add(1);
@@ -1824,7 +1846,44 @@ impl AsyncSubAgentScheduler {
             .set_request_count(outcome.get_model_request_count())
             .set_retry_count(outcome.get_retry_count())
             .set_duration_ms(outcome.get_elapsed_ms());
+        if !outcome.get_pending_approvals().is_empty() {
+            let mut risks: Vec<String> = report.get_open_risks().clone();
+            for apr in outcome.get_pending_approvals().iter() {
+                risks.push(format!(
+                    "{}: {}",
+                    apr.get_command_or_path(),
+                    apr.get_reason()
+                ));
+            }
+            let _: &mut HandoverReport = report
+                .set_status(HandoverStatus::Blocked)
+                .set_open_risks(risks);
+            if report.get_summary().trim().is_empty() {
+                let _: &mut HandoverReport =
+                    report.set_summary(HANDOVER_APPROVAL_BLOCKED_PREFIX.to_string());
+            }
+        }
         report
+    }
+
+    /// Resolves the non-hanging effective [`PermissionMode`] for a background sub-agent execution engine.
+    ///
+    /// # Arguments
+    ///
+    /// - `PermissionMode` - Inherited parent thread or engine permission mode.
+    /// - `AgentCoordinationRole` - Assigned coordination role for the work contract.
+    /// - `bool` - Whether the sub-agent profile enforces read-only execution.
+    ///
+    /// # Returns
+    ///
+    /// - `PermissionMode` - Effective permission mode preventing background approval stalls.
+    #[must_use]
+    pub fn resolve_effective_permission_mode(
+        parent_mode: PermissionMode,
+        role: AgentCoordinationRole,
+        read_only: bool,
+    ) -> PermissionMode {
+        resolve_subagent_effective_permission_mode(parent_mode, role, read_only)
     }
 
     /// Deduplicates and records verified findings from `report` into `blackboard`, returning newly recorded count and conflict warnings without altering `report`.

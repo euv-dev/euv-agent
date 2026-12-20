@@ -86,3 +86,7 @@ pub(crate) const HANDOVER_FACT_KEY_PREFIX: &str = "hw:";
 
 /// Fallback task identifier used when a handover report omits `task_id`.
 pub(crate) const HANDOVER_DEFAULT_TASK_KEY: &str = "task";
+
+/// Summary prefix recorded when a sub-agent pauses because a tool requires elevated authorization.
+pub(crate) const HANDOVER_APPROVAL_BLOCKED_PREFIX: &str =
+    "Sub-agent paused: elevated tool authorization required on parent thread";

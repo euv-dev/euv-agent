@@ -5,37 +5,51 @@
 //! YOLO permission control, native dynamic AI UI rendering, Antigravity Swarm,
 //! and bidirectional PC-mobile workspace interop.
 
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod boot;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod dynamic_renderer;
+mod guest;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod i18n;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod icons;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod motion;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod pages;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod plugin_ui;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod state;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod web_runtime;
 
-#[cfg(test)]
+#[cfg(all(test, not(all(target_arch = "wasm32", feature = "guest-wasm"))))]
 #[path = "../tests/mod.rs"]
 mod tests;
 
+pub use guest::*;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub use {
     boot::*, dynamic_renderer::*, i18n::*, icons::*, motion::*, pages::*, plugin_ui::*, state::*,
     web_runtime::*,
 };
 
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub use {euv_agent_kernel::*, euv_agent_plugins::*, euv_agent_runtime::VoiceEngineHandle};
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use euv_automation::VerifyProtocolReportV1;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use std::fs::Metadata;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Output};
-#[cfg(any(test, target_arch = "wasm32"))]
-use std::str::{Split, from_utf8};
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+use std::str::Split;
+use std::str::{Utf8Error, from_utf8};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
@@ -53,6 +67,7 @@ use std::{
     thread::{JoinHandle, sleep, spawn},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
@@ -73,11 +88,11 @@ use std::{
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
 };
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use web_sys::{
     AbortController, AnalyserNode, AudioBuffer, AudioBufferSourceNode, AudioContext,
     AudioContextState, AudioDestinationNode, AudioNode, AudioScheduledSourceNode, Blob,
@@ -89,14 +104,18 @@ use web_sys::{
     Response, SpeechSynthesis, SpeechSynthesisUtterance, SpeechSynthesisVoice, Storage, Url,
     WheelEvent, Window, window,
 };
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use {
     chrono::Local,
-    euv::*,
     euv_agent_protocol::*,
     euv_agent_runtime::*,
-    euv_ui::*,
     flate2::read::ZlibDecoder,
-    lombok_macros::{CustomDebug, Data, New},
+    lombok_macros::{CustomDebug, New},
     serde_json::{Error, Map, Value, from_str, json, to_string, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
+};
+use {
+    euv::{PointerEvent, *},
+    euv_ui::*,
+    lombok_macros::Data,
 };

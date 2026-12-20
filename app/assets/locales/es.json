@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "Restaurar integrado",
   "settings.upd_btn_open_release": "Abrir versión",
   "settings.upd_slot_fallback": "Ejecutando módulo integrado (sin WASM dinámico montado).",
+  "settings.update_effective_version": "Versión activa",
+  "settings.update_rollback_wasm": "Revertir WASM",
+  "settings.update_restore_builtin": "Restaurar versión integrada",
   "shell.upd_downloading": "Descargando",
   "shell.upd_verifying": "Verificando",
   "chat.tab_snapshots": "Instantáneas",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "Introduce primero una carpeta local o ruta de plugin.json.",
   "plugins.err_empty_json": "Pega primero un manifiesto plugin.json o elige una plantilla de ejemplo.",
   "plugins.a11y_locked_core": "{name} es un complemento central obligatorio y no se puede desactivar",
+  "plugins.pin_sidebar": "Mostrar en la barra lateral",
+  "plugins.pin_sidebar_a11y": "Alternar la visualización de {name} en la barra lateral",
   "progressive.empty_desc": "Explora ~/.gemini/config/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills y .agents/skills, AGENTS.md, CLAUDE.md del espacio (0 integrados).",
   "progressive.mcp_empty_desc": "Explora .mcp.json/.cursor/mcp.json/.vscode/mcp.json del espacio y ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml (solo lectura).",
   "progressive.files_header": "RECURSOS DE HABILIDAD",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "La URL A2A debe empezar por http:// o https:// e incluir un host válido.",
   "runtime_err.a2a_unauthorized": "No autorizado: token Bearer faltante o no válido.",
   "runtime_err.subagent_no_model": "No hay ningún perfil de modelo configurado para ejecutar el subagente.",
-  "runtime_err.subagent_not_found": "Perfil de subagente no encontrado."
+  "runtime_err.subagent_not_found": "Perfil de subagente no encontrado.",
+  "history.expand_subagents": "Expandir {count} hilos de subagentes",
+  "history.collapse_subagents": "Contraer {count} hilos de subagentes"
 }

@@ -1270,6 +1270,9 @@ pub(crate) fn render_skills_manager_section(
     let conflict_sig: Signal<Option<SkillNameConflict>> = Signal::new(None);
     let busy_sig: Signal<String> = Signal::new(String::new());
     let notice_sig: Signal<(bool, String)> = Signal::new((false, String::new()));
+    let skills_rev_sig: Signal<u64> = state.get_skills_revision();
+    let lifted_conflict_sig: Signal<Option<String>> = state.get_skill_conflict_dialog();
+    let loc_sig: Signal<AppLocale> = state.get_active_locale();
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
     let input_wrap_style: Style = style! {
         Flex::Grow(FlexFactor::One)
@@ -1507,15 +1510,17 @@ pub(crate) fn render_skills_manager_section(
     let st_list: AgentClientState = state.clone();
     let build_skill_list = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let cur_loc: AppLocale = loc_sig.get();
         let _: u64 = refresh_rev.get();
+        let _: u64 = skills_rev_sig.get();
         let prog: ProgressiveContextState = prog_sig.get();
         let store: DotAgentsSkillStore = skill_store_for_state(&st_list);
         let items: Vec<ManagedSkillItem> = store.list_skills();
         if items.is_empty() {
             let empty: NodeId = view! {
                 EuvEmpty {
-                    title: t(card_loc, I18N_KEY_SKILLS_MGR_EMPTY_TITLE).to_string()
-                    description: t(card_loc, I18N_KEY_SKILLS_MGR_EMPTY_DESC).to_string()
+                    title: t(cur_loc, I18N_KEY_SKILLS_MGR_EMPTY_TITLE).to_string()
+                    description: t(cur_loc, I18N_KEY_SKILLS_MGR_EMPTY_DESC).to_string()
                     tokens: live_tok
                 }
             };
@@ -1593,7 +1598,7 @@ pub(crate) fn render_skills_manager_section(
     };
     let skills_mgr_title: &str = t(card_loc, I18N_KEY_SKILLS_MGR_TITLE);
     let skills_mgr_sub: &str = t(card_loc, I18N_KEY_SKILLS_MGR_SUB);
-    view! {
+    let root_node: NodeId = view! {
         column {
             style: root_style
             column {
@@ -1616,5 +1621,24 @@ pub(crate) fn render_skills_manager_section(
             { conflict_host }
             { list_host }
         }
-    }
+    };
+    let (conflict_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let has_conflict: bool = conflict_sig.get().is_some();
+            let next_lifted: Option<String> = has_conflict.then(|| "skill_conflict".to_string());
+            let _: bool = lifted_conflict_sig.set_if_changed(next_lifted);
+        });
+        Effect::new(move || {
+            if lifted_conflict_sig.get().is_none() && conflict_sig.get_untracked().is_some() {
+                let _: bool = conflict_sig.set(None);
+            }
+        })
+    });
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root_node, conflict_scope);
+        },
+        (),
+    );
+    root_node
 }

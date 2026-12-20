@@ -727,6 +727,35 @@ where
     events
 }
 
+/// Resolves the non-hanging effective [`PermissionMode`] for a background sub-agent so isolated worker engines never stall waiting on unreachable approval prompts.
+///
+/// # Arguments
+///
+/// - `PermissionMode` - Inherited parent thread or engine permission mode.
+/// - `AgentCoordinationRole` - Assigned coordination role for the work contract.
+/// - `bool` - Whether the sub-agent profile enforces read-only execution.
+///
+/// # Returns
+///
+/// - `PermissionMode` - Effective permission mode applied to the isolated sub-agent engine.
+#[must_use]
+pub(crate) fn resolve_subagent_effective_permission_mode(
+    parent_mode: PermissionMode,
+    role: AgentCoordinationRole,
+    read_only: bool,
+) -> PermissionMode {
+    if role.is_read_only() || read_only {
+        return PermissionMode::PlanReadOnly;
+    }
+    match parent_mode {
+        PermissionMode::Yolo => PermissionMode::Yolo,
+        PermissionMode::PlanReadOnly => PermissionMode::PlanReadOnly,
+        PermissionMode::AskAlways | PermissionMode::AcceptEdits | PermissionMode::AutoSafe => {
+            PermissionMode::AutoSafe
+        }
+    }
+}
+
 /// Executes a sub-agent strictly scoped to a [`WorkContract`], enforcing territory leases on `blackboard`, role-scoped tool filtering, and returning a bounded [`HandoverReport`].
 ///
 /// # Arguments
@@ -819,12 +848,11 @@ pub(crate) fn execute_subagent_work_contract_with_snapshot(
         return Err(ERR_SUBAGENT_NO_MODEL.to_string());
     };
     let parent_device: PeerDeviceInfo = parent_engine.device_info();
-    let effective_mode: PermissionMode =
-        if contract.get_role().is_read_only() || clean.get_read_only() {
-            PermissionMode::PlanReadOnly
-        } else {
-            parent_device.get_permission_mode()
-        };
+    let effective_mode: PermissionMode = resolve_subagent_effective_permission_mode(
+        parent_device.get_permission_mode(),
+        contract.get_role(),
+        clean.get_read_only(),
+    );
     let share_parent_snapshot: bool =
         parent_snapshot.is_some_and(|snap: &FrozenPromptSnapshot| !snap.get_is_pending_freeze());
     let child_home: Option<PathBuf> = if share_parent_snapshot {

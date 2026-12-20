@@ -3219,3 +3219,282 @@ fn voice_call_barge_in_and_try_snapshot_are_nonblocking_under_write_lock() {
     assert!(engine.is_active_tts_ready());
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn voice_call_preserves_bluetooth_output_route_and_resets_empty_stt_to_listening() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+    let set_calls: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let set_calls_ref: Arc<AtomicU8> = Arc::clone(&set_calls);
+    VoiceEngineHandle::register_platform_audio_output_route_hooks_str(
+        Some(Arc::new(|| -> Option<String> {
+            Some("bluetooth".to_string())
+        })),
+        Some(Arc::new(move |route: &str| -> Option<String> {
+            let _: u8 = set_calls_ref.fetch_add(1, Ordering::AcqRel);
+            Some(route.to_string())
+        })),
+    );
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(
+        None,
+        Some(Arc::new(
+            |route: AudioOutputRoute| -> Option<AudioOutputRoute> { Some(route) },
+        )),
+    );
+    assert_eq!(
+        VoiceEngineHandle::detect_active_audio_output_route(),
+        AudioOutputRoute::Bluetooth
+    );
+    let dir: PathBuf = make_temp_dir("voice-bt-empty-stt");
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg.set_active_stt_model_id(VOICE_MODEL_ID_APPLE_STT.to_string());
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(cfg, dir.clone());
+    let ctrl: VoiceCallController = VoiceCallController::new(engine);
+    let _: VoiceCallSnapshot = ctrl.toggle_earcon();
+    let _: VoiceCallSnapshot = ctrl.start_call();
+    assert!(ctrl.set_speaker_enabled(true));
+    assert_eq!(
+        ctrl.active_audio_output_route(),
+        AudioOutputRoute::Bluetooth
+    );
+    assert_eq!(set_calls.load(Ordering::Acquire), 0);
+
+    VoiceEngineHandle::register_native_extended_hooks(
+        None,
+        Some(Arc::new(
+            |_path: &Path, _lang: &str| -> Result<String, String> { Ok("   ".to_string()) },
+        )),
+    );
+    let wav_path: PathBuf = dir.join("silence.wav");
+    let wav_bytes: Vec<u8> = build_test_voice_wav_bytes(16_000, 100, 0);
+    fs::write(&wav_path, &wav_bytes).unwrap();
+    let res: VoiceTranscriptionResult = ctrl.submit_utterance_wav(&wav_path).unwrap();
+    assert!(res.get_text().trim().is_empty());
+    assert_eq!(ctrl.snapshot().get_state(), VoiceCallState::Listening);
+
+    let muted_snap: VoiceCallSnapshot = ctrl.toggle_mute();
+    assert_eq!(muted_snap.get_state(), VoiceCallState::Muted);
+    let muted_res: VoiceTranscriptionResult = ctrl.submit_utterance_wav(&wav_path).unwrap();
+    assert!(muted_res.get_text().trim().is_empty());
+    assert_eq!(ctrl.snapshot().get_state(), VoiceCallState::Muted);
+    let _: VoiceCallSnapshot = ctrl.toggle_mute();
+
+    let pcm_started: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let pcm_stopped: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let ps_ref: Arc<AtomicU8> = Arc::clone(&pcm_started);
+    let pt_ref: Arc<AtomicU8> = Arc::clone(&pcm_stopped);
+    VoiceEngineHandle::register_native_mic_pcm_hooks(
+        Some(Arc::new(move || -> Result<(), String> {
+            let _: u8 = ps_ref.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        })),
+        Some(Arc::new(|n: usize| -> Result<Vec<i16>, String> {
+            Ok(vec![128i16; n.min(320)])
+        })),
+        Some(Arc::new(move || {
+            let _: u8 = pt_ref.fetch_add(1, Ordering::AcqRel);
+        })),
+    );
+    assert!(VoiceEngineHandle::has_native_mic_pcm_hook());
+    assert!(VoiceEngineHandle::start_native_mic_pcm().is_ok());
+    let frame: Vec<i16> = VoiceEngineHandle::read_native_mic_pcm_frame(320).unwrap();
+    assert_eq!(frame.len(), 320);
+    VoiceEngineHandle::stop_native_mic_pcm();
+    assert_eq!(pcm_started.load(Ordering::Acquire), 1);
+    assert_eq!(pcm_stopped.load(Ordering::Acquire), 1);
+
+    let dshow_listing: &str = concat!(
+        "[dshow @ 000001] DirectShow video devices (some may be both video and audio devices)\n",
+        "[dshow @ 000001] \"Integrated Webcam\" (video)\n",
+        "[dshow @ 000001]   Alternative name \"@device_pnp_vid\"\n",
+        "[dshow @ 000001] DirectShow audio devices\n",
+        "[dshow @ 000001] no quotes on this status line\n",
+        "[dshow @ 000001] \"unterminated device name\n",
+        "[dshow @ 000001] \"\" (audio)\n",
+        "[dshow @ 000001] \"Microphone Array (Realtek Audio)\" (audio)\n",
+        "[dshow @ 000001] \"Microphone Array (Realtek Audio)\"\n",
+        "[dshow @ 000001]   Alternative name \"@device_cm_aud\"\n",
+        "[dshow @ 000001] \"AirPods Hands-Free AG Audio\"\n",
+        "[dshow @ 000001] DirectShow video devices\n",
+        "[dshow @ 000001] \"Ignored Trailing Camera\"\n"
+    );
+    let parsed_dshow: Vec<String> =
+        VoiceEngineHandle::parse_windows_dshow_audio_devices(dshow_listing);
+    assert_eq!(
+        parsed_dshow,
+        vec![
+            "audio=Microphone Array (Realtek Audio)".to_string(),
+            "audio=AirPods Hands-Free AG Audio".to_string(),
+        ]
+    );
+
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    VoiceEngineHandle::register_native_mic_pcm_hooks(None, None, None);
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_call_native_tts_fallback_poll_interrupt_and_error_paths() {
+    let _hook_guard: MutexGuard<'static, ()> = lock_voice_native_hooks();
+    let _bridge_guard: RwLockWriteGuard<'_, ()> =
+        AgentSafeSync::rwlock_write(VOICE_BRIDGE_TEST_LOCK.get_or_init(|| RwLock::new(())));
+    let dir: PathBuf = make_temp_dir("voice-native-tts-fallback");
+    let mut cfg: VoiceConfig = VoiceConfig::default();
+    let _: &mut VoiceConfig = cfg.set_active_tts_model_id(VOICE_MODEL_ID_API_TTS.to_string());
+    let engine: VoiceEngineHandle = VoiceEngineHandle::new(cfg, dir.clone());
+    let ctrl: VoiceCallController = VoiceCallController::new(engine);
+    let _: VoiceCallSnapshot = ctrl.toggle_earcon();
+    let _: VoiceCallSnapshot = ctrl.start_call();
+    assert!(ctrl.set_speaker_enabled(true));
+
+    let speak_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let poll_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let stop_count: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let sc_ref: Arc<AtomicU8> = Arc::clone(&speak_count);
+    let sc_poll_ref: Arc<AtomicU8> = Arc::clone(&speak_count);
+    let pc_ref: Arc<AtomicU8> = Arc::clone(&poll_count);
+    let st_ref: Arc<AtomicU8> = Arc::clone(&stop_count);
+    VoiceEngineHandle::register_native_bridge_hooks(
+        None,
+        Some(Arc::new(
+            move |_text: &str, _voice: &str, _rate: f32| -> Result<(), String> {
+                let _: u8 = sc_ref.fetch_add(1, Ordering::AcqRel);
+                Ok(())
+            },
+        )),
+        Some(Arc::new(move || {
+            let _: u8 = st_ref.fetch_add(1, Ordering::AcqRel);
+        })),
+    );
+    VoiceEngineHandle::register_native_extended_hooks(
+        Some(Arc::new(move || -> bool {
+            if sc_poll_ref.load(Ordering::Acquire) == 0 {
+                return false;
+            }
+            pc_ref.fetch_add(1, Ordering::AcqRel) < 2
+        })),
+        None,
+    );
+
+    ctrl.set_thinking("native tts normal completion");
+    let _: Vec<String> = ctrl.push_llm_delta("First native sentence.");
+    let mut first_done: bool = false;
+    for _ in 0..200 {
+        if speak_count.load(Ordering::Acquire) >= 1 && poll_count.load(Ordering::Acquire) >= 3 {
+            first_done = true;
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(first_done);
+
+    let _: Vec<String> = ctrl.push_llm_delta("Second native sentence.");
+    let _: Option<String> = ctrl.finish_llm_stream();
+    let mut turn_done: bool = false;
+    for _ in 0..200 {
+        if speak_count.load(Ordering::Acquire) >= 2
+            && ctrl.snapshot().get_state() == VoiceCallState::Listening
+        {
+            turn_done = true;
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(turn_done);
+
+    let hold_speaking: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+    let speak_b: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let poll_b: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let stop_b: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let hs_ref: Arc<AtomicBool> = Arc::clone(&hold_speaking);
+    let sb_ref: Arc<AtomicU8> = Arc::clone(&speak_b);
+    let sb_poll_ref: Arc<AtomicU8> = Arc::clone(&speak_b);
+    let pb_ref: Arc<AtomicU8> = Arc::clone(&poll_b);
+    let stb_ref: Arc<AtomicU8> = Arc::clone(&stop_b);
+    VoiceEngineHandle::register_native_bridge_hooks(
+        None,
+        Some(Arc::new(
+            move |_text: &str, _voice: &str, _rate: f32| -> Result<(), String> {
+                let _: u8 = sb_ref.fetch_add(1, Ordering::AcqRel);
+                Ok(())
+            },
+        )),
+        Some(Arc::new(move || {
+            let _: u8 = stb_ref.fetch_add(1, Ordering::AcqRel);
+        })),
+    );
+    VoiceEngineHandle::register_native_extended_hooks(
+        Some(Arc::new(move || -> bool {
+            if sb_poll_ref.load(Ordering::Acquire) == 0 {
+                return false;
+            }
+            let _: u8 = pb_ref.fetch_add(1, Ordering::AcqRel);
+            hs_ref.load(Ordering::Acquire)
+        })),
+        None,
+    );
+
+    ctrl.set_thinking("native tts interrupt");
+    let _: Vec<String> = ctrl.push_llm_delta("Interruptible native speech.");
+    let _: Option<String> = ctrl.finish_llm_stream();
+    let mut entered_poll: bool = false;
+    for _ in 0..200 {
+        if speak_b.load(Ordering::Acquire) >= 1 && poll_b.load(Ordering::Acquire) >= 1 {
+            entered_poll = true;
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(entered_poll);
+    sleep(Duration::from_millis(20));
+    let _: VoiceCallSnapshot = ctrl.interrupt_ai_speech();
+    let mut worker_stopped: bool = false;
+    for _ in 0..200 {
+        if stop_b.load(Ordering::Acquire) >= 2 {
+            worker_stopped = true;
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    hold_speaking.store(false, Ordering::Release);
+    assert!(worker_stopped);
+
+    let err_speak: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let es_ref: Arc<AtomicU8> = Arc::clone(&err_speak);
+    VoiceEngineHandle::register_native_bridge_hooks(
+        None,
+        Some(Arc::new(
+            move |_text: &str, _voice: &str, _rate: f32| -> Result<(), String> {
+                let _: u8 = es_ref.fetch_add(1, Ordering::AcqRel);
+                Err("native tts unavailable".to_string())
+            },
+        )),
+        None,
+    );
+    VoiceEngineHandle::register_native_extended_hooks(Some(Arc::new(|| -> bool { false })), None);
+
+    ctrl.set_thinking("native tts error");
+    let _: Vec<String> = ctrl.push_llm_delta("Fallback error sentence.");
+    let _: Option<String> = ctrl.finish_llm_stream();
+    let mut err_done: bool = false;
+    for _ in 0..200 {
+        if err_speak.load(Ordering::Acquire) >= 1
+            && ctrl.snapshot().get_state() == VoiceCallState::Listening
+        {
+            err_done = true;
+            break;
+        }
+        sleep(Duration::from_millis(15));
+    }
+    assert!(err_done);
+    assert_eq!(stop_count.load(Ordering::Acquire), 0);
+
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    sleep(Duration::from_millis(30));
+    VoiceEngineHandle::register_native_bridge_hooks(None, None, None);
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}

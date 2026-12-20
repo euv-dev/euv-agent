@@ -390,3 +390,30 @@ fn user_preferences_sandbox_fields_default_sanitize_and_roundtrip() {
     assert_eq!(reset.get_sandbox_mode(), DEFAULT_SANDBOX_MODE);
     assert_eq!(reset.get_sandbox_network(), DEFAULT_SANDBOX_NETWORK);
 }
+
+#[test]
+fn user_preferences_pinned_sidebar_plugin_ids_default_empty_sanitize_and_roundtrip() {
+    let defaults: UserPreferences = UserPreferences::default();
+    assert!(defaults.get_pinned_sidebar_plugin_ids().is_empty());
+    let legacy: UserPreferences = from_str::<UserPreferences>(r#"{"theme_mode":"light"}"#).unwrap();
+    assert!(legacy.get_pinned_sidebar_plugin_ids().is_empty());
+    let mut dirty: UserPreferences = defaults;
+    let _: &mut UserPreferences = dirty.set_pinned_sidebar_plugin_ids(vec![
+        " builtin.memory ".to_string(),
+        String::new(),
+        "bad\0id".to_string(),
+        "builtin.memory".to_string(),
+        "builtin.analytics".to_string(),
+    ]);
+    let clean: UserPreferences = dirty.sanitized();
+    assert_eq!(
+        clean.get_pinned_sidebar_plugin_ids(),
+        &vec![
+            "builtin.memory".to_string(),
+            "builtin.analytics".to_string(),
+        ]
+    );
+    let encoded: String = to_string(&clean).unwrap();
+    let decoded: UserPreferences = from_str::<UserPreferences>(&encoded).unwrap();
+    assert_eq!(decoded, clean);
+}

@@ -3801,6 +3801,7 @@ fn mount_euv_dynamic_node(
                 .unwrap_or(0);
             let sel_sig: Signal<usize> = Signal::new(init_idx);
             let open_sig: Signal<bool> = Signal::new(false);
+            let lifted_dyn_modal: Signal<bool> = state.get_dynamic_modal_open();
             let sel_node: NodeId = view! {
                 EuvSelect {
                     options: opts.clone()
@@ -3816,6 +3817,17 @@ fn mount_euv_dynamic_node(
             let st_sel: AgentClientState = state.clone();
             let meta_sel: Rc<(String, String)> = Rc::clone(&app_meta);
             let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                let _: Effect = Effect::new(move || {
+                    let is_open: bool = open_sig.get();
+                    if is_open {
+                        let _: bool = lifted_dyn_modal.set_if_changed(true);
+                    }
+                });
+                let _: Effect = Effect::new(move || {
+                    if !lifted_dyn_modal.get() && open_sig.get_untracked() {
+                        let _: bool = open_sig.set_if_changed(false);
+                    }
+                });
                 let _: Effect = Effect::new(move || {
                     let idx: usize = sel_sig.get();
                     if let Some(chosen) = opts_to_state.get(idx) {

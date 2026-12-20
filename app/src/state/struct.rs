@@ -92,6 +92,27 @@ pub struct AgentConversationThread {
     #[new(skip)]
     #[get(skip)]
     pub(crate) prompt_snapshot: Option<FrozenPromptSnapshot>,
+    /// Optional parent conversation thread identifier linking sub-agent sessions into a recursive collapsible hierarchy.
+    #[new(skip)]
+    pub(crate) parent_thread_id: Option<String>,
+    /// Optional asynchronous sub-agent task identifier associated with this child conversation thread.
+    #[new(skip)]
+    pub(crate) subagent_task_id: Option<String>,
+    /// Optional sub-agent roster name associated with this child conversation thread.
+    #[new(skip)]
+    pub(crate) subagent_name: Option<String>,
+}
+
+/// Single navigation route entry recorded in [`AgentClientState::route_stack`] for multi-level System Back popping.
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct RouteEntry {
+    /// Active plugin or core center view identifier (e.g. `"core.chat"`, `"core.plugins"`, `"view.memory"`).
+    pub(crate) view_id: String,
+    /// Active mobile workspace pane synchronized with this route.
+    #[get(type(copy))]
+    pub(crate) mobile_pane: MobileWorkspacePane,
+    /// Active mobile navigation bar tab key synchronized with this route.
+    pub(crate) mobile_nav_key: String,
 }
 
 /// Authoritative per-session isolated runtime and UI state owned exclusively by one conversation thread (`thread_id`).
@@ -1199,9 +1220,18 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) release_updater: ReleaseUpdaterSlot,
+    /// Shared Full-App Dynamic WASM ABI v2 hot-swap manager bound to both `App` and `ReleaseUpdateController`.
+    #[debug(skip)]
+    pub(crate) guest_hot_swap: GuestHotSwapManagerSlot,
     /// Latest immutable UI-facing snapshot of the GitHub Release updater driving Settings and the header progress pill.
     #[get(type(copy))]
     pub(crate) release_update_snapshot: Signal<ReleaseUpdateSnapshot>,
+    /// Active host-managed LLM streaming request handle (`0` when idle) preserved across full-app WASM hot-swaps.
+    #[get(type(copy))]
+    pub(crate) active_llm_stream_handle: Signal<u64>,
+    /// Active host-managed realtime voice call stream handle (`0` when idle) preserved across full-app WASM hot-swaps.
+    #[get(type(copy))]
+    pub(crate) active_voice_call_stream_handle: Signal<u64>,
     /// Optional `WasmDynamicManager` bound to the active `App`'s `DynamicUpdateHub` for `.wasm` hot updates.
     #[debug(skip)]
     #[get(skip)]
@@ -1253,6 +1283,45 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) in_flight_async_compactions: InFlightAsyncCompactionMap,
+    /// Effective model provider profile identifier active for the current foreground conversation thread.
+    #[get(type(copy))]
+    pub(crate) active_thread_model_profile_id: Signal<String>,
+    /// Bounded LIFO route navigation history stack supporting multi-level System Back popping.
+    #[get(type(copy))]
+    pub(crate) route_stack: Signal<Vec<RouteEntry>>,
+    /// Whether the top-bar overflow (`...`) popover menu is currently open.
+    #[get(type(copy))]
+    pub(crate) header_overflow_menu_open: Signal<bool>,
+    /// Active History sidebar thread context menu `(thread_id, anchor_point)` when open.
+    #[get(type(copy))]
+    pub(crate) history_context_menu: Signal<Option<(String, Point)>>,
+    /// Active Sandbox settings confirmation dialog payload when open.
+    #[get(type(copy))]
+    pub(crate) sandbox_pending_confirm: Signal<Option<String>>,
+    /// Active Skills conflict resolution dialog payload when open.
+    #[get(type(copy))]
+    pub(crate) skill_conflict_dialog: Signal<Option<String>>,
+    /// Whether the Schedules task creator drawer is currently open.
+    #[get(type(copy))]
+    pub(crate) schedule_creator_open: Signal<bool>,
+    /// Whether the Voice Studio configuration sub-sheet is currently open.
+    #[get(type(copy))]
+    pub(crate) plugin_voice_cfg_open: Signal<bool>,
+    /// Whether the Replay plugin recording drawer is currently open.
+    #[get(type(copy))]
+    pub(crate) plugin_record_open: Signal<bool>,
+    /// Whether an inline dynamic renderer modal sheet is currently open.
+    #[get(type(copy))]
+    pub(crate) dynamic_modal_open: Signal<bool>,
+    /// Set of parent thread identifiers whose child sub-agent subtree is currently expanded in the sidebar.
+    #[get(type(copy))]
+    pub(crate) expanded_thread_subtrees: Signal<BTreeSet<String>>,
+    /// Monotonic reactive revision counter bumped whenever async sub-agent tasks spawn, change state, or complete.
+    #[get(type(copy))]
+    pub(crate) subagent_tasks_rev: Signal<u64>,
+    /// Monotonic reactive revision counter bumped whenever skills are installed, removed, toggled, or hot-reloaded.
+    #[get(type(copy))]
+    pub(crate) skills_revision: Signal<u64>,
 }
 
 /// Reactive summary of a single active per-thread Voice Call session rendered in floating session-badged mini-pills.

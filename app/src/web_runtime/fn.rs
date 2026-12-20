@@ -1167,6 +1167,7 @@ pub(crate) fn web_spawn_direct_llm_turn(
         let mut last_step_completion_tokens: u32 = 0;
         let mut total_cache_read_tokens: u64 = 0;
         let mut total_cache_creation_tokens: u64 = 0;
+        let mut model_request_count: u64 = 0;
         let mut tool_calls_executed: usize = 0;
         let mut dynamic_blocks: Vec<DynamicUiBlock> = Vec::new();
         let mut call_records: Vec<AgentCallRecord> = Vec::new();
@@ -1223,6 +1224,7 @@ pub(crate) fn web_spawn_direct_llm_turn(
                     break;
                 }
             };
+            model_request_count = model_request_count.saturating_add(1);
             total_prompt_tokens = total_prompt_tokens.saturating_add(step.get_prompt_tokens());
             total_completion_tokens =
                 total_completion_tokens.saturating_add(step.get_completion_tokens());
@@ -1394,6 +1396,22 @@ pub(crate) fn web_spawn_direct_llm_turn(
             return;
         }
         let elapsed_ms: u64 = current_epoch_ms().saturating_sub(started_ms);
+        if step_error.is_none() && total_prompt_tokens == 0 && total_completion_tokens == 0 {
+            let prompt_chars: usize = convo
+                .iter()
+                .map(|m: &LlmChatMessage| m.get_content().chars().count())
+                .sum();
+            let comp_chars: usize = final_markdown
+                .chars()
+                .count()
+                .saturating_add(accumulated_reasoning.chars().count());
+            let est_prompt: u32 = ((prompt_chars.saturating_add(3)) / 4).max(1) as u32;
+            let est_comp: u32 = ((comp_chars.saturating_add(3)) / 4).max(1) as u32;
+            total_prompt_tokens = est_prompt;
+            total_completion_tokens = est_comp;
+            last_step_prompt_tokens = est_prompt;
+            last_step_completion_tokens = est_comp;
+        }
         let outcome: LlmTurnOutcome = match step_error {
             Some(err_msg) => Err(err_msg),
             None => {
@@ -1415,6 +1433,9 @@ pub(crate) fn web_spawn_direct_llm_turn(
                     .set_last_step_completion_tokens(last_step_completion_tokens)
                     .set_cache_read_tokens(total_cache_read_tokens)
                     .set_cache_creation_tokens(total_cache_creation_tokens)
+                    .set_model_request_count(
+                        u32::try_from(model_request_count.max(1)).unwrap_or(u32::MAX),
+                    )
                     .set_coordination_metrics(coord_metrics)
                     .set_dynamic_blocks(dynamic_blocks)
                     .set_reasoning_content(accumulated_reasoning)
@@ -3296,7 +3317,7 @@ pub(crate) fn web_audio_poll_meter() -> WebAudioMeterSample {
     })
 }
 
-/// Starts continuous browser Web Speech `SpeechRecognition` (`webkitSpeechRecognition` fallback) for WebAssembly Voice Call STT.
+/// Starts continuous browser Web Speech `SpeechRecognition` (`webkitSpeechRecognition` fallback) for WebAssembly Voice Call STT, automatically interrupting active browser TTS on user speech.
 ///
 /// # Arguments
 ///
@@ -3312,8 +3333,37 @@ pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
     FInterim: Fn(String) + 'static,
     FFinal: Fn(String) + 'static,
 {
+    web_speech_start_continuous_stt_with_error(
+        language_hint,
+        on_interim,
+        on_final,
+        |_err: String| {},
+    );
+}
+
+/// Starts continuous browser Web Speech `SpeechRecognition` (`webkitSpeechRecognition` fallback) with explicit error diagnostics and instant TTS barge-in.
+///
+/// # Arguments
+///
+/// - `&str` - Preferred BCP-47 language tag (e.g. `"zh-CN"`, `"en-US"`, or empty/auto for browser default).
+/// - `FInterim` - Callback invoked with live interim transcript previews.
+/// - `FFinal` - Callback invoked with committed final utterance transcripts.
+/// - `FError` - Callback invoked with actionable error diagnostics when speech recognition is unsupported or fails.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FError>(
+    language_hint: &str,
+    on_interim: FInterim,
+    on_final: FFinal,
+    on_error: FError,
+) where
+    FInterim: Fn(String) + 'static,
+    FFinal: Fn(String) + 'static,
+    FError: Fn(String) + 'static,
+{
     web_speech_stop_continuous_stt();
+    let loc: AppLocale = current_ui_locale();
     let Some(win) = window() else {
+        on_error(t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string());
         return;
     };
     let ctor_val: JsValue = Reflect::get(win.as_ref(), &JsValue::from_str("SpeechRecognition"))
@@ -3326,9 +3376,11 @@ pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
         })
         .unwrap_or(JsValue::UNDEFINED);
     let Ok(ctor_fn): Result<Function, JsValue> = ctor_val.dyn_into::<Function>() else {
+        on_error(t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE).to_string());
         return;
     };
     let Ok(rec): Result<JsValue, JsValue> = Reflect::construct(&ctor_fn, &Array::new()) else {
+        on_error(t(loc, I18N_KEY_WEB_ERR_MIC_UNAVAILABLE).to_string());
         return;
     };
     let _: Result<bool, JsValue> =
@@ -3337,10 +3389,10 @@ pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
         Reflect::set(&rec, &JsValue::from_str("interimResults"), &JsValue::TRUE);
     let clean_lang: &str = language_hint.trim();
     if !clean_lang.is_empty() && !clean_lang.eq_ignore_ascii_case("auto") {
-        let bcp47: &str = if clean_lang.eq_ignore_ascii_case("zh") {
-            "zh-CN"
-        } else if clean_lang.eq_ignore_ascii_case("en") {
-            "en-US"
+        let bcp47: &str = if clean_lang.eq_ignore_ascii_case(WEB_TTS_PREFIX_ZH) {
+            WEB_TTS_LANG_ZH_CN
+        } else if clean_lang.eq_ignore_ascii_case(WEB_TTS_PREFIX_EN) {
+            WEB_TTS_LANG_EN_US
         } else {
             clean_lang
         };
@@ -3407,6 +3459,9 @@ pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
                 interim_buf.push_str(trimmed);
             }
         }
+        if (!interim_buf.is_empty() || !final_buf.is_empty()) && web_tts_is_speaking() {
+            web_tts_stop();
+        }
         if !interim_buf.is_empty() {
             on_interim(interim_buf);
         }
@@ -3414,7 +3469,35 @@ pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
             on_final(final_buf);
         }
     });
-    let on_error_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |_ev: JsValue| {});
+    let on_error_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |ev: JsValue| {
+        let code: String = Reflect::get(&ev, &JsValue::from_str(WEB_PROP_ERROR))
+            .ok()
+            .and_then(|v: JsValue| v.as_string())
+            .unwrap_or_default();
+        let trimmed: &str = code.trim();
+        if trimmed.is_empty()
+            || trimmed == WEB_TTS_ERR_CANCELED
+            || trimmed == WEB_TTS_ERR_INTERRUPTED
+            || trimmed.starts_with("no-")
+            || trimmed.starts_with("abo")
+        {
+            return;
+        }
+        if trimmed.starts_with("not") || trimmed.starts_with("ser") || trimmed.starts_with("aud") {
+            WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+                if let Ok(mut guard) = slot.try_borrow_mut()
+                    && guard.generation == gen_id
+                {
+                    guard.active = false;
+                }
+            });
+        }
+        let diag: String = format!(
+            "{} ({trimmed})",
+            t(current_ui_locale(), I18N_KEY_WEB_ERR_MIC_UNAVAILABLE)
+        );
+        on_error(diag);
+    });
     let rec_restart: JsValue = rec.clone();
     let on_end_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |_ev: JsValue| {
         let should_restart: bool = WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {

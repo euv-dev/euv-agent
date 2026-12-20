@@ -2363,3 +2363,486 @@ fn terminal_plugins_and_progressive_mcp_env_ux_parity() {
     assert!(find_visible_text_bounds(&app, "API_TOKEN, REGION").is_some());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn sidebar_default_workspace_hides_unpinned_plugins_and_pin_switch_toggles_entry() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-sidebar-pin-v070");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.pinned_sidebar_plugin_views().is_empty());
+    assert!(find_visible_exact_text_bounds(&app, "Hello Wave").is_none());
+    assert!(find_visible_exact_text_bounds(&app, "Analytics").is_none());
+    assert!(find_visible_exact_text_bounds(&app, "Chat").is_some());
+    assert!(find_visible_exact_text_bounds(&app, "Plugins").is_some());
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_visible_text_bounds(&app, t(AppLocale::En, I18N_KEY_PLUGINS_PIN_SIDEBAR)).is_some()
+    );
+    state.set_plugin_pinned_in_sidebar(VIEW_ID_ANALYTICS, true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.is_plugin_pinned_in_sidebar(VIEW_ID_ANALYTICS));
+    assert!(
+        state
+            .pinned_sidebar_plugin_views()
+            .iter()
+            .any(|v: &PluginViewSpec| v.get_id().as_str() == VIEW_ID_ANALYTICS)
+    );
+    let (_, analytics_nav_rect): (NodeId, Rect) = find_visible_exact_text_bounds(&app, "Analytics")
+        .expect("pinned Analytics plugin must appear in sidebar Workspace");
+    click_rect_center(&mut app, analytics_nav_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked().as_str(),
+        VIEW_ID_ANALYTICS
+    );
+    state.set_plugin_pinned_in_sidebar(VIEW_ID_ANALYTICS, false);
+    state.select_plugin_view(VIEW_ID_CORE_CHAT);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.is_plugin_pinned_in_sidebar(VIEW_ID_ANALYTICS));
+    assert!(find_visible_exact_text_bounds(&app, "Analytics").is_none());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn recursive_subagent_sidebar_tree_expands_collapses_and_selects_nested_children() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-subagent-tree-v070");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let root_id: String = state.get_active_thread_id().get_untracked();
+    let child_id: String = state.create_child_subagent_thread(
+        &root_id,
+        "planner",
+        "Architect",
+        "task-sub-1",
+        "Draft architecture plan",
+    );
+    let grand_id: String = state.create_child_subagent_thread(
+        &child_id,
+        "auditor",
+        "Verifier",
+        "task-sub-2",
+        "Verify security gates",
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_active_thread_id().get_untracked(), root_id);
+    assert!(find_visible_exact_text_bounds(&app, "+2").is_some());
+    assert!(find_visible_text_bounds(&app, "@planner").is_some());
+    assert!(find_visible_text_bounds(&app, "@auditor").is_some());
+    let collapse_child_lbl: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_HISTORY_COLLAPSE_SUBAGENTS,
+        &[(I18N_PH_COUNT, "1")],
+    );
+    let (_, collapse_child_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, &collapse_child_lbl)
+            .expect("expanded child thread must expose subtree collapse chevron");
+    click_rect_center(&mut app, collapse_child_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_active_thread_id().get_untracked(), root_id);
+    assert!(find_visible_text_bounds(&app, "@planner").is_some());
+    assert!(find_visible_text_bounds(&app, "@auditor").is_none());
+    let collapse_root_lbl: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_HISTORY_COLLAPSE_SUBAGENTS,
+        &[(I18N_PH_COUNT, "2")],
+    );
+    let (_, collapse_root_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, &collapse_root_lbl)
+            .expect("expanded root thread must expose subtree collapse chevron");
+    click_rect_center(&mut app, collapse_root_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "@planner").is_none());
+    assert!(find_visible_text_bounds(&app, "@auditor").is_none());
+    let expand_root_lbl: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_HISTORY_EXPAND_SUBAGENTS,
+        &[(I18N_PH_COUNT, "2")],
+    );
+    let (_, expand_root_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, &expand_root_lbl)
+            .expect("collapsed root thread must expose subtree expand chevron");
+    click_rect_center(&mut app, expand_root_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_active_thread_id().get_untracked(), root_id);
+    assert!(find_visible_text_bounds(&app, "@planner").is_some());
+    assert!(find_visible_text_bounds(&app, "@auditor").is_none());
+    let expand_child_lbl: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_HISTORY_EXPAND_SUBAGENTS,
+        &[(I18N_PH_COUNT, "1")],
+    );
+    let (_, expand_child_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, &expand_child_lbl)
+            .expect("collapsed child thread must expose nested subtree expand chevron");
+    click_rect_center(&mut app, expand_child_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, grand_rect): (NodeId, Rect) = find_visible_text_bounds(&app, "@auditor")
+        .expect("grandchild sub-agent thread must render when child subtree expands");
+    click_rect_center(&mut app, grand_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_active_thread_id().get_untracked(), grand_id);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn route_stack_header_back_chevron_and_lifted_overlays_dismiss_in_order() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-route-back-v070");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SWARM);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.can_go_back());
+    let back_a11y: String = format!("‹ {}", t(AppLocale::En, I18N_KEY_SHELL_BTN_HOME_CHAT));
+    assert!(find_node_id_and_bounds_by_a11y(&app, &back_a11y).is_some());
+    let _: bool = state.get_header_overflow_menu_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state
+        .get_history_context_menu()
+        .set(Some(("thread-1".to_string(), Point::new(40.0, 120.0))));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.handle_system_back_step());
+    assert!(state.get_history_context_menu().get_untracked().is_none());
+    assert!(state.get_header_overflow_menu_open().get_untracked());
+    assert!(state.handle_system_back_step());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.get_header_overflow_menu_open().get_untracked());
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked().as_str(),
+        VIEW_ID_BUILTIN_SWARM
+    );
+    assert!(state.handle_system_back_step());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked().as_str(),
+        VIEW_ID_CORE_PLUGINS
+    );
+    let (_, back_rect): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, &back_a11y)
+        .expect("header back chevron must remain visible while route stack is non-empty");
+    click_rect_center(&mut app, back_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked().as_str(),
+        VIEW_ID_CORE_CHAT
+    );
+    assert!(!state.can_go_back());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn live_reactivity_updates_swarm_skills_explorer_and_locale_without_reload() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-live-reactivity-v070");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SWARM);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, roster_tab_rect): (NodeId, Rect) =
+        find_visible_exact_text_bounds(&app, t(AppLocale::En, I18N_KEY_SWARM_TAB_ROSTER))
+            .expect("swarm panel must expose Roster tab");
+    click_rect_center(&mut app, roster_tab_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "live-worker".to_string(),
+        "Verifier".to_string(),
+        "Live task reactivity smoke".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        false,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let _: AsyncSubAgentTaskRecord = state.subagent_scheduler().spawn_board_task(req);
+    state.bump_subagent_tasks_rev();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "@live-worker").is_some());
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.set_ui_locale(AppLocale::ZhCn);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, t(AppLocale::ZhCn, I18N_KEY_PLUGINS_TITLE)).is_some());
+    state.set_ui_locale(AppLocale::En);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    state.bump_skills_revision();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, t(AppLocale::En, I18N_KEY_SKILLS_TITLE)).is_some());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+fn ux_scene_contains_text(app: &App, needle: &str) -> bool {
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.contains(needle)
+                {
+                    return true;
+                }
+            }
+            false
+        },
+        false,
+    )
+}
+
+fn ux_invoke_click_by_exact_text(app: &App, label: &str) -> bool {
+    let found: Option<(NodeId, EventHandler)> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, EventHandler)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = matches!(node.get_kind(), NodeKind::Text(txt) if txt == label);
+                if !matched {
+                    continue;
+                }
+                let mut cur_opt: Option<NodeId> =
+                    Some(NodeId::new(idx as u32, node.get_generation()));
+                while let Some(cur) = cur_opt {
+                    let Some(cur_node) = tree.get_node(cur) else {
+                        break;
+                    };
+                    if let Some(cb) = cur_node
+                        .get_handlers()
+                        .handler_for(&EventKind::Click(Point::new(0.0, 0.0)))
+                    {
+                        return Some((cur, cb));
+                    }
+                    cur_opt = cur_node.parent_id();
+                }
+            }
+            None
+        },
+        None,
+    );
+    if let Some((target_id, cb)) = found {
+        let ev: Event = Event::new(target_id, EventKind::Click(Point::new(0.0, 0.0)));
+        cb.borrow_mut()(&ev);
+        return true;
+    }
+    false
+}
+
+#[test]
+fn settings_hot_swap_controls_display_effective_version_rollback_and_restore() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-settings-hotswap-v070");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    state.open_settings_tab(0);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_EFFECTIVE_VERSION)
+    ));
+    assert!(!ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_ROLLBACK_WASM)
+    ));
+    assert!(!ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_RESTORE_BUILTIN)
+    ));
+    let mut active_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = active_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.7.0".to_string())
+        .set_latest_version("0.7.1".to_string())
+        .set_full_app_wasm_active(true)
+        .set_sha256_verified(true);
+    let _: bool = state.get_release_update_snapshot().set(active_snap.clone());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.is_guest_hot_swap_active());
+    assert!(state.can_rollback_app_wasm());
+    assert!(ux_scene_contains_text(&app, "v0.7.1 (WASM)"));
+    assert!(ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_ROLLBACK_WASM)
+    ));
+    assert!(ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_RESTORE_BUILTIN)
+    ));
+    assert!(ux_invoke_click_by_exact_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_ROLLBACK_WASM)
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_release_update_snapshot().set(active_snap);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(ux_invoke_click_by_exact_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_RESTORE_BUILTIN)
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!state.is_guest_hot_swap_active());
+    assert!(!ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_UPDATE_RESTORE_BUILTIN)
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn popover_motion_history_subtrees_and_explorer_selection_coverage() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-motion-history-explorer");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: bool = state.get_reduced_motion().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_header_overflow_menu_open().set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_header_overflow_menu_open().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_reduced_motion().set(true);
+    let _: bool = state.get_header_overflow_menu_open().set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_header_overflow_menu_open().set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_reduced_motion().set(false);
+    state.select_plugin_view(VIEW_ID_CORE_CHAT);
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+    let _: FrameStats = app.step_frame().unwrap();
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_reduced_motion().set(true);
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Mcp);
+    let _: FrameStats = app.step_frame().unwrap();
+    state.toggle_chat_inspector_tab(ChatInspectorTab::Mcp);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_reduced_motion().set(false);
+    let root_id: String = state.get_active_thread_id().get_untracked();
+    let child_a: String =
+        state.create_child_subagent_thread(&root_id, "worker-a", "Coder", "t1", "brief 1");
+    let child_b: String =
+        state.create_child_subagent_thread(&child_a, "worker-b", "Verifier", "t2", "brief 2");
+    let child_c: String =
+        state.create_child_subagent_thread(&child_b, "worker-c", "Auditor", "t3", "brief 3");
+    let child_d: String =
+        state.create_child_subagent_thread(&child_c, "worker-d", "Perf", "t4", "brief 4");
+    let _: String =
+        state.create_child_subagent_thread(&child_d, "worker-e", "Deep", "t5", "brief 5");
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.toggle_thread_subtree_expanded(&root_id);
+    state.toggle_thread_subtree_expanded(&child_a);
+    state.toggle_thread_subtree_expanded(&child_b);
+    state.toggle_thread_subtree_expanded(&child_c);
+    state.toggle_thread_subtree_expanded(&child_d);
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.enter_history_multi_select(&root_id);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_history_multi_select().get_untracked());
+    state.exit_history_multi_select();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_right_pane_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_workspace_tree().set(FileTreeNode::default());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_EXPLORER_EMPTY_WORKSPACE)
+    ));
+    state.refresh_workspace_tree();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state
+        .get_tree_filter_query()
+        .set("__zzz_no_match__".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(ux_scene_contains_text(
+        &app,
+        t(AppLocale::En, I18N_KEY_EXPLORER_NO_MATCHES)
+    ));
+    let _: bool = state.get_tree_filter_query().set(String::new());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state
+        .get_selected_file_path()
+        .set(Some("AGENTS.md".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state
+        .get_selected_file_path()
+        .set(Some("src/lib.rs".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_selected_file_path().set(None);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

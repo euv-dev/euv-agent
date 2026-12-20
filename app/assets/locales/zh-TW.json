@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "還原內建版本",
   "settings.upd_btn_open_release": "開啟發行頁",
   "settings.upd_slot_fallback": "目前執行內建模組（未掛載熱更新 WASM）。",
+  "settings.update_effective_version": "目前生效版本",
+  "settings.update_rollback_wasm": "回滾熱更新",
+  "settings.update_restore_builtin": "還原內建版本",
   "shell.upd_downloading": "下載中",
   "shell.upd_verifying": "驗證中",
   "chat.tab_snapshots": "快照",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "請先輸入本機外掛資料夾或 plugin.json 路徑。",
   "plugins.err_empty_json": "請先貼上 plugin.json 清單或點擊一鍵範例範本。",
   "plugins.a11y_locked_core": "{name} 為必要的核心外掛，無法停用",
+  "plugins.pin_sidebar": "在側邊欄顯示",
+  "plugins.pin_sidebar_a11y": "切換是否在側邊欄顯示 {name}",
   "progressive.empty_desc": "掃描 ~/.gemini/config/skills、~/.agents/skills、~/.claude/skills、~/.codex/skills 以及工作區 .agents/skills、AGENTS.md、CLAUDE.md（0 內建）。",
   "progressive.mcp_empty_desc": "掃描工作區 .mcp.json/.cursor/mcp.json/.vscode/mcp.json 以及使用者 ~/.gemini/antigravity/mcp_config.json、~/.claude.json、~/.cursor/mcp.json、~/.codex/config.toml（唯讀）。",
   "progressive.files_header": "技能資源",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "A2A 網址必須以 http:// 或 https:// 開頭並包含有效主機名稱。",
   "runtime_err.a2a_unauthorized": "未授權：缺少 Bearer 權杖或權杖無效。",
   "runtime_err.subagent_no_model": "沒有可用於子代理執行的模型設定檔。",
-  "runtime_err.subagent_not_found": "找不到指定的子代理設定檔。"
+  "runtime_err.subagent_not_found": "找不到指定的子代理設定檔。",
+  "history.expand_subagents": "展開 {count} 個子代理對話",
+  "history.collapse_subagents": "摺疊 {count} 個子代理對話"
 }

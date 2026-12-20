@@ -159,3 +159,46 @@ fn extract_board_mentions_deduplicates_handles_all_and_ignores_code_and_emails()
         ]
     );
 }
+
+#[test]
+fn subagent_dispatch_and_task_record_preserve_parent_child_thread_lineage_and_permission() {
+    let mut req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "worker-1".to_string(),
+        "Reviewer".to_string(),
+        "Audit module".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    assert!(req.try_get_parent_thread_id().is_none());
+    assert!(req.try_get_child_thread_id().is_none());
+    assert!(req.try_get_permission_mode().is_none());
+    let _: &mut SubAgentDispatchRequest = req
+        .set_thread_id("thread-root".to_string())
+        .set_parent_thread_id(Some("thread-root".to_string()))
+        .set_child_thread_id(Some("thread-child-1".to_string()))
+        .set_permission_mode(Some(PermissionMode::Yolo));
+    let req_json: String = to_string(&req).unwrap();
+    let req_back: SubAgentDispatchRequest = from_str(&req_json).unwrap();
+    assert_eq!(req_back.try_get_parent_thread_id(), Some("thread-root"));
+    assert_eq!(req_back.try_get_child_thread_id(), Some("thread-child-1"));
+    assert_eq!(
+        req_back.try_get_permission_mode(),
+        Some(PermissionMode::Yolo)
+    );
+    let mut rec: AsyncSubAgentTaskRecord = AsyncSubAgentTaskRecord::new(
+        "task-9".to_string(),
+        "worker-1".to_string(),
+        "Reviewer".to_string(),
+        "Audit module".to_string(),
+        AsyncSubAgentTaskState::Completed,
+        "2026-12-20T00:00:00Z".to_string(),
+    );
+    let _: &mut AsyncSubAgentTaskRecord = rec
+        .set_parent_thread_id(Some("thread-root".to_string()))
+        .set_child_thread_id(Some("thread-child-1".to_string()));
+    let rec_json: String = to_string(&rec).unwrap();
+    let rec_back: AsyncSubAgentTaskRecord = from_str(&rec_json).unwrap();
+    assert_eq!(rec_back.try_get_parent_thread_id(), Some("thread-root"));
+    assert_eq!(rec_back.try_get_child_thread_id(), Some("thread-child-1"));
+}

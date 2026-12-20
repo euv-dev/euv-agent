@@ -242,6 +242,21 @@ pub struct SubAgentDispatchRequest {
     #[new(skip)]
     #[serde(default)]
     pub(crate) thread_id: String,
+    /// Optional parent conversation thread identifier when spawned beneath an owning thread.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) parent_thread_id: Option<String>,
+    /// Optional dedicated child conversation thread identifier created for this sub-agent session.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) child_thread_id: Option<String>,
+    /// Optional explicit permission mode inherited from the parent thread.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) permission_mode: Option<PermissionMode>,
 }
 
 /// Result summary emitted by a single sub-agent execution turn.
@@ -299,6 +314,16 @@ pub struct AsyncSubAgentTaskRecord {
     #[new(skip)]
     #[serde(default)]
     pub(crate) thread_id: String,
+    /// Optional parent conversation thread identifier when spawned beneath an owning thread.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) parent_thread_id: Option<String>,
+    /// Optional dedicated child conversation thread identifier created for this sub-agent session.
+    #[new(skip)]
+    #[serde(default)]
+    #[get(skip)]
+    pub(crate) child_thread_id: Option<String>,
 }
 
 /// Aggregated outcome returned when waiting on one or more asynchronous sub-agent tasks.

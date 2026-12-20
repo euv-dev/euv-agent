@@ -631,7 +631,12 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
                 on_toggle,
             ));
         }
-        let active_model_id: &str = store.get_active_profile_id().as_str();
+        let thread_model_id: String = st_items.get_active_thread_model_profile_id().get();
+        let active_model_id: &str = if !thread_model_id.is_empty() {
+            thread_model_id.as_str()
+        } else {
+            store.get_active_profile_id().as_str()
+        };
         let model_candidates: Vec<(String, String)> = store
             .get_profiles()
             .iter()
@@ -655,7 +660,7 @@ pub(crate) fn render_command_palette_body(state: &AgentClientState, tokens: Them
             let is_active: bool = pid.as_str() == active_model_id;
             let st_mod: AgentClientState = st_items.clone();
             let on_select = move |_: &Event| {
-                let _: bool = st_mod.select_model_profile(&pid);
+                let _: bool = st_mod.select_thread_model_profile(&pid);
                 st_mod.close_overlay(OverlayLayer::CommandPalette);
             };
             let (pill_text, pill_tone): (&str, EuvTone) = if is_active {

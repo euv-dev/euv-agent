@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "組み込みに戻す",
   "settings.upd_btn_open_release": "リリースを開く",
   "settings.upd_slot_fallback": "組み込みモジュールを実行中（ホットアップデート WASM 未マウント）。",
+  "settings.update_effective_version": "有効バージョン",
+  "settings.update_rollback_wasm": "WASM をロールバック",
+  "settings.update_restore_builtin": "組み込み版に戻す",
   "shell.upd_downloading": "ダウンロード中",
   "shell.upd_verifying": "検証中",
   "chat.tab_snapshots": "スナップショット",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "先にローカルプラグインフォルダまたは plugin.json パスを入力してください。",
   "plugins.err_empty_json": "先に plugin.json マニフェストを貼り付けるか、ワンクリックサンプルを選択してください。",
   "plugins.a11y_locked_core": "{name} は必須コアプラグインのため無効化できません",
+  "plugins.pin_sidebar": "サイドバーに表示",
+  "plugins.pin_sidebar_a11y": "{name} をサイドバーに表示するかどうかを切り替え",
   "progressive.empty_desc": "~/.gemini/config/skills、~/.agents/skills、~/.claude/skills、~/.codex/skills およびワークスペースの .agents/skills、AGENTS.md、CLAUDE.md をスキャンします（内蔵 0）。",
   "progressive.mcp_empty_desc": "ワークスペースの .mcp.json/.cursor/mcp.json/.vscode/mcp.json およびユーザーの ~/.gemini/antigravity/mcp_config.json、~/.claude.json、~/.cursor/mcp.json、~/.codex/config.toml をスキャンします（読み取り専用）。",
   "progressive.files_header": "スキルリソース",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "A2A URL は http:// または https:// で始まり有効なホストを含む必要があります。",
   "runtime_err.a2a_unauthorized": "認証エラー: Bearer トークンが不足しているか無効です。",
   "runtime_err.subagent_no_model": "サブエージェント実行に利用できるモデルプロファイルが設定されていません。",
-  "runtime_err.subagent_not_found": "サブエージェントプロファイルが見つかりません。"
+  "runtime_err.subagent_not_found": "サブエージェントプロファイルが見つかりません。",
+  "history.expand_subagents": "{count} 件のサブエージェントスレッドを展開",
+  "history.collapse_subagents": "{count} 件のサブエージェントスレッドを折りたたむ"
 }

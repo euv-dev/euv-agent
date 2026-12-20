@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "Restaurer l'intégré",
   "settings.upd_btn_open_release": "Ouvrir la version",
   "settings.upd_slot_fallback": "Module intégré actif (aucun WASM dynamique monté).",
+  "settings.update_effective_version": "Version active",
+  "settings.update_rollback_wasm": "Rétablir WASM",
+  "settings.update_restore_builtin": "Restaurer la version intégrée",
   "shell.upd_downloading": "Téléchargement",
   "shell.upd_verifying": "Vérif.",
   "chat.tab_snapshots": "Instantanés",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "Saisissez d'abord un dossier local ou un chemin plugin.json.",
   "plugins.err_empty_json": "Collez d'abord un manifeste plugin.json ou choisissez un modèle exemple.",
   "plugins.a11y_locked_core": "{name} est une extension essentielle et ne peut pas être désactivée",
+  "plugins.pin_sidebar": "Afficher dans la barre latérale",
+  "plugins.pin_sidebar_a11y": "Afficher ou masquer {name} dans la barre latérale",
   "progressive.empty_desc": "Analyse ~/.gemini/config/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills et .agents/skills, AGENTS.md, CLAUDE.md de l'espace (0 intégré).",
   "progressive.mcp_empty_desc": "Analyse .mcp.json/.cursor/mcp.json/.vscode/mcp.json de l'espace et ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml (lecture seule).",
   "progressive.files_header": "RESSOURCES DE COMPÉTENCE",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "L'URL A2A doit commencer par http:// ou https:// et inclure un hôte valide.",
   "runtime_err.a2a_unauthorized": "Non autorisé : jeton Bearer manquant ou invalide.",
   "runtime_err.subagent_no_model": "Aucun profil de modèle configuré pour l'exécution du sous-agent.",
-  "runtime_err.subagent_not_found": "Profil de sous-agent introuvable."
+  "runtime_err.subagent_not_found": "Profil de sous-agent introuvable.",
+  "history.expand_subagents": "Développer {count} fils de sous-agents",
+  "history.collapse_subagents": "Réduire {count} fils de sous-agents"
 }

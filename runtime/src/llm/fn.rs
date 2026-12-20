@@ -1015,11 +1015,16 @@ pub(crate) fn snapshot_live_prompt_state(
         &vision_perms,
         ("", role_tag),
     );
-    let _: AgentCoordinationRole = role;
     #[cfg(not(target_arch = "wasm32"))]
-    let catalog_schemas: Vec<Value> = build_agent_tool_schemas_with_coordination(plugin_tools);
+    let catalog_schemas: Vec<Value> = {
+        let expanded: Vec<ToolDomain> = default_expanded_tool_domains();
+        let (_, _, full_catalog, _): (Vec<Value>, Vec<Value>, Vec<Value>, u64) =
+            select_canonical_tool_schemas(plugin_tools, role, &expanded);
+        full_catalog
+    };
     #[cfg(target_arch = "wasm32")]
     let catalog_schemas: Vec<Value> = {
+        let _: AgentCoordinationRole = role;
         let mut schemas: Vec<Value> = build_web_client_safe_tool_schemas();
         sort_tool_schemas_canonical(&mut schemas);
         schemas

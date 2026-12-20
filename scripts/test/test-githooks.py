@@ -327,6 +327,8 @@ class AgentGitHooksTests(unittest.TestCase):
             f"{repo}-1.2.3-linux-aarch64.tar.gz",
             f"{repo}-1.2.3-web-wasm.tar.gz",
             f"{repo}-1.2.3-dynamic.wasm",
+            f"{repo}-1.2.3-guest.wasm",
+            f"{repo}-1.2.3-guest.wasm.gz",
             f"{repo}-1.2.3.tar.gz",
         ]
         uploaded_assets = [*assets, "SHA256SUMS.txt"]

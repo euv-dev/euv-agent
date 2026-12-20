@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "恢复内置版本",
   "settings.upd_btn_open_release": "打开发布页",
   "settings.upd_slot_fallback": "当前运行内置模块（未挂载热更新 WASM）。",
+  "settings.update_effective_version": "当前生效版本",
+  "settings.update_rollback_wasm": "回滚热更新",
+  "settings.update_restore_builtin": "恢复内置版本",
   "shell.upd_downloading": "下载中",
   "shell.upd_verifying": "校验中",
   "chat.tab_snapshots": "快照",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "请先输入本地插件目录或 plugin.json 路径。",
   "plugins.err_empty_json": "请先粘贴 plugin.json 清单或点击一键示例模板。",
   "plugins.a11y_locked_core": "{name} 是必需的核心插件，无法禁用",
+  "plugins.pin_sidebar": "在侧边栏展示",
+  "plugins.pin_sidebar_a11y": "切换是否在侧边栏展示 {name}",
   "progressive.empty_desc": "扫描 ~/.gemini/config/skills、~/.agents/skills、~/.claude/skills、~/.codex/skills 以及工作区 .agents/skills、AGENTS.md、CLAUDE.md（0 内置）。",
   "progressive.mcp_empty_desc": "扫描工作区 .mcp.json/.cursor/mcp.json/.vscode/mcp.json 以及用户 ~/.gemini/antigravity/mcp_config.json、~/.claude.json、~/.cursor/mcp.json、~/.codex/config.toml（只读）。",
   "progressive.files_header": "技能资源",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "A2A 地址必须以 http:// 或 https:// 开头并包含有效主机名。",
   "runtime_err.a2a_unauthorized": "未授权：缺少 Bearer 令牌或令牌无效。",
   "runtime_err.subagent_no_model": "没有可用于子智能体执行的模型配置。",
-  "runtime_err.subagent_not_found": "未找到指定的子智能体档案。"
+  "runtime_err.subagent_not_found": "未找到指定的子智能体档案。",
+  "history.expand_subagents": "展开 {count} 个子代理对话",
+  "history.collapse_subagents": "折叠 {count} 个子代理对话"
 }

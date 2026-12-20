@@ -1022,6 +1022,178 @@ where
     btn
 }
 
+/// Recursively counts all descendant sub-agent threads beneath `thread_id`, guarding against cycles and depth overflow.
+///
+/// # Arguments
+///
+/// - `&str` - Parent thread identifier whose descendants are counted.
+/// - `&BTreeMap<String, Vec<&ThreadSidebarRowMeta>>` - Map of parent thread id to direct child rows.
+/// - `usize` - Current recursion depth.
+/// - `&mut BTreeSet<String>` - Visited thread identifiers preventing cycles.
+///
+/// # Returns
+///
+/// - `usize` - Total count of reachable descendant threads.
+fn count_thread_descendants(
+    thread_id: &str,
+    children_by_parent: &BTreeMap<String, Vec<&ThreadSidebarRowMeta>>,
+    depth: usize,
+    visited: &mut BTreeSet<String>,
+) -> usize {
+    if depth >= HIST_SUBTREE_MAX_DEPTH {
+        return 0;
+    }
+    let Some(children) = children_by_parent.get(thread_id) else {
+        return 0;
+    };
+    let mut total: usize = 0;
+    for child in children.iter() {
+        let cid: &str = child.get_id().as_str();
+        if !visited.insert(cid.to_string()) {
+            continue;
+        }
+        total = total.saturating_add(1);
+        total = total.saturating_add(count_thread_descendants(
+            cid,
+            children_by_parent,
+            depth.saturating_add(1),
+            visited,
+        ));
+    }
+    total
+}
+
+/// Flattens a root thread and its currently expanded sub-agent descendants in depth-first order.
+///
+/// # Arguments
+///
+/// - `&'a ThreadSidebarRowMeta` - Thread metadata node to emit.
+/// - `usize` - Nesting depth (`0` for root threads).
+/// - `&BTreeMap<String, Vec<&'a ThreadSidebarRowMeta>>` - Map of parent thread id to direct child rows.
+/// - `&BTreeSet<String>` - Currently expanded parent thread identifiers.
+/// - `&mut BTreeSet<String>` - Visited thread identifiers guarding against cycles.
+/// - `&mut Vec<(&'a ThreadSidebarRowMeta, usize, usize, bool)>` - Output list of `(entry, depth, descendant_count, is_expanded)`.
+fn flatten_thread_subtree<'a>(
+    entry: &'a ThreadSidebarRowMeta,
+    depth: usize,
+    children_by_parent: &BTreeMap<String, Vec<&'a ThreadSidebarRowMeta>>,
+    expanded: &BTreeSet<String>,
+    visited: &mut BTreeSet<String>,
+    out: &mut Vec<(&'a ThreadSidebarRowMeta, usize, usize, bool)>,
+) {
+    let tid: &str = entry.get_id().as_str();
+    if !visited.insert(tid.to_string()) {
+        return;
+    }
+    let mut desc_visited: BTreeSet<String> = BTreeSet::new();
+    let _: bool = desc_visited.insert(tid.to_string());
+    let descendant_count: usize =
+        count_thread_descendants(tid, children_by_parent, depth, &mut desc_visited);
+    let is_expanded: bool = descendant_count > 0 && expanded.contains(tid);
+    out.push((entry, depth, descendant_count, is_expanded));
+    if !is_expanded || depth >= HIST_SUBTREE_MAX_DEPTH {
+        return;
+    }
+    if let Some(children) = children_by_parent.get(tid) {
+        for child in children.iter() {
+            flatten_thread_subtree(
+                child,
+                depth.saturating_add(1),
+                children_by_parent,
+                expanded,
+                visited,
+                out,
+            );
+        }
+    }
+}
+
+/// Builds the interactive expand/collapse chevron toggle for a thread with sub-agent children.
+///
+/// # Arguments
+///
+/// - `String` - Thread identifier toggled on click.
+/// - `bool` - Whether the thread subtree is currently expanded.
+/// - `usize` - Total descendant count used for accessible description.
+/// - `Color` - Foreground chevron stroke color.
+/// - `AppLocale` - Active UI locale for accessible expand/collapse copy.
+/// - `ThemeTokens` - Active resolved design tokens.
+/// - `AgentClientState` - Shared reactive client state.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted chevron toggle button node with event bubbling stopped.
+fn build_subtree_toggle_button(
+    thread_id: String,
+    is_expanded: bool,
+    descendant_count: usize,
+    title_fg: Color,
+    locale: AppLocale,
+    tokens: ThemeTokens,
+    state: AgentClientState,
+) -> NodeId {
+    let lp: ThemePalette = tokens.get_palette();
+    let lg: ThemeGeometry = tokens.get_geometry();
+    let radius: f32 = lg.get_radius_sm();
+    let btn_style: Style = style! {
+        Width::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
+        Height::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Flex::Shrink(FlexFactor::None)
+        Paint::Background(COLOR_TRANSPARENT)
+        Paint::Radius(Length::Number(radius))
+        Interact::Cursor(CursorIcon::Pointer)
+        Interact::StopEvent(Toggle::On)
+    };
+    let icon_style: Style = style! {
+        Width::Size(Length::Number(12.0))
+        Height::Size(Length::Number(12.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
+        EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, title_fg);
+    };
+    let tid_click: String = thread_id.clone();
+    let st_click: AgentClientState = state.clone();
+    let count_str: String = descendant_count.to_string();
+    let a11y_key: &str = if is_expanded {
+        I18N_KEY_HISTORY_COLLAPSE_SUBAGENTS
+    } else {
+        I18N_KEY_HISTORY_EXPAND_SUBAGENTS
+    };
+    let a11y_text: String = t_replace(locale, a11y_key, &[(I18N_PH_COUNT, count_str.as_str())]);
+    let btn: NodeId = view! {
+        row {
+            style: btn_style
+            role: A11yRole::Button
+            a11y_label: a11y_text
+            on_click: move |_: &Event| {
+                st_click.toggle_thread_subtree_expanded(&tid_click);
+            }
+            canvas {
+                style: icon_style
+                painter: paint_chevron
+            }
+        }
+    };
+    let hover_bg: Color =
+        ThemeTokens::blend_over(lp.get_foreground().with_alpha(20), lp.get_card());
+    let press_bg: Color =
+        ThemeTokens::blend_over(lp.get_foreground().with_alpha(34), lp.get_card());
+    attach_history_interactive_paint(
+        btn,
+        COLOR_TRANSPARENT,
+        hover_bg,
+        press_bg,
+        Border::new(0.0, COLOR_TRANSPARENT),
+        radius,
+    );
+    btn
+}
+
 /// Mounts the left Codex Conversation History sidebar pane with a focused Threads list, collapsible Tools group, and clear Settings access.
 ///
 /// # Arguments
@@ -1151,23 +1323,43 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             { new_btn }
         }
     };
-    let sec_label_style: Style = style! {
-        Text::Size(Length::Number(11.0))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(pal.get_muted_foreground())
-        Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
+    let hist_loc: AppLocale = state.active_locale_untracked();
+    let locale_ws_head_sig: Signal<AppLocale> = state.get_active_locale();
+    let build_ws_label = move || -> Vec<NodeId> {
+        let ws_loc: AppLocale = locale_ws_head_sig.get();
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let ws_lbl_style: Style = style! {
+            Text::Size(Length::Number(11.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(lp.get_muted_foreground())
+            Space::Padding(Edges::new(SPACE_XS, SPACE_SM, 4.0, SPACE_SM))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let ws_title: &str = t(ws_loc, I18N_KEY_SIDEBAR_WORKSPACE);
+        let lbl: NodeId = view! {
+            text {
+                style: ws_lbl_style
+                { ws_title }
+            }
+        };
+        mark_history_nodes_theme_owned(&[lbl]);
+        vec![lbl]
+    };
+    let sec_ws_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
         Flex::Shrink(FlexFactor::None)
     };
-    let hist_loc: AppLocale = state.active_locale_untracked();
-    let sec_ws_title: &str = t(hist_loc, I18N_KEY_SIDEBAR_WORKSPACE);
     let sec_label_node: NodeId = view! {
-        text {
-            style: sec_label_style
-            { sec_ws_title }
+        column {
+            style: sec_ws_host_style
+            bind_children: build_ws_label
         }
     };
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
     let snaps_nav_sig: Signal<Vec<PluginStatusSnapshot>> = state.get_plugin_snapshots();
+    let prefs_nav_sig: Signal<UserPreferences> = state.get_user_preferences();
     let locale_nav_sig: Signal<AppLocale> = state.get_active_locale();
     let vp_size_sig: Signal<Size> = Context::current().get_viewport_size();
     let vp_nav_sig: Signal<WorkspaceViewportMode> = Signal::new(
@@ -1180,20 +1372,40 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let is_compact: bool = vp_nav_sig.get() == WorkspaceViewportMode::Mobile;
         let active_vid: String = active_vid_sig.get();
         let snaps: Vec<PluginStatusSnapshot> = snaps_nav_sig.get();
+        prefs_nav_sig.track();
+        let mut seen_ids: BTreeSet<String> = BTreeSet::new();
         let mut nav_views: Vec<PluginViewSpec> = Vec::new();
         for snap in snaps.iter() {
             if !snap.get_enabled() {
                 continue;
             }
             for view_spec in snap.get_manifest().get_views().iter() {
-                if view_spec.get_show_in_sidebar() {
+                let vid: &str = view_spec.get_id().as_str();
+                if (vid == VIEW_ID_CORE_CHAT || vid == VIEW_ID_CORE_PLUGINS)
+                    && seen_ids.insert(vid.to_string())
+                {
                     nav_views.push(view_spec.clone());
                 }
             }
         }
+        for pinned_view in st_nav.pinned_sidebar_plugin_views().into_iter() {
+            if seen_ids.insert(pinned_view.get_id().clone()) {
+                nav_views.push(pinned_view);
+            }
+        }
         nav_views.sort_by(|a: &PluginViewSpec, b: &PluginViewSpec| {
-            a.get_order()
-                .cmp(&b.get_order())
+            let rank: fn(&str) -> u8 = |id: &str| -> u8 {
+                if id == VIEW_ID_CORE_CHAT {
+                    0
+                } else if id == VIEW_ID_CORE_PLUGINS {
+                    1
+                } else {
+                    2
+                }
+            };
+            rank(a.get_id().as_str())
+                .cmp(&rank(b.get_id().as_str()))
+                .then_with(|| a.get_order().cmp(&b.get_order()))
                 .then_with(|| a.get_id().cmp(b.get_id()))
         });
         let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_views.len());
@@ -1459,7 +1671,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let timer_list: Rc<Cell<u64>> = Rc::clone(&hold_timer_id);
     let gen_list: Rc<Cell<u64>> = Rc::clone(&hold_gen);
     let thread_list: Rc<RefCell<Option<String>>> = Rc::clone(&hold_thread);
-    let ctx_menu_sig: Signal<Option<(String, Point)>> = Signal::new(None);
+    let ctx_menu_sig: Signal<Option<(String, Point)>> = state.get_history_context_menu();
     let ctx_menu_rendered_tid: Signal<Option<String>> = Signal::new(None);
     let threads_sig: Signal<Vec<AgentConversationThread>> = state.get_threads();
     let active_id_sig: Signal<String> = state.get_active_thread_id();
@@ -1486,7 +1698,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             items
                 .iter()
                 .map(|item: &AgentConversationThread| {
-                    ThreadSidebarRowMeta::new(
+                    let mut meta: ThreadSidebarRowMeta = ThreadSidebarRowMeta::new(
                         item.get_id().clone(),
                         item.get_title().clone(),
                         item.get_updated_at().clone(),
@@ -1494,12 +1706,17 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         item.get_last_run_status(),
                         item.get_last_run_duration_secs(),
                         item.get_execution_target().clone(),
-                    )
+                    );
+                    let _: &mut ThreadSidebarRowMeta = meta
+                        .set_parent_thread_id(item.try_get_parent_thread_id().clone())
+                        .set_subagent_name(item.try_get_subagent_name().clone());
+                    meta
                 })
                 .collect()
         })
     });
     let locale_list_sig: Signal<AppLocale> = state.get_active_locale();
+    let expanded_subtrees_sig: Signal<BTreeSet<String>> = state.get_expanded_thread_subtrees();
     let st_list: AgentClientState = state.clone();
     let build_thread_rows = move || -> Vec<NodeId> {
         let list_loc: AppLocale = locale_list_sig.get();
@@ -1508,6 +1725,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let lg: ThemeGeometry = live_tok.get_geometry();
         let threads: Vec<ThreadSidebarRowMeta> = thread_meta_memo.get();
         let active_id: String = active_id_sig.get();
+        let expanded_subtrees: BTreeSet<String> = expanded_subtrees_sig.get();
         let run_struct: BTreeMap<String, (ThreadRunStatus, usize, String)> = run_struct_memo.get();
         let run_states_snap: BTreeMap<String, ThreadSidebarRuntime> =
             run_states_sig.get_untracked();
@@ -1529,13 +1747,41 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             mark_history_nodes_theme_owned(&[empty_node]);
             return vec![empty_node];
         }
+        let known_ids: BTreeSet<String> = threads
+            .iter()
+            .map(|entry: &ThreadSidebarRowMeta| entry.get_id().clone())
+            .collect();
+        let mut children_by_parent: BTreeMap<String, Vec<&ThreadSidebarRowMeta>> = BTreeMap::new();
+        for entry in threads.iter() {
+            if let Some(pid) = entry.try_get_parent_thread_id()
+                && known_ids.contains(pid.as_str())
+                && pid.as_str() != entry.get_id().as_str()
+            {
+                children_by_parent
+                    .entry(pid.clone())
+                    .or_default()
+                    .push(entry);
+            }
+        }
+        let is_root_thread = |entry: &&ThreadSidebarRowMeta| -> bool {
+            match entry.try_get_parent_thread_id() {
+                Some(pid) => {
+                    !known_ids.contains(pid.as_str()) || pid.as_str() == entry.get_id().as_str()
+                }
+                None => true,
+            }
+        };
         let local_threads: Vec<&ThreadSidebarRowMeta> = threads
             .iter()
-            .filter(|entry: &&ThreadSidebarRowMeta| !entry.get_execution_target().is_remote())
+            .filter(|entry: &&ThreadSidebarRowMeta| {
+                is_root_thread(entry) && !entry.get_execution_target().is_remote()
+            })
             .collect();
         let remote_threads: Vec<&ThreadSidebarRowMeta> = threads
             .iter()
-            .filter(|entry: &&ThreadSidebarRowMeta| entry.get_execution_target().is_remote())
+            .filter(|entry: &&ThreadSidebarRowMeta| {
+                is_root_thread(entry) && entry.get_execution_target().is_remote()
+            })
             .collect();
         let show_split_headers: bool = !remote_threads.is_empty();
         let thread_groups: [(&str, Vec<&ThreadSidebarRowMeta>); 2] = [
@@ -1547,6 +1793,19 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         for (group_title, group_items) in thread_groups.into_iter() {
             if group_items.is_empty() {
                 continue;
+            }
+            let mut flat_items: Vec<(&ThreadSidebarRowMeta, usize, usize, bool)> =
+                Vec::with_capacity(group_items.len());
+            let mut visited: BTreeSet<String> = BTreeSet::new();
+            for root_entry in group_items.iter() {
+                flatten_thread_subtree(
+                    root_entry,
+                    0,
+                    &children_by_parent,
+                    &expanded_subtrees,
+                    &mut visited,
+                    &mut flat_items,
+                );
             }
             if show_split_headers {
                 let grp_header_style: Style = style! {
@@ -1583,7 +1842,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     }
                 });
             }
-            for entry in group_items.into_iter() {
+            for (entry, depth, descendant_count, is_expanded) in flat_items.into_iter() {
                 let is_active: bool = entry.get_id().as_str() == active_id.as_str();
                 let thread_id: String = entry.get_id().clone();
                 let is_selected: bool =
@@ -1712,12 +1971,14 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     Text::Overflow(TextOverflow::Ellipsis)
                     Interact::PointerEvents(PointerEvents::None)
                 };
+                let indent_px: f32 = (depth.min(HIST_SUBTREE_MAX_INDENT_LEVELS) as f32)
+                    * HIST_SUBTREE_INDENT_STEP_PX;
                 let item_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Flex::Direction(FlexDirection::Row)
                     Flex::AlignItems(AlignItems::Center)
-                    Space::Gap(Length::Number(8.0))
-                    Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM))
+                    Space::Gap(Length::Number(6.0))
+                    Space::Padding(Edges::new(6.0, SPACE_SM, 6.0, SPACE_SM + indent_px))
                     Paint::Radius(Length::Number(row_radius))
                     Paint::Background(row_bg)
                     Paint::Border(Border::new(row_border.get_width(), row_border.get_color()))
@@ -1734,8 +1995,18 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     Layout::Overflow(Overflow::Hidden)
                     Interact::PointerEvents(PointerEvents::None)
                 };
-                let title_text: String =
+                let base_title: String =
                     I18nLabels::default_thread_title(list_loc, entry.get_title());
+                let title_text: String = if depth > 0 {
+                    match entry.try_get_subagent_name() {
+                        Some(agent_name) if !agent_name.trim().is_empty() => {
+                            format!("↳ @{agent_name} · {base_title}")
+                        }
+                        _ => format!("↳ {base_title}"),
+                    }
+                } else {
+                    base_title
+                };
                 let remote_pc_name_opt: Option<&str> = entry.get_execution_target().pc_name_ref();
                 let pc_prefix: &str = t(list_loc, I18N_KEY_COMMON_PC_PREFIX);
                 let remote_a11y: String = remote_pc_name_opt
@@ -1806,6 +2077,35 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         }
                     }
                 };
+                if descendant_count > 0 && !is_multi_select {
+                    let count_bg: Color =
+                        ThemeTokens::blend_over(lp.get_primary().with_alpha(26), row_eff_bg);
+                    let count_fg: Color = lp.readable_foreground_with(lp.get_primary(), count_bg);
+                    let count_pill_style: Style = style! {
+                        Flex::Shrink(FlexFactor::None)
+                        Space::Padding(Edges::new(1.0, 5.0, 1.0, 5.0))
+                        Paint::Background(count_bg)
+                        Paint::Radius(Length::Number(999.0))
+                        Text::Size(Length::Number(10.0))
+                        Text::Weight(FontWeight::SemiBold)
+                        Text::Color(count_fg)
+                        Interact::PointerEvents(PointerEvents::None)
+                    };
+                    let count_label: String = format!("+{descendant_count}");
+                    let count_pill: NodeId = view! {
+                        text {
+                            style: count_pill_style
+                            { count_label }
+                        }
+                    };
+                    let ctx_cnt: Context = Context::current();
+                    ctx_cnt.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            tree.append_child(title_row_node, count_pill);
+                        },
+                        (),
+                    );
+                }
                 if !is_multi_select && let Some(badge_node) = badge_opt {
                     let ctx_b: Context = Context::current();
                     ctx_b.get_scene().with_write(
@@ -1815,15 +2115,53 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         (),
                     );
                 }
+                let toggle_opt: Option<NodeId> = if descendant_count > 0 {
+                    Some(build_subtree_toggle_button(
+                        thread_id.clone(),
+                        is_expanded,
+                        descendant_count,
+                        title_fg,
+                        list_loc,
+                        live_tok,
+                        st_list.clone(),
+                    ))
+                } else {
+                    None
+                };
                 let item_node: NodeId = if is_multi_select {
                     let checkbox_node: NodeId = build_history_checkbox(is_selected, lp, lg);
+                    if let Some(toggle_node) = toggle_opt {
+                        view! {
+                            row {
+                                style: item_style
+                                role: A11yRole::Button
+                                a11y_label: item_a11y
+                                on_click: on_select
+                                { checkbox_node }
+                                { toggle_node }
+                                { content_col }
+                            }
+                        }
+                    } else {
+                        view! {
+                            row {
+                                style: item_style
+                                role: A11yRole::Button
+                                a11y_label: item_a11y
+                                on_click: on_select
+                                { checkbox_node }
+                                { content_col }
+                            }
+                        }
+                    }
+                } else if let Some(toggle_node) = toggle_opt {
                     view! {
                         row {
                             style: item_style
                             role: A11yRole::Button
                             a11y_label: item_a11y
                             on_click: on_select
-                            { checkbox_node }
+                            { toggle_node }
                             { content_col }
                         }
                     }
@@ -2122,7 +2460,6 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             Paint::Background(pal.get_card())
             Paint::Border(Border::new(init_geo_ctx.get_border_width(), pal.get_border()))
             Paint::Radius(Length::Number(init_geo_ctx.get_radius_lg()))
-            Paint::Shadow(init_geo_ctx.get_shadow_lg())
             Layout::Overflow(Overflow::Hidden)
         };
         let portal_style: Style = style! {
@@ -2229,8 +2566,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                 .get_mut_paint()
                                 .set_background(Some(lp.get_card()))
                                 .set_border(Border::new(lg.get_border_width(), lp.get_border()))
-                                .set_radius(CornerRadius::all(lg.get_radius_lg()))
-                                .set_shadow(Some(lg.get_shadow_lg()));
+                                .set_radius(CornerRadius::all(lg.get_radius_lg()));
                             tree.mark_dirty(menu_card, DIRTY_PAINT);
                         }
                     },

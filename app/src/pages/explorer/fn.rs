@@ -963,6 +963,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
     let filter_sig: Signal<String> = state.get_tree_filter_query();
     let selected_path_sig: Signal<Option<String>> = state.get_selected_file_path();
     let ws_path_sig: Signal<String> = state.get_workspace_path();
+    let exp_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let st_pane: AgentClientState = state.clone();
     let build_explorer_content = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = theme_sig.get();
@@ -972,7 +973,7 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
         let surface_bg: Color = lp.get_background();
         let vsc: VscodeExplorerPalette =
             VscodeExplorerPalette::eva_defaults(mode).with_surface_bg(surface_bg, mode);
-        let exp_loc: AppLocale = st_pane.active_locale_untracked();
+        let exp_loc: AppLocale = exp_locale_sig.get();
         let st_refresh: AgentClientState = st_pane.clone();
         let on_refresh = move |_: &Event| {
             st_refresh.refresh_workspace_tree();
@@ -1202,12 +1203,22 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 style: hairline_style
             }
         };
+        let mounted_tree_rows: Rc<RefCell<Vec<(String, NodeId)>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let mounted_rows_build: Rc<RefCell<Vec<(String, NodeId)>>> = Rc::clone(&mounted_tree_rows);
+        let mounted_sel_bg: Color = vsc.get_inactive_sel_bg();
+        let prev_sel_path: Rc<RefCell<Option<String>>> =
+            Rc::new(RefCell::new(selected_path_sig.get_untracked()));
+        let prev_sel_build: Rc<RefCell<Option<String>>> = Rc::clone(&prev_sel_path);
         let st_rows: AgentClientState = st_pane.clone();
         let build_tree_rows = move || -> Vec<NodeId> {
             let is_empty_tree: bool = tree_sig.with_ref(|root_node: &FileTreeNode| {
                 root_node.get_name().is_empty() && root_node.get_children().is_empty()
             });
             if is_empty_tree {
+                if let Ok(mut slot) = mounted_rows_build.try_borrow_mut() {
+                    slot.clear();
+                }
                 let empty: NodeId = view! {
                     EuvEmpty {
                         title: t(exp_loc, I18N_KEY_EXPLORER_EMPTY_WORKSPACE).to_string()
@@ -1217,7 +1228,10 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 };
                 return vec![empty];
             }
-            let active_sel: Option<String> = selected_path_sig.get();
+            let active_sel: Option<String> = selected_path_sig.get_untracked();
+            if let Ok(mut prev_slot) = prev_sel_build.try_borrow_mut() {
+                *prev_slot = active_sel.clone();
+            }
             let flat_rows: Vec<CodeTreeVisibleRow> =
                 tree_sig.with_ref(|root_node: &FileTreeNode| {
                     expanded_sig.with_ref(|expanded: &BTreeSet<String>| {
@@ -1227,6 +1241,9 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                     })
                 });
             if flat_rows.is_empty() {
+                if let Ok(mut slot) = mounted_rows_build.try_borrow_mut() {
+                    slot.clear();
+                }
                 let no_match_style: Style = style! {
                     Text::Size(Length::Number(12.0))
                     Text::Color(vsc.get_muted_fg())
@@ -1262,41 +1279,51 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                         .collect()
                 });
             let st_click: AgentClientState = st_rows.clone();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                agent_materialize_embedded_vscode_icons_for_rows(&vscode_rows, mode);
-                let icon_theme: Arc<VscodeIconTheme> = agent_embedded_vscode_icon_theme();
-                VscodeIconTheme::mount_explorer_rows(
-                    &vscode_rows,
-                    active_sel.as_deref(),
-                    mode,
-                    vsc,
-                    icon_theme.as_ref(),
-                    move |path: &str, is_dir: bool| {
-                        if is_dir {
-                            st_click.toggle_tree_dir(path);
-                        } else {
-                            st_click.open_file_preview(path);
-                        }
-                    },
-                )
+            let row_nodes: Vec<NodeId> = {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    agent_materialize_embedded_vscode_icons_for_rows(&vscode_rows, mode);
+                    let icon_theme: Arc<VscodeIconTheme> = agent_embedded_vscode_icon_theme();
+                    VscodeIconTheme::mount_explorer_rows(
+                        &vscode_rows,
+                        active_sel.as_deref(),
+                        mode,
+                        vsc,
+                        icon_theme.as_ref(),
+                        move |path: &str, is_dir: bool| {
+                            if is_dir {
+                                st_click.toggle_tree_dir(path);
+                            } else {
+                                st_click.open_file_preview(path);
+                            }
+                        },
+                    )
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    mount_builtin_explorer_rows(
+                        &vscode_rows,
+                        active_sel.as_deref(),
+                        lp,
+                        vsc,
+                        move |path: &str, is_dir: bool| {
+                            if is_dir {
+                                st_click.toggle_tree_dir(path);
+                            } else {
+                                st_click.open_file_preview(path);
+                            }
+                        },
+                    )
+                }
+            };
+            if let Ok(mut slot) = mounted_rows_build.try_borrow_mut() {
+                slot.clear();
+                slot.reserve(vscode_rows.len().min(row_nodes.len()));
+                for (row_meta, node_id) in vscode_rows.iter().zip(row_nodes.iter().copied()) {
+                    slot.push((row_meta.get_rel_path().clone(), node_id));
+                }
             }
-            #[cfg(target_arch = "wasm32")]
-            {
-                mount_builtin_explorer_rows(
-                    &vscode_rows,
-                    active_sel.as_deref(),
-                    lp,
-                    vsc,
-                    move |path: &str, is_dir: bool| {
-                        if is_dir {
-                            st_click.toggle_tree_dir(path);
-                        } else {
-                            st_click.open_file_preview(path);
-                        }
-                    },
-                )
-            }
+            row_nodes
         };
         let tree_col_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1313,6 +1340,62 @@ pub(crate) fn render_code_tree_pane(state: &AgentClientState, tokens: ThemeToken
                 bind_children: build_tree_rows
             }
         };
+        let ctx_sel: Context = Context::current();
+        let scene_sel: SceneHandle = ctx_sel.get_scene().clone();
+        let rows_sel: Rc<RefCell<Vec<(String, NodeId)>>> = Rc::clone(&mounted_tree_rows);
+        let prev_sel_eff: Rc<RefCell<Option<String>>> = Rc::clone(&prev_sel_path);
+        let (sel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let next_sel: Option<String> = selected_path_sig.get();
+                let old_sel: Option<String> = prev_sel_eff.try_borrow_mut().ok().and_then(
+                    |mut slot: RefMut<'_, Option<String>>| {
+                        let prev: Option<String> = slot.clone();
+                        *slot = next_sel.clone();
+                        prev
+                    },
+                );
+                if old_sel == next_sel {
+                    return;
+                }
+                let Ok(rows_ref) = rows_sel.try_borrow() else {
+                    return;
+                };
+                if rows_ref.is_empty() {
+                    return;
+                }
+                scene_sel.with_write(
+                    |tree: &mut SceneTree| {
+                        for (rel_path, node_id) in rows_ref.iter() {
+                            let was_selected: bool = old_sel.as_deref() == Some(rel_path.as_str());
+                            let is_now_selected: bool =
+                                next_sel.as_deref() == Some(rel_path.as_str());
+                            if was_selected == is_now_selected {
+                                continue;
+                            }
+                            if let Some(scene_node) = tree.get_node_mut(*node_id) {
+                                let bg: Color = if is_now_selected {
+                                    mounted_sel_bg
+                                } else {
+                                    COLOR_TRANSPARENT
+                                };
+                                let _: &mut PaintStyle = scene_node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(bg));
+                                tree.mark_dirty(*node_id, DIRTY_PAINT);
+                            }
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx_sel.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(tree_list, sel_scope);
+            },
+            (),
+        );
         let footer_hairline: NodeId = view! {
             view {
                 style: hairline_style
@@ -1680,7 +1763,14 @@ pub(crate) fn render_code_editor_surface(
     let pal: ThemePalette = init_tok.get_palette();
     let mode_sig: Signal<CodeStageMode> = state.get_code_stage_mode();
     let diff_sig: Signal<Option<FileDiffPayload>> = state.get_latest_diff();
+    let has_diff_changes_memo: Memo<bool> = Memo::new(move || {
+        diff_sig.with_ref(|opt: &Option<FileDiffPayload>| {
+            opt.as_ref()
+                .is_some_and(|d: &FileDiffPayload| d.get_old_text() != d.get_new_text())
+        })
+    });
     let preview_sig: Signal<Option<FilePreviewPayload>> = state.get_file_preview();
+    let stage_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let st_content: AgentClientState = state.clone();
     let st_fallback: AgentClientState = state.clone();
     let body_host_style: Style = style! {
@@ -1710,13 +1800,10 @@ pub(crate) fn render_code_editor_surface(
                 let build_stage_body = move || -> Vec<NodeId> {
                     let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
                     let lp: ThemePalette = live_tok.get_palette();
+                    let stage_loc: AppLocale = stage_locale_sig.get();
                     let active_mode: CodeStageMode = mode_sig.get();
-                    let has_changes: bool = diff_sig
-                        .get()
-                        .as_ref()
-                        .is_some_and(|d: &FileDiffPayload| d.get_old_text() != d.get_new_text());
+                    let has_changes: bool = has_diff_changes_memo.get();
                     let Some(preview) = preview_sig.get() else {
-                        let stage_loc: AppLocale = st_stage.active_locale_untracked();
                         return mount_code_viewer_empty_nodes(
                             &st_stage,
                             live_tok,
@@ -1725,7 +1812,6 @@ pub(crate) fn render_code_editor_surface(
                             t(stage_loc, I18N_KEY_EXPLORER_EMPTY_DESC),
                         );
                     };
-                    let stage_loc: AppLocale = st_stage.active_locale_untracked();
                     if preview.get_language().as_str() == EXP_PREVIEW_BINARY_SENTINEL {
                         let byte_label: String = format_preview_byte_label(preview.get_size_bytes());
                         let desc: String = t_replace(

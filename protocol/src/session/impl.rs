@@ -692,6 +692,24 @@ impl PendingPromptRefresh {
         live_digest: u64,
     ) -> Self {
         let base_fp: &PromptRefreshFingerprints = frozen.get_fingerprints();
+        let is_legacy_unpopulated: bool = base_fp.get_skills_hash() == 0
+            && base_fp.get_mcp_hash() == 0
+            && base_fp.get_plugins_hash() == 0
+            && base_fp.get_persona_hash() == 0
+            && base_fp.get_environment_hash() == 0
+            && base_fp.get_permissions_hash() == 0
+            && base_fp.get_vision_hash() == 0
+            && base_fp.get_memory_hash() == 0
+            && base_fp.get_roles_hash() == 0;
+        if is_legacy_unpopulated {
+            let mut clean: Self = Self::default();
+            let prev_gen: u64 = prev.get_change_gen();
+            let _: &mut Self = clean
+                .set_change_gen(prev_gen)
+                .set_last_notified_gen(prev_gen)
+                .set_live_digest(0);
+            return clean;
+        }
         let added_tools: Vec<String> = live_tool_names
             .difference(frozen.get_frozen_tool_names())
             .cloned()

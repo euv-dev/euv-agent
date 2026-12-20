@@ -104,3 +104,9 @@ pub(crate) const PLACEHOLDER_COMPLETE_MARKER: &str = "{COMPLETE_MARKER}";
 
 /// Placeholder replaced by `GOAL_CANCELLED_MARKER` inside Goal templates.
 pub(crate) const PLACEHOLDER_CANCEL_MARKER: &str = "{CANCEL_MARKER}";
+
+/// Markdown fenced code delimiter skipped when scanning assistant prose for completion or cancellation sentinels.
+pub(crate) const SENTINEL_FENCE_BACKTICK: &str = "```";
+
+/// Alternate tilde fenced code delimiter skipped when scanning assistant prose for completion or cancellation sentinels.
+pub(crate) const SENTINEL_FENCE_TILDE: &str = "~~~";

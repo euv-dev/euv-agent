@@ -817,20 +817,227 @@ where
     )
 }
 
-/// Mounts a persistent square header overflow (`⋯`) button with optional `OutlineSurface` hover background, press feedback, and theme transitions.
+/// Draws a crisp left-pointing chevron vector glyph inside `bounds` for header back navigation.
 ///
 /// # Arguments
 ///
-/// - `&str` - Accessible button label for screen readers and UI automation.
+/// - `Rect` - Target icon canvas bounds.
+/// - `&mut DisplayList` - Destination vector display list.
+/// - `Color` - Stroke ink color.
+fn draw_back_chevron_glyph(bounds: Rect, dl: &mut DisplayList, color: Color) {
+    let w: f32 = bounds.get_width();
+    let h: f32 = bounds.get_height();
+    let cx: f32 = bounds.get_x() + w * 0.5;
+    let cy: f32 = bounds.get_y() + h * 0.5;
+    let dx: f32 = (w * 0.16).clamp(2.5, 4.5);
+    let dy: f32 = (h * 0.28).clamp(4.0, 7.0);
+    let sw: f32 = 1.75;
+    let tip: Point = Point::new(cx - dx, cy);
+    dl.push(DrawCommand::Line {
+        from: Point::new(cx + dx, cy - dy),
+        to: tip,
+        color,
+        width: sw,
+    });
+    dl.push(DrawCommand::Line {
+        from: tip,
+        to: Point::new(cx + dx, cy + dy),
+        color,
+        width: sw,
+    });
+}
+
+/// Mounts the topbar route-history back chevron button honoring desktop top-bar hover invariance.
+///
+/// # Arguments
+///
+/// - `&str` - Accessible button label.
 /// - `f32` - Square button edge size in logical pixels.
-/// - `ThemeTokens` - Initial design tokens.
-/// - `bool` - Whether hovering shifts the button background fill.
-/// - `F` - Click event handler closure.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - Whether hover background tint is permitted (`false` on Desktop PC top-bar).
+/// - `F` - Click callback invoked to pop the route history stack.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted overflow button handle.
+/// - `NodeId` - Mounted back chevron button handle.
 #[must_use]
+fn mount_back_chevron_action_btn<F>(
+    a11y_label: &str,
+    size_px: f32,
+    tokens: ThemeTokens,
+    allow_hover_bg: bool,
+    on_click: F,
+) -> NodeId
+where
+    F: Fn(&Event) + 'static,
+{
+    mount_custom_painted_action_btn(
+        |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
+            let fg: Color = live_tok.get_palette().get_foreground();
+            draw_back_chevron_glyph(bounds, dl, fg);
+        },
+        a11y_label,
+        size_px,
+        tokens,
+        allow_hover_bg,
+        on_click,
+    )
+}
+
+/// Animates the top-right overflow popover card symmetrically using unified `MOTION_STANDARD_SECS` (`300ms`) enter/exit curves without double-fading its parent backdrop portal.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Full-screen dismissal backdrop portal node.
+/// - `NodeId` - Floating overflow popover card node.
+/// - `bool` - `true` to open, `false` to dismiss.
+/// - `bool` - When `true`, settles instantaneously (`0ms`) without scheduling transition frames.
+fn animate_overflow_popover_visibility(
+    tree: &mut SceneTree,
+    backdrop: NodeId,
+    card: NodeId,
+    open: bool,
+    reduced_motion: bool,
+) {
+    let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+    let dirty_all: u16 = dirty_layout | DIRTY_PAINT;
+    if open {
+        tree.cancel_node_transitions(backdrop);
+        tree.cancel_node_transitions(card);
+        if let Some(node) = tree.get_node_mut(backdrop) {
+            let st: &mut Style = node.get_mut_style();
+            let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
+            let _: &mut PaintStyle = st
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::Auto)
+                .set_opacity(1.0)
+                .set_transform(Transform2D::default());
+        }
+        if let Some(node) = tree.get_node_mut(card) {
+            let _: &mut LayoutStyle = node
+                .get_mut_style()
+                .get_mut_layout()
+                .set_display(Display::Flex);
+        }
+        tree.mark_dirty(backdrop, dirty_all);
+        if reduced_motion {
+            snap_node_motion_rest(tree, card);
+            tree.mark_dirty(card, dirty_all);
+            return;
+        }
+        if let Some(node) = tree.get_node_mut(card) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::Auto)
+                .set_opacity(0.0)
+                .set_transform(Transform2D::new(
+                    0.0,
+                    MOTION_POPOVER_OFFSET_Y_PX,
+                    MOTION_POPOVER_FROM_SCALE,
+                    MOTION_POPOVER_FROM_SCALE,
+                    0.0,
+                ));
+            tree.mark_dirty(card, dirty_all);
+        }
+        let card_in: NodeTransition = NodeTransition::for_node(card)
+            .with_duration(MOTION_STANDARD_SECS)
+            .with_easing(MOTION_EASE_ENTER)
+            .with_opacity(0.0, 1.0)
+            .with_offset(
+                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
+                Point::new(0.0, 0.0),
+            )
+            .with_scale(MOTION_POPOVER_FROM_SCALE, 1.0);
+        tree.start_transition(card_in);
+    } else {
+        let was_open: bool = tree
+            .get_node(backdrop)
+            .is_some_and(|n: &SceneNode| n.style_ref().get_layout().get_display() != Display::None);
+        tree.clear_subtree_hover(backdrop);
+        tree.cancel_subtree_transitions(backdrop);
+        if reduced_motion || !was_open {
+            if let Some(node) = tree.get_node_mut(backdrop) {
+                let st: &mut Style = node.get_mut_style();
+                let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+                let _: &mut PaintStyle = st
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(1.0)
+                    .set_transform(Transform2D::default());
+            }
+            if let Some(node) = tree.get_node_mut(card) {
+                let st: &mut Style = node.get_mut_style();
+                let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+                let _: &mut PaintStyle = st
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(1.0)
+                    .set_transform(Transform2D::default());
+            }
+            tree.mark_dirty(backdrop, dirty_all);
+            return;
+        }
+        let (cur_op, cur_tx, cur_ty, cur_sc): (f32, f32, f32, f32) = tree
+            .get_node(card)
+            .map(|n: &SceneNode| {
+                let p: PaintStyle = n.style_ref().get_paint();
+                let tf: Transform2D = p.get_transform();
+                (
+                    p.get_opacity().clamp(0.0, 1.0),
+                    tf.get_translate_x(),
+                    tf.get_translate_y(),
+                    tf.get_scale_x().clamp(0.5, 1.0),
+                )
+            })
+            .unwrap_or((1.0, 0.0, 0.0, 1.0));
+        if let Some(node) = tree.get_node_mut(backdrop) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::None)
+                .set_opacity(1.0);
+            tree.mark_dirty(backdrop, DIRTY_PAINT);
+        }
+        if let Some(node) = tree.get_node_mut(card) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::None);
+            tree.mark_dirty(card, DIRTY_PAINT);
+        }
+        let backdrop_hold: NodeTransition =
+            NodeTransition::fade(backdrop, 1.0, 1.0, MOTION_STANDARD_SECS, true)
+                .with_easing(MOTION_EASE_EXIT);
+        tree.start_transition(backdrop_hold);
+        let card_out: NodeTransition = NodeTransition::for_node(card)
+            .with_duration(MOTION_STANDARD_SECS)
+            .with_easing(MOTION_EASE_EXIT)
+            .with_opacity(cur_op, 0.0)
+            .with_offset(
+                Point::new(cur_tx, cur_ty),
+                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
+            )
+            .with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE)
+            .with_hide_on_complete(true);
+        tree.start_transition(card_out);
+    }
+}
+
+/// Mounts the topbar `...` overflow action button using vector-painted dots with desktop hover invariance.
+///
+/// # Arguments
+///
+/// - `&str` - Accessible button label.
+/// - `f32` - Square button edge size in logical pixels.
+/// - `ThemeTokens` - Active design tokens.
+/// - `bool` - Whether hover/press background fills are enabled.
+/// - `F` - Click callback invoked when activated.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted overflow action button handle.
 fn mount_overflow_action_btn<F>(
     a11y_label: &str,
     size_px: f32,
@@ -1144,7 +1351,6 @@ pub(crate) fn mount_compact_config_modal(
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(init_dialog_radius))
         Layout::Overflow(Overflow::Hidden)
-        Paint::Shadow(geo.get_shadow_lg())
     };
     let mut dismiss_wrap: NodeId = NodeId::default();
     let mut dialog: NodeId = NodeId::default();
@@ -1223,8 +1429,7 @@ pub(crate) fn mount_compact_config_modal(
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(lp.get_card()))
-                            .set_border(Border::new(lg.get_border_width(), lp.get_border()))
-                            .set_shadow(Some(lg.get_shadow_lg()));
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()));
                         tree.mark_dirty(dialog, DIRTY_PAINT);
                     }
                     if let Some(node) = tree.get_node_mut(header_row) {
@@ -1786,7 +1991,6 @@ pub(crate) fn mount_slide_over_drawer(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Layout::Overflow(Overflow::Hidden)
-        Paint::Shadow(geo.get_shadow_lg())
     };
     let portal_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
@@ -2126,8 +2330,7 @@ pub(crate) fn mount_slide_over_drawer(
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(lp.get_card()))
-                            .set_border(Border::new(lg.get_border_width(), lp.get_border()))
-                            .set_shadow(Some(lg.get_shadow_lg()));
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()));
                         tree.mark_dirty(panel, DIRTY_PAINT);
                     }
                     for card_id in [inner_col, hdr_row, grabber].into_iter() {
@@ -2526,7 +2729,6 @@ pub(crate) fn mount_responsive_files_drawer(
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::CornerRadius(init_radius)
         Layout::Overflow(Overflow::Hidden)
-        Paint::Shadow(geo.get_shadow_lg())
     };
     let portal_style: Style = style! {
         if init_mobile { Flex::Direction(FlexDirection::Column) } else { Flex::Direction(FlexDirection::Row) }
@@ -2785,8 +2987,7 @@ pub(crate) fn mount_responsive_files_drawer(
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(lp.get_card()))
-                            .set_border(Border::new(lg.get_border_width(), lp.get_border()))
-                            .set_shadow(Some(lg.get_shadow_lg()));
+                            .set_border(Border::new(lg.get_border_width(), lp.get_border()));
                         tree.mark_dirty(panel, DIRTY_PAINT);
                     }
                     for card_id in [inner_col, hdr_row, handle_bar, side_grabber].into_iter() {
@@ -3078,6 +3279,7 @@ fn navigate_home_to_chat(state: &AgentClientState) {
     let _: bool = state
         .get_mobile_pane()
         .set_if_changed(MobileWorkspacePane::Chat);
+    let _: bool = state.get_route_stack().set_if_changed(Vec::new());
     state.close_overlay(OverlayLayer::TabletHistoryDrawer);
     state.close_overlay(OverlayLayer::MobileFilesDrawer);
     state.close_overlay(OverlayLayer::CodeViewer);
@@ -3587,7 +3789,6 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             Paint::Border(Border::new(opt_border_w, opt_border_col))
             Paint::Radius(Length::Number(lg.get_radius_xl()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(lg.get_shadow_lg())
         };
         let card_node: NodeId = view! {
             column {
@@ -4372,7 +4573,6 @@ fn mount_header_overflow_popover(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
-        Paint::Shadow(geo.get_shadow_lg())
         Layout::Overflow(Overflow::Scroll)
     };
     let portal_style: Style = style! {
@@ -4431,11 +4631,9 @@ fn mount_header_overflow_popover(
             let reduced: bool = is_app_reduced_motion(&st_pop_vis);
             h_open.with_write(
                 |tree: &mut SceneTree| {
-                    if is_open {
-                        animate_popover_enter(tree, backdrop, card_node, reduced);
-                    } else {
-                        animate_popover_exit(tree, backdrop, card_node, reduced);
-                    }
+                    animate_overflow_popover_visibility(
+                        tree, backdrop, card_node, is_open, reduced,
+                    );
                 },
                 (),
             );
@@ -4482,8 +4680,7 @@ fn mount_header_overflow_popover(
                             .get_mut_paint()
                             .set_background(Some(lp.get_card()))
                             .set_border(Border::new(lg.get_border_width(), lp.get_border()))
-                            .set_radius(CornerRadius::all(lg.get_radius_lg()))
-                            .set_shadow(Some(lg.get_shadow_lg()));
+                            .set_radius(CornerRadius::all(lg.get_radius_lg()));
                         tree.mark_dirty(card_node, DIRTY_PAINT);
                     }
                 },
@@ -4766,7 +4963,7 @@ pub(crate) fn mount_workspace_header(
             bind_children: build_yolo_indicator
         }
     };
-    let overflow_open_sig: Signal<bool> = Signal::new(false);
+    let overflow_open_sig: Signal<bool> = state.get_header_overflow_menu_open();
     let st_new_top: AgentClientState = state.clone();
     let on_new_top = move |_: &Event| {
         let _: bool = overflow_open_sig.set_if_changed(false);
@@ -4942,6 +5139,39 @@ pub(crate) fn mount_workspace_header(
             }
         }
     };
+    let route_stack_hdr_sig: Signal<Vec<RouteEntry>> = state.get_route_stack();
+    let st_back_hdr: AgentClientState = state.clone();
+    let build_back_chevron = move || -> Vec<NodeId> {
+        let stack: Vec<RouteEntry> = route_stack_hdr_sig.get();
+        let cur_loc: AppLocale = title_locale_sig.get();
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        if stack.is_empty() {
+            return Vec::new();
+        }
+        let st_pop: AgentClientState = st_back_hdr.clone();
+        let back_label: String = format!("‹ {}", t(cur_loc, I18N_KEY_SHELL_BTN_HOME_CHAT));
+        let back_btn: NodeId = mount_back_chevron_action_btn(
+            &back_label,
+            action_btn_sz,
+            live_tok,
+            allow_topbar_hover_bg,
+            move |_: &Event| {
+                let _: bool = st_pop.pop_route();
+            },
+        );
+        vec![back_btn]
+    };
+    let back_slot_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let back_btn_slot: NodeId = view! {
+        row {
+            style: back_slot_style
+            bind_children: build_back_chevron
+        }
+    };
     let mut left_group: NodeId = NodeId::default();
     let header_row: NodeId = view! {
         row {
@@ -4950,6 +5180,7 @@ pub(crate) fn mount_workspace_header(
                 node_ref: left_group
                 style: left_group_style
                 { history_btn }
+                { back_btn_slot }
                 { brand_node }
             }
             row {
@@ -5214,6 +5445,7 @@ pub(crate) fn mount_center_stage(
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
+    let stage_locale_sig: Signal<AppLocale> = state.get_active_locale();
     let is_compact: bool = vp_mode == WorkspaceViewportMode::Mobile;
     let st_body: AgentClientState = state.clone();
     let ctx: Context = Context::current();
@@ -5225,6 +5457,7 @@ pub(crate) fn mount_center_stage(
         let live_tok: ThemeTokens = if active_vid == VIEW_ID_CORE_CHAT {
             UiThemeState::live_tokens_untracked(init_tok)
         } else {
+            stage_locale_sig.track();
             UiThemeState::use_live_tokens(init_tok)
         };
         let child: NodeId = view! {
@@ -5893,8 +6126,8 @@ fn ensure_double_back_exit_toast(
         Flex::AlignItems(AlignItems::Center)
         Space::Padding(Edges::new(8.0, 16.0, 8.0, 16.0))
         Paint::Background(lp.get_foreground())
+        Paint::Border(Border::new(live_tok.get_geometry().get_border_width(), lp.get_border()))
         Paint::Radius(Length::Number(RADIUS_PILL))
-        Paint::Shadow(live_tok.get_geometry().get_shadow_md())
         Interact::PointerEvents(PointerEvents::None)
     };
     let txt_style: Style = style! {
@@ -6114,14 +6347,22 @@ where
 fn open_drawer_from_edge_swipe(state: &AgentClientState, edge: DrawerSide, viewport_width: f32) {
     let vp_mode: WorkspaceViewportMode = AgentClientState::classify_viewport(viewport_width);
     match edge {
-        DrawerSide::Left => match vp_mode {
-            WorkspaceViewportMode::Desktop => {
-                let _: bool = state.get_left_pane_open().set_if_changed(true);
+        DrawerSide::Left => {
+            if state.get_active_plugin_view_id().get_untracked().as_str() != VIEW_ID_CORE_CHAT
+                && state.can_go_back()
+            {
+                let _: bool = state.pop_route();
+                return;
             }
-            WorkspaceViewportMode::Tablet | WorkspaceViewportMode::Mobile => {
-                state.push_overlay(OverlayLayer::TabletHistoryDrawer);
+            match vp_mode {
+                WorkspaceViewportMode::Desktop => {
+                    let _: bool = state.get_left_pane_open().set_if_changed(true);
+                }
+                WorkspaceViewportMode::Tablet | WorkspaceViewportMode::Mobile => {
+                    state.push_overlay(OverlayLayer::TabletHistoryDrawer);
+                }
             }
-        },
+        }
         DrawerSide::Right => {
             if !state.is_plugin_enabled(PLUGIN_ID_BUILTIN_EXPLORER) {
                 return;
@@ -7188,6 +7429,9 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
                         }
                         MobileWorkspacePane::Chat | MobileWorkspacePane::Tools => {
                             let vid: String = active_vid_m.get();
+                            if vid.as_str() != VIEW_ID_CORE_CHAT {
+                                st_m.get_active_locale().track();
+                            }
                             let cur_tok: ThemeTokens = if vid == VIEW_ID_BUILTIN_TERMINAL {
                                 UiThemeState::use_live_tokens(live_tok)
                             } else {

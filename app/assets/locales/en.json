@@ -726,6 +726,9 @@
   "settings.upd_btn_restore": "Restore Built-in",
   "settings.upd_btn_open_release": "Open Release",
   "settings.upd_slot_fallback": "Running built-in runtime module (no hot-update WASM mounted).",
+  "settings.update_effective_version": "Effective Version",
+  "settings.update_rollback_wasm": "Rollback WASM",
+  "settings.update_restore_builtin": "Restore Built-in",
   "shell.upd_downloading": "Downloading",
   "shell.upd_verifying": "Verifying",
   "chat.tab_snapshots": "Snapshots",
@@ -882,6 +885,8 @@
   "plugins.err_empty_path": "Enter a local plugin folder or plugin.json path first.",
   "plugins.err_empty_json": "Paste a plugin.json manifest or click a 1-click sample template first.",
   "plugins.a11y_locked_core": "{name} is a required core plugin and cannot be disabled",
+  "plugins.pin_sidebar": "Show in Sidebar",
+  "plugins.pin_sidebar_a11y": "Toggle showing {name} in the sidebar",
   "progressive.empty_desc": "Scans ~/.gemini/config/skills, ~/.agents/skills, ~/.claude/skills, ~/.codex/skills, and workspace .agents/skills, AGENTS.md, CLAUDE.md (0 built-ins).",
   "progressive.mcp_empty_desc": "Scans workspace .mcp.json/.cursor/mcp.json/.vscode/mcp.json and user ~/.gemini/antigravity/mcp_config.json, ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml (read-only).",
   "progressive.files_header": "SKILL RESOURCES",
@@ -1818,5 +1823,7 @@
   "runtime_err.a2a_invalid_url": "A2A URL must start with http:// or https:// and include a valid host.",
   "runtime_err.a2a_unauthorized": "Unauthorized: invalid or missing Bearer token.",
   "runtime_err.subagent_no_model": "No configured model provider profile available for sub-agent execution.",
-  "runtime_err.subagent_not_found": "Sub-agent profile not found."
+  "runtime_err.subagent_not_found": "Sub-agent profile not found.",
+  "history.expand_subagents": "Expand {count} sub-agent threads",
+  "history.collapse_subagents": "Collapse {count} sub-agent threads"
 }

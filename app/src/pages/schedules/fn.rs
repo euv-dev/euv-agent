@@ -193,9 +193,7 @@ fn mount_policy_selector_group(
     };
     let wrap_style: Style = style! {
         Width::Size(Length::Percent(100.0))
-        Flex::Grow(FlexFactor::One)
-        Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(0.0))
+        Flex::Shrink(FlexFactor::None)
         Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
@@ -807,7 +805,7 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
     let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = live_tok.get_palette();
     let geo: ThemeGeometry = live_tok.get_geometry();
-    let creator_open: Signal<bool> = Signal::new(false);
+    let creator_open: Signal<bool> = state.get_schedule_creator_open();
     let form_notice: Signal<String> = Signal::new(String::new());
     let timeout_idx_sig: Signal<usize> = Signal::new(SCHED_DEFAULT_TIMEOUT_PRESET_IDX);
     let overlap_idx_sig: Signal<usize> = Signal::new(SCHED_DEFAULT_OVERLAP_PRESET_IDX);

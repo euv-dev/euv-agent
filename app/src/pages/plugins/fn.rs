@@ -771,7 +771,6 @@ fn mount_dynamic_import_studio(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(card_radius))
-        Paint::Shadow(geo.get_shadow_xs())
     };
     let divider: NodeId = view! {
         EuvDivider {
@@ -1028,7 +1027,71 @@ fn mount_plugin_card(
             launchable && vid != VIEW_ID_CORE_PLUGINS && vid != VIEW_ID_CORE_CHAT
         })
         .map(|v: &PluginViewSpec| v.get_id().clone());
+    let mut pin_row_opt: Option<NodeId> = None;
     if is_enabled && let Some(target_view_id) = first_nav_view {
+        let pin_view_id: String = target_view_id.clone();
+        let pin_checked: Signal<bool> =
+            Signal::new(state.is_plugin_pinned_in_sidebar(&pin_view_id));
+        let pin_switch: NodeId = view! {
+            EuvSwitch {
+                checked: pin_checked
+                label: String::new()
+                tokens: tokens
+            }
+        };
+        let st_pin: AgentClientState = state.clone();
+        let pin_vid_eff: String = pin_view_id.clone();
+        let (pin_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let want_pin: bool = pin_checked.get();
+                if st_pin.is_plugin_pinned_in_sidebar(&pin_vid_eff) != want_pin {
+                    st_pin.set_plugin_pinned_in_sidebar(&pin_vid_eff, want_pin);
+                }
+            })
+        });
+        let pin_lbl_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(pal.get_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+        };
+        let pin_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let pin_a11y: String = format!(
+            "{} — {}",
+            t(loc, I18N_KEY_PLUGINS_PIN_SIDEBAR_A11Y),
+            localized_name
+        );
+        let pin_row_node: NodeId = view! {
+            row {
+                style: pin_row_style
+                role: A11yRole::Group
+                a11y_label: pin_a11y
+                text {
+                    style: pin_lbl_style
+                    { t(loc, I18N_KEY_PLUGINS_PIN_SIDEBAR) }
+                }
+                { pin_switch }
+            }
+        };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(pin_row_node, pin_scope);
+            },
+            (),
+        );
+        pin_row_opt = Some(pin_row_node);
         let st_open: AgentClientState = state.clone();
         let on_open = move |_: &Event| {
             st_open.select_plugin_view(&target_view_id);
@@ -1125,6 +1188,14 @@ fn mount_plugin_card(
             { chips_row }
         }
     };
+    if let Some(pin_row_node) = pin_row_opt {
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.append_child(card, pin_row_node);
+            },
+            (),
+        );
+    }
     if !action_btns.is_empty() {
         let footer_div: NodeId = view! {
             EuvDivider {
@@ -1381,6 +1452,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
     let filter_tab_sig: Signal<usize> = state.get_plugin_filter_tab();
     let search_sig: Signal<String> = state.get_plugin_search_query();
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
+    let loc_cards_sig: Signal<AppLocale> = state.get_active_locale();
     let st_cards: AgentClientState = state.clone();
     let build_cards = move || -> Vec<NodeId> {
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
@@ -1391,7 +1463,7 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
         let font_scale: f32 = 1.0;
         let tab_idx: usize = filter_tab_sig.get();
         let query_lower: String = search_sig.get().trim().to_lowercase();
-        let filter_loc: AppLocale = st_cards.active_locale_untracked();
+        let filter_loc: AppLocale = loc_cards_sig.get();
         let list: Vec<PluginStatusSnapshot> = snaps_sig.get();
         let mut nodes: Vec<NodeId> = Vec::with_capacity(list.len());
         for snap in list.iter() {
@@ -1409,11 +1481,10 @@ pub(crate) fn render_plugins_panel(state: &AgentClientState, tokens: ThemeTokens
             ));
         }
         if nodes.is_empty() {
-            let empty_loc: AppLocale = st_cards.active_locale_untracked();
             let empty_node: NodeId = view! {
                 EuvEmpty {
-                    title: t(empty_loc, I18N_KEY_PLUGINS_EMPTY_TITLE).to_string()
-                    description: t(empty_loc, I18N_KEY_PLUGINS_EMPTY_DESC).to_string()
+                    title: t(filter_loc, I18N_KEY_PLUGINS_EMPTY_TITLE).to_string()
+                    description: t(filter_loc, I18N_KEY_PLUGINS_EMPTY_DESC).to_string()
                     tokens: cur_tok
                 }
             };

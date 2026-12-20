@@ -1439,7 +1439,6 @@ where
             Paint::Background(pal.get_card())
             Paint::Border(Border::new(card_border.get_width(), card_border.get_color()))
             Paint::Radius(Length::Number(card_radius))
-            Paint::Shadow(geo.get_shadow_sm())
             Interact::Cursor(CursorIcon::Pointer)
         }
     } else {
@@ -1457,7 +1456,6 @@ where
             Paint::Background(pal.get_card())
             Paint::Border(Border::new(card_border.get_width(), card_border.get_color()))
             Paint::Radius(Length::Number(card_radius))
-            Paint::Shadow(geo.get_shadow_sm())
             Interact::Cursor(CursorIcon::Pointer)
         }
     };
@@ -4241,7 +4239,6 @@ fn mount_call_record_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(card_radius))
-        Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
     };
     let card_node: NodeId = view! {
@@ -4652,7 +4649,6 @@ fn mount_reasoning_card(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(card_radius))
-        Paint::Shadow(geo.get_shadow_sm())
         Flex::Shrink(FlexFactor::None)
     };
     let card_node: NodeId = view! {
@@ -6407,18 +6403,25 @@ pub(crate) fn build_session_call_topology_for_state(
     let live_calls_sig: Signal<Vec<AgentCallRecord>> = state.get_streaming_call_records();
     let swarm_sig: Signal<SwarmBoardSnapshot> = state.get_swarm_board_snapshot();
     let a2a_sig: Signal<Vec<A2aPeerProfile>> = state.get_a2a_peers();
+    let active_thread_id: String = state.get_active_thread_id().get();
+    let _active_thread_model_id: String = state.get_active_thread_model_profile_id().get();
     let active_model: String = state
-        .get_model_store()
-        .with_ref(|store: &ModelConfigStore| {
-            store
-                .active_profile()
-                .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-                .unwrap_or_default()
+        .resolve_thread_model_profile(&active_thread_id)
+        .map(|p: ModelProviderProfile| p.get_model_id().clone())
+        .unwrap_or_else(|| {
+            state
+                .get_model_store()
+                .with_ref(|store: &ModelConfigStore| {
+                    store
+                        .active_profile()
+                        .map(|p: &ModelProviderProfile| p.get_model_id().clone())
+                        .unwrap_or_default()
+                })
         });
     let active_target: ThreadExecutionTarget = state.get_active_thread_target().get();
-    let active_thread_id: String = state.get_active_thread_id().get();
     let loc: AppLocale = state.get_active_locale().get();
     state.get_progressive_state().track();
+    state.get_subagent_tasks_rev().track();
     records_sig.with_ref(|records: &Vec<AgentCallRecord>| {
         live_calls_sig.with_ref(|live_calls: &Vec<AgentCallRecord>| {
             swarm_sig.with_ref(|swarm_snap: &SwarmBoardSnapshot| {
@@ -9431,7 +9434,6 @@ fn mount_composer_plus_menu(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_md()))
-        Paint::Shadow(geo.get_shadow_md())
         Layout::Overflow(Overflow::Hidden)
         Height::Min(Length::Number(0.0))
         Flex::Shrink(FlexFactor::One)
@@ -9650,7 +9652,12 @@ fn mount_composer_model_picker_menu(
     let geo: ThemeGeometry = tokens.get_geometry();
     let loc: AppLocale = state.active_locale_untracked();
     let store: ModelConfigStore = state.get_model_store().get_untracked();
-    let active_id: &str = store.get_active_profile_id().as_str();
+    let thread_active_id: String = state.get_active_thread_model_profile_id().get_untracked();
+    let active_id: &str = if !thread_active_id.is_empty() {
+        thread_active_id.as_str()
+    } else {
+        store.get_active_profile_id().as_str()
+    };
     let row_h: f32 = if is_compact {
         CHAT_MODEL_PICKER_ROW_MOBILE_PX
     } else {
@@ -9695,7 +9702,7 @@ fn mount_composer_model_picker_menu(
                 tokens,
                 Rc::new(move || {
                     let _: bool = picker_open_sig.set_if_changed(false);
-                    let _: bool = st_pick.select_model_profile(&pid);
+                    let _: bool = st_pick.select_thread_model_profile(&pid);
                 }),
             ));
         }
@@ -9729,7 +9736,6 @@ fn mount_composer_model_picker_menu(
         Paint::Background(pal.get_card())
         Paint::Border(Border::new(border_w, pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_md()))
-        Paint::Shadow(geo.get_shadow_md())
         Layout::Overflow(Overflow::Hidden)
         Flex::Shrink(FlexFactor::One)
     };
@@ -11638,7 +11644,6 @@ pub(crate) fn render_chat_panel(
             Paint::Background(lp.get_card())
             Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
             Paint::Radius(Length::Number(lg.get_radius_md()))
-            Paint::Shadow(lg.get_shadow_md())
             Layout::Overflow(Overflow::Hidden)
             Flex::Shrink(FlexFactor::One)
         };
@@ -12487,6 +12492,7 @@ pub(crate) fn render_chat_panel(
     let build_composer_slot = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let _store: ModelConfigStore = store_sig.get();
+        let _thread_model_id: String = st_composer.get_active_thread_model_profile_id().get();
         let labels: Vec<String> = st_composer.composer_model_labels();
         let init_idx: usize =
             st_composer.get_selected_model_idx().get_untracked() % labels.len().max(1);
@@ -12583,7 +12589,7 @@ pub(crate) fn render_chat_panel(
                                 let _: bool = slash_selected_idx.set_if_changed(next);
                                 return;
                             }
-                            KeyCode::Escape => {
+                            KeyCode::Escape | KeyCode::Back => {
                                 let _: bool = slash_dismissed_sig.set_if_changed(true);
                                 return;
                             }
@@ -13701,54 +13707,14 @@ pub(crate) fn render_chat_panel(
                     }
                     let has_inspector_content: bool = has_remote_bar || has_popover;
                     if popover_changed {
-                        if has_popover {
-                            if let Some(node) = tree.get_node_mut(inspector_host) {
-                                let st_mut: &mut Style = node.get_mut_style();
-                                let _: &mut LayoutStyle =
-                                    st_mut.get_mut_layout().set_display(Display::Flex);
-                                let _: &mut PaintStyle = st_mut
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(1.0);
-                                tree.cancel_node_transitions(inspector_host);
-                                tree.mark_dirty(inspector_host, dirty_all);
-                            }
-                            animate_reveal_section(tree, inspector_popover_host, reduced_opt);
-                        } else {
-                            animate_reveal_exit(tree, inspector_popover_host, reduced_opt);
-                            if !has_remote_bar {
-                                if reduced_opt {
-                                    if let Some(node) = tree.get_node_mut(inspector_host) {
-                                        let st_mut: &mut Style = node.get_mut_style();
-                                        let _: &mut LayoutStyle =
-                                            st_mut.get_mut_layout().set_display(Display::None);
-                                        let _: &mut PaintStyle = st_mut
-                                            .get_mut_paint()
-                                            .set_pointer_events(PointerEvents::None);
-                                        tree.mark_dirty(inspector_host, dirty_all);
-                                    }
-                                } else {
-                                    if let Some(node) = tree.get_node_mut(inspector_host) {
-                                        let _: &mut PaintStyle = node
-                                            .get_mut_style()
-                                            .get_mut_paint()
-                                            .set_pointer_events(PointerEvents::None);
-                                        tree.mark_dirty(inspector_host, DIRTY_PAINT);
-                                    }
-                                    tree.cancel_node_transitions(inspector_host);
-                                    tree.start_transition(
-                                        NodeTransition::fade(
-                                            inspector_host,
-                                            1.0,
-                                            0.0,
-                                            MOTION_REVEAL_SECS,
-                                            true,
-                                        )
-                                        .with_easing(MOTION_EASE_EXIT),
-                                    );
-                                }
-                            }
-                        }
+                        animate_top_inspector_popover(
+                            tree,
+                            inspector_host,
+                            inspector_popover_host,
+                            has_popover,
+                            has_remote_bar,
+                            reduced_opt,
+                        );
                     } else if let Some(node) = tree.get_node_mut(inspector_host)
                         && has_inspector_content
                     {
@@ -14495,10 +14461,18 @@ pub(crate) fn render_chat_panel(
         Effect::new(move || {
             let idx: usize = model_idx_sig.get();
             let store: ModelConfigStore = st_model_watch.get_model_store().get_untracked();
+            let current_thread_pid: String = st_model_watch
+                .get_active_thread_model_profile_id()
+                .get_untracked();
+            let effective_pid: &str = if !current_thread_pid.is_empty() {
+                current_thread_pid.as_str()
+            } else {
+                store.get_active_profile_id().as_str()
+            };
             if let Some(chosen) = store.get_profiles().get(idx)
-                && chosen.get_id().as_str() != store.get_active_profile_id().as_str()
+                && chosen.get_id().as_str() != effective_pid
             {
-                let _: bool = st_model_watch.select_model_profile(chosen.get_id());
+                let _: bool = st_model_watch.select_thread_model_profile(chosen.get_id());
             }
         })
     });
@@ -14509,6 +14483,153 @@ pub(crate) fn render_chat_panel(
         (),
     );
     root
+}
+
+/// Animates the top-anchored detached Chat inspector popover symmetrically using unified `MOTION_STANDARD_SECS` (`300ms`) enter/exit transitions without double-fading `inspector_host`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Outer floating inspector portal container (`inspector_host`).
+/// - `NodeId` - Inner detached inspector popover surface (`inspector_popover_host`).
+/// - `bool` - `true` when opening the popover, `false` when closing.
+/// - `bool` - Whether the remote execution strip remains visible inside `inspector_host`.
+/// - `bool` - When `true`, settles instantaneously (`0ms`) without scheduling animation frames.
+fn animate_top_inspector_popover(
+    tree: &mut SceneTree,
+    inspector_host: NodeId,
+    inspector_popover_host: NodeId,
+    open: bool,
+    has_remote_bar: bool,
+    reduced_motion: bool,
+) {
+    let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+    let dirty_all: u16 = dirty_layout | DIRTY_PAINT;
+    if open {
+        tree.cancel_node_transitions(inspector_host);
+        tree.cancel_node_transitions(inspector_popover_host);
+        if let Some(node) = tree.get_node_mut(inspector_host) {
+            let st_mut: &mut Style = node.get_mut_style();
+            let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(Display::Flex);
+            let _: &mut PaintStyle = st_mut
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::Auto)
+                .set_opacity(1.0)
+                .set_transform(Transform2D::default());
+            tree.mark_dirty(inspector_host, dirty_all);
+        }
+        if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+            let st_mut: &mut Style = node.get_mut_style();
+            let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(Display::Flex);
+            let _: &mut PaintStyle = st_mut
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::Auto);
+        }
+        if reduced_motion {
+            snap_node_motion_rest(tree, inspector_popover_host);
+            tree.mark_dirty(inspector_popover_host, dirty_all);
+            return;
+        }
+        if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_opacity(0.0)
+                .set_transform(Transform2D::new(
+                    0.0,
+                    MOTION_POPOVER_OFFSET_Y_PX,
+                    MOTION_POPOVER_FROM_SCALE,
+                    MOTION_POPOVER_FROM_SCALE,
+                    0.0,
+                ));
+            tree.mark_dirty(inspector_popover_host, dirty_all);
+        }
+        let pop_in: NodeTransition = NodeTransition::for_node(inspector_popover_host)
+            .with_duration(MOTION_STANDARD_SECS)
+            .with_easing(MOTION_EASE_ENTER)
+            .with_opacity(0.0, 1.0)
+            .with_offset(
+                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
+                Point::new(0.0, 0.0),
+            )
+            .with_scale(MOTION_POPOVER_FROM_SCALE, 1.0);
+        tree.start_transition(pop_in);
+    } else {
+        let was_open: bool = tree
+            .get_node(inspector_popover_host)
+            .is_some_and(|n: &SceneNode| n.style_ref().get_layout().get_display() != Display::None);
+        tree.clear_subtree_hover(inspector_popover_host);
+        tree.cancel_node_transitions(inspector_popover_host);
+        tree.cancel_node_transitions(inspector_host);
+        if reduced_motion || !was_open {
+            if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+                let st_mut: &mut Style = node.get_mut_style();
+                let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(Display::None);
+                let _: &mut PaintStyle = st_mut
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(1.0)
+                    .set_transform(Transform2D::default());
+                tree.mark_dirty(inspector_popover_host, dirty_all);
+            }
+            if !has_remote_bar && let Some(node) = tree.get_node_mut(inspector_host) {
+                let st_mut: &mut Style = node.get_mut_style();
+                let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(Display::None);
+                let _: &mut PaintStyle = st_mut
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(1.0)
+                    .set_transform(Transform2D::default());
+                tree.mark_dirty(inspector_host, dirty_all);
+            }
+            return;
+        }
+        let (cur_op, cur_tx, cur_ty, cur_sc): (f32, f32, f32, f32) = tree
+            .get_node(inspector_popover_host)
+            .map(|n: &SceneNode| {
+                let p: PaintStyle = n.style_ref().get_paint();
+                let tf: Transform2D = p.get_transform();
+                (
+                    p.get_opacity().clamp(0.0, 1.0),
+                    tf.get_translate_x(),
+                    tf.get_translate_y(),
+                    tf.get_scale_x().clamp(0.5, 1.0),
+                )
+            })
+            .unwrap_or((1.0, 0.0, 0.0, 1.0));
+        if let Some(node) = tree.get_node_mut(inspector_popover_host) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::None);
+            tree.mark_dirty(inspector_popover_host, DIRTY_PAINT);
+        }
+        let pop_out: NodeTransition = NodeTransition::for_node(inspector_popover_host)
+            .with_duration(MOTION_STANDARD_SECS)
+            .with_easing(MOTION_EASE_EXIT)
+            .with_opacity(cur_op, 0.0)
+            .with_offset(
+                Point::new(cur_tx, cur_ty),
+                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
+            )
+            .with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE)
+            .with_hide_on_complete(true);
+        tree.start_transition(pop_out);
+        if !has_remote_bar {
+            if let Some(node) = tree.get_node_mut(inspector_host) {
+                let _: &mut PaintStyle = node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(1.0);
+                tree.mark_dirty(inspector_host, DIRTY_PAINT);
+            }
+            let host_hold: NodeTransition =
+                NodeTransition::fade(inspector_host, 1.0, 1.0, MOTION_STANDARD_SECS, true)
+                    .with_easing(MOTION_EASE_EXIT);
+            tree.start_transition(host_hold);
+        }
+    }
 }
 
 /// Renders the fullscreen 2D-scrollable live Agent Call Topology viewer overlay backing [`TopologyFullscreenModal`].

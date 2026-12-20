@@ -986,7 +986,6 @@ fn mount_voice_call_hd_logo(
         Layout::Overflow(Overflow::Hidden)
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
-        Paint::Shadow(geo.get_shadow_md())
     };
     let img_style: Style = style! {
         Width::Size(Length::Number(inner_px))
@@ -2838,7 +2837,6 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(pal.get_card())
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-                Paint::Shadow(geo.get_shadow_lg())
             };
             let item_row: NodeId = view! {
                 row {

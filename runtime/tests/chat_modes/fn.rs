@@ -300,3 +300,41 @@ fn goal_loop_evaluator_handles_complete_cancelled_auto_audit_and_limit() {
         GoalTurnDecision::Cancelled
     );
 }
+
+#[test]
+fn swarm_and_goal_sentinel_evaluation_ignores_code_quoted_cancel_and_prefers_final_complete() {
+    let engine: SwarmBoardEngine = SwarmBoardEngine::create();
+    let _: SwarmBoardSnapshot = engine.start_swarm("Sentinel Test", "Verify sentinel precedence");
+    let _: u64 = engine.add_worker("coder", "Coder", "Implement");
+    let _: u64 = engine.post_message("coder", "[done] Finished");
+    let done_snap: SwarmBoardSnapshot = engine.snapshot();
+    let quoted_reply: String = concat!(
+        "We handled `<!-- SWARM_CANCELLED -->` properly.\n",
+        "```markdown\n",
+        "<!-- SWARM_CANCELLED -->\n",
+        "```\n",
+        "All verification passed.\n",
+        "<!-- SWARM_COMPLETE -->"
+    )
+    .to_string();
+    assert_eq!(
+        SwarmBoardEngine::evaluate_swarm_turn_output(&quoted_reply, &done_snap, 0),
+        GoalTurnDecision::Complete
+    );
+    let goal_quoted: String = concat!(
+        "Note: only emit `<!-- GOAL_CANCELLED -->` if impossible.\n",
+        "All checks verified.\n",
+        "<!-- GOAL_COMPLETE -->"
+    )
+    .to_string();
+    assert_eq!(
+        GoalLoopEvaluator::evaluate_goal_turn_output(&goal_quoted, 1, 5),
+        GoalTurnDecision::Complete
+    );
+    let only_quoted_cancel: String =
+        "Docs mention `<!-- SWARM_CANCELLED -->` in inline code.".to_string();
+    assert!(matches!(
+        SwarmBoardEngine::evaluate_swarm_turn_output(&only_quoted_cancel, &done_snap, 0),
+        GoalTurnDecision::ContinueWithAudit(_)
+    ));
+}

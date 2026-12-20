@@ -1142,3 +1142,74 @@ impl SwarmSession {
         starter_subagent_template(kind)
     }
 }
+
+/// Optional thread-lineage and permission accessors for [`SubAgentDispatchRequest`].
+impl SubAgentDispatchRequest {
+    /// Returns the optional parent conversation thread identifier when spawned beneath a thread.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Parent thread identifier if configured.
+    #[must_use]
+    pub fn try_get_parent_thread_id(&self) -> Option<&str> {
+        let Self {
+            parent_thread_id, ..
+        } = self;
+        parent_thread_id.as_deref()
+    }
+
+    /// Returns the optional dedicated child conversation thread identifier assigned to this sub-agent.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Child thread identifier if configured.
+    #[must_use]
+    pub fn try_get_child_thread_id(&self) -> Option<&str> {
+        let Self {
+            child_thread_id, ..
+        } = self;
+        child_thread_id.as_deref()
+    }
+
+    /// Returns the optional explicit permission mode inherited from the parent thread.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PermissionMode>` - Explicit inherited permission mode if provided.
+    #[must_use]
+    pub fn try_get_permission_mode(&self) -> Option<PermissionMode> {
+        let Self {
+            permission_mode, ..
+        } = self;
+        *permission_mode
+    }
+}
+
+/// Optional thread-lineage accessors for [`AsyncSubAgentTaskRecord`].
+impl AsyncSubAgentTaskRecord {
+    /// Returns the optional parent conversation thread identifier when spawned beneath a thread.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Parent thread identifier if recorded.
+    #[must_use]
+    pub fn try_get_parent_thread_id(&self) -> Option<&str> {
+        let Self {
+            parent_thread_id, ..
+        } = self;
+        parent_thread_id.as_deref()
+    }
+
+    /// Returns the optional dedicated child conversation thread identifier created for this task.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Child thread identifier if recorded.
+    #[must_use]
+    pub fn try_get_child_thread_id(&self) -> Option<&str> {
+        let Self {
+            child_thread_id, ..
+        } = self;
+        child_thread_id.as_deref()
+    }
+}

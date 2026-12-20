@@ -450,11 +450,14 @@ impl GoalLoopEvaluator {
         iteration: u32,
         max_iterations: u32,
     ) -> GoalTurnDecision {
-        if assistant_text.contains(GOAL_CANCELLED_MARKER) {
-            return GoalTurnDecision::Cancelled;
-        }
-        if assistant_text.contains(GOAL_COMPLETE_MARKER) {
-            return GoalTurnDecision::Complete;
+        match resolve_sentinel_decision(
+            assistant_text,
+            &[GOAL_COMPLETE_MARKER],
+            &[GOAL_CANCELLED_MARKER],
+        ) {
+            Some(true) => return GoalTurnDecision::Complete,
+            Some(false) => return GoalTurnDecision::Cancelled,
+            None => {}
         }
         if max_iterations == 0 {
             let next_iter: u32 = iteration.saturating_add(1);
@@ -540,9 +543,12 @@ impl SwarmBoardEngine {
         snapshot: &SwarmBoardSnapshot,
         active_subagents: usize,
     ) -> GoalTurnDecision {
-        if assistant_text.contains(SWARM_CANCELLED_MARKER)
-            || assistant_text.contains(GOAL_CANCELLED_MARKER)
-        {
+        let sentinel: Option<bool> = resolve_sentinel_decision(
+            assistant_text,
+            &[SWARM_COMPLETE_MARKER, GOAL_COMPLETE_MARKER],
+            &[SWARM_CANCELLED_MARKER, GOAL_CANCELLED_MARKER],
+        );
+        if sentinel == Some(false) {
             return GoalTurnDecision::Cancelled;
         }
         let working_count: usize = snapshot
@@ -550,9 +556,7 @@ impl SwarmBoardEngine {
             .iter()
             .filter(|w: &&SwarmWorkerEntry| w.get_state() == SwarmWorkerState::Working)
             .count();
-        let has_complete_sentinel: bool = assistant_text.contains(SWARM_COMPLETE_MARKER)
-            || assistant_text.contains(GOAL_COMPLETE_MARKER);
-        if has_complete_sentinel && working_count == 0 && active_subagents == 0 {
+        if sentinel == Some(true) && working_count == 0 && active_subagents == 0 {
             return GoalTurnDecision::Complete;
         }
         let prompt: String = SWARM_CONTINUATION_PROMPT_TEMPLATE

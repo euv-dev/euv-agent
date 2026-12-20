@@ -1333,6 +1333,177 @@ pub(crate) fn spawn_macos_avfoundation_ffmpeg(
     Err(format_macos_avfoundation_failure(&last_err))
 }
 
+/// Parses `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` stderr output into deduplicated Windows DirectShow `"audio=<DeviceName>"` selectors.
+///
+/// # Arguments
+///
+/// - `&str` - Captured stderr output from `ffmpeg -f dshow -list_devices true -i dummy`.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered deduplicated DirectShow `"audio=..."` input selectors.
+#[cfg(any(test, target_os = "windows"))]
+#[must_use]
+pub(crate) fn parse_dshow_audio_device_candidates(listing: &str) -> Vec<String> {
+    let mut in_audio_section: bool = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in listing.lines() {
+        let lower: String = line.to_ascii_lowercase();
+        if lower.contains(VOICE_DSHOW_AUDIO_HDR) {
+            in_audio_section = true;
+            continue;
+        }
+        if lower.contains(VOICE_DSHOW_VIDEO_HDR) {
+            in_audio_section = false;
+            continue;
+        }
+        let tagged_audio: bool = lower.contains(VOICE_DSHOW_AUDIO_TAG);
+        if !in_audio_section && !tagged_audio {
+            continue;
+        }
+        let Some(first_quote) = line.find('"') else {
+            continue;
+        };
+        let rest: &str = &line[first_quote + 1..];
+        let Some(second_quote) = rest.find('"') else {
+            continue;
+        };
+        let dev_name: &str = rest[..second_quote].trim();
+        if dev_name.is_empty() || dev_name.starts_with('@') {
+            continue;
+        }
+        let selector: String = format!("{VOICE_DSHOW_INPUT_PREFIX}{dev_name}");
+        if !out.iter().any(|existing: &String| existing == &selector) {
+            out.push(selector);
+        }
+    }
+    out
+}
+
+/// Probes live Windows DirectShow audio capture devices via `ffmpeg -list_devices true -f dshow -i dummy`.
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved `ffmpeg` binary path.
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, String>` - Enumerated `"audio=..."` selectors or diagnostic error.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+fn probe_windows_dshow_audio_inputs(ffmpeg_bin: &Path) -> Result<Vec<String>, String> {
+    let mut child: Child = Command::new(ffmpeg_bin)
+        .arg(VOICE_FFMPEG_ARG_HIDE_BANNER)
+        .arg(VOICE_FFMPEG_ARG_LIST_DEVICES)
+        .arg(VOICE_FFMPEG_VAL_TRUE)
+        .arg("-f")
+        .arg(VOICE_FFMPEG_FMT_WIN)
+        .arg("-i")
+        .arg(VOICE_DSHOW_DUMMY_INPUT)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err: io::Error| format_runner_spawn_error(VOICE_CMD_FFMPEG, &err))?;
+    let mut stderr_pipe: Option<ChildStderr> = child.stderr.take();
+    let deadline: Instant = Instant::now() + Duration::from_millis(VOICE_FFMPEG_LIST_TIMEOUT_MS);
+    let mut exited: bool = false;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                exited = true;
+                break;
+            }
+            Ok(None) => voice_sleep(Duration::from_millis(VOICE_FFMPEG_LIST_POLL_MS)),
+            Err(err) => {
+                let _: Result<(), io::Error> = child.kill();
+                let _: Result<ExitStatus, io::Error> = child.wait();
+                return Err(format!("try_wait failed: {err}"));
+            }
+        }
+    }
+    if !exited {
+        let _: Result<(), io::Error> = child.kill();
+        let _: Result<ExitStatus, io::Error> = child.wait();
+        return Err(ERR_VOICE_WINDOWS_NO_MIC.to_string());
+    }
+    let mut stderr_buf: Vec<u8> = Vec::new();
+    if let Some(ref mut pipe) = stderr_pipe {
+        let _: Result<usize, io::Error> = pipe.read_to_end(&mut stderr_buf);
+    }
+    let stderr_text: String = String::from_utf8_lossy(&stderr_buf).into_owned();
+    let candidates: Vec<String> = parse_dshow_audio_device_candidates(&stderr_text);
+    if candidates.is_empty() {
+        Err(ERR_VOICE_WINDOWS_NO_MIC.to_string())
+    } else {
+        Ok(candidates)
+    }
+}
+
+/// Spawns `ffmpeg` on Windows using live DirectShow audio device enumeration instead of the unsupported `audio=default` alias.
+///
+/// # Arguments
+///
+/// - `&Path` - Resolved `ffmpeg` binary path.
+/// - `Option<&Path>` - Optional destination WAV file path (`None` streams 16 kHz mono `s16le` PCM to `pipe:1`).
+///
+/// # Returns
+///
+/// - `Result<Child, String>` - Verified running `ffmpeg` child process or actionable error diagnostic.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+pub(crate) fn spawn_windows_dshow_ffmpeg(
+    ffmpeg_bin: &Path,
+    out_wav: Option<&Path>,
+) -> Result<Child, String> {
+    let candidates: Vec<String> = probe_windows_dshow_audio_inputs(ffmpeg_bin)?;
+    let overwrite_output: bool = out_wav.is_some();
+    let prefix_args: Vec<&'static str> = build_ffmpeg_capture_prefix_args(overwrite_output, true);
+    let mut last_err: String = String::new();
+    for candidate in candidates.iter() {
+        let mut cmd: Command = Command::new(ffmpeg_bin);
+        let _: &mut Command = cmd
+            .args(&prefix_args)
+            .arg("-f")
+            .arg(VOICE_FFMPEG_FMT_WIN)
+            .arg("-i")
+            .arg(candidate)
+            .arg("-ac")
+            .arg("1")
+            .arg("-ar")
+            .arg(VOICE_FFMPEG_RATE_16K);
+        if let Some(wav_path) = out_wav {
+            let _: &mut Command = cmd
+                .arg("-acodec")
+                .arg(VOICE_FFMPEG_CODEC_PCM16)
+                .arg(wav_path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null());
+        } else {
+            let _: &mut Command = cmd
+                .arg("-f")
+                .arg(VOICE_FFMPEG_VAL_S16LE)
+                .arg(VOICE_FFMPEG_VAL_PIPE1)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped());
+        }
+        match cmd.stderr(Stdio::piped()).spawn() {
+            Ok(mut child) => match verify_recorder_child_started(&mut child) {
+                Ok(()) => return Ok(child),
+                Err(err) => {
+                    last_err = format!("ffmpeg ({VOICE_FFMPEG_FMT_WIN} {candidate}): {err}");
+                }
+            },
+            Err(err) => {
+                return Err(format_runner_spawn_error(VOICE_CMD_FFMPEG, &err));
+            }
+        }
+    }
+    if last_err.is_empty() {
+        Err(ERR_VOICE_WINDOWS_NO_MIC.to_string())
+    } else {
+        Err(last_err)
+    }
+}
+
 /// Verifies that a newly spawned microphone capture child remains alive past initial device/permission setup, returning collected stderr on immediate exit.
 ///
 /// # Arguments
@@ -2539,15 +2710,19 @@ pub(crate) fn spawn_mic_recorder(
                 last_failure = Some(err);
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        match spawn_windows_dshow_ffmpeg(&ffmpeg_bin, Some(out_wav)) {
+            Ok(child) => return Ok((child, VOICE_RECORDER_KIND_FFMPEG)),
+            Err(err) => {
+                last_failure = Some(err);
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             #[cfg(target_os = "linux")]
             let (fmt, input): (&str, String) =
                 (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
-            #[cfg(target_os = "windows")]
-            let (fmt, input): (&str, String) =
-                (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            #[cfg(not(target_os = "linux"))]
             let (fmt, input): (&str, String) = (
                 VOICE_FFMPEG_FMT_FALLBACK,
                 VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
@@ -2739,15 +2914,19 @@ pub(crate) fn spawn_low_latency_ffmpeg_pcm_stream() -> Result<Child, String> {
                 last_failure = Some(err);
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        match spawn_windows_dshow_ffmpeg(&ffmpeg_bin, None) {
+            Ok(child) => return Ok(child),
+            Err(err) => {
+                last_failure = Some(err);
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             #[cfg(target_os = "linux")]
             let (fmt, input): (&str, String) =
                 (VOICE_FFMPEG_FMT_LINUX, VOICE_FFMPEG_INPUT_LINUX.to_string());
-            #[cfg(target_os = "windows")]
-            let (fmt, input): (&str, String) =
-                (VOICE_FFMPEG_FMT_WIN, VOICE_FFMPEG_INPUT_WIN.to_string());
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            #[cfg(not(target_os = "linux"))]
             let (fmt, input): (&str, String) = (
                 VOICE_FFMPEG_FMT_FALLBACK,
                 VOICE_FFMPEG_INPUT_FALLBACK.to_string(),
@@ -3327,4 +3506,97 @@ pub(crate) fn has_native_stt_transcribe_hook() -> bool {
         .is_some_and(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
             guard.stt_transcribe_hook.is_some()
         })
+}
+
+/// Registers pluggable native live 16 kHz mono PCM microphone capture hooks (`AVAudioEngine` on iOS / `AudioRecord` on Android).
+///
+/// # Arguments
+///
+/// - `Option<NativeMicPcmStartHook>` - Optional callback starting live PCM capture.
+/// - `Option<NativeMicPcmReadHook>` - Optional callback reading up to `max_samples` live PCM samples.
+/// - `Option<NativeMicPcmStopHook>` - Optional callback stopping live PCM capture.
+pub(crate) fn register_native_mic_pcm_hooks(
+    start_hook: Option<NativeMicPcmStartHook>,
+    read_hook: Option<NativeMicPcmReadHook>,
+    stop_hook: Option<NativeMicPcmStopHook>,
+) {
+    let lock: &RwLock<NativeVoiceBridgeHooks> =
+        NATIVE_VOICE_BRIDGE_HOOKS.get_or_init(|| RwLock::new(NativeVoiceBridgeHooks::default()));
+    if let Some(mut guard) = try_safe_rwlock_write(lock) {
+        guard.mic_pcm_start_hook = start_hook;
+        guard.mic_pcm_read_hook = read_hook;
+        guard.mic_pcm_stop_hook = stop_hook;
+    }
+}
+
+/// Returns `true` when complete native live PCM microphone capture hooks (`start` + `read`) are registered.
+///
+/// # Returns
+///
+/// - `bool` - `true` when native live PCM capture is available.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn has_native_mic_pcm_hook() -> bool {
+    NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .is_some_and(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.mic_pcm_start_hook.is_some() && guard.mic_pcm_read_hook.is_some()
+        })
+}
+
+/// Starts native live PCM microphone capture via the registered host hook.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when capture started or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_mic_pcm_start_hook() -> Result<(), String> {
+    let Some(hook) = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.mic_pcm_start_hook.clone()
+        })
+    else {
+        return Err(ERR_VOICE_NATIVE_PCM_HOOK_MISSING.to_string());
+    };
+    hook()
+}
+
+/// Reads one frame of up to `max_samples` live 16 kHz mono signed-16-bit PCM samples from the registered host hook.
+///
+/// # Arguments
+///
+/// - `usize` - Maximum number of 16-bit PCM samples requested.
+///
+/// # Returns
+///
+/// - `Result<Vec<i16>, String>` - Decoded PCM samples or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_mic_pcm_read_hook(max_samples: usize) -> Result<Vec<i16>, String> {
+    let Some(hook) = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.mic_pcm_read_hook.clone()
+        })
+    else {
+        return Err(ERR_VOICE_NATIVE_PCM_HOOK_MISSING.to_string());
+    };
+    hook(max_samples)
+}
+
+/// Stops native live PCM microphone capture via the registered host hook if installed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn invoke_native_mic_pcm_stop_hook() {
+    let hook_opt: Option<NativeMicPcmStopHook> = NATIVE_VOICE_BRIDGE_HOOKS
+        .get()
+        .and_then(|lock: &RwLock<NativeVoiceBridgeHooks>| lock.try_read().ok())
+        .and_then(|guard: RwLockReadGuard<'_, NativeVoiceBridgeHooks>| {
+            guard.mic_pcm_stop_hook.clone()
+        });
+    if let Some(hook) = hook_opt {
+        hook();
+    }
 }

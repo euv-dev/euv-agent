@@ -970,6 +970,12 @@ pub const MOBILE_DOWNLOAD_FRAME_THROTTLE_MS: u64 = 200;
 /// Accessible label for the header download-progress pill shown during active release updates.
 pub const SHELL_BTN_UPDATE_PROGRESS_A11Y: &str = "Update download progress";
 
+/// Compile-time override version injected via `EUV_BUILD_VERSION` when packaging releases.
+pub(crate) const AGENT_BUILD_VERSION_OVERRIDE: Option<&str> = option_env!("EUV_BUILD_VERSION");
+
+/// Compile-time package version derived from `CARGO_PKG_VERSION`.
+pub(crate) const AGENT_CARGO_PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Canonical syntax-highlighting language for shell script previews.
 pub(crate) const FILE_LANG_BASH: &str = "bash";
 
@@ -1291,6 +1297,21 @@ pub(crate) const TKEY_OUTPUT_LEVEL: &str = "output_level";
 /// JSON field key `prompt_snapshot` inside `threads.json`.
 pub(crate) const TKEY_PROMPT_SNAPSHOT: &str = "prompt_snapshot";
 
+/// JSON field key `parent_thread_id` inside `threads.json`.
+pub(crate) const TKEY_PARENT_THREAD_ID: &str = "parent_thread_id";
+
+/// JSON field key `subagent_task_id` inside `threads.json`.
+pub(crate) const TKEY_SUBAGENT_TASK_ID: &str = "subagent_task_id";
+
+/// JSON field key `subagent_name` inside `threads.json`.
+pub(crate) const TKEY_SUBAGENT_NAME: &str = "subagent_name";
+
+/// Maximum bounded depth of the navigation [`RouteEntry`] history stack for System Back popping.
+pub(crate) const ROUTE_STACK_MAX_DEPTH: usize = 32;
+
+/// Maximum recursive traversal depth cap when cascading sub-agent thread hierarchy operations.
+pub(crate) const SUBAGENT_TREE_MAX_DEPTH: usize = 16;
+
 /// Markdown body prefix identifying sub-agent completion reports that must never expose Regenerate.
 pub(crate) const SUBAGENT_REPORT_BODY_PREFIX: &str = "**Sub-agent";
 
@@ -1571,3 +1592,12 @@ pub(crate) const SB_MODE_CONFIRM_FLAG: &str = "--confirm";
 
 /// Dynamic action identifier emitted by interactive controls inside hot-updated `.wasm` widgets.
 pub(crate) const DYNAMIC_ACTION_WASM_INTERACT: &str = "wasm_interact";
+
+/// JSON field key indicating whether a client control takeover switched the visible center view.
+pub(crate) const TKEY_SWITCHED: &str = "switched";
+
+/// Concise status token emitted in parent-thread sub-agent completion handover messages on success.
+pub(crate) const SUBAGENT_HANDOVER_STATUS_COMPLETED: &str = "completed";
+
+/// Concise status token emitted in parent-thread sub-agent completion handover messages on failure.
+pub(crate) const SUBAGENT_HANDOVER_STATUS_FAILED: &str = "failed";

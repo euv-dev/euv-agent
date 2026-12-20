@@ -31,6 +31,8 @@ impl PersistentRawPcmPlayer {
             generation: 0,
             #[cfg(not(target_arch = "wasm32"))]
             playing_until: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            bound_output_route: detect_active_audio_output_route().to_u8(),
         };
         Self {
             inner: Arc::new(RwLock::new(inner)),
@@ -49,8 +51,10 @@ impl PersistentRawPcmPlayer {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn ensure_warm(&self, sample_rate_hz: u32) -> Result<(), String> {
         let target_sr: u32 = sample_rate_hz.max(8_000);
+        let active_route: u8 = detect_active_audio_output_route().to_u8();
         let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
         let alive_same_rate: bool = guard.sample_rate_hz == target_sr
+            && guard.bound_output_route == active_route
             && guard.stdin.is_some()
             && guard
                 .child
@@ -65,6 +69,7 @@ impl PersistentRawPcmPlayer {
         guard.child = Some(child);
         guard.stdin = stdin_pipe;
         guard.sample_rate_hz = target_sr;
+        guard.bound_output_route = active_route;
         Ok(())
     }
 
@@ -99,9 +104,11 @@ impl PersistentRawPcmPlayer {
             return Ok(());
         }
         let target_sr: u32 = sample_rate_hz.max(8_000);
+        let active_route: u8 = detect_active_audio_output_route().to_u8();
         let (mut stdin_pipe, gen_id): (ChildStdin, u64) = {
             let mut guard: RwLockWriteGuard<'_, PersistentRawPcmSinkInner> = self.write_inner();
             let alive_same_rate: bool = guard.sample_rate_hz == target_sr
+                && guard.bound_output_route == active_route
                 && guard.stdin.is_some()
                 && guard
                     .child
@@ -114,6 +121,7 @@ impl PersistentRawPcmPlayer {
                 guard.child = Some(child);
                 guard.stdin = pipe;
                 guard.sample_rate_hz = target_sr;
+                guard.bound_output_route = active_route;
             }
             let Some(pipe) = guard.stdin.take() else {
                 return Err(ERR_VOICE_NO_PLAYER.to_string());
@@ -136,6 +144,7 @@ impl PersistentRawPcmPlayer {
                 let pipe: Option<ChildStdin> = child.stdin.take();
                 guard.child = Some(child);
                 guard.sample_rate_hz = target_sr;
+                guard.bound_output_route = active_route;
                 (pipe, guard.generation)
             };
             if let Some(mut pipe) = respawn_pipe {

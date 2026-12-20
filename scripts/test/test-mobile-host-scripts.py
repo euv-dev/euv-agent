@@ -223,6 +223,20 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn("ios_http_download_handler", ios_lib)
             self.assertIn("boxed.state.flush_persistent_state_for_lifecycle();", ios_lib)
             self.assertIn("else if tag == 4 || tag == 5 || tag == 6", ios_lib)
+            self.assertIn("register_platform_audio_output_route_hooks_str(", ios_lib)
+            self.assertIn("register_native_mic_pcm_hooks(", ios_lib)
+            self.assertIn("euv_agent_ios_mic_pcm_start", main_m)
+            self.assertIn("euv_agent_ios_has_external_headset_route", main_m)
+            self.assertIn("SFSpeechAudioBufferRecognitionRequest", main_m)
+            self.assertIn("AVAudioSessionRouteChangeReasonNewDeviceAvailable", main_m)
+            self.assertIn("register_platform_audio_output_route_hooks_str(", host_lib)
+            self.assertIn("register_native_mic_pcm_hooks(", host_lib)
+            self.assertIn("AudioAttributes.USAGE_MEDIA", activity)
+            self.assertIn("startAndroidLivePcmCapture", activity)
+            self.assertIn("readAndroidLivePcmFrame", activity)
+            self.assertIn("runAndroidLiveMicSpeechRecognizerOnce", activity)
+            self.assertIn("startAndroidLivePcmCapture", bridge)
+            self.assertIn("readAndroidLivePcmFrame", bridge)
 
 
 if __name__ == "__main__":

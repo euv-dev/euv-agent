@@ -823,18 +823,29 @@ impl AgentClientState {
         );
         let sandbox_engine: SandboxEngine = SandboxEngine::new(initial_sb_policy);
         engine.set_sandbox_engine(sandbox_engine.clone());
-        let release_version: String = option_env!("EUV_BUILD_VERSION")
+        let release_version: String = AGENT_BUILD_VERSION_OVERRIDE
             .map(str::trim)
             .filter(|ver: &&str| !ver.is_empty())
-            .unwrap_or(env!("CARGO_PKG_VERSION"))
+            .unwrap_or(AGENT_CARGO_PKG_VERSION)
             .trim()
             .to_string();
-        let release_ctrl: ReleaseUpdateController =
+        let initial_updater_dir: PathBuf =
+            PathBuf::from(&initial_data_dir_display).join(UPDATER_DOWNLOAD_SUBDIR);
+        let guest_hot_swap: GuestHotSwapManagerSlot = Rc::new(RefCell::new(
+            GuestHotSwapManager::new(GuestRuntimeConfig::default())
+                .with_persistence(GuestPersistenceStore::new(initial_updater_dir)),
+        ));
+        let mut release_ctrl: ReleaseUpdateController =
             ReleaseUpdateController::new(AGENT_RELEASE_REPO_SLUG.to_string(), release_version);
+        release_ctrl.bind_guest_hot_swap(Rc::clone(&guest_hot_swap));
         let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
             Signal::new(release_ctrl.snapshot());
         #[cfg(not(target_arch = "wasm32"))]
         let (remote_mirror_tx, remote_mirror_rx_raw): RemoteMirrorChannel = channel();
+        let init_active_model_profile_id: String = initial_model_store
+            .active_profile()
+            .map(|p: &ModelProviderProfile| p.get_id().clone())
+            .unwrap_or_default();
         let client: Self = Self {
             theme,
             settings_modal_open: Signal::new(false),
@@ -1119,7 +1130,10 @@ impl AgentClientState {
             active_orchestrator_checkpoint_id: Rc::new(RefCell::new(None)),
             active_orchestrator_checkpoint_json: Rc::new(RefCell::new(None)),
             release_updater: Rc::new(RefCell::new(release_ctrl)),
+            guest_hot_swap,
             release_update_snapshot,
+            active_llm_stream_handle: Signal::new(0),
+            active_voice_call_stream_handle: Signal::new(0),
             wasm_dynamic_manager: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             last_download_frame_pump: Rc::new(Cell::new(None)),
@@ -1135,14 +1149,33 @@ impl AgentClientState {
             pending_subagent_billing: Arc::new(RwLock::new(Vec::new())),
             #[cfg(not(target_arch = "wasm32"))]
             in_flight_async_compactions: Rc::new(RefCell::new(BTreeMap::new())),
+            active_thread_model_profile_id: Signal::new(init_active_model_profile_id),
+            route_stack: Signal::new(Vec::new()),
+            header_overflow_menu_open: Signal::new(false),
+            history_context_menu: Signal::new(None),
+            sandbox_pending_confirm: Signal::new(None),
+            skill_conflict_dialog: Signal::new(None),
+            schedule_creator_open: Signal::new(false),
+            plugin_voice_cfg_open: Signal::new(false),
+            plugin_record_open: Signal::new(false),
+            dynamic_modal_open: Signal::new(false),
+            expanded_thread_subtrees: Signal::new(BTreeSet::new()),
+            subagent_tasks_rev: Signal::new(0),
+            skills_revision: Signal::new(0),
         };
         client.set_release_update_download_dir(
             client
                 .active_persistent_data_dir()
                 .join(UPDATER_DOWNLOAD_SUBDIR),
         );
+        let _: bool = client.restore_persisted_app_wasm();
         client.refresh_active_thread_snapshots();
-        client.capture_active_session_isolation();
+        let boot_active_id: String = client.get_active_thread_id().get_untracked();
+        let boot_threads: Vec<AgentConversationThread> = client.get_threads().get_untracked();
+        let boot_active_thread: Option<&AgentConversationThread> = boot_threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == boot_active_id.as_str());
+        client.restore_session_isolation(&boot_active_id, boot_active_thread);
         client.sync_voice_engine_fallback_credentials();
         client.sync_pc_bridge_active_model();
         client.sync_shared_config_export();
@@ -1640,29 +1673,10 @@ impl AgentClientState {
         let permission_mode: PermissionMode = thread_opt
             .and_then(|t: &AgentConversationThread| t.try_get_permission_mode())
             .unwrap_or_else(|| nsd.get_default_permission_mode());
-        let tier3_model: Option<String> = thread_opt
-            .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone())
-            .or_else(|| {
-                iso_opt
-                    .as_ref()
-                    .and_then(|i: &ThreadSessionIsolation| i.try_get_model_profile_id().clone())
-            })
-            .filter(|s: &String| !s.trim().is_empty());
-        let tier2_model: Option<String> = {
-            let raw: &str = nsd.get_default_model_profile_id().trim();
-            if raw.is_empty() {
-                None
-            } else {
-                Some(raw.to_string())
-            }
-        };
-        let tier1_model: String = self
-            .get_model_store()
-            .get_untracked()
-            .active_profile()
-            .map(|p: &ModelProviderProfile| p.get_id().clone())
+        let model_profile_id: String = self
+            .resolve_thread_model_profile(thread_id)
+            .map(|p: ModelProviderProfile| p.get_id().clone())
             .unwrap_or_default();
-        let model_profile_id: String = tier3_model.or(tier2_model).unwrap_or(tier1_model);
         let output_level: ChatOutputLevel = thread_opt
             .and_then(|t: &AgentConversationThread| t.try_get_output_level())
             .or_else(|| {
@@ -1681,6 +1695,176 @@ impl AgentClientState {
             output_level,
             execution_target,
         }
+    }
+
+    /// Resolves the validated effective [`ModelProviderProfile`] for `thread_id` following strict 3-tier fallback (`Tier 3 Per-Thread > Tier 2 NewSessionDefaults > Tier 1 Global Default > First Profile`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ModelProviderProfile>` - Existing model profile from [`ModelConfigStore`], or `None` when no profiles are configured.
+    #[must_use]
+    pub fn resolve_thread_model_profile(&self, thread_id: &str) -> Option<ModelProviderProfile> {
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let profiles: &[ModelProviderProfile] = store.get_profiles().as_slice();
+        if profiles.is_empty() {
+            return None;
+        }
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let thread_opt: Option<&AgentConversationThread> = threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id);
+        let iso_model: Option<String> = {
+            let Self {
+                session_isolations, ..
+            } = self;
+            session_isolations
+                .borrow()
+                .get(thread_id)
+                .and_then(|i: &ThreadSessionIsolation| i.try_get_model_profile_id().clone())
+                .filter(|s: &String| !s.trim().is_empty())
+        };
+        let tier3_model: Option<String> = thread_opt
+            .and_then(|t: &AgentConversationThread| t.try_get_model_profile_id().clone())
+            .filter(|s: &String| !s.trim().is_empty())
+            .or(iso_model);
+        if let Some(pid) = tier3_model
+            && let Some(found) = profiles
+                .iter()
+                .find(|p: &&ModelProviderProfile| p.get_id().eq_ignore_ascii_case(pid.trim()))
+        {
+            return Some(found.clone());
+        }
+        let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
+        let tier2_raw: &str = prefs
+            .get_new_session_defaults()
+            .get_default_model_profile_id()
+            .trim();
+        if !tier2_raw.is_empty()
+            && let Some(found) = profiles
+                .iter()
+                .find(|p: &&ModelProviderProfile| p.get_id().eq_ignore_ascii_case(tier2_raw))
+        {
+            return Some(found.clone());
+        }
+        store
+            .active_profile()
+            .cloned()
+            .or_else(|| profiles.first().cloned())
+    }
+
+    /// Synchronizes foreground model UI signals (`active_model`, `selected_model_idx`, `active_thread_model_profile_id`, PC bridge, telemetry) for `thread_id` without mutating global [`ModelConfigStore::active_profile_id`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active foreground conversation thread identifier.
+    fn sync_active_thread_model_signals(&self, thread_id: &str) {
+        let loc: AppLocale = self.active_locale_untracked();
+        let store: ModelConfigStore = self.get_model_store().get_untracked();
+        let resolved: Option<ModelProviderProfile> = self.resolve_thread_model_profile(thread_id);
+        let (next_profile_id, next_label, next_idx): (String, String, usize) =
+            if let Some(prof) = resolved {
+                let idx: usize = store
+                    .get_profiles()
+                    .iter()
+                    .position(|p: &ModelProviderProfile| p.get_id() == prof.get_id())
+                    .unwrap_or(0);
+                (prof.get_id().clone(), prof.get_model_id().clone(), idx)
+            } else {
+                (
+                    String::new(),
+                    t(loc, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string(),
+                    0,
+                )
+            };
+        let _: bool = self.get_selected_model_idx().set_if_changed(next_idx);
+        let _: bool = self.get_active_model().set_if_changed(next_label);
+        let _: bool = self
+            .get_active_thread_model_profile_id()
+            .set_if_changed(next_profile_id);
+        self.sync_pc_bridge_active_model();
+        self.refresh_composer_telemetry();
+    }
+
+    /// Binds an existing saved model profile strictly to the active conversation thread and persists `threads.json` without overwriting the global default profile.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target profile ID, display name, or model ID.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching profile was bound to the active thread.
+    pub fn select_thread_model_profile(&self, query: &str) -> bool {
+        let trimmed: &str = query.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let mut store: ModelConfigStore = self.get_model_store().get_untracked();
+        let prev_default_id: String = store.get_active_profile_id().clone();
+        let Some(matched) = store
+            .get_profiles()
+            .iter()
+            .find(|p: &&ModelProviderProfile| {
+                p.get_id().eq_ignore_ascii_case(trimmed)
+                    || p.get_name().eq_ignore_ascii_case(trimmed)
+                    || p.get_model_id().eq_ignore_ascii_case(trimmed)
+            })
+            .cloned()
+        else {
+            return false;
+        };
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let chosen_id: String = matched.get_id().clone();
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        {
+            let Self {
+                session_isolations, ..
+            } = self;
+            let mut map: RefMut<'_, BTreeMap<String, ThreadSessionIsolation>> =
+                session_isolations.borrow_mut();
+            for thread in threads.iter_mut() {
+                let tid: String = thread.get_id().clone();
+                if tid == active_id {
+                    let _: &mut AgentConversationThread =
+                        thread.set_model_profile_id(Some(chosen_id.clone()));
+                    let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
+                    let _: &mut ThreadSessionIsolation =
+                        entry.set_model_profile_id(Some(chosen_id.clone()));
+                } else if thread.try_get_model_profile_id().is_none() && !prev_default_id.is_empty()
+                {
+                    let _: &mut AgentConversationThread =
+                        thread.set_model_profile_id(Some(prev_default_id.clone()));
+                    let entry: &mut ThreadSessionIsolation = map.entry(tid).or_default();
+                    if entry.try_get_model_profile_id().is_none() {
+                        let _: &mut ThreadSessionIsolation =
+                            entry.set_model_profile_id(Some(prev_default_id.clone()));
+                    }
+                }
+            }
+            let active_entry: &mut ThreadSessionIsolation =
+                map.entry(active_id.clone()).or_default();
+            let _: &mut ThreadSessionIsolation =
+                active_entry.set_model_profile_id(Some(chosen_id.clone()));
+        }
+        let _: &mut ModelConfigStore = store.set_active_profile_id(chosen_id);
+        let _: bool = self.get_model_store().set(store);
+        let _: bool = self.get_threads().set(threads);
+        self.sync_active_thread_model_signals(&active_id);
+        self.update_model_status_notice(
+            format!(
+                "Active model: {} ({})",
+                matched.get_name(),
+                matched.get_model_id()
+            ),
+            false,
+        );
+        self.recompute_pending_prompt_refresh_for_all_threads();
+        self.persist_threads_store_debounced();
+        true
     }
 
     /// Resolves the local filesystem workspace path owned by `thread_opt` following strict 3-tier precedence (`Thread > NewSessionDefaults > BootFallback`).
@@ -1879,23 +2063,7 @@ impl AgentClientState {
         let _: bool = self
             .get_active_pending_prompt_refresh()
             .set_if_changed(restored.get_pending_prompt_refresh().clone());
-        if let Some(model_id) = restored
-            .try_get_model_profile_id()
-            .clone()
-            .filter(|m: &String| !m.trim().is_empty())
-        {
-            let store: ModelConfigStore = self.get_model_store().get_untracked();
-            if store
-                .get_profiles()
-                .iter()
-                .any(|p: &ModelProviderProfile| p.get_id().as_str() == model_id.as_str())
-                && store.get_active_profile_id().as_str() != model_id.as_str()
-            {
-                let mut next_store: ModelConfigStore = store;
-                let _: &mut ModelConfigStore = next_store.set_active_profile_id(model_id);
-                let _: bool = self.get_model_store().set(next_store);
-            }
-        }
+        self.sync_active_thread_model_signals(thread_id);
     }
 
     /// Removes isolated session state and sub-agent ownership entries associated with a deleted conversation thread.
@@ -2090,6 +2258,13 @@ impl AgentClientState {
                     };
                     if !same_snap {
                         entry.set_prompt_snapshot(iso_snap.cloned());
+                    }
+                    let iso_model: Option<String> = iso
+                        .try_get_model_profile_id()
+                        .clone()
+                        .filter(|s: &String| !s.trim().is_empty());
+                    if entry.try_get_model_profile_id() != &iso_model {
+                        let _: &mut AgentConversationThread = entry.set_model_profile_id(iso_model);
                     }
                 }
             }
@@ -2473,14 +2648,25 @@ impl AgentClientState {
             return true;
         }
         let mut stack: Vec<OverlayLayer> = self.get_overlay_stack().get_untracked();
-        if let Some(top) = stack.pop() {
-            let _: bool = self.get_overlay_stack().set(stack);
+        let mut stack_dirty: bool = false;
+        while let Some(top) = stack.pop() {
+            stack_dirty = true;
             if top == OverlayLayer::VoiceCallOverlay {
-                self.end_voice_call();
-            } else {
+                if self.get_voice_call_open().get_untracked()
+                    && !self.get_voice_call_minimized().get_untracked()
+                {
+                    let _: bool = self.get_overlay_stack().set(stack);
+                    self.end_voice_call();
+                    return true;
+                }
+            } else if self.overlay_signal(top).get_untracked() {
+                let _: bool = self.get_overlay_stack().set(stack);
                 let _: bool = self.overlay_signal(top).set_if_changed(false);
+                return true;
             }
-            return true;
+        }
+        if stack_dirty {
+            let _: bool = self.get_overlay_stack().set(stack);
         }
         for fallback in [
             OverlayLayer::ChartFullscreenModal,
@@ -2511,21 +2697,122 @@ impl AgentClientState {
         false
     }
 
-    /// Executes tiers 1-3 of the unified System Back hierarchy (`EuvOverlayStack` / app overlays / sheets / inspector -> non-Chat view or mobile pane back to Chat).
+    /// Captures the currently active route `(view_id, mobile_pane, mobile_nav_key)` for history stack comparison.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when Back was consumed by dismissing an overlay or navigating back; `false` at Chat root (eligible for double-back exit).
+    /// - `RouteEntry` - Snapshot of the active foreground route.
+    #[must_use]
+    fn current_route_entry(&self) -> RouteEntry {
+        RouteEntry::new(
+            self.get_active_plugin_view_id().get_untracked(),
+            self.get_mobile_pane().get_untracked(),
+            self.get_mobile_nav_key().get_untracked(),
+        )
+    }
+
+    /// Pushes `outgoing` onto `route_stack` when navigating to a distinct `(next_view_id, next_pane)`, deduplicating consecutive entries and capping stack depth at [`ROUTE_STACK_MAX_DEPTH`].
+    ///
+    /// # Arguments
+    ///
+    /// - `RouteEntry` - Outgoing route snapshot prior to navigation.
+    /// - `&str` - Incoming view identifier.
+    /// - `MobileWorkspacePane` - Incoming mobile workspace pane.
+    fn push_route_if_changed(
+        &self,
+        outgoing: RouteEntry,
+        next_view_id: &str,
+        next_pane: MobileWorkspacePane,
+    ) {
+        if next_view_id == VIEW_ID_CORE_CHAT && next_pane == MobileWorkspacePane::Chat {
+            let mut stack: Vec<RouteEntry> = self.get_route_stack().get_untracked();
+            if !stack.is_empty() {
+                stack.clear();
+                let _: bool = self.get_route_stack().set(stack);
+            }
+            return;
+        }
+        if outgoing.get_view_id().as_str() == next_view_id
+            && outgoing.get_mobile_pane() == next_pane
+        {
+            return;
+        }
+        let mut stack: Vec<RouteEntry> = self.get_route_stack().get_untracked();
+        if stack.last() == Some(&outgoing) {
+            return;
+        }
+        if stack.len() >= ROUTE_STACK_MAX_DEPTH {
+            let _: RouteEntry = stack.remove(0);
+        }
+        stack.push(outgoing);
+        let _: bool = self.get_route_stack().set(stack);
+    }
+
+    /// Returns `true` when at least one previous route exists on [`Self::route_stack`].
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a back navigation step can pop a previous route.
+    #[must_use]
+    pub fn can_go_back(&self) -> bool {
+        !self.get_route_stack().get_untracked().is_empty()
+    }
+
+    /// Pops the topmost [`RouteEntry`] from [`Self::route_stack`] and restores that view and mobile pane without pushing a new history entry.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a previous route was restored; `false` when the history stack was empty.
+    pub fn pop_route(&self) -> bool {
+        let mut stack: Vec<RouteEntry> = self.get_route_stack().get_untracked();
+        let Some(prev) = stack.pop() else {
+            return false;
+        };
+        let _: bool = self.get_route_stack().set(stack);
+        let target_view: String = if prev.get_view_id().trim().is_empty() {
+            VIEW_ID_CORE_CHAT.to_string()
+        } else {
+            prev.get_view_id().clone()
+        };
+        if target_view != VIEW_ID_CORE_CHAT {
+            self.update_voice_notice(String::new(), false);
+        }
+        let _: bool = self
+            .get_active_plugin_view_id()
+            .set_if_changed(target_view.clone());
+        if let Some(legacy_view) = center_view_for_view_id(&target_view) {
+            let _: bool = self.get_center_view().set_if_changed(legacy_view);
+        }
+        let _: bool = self
+            .get_mobile_pane()
+            .set_if_changed(prev.get_mobile_pane());
+        if !prev.get_mobile_nav_key().trim().is_empty() {
+            let _: bool = self
+                .get_mobile_nav_key()
+                .set_if_changed(prev.get_mobile_nav_key().clone());
+        }
+        self.close_overlay(OverlayLayer::TabletHistoryDrawer);
+        self.hydrate_plugin_view_if_empty(&target_view);
+        self.reveal_chrome();
+        true
+    }
+
+    /// Executes the strict 7-tier top-down System Back hierarchy (fullscreen portals -> floating popovers -> nested sub-modals -> multi-select/LIFO overlays -> inspector -> route history pop -> Chat root).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Back was consumed by dismissing an overlay or popping a route; `false` at Chat root (eligible for double-back exit).
     pub fn handle_system_back_step(&self) -> bool {
         if EuvOverlayStack::has_fullscreen() {
             let _: usize = EuvOverlayStack::dismiss_fullscreen();
             return true;
         }
-        if self.get_history_multi_select().get_untracked() {
-            self.exit_history_multi_select();
+        if self.get_history_context_menu().get_untracked().is_some() {
+            let _: bool = self.get_history_context_menu().set_if_changed(None);
             return true;
         }
-        if self.pop_top_overlay() {
+        if self.get_header_overflow_menu_open().get_untracked() {
+            let _: bool = self.get_header_overflow_menu_open().set_if_changed(false);
             return true;
         }
         if self.get_new_chat_target_picker_open().get_untracked() {
@@ -2540,26 +2827,70 @@ impl AgentClientState {
             let _: bool = self.get_composer_plus_menu_open().set_if_changed(false);
             return true;
         }
+        if self.get_sandbox_pending_confirm().get_untracked().is_some() {
+            let _: bool = self.get_sandbox_pending_confirm().set_if_changed(None);
+            return true;
+        }
+        if self.get_skill_conflict_dialog().get_untracked().is_some() {
+            let _: bool = self.get_skill_conflict_dialog().set_if_changed(None);
+            return true;
+        }
+        if self.get_model_form_open().get_untracked() {
+            let _: bool = self.get_model_form_open().set_if_changed(false);
+            return true;
+        }
         if self.get_dynamic_webview_open().get_untracked() {
             let _: bool = self.get_dynamic_webview_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_schedule_creator_open().get_untracked() {
+            let _: bool = self.get_schedule_creator_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_plugin_voice_cfg_open().get_untracked() {
+            let _: bool = self.get_plugin_voice_cfg_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_plugin_record_open().get_untracked() {
+            let _: bool = self.get_plugin_record_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_dynamic_modal_open().get_untracked() {
+            let _: bool = self.get_dynamic_modal_open().set_if_changed(false);
+            return true;
+        }
+        if self.get_history_multi_select().get_untracked() {
+            self.exit_history_multi_select();
+            return true;
+        }
+        if self.pop_top_overlay() {
+            return true;
+        }
+        if EuvOverlayStack::dismiss_top() {
             return true;
         }
         if self.get_chat_inspector_tab().get_untracked().is_some() {
             let _: bool = self.get_chat_inspector_tab().set_if_changed(None);
             return true;
         }
-        if EuvOverlayStack::dismiss_top() {
+        if self.pop_route() {
             return true;
         }
-        if self.get_active_plugin_view_id().get_untracked().as_str() != VIEW_ID_CORE_CHAT {
-            self.select_plugin_view(VIEW_ID_CORE_CHAT);
-            self.reveal_chrome();
-            return true;
-        }
-        if self.get_mobile_pane().get_untracked() != MobileWorkspacePane::Chat {
+        if self.get_active_plugin_view_id().get_untracked().as_str() != VIEW_ID_CORE_CHAT
+            || self.get_mobile_pane().get_untracked() != MobileWorkspacePane::Chat
+        {
+            let _: bool = self
+                .get_active_plugin_view_id()
+                .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
+            let _: bool = self
+                .get_center_view()
+                .set_if_changed(WorkspaceCenterView::Chat);
             let _: bool = self
                 .get_mobile_pane()
                 .set_if_changed(MobileWorkspacePane::Chat);
+            let _: bool = self
+                .get_mobile_nav_key()
+                .set_if_changed(MOBILE_TAB_CHAT.to_string());
             self.reveal_chrome();
             return true;
         }
@@ -2636,6 +2967,12 @@ impl AgentClientState {
             self.restore_session_isolation(&target_id, Some(target));
             self.refresh_active_thread_snapshots();
             self.refresh_composer_telemetry();
+            let outgoing_route: RouteEntry = self.current_route_entry();
+            self.push_route_if_changed(
+                outgoing_route,
+                VIEW_ID_CORE_CHAT,
+                MobileWorkspacePane::Chat,
+            );
             let _: bool = self
                 .get_center_view()
                 .set_if_changed(WorkspaceCenterView::Chat);
@@ -2777,7 +3114,153 @@ impl AgentClientState {
             .set_if_changed(next_selected);
     }
 
-    /// Deletes every matching conversation thread in `ids`, cancelling their active runs, purging runtime state, preserving a valid active thread, and persisting once cleanly.
+    /// Toggles the sidebar expand/collapse state for a parent thread's recursive sub-agent subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Parent conversation thread identifier.
+    pub fn toggle_thread_subtree_expanded(&self, thread_id: &str) {
+        let trimmed: &str = thread_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut expanded: BTreeSet<String> = self.get_expanded_thread_subtrees().get_untracked();
+        if !expanded.remove(trimmed) {
+            let _: bool = expanded.insert(trimmed.to_string());
+        }
+        let _: bool = self.get_expanded_thread_subtrees().set(expanded);
+    }
+
+    /// Bumps the reactive async sub-agent task revision counter so Swarm and Call Topology views refresh immediately.
+    pub fn bump_subagent_tasks_rev(&self) {
+        let next: u64 = self
+            .get_subagent_tasks_rev()
+            .get_untracked()
+            .wrapping_add(1);
+        let _: bool = self.get_subagent_tasks_rev().set(next);
+    }
+
+    /// Creates a child sub-agent conversation thread beneath `parent_thread_id` WITHOUT stealing foreground focus or switching views.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning parent conversation thread identifier (root or intermediate child).
+    /// - `&str` - Sub-agent roster name (without leading `@`).
+    /// - `&str` - Sub-agent role label.
+    /// - `&str` - Associated asynchronous sub-agent task identifier.
+    /// - `&str` - Initial task brief recorded as a system context entry (never a fake user bubble).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Newly created child conversation thread identifier.
+    pub fn create_child_subagent_thread(
+        &self,
+        parent_thread_id: &str,
+        agent_name: &str,
+        role: &str,
+        task_id: &str,
+        brief: &str,
+    ) -> String {
+        let clean_parent: String = parent_thread_id.trim().to_string();
+        let clean_agent: String = agent_name.trim().trim_start_matches('@').to_string();
+        let clean_role: String = role.trim().to_string();
+        let clean_task_id: String = task_id.trim().to_string();
+        let seq: u64 = self.get_next_thread_seq().get();
+        self.get_next_thread_seq().set(seq.saturating_add(1));
+        let next_id: String = format!("{DEFAULT_THREAD_ID_PREFIX}{seq}");
+        let now_ts: String = AgentRuntimeEngine::current_timestamp();
+        let title: String = if clean_agent.is_empty() {
+            DEFAULT_THREAD_TITLE.to_string()
+        } else if clean_role.is_empty() {
+            format!("@{clean_agent}")
+        } else {
+            format!("@{clean_agent} · {clean_role}")
+        };
+        let threads_snap: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let parent_ref: Option<&AgentConversationThread> = threads_snap
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == clean_parent.as_str());
+        let inherited_target: ThreadExecutionTarget = parent_ref
+            .map(|p: &AgentConversationThread| p.get_execution_target().clone())
+            .unwrap_or(ThreadExecutionTarget::Local);
+        let inherited_ws: Option<String> =
+            parent_ref.and_then(|p: &AgentConversationThread| p.try_get_workspace_path().clone());
+        let inherited_perm: Option<PermissionMode> =
+            parent_ref.and_then(|p: &AgentConversationThread| p.try_get_permission_mode());
+        let inherited_model: Option<String> =
+            parent_ref.and_then(|p: &AgentConversationThread| p.try_get_model_profile_id().clone());
+        let mut init_messages: Vec<ChatMessageData> = Vec::new();
+        if !brief.trim().is_empty() {
+            let msg_seq: u64 = self.get_next_msg_seq().get();
+            self.get_next_msg_seq().set(msg_seq.saturating_add(1));
+            init_messages.push(ChatMessageData::new(
+                format!("{TURN_MSG_ID_PREFIX}{msg_seq}"),
+                ChatRole::System,
+                brief.trim().to_string(),
+                CHAT_AUTHOR_CLIENT.to_string(),
+                now_ts.clone(),
+            ));
+        }
+        let mut child: AgentConversationThread = AgentConversationThread::new(
+            next_id.clone(),
+            title,
+            now_ts.clone(),
+            init_messages,
+            Vec::new(),
+        );
+        let parent_opt: Option<String> = if clean_parent.is_empty() || clean_parent == next_id {
+            None
+        } else {
+            Some(clean_parent.clone())
+        };
+        let task_opt: Option<String> = if clean_task_id.is_empty() {
+            None
+        } else {
+            Some(clean_task_id)
+        };
+        let agent_opt: Option<String> = if clean_agent.is_empty() {
+            None
+        } else {
+            Some(clean_agent.clone())
+        };
+        let _: &mut AgentConversationThread = child
+            .set_created_at(now_ts)
+            .set_last_run_status(ThreadRunStatus::Running)
+            .set_execution_target(inherited_target)
+            .set_workspace_path(inherited_ws)
+            .set_permission_mode(inherited_perm)
+            .set_model_profile_id(inherited_model)
+            .set_parent_thread_id(parent_opt.clone())
+            .set_subagent_task_id(task_opt)
+            .set_subagent_name(agent_opt);
+        let mut threads: Vec<AgentConversationThread> = threads_snap;
+        threads.push(child);
+        let _: bool = self.get_threads().set(threads);
+        let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
+            self.get_thread_run_states().get_untracked();
+        let status_hint: String = if clean_agent.is_empty() {
+            String::new()
+        } else {
+            format!("@{clean_agent}")
+        };
+        let _: Option<ThreadSidebarRuntime> = run_states.insert(
+            next_id.clone(),
+            ThreadSidebarRuntime::new(ThreadRunStatus::Running, 0, 0, status_hint),
+        );
+        let _: bool = self.get_thread_run_states().set_if_changed(run_states);
+        if let Some(pid) = parent_opt {
+            let mut expanded: BTreeSet<String> =
+                self.get_expanded_thread_subtrees().get_untracked();
+            if expanded.insert(pid) {
+                let _: bool = self.get_expanded_thread_subtrees().set(expanded);
+            }
+        }
+        self.bump_subagent_tasks_rev();
+        self.persist_threads_store_debounced();
+        next_id
+    }
+
+    /// Deletes every matching conversation thread in `ids` plus its cycle-safe recursive descendant subtree, cancelling active runs and sub-agent tasks, preserving a valid active thread, and persisting once cleanly.
     ///
     /// # Arguments
     ///
@@ -2785,20 +3268,45 @@ impl AgentClientState {
     ///
     /// # Returns
     ///
-    /// - `usize` - Number of matching conversation threads removed.
+    /// - `usize` - Number of matching conversation threads (including cascaded descendants) removed.
     pub fn delete_threads_batch(&self, ids: &[String]) -> usize {
-        let targets: BTreeSet<&str> = ids.iter().map(|id: &String| id.as_str()).collect();
-        if targets.is_empty() {
+        let initial_targets: BTreeSet<String> = ids.iter().cloned().collect();
+        if initial_targets.is_empty() {
             return 0;
         }
         self.adopt_legacy_test_llm_slot();
         let active_id: String = self.get_active_thread_id().get_untracked();
         let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let active_parent_before: Option<String> = threads
+            .iter()
+            .find(|t: &&AgentConversationThread| t.get_id().as_str() == active_id.as_str())
+            .and_then(|t: &AgentConversationThread| t.try_get_parent_thread_id().clone());
+        let mut targets: BTreeSet<String> = initial_targets;
+        let mut frontier: Vec<String> = targets.iter().cloned().collect();
+        for _ in 0..SUBAGENT_TREE_MAX_DEPTH {
+            if frontier.is_empty() {
+                break;
+            }
+            let mut next_frontier: Vec<String> = Vec::new();
+            for item in threads.iter() {
+                if let Some(pid) = item.try_get_parent_thread_id().as_deref()
+                    && frontier.iter().any(|f: &String| f.as_str() == pid)
+                    && targets.insert(item.get_id().clone())
+                {
+                    next_frontier.push(item.get_id().clone());
+                }
+            }
+            frontier = next_frontier;
+        }
         let mut removed_ids: Vec<String> = Vec::new();
+        let mut removed_task_ids: Vec<String> = Vec::new();
         threads.retain(|item: &AgentConversationThread| {
             let item_id: &str = item.get_id().as_str();
             if targets.contains(item_id) {
                 removed_ids.push(item_id.to_string());
+                if let Some(tid) = item.try_get_subagent_task_id().as_deref() {
+                    removed_task_ids.push(tid.to_string());
+                }
                 false
             } else {
                 true
@@ -2808,26 +3316,57 @@ impl AgentClientState {
         if removed_count == 0 {
             return 0;
         }
+        let scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
+        for task_id in removed_task_ids.iter() {
+            let _: bool = scheduler.cancel_task(task_id);
+        }
         let mut run_states: BTreeMap<String, ThreadSidebarRuntime> =
             self.get_thread_run_states().get_untracked();
         let mut selected: BTreeSet<String> = self.get_history_selected_ids().get_untracked();
+        let mut expanded: BTreeSet<String> = self.get_expanded_thread_subtrees().get_untracked();
         for removed_id in removed_ids.iter() {
             let _: u64 = self.bump_llm_generation_and_cancel_thread(removed_id);
             self.clear_pending_tool_resume_for_thread(removed_id);
             self.remove_session_isolation(removed_id);
             let _: Option<ThreadSidebarRuntime> = run_states.remove(removed_id.as_str());
             let _: bool = selected.remove(removed_id.as_str());
+            let _: bool = expanded.remove(removed_id.as_str());
         }
         let _: bool = self.get_thread_run_states().set_if_changed(run_states);
         let _: bool = self.get_history_selected_ids().set_if_changed(selected);
+        let _: bool = self.get_expanded_thread_subtrees().set_if_changed(expanded);
         let _: bool = self.get_threads().set(threads.clone());
+        if !removed_task_ids.is_empty() {
+            self.bump_subagent_tasks_rev();
+        }
         let active_deleted: bool = removed_ids
             .iter()
             .any(|id: &String| id.as_str() == active_id.as_str());
         if threads.is_empty() {
             let _: String = self.create_new_thread();
-        } else if active_deleted && let Some(first) = threads.first() {
-            self.select_thread(first.get_id());
+        } else if active_deleted {
+            let surviving_parent: Option<&str> =
+                active_parent_before.as_deref().filter(|pid: &&str| {
+                    threads
+                        .iter()
+                        .any(|t: &AgentConversationThread| t.get_id().as_str() == *pid)
+                });
+            let next_target: Option<String> = surviving_parent
+                .map(str::to_string)
+                .or_else(|| {
+                    threads
+                        .iter()
+                        .find(|t: &&AgentConversationThread| t.try_get_parent_thread_id().is_none())
+                        .map(|t: &AgentConversationThread| t.get_id().clone())
+                })
+                .or_else(|| {
+                    threads
+                        .first()
+                        .map(|t: &AgentConversationThread| t.get_id().clone())
+                });
+            if let Some(next_id) = next_target {
+                self.select_thread(&next_id);
+            }
         }
         self.persist_threads_store();
         removed_count
@@ -2871,13 +3410,8 @@ impl AgentClientState {
     ///
     /// - `WorkspaceCenterView` - Target center workbench view.
     pub fn switch_center_view(&self, view: WorkspaceCenterView) {
-        if view != WorkspaceCenterView::Chat {
-            self.update_voice_notice(String::new(), false);
-        }
-        let _: bool = self.get_center_view().set_if_changed(view);
-        let _: bool = self
-            .get_active_plugin_view_id()
-            .set_if_changed(view_id_for_center_view(view).to_string());
+        let outgoing_route: RouteEntry = self.current_route_entry();
+        let next_view_id: &str = view_id_for_center_view(view);
         let (pane, key): (MobileWorkspacePane, &str) = match view {
             WorkspaceCenterView::Chat => (MobileWorkspacePane::Chat, MOBILE_TAB_CHAT),
             WorkspaceCenterView::Schedules
@@ -2885,6 +3419,14 @@ impl AgentClientState {
             | WorkspaceCenterView::Swarm
             | WorkspaceCenterView::Skills => (MobileWorkspacePane::Tools, MOBILE_TAB_TOOLS),
         };
+        self.push_route_if_changed(outgoing_route, next_view_id, pane);
+        if view != WorkspaceCenterView::Chat {
+            self.update_voice_notice(String::new(), false);
+        }
+        let _: bool = self.get_center_view().set_if_changed(view);
+        let _: bool = self
+            .get_active_plugin_view_id()
+            .set_if_changed(next_view_id.to_string());
         let _: bool = self.get_mobile_pane().set_if_changed(pane);
         let _: bool = self.get_mobile_nav_key().set_if_changed(key.to_string());
         self.close_overlay(OverlayLayer::TabletHistoryDrawer);
@@ -2896,6 +3438,7 @@ impl AgentClientState {
     ///
     /// - `&str` - Mobile tab key (`history`, `chat`, or `tools`).
     pub fn select_mobile_tab(&self, tab_key: &str) {
+        let outgoing_route: RouteEntry = self.current_route_entry();
         let pane: MobileWorkspacePane = match tab_key {
             MOBILE_TAB_HISTORY => MobileWorkspacePane::History,
             MOBILE_TAB_TOOLS => {
@@ -2914,6 +3457,15 @@ impl AgentClientState {
                 MobileWorkspacePane::Chat
             }
         };
+        let next_view_id: String = if pane == MobileWorkspacePane::Chat {
+            let _: bool = self
+                .get_active_plugin_view_id()
+                .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
+            VIEW_ID_CORE_CHAT.to_string()
+        } else {
+            self.get_active_plugin_view_id().get_untracked()
+        };
+        self.push_route_if_changed(outgoing_route, &next_view_id, pane);
         if pane != MobileWorkspacePane::Chat {
             self.update_voice_notice(String::new(), false);
         }
@@ -3135,21 +3687,9 @@ impl AgentClientState {
     ///
     /// - `ModelConfigStore` - Updated model configuration store.
     fn commit_model_store(&self, store: ModelConfigStore) {
-        let loc: AppLocale = self.active_locale_untracked();
-        let active_label: String = store
-            .active_profile()
-            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-            .unwrap_or_else(|| t(loc, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
-        let active_idx: usize = store
-            .get_profiles()
-            .iter()
-            .position(|p: &ModelProviderProfile| {
-                p.get_id().as_str() == store.get_active_profile_id().as_str()
-            })
-            .unwrap_or(0);
-        let _: bool = self.get_active_model().set_if_changed(active_label);
-        let _: bool = self.get_selected_model_idx().set_if_changed(active_idx);
         let _: bool = self.get_model_store().set(store);
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        self.sync_active_thread_model_signals(&active_id);
         self.persist_unified_client_config();
         let redacted_store: ModelConfigStore = self.get_model_store().get_untracked();
         let has_custom_model_path: bool = {
@@ -3172,9 +3712,7 @@ impl AgentClientState {
                 .set_if_changed(active.get_api_key().clone());
         }
         self.sync_voice_engine_fallback_credentials();
-        self.sync_pc_bridge_active_model();
         self.recompute_pending_prompt_refresh_for_all_threads();
-        self.refresh_composer_telemetry();
     }
 
     /// Validates, saves, and activates the custom model profile currently entered in the editor form.
@@ -4148,8 +4686,8 @@ impl AgentClientState {
         let _: bool = self
             .get_status_banner()
             .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_REGENERATING));
-        let store: ModelConfigStore = self.get_model_store().get_untracked();
-        if !self.thread_execution_target(&active_id).is_remote() && store.active_profile().is_none()
+        if !self.thread_execution_target(&active_id).is_remote()
+            && self.resolve_thread_model_profile(&active_id).is_none()
         {
             let loc: AppLocale = self.active_locale_untracked();
             let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
@@ -8894,7 +9432,7 @@ impl AgentClientState {
                 let _: bool = self
                     .get_code_stage_mode()
                     .set_if_changed(CodeStageMode::Preview);
-                self.refresh_active_file_git_diff();
+                let _: bool = self.get_latest_diff().set(None);
                 self.push_overlay(OverlayLayer::CodeViewer);
                 let _: bool = self.get_status_banner().set_if_changed(format!(
                     "Viewing {} ({}, {} lines)",
@@ -9222,6 +9760,7 @@ impl AgentClientState {
             AgentRpcResponse::ProgressiveState(state) => {
                 let count: usize = state.get_discovered().len();
                 let _: bool = self.get_progressive_state().set(state);
+                self.bump_skills_revision();
                 self.recompute_pending_prompt_refresh_for_all_threads();
                 self.push_log(
                     LogLevel::Info,
@@ -9285,6 +9824,7 @@ impl AgentClientState {
         match resp {
             AgentRpcResponse::ProgressiveState(state) => {
                 let _: bool = self.get_progressive_state().set(state);
+                self.bump_skills_revision();
                 self.recompute_pending_prompt_refresh_for_all_threads();
                 self.push_log(
                     LogLevel::Info,
@@ -9467,16 +10007,14 @@ impl AgentClientState {
 
     /// Synchronizes the resolved active [`ModelProviderProfile`] into the shared PC bridge slot and updates any live bridge's advertised model label.
     fn sync_pc_bridge_active_model(&self) {
-        let store: ModelConfigStore = self.get_model_store().get_untracked();
-        let resolved_profile: Option<ModelProviderProfile> =
-            store
-                .active_profile()
-                .cloned()
-                .map(|mut prof: ModelProviderProfile| {
-                    let resolved_key: String = self.resolve_runtime_secret(prof.get_api_key());
-                    let _: &mut ModelProviderProfile = prof.set_api_key(resolved_key);
-                    prof
-                });
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let resolved_profile: Option<ModelProviderProfile> = self
+            .resolve_thread_model_profile(&active_id)
+            .map(|mut prof: ModelProviderProfile| {
+                let resolved_key: String = self.resolve_runtime_secret(prof.get_api_key());
+                let _: &mut ModelProviderProfile = prof.set_api_key(resolved_key);
+                prof
+            });
         let active_label: String = self.get_active_model().get_untracked();
         let Self {
             pc_bridge_model_profile,
@@ -9680,6 +10218,27 @@ impl AgentClientState {
                     CHAT_AUTHOR_CLIENT.to_string(),
                     now_ts.clone(),
                 );
+                let user_est: u64 = Self::estimate_text_tokens(user_msg.get_content().as_str());
+                let asst_est: u64 = Self::estimate_text_tokens(asst_msg.get_content().as_str());
+                let mut remote_usage: SessionUsageEvent = SessionUsageEvent::default();
+                let _: &mut SessionUsageEvent = remote_usage
+                    .set_timestamp_epoch_secs(current_epoch_secs())
+                    .set_thread_id(mirror_id.clone())
+                    .set_thread_title(title.clone())
+                    .set_provider_name(LOG_SRC_PEER.to_string())
+                    .set_model_id(
+                        self.resolve_thread_model_profile(&mirror_id)
+                            .map(|p: ModelProviderProfile| p.get_model_id().clone())
+                            .unwrap_or_else(|| self.get_active_model().get_untracked()),
+                    )
+                    .set_prompt_tokens(user_est)
+                    .set_uncached_prompt_tokens(user_est)
+                    .set_completion_tokens(asst_est)
+                    .set_visible_output_tokens(asst_est)
+                    .set_total_tokens(user_est.saturating_add(asst_est))
+                    .set_success(true)
+                    .set_source(UsageEventSource::Chat);
+                self.record_usage_event(remote_usage);
                 if let Some(existing) =
                     threads.iter_mut().find(|t: &&mut AgentConversationThread| {
                         t.get_id().as_str() == mirror_id.as_str()
@@ -10618,8 +11177,8 @@ impl AgentClientState {
             Vec::new(),
             None,
         );
-        let store: ModelConfigStore = self.get_model_store().get_untracked();
-        if !self.thread_execution_target(thread_id).is_remote() && store.active_profile().is_none()
+        if !self.thread_execution_target(thread_id).is_remote()
+            && self.resolve_thread_model_profile(thread_id).is_none()
         {
             let loc: AppLocale = self.active_locale_untracked();
             let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
@@ -10754,7 +11313,7 @@ impl AgentClientState {
             }
             AgentCommand::Model(maybe_model) => {
                 if let Some(model_arg) = maybe_model
-                    && !self.select_model_profile(&model_arg)
+                    && !self.select_thread_model_profile(&model_arg)
                 {
                     let mut store: ModelConfigStore = self.get_model_store().get_untracked();
                     let active_id: String = store.get_active_profile_id().clone();
@@ -11418,9 +11977,8 @@ impl AgentClientState {
                     self.sync_active_thread_snapshot();
                 }
                 let active_id: String = self.get_active_thread_id().get_untracked();
-                let store: ModelConfigStore = self.get_model_store().get_untracked();
                 if !self.thread_execution_target(&active_id).is_remote()
-                    && store.active_profile().is_none()
+                    && self.resolve_thread_model_profile(&active_id).is_none()
                 {
                     let loc: AppLocale = self.active_locale_untracked();
                     let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
@@ -11582,8 +12140,7 @@ impl AgentClientState {
             );
             return;
         }
-        let store: ModelConfigStore = self.get_model_store().get_untracked();
-        let Some(mut profile) = store.active_profile().cloned() else {
+        let Some(mut profile) = self.resolve_thread_model_profile(thread_id) else {
             return;
         };
         let prompt_preview: String = llm_history
@@ -13169,6 +13726,7 @@ impl AgentClientState {
                         LOG_SRC_SCHED,
                         format!("Scheduled run {task_id}/{run_id}: {message}"),
                     );
+                    persist_needed = true;
                 }
                 ScheduleEngineEvent::RetryScheduled {
                     task_id,
@@ -13290,7 +13848,106 @@ impl AgentClientState {
         {
             let _: bool = self.get_progressive_state().set(prog);
         }
+        self.bump_skills_revision();
         self.recompute_pending_prompt_refresh_for_all_threads();
+    }
+
+    /// Bumps the reactive skills revision counter so Skills Manager and progressive lists re-read updated skills immediately.
+    pub fn bump_skills_revision(&self) {
+        let next: u64 = self.get_skills_revision().get_untracked().wrapping_add(1);
+        let _: bool = self.get_skills_revision().set(next);
+    }
+
+    /// Returns `true` when `view_id` is explicitly pinned by the user to appear as a shortcut in the left sidebar.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Plugin view identifier (e.g. `"view.memory"`, `"view.analytics"`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the plugin view is pinned in `UserPreferences::pinned_sidebar_plugin_ids`.
+    #[must_use]
+    pub fn is_plugin_pinned_in_sidebar(&self, view_id: &str) -> bool {
+        let trimmed: &str = view_id.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        self.get_user_preferences()
+            .get_untracked()
+            .get_pinned_sidebar_plugin_ids()
+            .iter()
+            .any(|id: &String| id.eq_ignore_ascii_case(trimmed))
+    }
+
+    /// Pins or unpins a plugin view shortcut in the sidebar and persists the preference atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Plugin view identifier to pin or unpin.
+    /// - `bool` - `true` to show in sidebar; `false` to remove from sidebar.
+    pub fn set_plugin_pinned_in_sidebar(&self, view_id: &str, pinned: bool) {
+        let trimmed: &str = view_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
+        let mut list: Vec<String> = prefs.get_pinned_sidebar_plugin_ids().clone();
+        if pinned {
+            if !list
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+            {
+                list.push(trimmed.to_string());
+            }
+        } else {
+            list.retain(|existing: &String| !existing.eq_ignore_ascii_case(trimmed));
+        }
+        let _: &mut UserPreferences = prefs.set_pinned_sidebar_plugin_ids(list);
+        let clean: UserPreferences = prefs.sanitized();
+        let _: bool = self.get_user_preferences().set_if_changed(clean);
+        self.persist_unified_client_config();
+    }
+
+    /// Returns the ordered list of currently **enabled** plugin views explicitly pinned by the user for sidebar display (empty by default).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<PluginViewSpec>` - Enabled user-pinned plugin views in user pin order.
+    #[must_use]
+    pub fn pinned_sidebar_plugin_views(&self) -> Vec<PluginViewSpec> {
+        let pinned_ids: Vec<String> = self
+            .get_user_preferences()
+            .get_untracked()
+            .get_pinned_sidebar_plugin_ids()
+            .clone();
+        if pinned_ids.is_empty() {
+            return Vec::new();
+        }
+        let snaps: Vec<PluginStatusSnapshot> = self.get_plugin_snapshots().get_untracked();
+        let mut views_out: Vec<PluginViewSpec> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for pinned_id in pinned_ids.iter() {
+            let needle: &str = pinned_id.trim();
+            if needle.is_empty() {
+                continue;
+            }
+            for snap in snaps.iter() {
+                if !snap.get_enabled() {
+                    continue;
+                }
+                for view_spec in snap.get_manifest().get_views().iter() {
+                    let vid: &str = view_spec.get_id().as_str();
+                    if (vid.eq_ignore_ascii_case(needle)
+                        || snap.get_manifest().get_id().eq_ignore_ascii_case(needle))
+                        && seen.insert(vid.to_string())
+                    {
+                        views_out.push(view_spec.clone());
+                    }
+                }
+            }
+        }
+        views_out
     }
 
     /// Returns `true` when `plugin_id` is currently registered and enabled in the microkernel.
@@ -13313,11 +13970,18 @@ impl AgentClientState {
     ///
     /// - `&str` - Target view identifier (e.g. `"core.chat"`, `"core.plugins"`, `"view.memory"`).
     pub fn select_plugin_view(&self, view_id: &str) {
+        let outgoing_route: RouteEntry = self.current_route_entry();
         let target: String = if view_id.trim().is_empty() {
             VIEW_ID_CORE_CHAT.to_string()
         } else {
             view_id.trim().to_string()
         };
+        let next_mobile: MobileWorkspacePane = if target == VIEW_ID_CORE_CHAT {
+            MobileWorkspacePane::Chat
+        } else {
+            MobileWorkspacePane::Tools
+        };
+        self.push_route_if_changed(outgoing_route, &target, next_mobile);
         if target != VIEW_ID_CORE_CHAT {
             self.update_voice_notice(String::new(), false);
         }
@@ -13327,12 +13991,15 @@ impl AgentClientState {
         if let Some(legacy_view) = center_view_for_view_id(&target) {
             let _: bool = self.get_center_view().set_if_changed(legacy_view);
         }
-        let next_mobile: MobileWorkspacePane = if target == VIEW_ID_CORE_CHAT {
-            MobileWorkspacePane::Chat
-        } else {
-            MobileWorkspacePane::Tools
-        };
         let _: bool = self.get_mobile_pane().set_if_changed(next_mobile);
+        let next_nav_key: &str = if next_mobile == MobileWorkspacePane::Chat {
+            MOBILE_TAB_CHAT
+        } else {
+            MOBILE_TAB_TOOLS
+        };
+        let _: bool = self
+            .get_mobile_nav_key()
+            .set_if_changed(next_nav_key.to_string());
         self.close_overlay(OverlayLayer::TabletHistoryDrawer);
         self.hydrate_plugin_view_if_empty(&target);
     }
@@ -13365,6 +14032,26 @@ impl AgentClientState {
                 self.get_plugin_view_outputs().get_untracked();
             let _: Option<Vec<DynamicUiBlock>> =
                 map.insert(plugin_id.to_string(), res.get_blocks().clone());
+            let _: bool = self.get_plugin_view_outputs().set(map);
+        }
+    }
+
+    /// Forces a live re-hydration of the built-in Replay plugin sidebar view after turns or trace recordings complete.
+    pub fn refresh_replay_plugin_view(&self) {
+        let req: PluginCommandRequest = PluginCommandRequest::new(
+            CMD_HYDRATE_REPLAY.to_string(),
+            String::new(),
+            CMD_HYDRATE_REPLAY.to_string(),
+        );
+        if let Some(res) = self.write_plugin_registry().dispatch_command(&req)
+            && !res.get_blocks().is_empty()
+        {
+            let mut map: BTreeMap<String, Vec<DynamicUiBlock>> =
+                self.get_plugin_view_outputs().get_untracked();
+            let _: Option<Vec<DynamicUiBlock>> = map.insert(
+                PLUGIN_ID_BUILTIN_REPLAY.to_string(),
+                res.get_blocks().clone(),
+            );
             let _: bool = self.get_plugin_view_outputs().set(map);
         }
     }
@@ -13896,7 +14583,17 @@ impl AgentClientState {
         if self.read_plugin_registry().next_tick_delay_ms(now_ms) != Some(0) {
             return false;
         }
-        self.write_plugin_registry().poll_background_ticks(now_ms)
+        let ticked: bool = self.write_plugin_registry().poll_background_ticks(now_ms);
+        if ticked {
+            self.refresh_plugin_snapshots();
+            let active_view: String = self.get_active_plugin_view_id().get_untracked();
+            if active_view.as_str() == VIEW_ID_MEMORY {
+                self.refresh_memory_plugin_view();
+            } else if active_view.as_str() == VIEW_ID_REPLAY {
+                self.refresh_replay_plugin_view();
+            }
+        }
+        ticked
     }
 
     /// Returns the shortest millisecond wakeup delay across all enabled ticking plugins, or `None` for zero-wakeup idle sleep.
@@ -13993,6 +14690,14 @@ impl AgentClientState {
                     let _: &mut WorkContract = contract
                         .set_user_words(dispatch_req.get_brief().clone())
                         .set_depth(1);
+                    let envelope_perm: PermissionMode =
+                        envelope.get_client_config().get_permission_mode();
+                    if bg_engine.device_info().get_permission_mode() != envelope_perm {
+                        let _: AgentRpcResponse =
+                            bg_engine.dispatch_rpc(AgentRpcRequest::SetPermissionMode {
+                                mode: envelope_perm,
+                            });
+                    }
                     let worker_model_id: String = profile.get_model_profile_id().clone();
                     let bg_parent_snapshot: Option<FrozenPromptSnapshot> = prompt_snap_arc
                         .try_read()
@@ -16878,25 +17583,12 @@ impl AgentClientState {
         let _: bool = self.get_user_preferences().set(reloaded_prefs.clone());
         self.apply_sandbox_preferences(&reloaded_prefs, false);
         let reloaded_models: ModelConfigStore = reloaded_bundle.get_models().clone();
-        let next_model_label: String = reloaded_models
-            .active_profile()
-            .map(|p: &ModelProviderProfile| p.get_model_id().clone())
-            .unwrap_or_else(|| t(reloaded_locale, I18N_KEY_STATE_MODEL_UNCONFIGURED).to_string());
-        let active_model_idx: usize = reloaded_models
-            .get_profiles()
-            .iter()
-            .position(|p: &ModelProviderProfile| {
-                p.get_id().as_str() == reloaded_models.get_active_profile_id().as_str()
-            })
-            .unwrap_or(0);
         if let Some(active_prof) = reloaded_models.active_profile().cloned() {
             self.load_profile_into_form(&active_prof);
         }
-        let _: bool = self.get_active_model().set_if_changed(next_model_label);
-        let _: bool = self
-            .get_selected_model_idx()
-            .set_if_changed(active_model_idx);
         let _: bool = self.get_model_store().set(reloaded_models);
+        let active_tid: String = self.get_active_thread_id().get_untracked();
+        self.sync_active_thread_model_signals(&active_tid);
         let peer_cfg: &PeerClientConfig = reloaded_bundle.get_peer();
         let _: bool = self
             .get_host_bind_input()
@@ -17116,6 +17808,7 @@ impl AgentClientState {
         }
         self.set_release_update_download_dir(target_data_dir.join(UPDATER_DOWNLOAD_SUBDIR));
         let _: bool = self.restore_persisted_release_wasm();
+        let _: bool = self.restore_persisted_app_wasm();
         self.refresh_active_thread_snapshots();
         self.sync_shared_config_export();
         self.refresh_live_config_fingerprints();
@@ -17783,12 +18476,17 @@ impl AgentClientState {
     ///
     /// # Arguments
     ///
+    /// - `&str` - Originating parent conversation thread identifier.
     /// - `&AiSubAgentDirective` - Validated `Spawn` directive containing agent metadata and brief.
     ///
     /// # Returns
     ///
     /// - `AsyncSubAgentTaskRecord` - Scheduled task descriptor with assigned `task_id`.
-    fn spawn_directive_subagent(&self, directive: &AiSubAgentDirective) -> AsyncSubAgentTaskRecord {
+    fn spawn_directive_subagent(
+        &self,
+        parent_thread_id: &str,
+        directive: &AiSubAgentDirective,
+    ) -> AsyncSubAgentTaskRecord {
         let scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
         let mut profile: SubAgentProfile = scheduler
             .find_profile(directive.get_name())
@@ -17810,75 +18508,113 @@ impl AgentClientState {
                 .set_model_profile_id(subagent_store.get_default_worker_model_profile_id().clone());
         }
         let brief: String = directive.get_brief().trim().to_string();
-        let req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
+        let child_tid: String = self.create_child_subagent_thread(
+            parent_thread_id,
+            profile.get_name(),
+            profile.get_role(),
+            "",
+            &brief,
+        );
+        let mut req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
             &profile,
             brief,
             SUBAGENT_DIRECTIVE_SENDER.to_string(),
         );
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut resolved_models: ModelConfigStore = self.get_model_store().get_untracked();
-            for item in resolved_models.get_mut_profiles().iter_mut() {
-                let raw_key: String = item.get_api_key().clone();
-                let resolved_key: String = self.resolve_runtime_secret(&raw_key);
-                let _: &mut ModelProviderProfile = item.set_api_key(resolved_key);
-            }
-            if resolved_models.active_profile().is_some() {
-                let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
-                let bg_profile: SubAgentProfile = profile.clone();
-                let bg_charter: TaskCharter = self.get_task_charter().get_untracked();
-                let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
-                let active_tid: String = self.get_active_thread_id().get_untracked();
-                let bg_parent_snapshot: Option<FrozenPromptSnapshot> =
-                    self.committed_thread_prompt_snapshot(&active_tid);
-                let bg_billing: PendingSubAgentBillingQueue = {
-                    let Self {
-                        pending_subagent_billing,
-                        ..
-                    } = self;
-                    Arc::clone(pending_subagent_billing)
-                };
-                return scheduler.spawn_async(
-                    req,
-                    move |dispatch_req: SubAgentDispatchRequest,
-                          cancel_flag: Arc<AtomicBool>|
-                          -> Result<String, String> {
-                        let mut contract: WorkContract =
-                            CoordinationBlackboard::build_subagent_work_contract(
-                                &bg_profile,
-                                &bg_charter,
-                                &bg_blackboard,
-                                dispatch_req.get_agent_name(),
-                                dispatch_req.get_brief(),
-                                Vec::new(),
-                            );
-                        let _: &mut WorkContract = contract
-                            .set_user_words(dispatch_req.get_brief().clone())
-                            .set_depth(1);
-                        let worker_model_id: String = bg_profile.get_model_profile_id().clone();
-                        AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
-                            &bg_engine,
-                            &resolved_models,
-                            &bg_profile,
-                            &contract,
-                            &bg_blackboard,
-                            bg_parent_snapshot.as_ref(),
-                            &cancel_flag,
-                        )
-                        .map(|report: HandoverReport| {
-                            Self::push_pending_subagent_billing(
-                                &bg_billing,
+        let _: &mut SubAgentDispatchRequest = req
+            .set_thread_id(parent_thread_id.to_string())
+            .set_parent_thread_id(Some(parent_thread_id.to_string()))
+            .set_child_thread_id(Some(child_tid.clone()));
+        let rec: AsyncSubAgentTaskRecord = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut resolved_models: ModelConfigStore = self.get_model_store().get_untracked();
+                for item in resolved_models.get_mut_profiles().iter_mut() {
+                    let raw_key: String = item.get_api_key().clone();
+                    let resolved_key: String = self.resolve_runtime_secret(&raw_key);
+                    let _: &mut ModelProviderProfile = item.set_api_key(resolved_key);
+                }
+                if let Some(parent_prof) = self.resolve_thread_model_profile(parent_thread_id) {
+                    let _: &mut ModelConfigStore =
+                        resolved_models.set_active_profile_id(parent_prof.get_id().clone());
+                }
+                if resolved_models.active_profile().is_some() {
+                    let bg_engine: AgentRuntimeEngine = self.get_engine().clone();
+                    let parent_perm: PermissionMode =
+                        self.effective_permission_mode_for_thread(parent_thread_id);
+                    if bg_engine.device_info().get_permission_mode() != parent_perm {
+                        let _: AgentRpcResponse = bg_engine
+                            .dispatch_rpc(AgentRpcRequest::SetPermissionMode { mode: parent_perm });
+                    }
+                    let bg_profile: SubAgentProfile = profile.clone();
+                    let bg_charter: TaskCharter = self.get_task_charter().get_untracked();
+                    let bg_blackboard: CoordinationBlackboard = self.coordination_blackboard();
+                    let bg_parent_snapshot: Option<FrozenPromptSnapshot> =
+                        self.committed_thread_prompt_snapshot(parent_thread_id);
+                    let bg_billing: PendingSubAgentBillingQueue = {
+                        let Self {
+                            pending_subagent_billing,
+                            ..
+                        } = self;
+                        Arc::clone(pending_subagent_billing)
+                    };
+                    scheduler.spawn_async(
+                        req,
+                        move |dispatch_req: SubAgentDispatchRequest,
+                              cancel_flag: Arc<AtomicBool>|
+                              -> Result<String, String> {
+                            let mut contract: WorkContract =
+                                CoordinationBlackboard::build_subagent_work_contract(
+                                    &bg_profile,
+                                    &bg_charter,
+                                    &bg_blackboard,
+                                    dispatch_req.get_agent_name(),
+                                    dispatch_req.get_brief(),
+                                    Vec::new(),
+                                );
+                            let _: &mut WorkContract = contract
+                                .set_user_words(dispatch_req.get_brief().clone())
+                                .set_depth(1);
+                            let worker_model_id: String = bg_profile.get_model_profile_id().clone();
+                            AsyncSubAgentScheduler::execute_work_contract_with_snapshot(
+                                &bg_engine,
                                 &resolved_models,
-                                worker_model_id.as_str(),
-                                &report,
-                            );
-                            report.render_compact_markdown()
-                        })
-                    },
-                );
+                                &bg_profile,
+                                &contract,
+                                &bg_blackboard,
+                                bg_parent_snapshot.as_ref(),
+                                &cancel_flag,
+                            )
+                            .map(|report: HandoverReport| {
+                                Self::push_pending_subagent_billing(
+                                    &bg_billing,
+                                    &resolved_models,
+                                    worker_model_id.as_str(),
+                                    &report,
+                                );
+                                report.render_compact_markdown()
+                            })
+                        },
+                    )
+                } else {
+                    scheduler.spawn_board_task(req)
+                }
             }
+            #[cfg(target_arch = "wasm32")]
+            {
+                scheduler.spawn_board_task(req)
+            }
+        };
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(child_entry) = threads
+            .iter_mut()
+            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == child_tid.as_str())
+        {
+            let _: &mut AgentConversationThread =
+                child_entry.set_subagent_task_id(Some(rec.get_task_id().clone()));
         }
-        scheduler.spawn_board_task(req)
+        let _: bool = self.get_threads().set(threads);
+        self.bump_subagent_tasks_rev();
+        rec
     }
 
     /// Parses fenced `subagent` / `agent-spawn` directives from AI Markdown output, dynamically defining or dispatching sub-agents asynchronously.
@@ -17926,7 +18662,8 @@ impl AgentClientState {
                     defined_count = defined_count.saturating_add(1);
                 }
                 AiSubAgentDirectiveAction::Spawn => {
-                    let rec: AsyncSubAgentTaskRecord = self.spawn_directive_subagent(directive);
+                    let rec: AsyncSubAgentTaskRecord =
+                        self.spawn_directive_subagent(thread_id, directive);
                     {
                         let Self {
                             subagent_task_threads,
@@ -17940,7 +18677,8 @@ impl AgentClientState {
                 }
                 AiSubAgentDirectiveAction::DispatchBatch => {
                     for child in directive.get_agents().iter() {
-                        let rec: AsyncSubAgentTaskRecord = self.spawn_directive_subagent(child);
+                        let rec: AsyncSubAgentTaskRecord =
+                            self.spawn_directive_subagent(thread_id, child);
                         {
                             let Self {
                                 subagent_task_threads,
@@ -18029,11 +18767,50 @@ impl AgentClientState {
                     subagent_task_threads,
                     ..
                 } = self;
-                subagent_task_threads
+                let mapped: Option<String> = subagent_task_threads
                     .borrow_mut()
-                    .remove(rec.get_task_id().as_str())
+                    .remove(rec.get_task_id().as_str());
+                rec.try_get_parent_thread_id()
+                    .map(str::to_string)
+                    .or(mapped)
+                    .or_else(|| {
+                        let tid: &str = rec.get_thread_id().trim();
+                        if tid.is_empty() {
+                            None
+                        } else {
+                            Some(tid.to_string())
+                        }
+                    })
                     .unwrap_or_else(|| self.get_active_thread_id().get_untracked())
             };
+            let existing_child_id: Option<String> = rec
+                .try_get_child_thread_id()
+                .map(str::to_string)
+                .filter(|cid: &String| {
+                    self.get_threads()
+                        .get_untracked()
+                        .iter()
+                        .any(|t: &AgentConversationThread| t.get_id().as_str() == cid.as_str())
+                })
+                .or_else(|| {
+                    self.get_threads()
+                        .get_untracked()
+                        .iter()
+                        .find(|t: &&AgentConversationThread| {
+                            t.try_get_subagent_task_id().as_deref()
+                                == Some(rec.get_task_id().as_str())
+                        })
+                        .map(|t: &AgentConversationThread| t.get_id().clone())
+                });
+            let child_thread_id: String = existing_child_id.unwrap_or_else(|| {
+                self.create_child_subagent_thread(
+                    &origin_thread_id,
+                    rec.get_agent_name(),
+                    rec.get_role(),
+                    rec.get_task_id(),
+                    rec.get_brief(),
+                )
+            });
             let succeeded: bool = rec.get_state() == AsyncSubAgentTaskState::Completed;
             let visible_est: u64 = Self::estimate_text_tokens(rec.get_output().as_str());
             let mut sub_ev: SessionUsageEvent = SessionUsageEvent::default();
@@ -18054,16 +18831,20 @@ impl AgentClientState {
                     .set_elapsed_ms(billed.duration_ms.max(rec.get_duration_ms()))
                     .set_estimated_cost(billed.estimated_cost);
             } else {
+                let fallback_model: String = self
+                    .resolve_thread_model_profile(&origin_thread_id)
+                    .map(|p: ModelProviderProfile| p.get_model_id().clone())
+                    .unwrap_or_else(|| self.get_active_model().get_untracked());
                 let _: &mut SessionUsageEvent = sub_ev
                     .set_provider_name(LOG_SRC_SWARM.to_string())
-                    .set_model_id(self.get_active_model().get_untracked())
+                    .set_model_id(fallback_model)
                     .set_completion_tokens(visible_est)
                     .set_total_tokens(visible_est)
                     .set_elapsed_ms(rec.get_duration_ms());
             }
             let _: &mut SessionUsageEvent = sub_ev
                 .set_timestamp_epoch_secs(current_epoch_secs())
-                .set_thread_id(origin_thread_id.clone())
+                .set_thread_id(child_thread_id.clone())
                 .set_thread_title(format!("@{}", rec.get_agent_name()))
                 .set_visible_output_tokens(visible_est)
                 .set_parent_thread_id(Some(origin_thread_id.clone()))
@@ -18071,14 +18852,66 @@ impl AgentClientState {
                 .set_source(UsageEventSource::SubAgent);
             self.record_usage_event(sub_ev);
             let _: String = self.append_message_to_thread_returning_id(
-                &origin_thread_id,
+                &child_thread_id,
                 ChatRole::Assistant,
                 &format!("@{}", rec.get_agent_name()),
-                (body, String::new()),
+                (body.clone(), String::new()),
                 Vec::new(),
                 None,
             );
+            if origin_thread_id != child_thread_id {
+                let status_label: &str = if succeeded {
+                    SUBAGENT_HANDOVER_STATUS_COMPLETED
+                } else {
+                    SUBAGENT_HANDOVER_STATUS_FAILED
+                };
+                let first_line: &str = body
+                    .lines()
+                    .map(str::trim)
+                    .find(|line: &&str| !line.is_empty())
+                    .unwrap_or(status_label);
+                let preview: String = if first_line.chars().count() > 220 {
+                    format!("{}...", first_line.chars().take(220).collect::<String>())
+                } else {
+                    first_line.to_string()
+                };
+                let handover_body: String = format!(
+                    "Sub-agent `@{}` ({status_label}) finished — {preview}",
+                    rec.get_agent_name(),
+                );
+                let _: String = self.append_message_to_thread_returning_id(
+                    &origin_thread_id,
+                    ChatRole::Assistant,
+                    &format!("@{}", rec.get_agent_name()),
+                    (handover_body, String::new()),
+                    Vec::new(),
+                    None,
+                );
+            }
+            let final_status: ThreadRunStatus = if succeeded {
+                ThreadRunStatus::Completed
+            } else {
+                ThreadRunStatus::Failed
+            };
+            let elapsed_secs: u64 = rec.get_duration_ms() / 1000;
+            self.set_thread_run_state(
+                &child_thread_id,
+                ThreadSidebarRuntime::new(final_status, elapsed_secs, 0, String::new()),
+            );
+            let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            if let Some(child_entry) =
+                threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                    t.get_id().as_str() == child_thread_id.as_str()
+                })
+            {
+                let _: &mut AgentConversationThread = child_entry
+                    .set_last_run_status(final_status)
+                    .set_last_run_duration_secs(elapsed_secs);
+            }
+            let _: bool = self.get_threads().set(threads);
         }
+        self.bump_subagent_tasks_rev();
+        self.persist_threads_store_debounced();
         true
     }
 
@@ -18416,7 +19249,9 @@ impl AgentClientState {
                 {
                     self.push_chat_turn(ChatRole::Assistant, CHAT_AUTHOR_CLIENT, note, Vec::new());
                 }
-                Ok(json!({ "ok": true, TKEY_ACTIVE_THREAD_ID: thread_id, "switched": switch_view }))
+                Ok(
+                    json!({ "ok": true, TKEY_ACTIVE_THREAD_ID: thread_id, TKEY_SWITCHED: switch_view }),
+                )
             }
             ClientControlAction::CreateThread {
                 title,
@@ -19584,11 +20419,7 @@ impl AgentClientState {
         self.start_voice_call_capture_thread_for(&tid, controller.clone());
         #[cfg(target_arch = "wasm32")]
         self.start_voice_call_capture_thread_for(&tid, controller.clone());
-        let has_model_or_remote: bool = self
-            .get_model_store()
-            .get_untracked()
-            .active_profile()
-            .is_some()
+        let has_model_or_remote: bool = self.resolve_thread_model_profile(&tid).is_some()
             || matches!(
                 self.thread_execution_target(&tid),
                 ThreadExecutionTarget::RemotePc { .. }
@@ -20064,6 +20895,8 @@ impl AgentClientState {
                     if !clean.is_empty() {
                         ctrl.set_thinking(&clean);
                         self.dispatch_user_prompt_for_thread(&tid, &clean, Vec::new());
+                    } else {
+                        let _: Option<String> = ctrl.finish_llm_stream();
                     }
                 }
                 Err(err_msg) => {
@@ -20301,14 +21134,16 @@ impl AgentClientState {
                 Ok(proc_child) => proc_child,
                 Err(err) => {
                     if spec_engine.has_native_stt_hook() {
+                        let mut consecutive_errs: u32 = 0;
                         while !stop_flag.load(Ordering::Acquire) {
                             let snap: VoiceCallSnapshot = controller.snapshot();
-                            if snap.get_muted() || snap.get_state() == VoiceCallState::Speaking {
+                            if snap.get_muted() {
                                 sleep(Duration::from_millis(120));
                                 continue;
                             }
                             match spec_engine.listen_native_stt_turn() {
                                 Ok(text) => {
+                                    consecutive_errs = 0;
                                     let clean: String = text.trim().to_string();
                                     if !clean.is_empty() {
                                         let _: Result<(), SendError<Result<String, String>>> =
@@ -20317,7 +21152,12 @@ impl AgentClientState {
                                         sleep(Duration::from_millis(120));
                                     }
                                 }
-                                Err(_) => {
+                                Err(stt_err) => {
+                                    consecutive_errs = consecutive_errs.saturating_add(1);
+                                    if consecutive_errs == 1 || consecutive_errs.is_multiple_of(8) {
+                                        let _: Result<(), SendError<Result<String, String>>> =
+                                            tx.send(Err(stt_err));
+                                    }
                                     sleep(Duration::from_millis(350));
                                 }
                             }
@@ -20834,8 +21674,104 @@ impl AgentClientState {
         }
     }
 
-    /// Unmounts any applied release `.wasm` dynamic patch and restores the built-in slot content.
+    /// Unmounts any applied release `.wasm` dynamic patch or full-app guest update and restores built-in content.
     pub fn restore_release_wasm(&self) {
+        self.restore_release_app_wasm();
+    }
+
+    /// Restores and stages a previously persisted verified ABI v2 Full-App `.wasm` update on cold start (honoring crash-loop quarantine and built-in semver auto-retire).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a persisted full-app `.wasm` update was verified and staged.
+    pub fn restore_persisted_app_wasm(&self) -> bool {
+        let Self {
+            release_updater, ..
+        } = self;
+        let restored_snap: Option<ReleaseUpdateSnapshot> =
+            release_updater.try_borrow_mut().ok().and_then(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| ctrl.restore_persisted_app_wasm(),
+            );
+        if let Some(snap) = restored_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+            return true;
+        }
+        false
+    }
+
+    /// Returns the currently effective application version string (active hot-swapped `.wasm` version when mounted, otherwise the compiled-in version).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Effective semantic version string without a leading `v`.
+    #[must_use]
+    pub fn effective_app_version(&self) -> String {
+        let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get();
+        let eff: &str = snap.effective_version();
+        if eff.is_empty() {
+            AGENT_BUILD_VERSION_OVERRIDE
+                .map(str::trim)
+                .filter(|ver: &&str| !ver.is_empty())
+                .unwrap_or(AGENT_CARGO_PKG_VERSION)
+                .trim()
+                .to_string()
+        } else {
+            eff.to_string()
+        }
+    }
+
+    /// Returns `true` when an ABI v2 Full-App Dynamic WASM hot update is staged or actively driving the host shell.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when full-app guest WASM is active.
+    #[must_use]
+    pub fn is_guest_hot_swap_active(&self) -> bool {
+        let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get();
+        if snap.get_full_app_wasm_active() {
+            return true;
+        }
+        self.get_guest_hot_swap()
+            .try_borrow()
+            .is_ok_and(|mgr: Ref<'_, GuestHotSwapManager>| mgr.active_runtime().is_some())
+    }
+
+    /// Returns `true` when a warm last-known-good full-app `.wasm` module is available or a full-app `.wasm` update can be rolled back.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when rollback is available.
+    #[must_use]
+    pub fn can_rollback_app_wasm(&self) -> bool {
+        let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get();
+        let has_lkg: bool = self.get_guest_hot_swap().try_borrow().is_ok_and(
+            |mgr: Ref<'_, GuestHotSwapManager>| {
+                mgr.lkg_depth() > 0 || mgr.active_runtime().is_some()
+            },
+        );
+        has_lkg || snap.get_full_app_wasm_active()
+    }
+
+    /// Rolls back an active Full-App Dynamic WASM release to the previous warm last-known-good module (or built-in native when no LKG remains).
+    pub fn rollback_release_app_wasm(&self) {
+        let Self {
+            release_updater, ..
+        } = self;
+        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
+            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                let _: Option<ReleaseUpdateSnapshot> = ctrl.rollback_app_wasm();
+                ctrl.snapshot()
+            },
+        );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
+        }
+    }
+
+    /// Shuts down any active or staged Full-App `.wasm` and partial dynamic `.wasm` updates, clearing persisted hot-app files and restoring the built-in shell.
+    pub fn restore_release_app_wasm(&self) {
         let Self {
             release_updater,
             wasm_dynamic_manager,
@@ -20848,6 +21784,7 @@ impl AgentClientState {
         }
         let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
             |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                ctrl.clear_app_wasm();
                 ctrl.clear_wasm_update();
                 ctrl.snapshot()
             },
@@ -20856,6 +21793,142 @@ impl AgentClientState {
             let _: bool = self.get_release_update_snapshot().set(snap);
             Context::notify_frame_needed();
         }
+    }
+
+    /// Captures a serializable `AgentHotSwapStateV1` snapshot preserving active session, route stack, model, draft, theme, locale, and live stream handles.
+    ///
+    /// # Returns
+    ///
+    /// - `AgentHotSwapStateV1` - Current lossless hot-swap state snapshot.
+    #[must_use]
+    pub fn capture_hot_swap_state(&self) -> AgentHotSwapStateV1 {
+        let mut snap: AgentHotSwapStateV1 = AgentHotSwapStateV1::default();
+        let scheme: DesignScheme = self.get_theme().get_scheme().get_untracked();
+        let pref: ThemeModePreference = self.get_theme().get_mode_preference().get_untracked();
+        let route_ids: Vec<String> = self
+            .get_route_stack()
+            .get_untracked()
+            .into_iter()
+            .map(|entry: RouteEntry| entry.get_view_id().clone())
+            .collect();
+        let _: &mut AgentHotSwapStateV1 = snap
+            .set_active_thread_id(self.get_active_thread_id().get_untracked())
+            .set_active_route(self.get_active_plugin_view_id().get_untracked())
+            .set_route_stack(route_ids)
+            .set_active_model_profile_id(self.get_active_thread_model_profile_id().get_untracked())
+            .set_composer_draft(self.get_composer_draft().get_untracked())
+            .set_theme_scheme_idx(AgentHotSwapStateV1::scheme_index(scheme))
+            .set_theme_mode_pref(AgentHotSwapStateV1::mode_pref_to_u8(pref))
+            .set_locale(self.active_locale_untracked().tag().to_string())
+            .set_active_llm_stream_id(self.get_active_llm_stream_handle().get_untracked())
+            .set_active_voice_call_stream_id(
+                self.get_active_voice_call_stream_handle().get_untracked(),
+            );
+        snap
+    }
+
+    /// Applies a decoded `AgentHotSwapStateV1` snapshot into live reactive `AgentClientState` signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AgentHotSwapStateV1` - Snapshot to restore across a full-app hot-swap or rollback.
+    pub fn apply_hot_swap_state(&self, snap: &AgentHotSwapStateV1) {
+        let target_tid: &str = snap.get_active_thread_id().as_str();
+        if !target_tid.is_empty() {
+            let thread_exists: bool = self
+                .get_threads()
+                .get_untracked()
+                .iter()
+                .any(|t: &AgentConversationThread| t.get_id().as_str() == target_tid);
+            if thread_exists {
+                self.select_thread(target_tid);
+            } else {
+                let _: bool = self
+                    .get_active_thread_id()
+                    .set_if_changed(target_tid.to_string());
+            }
+        }
+        let target_route: &str = snap.get_active_route().as_str();
+        if !target_route.is_empty() {
+            let _: bool = self
+                .get_active_plugin_view_id()
+                .set_if_changed(target_route.to_string());
+        }
+        let restored_stack: Vec<RouteEntry> = snap
+            .get_route_stack()
+            .iter()
+            .map(|view_id: &String| {
+                RouteEntry::new(view_id.clone(), MobileWorkspacePane::Chat, view_id.clone())
+            })
+            .collect();
+        let _: bool = self.get_route_stack().set_if_changed(restored_stack);
+        let target_profile: &str = snap.get_active_model_profile_id().as_str();
+        if !target_profile.is_empty() && !self.select_thread_model_profile(target_profile) {
+            let _: bool = self
+                .get_active_thread_model_profile_id()
+                .set_if_changed(target_profile.to_string());
+        }
+        let _: bool = self
+            .get_composer_draft()
+            .set_if_changed(snap.get_composer_draft().clone());
+        if let Some(loc) = AppLocale::from_tag_loose(snap.get_locale().as_str()) {
+            self.set_ui_locale(loc);
+        }
+        let target_scheme: DesignScheme =
+            AgentHotSwapStateV1::scheme_from_index(snap.get_theme_scheme_idx());
+        let _: bool = self.get_theme().get_scheme().set_if_changed(target_scheme);
+        if let Ok(pref) = AgentHotSwapStateV1::u8_to_mode_pref(snap.get_theme_mode_pref()) {
+            let sys_dark: bool = self.get_theme().get_mode().get_untracked() == ThemeMode::Dark;
+            self.set_theme_mode_preference(pref, sys_dark);
+        }
+        let _: bool = self
+            .get_active_llm_stream_handle()
+            .set_if_changed(snap.get_active_llm_stream_id());
+        let _: bool = self
+            .get_active_voice_call_stream_handle()
+            .set_if_changed(snap.get_active_voice_call_stream_id());
+    }
+
+    /// Serializes the active agent state into a versioned `GuestSwapEnvelope` for `App` native-to-guest swaps.
+    ///
+    /// # Returns
+    ///
+    /// - `GuestSwapEnvelope` - Wire-ready state handoff envelope.
+    #[must_use]
+    pub fn snapshot_hot_swap_envelope(&self) -> GuestSwapEnvelope {
+        let ver: String = self
+            .get_release_update_snapshot()
+            .get_untracked()
+            .effective_version()
+            .to_string();
+        let active_ver: &str = if ver.is_empty() {
+            AGENT_BUILD_VERSION_OVERRIDE
+                .map(str::trim)
+                .filter(|v: &&str| !v.is_empty())
+                .unwrap_or(AGENT_CARGO_PKG_VERSION)
+                .trim()
+        } else {
+            ver.as_str()
+        };
+        self.capture_hot_swap_state().to_swap_envelope(active_ver)
+    }
+
+    /// Restores a `GuestSwapEnvelope` produced by a guest WASM module back into native `AgentClientState` signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GuestSwapEnvelope` - Incoming swap state envelope.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestAbiError>` - `Ok(())` on valid v1 snapshot decode, or ABI error.
+    pub fn restore_hot_swap_envelope(
+        &self,
+        envelope: &GuestSwapEnvelope,
+    ) -> Result<(), GuestAbiError> {
+        let decoded: AgentHotSwapStateV1 = AgentHotSwapStateV1::from_swap_envelope(envelope)?;
+        self.apply_hot_swap_state(&decoded);
+        Ok(())
     }
 
     /// Returns a cloned handle to the shared cross-platform [`SandboxEngine`].
@@ -21773,7 +22846,7 @@ impl AgentClientState {
             self.set_permission_mode(perm);
         }
         if let Some(model_id) = cfg.model_profile_id_str() {
-            let _: bool = self.select_model_profile(model_id);
+            let _: bool = self.select_thread_model_profile(model_id);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(ws_raw) = cfg.workspace_path_str() {
@@ -24402,19 +25475,30 @@ impl AgentClientState {
         true
     }
 
+    /// Dispatches an internal mode/coordinator continuation prompt onto `thread_id` without pushing a fake `ChatRole::User` bubble into the chat timeline.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Owning conversation thread identifier.
+    /// - `&str` - Internal continuation directive to pass to the active LLM profile.
+    fn dispatch_internal_continuation_for_thread(&self, thread_id: &str, prompt: &str) {
+        if !self.thread_execution_target(thread_id).is_remote()
+            && self.resolve_thread_model_profile(thread_id).is_none()
+        {
+            return;
+        }
+        self.clear_pending_tool_resume_for_thread(thread_id);
+        self.spawn_llm_turn_for_thread(thread_id, prompt, Vec::new());
+    }
+
     /// Dispatches an internal mode-generated prompt onto the active thread if a model profile is configured.
     ///
     /// # Arguments
     ///
     /// - `&str` - Prompt directive to dispatch to the active LLM profile.
     fn dispatch_chat_mode_prompt(&self, prompt: &str) {
-        let store: ModelConfigStore = self.get_model_store().get_untracked();
-        if store.active_profile().is_none() {
-            return;
-        }
         let active_id: String = self.get_active_thread_id().get_untracked();
-        self.clear_pending_tool_resume_for_thread(&active_id);
-        self.spawn_llm_turn_for_thread(&active_id, prompt, Vec::new());
+        self.dispatch_internal_continuation_for_thread(&active_id, prompt);
     }
 
     /// Advances active `/goal` auto-audit continuation or `/loop` next-tick scheduling after a foreground turn completes.
@@ -24423,7 +25507,7 @@ impl AgentClientState {
     ///
     /// - `&str` - Active thread identifier whose turn just completed.
     /// - `&str` - Final assistant Markdown output from the completed turn.
-    fn advance_chat_mode_after_turn(&self, thread_id: &str, assistant_output: &str) {
+    pub(crate) fn advance_chat_mode_after_turn(&self, thread_id: &str, assistant_output: &str) {
         let current: ChatExecutionMode = self.effective_chat_mode_for_thread(thread_id);
         match current {
             ChatExecutionMode::Goal {
@@ -24475,7 +25559,7 @@ impl AgentClientState {
                                 verified: false,
                             },
                         );
-                        self.dispatch_user_prompt_for_thread(thread_id, &audit_prompt, Vec::new());
+                        self.dispatch_internal_continuation_for_thread(thread_id, &audit_prompt);
                     }
                 }
             }
@@ -24530,7 +25614,22 @@ impl AgentClientState {
                 );
                 match decision {
                     GoalTurnDecision::Complete => {
-                        self.swarm_board_engine().stop_swarm();
+                        let prev_snap: SwarmBoardSnapshot = self.swarm_board_engine().snapshot();
+                        for worker in prev_snap.get_workers().iter() {
+                            if worker.get_state() != SwarmWorkerState::Killed {
+                                let _: bool = self
+                                    .swarm_board_engine()
+                                    .mark_worker_state(worker.get_name(), SwarmWorkerState::Done);
+                            }
+                        }
+                        let _: u64 = self.swarm_board_engine().post_message(
+                            SWARM_BOARD_COORDINATOR_SENDER,
+                            "[done] Swarm completed.",
+                        );
+                        let completed_snap: SwarmBoardSnapshot =
+                            self.swarm_board_engine().snapshot();
+                        self.swarm_board_engine()
+                            .restore_snapshot(&completed_snap, false);
                         self.refresh_swarm_board_snapshot();
                         self.set_chat_mode_for_thread(thread_id, ChatExecutionMode::Standard);
                         let _: bool = self
@@ -24546,7 +25645,7 @@ impl AgentClientState {
                             .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_MODE_SWARM_STOPPED));
                     }
                     GoalTurnDecision::ContinueWithAudit(next_prompt) => {
-                        self.dispatch_user_prompt_for_thread(thread_id, &next_prompt, Vec::new());
+                        self.dispatch_internal_continuation_for_thread(thread_id, &next_prompt);
                     }
                 }
             }
@@ -25577,7 +26676,98 @@ impl AgentClientState {
                 return Err(self.t_state(I18N_KEY_STATE_ERR_REMOTE_LOCAL_CFG_BLOCKED));
             }
         }
-        self.execute_client_control_action(action)
+        match action {
+            ClientControlAction::CreateThread {
+                title,
+                initial_message,
+            } => {
+                let label: String = title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s: &&str| !s.is_empty())
+                    .unwrap_or(DEFAULT_THREAD_TITLE)
+                    .to_string();
+                let child_id: String =
+                    self.create_child_subagent_thread(thread_id, &label, "", "", "");
+                let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+                if let Some(entry) = threads.iter_mut().find(|t: &&mut AgentConversationThread| {
+                    t.get_id().as_str() == child_id.as_str()
+                }) {
+                    let _: &mut AgentConversationThread = entry
+                        .set_title(label)
+                        .set_last_run_status(ThreadRunStatus::Idle);
+                }
+                let _: bool = self.get_threads().set(threads);
+                self.set_thread_run_state(
+                    &child_id,
+                    ThreadSidebarRuntime::new(ThreadRunStatus::Idle, 0, 0, String::new()),
+                );
+                if let Some(msg) = initial_message
+                    && !msg.trim().is_empty()
+                {
+                    let _: String = self.append_message_to_thread_returning_id(
+                        &child_id,
+                        ChatRole::Assistant,
+                        CHAT_AUTHOR_CLIENT,
+                        (msg, String::new()),
+                        Vec::new(),
+                        None,
+                    );
+                }
+                Ok(json!({
+                    "ok": true,
+                    TKEY_THREAD_ID: child_id,
+                    TKEY_PARENT_THREAD_ID: thread_id,
+                }))
+            }
+            ClientControlAction::TakeoverThread {
+                thread_id: target_tid,
+                handoff_message,
+                switch_view,
+            } => {
+                let threads_snap: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+                let target_exists: bool = threads_snap
+                    .iter()
+                    .any(|t: &AgentConversationThread| t.get_id().as_str() == target_tid.as_str());
+                if !target_exists {
+                    return Err(format!("Thread `{target_tid}` not found."));
+                }
+                let active_id: String = self.get_active_thread_id().get_untracked();
+                let caller_is_subagent: bool = threads_snap
+                    .iter()
+                    .find(|t: &&AgentConversationThread| t.get_id().as_str() == thread_id)
+                    .is_some_and(|t: &AgentConversationThread| {
+                        t.try_get_parent_thread_id().is_some()
+                    });
+                let caller_is_background: bool =
+                    thread_id != active_id.as_str() || caller_is_subagent;
+                if caller_is_background {
+                    if let Some(note) = handoff_message
+                        && !note.trim().is_empty()
+                    {
+                        let _: String = self.append_message_to_thread_returning_id(
+                            &target_tid,
+                            ChatRole::Assistant,
+                            CHAT_AUTHOR_CLIENT,
+                            (note, String::new()),
+                            Vec::new(),
+                            None,
+                        );
+                    }
+                    return Ok(json!({
+                        "ok": true,
+                        TKEY_ACTIVE_THREAD_ID: active_id,
+                        TKEY_SWITCHED: false,
+                    }));
+                }
+                self.execute_client_control_action(ClientControlAction::TakeoverThread {
+                    thread_id: target_tid,
+                    handoff_message,
+                    switch_view,
+                })
+            }
+            other => self.execute_client_control_action(other),
+        }
     }
 
     /// Switches immediately from a controlled remote PC thread back to the most recent local workspace thread (or creates a fresh local thread).
@@ -26275,10 +27465,12 @@ impl AgentClientState {
                         })
             {
                 let _: bool = self.get_progressive_state().set(prog);
+                self.bump_skills_revision();
                 prog_rescanned = true;
                 reloaded_any = true;
             }
             if !prog_rescanned && skills_or_rules_changed {
+                self.bump_skills_revision();
                 reloaded_any = true;
             }
             if current_fps.get(&paired_path) != prev_fps.get(&paired_path) {
@@ -26299,6 +27491,7 @@ impl AgentClientState {
                 reloaded_any = true;
             }
             if reloaded_any {
+                self.refresh_memory_plugin_view();
                 self.recompute_pending_prompt_refresh_for_all_threads();
                 self.sync_shared_config_export();
                 Context::notify_frame_needed();
@@ -26778,7 +27971,7 @@ impl AgentClientState {
 
     /// Recomputes [`PendingPromptRefresh`] across all tracked threads against live global state without mutating any thread's frozen prompt snapshot.
     pub fn recompute_pending_prompt_refresh_for_all_threads(&self) {
-        let prog: ProgressiveContextState = self.get_progressive_state().get_untracked();
+        let prog: ProgressiveContextState = self.get_engine().progressive_snapshot();
         let active_plugin_tools: Vec<PluginToolSpec> = self
             .read_plugin_registry()
             .active_tools()
@@ -26792,17 +27985,7 @@ impl AgentClientState {
         } else {
             Some(persona_trimmed.as_str())
         };
-        let perm_mode: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
-        let role: AgentCoordinationRole =
-            AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode);
-        let (live_fp, live_tools, live_skills, live_digest): LivePromptStateTuple =
-            ProviderStepResponse::snapshot_live_prompt_state(
-                self.get_engine(),
-                &prog,
-                &active_plugin_tools,
-                persona_opt,
-                role,
-            );
+        let mut live_by_perm: BTreeMap<PermissionMode, LivePromptStateTuple> = BTreeMap::new();
         let active_id: String = self.get_active_thread_id().get_untracked();
         let mut active_pending_next: PendingPromptRefresh = PendingPromptRefresh::default();
         {
@@ -26811,15 +27994,31 @@ impl AgentClientState {
             } = self;
             if let Ok(mut map) = session_isolations.try_borrow_mut() {
                 for (tid, iso) in map.iter_mut() {
+                    let thread_perm: PermissionMode = iso.get_permission_mode();
+                    let (live_fp, live_tools, live_skills, live_digest): &LivePromptStateTuple =
+                        live_by_perm.entry(thread_perm).or_insert_with(|| {
+                            let role: AgentCoordinationRole =
+                                AgentCoordinationRole::from_role_and_permission(
+                                    DEFAULT_MAIN_AGENT_ROLE,
+                                    thread_perm,
+                                );
+                            ProviderStepResponse::snapshot_live_prompt_state(
+                                self.get_engine(),
+                                &prog,
+                                &active_plugin_tools,
+                                persona_opt,
+                                role,
+                            )
+                        });
                     let next_pending: PendingPromptRefresh = match iso.try_get_prompt_snapshot() {
                         Some(frozen) if !frozen.get_is_pending_freeze() => {
                             PendingPromptRefresh::diff_against(
                                 iso.get_pending_prompt_refresh(),
                                 frozen,
-                                &live_fp,
-                                &live_tools,
-                                &live_skills,
-                                live_digest,
+                                live_fp,
+                                live_tools,
+                                live_skills,
+                                *live_digest,
                             )
                         }
                         _ => PendingPromptRefresh::default(),

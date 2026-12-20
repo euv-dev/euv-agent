@@ -400,3 +400,32 @@ fn round9_prompt_snapshot_pending_refresh_usage_and_telemetry_contracts() {
     let _: &mut CoordinationMetrics = metrics.set_prompt_refresh_count(4);
     assert_eq!(metrics.get_prompt_refresh_count(), 4);
 }
+
+#[test]
+fn pending_prompt_refresh_ignores_legacy_unpopulated_frozen_fingerprints() {
+    let legacy_frozen: FrozenPromptSnapshot = FrozenPromptSnapshot::default();
+    let mut live_fp: PromptRefreshFingerprints = PromptRefreshFingerprints::default();
+    let _: &mut PromptRefreshFingerprints = live_fp
+        .set_skills_hash(11)
+        .set_mcp_hash(22)
+        .set_plugins_hash(33)
+        .set_permissions_hash(44);
+    let mut live_tools: BTreeSet<String> = BTreeSet::new();
+    let _: bool = live_tools.insert("read_file".to_string());
+    let mut live_skills: BTreeSet<String> = BTreeSet::new();
+    let _: bool = live_skills.insert("rust-standards".to_string());
+    let mut prev: PendingPromptRefresh = PendingPromptRefresh::default();
+    let _: &mut PendingPromptRefresh = prev.set_change_gen(3).set_last_notified_gen(1);
+    let diff: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+        &prev,
+        &legacy_frozen,
+        &live_fp,
+        &live_tools,
+        &live_skills,
+        999,
+    );
+    assert!(!diff.any());
+    assert_eq!(diff.get_change_gen(), 3);
+    assert_eq!(diff.get_last_notified_gen(), 3);
+    assert_eq!(diff.get_live_digest(), 0);
+}

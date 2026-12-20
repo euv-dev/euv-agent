@@ -867,13 +867,14 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let initial_mode: PermissionMode = state.get_permission_policy().get_untracked().get_mode();
-    let target_idx: Signal<usize> = Signal::new(
+    let initial_target_idx: usize =
         if state.get_execution_target().get_untracked() == ExecutionTarget::RemotePeer {
             1
         } else {
             0
-        },
-    );
+        };
+    let target_idx: Signal<usize> = Signal::new(initial_target_idx);
+    let prev_target_idx: Rc<Cell<usize>> = Rc::new(Cell::new(initial_target_idx));
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let term_loc: AppLocale = state.active_locale_untracked();
     let target_seg: NodeId = view! {
@@ -1568,6 +1569,8 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let target_sig: Signal<ExecutionTarget> = state.get_execution_target();
     let perm_policy_sig: Signal<PermissionPolicy> = state.get_permission_policy();
     let st_perm: AgentClientState = state.clone();
+    let prev_target_ext: Rc<Cell<usize>> = Rc::clone(&prev_target_idx);
+    let prev_target_ui: Rc<Cell<usize>> = Rc::clone(&prev_target_idx);
     let prev_idx_ext: Rc<Cell<usize>> = Rc::clone(&prev_approval_idx);
     let prev_idx_ui: Rc<Cell<usize>> = Rc::clone(&prev_approval_idx);
     let ctx: Context = Context::current();
@@ -1610,6 +1613,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
                 ExecutionTarget::Local => 0,
                 ExecutionTarget::RemotePeer => 1,
             };
+            prev_target_ext.set(ext_target_idx);
             let _: bool = target_idx.set_if_changed(ext_target_idx);
         });
         let _: Effect = Effect::new(move || {
@@ -1625,7 +1629,11 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             }
         });
         let _: Effect = Effect::new(move || {
-            let next_target: ExecutionTarget = if target_idx.get() == 1 {
+            let chosen_target_idx: usize = target_idx.get();
+            if prev_target_ui.replace(chosen_target_idx) == chosen_target_idx {
+                return;
+            }
+            let next_target: ExecutionTarget = if chosen_target_idx == 1 {
                 ExecutionTarget::RemotePeer
             } else {
                 ExecutionTarget::Local
