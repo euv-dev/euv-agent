@@ -384,17 +384,17 @@ pub(crate) fn parse_cline_json_providers(raw: &str) -> Vec<ModelProviderProfile>
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 fn current_llm_epoch_ms() -> u64 {
-    Local::now().timestamp_millis().max(0) as u64
+    current_runtime_epoch_ms()
 }
 
-/// Returns the current Unix epoch timestamp in seconds using `chrono::Local` across native and WebAssembly targets.
+/// Returns the current Unix epoch timestamp in seconds across native, browser, and `guest-wasm` targets.
 ///
 /// # Returns
 ///
 /// - `u64` - Current Unix UTC timestamp in seconds (`0` if clock precedes 1970).
 #[must_use]
 fn current_llm_epoch_secs() -> u64 {
-    Local::now().timestamp().max(0) as u64
+    current_runtime_epoch_secs()
 }
 
 /// Loads the persisted [`SkillUsageStore`] scoped to `engine.user_home()`, returning an empty store when `user_home` is absent so hermetic sessions never read host state.
@@ -8505,7 +8505,7 @@ where
             } else {
                 call.get_call_id().clone()
             };
-            let started_at: String = Local::now().format(CALL_TRACE_TIME_FORMAT).to_string();
+            let started_at: String = format_runtime_local_timestamp(CALL_TRACE_TIME_FORMAT);
             let mut active_record: AgentCallRecord = AgentCallRecord::new(
                 record_id,
                 call_category,

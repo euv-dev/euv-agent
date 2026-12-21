@@ -1329,7 +1329,7 @@ pub(crate) fn atomic_write_text_file(dest: &Path, content: &str) -> Result<(), S
 /// - `String` - Formatted `YYYY-MM-DD HH:MM:SS` timestamp.
 #[must_use]
 pub(crate) fn current_skill_timestamp() -> String {
-    Local::now().format(SKILL_TIMESTAMP_FORMAT).to_string()
+    format_runtime_local_timestamp(SKILL_TIMESTAMP_FORMAT)
 }
 
 /// Infers a clean fallback skill name from URL path segments (preferring the parent folder of `SKILL.md` or the filename stem).

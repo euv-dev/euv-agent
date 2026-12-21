@@ -1165,7 +1165,7 @@ pub(crate) const EXT_WEBP: &str = "webp";
 pub(crate) const EXPORT_FMT_JSON: &str = "json";
 
 /// Filename prefix for exported conversation artifacts.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "guest-wasm"))]
 pub(crate) const EXPORT_FILE_PREFIX: &str = "euv-agent-export-";
 
 /// Log source tag for sanitized conversation transcript exports.

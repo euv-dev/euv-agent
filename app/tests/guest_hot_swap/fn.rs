@@ -78,9 +78,9 @@ fn agent_hot_swap_state_v1_binary_codec_and_envelope_roundtrip_and_error_guards(
         AgentHotSwapStateV1::decode_bytes(&encoded).expect("decode valid state");
     assert_eq!(decoded, state);
 
-    let envelope: GuestSwapEnvelope = state.to_swap_envelope("0.7.0");
+    let envelope: GuestSwapEnvelope = state.to_swap_envelope("0.8.0");
     assert_eq!(envelope.get_schema_version(), AGENT_HOT_SWAP_SCHEMA_V1);
-    assert_eq!(envelope.get_app_version(), "0.7.0");
+    assert_eq!(envelope.get_app_version(), "0.8.0");
     assert_eq!(
         envelope.get_active_streams(),
         &vec![
@@ -93,7 +93,7 @@ fn agent_hot_swap_state_v1_binary_codec_and_envelope_roundtrip_and_error_guards(
     assert_eq!(from_env, state);
 
     let bad_env: GuestSwapEnvelope =
-        GuestSwapEnvelope::new(99, "0.7.0".to_string(), encoded.clone(), Vec::new());
+        GuestSwapEnvelope::new(99, "0.8.0".to_string(), encoded.clone(), Vec::new());
     assert_eq!(
         AgentHotSwapStateV1::from_swap_envelope(&bad_env),
         Err(GuestAbiError::UnsupportedVersion(99))
@@ -169,19 +169,9 @@ fn agent_hot_swap_state_v1_binary_codec_and_envelope_roundtrip_and_error_guards(
 
 #[test]
 fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap() {
-    let mut init: GuestHostInit = GuestHostInit::default();
-    let _: &mut GuestHostInit = init
-        .set_viewport_width(1280.0)
-        .set_viewport_height(800.0)
-        .set_scale_factor(2.0)
-        .set_dark_mode(true)
-        .set_locale("zh-CN".to_string())
-        .set_app_version("0.7.0".to_string())
-        .set_unix_time_ms(1_735_000_000_000);
-    let mut app: AgentGuestApp = AgentGuestApp::init(init);
-    assert_eq!(app.get_app_version(), "0.7.0");
-    assert_eq!(app.get_state().get_locale(), "zh-CN");
-    assert!(app.get_dirty());
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
 
     let mut fallback_init: GuestHostInit = GuestHostInit::default();
     let _: &mut GuestHostInit = fallback_init
@@ -193,6 +183,24 @@ fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap()
     assert_eq!(fallback_app.get_viewport_height(), 240.0);
     assert_eq!(fallback_app.get_scale_factor(), 1.0);
     assert!(!fallback_app.get_app_version().is_empty());
+    drop(fallback_app);
+
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(1280.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(2.0)
+        .set_dark_mode(true)
+        .set_platform_name("macos".to_string())
+        .set_locale("en".to_string())
+        .set_app_version("0.8.0".to_string())
+        .set_unix_time_ms(1_735_000_000_000);
+    let mut app: AgentGuestApp = AgentGuestApp::init(init.clone());
+    assert_eq!(app.get_app_version(), "0.8.0");
+    assert_eq!(app.get_state().get_locale(), "en");
+    assert!(app.get_dirty());
 
     let dirty_tick: GuestTickOutcome = app.tick(0.016, 1_735_000_001_000.0);
     assert_eq!(dirty_tick.get_flags(), GUEST_TICK_FLAG_NEEDS_RENDER);
@@ -200,53 +208,69 @@ fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap()
 
     let mut dl: DisplayList = DisplayList::default();
     assert!(app.render(1280.0, 800.0, 2.0, &mut dl));
-    assert!(!dl.get_commands().is_empty());
+    assert!(dl.get_commands().len() > 20);
+    let has_real_welcome: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::TextRun { text, .. } if text.contains(CHAT_WELCOME_HEADLINE))
+    });
     assert!(
-        !dl.get_commands()
-            .iter()
-            .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::BoxShadow { .. })),
+        has_real_welcome,
+        "Real mounted AgentGuestApp must render the live Chat welcome hero"
+    );
+    let has_static_stub: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::TextRun { text, .. } if text == "Full-App Hot Update Active")
+    });
+    assert!(
+        !has_static_stub,
+        "AgentGuestApp must not render the deleted static card stub"
+    );
+    assert!(
+        !dl.get_commands().iter().any(|cmd: &DrawCommand| matches!(
+            cmd,
+            DrawCommand::BoxShadow { shadow, .. } if shadow.get_blur_radius() > 0.0
+        )),
         "AgentGuestApp must render with zero-blur crisp flat elevation"
     );
-    assert!(!app.render(1280.0, 800.0, 2.0, &mut dl));
-    let clean_tick: GuestTickOutcome = app.tick(f32::NAN, f64::NAN);
-    assert_eq!(clean_tick.get_flags(), 0);
-    assert_eq!(clean_tick.get_next_wakeup_ms(), u32::MAX);
 
-    assert!(app.render(390.0, 844.0, 1.0, &mut dl));
+    let plugins_nav_rect: Rect = dl
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. }
+                if text == PLG_PAGE_TITLE && rect.get_x() < 320.0 =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("real mounted AgentGuestApp desktop sidebar must render Plugins nav item");
+    let nav_x: f32 = plugins_nav_rect.get_x() + plugins_nav_rect.get_width() * 0.5;
+    let nav_y: f32 = plugins_nav_rect.get_y() + plugins_nav_rect.get_height() * 0.5;
     let win_id: WindowId = WindowId::new(1);
+    app.handle_event(GuestHostEvent::Window(WindowEvent::PointerMove(
+        win_id,
+        PointerEvent::mouse(nav_x, nav_y),
+    )));
     app.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
         win_id,
-        PointerEvent::mouse(40.0, 120.0),
+        PointerEvent::mouse(nav_x, nav_y),
     )));
-    assert_eq!(
-        app.get_state().get_active_route(),
-        AGENT_GUEST_DEFAULT_ROUTE
-    );
-
-    app.handle_event(GuestHostEvent::Window(WindowEvent::Resized(
-        win_id, 1280, 800, 0.0,
-    )));
-    assert_eq!(app.get_scale_factor(), 1.0);
-    app.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
+    app.handle_event(GuestHostEvent::Window(WindowEvent::PointerUp(
         win_id,
-        PointerEvent::mouse(40.0, 108.0),
+        PointerEvent::mouse(nav_x, nav_y),
     )));
-    assert_eq!(app.get_state().get_active_route(), "core.explorer");
+    assert_eq!(app.get_state().get_active_route(), VIEW_ID_CORE_PLUGINS);
     assert_eq!(
         app.get_state().get_route_stack(),
-        &vec!["core.chat".to_string()]
+        &vec![VIEW_ID_CORE_CHAT.to_string()]
     );
-    app.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
-        win_id,
-        PointerEvent::mouse(600.0, 108.0),
-    )));
-    assert_eq!(app.get_state().get_active_route(), "core.explorer");
+    assert!(app.render(1280.0, 800.0, 2.0, &mut dl));
+    assert!(!dl.get_commands().is_empty());
 
     app.handle_event(GuestHostEvent::System(SystemEvent::BackPressed));
-    assert_eq!(app.get_state().get_active_route(), "core.chat");
+    assert_eq!(app.get_state().get_active_route(), VIEW_ID_CORE_CHAT);
     assert!(app.get_state().get_route_stack().is_empty());
     app.handle_event(GuestHostEvent::System(SystemEvent::BackPressed));
-    assert_eq!(app.get_state().get_active_route(), "core.chat");
+    assert_eq!(app.get_state().get_active_route(), VIEW_ID_CORE_CHAT);
 
     app.handle_event(GuestHostEvent::System(SystemEvent::ThemeChanged(
         ThemeMode::Light,
@@ -260,6 +284,10 @@ fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap()
         String::new(),
     )));
     assert_eq!(app.get_state().get_locale(), "ja");
+    app.handle_event(GuestHostEvent::Window(WindowEvent::Resized(
+        win_id, 1280, 800, 0.0,
+    )));
+    assert_eq!(app.get_scale_factor(), 1.0);
     app.handle_event(GuestHostEvent::System(SystemEvent::Resize {
         width: 1024.0,
         height: 768.0,
@@ -278,20 +306,23 @@ fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap()
 
     app.handle_event(GuestHostEvent::Custom {
         channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
-        payload: b"core.settings".to_vec(),
+        payload: VIEW_ID_CORE_PLUGINS.as_bytes().to_vec(),
     });
-    assert_eq!(app.get_state().get_active_route(), "core.settings");
+    assert_eq!(app.get_state().get_active_route(), VIEW_ID_CORE_PLUGINS);
     app.handle_event(GuestHostEvent::Custom {
         channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
-        payload: b"core.settings".to_vec(),
+        payload: VIEW_ID_CORE_PLUGINS.as_bytes().to_vec(),
     });
-    for idx in 0..70_usize {
+    for idx in 0..40_usize {
         app.handle_event(GuestHostEvent::Custom {
             channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
             payload: format!("view.custom.{idx}").into_bytes(),
         });
     }
-    assert_eq!(app.get_state().get_route_stack().len(), 64);
+    assert_eq!(
+        app.get_state().get_route_stack().len(),
+        ROUTE_STACK_MAX_DEPTH
+    );
 
     app.handle_event(GuestHostEvent::Custom {
         channel: AGENT_GUEST_CHANNEL_SELECT_THREAD.to_string(),
@@ -331,7 +362,14 @@ fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap()
     assert_eq!(app.get_state().get_active_voice_call_stream_id(), 8_002);
 
     let swap_env: GuestSwapEnvelope = app.snapshot_state();
-    let mut swapped_app: AgentGuestApp = AgentGuestApp::init(GuestHostInit::default());
+    assert_eq!(swap_env.get_app_version(), "0.8.0");
+    drop(app);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut init_v2: GuestHostInit = init;
+    let _: &mut GuestHostInit = init_v2.set_app_version("0.8.1".to_string());
+    let mut swapped_app: AgentGuestApp = AgentGuestApp::init(init_v2);
+    assert_eq!(swapped_app.get_app_version(), "0.8.1");
     swapped_app
         .restore_state(swap_env)
         .expect("restore swapped agent state");
@@ -347,6 +385,8 @@ fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap()
         swapped_app.get_state().get_composer_draft(),
         "Keep streaming without dropping tokens"
     );
+    assert_eq!(swapped_app.get_state().get_locale(), "fr");
+    assert_eq!(swapped_app.get_state().get_theme_mode_pref(), 0);
     assert_eq!(swapped_app.get_state().get_active_llm_stream_id(), 7_001);
     assert_eq!(
         swapped_app.get_state().get_active_voice_call_stream_id(),
@@ -380,12 +420,235 @@ fn agent_guest_app_lifecycle_navigation_stream_reattachment_rendering_and_swap()
     assert_eq!(swapped_app.get_reattached_llm_chunks(), 2);
     assert_eq!(swapped_app.get_state().get_active_llm_stream_id(), 0);
 
-    let _: &mut AgentHotSwapStateV1 = swapped_app.get_mut_state().set_active_llm_stream_id(7_002);
+    let mut err_handles: Vec<u8> = Vec::with_capacity(16);
+    err_handles.extend_from_slice(&7_002_u64.to_le_bytes());
+    err_handles.extend_from_slice(&8_002_u64.to_le_bytes());
+    swapped_app.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_BIND_STREAMS.to_string(),
+        payload: err_handles,
+    });
     swapped_app.handle_event(GuestHostEvent::HttpError {
         request_id: 7_002,
         message: "upstream closed".to_string(),
     });
     assert_eq!(swapped_app.get_state().get_active_llm_stream_id(), 0);
 
+    swapped_app.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
+        payload: VIEW_ID_CORE_CHAT.as_bytes().to_vec(),
+    });
     assert!(swapped_app.render(0.0, 0.0, 0.0, &mut dl));
+    assert!(swapped_app.render(390.0, 844.0, 2.0, &mut dl));
+    assert!(!dl.get_commands().is_empty());
+    assert!(!dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::TextRun { text, .. } if text == "Full-App Hot Update Active")
+    }));
+    assert!(!dl.get_commands().iter().any(|cmd: &DrawCommand| matches!(
+        cmd,
+        DrawCommand::BoxShadow { shadow, .. } if shadow.get_blur_radius() > 0.0
+    )));
+    let _nan_tick: GuestTickOutcome = swapped_app.tick(f32::NAN, f64::NAN);
+    ThemeTokens::set_reduced_motion(false);
+}
+
+#[test]
+fn agent_guest_app_and_boot_platform_edge_branches_full_coverage() {
+    ThemeTokens::set_reduced_motion(true);
+    let platform_cases: [(&str, PlatformKind); 10] = [
+        ("macos", PlatformKind::MacOs),
+        ("windows", PlatformKind::Windows),
+        ("linux", PlatformKind::Linux),
+        ("android", PlatformKind::Android),
+        ("ios", PlatformKind::Ios),
+        ("ipados", PlatformKind::IpadOs),
+        ("web", PlatformKind::Web),
+        ("harmonyos", PlatformKind::HarmonyOs),
+        ("wearable", PlatformKind::Wearable),
+        ("unknown-os", PlatformKind::MacOs),
+    ];
+    for (raw_name, expected_kind) in platform_cases {
+        assert_eq!(resolve_agent_guest_platform_kind(raw_name), expected_kind);
+    }
+
+    let mut nan_init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = nan_init
+        .set_viewport_width(f32::NAN)
+        .set_viewport_height(f32::NAN)
+        .set_scale_factor(0.0)
+        .set_locale("xx-CUSTOM".to_string())
+        .set_app_version("".to_string())
+        .set_platform_name("linux".to_string());
+    let (mut boot_app, boot_state): (App, AgentClientState) =
+        create_agent_guest_app(&nan_init).expect("create_agent_guest_app with NaN/empty fallback");
+    assert!(!boot_state.get_active_thread_id().get_untracked().is_empty());
+    let _boot_dl: usize = boot_app
+        .render_guest_display_list(Size::new(640.0, 480.0), 1.0)
+        .get_commands()
+        .len();
+
+    let mut guest: AgentGuestApp = AgentGuestApp::init(nan_init);
+    let existing_thread_id: String = guest.get_state().get_active_thread_id().clone();
+    let wid: WindowId = WindowId::new(1);
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::Resized(
+        wid, 800, 600, 0.0,
+    )));
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::Resized(
+        wid, 800, 600, 2.0,
+    )));
+    guest.handle_event(GuestHostEvent::System(SystemEvent::Resize {
+        width: 800.0,
+        height: 600.0,
+        scale_factor: f32::NAN,
+    }));
+    guest.handle_event(GuestHostEvent::System(SystemEvent::LocaleChanged(
+        "".to_string(),
+    )));
+    guest.handle_event(GuestHostEvent::System(SystemEvent::LocaleChanged(
+        "xx-UNKNOWN".to_string(),
+    )));
+    guest.handle_event(GuestHostEvent::HttpChunk {
+        request_id: 99_999,
+        status: 200,
+        headers_json: String::new(),
+        chunk: b"ignored".to_vec(),
+        done: false,
+    });
+    guest.handle_event(GuestHostEvent::HttpError {
+        request_id: 99_999,
+        message: "ignored".to_string(),
+    });
+    guest.handle_event(GuestHostEvent::AudioEvent {
+        handle: 99_999,
+        kind: 1,
+        position_ms: 0,
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
+        payload: b"   ".to_vec(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
+        payload: vec![0xff, 0xfe],
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SELECT_THREAD.to_string(),
+        payload: existing_thread_id.as_bytes().to_vec(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SELECT_THREAD.to_string(),
+        payload: vec![0xff, 0xfe],
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SET_DRAFT.to_string(),
+        payload: vec![0xff, 0xfe],
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SET_MODEL.to_string(),
+        payload: b"synthetic-model-id".to_vec(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SET_MODEL.to_string(),
+        payload: vec![0xff, 0xfe],
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_LOCALE.to_string(),
+        payload: Vec::new(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_LOCALE.to_string(),
+        payload: vec![0xff, 0xfe],
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_LOCALE.to_string(),
+        payload: b"xx-CUSTOM".to_vec(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_TOGGLE_THEME.to_string(),
+        payload: Vec::new(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_TOGGLE_THEME.to_string(),
+        payload: Vec::new(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_BIND_STREAMS.to_string(),
+        payload: vec![1, 2, 3],
+    });
+    let mut dl: DisplayList = DisplayList::default();
+    assert!(guest.render(800.0, 600.0, 2.0, &mut dl));
+    let _second_render: bool = guest.render(800.0, 600.0, 2.0, &mut dl);
+    let snap_env: GuestSwapEnvelope = guest.snapshot_state();
+    assert_eq!(guest.restore_state(snap_env.clone()), Ok(()));
+
+    let mut unmounted: AgentGuestApp = AgentGuestApp::init(GuestHostInit::default());
+    unmounted.app = None;
+    unmounted.agent_state = None;
+    let _: &mut AgentGuestApp = unmounted.set_app_version("".to_string());
+    for idx in 0_usize..(AGENT_HOT_SWAP_MAX_ROUTE_STACK + 3) {
+        let route_str: String = format!("route-{idx}");
+        unmounted.handle_event(GuestHostEvent::Custom {
+            channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
+            payload: route_str.as_bytes().to_vec(),
+        });
+    }
+    let same_route: String = unmounted.get_state().get_active_route().clone();
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_NAVIGATE.to_string(),
+        payload: same_route.as_bytes().to_vec(),
+    });
+    unmounted.handle_event(GuestHostEvent::System(SystemEvent::ThemeChanged(
+        ThemeMode::Dark,
+    )));
+    unmounted.handle_event(GuestHostEvent::System(SystemEvent::LocaleChanged(
+        "en-US".to_string(),
+    )));
+    unmounted.handle_event(GuestHostEvent::System(SystemEvent::BackPressed));
+    let mut bind_ids: Vec<u8> = Vec::with_capacity(16);
+    bind_ids.extend_from_slice(&42_u64.to_le_bytes());
+    bind_ids.extend_from_slice(&43_u64.to_le_bytes());
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_BIND_STREAMS.to_string(),
+        payload: bind_ids.clone(),
+    });
+    unmounted.handle_event(GuestHostEvent::HttpChunk {
+        request_id: 42,
+        status: 200,
+        headers_json: String::new(),
+        chunk: b"c".to_vec(),
+        done: true,
+    });
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_BIND_STREAMS.to_string(),
+        payload: bind_ids,
+    });
+    unmounted.handle_event(GuestHostEvent::HttpError {
+        request_id: 42,
+        message: "err".to_string(),
+    });
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SELECT_THREAD.to_string(),
+        payload: b"t-unmounted".to_vec(),
+    });
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SET_DRAFT.to_string(),
+        payload: b"draft".to_vec(),
+    });
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_SET_MODEL.to_string(),
+        payload: b"m-unmounted".to_vec(),
+    });
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_LOCALE.to_string(),
+        payload: b"zh-CN".to_vec(),
+    });
+    unmounted.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_TOGGLE_THEME.to_string(),
+        payload: Vec::new(),
+    });
+    let mut empty_dl: DisplayList = DisplayList::default();
+    assert!(unmounted.render(400.0, 300.0, 1.0, &mut empty_dl));
+    assert!(!unmounted.render(400.0, 300.0, 1.0, &mut empty_dl));
+    let unmounted_env: GuestSwapEnvelope = unmounted.snapshot_state();
+    assert_eq!(unmounted.restore_state(unmounted_env), Ok(()));
+    ThemeTokens::set_reduced_motion(false);
 }

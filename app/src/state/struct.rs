@@ -460,7 +460,7 @@ pub struct AgentClientState {
     #[get(skip)]
     pub(crate) active_thread_runs: ActiveThreadRunMap,
     /// Concurrent per-thread map of in-flight WebAssembly streaming LLM turns keyed by thread ID (`ZERO std::sync::Mutex`).
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[debug(skip)]
     #[get(skip)]
     pub(crate) web_active_thread_runs: WebActiveThreadRunMap,

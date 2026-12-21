@@ -1,6 +1,6 @@
 use super::*;
 
-/// Builds the default high-performance `RenderConfig` for `euv-agent` (dirty rects enabled, analytical SDF AA, uncapped refresh).
+/// Builds the default high-performance `RenderConfig` for `euv-agent` (dirty rects enabled, analytical SDF AA, device-max-refresh `PresentMode::VSync`).
 ///
 /// # Arguments
 ///
@@ -34,6 +34,7 @@ pub(crate) fn default_agent_render_config(
         }
     };
     cfg.set_hdr(true)
+        .set_present_mode(PresentMode::VSync)
         .set_antialiasing(AntialiasingMode::AnalyticalSdf)
         .set_dirty_rect_optimization(true)
         .set_max_fps(0);
@@ -120,9 +121,13 @@ pub(crate) fn create_agent_app_with_viewport(
     let user_home: Option<PathBuf> = if headless {
         None
     } else {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             Some(PathBuf::from(WEB_STORAGE_HOME_DIR))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            None
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -292,6 +297,131 @@ pub(crate) fn create_agent_app_for_platform_with_options(
     state.bind_dynamic_hub(app.get_dynamic_hub().clone());
     wire_agent_guest_hot_swap(&mut app, &state);
     AgentClientState::install_release_update_http_handler();
+    let mount_state: AgentClientState = state.clone();
+    let _: NodeId = app.mount(move || {
+        view! {
+            AgentWorkspaceRoot {
+                state: mount_state.clone()
+            }
+        }
+    });
+    Ok((app, state))
+}
+
+/// Resolves a normalized Guest ABI v2 host platform string into an `euv` [`PlatformKind`].
+///
+/// # Arguments
+///
+/// - `&str` - Lowercase host platform identifier reported in `GuestHostInit::platform_name`.
+///
+/// # Returns
+///
+/// - `PlatformKind` - Matching emulated `euv` platform kind.
+#[must_use]
+pub(crate) fn resolve_agent_guest_platform_kind(raw: &str) -> PlatformKind {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        AGENT_GUEST_PLAT_MACOS => PlatformKind::MacOs,
+        AGENT_GUEST_PLAT_WINDOWS => PlatformKind::Windows,
+        AGENT_GUEST_PLAT_LINUX => PlatformKind::Linux,
+        AGENT_GUEST_PLAT_ANDROID => PlatformKind::Android,
+        AGENT_GUEST_PLAT_IOS => PlatformKind::Ios,
+        AGENT_GUEST_PLAT_IPADOS => PlatformKind::IpadOs,
+        AGENT_GUEST_PLAT_WEB => PlatformKind::Web,
+        AGENT_GUEST_PLAT_HARMONYOS => PlatformKind::HarmonyOs,
+        AGENT_GUEST_PLAT_WEARABLE => PlatformKind::Wearable,
+        _ => PlatformKind::MacOs,
+    }
+}
+
+/// Builds a 100% real mounted `euv` [`App`] + [`AgentClientState`] + `AgentWorkspaceRoot` inside a `guest-wasm` module (zero static stub), driven via `App::render_guest_display_list` and `App::dispatch_guest_host_event`.
+///
+/// # Arguments
+///
+/// - `&GuestHostInit` - Host viewport, scale, safe-area, theme, platform, and release version descriptor.
+///
+/// # Returns
+///
+/// - `Result<(App, AgentClientState), PlatformError>` - Real mounted guest application and reactive client state.
+pub(crate) fn create_agent_guest_app(
+    init: &GuestHostInit,
+) -> Result<(App, AgentClientState), PlatformError> {
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let init_w: u32 = if init.get_viewport_width().is_finite() {
+        (init
+            .get_viewport_width()
+            .round()
+            .max(APP_MIN_VIEWPORT_DIM as f32)) as u32
+    } else {
+        APP_DEFAULT_WIDTH
+    };
+    let init_h: u32 = if init.get_viewport_height().is_finite() {
+        (init
+            .get_viewport_height()
+            .round()
+            .max(APP_MIN_VIEWPORT_DIM as f32)) as u32
+    } else {
+        APP_DEFAULT_HEIGHT
+    };
+    let init_scale: f32 = if init.get_scale_factor().is_finite() && init.get_scale_factor() > 0.0 {
+        init.get_scale_factor().clamp(0.5, 6.0)
+    } else {
+        1.0
+    };
+    let sa_arr: [f32; 4] = init.get_safe_area();
+    let safe_area: SafeAreaInsets = SafeAreaInsets::new(
+        sa_arr[0].max(0.0),
+        sa_arr[1].max(0.0),
+        sa_arr[2].max(0.0),
+        sa_arr[3].max(0.0),
+    );
+    let platform: PlatformKind = resolve_agent_guest_platform_kind(init.get_platform_name());
+    let render_cfg: RenderConfig = default_agent_render_config(RenderMode::Software, false);
+    let mut window_cfg: WindowConfig = WindowConfig::default();
+    window_cfg
+        .set_title(APP_WINDOW_TITLE.to_string())
+        .set_size(init_w, init_h)
+        .set_render(render_cfg)
+        .set_icon(Some(EuvBrandLogo::image()));
+    let mut app_cfg: AppConfig =
+        AppConfig::default().with_theme_clear_color(if init.get_dark_mode() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
+    app_cfg.set_window(window_cfg);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(platform, init_scale, safe_area)
+            .with_system_dark_mode(init.get_dark_mode()),
+    );
+    let mut app: App = App::with_platform(app_cfg, backend)?;
+    let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
+    let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
+    app.set_exact_physical_viewport(phys_w, phys_h, init_scale);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(safe_area)));
+    let dev_platform: DevicePlatform = map_euv_platform_kind(platform);
+    let state: AgentClientState = AgentClientState::initialize(
+        PathBuf::from(FALLBACK_WORKSPACE_DIR),
+        None,
+        dev_platform,
+        PermissionMode::AutoSafe,
+    );
+    let effective_ver: &str = if init.get_app_version().trim().is_empty() {
+        AGENT_GUEST_FALLBACK_VERSION
+    } else {
+        init.get_app_version().trim()
+    };
+    let clean_ver: String = effective_ver.trim_start_matches('v').to_string();
+    let mut rel_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = rel_snap
+        .set_current_version(clean_ver.clone())
+        .set_latest_version(clean_ver)
+        .set_full_app_wasm_active(true);
+    let _: bool = state.get_release_update_snapshot().set(rel_snap);
+    state.bind_dynamic_hub(app.get_dynamic_hub().clone());
     let mount_state: AgentClientState = state.clone();
     let _: NodeId = app.mount(move || {
         view! {
@@ -529,7 +659,7 @@ pub(crate) fn run_headless_agent_smoke(
 /// # Returns
 ///
 /// - `KeyCode` - Normalized `euv` key code.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 #[must_use]
 pub(crate) fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
     match code_str {
@@ -595,7 +725,7 @@ pub(crate) fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
 /// # Returns
 ///
 /// - `bool` - `true` when the keystroke is being consumed by an active browser IME.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 #[must_use]
 pub(crate) fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) -> bool {
     is_composing || key == WEB_KEY_PROCESS || key_code == WEB_KEY_CODE_IME_PROCESS
@@ -612,7 +742,7 @@ pub(crate) fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code
 /// # Returns
 ///
 /// - `bool` - `true` only for unmodified printable keys (including multi-scalar emoji/combining clusters) while the IME proxy is inactive.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 #[must_use]
 pub(crate) fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
     if ime_active || mods.get_ctrl() || mods.get_meta() || key.is_empty() {
@@ -634,7 +764,7 @@ pub(crate) fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, 
 /// # Returns
 ///
 /// - `Option<(f32, f32, f32, f32)>` - Clamped `(x, y, width, height)` in CSS pixels when all four values are finite.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 #[must_use]
 pub(crate) fn parse_web_ime_rect_csv(rect_csv: &str) -> Option<(f32, f32, f32, f32)> {
     let mut parts: Split<'_, char> = rect_csv.split(',');
@@ -668,7 +798,7 @@ pub(crate) fn parse_web_ime_rect_csv(rect_csv: &str) -> Option<(f32, f32, f32, f
 /// # Returns
 ///
 /// - `f32` - Bounded logical scroll delta in pixels.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 #[must_use]
 pub(crate) fn normalize_web_wheel_delta(raw: f32, delta_mode: u32) -> f32 {
     if !raw.is_finite() || raw == 0.0 {
@@ -700,7 +830,7 @@ pub(crate) fn normalize_web_wheel_delta(raw: f32, delta_mode: u32) -> f32 {
 /// # Returns
 ///
 /// - `(u32, u32, u32, u32, f32)` - Sanitized `(logical_w, logical_h, phys_w, phys_h, dpr)` tuple.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 #[must_use]
 pub(crate) fn resolve_web_viewport_dims(
     css_width: f64,
@@ -745,7 +875,7 @@ pub(crate) fn resolve_web_viewport_dims(
 /// # Returns
 ///
 /// - `f32` - Effective keyboard height padding (`0.0` when the canvas already tracks `visualViewport.height`).
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 #[must_use]
 pub(crate) fn resolve_web_keyboard_event_height(
     canvas_tracks_visual_viewport: bool,
@@ -770,7 +900,7 @@ pub(crate) fn resolve_web_keyboard_event_height(
 /// # Returns
 ///
 /// - `(f64, f64)` - Non-negative `(offset_left, offset_top)` in CSS pixels.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_read_visual_viewport_offset(win: &Window) -> (f64, f64) {
     if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
         && !vv.is_null()
@@ -813,7 +943,7 @@ fn web_agent_read_visual_viewport_offset(win: &Window) -> (f64, f64) {
 /// # Returns
 ///
 /// - `bool` - `true` when any CSS box property changed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_sync_canvas_css_rect(
     canvas: &HtmlCanvasElement,
     left: f64,
@@ -873,7 +1003,7 @@ fn web_agent_sync_canvas_css_rect(
 /// # Returns
 ///
 /// - `(f64, f64)` - Measured CSS viewport `(width, height)`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_read_window_css_viewport(win: &Window) -> (f64, f64) {
     if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
         && !vv.is_null()
@@ -932,7 +1062,7 @@ fn web_agent_read_window_css_viewport(win: &Window) -> (f64, f64) {
 /// # Returns
 ///
 /// - `(f64, f64, f64, f64, f32)` - Initial `(left, top, css_width, css_height, dpr)` tuple.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_query_initial_viewport(win: &Window) -> (f64, f64, f64, f64, f32) {
     let (css_w, css_h): (f64, f64) = web_agent_read_window_css_viewport(win);
     let (off_left, off_top): (f64, f64) = web_agent_read_visual_viewport_offset(win);
@@ -951,7 +1081,7 @@ fn web_agent_query_initial_viewport(win: &Window) -> (f64, f64, f64, f64, f32) {
 /// # Returns
 ///
 /// - `bool` - `true` when position, logical CSS size, or DPR changed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool {
     let (win_w, win_h): (f64, f64) = web_agent_read_window_css_viewport(win);
     let (vv_left, vv_top): (f64, f64) = web_agent_read_visual_viewport_offset(win);
@@ -1001,7 +1131,7 @@ fn web_agent_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -
 /// # Returns
 ///
 /// - `bool` - `true` when physical canvas dimensions or DPI scale changed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) =
         WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
@@ -1062,7 +1192,7 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when no browser top toolbar separates the canvas from the physical screen top.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn web_agent_is_standalone_or_fullscreen(win: &Window, doc: &Document) -> bool {
     if doc.fullscreen_element().is_some() {
@@ -1105,7 +1235,7 @@ fn web_agent_is_standalone_or_fullscreen(win: &Window, doc: &Document) -> bool {
 /// # Returns
 ///
 /// - `f32` - Resolved `100lvh` height in CSS pixels (`0.0` when unsupported).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn web_agent_query_lvh_px(win: &Window, doc: &Document) -> f32 {
     let probe: Element = if let Some(existing) = doc.get_element_by_id(WEB_LVH_PROBE_ID) {
@@ -1172,7 +1302,7 @@ fn web_agent_query_lvh_px(win: &Window, doc: &Document) -> f32 {
 /// # Returns
 ///
 /// - `SafeAreaInsets` - Effective safe-area insets for the active browser `<canvas>`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn web_agent_query_effective_safe_area() -> SafeAreaInsets {
     let raw: SafeAreaInsets = WebPlatform::query_safe_area_insets();
@@ -1234,7 +1364,7 @@ fn web_agent_query_effective_safe_area() -> SafeAreaInsets {
 /// # Returns
 ///
 /// - `bool` - `true` when effective safe-area insets changed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_sync_safe_area() -> bool {
     let measured: SafeAreaInsets = web_agent_query_effective_safe_area();
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
@@ -1264,7 +1394,7 @@ fn web_agent_sync_safe_area() -> bool {
 /// # Returns
 ///
 /// - `bool` - `false` while background-frozen or shutting down.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_should_pump_frames() -> bool {
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         match slot.try_borrow() {
@@ -1286,7 +1416,7 @@ fn web_agent_should_pump_frames() -> bool {
 /// # Arguments
 ///
 /// - `&Window` - Active browser window object.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_start_raf_pump(win: &Window) {
     if !web_agent_should_pump_frames() {
         return;
@@ -1309,7 +1439,7 @@ fn web_agent_start_raf_pump(win: &Window) {
 }
 
 /// Cancels any pending browser `requestAnimationFrame` callback for zero-CPU background sleep.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_stop_raf_pump() {
     let pending_id: Option<i32> =
         WEB_AGENT_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.take());
@@ -1322,7 +1452,7 @@ fn web_agent_stop_raf_pump() {
 }
 
 /// Marks the coalesced Web animation-frame dirty flag and wakes the demand-driven `requestAnimationFrame` pump.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_mark_needs_frame() {
     WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
     let idle: bool = WEB_AGENT_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_none());
@@ -1336,7 +1466,7 @@ fn web_agent_mark_needs_frame() {
 /// # Arguments
 ///
 /// - `&Window` - Active browser window object.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_schedule_viewport_resize(win: &Window) {
     WEB_AGENT_PENDING_RESIZE.with(|flag: &Cell<bool>| flag.set(true));
     WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(true));
@@ -1351,7 +1481,7 @@ fn web_agent_schedule_viewport_resize(win: &Window) {
 /// - `&EventTarget` - Target DOM node receiving the listener.
 /// - `&str` - DOM event name.
 /// - `&Function` - JavaScript callback function.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_add_non_passive_listener(target: &EventTarget, event: &str, callback: &Function) {
     let opts: Object = Object::new();
     let _: Result<bool, JsValue> = Reflect::set(
@@ -1382,7 +1512,7 @@ fn web_agent_add_non_passive_listener(target: &EventTarget, event: &str, callbac
 /// # Arguments
 ///
 /// - `SystemEvent` - Cross-platform system or lifecycle event.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_dispatch_system_event(event: SystemEvent) {
     let was_paused: bool = !WEB_AGENT_SHOULD_PUMP.with(Cell::get);
     let mut should_pump: bool = false;
@@ -1422,7 +1552,7 @@ fn web_agent_dispatch_system_event(event: SystemEvent) {
 }
 
 /// Wakes the WebAssembly runtime back to `Foreground` when user input arrives on a visible tab whose rAF pump was parked.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_ensure_visible_foreground() {
     if WEB_AGENT_SHOULD_PUMP.with(Cell::get) {
         return;
@@ -1445,7 +1575,7 @@ fn web_agent_ensure_visible_foreground() {
 /// # Returns
 ///
 /// - `u64` - Stable non-zero pointer identifier.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_pointer_id_from_dom(ev: &web_sys::PointerEvent) -> u64 {
     (ev.pointer_id() as i64).unsigned_abs().saturating_add(1)
 }
@@ -1460,7 +1590,7 @@ fn web_agent_pointer_id_from_dom(ev: &web_sys::PointerEvent) -> u64 {
 /// # Returns
 ///
 /// - `PointerEvent` - Normalized cross-platform pointer event.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_pointer_from_dom(
     ev: &web_sys::PointerEvent,
     force_pressed: Option<bool>,
@@ -1506,7 +1636,7 @@ fn web_agent_pointer_from_dom(
 /// # Returns
 ///
 /// - `bool` - `true` when drained inputs require rendering a new frame.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_flush_pending_inputs(app: &mut App) -> bool {
     let mut needs_redraw: bool = false;
     let pending_move: Option<PointerEvent> =
@@ -1548,7 +1678,7 @@ fn web_agent_flush_pending_inputs(app: &mut App) -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when drained inputs require rendering a new frame.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_drain_pending_inputs_for_raf() -> bool {
     let has_pending: bool = WEB_AGENT_PENDING_POINTER_MOVE
         .with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some())
@@ -1573,7 +1703,7 @@ fn web_agent_drain_pending_inputs_for_raf() -> bool {
 /// # Arguments
 ///
 /// - `PointerEvent` - Normalized pointer move event.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_pointer_move(ptr: PointerEvent) {
     WEB_AGENT_PENDING_POINTER_MOVE.with(|cell: &Cell<Option<PointerEvent>>| cell.set(Some(ptr)));
     let idle: bool = WEB_AGENT_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_none());
@@ -1587,7 +1717,7 @@ fn web_agent_queue_pointer_move(ptr: PointerEvent) {
 /// # Arguments
 ///
 /// - `PointerEvent` - Normalized pointer press event.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_pointer_down(ptr: PointerEvent) {
     web_agent_ensure_visible_foreground();
     let mut queued: bool = false;
@@ -1611,7 +1741,7 @@ fn web_agent_queue_pointer_down(ptr: PointerEvent) {
 /// # Arguments
 ///
 /// - `PointerEvent` - Normalized pointer release event.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_pointer_up(ptr: PointerEvent) {
     let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
@@ -1634,7 +1764,7 @@ fn web_agent_queue_pointer_up(ptr: PointerEvent) {
 /// # Arguments
 ///
 /// - `u64` - Cancelled pointer identifier (`0` cancels all active pointers).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_pointer_cancel(pointer_id: u64) {
     let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
@@ -1660,7 +1790,7 @@ fn web_agent_queue_pointer_cancel(pointer_id: u64) {
 /// - `f32` - Pointer Y coordinate inside the canvas.
 /// - `f32` - Normalized horizontal scroll delta.
 /// - `f32` - Normalized vertical scroll delta.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_scroll(pos_x: f32, pos_y: f32, dx: f32, dy: f32) {
     web_agent_ensure_visible_foreground();
     WEB_AGENT_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
@@ -1681,7 +1811,7 @@ fn web_agent_queue_scroll(pos_x: f32, pos_y: f32, dx: f32, dy: f32) {
 /// - `&str` - DOM physical `KeyboardEvent.code` string.
 /// - `Modifiers` - Active Shift/Ctrl/Alt/Meta modifiers.
 /// - `bool` - Whether the event is a key auto-repeat.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: bool) {
     if WEB_AGENT_IME_COMPOSING.with(Cell::get) {
         return;
@@ -1715,7 +1845,7 @@ fn web_agent_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: 
 /// - `&str` - DOM `KeyboardEvent.key` string.
 /// - `&str` - DOM physical `KeyboardEvent.code` string.
 /// - `Modifiers` - Active Shift/Ctrl/Alt/Meta modifiers.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_key_up(key: &str, code_str: &str, mods: Modifiers) {
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
@@ -1733,7 +1863,7 @@ fn web_agent_queue_key_up(key: &str, code_str: &str, mods: Modifiers) {
 /// # Arguments
 ///
 /// - `String` - Non-empty UTF-8 text payload.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_text_input(text: String) {
     if text.is_empty() {
         return;
@@ -1762,7 +1892,7 @@ fn web_agent_queue_text_input(text: String) {
 /// # Returns
 ///
 /// - `Option<String>` - Plain text payload when available and non-empty.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_extract_paste_text(ev: &JsValue) -> Option<String> {
     let data: JsValue = Reflect::get(ev, &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA)).ok()?;
     if data.is_null() || data.is_undefined() {
@@ -1783,7 +1913,7 @@ fn web_agent_extract_paste_text(ev: &JsValue) -> Option<String> {
 /// # Arguments
 ///
 /// - `ImeEvent` - IME lifecycle or pre-edit event payload.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_ime_event(event: ImeEvent) {
     let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
@@ -1806,7 +1936,7 @@ fn web_agent_queue_ime_event(event: ImeEvent) {
 ///
 /// - `&HtmlElement` - Hidden browser IME proxy element.
 /// - `&str` - Comma-separated `x,y,width,height` logical CSS rectangle.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_position_ime_element(el: &HtmlElement, rect_csv: &str) {
     let Some((x, y, w, h)) = parse_web_ime_rect_csv(rect_csv) else {
         return;
@@ -1826,7 +1956,7 @@ fn web_agent_position_ime_element(el: &HtmlElement, rect_csv: &str) {
 /// # Arguments
 ///
 /// - `&HtmlElement` - Hidden browser IME proxy element.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_focus_no_scroll(el: &HtmlElement) {
     let opts: Object = Object::new();
     let _: Result<bool, JsValue> = Reflect::set(
@@ -1849,7 +1979,7 @@ fn web_agent_focus_no_scroll(el: &HtmlElement) {
 ///
 /// - `&HtmlElement` - Hidden browser IME proxy input element.
 /// - `Option<String>` - Optional `CompositionEvent.data` fallback.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_flush_ime_element(el: &HtmlElement, fallback: Option<String>) {
     let key: JsValue = JsValue::from_str(WEB_PROP_VALUE);
     let el_text: Option<String> = Reflect::get(el.as_ref(), &key)
@@ -1873,7 +2003,7 @@ fn web_agent_flush_ime_element(el: &HtmlElement, fallback: Option<String>) {
 /// # Returns
 ///
 /// - `bool` - `true` while an IME composition is active.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_event_is_composing(ev: &JsValue) -> bool {
     Reflect::get(ev, &JsValue::from_str(WEB_PROP_IS_COMPOSING))
         .ok()
@@ -1890,7 +2020,7 @@ fn web_agent_event_is_composing(ev: &JsValue) -> bool {
 /// # Returns
 ///
 /// - `Option<String>` - Committed composition string if present and non-empty.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_event_data_string(ev: &JsValue) -> Option<String> {
     Reflect::get(ev, &JsValue::from_str(WEB_PROP_DATA))
         .ok()
@@ -1903,7 +2033,7 @@ fn web_agent_event_data_string(ev: &JsValue) -> Option<String> {
 /// # Arguments
 ///
 /// - `&JsValue` - Browser DOM event handle.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_prevent_default(ev: &JsValue) {
     if let Ok(fn_val) = Reflect::get(ev, &JsValue::from_str(WEB_PROP_PREVENT_DEFAULT))
         && let Ok(func) = fn_val.dyn_into::<Function>()
@@ -1917,7 +2047,7 @@ fn web_agent_prevent_default(ev: &JsValue) {
 /// # Arguments
 ///
 /// - `&Document` - Active browser DOM document.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_attach_ime_proxy(doc: &Document) {
     let Ok(raw_el) = doc.create_element(WEB_IME_INPUT_TAG) else {
         return;
@@ -2027,7 +2157,7 @@ fn web_agent_attach_ime_proxy(doc: &Document) {
 /// # Returns
 ///
 /// - `bool` - `true` when handled by the browser bridge.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_native_action_bridge(kind: &str, arg1: &str, rect_csv: &str) -> bool {
     if kind == NATIVE_ACTION_FULLSCREEN {
         if arg1 == WEB_FS_ACTION_ON {
@@ -2097,7 +2227,7 @@ fn web_agent_native_action_bridge(kind: &str, arg1: &str, rect_csv: &str) -> boo
 /// - `&Window` - Active browser window object.
 /// - `&Document` - Active browser DOM document.
 /// - `&HtmlCanvasElement` - Active full-viewport canvas element.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_attach_system_listeners(win: &Window, doc: &Document, canvas: &HtmlCanvasElement) {
     let doc_vis: Document = doc.clone();
     let win_vis: Window = win.clone();
@@ -2257,7 +2387,7 @@ fn web_agent_attach_system_listeners(win: &Window, doc: &Document, canvas: &Html
 /// # Returns
 ///
 /// - `bool` - `true` when additional animation frames should continue pumping.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         let mut borrow: RefMut<'_, Option<(App, AgentClientState)>> = match slot.try_borrow_mut() {
@@ -2307,7 +2437,7 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
 /// Mounts the interactive `euv-agent` WebAssembly UI onto a full-viewport HTML5 `<canvas>`, paints Frame 1, wires all browser events, and starts the demand-driven `requestAnimationFrame` loop.
 ///
 /// Safe to invoke multiple times: an idempotent mount guard ensures the `<canvas>` and listeners are initialized at most once.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[wasm_bindgen]
 pub fn mount_euv_agent_web() {
     PanicForensicsRecord::install_hook();
@@ -2776,7 +2906,7 @@ pub fn mount_euv_agent_web() {
 }
 
 /// Initializes WebAssembly panic forensics, AI verification hooks, and mounts the interactive `euv-agent` `<canvas>` runtime on browser targets.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[wasm_bindgen(start)]
 pub fn euv_agent_web_boot() {
     PanicForensicsRecord::install_hook();

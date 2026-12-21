@@ -1928,8 +1928,10 @@ pub(crate) fn render_code_editor_surface(
                                             .get_mut_style()
                                             .get_mut_layout()
                                             .set_width(Length::Percent(100.0))
-                                            .set_height(Length::Percent(100.0))
+                                            .set_height(Length::Auto)
                                             .set_flex_grow(1.0)
+                                            .set_flex_shrink(1.0)
+                                            .set_flex_basis(Length::Number(0.0))
                                             .set_min_height(Length::Number(0.0));
                                         let _: &mut PaintStyle = cb_node
                                             .get_mut_style()

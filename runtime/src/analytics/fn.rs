@@ -111,7 +111,14 @@ pub(crate) fn save_analytics_events(
 /// - `i32` - Local offset from UTC in seconds (e.g. `+28_800` for UTC+8).
 #[must_use]
 pub(crate) fn local_tz_offset_secs() -> i32 {
-    Local::now().offset().local_minus_utc()
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        0
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        Local::now().offset().local_minus_utc()
+    }
 }
 
 /// Converts days since Unix epoch (`1970-01-01 = 0`) into proleptic Gregorian `(year, month, day)`.

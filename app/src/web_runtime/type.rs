@@ -7,11 +7,11 @@ pub type WebAudioMeterSample = VoiceAudioMeterSample;
 pub type WebAudioMeterSource = VoiceAudioMeterSource;
 
 /// Concurrent per-thread map of in-flight WebAssembly streaming LLM turns keyed by thread ID (`ZERO std::sync::Mutex`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub type WebActiveThreadRunMap = Rc<RefCell<BTreeMap<String, WebActiveThreadRun>>>;
 
 /// Snapshot tuple emitted by one WebAssembly incremental stream event (`text`, `reasoning`, `calls`, `blocks`, `timeline`, `tool_hint`, `elapsed_secs`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) type WebStreamTickSnapshot = (
     String,
     String,
@@ -23,7 +23,7 @@ pub(crate) type WebStreamTickSnapshot = (
 );
 
 /// Control tuple `(cancel_flag, abort_ctrl, epoch_meta)` passed into one WebAssembly streaming LLM request.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) type WebStreamControl<'a> = (
     &'a Rc<Cell<bool>>,
     &'a AbortController,

@@ -1,7 +1,7 @@
 use super::*;
 
 /// Per-thread in-flight WebAssembly streaming LLM run backed by browser `AbortController` and reactive signal updates (`ZERO std::sync::Mutex`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[derive(CustomDebug, Data)]
 pub struct WebActiveThreadRun {
     /// Monotonic generation counter discarding cancelled or superseded async callbacks.
@@ -44,7 +44,7 @@ pub struct WebActiveThreadRun {
 }
 
 /// Active browser live media stream and offscreen `<video>` capture surface for Web Camera or Screen Share.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[derive(CustomDebug)]
 pub(crate) struct WebLiveMediaHandle {
     /// Active browser `MediaStream` whose tracks are stopped when capture ends.
@@ -60,7 +60,7 @@ pub(crate) struct WebLiveMediaHandle {
 }
 
 /// Active browser TTS runtime state holding Web Speech synthesis callbacks, cloud `fetch()` abort handle, and Web Audio playback/analyser nodes.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[derive(Default)]
 pub(crate) struct WebTtsRuntimeState {
     pub(crate) generation: u64,
@@ -78,7 +78,7 @@ pub(crate) struct WebTtsRuntimeState {
 }
 
 /// Active browser microphone `MediaStream` and Web Audio `AnalyserNode` state for 60fps Voice Call metering.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[derive(Default)]
 pub(crate) struct WebMicMeterState {
     pub(crate) generation: u64,
@@ -88,7 +88,7 @@ pub(crate) struct WebMicMeterState {
 }
 
 /// Active browser Web Speech `SpeechRecognition` state for continuous WebAssembly Voice Call STT.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[derive(Default)]
 pub(crate) struct WebSttRuntimeState {
     pub(crate) generation: u64,
@@ -100,7 +100,7 @@ pub(crate) struct WebSttRuntimeState {
 }
 
 /// Retained browser user-gesture unlock state keeping `AudioContext` and `speechSynthesis` primed without leaks.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[derive(Default)]
 pub(crate) struct WebAudioGestureUnlockState {
     pub(crate) listeners_installed: bool,

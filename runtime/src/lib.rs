@@ -106,8 +106,11 @@ use std::{
     },
 };
 
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+use chrono::Local;
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+use chrono::{DateTime, Utc};
 use {
-    chrono::Local,
     euv_agent_kernel::{
         ExternalDynamicPlugin, ExternalToolExecutor, PluginRegistry, SharedToolExecutor, VAR_ARGS,
         VAR_ARGS_JSON, VAR_PLUGIN_ID, VAR_WORKSPACE, VAR_WORKSPACE_NAME,

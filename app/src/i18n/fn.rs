@@ -155,7 +155,7 @@ fn detect_windows_user_locale() -> Option<AppLocale> {
 /// # Returns
 ///
 /// - `Option<AppLocale>` - Matched browser locale when available.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn detect_wasm_browser_locale() -> Option<AppLocale> {
     let win: Window = window()?;
     let nav_key: JsValue = JsValue::from_str(I18N_WASM_PROP_NAVIGATOR);
@@ -231,9 +231,13 @@ pub(crate) fn detect_system_locale() -> AppLocale {
         }
         AppLocale::En
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         detect_wasm_browser_locale().unwrap_or(AppLocale::En)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        AppLocale::En
     }
 }
 

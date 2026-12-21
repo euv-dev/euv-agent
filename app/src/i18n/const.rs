@@ -5888,10 +5888,10 @@ pub(crate) const I18N_MACOS_APPLE_LANGUAGES: &str = "AppleLanguages";
 #[cfg(target_os = "windows")]
 pub(crate) const I18N_WIN_LOCALE_NAME_MAX_LEN: usize = 85;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const I18N_WASM_PROP_NAVIGATOR: &str = "navigator";
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const I18N_WASM_PROP_LANGUAGE: &str = "language";
 
 /// Additional built-in and plugin slash-command triggers.

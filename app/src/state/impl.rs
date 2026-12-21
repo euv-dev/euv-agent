@@ -334,13 +334,19 @@ impl AgentClientState {
             bool,
             Option<String>,
         ) = {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 let (b, v): (ClientConfigBundle, SecretVaultStore) = if user_home.is_some() {
                     web_load_client_config_bundle()
                 } else {
                     AgentConfigStore::load_bundle(&client_config_path)
                 };
+                (b, v, user_home.is_some(), false, None)
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                let (b, v): (ClientConfigBundle, SecretVaultStore) =
+                    AgentConfigStore::load_bundle(&client_config_path);
                 (b, v, user_home.is_some(), false, None)
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -550,9 +556,13 @@ impl AgentClientState {
         let initial_recovery_bundle: ColdStartRecoveryBundle = if headless_isolated {
             ColdStartRecoveryBundle::default()
         } else {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 web_load_cold_start_recovery()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                ColdStartRecoveryBundle::default()
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -580,9 +590,13 @@ impl AgentClientState {
         let initial_paired_pcs: Vec<PairedPcProfile> = if headless_isolated {
             Vec::new()
         } else {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 web_load_paired_pcs().get_peers().clone()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                Vec::new()
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -872,7 +886,7 @@ impl AgentClientState {
             llm_cancel_flag: Rc::new(RefCell::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             active_thread_runs: Rc::new(RefCell::new(BTreeMap::new())),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             web_active_thread_runs: Rc::new(RefCell::new(BTreeMap::new())),
             pending_tool_resumes: Rc::new(RefCell::new(BTreeMap::new())),
             thread_run_states: Signal::new(initial_thread_run_states),
@@ -3797,9 +3811,13 @@ impl AgentClientState {
                     tx.send(VoiceAsyncEvent::ModelDiscoveryFinished { base_url, outcome });
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_fetch_models_async(self.clone(), profile);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: ModelProviderProfile = profile;
         }
     }
 
@@ -3825,9 +3843,13 @@ impl AgentClientState {
                 let _: Result<(), _> = tx.send(VoiceAsyncEvent::ModelConnectionTested(probe));
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_test_connection_async(self.clone(), profile);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: ModelProviderProfile = profile;
         }
     }
 
@@ -3919,13 +3941,17 @@ impl AgentClientState {
             } = self;
             !active_thread_runs.borrow().is_empty() || pending_llm_rx.borrow().is_some()
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let Self {
                 web_active_thread_runs,
                 ..
             } = self;
             !web_active_thread_runs.borrow().is_empty()
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            false
         }
     }
 
@@ -4409,7 +4435,7 @@ impl AgentClientState {
                 return;
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let live_snap: Option<ActiveThreadLiveSnapshot> = {
                 let Self {
@@ -4446,6 +4472,10 @@ impl AgentClientState {
                 let _: bool = self.get_queued_user_prompts().set(queued);
                 return;
             }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: &str = thread_id;
         }
         let _: bool = self.get_composer_streaming().set_if_changed(false);
         let _: bool = self
@@ -4489,7 +4519,7 @@ impl AgentClientState {
                 self.dispatch_remote_chat_cancel_async(thread_id);
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let removed: Option<WebActiveThreadRun> = {
                 let Self {
@@ -4505,6 +4535,10 @@ impl AgentClientState {
                     web_dispatch_remote_chat_cancel(peer, thread_id.to_string());
                 }
             }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: &str = thread_id;
         }
         next_gen
     }
@@ -4562,7 +4596,7 @@ impl AgentClientState {
                 run.get_mut_queued_prompts().clear();
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let Self {
                 web_active_thread_runs,
@@ -4573,6 +4607,10 @@ impl AgentClientState {
             {
                 run.get_mut_queued_prompts().clear();
             }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: &str = active_id.as_str();
         }
         let _: bool = self.get_queued_user_prompts().set(Vec::new());
     }
@@ -4848,7 +4886,7 @@ impl AgentClientState {
                 )
             })
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         let extracted: Option<CancelledRunPayload> = {
             let removed_run: Option<WebActiveThreadRun> = {
                 let Self {
@@ -4880,6 +4918,8 @@ impl AgentClientState {
                 )
             })
         };
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let extracted: Option<CancelledRunPayload> = None;
         let Some((text_parts, (mut call_records, dynamic_blocks, timeline), voice_call_bound)) =
             extracted
         else {
@@ -5002,7 +5042,7 @@ impl AgentClientState {
                 )
             }
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         let (
             streaming_author,
             streaming_text,
@@ -5064,6 +5104,32 @@ impl AgentClientState {
                 )
             }
         };
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let (
+            streaming_author,
+            streaming_text,
+            streaming_reasoning,
+            mut live_call_records,
+            streaming_dynamic_blocks,
+            live_timeline,
+            voice_call_bound,
+        ): (
+            String,
+            String,
+            String,
+            Vec<AgentCallRecord>,
+            Vec<DynamicUiBlock>,
+            Vec<ChatTimelineSegment>,
+            bool,
+        ) = (
+            self.get_streaming_msg_author().get_untracked(),
+            self.get_streaming_msg_content().get_untracked(),
+            self.get_streaming_reasoning_content().get_untracked(),
+            self.get_streaming_call_records().get_untracked(),
+            self.get_streaming_dynamic_blocks().get_untracked(),
+            self.get_streaming_timeline().get_untracked(),
+            false,
+        );
         Self::mark_in_flight_calls_cancelled(&mut live_call_records);
         let mut active_records: Vec<AgentCallRecord> =
             self.get_thread_call_records().get_untracked();
@@ -5167,7 +5233,7 @@ impl AgentClientState {
                 .map(|run: &ActiveThreadRun| run.get_started_at().elapsed().as_millis() as u64)
                 .unwrap_or(0)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let active_id: String = self.get_active_thread_id().get_untracked();
             let Self {
@@ -5182,6 +5248,10 @@ impl AgentClientState {
                 })
                 .unwrap_or(0)
         }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            0
+        }
     }
 
     /// Polls ALL in-flight background streaming LLM agent turns concurrently, routing foreground deltas/reasoning/calls to active UI signals and persisting background thread completions cleanly without clobbering the active thread.
@@ -5190,7 +5260,7 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when any thread's streaming deltas, reasoning, call records, elapsed timer, or turn completion updated state.
     pub fn poll_pending_llm_turn(&self) -> bool {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let mut changed: bool = false;
             let now_ms: u64 = current_epoch_ms();
@@ -5237,6 +5307,10 @@ impl AgentClientState {
                 changed = true;
             }
             changed
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            self.poll_chat_loop_mode()
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -9966,10 +10040,15 @@ impl AgentClientState {
         );
         let paired_path: PathBuf = self.active_paired_pcs_path();
         let save_res: Result<(), String> = {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 let _: &Path = paired_path.as_path();
                 web_save_paired_pcs(&store)
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                let _: (&Path, &PairedPcStore) = (paired_path.as_path(), &store);
+                Ok(())
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -10456,9 +10535,13 @@ impl AgentClientState {
                     tx.send(VoiceAsyncEvent::PairPcClaimed(outcome));
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_pair_pc_from_uri_async(self.clone(), payload);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: PeerPairingPayload = payload;
         }
     }
 
@@ -12343,7 +12426,7 @@ impl AgentClientState {
                 Context::notify_frame_needed();
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
             let Ok(abort_ctrl) = AbortController::new() else {
@@ -12450,6 +12533,11 @@ impl AgentClientState {
                 custom_persona,
                 (cancel_flag, abort_ctrl),
             );
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&str, ModelProviderProfile, Vec<LlmChatMessage>, Vec<String>) =
+                (thread_id, profile, llm_history, carry_queued_prompts);
         }
     }
 
@@ -12627,7 +12715,7 @@ impl AgentClientState {
                     tx.send(LlmStreamEvent::Completed(Box::new(res)));
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let next_gen: u64 = self.bump_llm_generation_and_cancel_thread(thread_id);
             let Ok(abort_ctrl) = AbortController::new() else {
@@ -12770,6 +12858,16 @@ impl AgentClientState {
                 abort_ctrl,
             );
         }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (
+                &str,
+                &str,
+                PairedPcProfile,
+                Vec<LlmChatMessage>,
+                Vec<String>,
+            ) = (thread_id, pc_name, peer, llm_history, carry_queued_prompts);
+        }
     }
 
     /// Applies one incremental text or reasoning chunk from a WebAssembly `ReadableStream` onto the active thread run and live foreground signals.
@@ -12780,7 +12878,7 @@ impl AgentClientState {
     /// - `u64` - Monotonic generation token guarding against cancelled runs.
     /// - `bool` - `true` when `slice` is model reasoning text, `false` for visible Markdown text.
     /// - `&str` - Newly received UTF-8 delta chunk.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     pub(crate) fn apply_web_stream_chunk(
         &self,
         thread_id: &str,
@@ -12803,7 +12901,7 @@ impl AgentClientState {
     /// - `&str` - Owning conversation thread identifier.
     /// - `u64` - Monotonic generation token guarding against cancelled runs.
     /// - `LlmStreamEvent` - Incremental streaming event.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     pub(crate) fn apply_web_stream_event(
         &self,
         thread_id: &str,
@@ -12981,7 +13079,7 @@ impl AgentClientState {
     /// - `&str` - Owning conversation thread identifier.
     /// - `u64` - Monotonic generation token guarding against cancelled runs.
     /// - `LlmTurnOutcome` - Terminal turn result or formatted error string.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     pub(crate) fn complete_web_llm_turn(
         &self,
         thread_id: &str,
@@ -13040,7 +13138,7 @@ impl AgentClientState {
     /// # Returns
     ///
     /// - `PairedPcProfile` - Saved paired PC profile.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     pub(crate) fn apply_paired_pc_profile_from_web(
         &self,
         profile: PairedPcProfile,
@@ -13058,7 +13156,7 @@ impl AgentClientState {
     /// # Returns
     ///
     /// - `bool` - `true` when the frame was accepted and applied.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     pub(crate) fn apply_web_captured_vision_frame(
         &self,
         frame: LiveVisionFrame,
@@ -15361,9 +15459,13 @@ impl AgentClientState {
         self.voice_engine().refresh_runners();
         let snap: VoiceEngineStatus = self.voice_engine().status();
         let speaking_now: bool = {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 web_tts_is_speaking()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                snap.get_is_speaking()
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -15396,7 +15498,7 @@ impl AgentClientState {
             let next_gen: u64 = voice_tts_generation.get().wrapping_add(1);
             voice_tts_generation.set(next_gen);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_tts_stop();
         }
@@ -15653,7 +15755,7 @@ impl AgentClientState {
     ///
     /// - `&str` - UTF-8 text to synthesize and play aloud.
     /// - `Option<String>` - Optional originating assistant message identifier.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     fn speak_text_internal(&self, text: &str, message_id: Option<String>) {
         let spoken: String = VoiceEngineHandle::prepare_spoken_response_text(text);
         if spoken.is_empty() {
@@ -15687,6 +15789,19 @@ impl AgentClientState {
                 Context::notify_frame_needed();
             },
         );
+    }
+
+    /// Guest-WASM stub for `speak_text_internal`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text to synthesize.
+    /// - `Option<String>` - Optional originating assistant message identifier.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    fn speak_text_internal(&self, text: &str, message_id: Option<String>) {
+        let _: (&str, Option<String>) = (text, message_id);
+        let _: bool = self.get_speaking_message_id().set_if_changed(None);
+        self.set_voice_notice_unified(MSG_VOICE_WASM_UNAVAILABLE.to_string());
     }
 
     /// Starts live 16 kHz microphone dictation idempotently when currently idle (used by Push-to-Talk pointer hold), automatically stopping any active TTS playback for clean barge-in.
@@ -16755,7 +16870,7 @@ impl AgentClientState {
     /// # Returns
     ///
     /// - `bool` - `true` when browser TTS speaking state changed.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     pub fn poll_voice_events(&self) -> bool {
         let speaking_now: bool = web_tts_is_speaking();
         let changed: bool = self.get_voice_is_speaking().set_if_changed(speaking_now);
@@ -16763,6 +16878,16 @@ impl AgentClientState {
             let _: bool = self.get_speaking_message_id().set_if_changed(None);
         }
         changed
+    }
+
+    /// Guest-WASM stub for `poll_voice_events`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `false` in `guest-wasm`.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    pub fn poll_voice_events(&self) -> bool {
+        false
     }
 
     /// Returns the active unified portable client configuration path (`~/.euv-agent/config.json`).
@@ -16862,9 +16987,13 @@ impl AgentClientState {
             return;
         }
         let bundle: ColdStartRecoveryBundle = self.get_cold_start_recovery_bundle().get_untracked();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let _: Result<(), String> = web_save_cold_start_recovery(&bundle);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: &ColdStartRecoveryBundle = &bundle;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -17840,10 +17969,14 @@ impl AgentClientState {
     /// - `String` - Resolved secret string, or empty string when absent.
     #[must_use]
     pub fn resolve_runtime_secret(&self, raw: &str) -> String {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let vault: SecretVaultStore = web_load_secret_vault();
             AgentConfigStore::resolve_secret_value(raw, &vault)
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            raw.to_string()
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -17882,7 +18015,7 @@ impl AgentClientState {
             .set_permission_mode(self.get_permission_policy().get_untracked().get_mode());
         let cfg_path: PathBuf = self.active_client_config_path();
         let save_outcome: Result<(ClientConfigBundle, SecretVaultStore), String> = {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 let _: &Path = cfg_path.as_path();
                 if self.is_headless_isolated() {
@@ -17890,6 +18023,11 @@ impl AgentClientState {
                 } else {
                     web_save_client_config_bundle(&bundle)
                 }
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                let _: &Path = cfg_path.as_path();
+                Ok((bundle.clone(), SecretVaultStore::default()))
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -20357,7 +20495,7 @@ impl AgentClientState {
             return;
         }
         self.sync_voice_engine_config_and_credentials();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_tts_unlock_audio();
         }
@@ -20648,7 +20786,7 @@ impl AgentClientState {
         let snap: VoiceCallSnapshot = self.voice_call_controller().end_call();
         let _: bool = self.get_voice_call_snapshot().set(snap);
         self.reset_orb_audio_telemetry();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_tts_stop();
             web_audio_stop_mic_meter();
@@ -20707,7 +20845,7 @@ impl AgentClientState {
         }
         if !self.has_any_voice_call() {
             self.reset_orb_audio_telemetry();
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 web_tts_stop();
                 web_audio_stop_mic_meter();
@@ -20783,7 +20921,7 @@ impl AgentClientState {
         if self.get_composer_streaming().get_untracked() {
             self.cancel_active_llm_turn();
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_tts_stop();
         }
@@ -21085,7 +21223,7 @@ impl AgentClientState {
             return false;
         }
         let sample: VoiceAudioMeterSample = {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 let web_speaking: bool = web_tts_is_speaking();
                 let _: bool = self.get_voice_is_speaking().set_if_changed(web_speaking);
@@ -21093,6 +21231,10 @@ impl AgentClientState {
                     let _: bool = self.get_speaking_message_id().set_if_changed(None);
                 }
                 web_audio_poll_meter()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                VoiceAudioMeterSample::default()
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -21147,7 +21289,7 @@ impl AgentClientState {
     ///
     /// - `&str` - Conversation thread identifier.
     /// - `VoiceCallController` - Controller receiving mic status errors on permission denial.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     fn start_voice_call_capture_thread_for(
         &self,
         thread_id: &str,
@@ -21193,6 +21335,21 @@ impl AgentClientState {
                 }
             },
         );
+    }
+
+    /// Guest-WASM stub for `start_voice_call_capture_thread_for`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `VoiceCallController` - Active voice call controller.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    fn start_voice_call_capture_thread_for(
+        &self,
+        thread_id: &str,
+        controller: VoiceCallController,
+    ) {
+        let _: (&str, VoiceCallController) = (thread_id, controller);
     }
 
     /// Spawns a zero-buffering cross-platform open-source `ffmpeg` 16 kHz mono PCM capture thread bound strictly to `thread_id`.
@@ -25006,12 +25163,18 @@ impl AgentClientState {
                 let _: Result<(), _> = tx.send(VoiceAsyncEvent::AttachmentPicked(outcome));
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let _: bool = self
                 .get_status_banner()
                 .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_ATTACH_PICKER_OPEN));
             web_pick_attachment_file(self.clone());
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool = self
+                .get_status_banner()
+                .set_if_changed(self.t_state(I18N_KEY_STATE_ERR_ATTACH_WASM));
         }
     }
 
@@ -25121,7 +25284,7 @@ impl AgentClientState {
         let ws_label: String = ws_root.display().to_string();
         let export_msgs: Vec<ExportMessageRecord> =
             build_export_messages(&messages, &timelines, &reasonings, &blocks);
-        let exported_at: String = Local::now().format(EXPORT_TIMESTAMP_FMT).to_string();
+        let exported_at: String = format_local_timestamp(EXPORT_TIMESTAMP_FMT);
         let mut input: ConversationExportInput =
             ConversationExportInput::new(active_id, title, exported_at, ws_label, export_msgs);
         let _: &mut ConversationExportInput = input
@@ -25162,7 +25325,7 @@ impl AgentClientState {
             return Ok(true);
         }
         let _: bool = Context::current().copy_to_clipboard(payload.as_str());
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         web_copy_text_to_clipboard(payload.as_str());
         let notice: String = format!(
             "{} ({})",
@@ -25184,9 +25347,13 @@ impl AgentClientState {
     pub fn collect_live_known_secrets(&self) -> Vec<String> {
         let mut secrets: Vec<String> = Vec::new();
         let vault: SecretVaultStore = {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 web_load_secret_vault()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                SecretVaultStore::default()
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -25267,11 +25434,16 @@ impl AgentClientState {
         let active_id: String = self.get_active_thread_id().get_untracked();
         let payload: SanitizedExportPayload = self.build_sanitized_export_payload(format)?;
         let stamp: u64 = current_epoch_secs();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let filename: String = build_web_export_filename(&active_id, stamp, format);
             let mime: &str = web_export_mime_type(format);
             web_trigger_blob_download(&filename, mime, payload.as_str())?;
+            Ok((PathBuf::from(filename), payload.stats().clone()))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let filename: String = format!("{EXPORT_FILE_PREFIX}{active_id}-{stamp}");
             Ok((PathBuf::from(filename), payload.stats().clone()))
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -26113,7 +26285,7 @@ impl AgentClientState {
             self.push_log(LogLevel::Info, LOG_SRC_VISION, notice);
             self.capture_live_vision_frame_async_internal(VisionCaptureSource::Camera, true);
         } else {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             web_stop_live_vision_stream(VisionCaptureSource::Camera);
             let _: bool = self.get_live_camera_frame().set(None);
             self.get_engine()
@@ -26206,7 +26378,7 @@ impl AgentClientState {
             self.push_log(LogLevel::Info, LOG_SRC_VISION, notice);
             self.capture_live_vision_frame_async_internal(VisionCaptureSource::Screen, true);
         } else {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             web_stop_live_vision_stream(VisionCaptureSource::Screen);
             let _: bool = self.get_live_screen_frame().set(None);
             self.get_engine()
@@ -26334,7 +26506,7 @@ impl AgentClientState {
                     tx.send((source, capture_gen, outcome));
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let capture_gen: u64 = {
                 let Self {
@@ -26350,6 +26522,10 @@ impl AgentClientState {
                 capture_gen,
                 force_priority,
             );
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (VisionCaptureSource, CameraFacing, bool) = (source, facing, force_priority);
         }
     }
 
@@ -26710,7 +26886,7 @@ impl AgentClientState {
                 }
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             if web_poll_live_vision_refresh(self) {
                 changed = true;
@@ -26895,9 +27071,13 @@ impl AgentClientState {
             .set_peer(peer_cfg)
             .set_subagents(self.subagent_scheduler().config_store_snapshot());
         let vault: SecretVaultStore = {
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 web_load_secret_vault()
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                SecretVaultStore::default()
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -26999,11 +27179,15 @@ impl AgentClientState {
             let vault_path: PathBuf = self.active_secrets_vault_path();
             AgentConfigStore::save_secret_vault(&vault_path, vault)?;
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             if !self.is_headless_isolated() {
                 web_save_secret_vault(vault)?;
             }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: &SecretVaultStore = vault;
         }
         self.apply_reloaded_client_config_bundle(bundle);
         let perm_mode: PermissionMode = clean_env.get_permission_mode();
@@ -27030,13 +27214,17 @@ impl AgentClientState {
             let _: (ClientConfigBundle, SecretVaultStore) =
                 AgentConfigStore::save_bundle_with_vault(&cfg_path, bundle, vault)?;
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let _: &Path = cfg_path.as_path();
             if !self.is_headless_isolated() {
                 let _: (ClientConfigBundle, SecretVaultStore) =
                     web_save_client_config_bundle(bundle)?;
             }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&Path, &ClientConfigBundle) = (cfg_path.as_path(), bundle);
         }
         self.sync_pc_bridge_active_model();
         self.sync_shared_config_export();
@@ -27162,9 +27350,13 @@ impl AgentClientState {
                     tx.send(VoiceAsyncEvent::PairPcClaimed(outcome));
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_pair_pc_from_uri_async(self.clone(), payload);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: PeerPairingPayload = payload;
         }
     }
 
@@ -27199,9 +27391,13 @@ impl AgentClientState {
                     tx.send(VoiceAsyncEvent::ConfigSyncFetched(outcome));
             });
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             web_fetch_config_sync_async(self.clone(), payload);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: ConfigSyncQrPayload = payload;
         }
     }
 

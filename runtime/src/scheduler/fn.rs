@@ -103,7 +103,7 @@ pub(crate) fn current_scheduler_epoch_secs() -> u64 {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        Local::now().timestamp().max(0) as u64
+        current_runtime_epoch_secs()
     }
 }
 

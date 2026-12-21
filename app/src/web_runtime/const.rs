@@ -13,275 +13,275 @@ pub const ERR_WEB_NO_WINDOW: &str = "Browser window object is unavailable.";
 pub const MSG_WEB_SCHEDULE_DIRECT_HINT: &str = "Run scheduled prompts directly in Web Chat or pair with a local euv-agent PC for background execution";
 
 /// Browser `localStorage` key persisting the unified [`ClientConfigBundle`] (model profiles, preferences, voice, peer, plugins, schedules, subagents).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_STORAGE_KEY_CONFIG: &str = "euv_agent_config_v1";
 
 /// Browser `localStorage` key persisting the local [`SecretVaultStore`] so saved provider API keys and tokens survive reloads.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_STORAGE_KEY_SECRETS: &str = "euv_agent_secrets_v1";
 
 /// Browser `localStorage` key persisting the [`PersistedThreadsBundle`] conversation history.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_STORAGE_KEY_THREADS: &str = "euv_agent_threads_v1";
 
 /// Browser `localStorage` key persisting the [`PairedPcStore`] paired PC profiles.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_STORAGE_KEY_PAIRED_PCS: &str = "euv_agent_paired_pcs_v1";
 
 /// Browser `localStorage` key persisting the [`ColdStartRecoveryBundle`] interrupted tasks and terminal checkpoints.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_STORAGE_KEY_COLD_START_RECOVERY: &str = "euv_agent_cold_start_recovery_v1";
 
 /// MIME content type assigned to Markdown browser download blobs.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_MIME_MD: &str = "text/markdown;charset=utf-8";
 
 /// MIME content type assigned to JSON browser download blobs.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_MIME_JSON: &str = "application/json;charset=utf-8";
 
 /// File extension for Markdown transcript downloads.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_EXT_MD: &str = "md";
 
 /// File extension for JSON transcript downloads.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_EXT_JSON: &str = "json";
 
 /// Fallback thread slug used when sanitizing an empty or invalid thread identifier for export filenames.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_FALLBACK_SLUG: &str = "session";
 
 /// MIME prefix matching browser image attachments encoded as base64 multimodal blocks.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MIME_PREFIX_IMAGE: &str = "image/";
 
 /// Default MIME type assigned to plain-text and source-code browser file attachments.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_ATTACHMENT_MIME_TEXT_PLAIN: &str = "text/plain";
 
 /// Default MIME type assigned to JPEG vision captures encoded from HTML5 `<canvas>`.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MIME_IMAGE_JPEG: &str = "image/jpeg";
 
 /// Default MIME type assigned to PNG image attachments inferred by filename extension.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MIME_IMAGE_PNG: &str = "image/png";
 
 /// Default MIME type assigned to WebP image attachments inferred by filename extension.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MIME_IMAGE_WEBP: &str = "image/webp";
 
 /// Default MIME type assigned to GIF image attachments inferred by filename extension.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MIME_IMAGE_GIF: &str = "image/gif";
 
 /// Default MIME type assigned to unrecognized binary browser attachments.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MIME_OCTET_STREAM: &str = "application/octet-stream";
 
 /// Lowercase image file extensions inferred when browser `File.type` is empty.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_IMAGE_EXT_JPEG: &str = "jpeg";
 
 /// Lowercase WebP image extension inferred when browser `File.type` is empty.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_IMAGE_EXT_WEBP: &str = "webp";
 
 /// JavaScript property name for `video.srcObject`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_SRC_OBJECT: &str = "srcObject";
 
 /// JavaScript property name for `video.playsInline`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_PLAYS_INLINE: &str = "playsInline";
 
 /// JavaScript method name invoked on `MediaDevices::getUserMedia` constraint objects.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_IDEAL: &str = "ideal";
 
 /// JavaScript method name invoked on Web Speech `SpeechRecognition` instances to start listening.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_SR_METHOD_START: &str = "start";
 
 /// MIME prefix matching browser image attachments encoded as base64 multimodal blocks.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_EXPORT_PREFIX: &str = "euv-agent-";
 
 /// Maximum text attachment excerpt length (64 KiB) inlined into outgoing Web prompts.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MAX_TEXT_ATTACHMENT_CHARS: usize = 65_536;
 
 /// Maximum binary file attachment byte size (12 MiB) accepted from the browser file picker.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
 
 /// Maximum tool-execution steps allowed per direct WebAssembly browser LLM turn (`render_euv_ui`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_MAX_DIRECT_TOOL_STEPS: usize = 4;
 
 /// HTTP method string for GET browser `fetch()` requests.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_HTTP_GET: &str = "GET";
 
 /// HTTP method string for POST browser `fetch()` requests.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_HTTP_POST: &str = "POST";
 
 /// Lowercase HTTP response header name inspected for SSE content type.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_HEADER_CONTENT_TYPE_LOWER: &str = "content-type";
 
 /// Lowercase MIME substring identifying Server-Sent Events streams.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_MIME_EVENT_STREAM_LOWER: &str = "text/event-stream";
 
 /// DOM tag name for hidden anchor download links.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TAG_ANCHOR: &str = "a";
 
 /// DOM tag name for hidden file picker input elements.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TAG_INPUT: &str = "input";
 
 /// DOM tag name for hidden media capture video elements.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TAG_VIDEO: &str = "video";
 
 /// DOM tag name for offscreen capture canvas elements.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TAG_CANVAS: &str = "canvas";
 
 /// Input type value for browser file selection dialogs.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_INPUT_TYPE_FILE: &str = "file";
 
 /// DOM event name fired when a file picker selection changes.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_EVENT_INPUT_CHANGE: &str = "change";
 
 /// DOM event name fired when `FileReader` finishes loading a file.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_EVENT_LOADEND: &str = "loadend";
 
 /// DOM event name fired when `<video>` metadata dimensions are ready.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_EVENT_LOADEDMETADATA: &str = "loadedmetadata";
 
 /// Canvas 2D context identifier passed to `HTMLCanvasElement::getContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_CANVAS_CTX_2D: &str = "2d";
 
 /// JavaScript property name for `ReadableStreamDefaultReader::read()` completion flag.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_DONE: &str = "done";
 
 /// JavaScript property name for `ReadableStreamDefaultReader::read()` chunk value.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_VALUE_CHUNK: &str = "value";
 
 /// JavaScript property name for `getUserMedia` `facingMode` constraint.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_FACING_MODE: &str = "facingMode";
 
 /// JavaScript property name for `getDisplayMedia` video constraint.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_VIDEO: &str = "video";
 
 /// JavaScript property name for `getDisplayMedia` audio constraint.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_AUDIO: &str = "audio";
 
 /// Browser `facingMode` value selecting the front/selfie camera lens.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FACING_USER: &str = "user";
 
 /// Browser `facingMode` value selecting the rear/environment camera lens.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FACING_ENVIRONMENT: &str = "environment";
 
 /// JavaScript `Error` / `DOMException` property name for human-readable error messages.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_MESSAGE: &str = "message";
 
 /// JavaScript `Error` property name for error type names.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_NAME: &str = "name";
 
 /// JavaScript method name invoked on `MediaDevices` to start browser screen sharing.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_METHOD_GET_DISPLAY_MEDIA: &str = "getDisplayMedia";
 
 /// JavaScript attribute name hiding temporary browser DOM nodes.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_ATTR_STYLE: &str = "style";
 
 /// Inline CSS hiding temporary file-picker and download DOM elements.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_STYLE_HIDDEN: &str = "display:none";
 
 /// Data URI prefix expected from `HTMLCanvasElement::toDataURL("image/jpeg")`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_DATA_URI_BASE64_MARKER: &str = ";base64,";
 
 /// Tool source label recorded for client-side `render_euv_ui` invocations on WebAssembly.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_CALL_SOURCE_CLIENT: &str = "web-client";
 
 /// Error code emitted when a non-web tool is requested during direct browser LLM execution.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_ERR_CODE_TOOL_UNSUPPORTED: &str = "web_tool_unavailable";
 
 /// JPEG encoding quality passed to `HTMLCanvasElement::toDataURL` for Web live vision frames.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_VISION_JPEG_QUALITY: f64 = 0.82;
 
 /// OpenAI-compatible audio speech endpoint path appended to the resolved base URL on WebAssembly.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_SPEECH_PATH: &str = "/audio/speech";
 
 /// HTTP header name carrying the bearer API token for cloud TTS requests.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_HEADER_AUTHORIZATION: &str = "Authorization";
 
 /// HTTP header name declaring JSON payloads for cloud TTS requests.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_HEADER_CONTENT_TYPE: &str = "Content-Type";
 
 /// MIME type header value for JSON cloud TTS request bodies.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_CONTENT_TYPE_JSON: &str = "application/json";
 
 /// FFT window size used by Web Audio `AnalyserNode` for low-latency 60fps orb metering.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_ANALYSER_FFT_SIZE: u32 = 256;
 
 /// Temporal smoothing constant applied to Web Audio `AnalyserNode` frequency bins.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_ANALYSER_SMOOTHING: f64 = 0.72;
 
 /// Minimum elapsed milliseconds before polling `speechSynthesis.speaking()` to auto-clear missed browser `onend` events.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_SYNTH_GRACE_MS: f64 = 1_500.0;
 
 /// Browser locale tag selected for CJK utterances when matching `SpeechSynthesisVoice`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_LANG_ZH_CN: &str = "zh-CN";
 
 /// Browser locale tag selected for Latin/English utterances when matching `SpeechSynthesisVoice`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_LANG_EN_US: &str = "en-US";
 
 /// Lowercase locale prefix matching Chinese browser speech voices.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_PREFIX_ZH: &str = "zh";
 
 /// Lowercase locale prefix matching English browser speech voices.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_PREFIX_EN: &str = "en";
 
 /// Eight log-spaced frequency bin ranges `[start, end)` inside a 128-bin `AnalyserNode` spectrum.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_BAND_RANGES: [(usize, usize); 8] = [
     (1, 2),
     (2, 4),
@@ -294,26 +294,26 @@ pub(crate) const WEB_AUDIO_BAND_RANGES: [(usize, usize); 8] = [
 ];
 
 /// Relative formant weights across 8 bands for smooth synthetic browser `speechSynthesis` cadence metering.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_CADENCE_BAND_WEIGHTS: [f32; 8] =
     [0.52, 0.88, 1.00, 0.94, 0.78, 0.62, 0.48, 0.34];
 
 /// JavaScript property name reading `SpeechSynthesisErrorEvent.error`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_PROP_ERROR: &str = "error";
 
 /// Browser `SpeechSynthesisErrorEvent.error` value emitted on normal `cancel()`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_ERR_CANCELED: &str = "canceled";
 
 /// Browser `SpeechSynthesisErrorEvent.error` value emitted on normal speech interruption.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_TTS_ERR_INTERRUPTED: &str = "interrupted";
 
 /// Sample rate in Hz for the 1-sample silent unlock `AudioBuffer` played on first user gesture.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_UNLOCK_SAMPLE_RATE: f32 = 22_050.0;
 
 /// DOM gesture event names that unlock browser Web Audio and Web Speech on first interaction.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_UNLOCK_EVENTS: [&str; 3] = ["pointerdown", "touchstart", "keydown"];
