@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "Aucun profil de modèle configuré pour l'exécution du sous-agent.",
   "runtime_err.subagent_not_found": "Profil de sous-agent introuvable.",
   "history.expand_subagents": "Développer {count} fils de sous-agents",
-  "history.collapse_subagents": "Réduire {count} fils de sous-agents"
+  "history.collapse_subagents": "Réduire {count} fils de sous-agents",
+  "chat.a11y_composer_dock": "Zone de saisie du chat",
+  "shell.btn_dismiss_export": "Fermer la notification d'exportation",
+  "shell.a11y_duo_rail_divider": "Bordure de la bande matérielle"
 }

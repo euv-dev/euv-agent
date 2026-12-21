@@ -1607,8 +1607,9 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         };
         let actions_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
         };
@@ -2278,6 +2279,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     };
     let list_col_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::Grow(FlexFactor::One)
         Space::Gap(Length::Number(3.0))

@@ -956,7 +956,11 @@ fn assistant_message_actions_sit_tightly_below_bubble_and_settings_uses_scrollab
     );
     let mut tab_ys: Vec<f32> = Vec::new();
     let mut tab_ws: Vec<f32> = Vec::new();
-    for tab_lbl in [SET_TAB_GENERAL, SET_TAB_MODELS, SET_TAB_AGENT] {
+    for tab_lbl in [
+        SET_TAB_GENERAL,
+        SET_TAB_MODELS,
+        t(AppLocale::En, I18N_KEY_SETTINGS_TAB_AGENT),
+    ] {
         let (_, r): (NodeId, Rect) = find_visible_node_by_a11y(&app, tab_lbl)
             .unwrap_or_else(|| panic!("settings tab {tab_lbl} must mount"));
         assert!(
@@ -1120,7 +1124,7 @@ fn mobile_host_android_boot_registers_native_bridges_and_viewport_edge_guards() 
 #[test]
 fn mobile_keyboard_composer_spacing_and_dynamic_stream_input_visibility() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
-    assert!((CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX - 16.0).abs() <= 0.01);
+    assert!((CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX - 12.0).abs() <= 0.01);
     let ws: PathBuf = make_app_temp_dir("mob-kb-dyn-input");
     let home: PathBuf = make_app_temp_dir("mob-kb-dyn-input-home");
     seed_sample_workspace(&ws);

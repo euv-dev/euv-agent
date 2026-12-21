@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "No configured model provider profile available for sub-agent execution.",
   "runtime_err.subagent_not_found": "Sub-agent profile not found.",
   "history.expand_subagents": "Expand {count} sub-agent threads",
-  "history.collapse_subagents": "Collapse {count} sub-agent threads"
+  "history.collapse_subagents": "Collapse {count} sub-agent threads",
+  "chat.a11y_composer_dock": "Chat composer dock",
+  "shell.btn_dismiss_export": "Dismiss Export Notice",
+  "shell.a11y_duo_rail_divider": "Hardware Strip Border"
 }

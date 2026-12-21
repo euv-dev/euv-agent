@@ -315,6 +315,8 @@ fn approve_file_write_resumes_llm_with_structured_write_outcome_json() {
 
 #[test]
 fn guarded_llm_worker_catches_panics_as_structured_diagnostics() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    set_current_ui_locale(AppLocale::En);
     let str_err: String = run_guarded_llm_worker(|| -> LlmTurnOutcome {
         panic!("simulated clamp min > max");
     })

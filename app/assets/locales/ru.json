@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "Нет настроенного профиля модели для запуска субагента.",
   "runtime_err.subagent_not_found": "Профиль субагента не найден.",
   "history.expand_subagents": "Развернуть {count} веток субагентов",
-  "history.collapse_subagents": "Свернуть {count} веток субагентов"
+  "history.collapse_subagents": "Свернуть {count} веток субагентов",
+  "chat.a11y_composer_dock": "Панель ввода чата",
+  "shell.btn_dismiss_export": "Закрыть уведомление об экспорте",
+  "shell.a11y_duo_rail_divider": "Граница аппаратной полосы"
 }

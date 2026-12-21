@@ -229,27 +229,22 @@ pub(crate) fn compute_workspace_header_geometry_for_platform(
     } else {
         safe
     };
+    let vp_w: f32 = vp.get_width().max(240.0);
+    let vp_h: f32 = vp.get_height().max(240.0);
+    let is_compact: bool = vp_w < VIEWPORT_TABLET_MIN_PX;
+    let metrics: ShellViewportMetrics = ShellViewportMetrics::new(
+        vp_w,
+        vp_h,
+        header_safe,
+        false,
+        false,
+        chrome_hidden,
+        is_compact,
+    );
     let chrome: ResolvedChromeLayout =
-        resolve_workspace_chrome_layout(vp, header_safe, chrome_hidden);
-    let mut mobile_bar_h: f32 = chrome.get_mobile_header_height();
-    let mut mobile_bar_pad: Edges = chrome.get_mobile_header_padding();
-    if platform == PlatformKind::Web && !chrome.get_top_bar_in_safe_area() {
-        let eff_top: f32 = chrome.get_mobile_header_top_inset().max(0.0);
-        if eff_top > 0.0 {
-            let safe_bar_content_h: f32 =
-                SHELL_BRAND_TARGET_HEIGHT + SHELL_TOPBAR_SAFE_TOP_GAP * 2.0;
-            mobile_bar_h = eff_top + safe_bar_content_h;
-            mobile_bar_pad = Edges::new(
-                eff_top + SHELL_TOPBAR_SAFE_TOP_GAP,
-                SPACE_SM + right_inset,
-                SHELL_TOPBAR_SAFE_TOP_GAP,
-                SPACE_SM + left_inset,
-            );
-        } else {
-            mobile_bar_h = MOBILE_HEADER_HEIGHT;
-            mobile_bar_pad = Edges::new(0.0, SPACE_SM + right_inset, 0.0, SPACE_SM + left_inset);
-        }
-    }
+        EuvChromeLayoutPolicy::resolve_for_platform(&metrics, platform);
+    let mobile_bar_h: f32 = chrome.get_mobile_header_height();
+    let mobile_bar_pad: Edges = chrome.get_mobile_header_padding();
     let div_l: f32 = chrome.get_top_divider_left_inset();
     let div_r: f32 = chrome.get_top_divider_right_inset();
     if vp_mode != WorkspaceViewportMode::Desktop || chrome.get_top_bar_in_safe_area() {
@@ -884,7 +879,7 @@ where
     )
 }
 
-/// Animates the top-right overflow popover card symmetrically using unified `MOTION_STANDARD_SECS` (`300ms`) enter/exit curves without double-fading its parent backdrop portal.
+/// Animates the top-right overflow popover card symmetrically using unified `MOTION_POPOVER_SECS` (`300ms`) enter/exit curves without double-fading its parent backdrop portal.
 ///
 /// # Arguments
 ///
@@ -900,128 +895,10 @@ fn animate_overflow_popover_visibility(
     open: bool,
     reduced_motion: bool,
 ) {
-    let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-    let dirty_all: u16 = dirty_layout | DIRTY_PAINT;
     if open {
-        tree.cancel_node_transitions(backdrop);
-        tree.cancel_node_transitions(card);
-        if let Some(node) = tree.get_node_mut(backdrop) {
-            let st: &mut Style = node.get_mut_style();
-            let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
-            let _: &mut PaintStyle = st
-                .get_mut_paint()
-                .set_pointer_events(PointerEvents::Auto)
-                .set_opacity(1.0)
-                .set_transform(Transform2D::default());
-        }
-        if let Some(node) = tree.get_node_mut(card) {
-            let _: &mut LayoutStyle = node
-                .get_mut_style()
-                .get_mut_layout()
-                .set_display(Display::Flex);
-        }
-        tree.mark_dirty(backdrop, dirty_all);
-        if reduced_motion {
-            snap_node_motion_rest(tree, card);
-            tree.mark_dirty(card, dirty_all);
-            return;
-        }
-        if let Some(node) = tree.get_node_mut(card) {
-            let _: &mut PaintStyle = node
-                .get_mut_style()
-                .get_mut_paint()
-                .set_pointer_events(PointerEvents::Auto)
-                .set_opacity(0.0)
-                .set_transform(Transform2D::new(
-                    0.0,
-                    MOTION_POPOVER_OFFSET_Y_PX,
-                    MOTION_POPOVER_FROM_SCALE,
-                    MOTION_POPOVER_FROM_SCALE,
-                    0.0,
-                ));
-            tree.mark_dirty(card, dirty_all);
-        }
-        let card_in: NodeTransition = NodeTransition::for_node(card)
-            .with_duration(MOTION_STANDARD_SECS)
-            .with_easing(MOTION_EASE_ENTER)
-            .with_opacity(0.0, 1.0)
-            .with_offset(
-                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
-                Point::new(0.0, 0.0),
-            )
-            .with_scale(MOTION_POPOVER_FROM_SCALE, 1.0);
-        tree.start_transition(card_in);
+        animate_popover_enter(tree, backdrop, card, reduced_motion);
     } else {
-        let was_open: bool = tree
-            .get_node(backdrop)
-            .is_some_and(|n: &SceneNode| n.style_ref().get_layout().get_display() != Display::None);
-        tree.clear_subtree_hover(backdrop);
-        tree.cancel_subtree_transitions(backdrop);
-        if reduced_motion || !was_open {
-            if let Some(node) = tree.get_node_mut(backdrop) {
-                let st: &mut Style = node.get_mut_style();
-                let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
-                let _: &mut PaintStyle = st
-                    .get_mut_paint()
-                    .set_pointer_events(PointerEvents::None)
-                    .set_opacity(1.0)
-                    .set_transform(Transform2D::default());
-            }
-            if let Some(node) = tree.get_node_mut(card) {
-                let st: &mut Style = node.get_mut_style();
-                let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
-                let _: &mut PaintStyle = st
-                    .get_mut_paint()
-                    .set_pointer_events(PointerEvents::None)
-                    .set_opacity(1.0)
-                    .set_transform(Transform2D::default());
-            }
-            tree.mark_dirty(backdrop, dirty_all);
-            return;
-        }
-        let (cur_op, cur_tx, cur_ty, cur_sc): (f32, f32, f32, f32) = tree
-            .get_node(card)
-            .map(|n: &SceneNode| {
-                let p: PaintStyle = n.style_ref().get_paint();
-                let tf: Transform2D = p.get_transform();
-                (
-                    p.get_opacity().clamp(0.0, 1.0),
-                    tf.get_translate_x(),
-                    tf.get_translate_y(),
-                    tf.get_scale_x().clamp(0.5, 1.0),
-                )
-            })
-            .unwrap_or((1.0, 0.0, 0.0, 1.0));
-        if let Some(node) = tree.get_node_mut(backdrop) {
-            let _: &mut PaintStyle = node
-                .get_mut_style()
-                .get_mut_paint()
-                .set_pointer_events(PointerEvents::None)
-                .set_opacity(1.0);
-            tree.mark_dirty(backdrop, DIRTY_PAINT);
-        }
-        if let Some(node) = tree.get_node_mut(card) {
-            let _: &mut PaintStyle = node
-                .get_mut_style()
-                .get_mut_paint()
-                .set_pointer_events(PointerEvents::None);
-            tree.mark_dirty(card, DIRTY_PAINT);
-        }
-        let backdrop_hold: NodeTransition =
-            NodeTransition::fade(backdrop, 1.0, 1.0, MOTION_STANDARD_SECS, true)
-                .with_easing(MOTION_EASE_EXIT);
-        tree.start_transition(backdrop_hold);
-        let card_out: NodeTransition = NodeTransition::for_node(card)
-            .with_duration(MOTION_STANDARD_SECS)
-            .with_easing(MOTION_EASE_EXIT)
-            .with_opacity(cur_op, 0.0)
-            .with_offset(
-                Point::new(cur_tx, cur_ty),
-                Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
-            )
-            .with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE)
-            .with_hide_on_complete(true);
-        tree.start_transition(card_out);
+        animate_popover_exit(tree, backdrop, card, reduced_motion);
     }
 }
 
@@ -3143,7 +3020,7 @@ pub(crate) fn mount_responsive_files_drawer(
                 handle_open.with_write(
                     |tree: &mut SceneTree| {
                         if mobile_sheet {
-                            animate_fullscreen_sheet_exit(tree, backdrop, panel, true);
+                            animate_bottom_sheet_exit(tree, backdrop, panel, true);
                         } else {
                             animate_drawer_exit(tree, backdrop, panel, offscreen_x, true);
                         }
@@ -4229,9 +4106,10 @@ fn mount_header_overflow_popover(
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
     let snapshots_sig: Signal<Vec<SessionSnapshotSummary>> = state.get_active_thread_snapshots();
+    let overflow_ever_opened: Signal<bool> = Signal::new(open_sig.get_untracked());
     let st_menu: AgentClientState = state.clone();
     let build_items = move || -> Vec<NodeId> {
-        if !open_sig.get() {
+        if !overflow_ever_opened.get() {
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(init_tok);
@@ -4607,6 +4485,17 @@ fn mount_header_overflow_popover(
             let _: bool = open_sig.set_if_changed(false);
         }
     });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(backdrop) {
+                let _: &mut PaintStyle = node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_cursor(CursorIcon::Default);
+            }
+        },
+        (),
+    );
     ctx.on_key(card_node, move |ev: &Event| {
         if matches!(
             ev.get_kind(),
@@ -4624,6 +4513,9 @@ fn mount_header_overflow_popover(
     let (pop_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let is_open: bool = open_sig.get();
+            if is_open {
+                let _: bool = overflow_ever_opened.set_if_changed(true);
+            }
             let was_open: bool = prev_pop_open.replace(is_open);
             if is_open == was_open {
                 return;
@@ -5541,7 +5433,10 @@ pub(crate) fn mount_center_stage(
         };
         let close_btn: NodeId = mount_icon_action_btn(
             AppIconGlyph::Close,
-            SHELL_BTN_DISMISS_EXPORT,
+            t(
+                st_export_notice.active_locale_untracked(),
+                I18N_KEY_SHELL_BTN_DISMISS_EXPORT,
+            ),
             dismiss_sz,
             live_tok,
             on_dismiss,
@@ -5805,9 +5700,6 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         let copy_payload: String = full_content.clone();
         let on_copy = move |_: &Event| {
             let _: bool = Context::current().copy_to_clipboard(&copy_payload);
-            #[cfg(target_arch = "wasm32")]
-            #[cfg(not(feature = "guest-wasm"))]
-            web_copy_text_to_clipboard(&copy_payload);
             let _: bool = copied_sig.set_if_changed(true);
             let msg: String = t(cur_loc, I18N_KEY_EXPORT_COPIED_NOTICE).to_string();
             let _: bool = st_copy.get_export_notice().set(msg.clone());
@@ -6576,7 +6468,9 @@ fn attach_edge_swipe_open_gestures(
 fn mount_pane_body_row(state: &AgentClientState, initial_padding: Edges) -> NodeId {
     let body_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
         Height::Min(Length::Number(0.0))
         Space::Padding(initial_padding)
         Flex::Direction(FlexDirection::Row)
@@ -6673,10 +6567,7 @@ fn attach_reactive_mobile_top_padding(
     safe_sig: Signal<SafeAreaInsets>,
     kb_vis_sig: Signal<bool>,
 ) {
-    let chrome_hidden_sig: Signal<bool> = state.get_chrome_hidden();
-    let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
-    let active_vid_sig: Signal<String> = state.get_active_plugin_view_id();
-    let is_mobile_platform: bool = state.active_device_platform().is_mobile();
+    let _: (&AgentClientState, Signal<bool>) = (state, kb_vis_sig);
     let ctx: Context = Context::current();
     let host_platform_mob: PlatformKind = ctx.get_platform();
     let handle: SceneHandle = ctx.get_scene().clone();
@@ -6684,17 +6575,12 @@ fn attach_reactive_mobile_top_padding(
         Effect::new(move || {
             let vp_now: Size = vp_sig.get();
             let safe_now: SafeAreaInsets = safe_sig.get();
-            let chrome_hidden_now: bool = is_mobile_platform
-                && chrome_hidden_sig.get()
-                && prefs_sig.get().get_auto_hide_chrome_on_scroll()
-                && active_vid_sig.get().as_str() == VIEW_ID_CORE_CHAT
-                && !kb_vis_sig.get();
             let (hdr_h_now, _, _, _): (f32, Edges, f32, f32) =
                 compute_workspace_header_geometry_for_platform(
                     vp_now,
                     safe_now,
                     WorkspaceViewportMode::Mobile,
-                    chrome_hidden_now,
+                    false,
                     host_platform_mob,
                 );
             let next_pad: Edges = Edges::new(hdr_h_now.max(0.0), 0.0, 0.0, 0.0);
@@ -7566,9 +7452,11 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
     let workspace_eb_style: Style = style! {
         Layout::Position(Position::Relative)
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Height::Size(Length::Percent(100.0))
         Height::Min(Length::Number(0.0))
         Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
         Flex::Direction(FlexDirection::Column)
     };
     let mut workspace_boundary: EuvErrorBoundary =
@@ -7577,9 +7465,11 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
             let inner_style: Style = style! {
                 Layout::Position(Position::Relative)
                 Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Height::Size(Length::Percent(100.0))
                 Height::Min(Length::Number(0.0))
                 Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
                 Flex::Direction(FlexDirection::Column)
             };
             view! {
@@ -7990,12 +7880,14 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         },
     );
     let new_chat_picker_overlay: NodeId = mount_new_chat_target_picker_overlay(state, tokens);
+    let duo_strip_divider: NodeId = mount_duo_hardware_strip_divider(state, tokens);
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.append_children(
                 root_node,
                 &[
                     workspace_shell,
+                    duo_strip_divider,
                     settings_slot,
                     tablet_history_slot,
                     mobile_files_slot,
@@ -8016,4 +7908,67 @@ pub(crate) fn render_agent_root(state: &AgentClientState) -> NodeId {
         (),
     );
     root_node
+}
+
+/// Mounts a crisp `1px` vertical border along the inner edge of an iPhone Duo hardware strip (`safe_right >= 52dp` or `safe_left >= 52dp`) so top header and bottom composer hairlines connect cleanly into a framed workspace edge.
+///
+/// # Arguments
+///
+/// - `&AgentClientState` - Shared reactive client state providing live theme tokens.
+/// - `ThemeTokens` - Initial design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted fixed vertical hardware-strip divider node.
+#[must_use]
+fn mount_duo_hardware_strip_divider(state: &AgentClientState, tokens: ThemeTokens) -> NodeId {
+    let ctx: Context = Context::current();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let theme_state: UiThemeState = state.get_theme().clone();
+    let _: ThemeTokens = tokens;
+    let divider_style = move || -> Style {
+        let vp: Size = vp_sig.get();
+        let safe: SafeAreaInsets = safe_sig.get();
+        let live: ThemeTokens = theme_state.get_tokens().get();
+        let border_w: f32 = live.get_geometry().get_border_width().max(1.0);
+        let right_inset: f32 = safe.get_right().max(0.0);
+        let left_inset: f32 = safe.get_left().max(0.0);
+        let div_x_opt: Option<f32> = if right_inset >= SHELL_DUO_RAIL_MIN_INSET_PX
+            && (right_inset - left_inset) >= 24.0
+        {
+            Some((vp.get_width() - right_inset).max(0.0))
+        } else if left_inset >= SHELL_DUO_RAIL_MIN_INSET_PX && (left_inset - right_inset) >= 24.0 {
+            Some((left_inset - border_w).max(0.0))
+        } else {
+            None
+        };
+        let Some(div_x) = div_x_opt else {
+            return style! {
+                Layout::Display(Display::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+        };
+        style! {
+            Layout::Display(Display::Flex)
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(0.0), None, None, Some(div_x)))
+            Width::Size(Length::Number(border_w))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(live.get_palette().get_border())
+            Interact::PointerEvents(PointerEvents::None)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME + 2))
+        }
+    };
+    let divider_a11y: String = t(
+        state.active_locale_untracked(),
+        I18N_KEY_SHELL_A11Y_DUO_RAIL_DIVIDER,
+    )
+    .to_string();
+    view! {
+        view {
+            bind_style: divider_style
+            a11y_label: divider_a11y
+        }
+    }
 }

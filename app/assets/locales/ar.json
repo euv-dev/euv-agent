@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "لا يوجد ملف تعريف نموذج مُعدّ لتنفيذ الوكيل الفرعي.",
   "runtime_err.subagent_not_found": "لم يتم العثور على ملف تعريف الوكيل الفرعي.",
   "history.expand_subagents": "توسيع {count} من محادثات الوكلاء الفرعيين",
-  "history.collapse_subagents": "طي {count} من محادثات الوكلاء الفرعيين"
+  "history.collapse_subagents": "طي {count} من محادثات الوكلاء الفرعيين",
+  "chat.a11y_composer_dock": "شريط إدخال المحادثة",
+  "shell.btn_dismiss_export": "إغلاق إشعار التصدير",
+  "shell.a11y_duo_rail_divider": "حدود الشريط الجانبي للأجهزة"
 }

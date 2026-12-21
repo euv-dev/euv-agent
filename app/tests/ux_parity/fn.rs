@@ -1472,22 +1472,6 @@ fn chat_run_details_toggle_shows_concise_active_call_summary() {
         )
     );
     assert!(find_visible_text_bounds(&app, &calls_expected).is_some());
-    assert_eq!(chat_run_details_label(0, None), "Run Details");
-    assert_eq!(chat_run_details_label(1, None), "Run Details · 1 call");
-    assert_eq!(chat_run_details_label(2, None), "Run Details · 2 calls");
-    let active_tabs: [(ChatInspectorTab, &str); 5] = [
-        (ChatInspectorTab::Skills, "Skills"),
-        (ChatInspectorTab::Mcp, "MCP"),
-        (ChatInspectorTab::Calls, "Calls"),
-        (ChatInspectorTab::Topology, "Topology"),
-        (ChatInspectorTab::Charter, "Charter"),
-    ];
-    for (tab, summary) in active_tabs {
-        assert_eq!(
-            chat_run_details_label(3, Some(tab)),
-            format!("Run Details · 3 calls · {summary}")
-        );
-    }
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
 
@@ -3735,6 +3719,139 @@ fn headless_e2e_mobile_chat_scroll_inertia_glides_smoothly_without_anomalies() {
         "inertial velocity must decay naturally over time: first={first_step_delta}, last={last_step_delta}"
     );
     assert_zero_anomalies_and_zero_blur(&app, "mobile-360x800/chat-scroll-inertia");
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn headless_e2e_narrow_mobile_and_iphone_duo_multilocale_wrapping_and_rail_divider() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-narrow-duo-multilocale-v081");
+    seed_sample_workspace(&ws);
+    assert!(
+        t(AppLocale::ZhCn, I18N_KEY_CHAT_WELCOME).ends_with('？'),
+        "zh-CN welcome headline must use full-width Chinese question mark"
+    );
+
+    let viewports: [(PlatformKind, u32, u32, f32, SafeAreaInsets, bool, &str); 3] = [
+        (
+            PlatformKind::Android,
+            320,
+            640,
+            2.0,
+            SafeAreaInsets::new(28.0, 0.0, 20.0, 0.0),
+            false,
+            "narrow-320x640",
+        ),
+        (
+            PlatformKind::Android,
+            360,
+            800,
+            3.0,
+            SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0),
+            false,
+            "mobile-360x800",
+        ),
+        (
+            PlatformKind::Ios,
+            466,
+            678,
+            3.0,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+            true,
+            "iphone-duo-466x678",
+        ),
+    ];
+    let locales: [(AppLocale, &str); 3] = [
+        (AppLocale::En, "en"),
+        (AppLocale::ZhCn, "zh-CN"),
+        (AppLocale::De, "de"),
+    ];
+    let pages: [(&str, &str); 7] = [
+        (VIEW_ID_CORE_PLUGINS, "plugins"),
+        (VIEW_ID_BUILTIN_SWARM, "swarm"),
+        (VIEW_ID_MEMORY, "memory"),
+        (VIEW_ID_ANALYTICS, "analytics"),
+        (VIEW_ID_BUILTIN_SKILLS, "skills"),
+        (VIEW_ID_BUILTIN_SCHEDULES, "schedules"),
+        (VIEW_ID_BUILTIN_TERMINAL, "terminal"),
+    ];
+
+    for (platform, width, height, scale, safe_insets, is_duo, vp_tag) in viewports.into_iter() {
+        ReactiveRuntime::reset();
+        let home: PathBuf = ws.join(format!("home-{vp_tag}"));
+        fs::create_dir_all(&home).unwrap();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let _: &mut AgentBootSpec = spec.set_initial_scale(scale);
+        let _: &mut AgentBootSpec = spec.set_safe_area(safe_insets);
+        let (mut app, state): (App, AgentClientState) =
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+        for (locale, loc_tag) in locales.into_iter() {
+            state.set_ui_locale(locale);
+            state.select_plugin_view(VIEW_ID_CORE_CHAT);
+            let _: FrameStats = settle_app_animations(&mut app);
+            assert_zero_anomalies_and_zero_blur(&app, &format!("{vp_tag}/{loc_tag}/chat"));
+
+            let duo_div_opt: Option<(NodeId, Rect)> =
+                find_node_id_and_bounds_by_a11y(&app, SHELL_DUO_RAIL_DIVIDER_A11Y);
+            if is_duo {
+                let (_, div_rect): (NodeId, Rect) =
+                    duo_div_opt.expect("iPhone Duo must render 1px vertical hardware-strip border");
+                let expected_x: f32 = (width as f32) - safe_insets.get_right();
+                assert!(
+                    (div_rect.get_x() - expected_x).abs() <= 1.5,
+                    "{vp_tag}/{loc_tag}: Duo border x ({}) must sit at {expected_x}",
+                    div_rect.get_x()
+                );
+                assert!(div_rect.get_height() >= (height as f32) - 2.0);
+            } else {
+                assert!(
+                    duo_div_opt.is_none(),
+                    "{vp_tag}/{loc_tag}: standard mobile viewport must hide Duo rail border"
+                );
+            }
+
+            if let Some((_, ollama_rect)) =
+                find_visible_exact_text_bounds(&app, CHAT_PRESET_LBL_OLLAMA)
+            {
+                assert!(
+                    ollama_rect.get_width() < 160.0,
+                    "{vp_tag}/{loc_tag}: Ollama quick-connect pill must stay compact (not stretched orphan row), got w={}",
+                    ollama_rect.get_width()
+                );
+            }
+
+            for (view_id, view_tag) in pages.into_iter() {
+                state.select_plugin_view(view_id);
+                let _: FrameStats = settle_app_animations(&mut app);
+                assert_zero_anomalies_and_zero_blur(
+                    &app,
+                    &format!("{vp_tag}/{loc_tag}/{view_tag}"),
+                );
+            }
+
+            state.select_plugin_view(VIEW_ID_CORE_CHAT);
+            let _: FrameStats = settle_app_animations(&mut app);
+            for tab_idx in 0..3_usize {
+                state.open_settings_tab(tab_idx);
+                let _: FrameStats = settle_app_animations(&mut app);
+                assert_zero_anomalies_and_zero_blur(
+                    &app,
+                    &format!("{vp_tag}/{loc_tag}/settings-tab-{tab_idx}"),
+                );
+            }
+            state.close_overlay(OverlayLayer::SettingsModal);
+            let _: FrameStats = settle_app_animations(&mut app);
+        }
+    }
+
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

@@ -4,6 +4,9 @@ use super::*;
 pub(crate) static EMBEDDED_VSCODE_ICONS_BUNDLE: OnceLock<AgentEmbeddedVscodeIconsBundle> =
     OnceLock::new();
 
+/// Lazily decoded in-memory `VscodeIconTheme` decoded directly from `AGENT_VSCODE_ICONS_BUNDLE_BYTES` across Native, Web, and `guest-wasm` with zero filesystem I/O.
+pub(crate) static IN_MEMORY_VSCODE_ICON_THEME: OnceLock<Arc<VscodeIconTheme>> = OnceLock::new();
+
 /// Monotonic counter generating unique sibling temporary filenames during atomic SVG icon materialization.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) static VSCODE_ICON_TMP_SEQ: AtomicU64 = AtomicU64::new(0);

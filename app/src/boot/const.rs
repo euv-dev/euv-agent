@@ -112,6 +112,9 @@ pub(crate) const AGENT_GUEST_PLAT_HARMONYOS: &str = "harmonyos";
 /// Normalized guest host platform name for Wearable devices.
 pub(crate) const AGENT_GUEST_PLAT_WEARABLE: &str = "wearable";
 
+/// Normalized guest host platform name for deterministic headless hosts.
+pub(crate) const AGENT_GUEST_PLAT_HEADLESS: &str = "headless";
+
 /// Minimum browser device pixel ratio enforced on WebAssembly canvases.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_AGENT_DPR_MIN: f32 = 1.0;

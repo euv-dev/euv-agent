@@ -76,7 +76,7 @@
   "chat.btn_stop": "停止",
   "chat.btn_attach": "附件",
   "chat.btn_export": "导出",
-  "composer.placeholder": "输入消息或 /命令（/yolo、/mode、/model set、/plugins、/memory、/deepsearch、/help）...",
+  "composer.placeholder": "输入消息或 /命令 (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "语音输入",
   "composer.recording": "正在聆听…松手停止",
   "composer.transcribing": "正在转写…",
@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "没有可用于子智能体执行的模型配置。",
   "runtime_err.subagent_not_found": "未找到指定的子智能体档案。",
   "history.expand_subagents": "展开 {count} 个子代理对话",
-  "history.collapse_subagents": "折叠 {count} 个子代理对话"
+  "history.collapse_subagents": "折叠 {count} 个子代理对话",
+  "chat.a11y_composer_dock": "聊天输入区",
+  "shell.btn_dismiss_export": "关闭导出通知",
+  "shell.a11y_duo_rail_divider": "硬件条边界线"
 }

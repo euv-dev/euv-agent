@@ -947,7 +947,7 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
     state.stop_speaking();
     state.push_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
-    cfg_click_label(&mut app, SET_TAB_AGENT);
+    cfg_click_label(&mut app, t(loc, I18N_KEY_SETTINGS_TAB_AGENT));
     assert!(cfg_scene_has_text(
         &app,
         t(loc, I18N_KEY_SETTINGS_FIELD_PERSONA)

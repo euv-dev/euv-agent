@@ -191,7 +191,7 @@ fn is_posix_c_locale_tag(raw: &str) -> bool {
     normalized == I18N_LOCALE_C || normalized == I18N_LOCALE_POSIX
 }
 
-/// Detects the current host operating system language across macOS, Linux, Windows, Android, and Web.
+/// Detects the current host operating system language across macOS, Linux, Windows, Android, iOS, Web, and `guest-wasm`.
 ///
 /// # Returns
 ///
@@ -200,12 +200,23 @@ fn is_posix_c_locale_tag(raw: &str) -> bool {
 pub(crate) fn detect_system_locale() -> AppLocale {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let single_vars: [&str; 4] = [
-            I18N_ENV_APP_LOCALE,
-            I18N_ENV_LC_ALL,
-            I18N_ENV_LC_MESSAGES,
-            I18N_ENV_LANG,
-        ];
+        if let Ok(value) = env::var(I18N_ENV_APP_LOCALE) {
+            if let Some(locale) = parse_locale_tag(&value) {
+                return locale;
+            }
+            if is_posix_c_locale_tag(&value) {
+                return AppLocale::En;
+            }
+        }
+        if Context::has() {
+            let ctx_tag: String = Context::current().get_locale().get_untracked();
+            if let Some(locale) = parse_locale_tag(&ctx_tag)
+                && locale != AppLocale::En
+            {
+                return locale;
+            }
+        }
+        let single_vars: [&str; 3] = [I18N_ENV_LC_ALL, I18N_ENV_LC_MESSAGES, I18N_ENV_LANG];
         for key in single_vars {
             if let Ok(value) = env::var(key) {
                 if let Some(locale) = parse_locale_tag(&value) {
@@ -229,14 +240,32 @@ pub(crate) fn detect_system_locale() -> AppLocale {
         if let Some(locale) = detect_windows_user_locale() {
             return locale;
         }
+        if Context::has() {
+            let ctx_tag: String = Context::current().get_locale().get_untracked();
+            if let Some(locale) = parse_locale_tag(&ctx_tag) {
+                return locale;
+            }
+        }
         AppLocale::En
     }
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
+        if Context::has() {
+            let ctx_tag: String = Context::current().get_locale().get_untracked();
+            if let Some(locale) = parse_locale_tag(&ctx_tag) {
+                return locale;
+            }
+        }
         detect_wasm_browser_locale().unwrap_or(AppLocale::En)
     }
     #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     {
+        if Context::has() {
+            let ctx_tag: String = Context::current().get_locale().get_untracked();
+            if let Some(locale) = parse_locale_tag(&ctx_tag) {
+                return locale;
+            }
+        }
         AppLocale::En
     }
 }

@@ -76,7 +76,7 @@
   "chat.btn_stop": "停止",
   "chat.btn_attach": "附件",
   "chat.btn_export": "匯出",
-  "composer.placeholder": "輸入訊息或 /指令（/yolo、/mode、/model set、/plugins、/memory、/deepsearch、/help）...",
+  "composer.placeholder": "輸入訊息或 /指令 (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "語音輸入",
   "composer.recording": "聆聽中…放開即停止",
   "composer.transcribing": "轉寫中…",
@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "沒有可用於子代理執行的模型設定檔。",
   "runtime_err.subagent_not_found": "找不到指定的子代理設定檔。",
   "history.expand_subagents": "展開 {count} 個子代理對話",
-  "history.collapse_subagents": "摺疊 {count} 個子代理對話"
+  "history.collapse_subagents": "摺疊 {count} 個子代理對話",
+  "chat.a11y_composer_dock": "聊天輸入區",
+  "shell.btn_dismiss_export": "關閉匯出通知",
+  "shell.a11y_duo_rail_divider": "硬體條邊界線"
 }

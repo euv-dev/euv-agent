@@ -1506,9 +1506,14 @@ fn wave9_navigation_settings_models_real_interaction_smoke() {
         state.get_theme().get_mode().get_untracked(),
         ThemeMode::Light
     );
-    let _: NodeId = wave9_find_visible_a11y_node(&app, SET_TAB_AGENT)
-        .expect("[wave9-interaction] agent settings tab");
-    wave9_click_or_tap_node(&mut app, SET_TAB_AGENT, true);
+    let _: NodeId =
+        wave9_find_visible_a11y_node(&app, t(AppLocale::En, I18N_KEY_SETTINGS_TAB_AGENT))
+            .expect("[wave9-interaction] agent settings tab");
+    wave9_click_or_tap_node(
+        &mut app,
+        t(AppLocale::En, I18N_KEY_SETTINGS_TAB_AGENT),
+        true,
+    );
     assert!(scene_visible_text_contains(&app, SET_FIELD_PERSONA_LABEL));
     let threshold_input: NodeId =
         wave9_find_visible_a11y_node(&app, SET_FIELD_COMPACT_THRESHOLD_PLACEHOLDER)

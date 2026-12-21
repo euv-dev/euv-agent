@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "サブエージェント実行に利用できるモデルプロファイルが設定されていません。",
   "runtime_err.subagent_not_found": "サブエージェントプロファイルが見つかりません。",
   "history.expand_subagents": "{count} 件のサブエージェントスレッドを展開",
-  "history.collapse_subagents": "{count} 件のサブエージェントスレッドを折りたたむ"
+  "history.collapse_subagents": "{count} 件のサブエージェントスレッドを折りたたむ",
+  "chat.a11y_composer_dock": "チャット入力ドック",
+  "shell.btn_dismiss_export": "エクスポート通知を閉じる",
+  "shell.a11y_duo_rail_divider": "ハードウェアストリップ境界線"
 }

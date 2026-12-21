@@ -2098,7 +2098,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        if (!cacheDir.exists()) {\n"
             "            cacheDir.mkdirs();\n"
             "        }\n"
-            '        File updatesDir = new File(cacheDir, "euv-updates");\n'
+            '        File updatesDir = new File(appFiles, "euv-updates");\n'
             "        if (!updatesDir.exists()) {\n"
             "            updatesDir.mkdirs();\n"
             "        }\n"
@@ -2109,6 +2109,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        try {\n"
             '            android.system.Os.setenv("TMPDIR", cacheDir.getAbsolutePath(), true);\n'
             '            android.system.Os.setenv("XDG_CACHE_HOME", cacheDir.getAbsolutePath(), true);\n'
+            '            android.system.Os.setenv("EUV_UPDATES_DIR", updatesDir.getAbsolutePath(), true);\n'
             '            android.system.Os.setenv("EUV_AGENT_APP_FILES_DIR", appFilesDir, true);\n'
             '            android.system.Os.setenv("EUV_AGENT_EXEC_DIR", execBinDir.getAbsolutePath(), true);\n'
             '            android.system.Os.setenv("EUV_AGENT_LOCALE", java.util.Locale.getDefault().toLanguageTag(), true);\n'

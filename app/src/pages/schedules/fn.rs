@@ -1061,16 +1061,16 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
         let name_wrap_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
-            Flex::Basis(Length::Number(160.0))
-            Width::Min(Length::Number(140.0))
+            Flex::Basis(Length::Number(140.0))
+            Width::Min(Length::Number(0.0))
             Width::Max(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
         };
         let prompt_wrap_style: Style = style! {
             Flex::Grow(FlexFactor::Number(1.6))
             Flex::Shrink(FlexFactor::One)
-            Flex::Basis(Length::Number(200.0))
-            Width::Min(Length::Number(160.0))
+            Flex::Basis(Length::Number(160.0))
+            Width::Min(Length::Number(0.0))
             Width::Max(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
         };
@@ -1395,13 +1395,15 @@ pub(crate) fn render_schedules_panel(state: &AgentClientState, tokens: ThemeToke
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
                 Flex::Basis(Length::Number(120.0))
-                Width::Min(Length::Number(120.0))
+                Width::Min(Length::Number(0.0))
             };
             let right_actions_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_XS))
-                Flex::Shrink(FlexFactor::None)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
             };
             let top_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))

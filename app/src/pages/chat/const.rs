@@ -867,23 +867,24 @@ pub(crate) const CHAT_TOPOLOGY_PREVIEW_MAX_CHARS: usize = 160;
 /// Overlay stack registration name of the fullscreen Agent Call Topology viewer.
 pub(crate) const CHAT_TOPOLOGY_FULLSCREEN_OVERLAY_NAME: &str = "TopologyFullscreenModal";
 
-/// Compact top padding in logical pixels for the floating bottom chat composer dock (`8.0px`).
-pub(crate) const CHAT_COMPOSER_DOCK_PAD_TOP_PX: f32 = 8.0;
+/// Compact top padding in logical pixels for the floating bottom chat composer dock (`5.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_TOP_PX: f32 = 5.0;
 
-/// Bottom padding in logical pixels between the composer card and the open software keyboard (`16.0px`).
-pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX: f32 = 16.0;
+/// Bottom padding in logical pixels between the composer card and the open software keyboard (`12.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_KB_PX: f32 = 12.0;
 
-/// Bottom padding in logical pixels for the floating bottom chat composer dock on compact idle mobile (`8.0px`).
-pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_IDLE_MOBILE_PX: f32 = 8.0;
+/// Bottom padding in logical pixels for the floating bottom chat composer dock on compact idle mobile (`5.0px`).
+pub(crate) const CHAT_COMPOSER_DOCK_PAD_BOTTOM_IDLE_MOBILE_PX: f32 = 5.0;
 
 /// Accessibility label for the opaque bottom chat composer dock wrapping toolbar, input card, and bottom safe area.
+#[cfg(test)]
 pub(crate) const CHAT_COMPOSER_DOCK_A11Y: &str = "Chat composer dock";
 
 /// Vertical breathing gap added beneath the floating top header bar in the chat reading lane (`8px`).
 pub(crate) const CHAT_TOP_CHROME_GAP_PX: f32 = 8.0;
 
 /// Minimum bottom safe-scroll clearance in logical pixels reserving room for the floating composer dock.
-pub(crate) const CHAT_SYMMETRIC_CHROME_MIN_PAD_PX: f32 = 136.0;
+pub(crate) const CHAT_SYMMETRIC_CHROME_MIN_PAD_PX: f32 = 122.0;
 
 /// Accessibility label for the full-height invariant chat message scroll viewport.
 #[cfg(test)]

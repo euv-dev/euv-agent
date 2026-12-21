@@ -276,6 +276,12 @@ pub const SHELL_MOBILE_SHEET_BREAKPOINT_PX: f32 = 640.0;
 /// Accessible label for the top header overflow actions menu button.
 pub const SHELL_BTN_MORE_ACTIONS: &str = "More Actions";
 
+/// Minimum side safe-area inset in logical pixels (iPhone Duo hardware strip `>= 52dp`) triggering the vertical frame divider.
+pub const SHELL_DUO_RAIL_MIN_INSET_PX: f32 = 52.0;
+
+/// Accessible label for the crisp `1px` vertical border separating the workspace from an iPhone Duo hardware strip.
+pub const SHELL_DUO_RAIL_DIVIDER_A11Y: &str = "Hardware Strip Border";
+
 /// Maximum logical width in pixels for the New Chat Target Picker dialog card.
 pub(crate) const SHELL_PICKER_MAX_W_PX: f32 = 340.0;
 
@@ -293,9 +299,6 @@ pub(crate) const SHELL_PICKER_ICON_PX: f32 = 15.0;
 
 /// Logical diameter in pixels of the paired PC online status dot inside the target picker.
 pub(crate) const SHELL_PICKER_DOT_PX: f32 = 6.0;
-
-/// Accessible label for dismissing the sanitized export confirmation banner.
-pub(crate) const SHELL_BTN_DISMISS_EXPORT: &str = "Dismiss Export Notice";
 
 /// Preview filename label displayed on the Markdown export code block.
 pub(crate) const SHELL_EXPORT_PREVIEW_MD_FILE: &str = "conversation-export.md";

@@ -854,6 +854,27 @@ impl GuestApp for AgentGuestApp {
         if now_ms.is_finite() {
             let _: &mut Self = self.set_now_ms(now_ms);
         }
+        let has_active_bg_work: bool = {
+            let Self { agent_state, .. } = self;
+            if let Some(st) = agent_state.as_ref() {
+                st.poll_runtime_background_ticks();
+                let updating: bool = matches!(
+                    st.get_release_update_snapshot().get_untracked().get_phase(),
+                    ReleaseUpdatePhase::Checking
+                        | ReleaseUpdatePhase::Downloading
+                        | ReleaseUpdatePhase::Verifying
+                        | ReleaseUpdatePhase::Installing
+                );
+                let streaming: bool = st.get_composer_streaming().get_untracked();
+                let voice_busy: bool = st.get_voice_busy().get_untracked();
+                let voice_call: bool = st.get_voice_call_open().get_untracked();
+                [streaming, voice_busy, voice_call, updating]
+                    .into_iter()
+                    .any(|flag: bool| flag)
+            } else {
+                false
+            }
+        };
         let app_needs_render: bool = {
             let Self { app, .. } = self;
             app.as_deref().is_some_and(|real_app: &App| {
@@ -862,6 +883,8 @@ impl GuestApp for AgentGuestApp {
         };
         if self.get_dirty() || app_needs_render {
             GuestTickOutcome::new(0, GUEST_TICK_FLAG_NEEDS_RENDER)
+        } else if has_active_bg_work {
+            GuestTickOutcome::new(LLM_STREAM_POLL_INTERVAL_MS, 0)
         } else {
             GuestTickOutcome::new(u32::MAX, 0)
         }

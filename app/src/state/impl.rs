@@ -844,7 +844,7 @@ impl AgentClientState {
             .trim()
             .to_string();
         let initial_updater_dir: PathBuf =
-            PathBuf::from(&initial_data_dir_display).join(UPDATER_DOWNLOAD_SUBDIR);
+            resolve_agent_updates_dir(Path::new(&initial_data_dir_display));
         let guest_hot_swap: GuestHotSwapManagerSlot = Rc::new(RefCell::new(
             GuestHotSwapManager::new(GuestRuntimeConfig::default())
                 .with_persistence(GuestPersistenceStore::new(initial_updater_dir)),
@@ -1175,11 +1175,9 @@ impl AgentClientState {
             subagent_tasks_rev: Signal::new(0),
             skills_revision: Signal::new(0),
         };
-        client.set_release_update_download_dir(
-            client
-                .active_persistent_data_dir()
-                .join(UPDATER_DOWNLOAD_SUBDIR),
-        );
+        client.set_release_update_download_dir(resolve_agent_updates_dir(
+            &client.active_persistent_data_dir(),
+        ));
         let _: bool = client.restore_persisted_app_wasm();
         client.refresh_active_thread_snapshots();
         let boot_active_id: String = client.get_active_thread_id().get_untracked();
@@ -1496,7 +1494,14 @@ impl AgentClientState {
             } = self;
             match threads_last_persisted_at.get() {
                 Some(prev) => prev.elapsed_ms() >= THREADS_PERSIST_DEBOUNCE_MS as f64,
-                None => !PlatformKind::current().is_web(),
+                None => {
+                    let active_platform: PlatformKind = if Context::has() {
+                        Context::current().get_platform()
+                    } else {
+                        PlatformKind::current()
+                    };
+                    !active_platform.is_web()
+                }
             }
         };
         if should_flush_now {
@@ -3435,6 +3440,7 @@ impl AgentClientState {
     /// - `&str` - Mobile tab key (`history`, `chat`, or `tools`).
     pub fn select_mobile_tab(&self, tab_key: &str) {
         let outgoing_route: RouteEntry = self.current_route_entry();
+        let prev_pane: MobileWorkspacePane = self.get_mobile_pane().get_untracked();
         let pane: MobileWorkspacePane = match tab_key {
             MOBILE_TAB_HISTORY => MobileWorkspacePane::History,
             MOBILE_TAB_TOOLS => {
@@ -3464,6 +3470,9 @@ impl AgentClientState {
         self.push_route_if_changed(outgoing_route, &next_view_id, pane);
         if pane != MobileWorkspacePane::Chat {
             self.update_voice_notice(String::new(), false);
+        }
+        if pane != prev_pane || pane != MobileWorkspacePane::Chat {
+            self.reveal_chrome();
         }
         let _: bool = self.get_mobile_pane().set_if_changed(pane);
         let _: bool = self
@@ -16066,7 +16075,7 @@ impl AgentClientState {
         if !inserted {
             let _: bool = self
                 .get_voice_studio_notice()
-                .set(MSG_VOICE_ALREADY_DOWNLOADING.to_string());
+                .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_ALREADY_DOWNLOADING));
             return;
         }
         let engine: VoiceEngineHandle = self.voice_engine();
@@ -16086,7 +16095,7 @@ impl AgentClientState {
             .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_VOICE_AUTO_SETUP));
         let _: bool = self
             .get_voice_studio_notice()
-            .set(MSG_VOICE_DOWNLOADING_RUNTIME.to_string());
+            .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_DOWNLOADING_RUNTIME));
         self.sync_voice_call_snapshot();
         ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
             let tx_prog: Sender<VoiceAsyncEvent> = tx.clone();
@@ -16144,7 +16153,7 @@ impl AgentClientState {
         if !inserted {
             let _: bool = self
                 .get_voice_studio_notice()
-                .set(MSG_VOICE_ALREADY_DOWNLOADING.to_string());
+                .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_ALREADY_DOWNLOADING));
             return;
         }
         let engine: VoiceEngineHandle = self.voice_engine();
@@ -17919,7 +17928,7 @@ impl AgentClientState {
                 cache.clear();
             }
         }
-        self.set_release_update_download_dir(target_data_dir.join(UPDATER_DOWNLOAD_SUBDIR));
+        self.set_release_update_download_dir(resolve_agent_updates_dir(&target_data_dir));
         let _: bool = self.restore_persisted_release_wasm();
         let _: bool = self.restore_persisted_app_wasm();
         self.refresh_active_thread_snapshots();
@@ -24381,11 +24390,11 @@ impl AgentClientState {
     ///
     /// # Returns
     ///
-    /// - `Result<String, String>` - Active Agent Card URL when started, or `"Stopped"` when stopped.
+    /// - `Result<String, String>` - Active Agent Card URL when started, or the localized stopped status notice when stopped.
     pub fn toggle_a2a_server(&self) -> Result<String, String> {
         if self.get_a2a_server_running().get_untracked() {
             self.stop_local_a2a_server();
-            let notice: String = STATUS_BRIDGE_STOPPED.to_string();
+            let notice: String = self.t_state(I18N_KEY_SETTINGS_MSG_A2A_SERVER_STOPPED);
             let _: bool = self.get_a2a_status_notice().set_if_changed(notice.clone());
             return Ok(notice);
         }
