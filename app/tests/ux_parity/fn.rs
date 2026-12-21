@@ -3232,3 +3232,509 @@ fn mobile_360x800_composer_dock_is_opaque_and_flush_to_bottom_with_divider() {
     assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+fn assert_zero_anomalies_and_zero_blur(app: &App, context_tag: &str) {
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "{context_tag}: expected 0 UI anomaly errors, got {:?}",
+        report.get_findings()
+    );
+    let (alive_count, blurred_shadows): (usize, usize) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (usize, usize) {
+            let mut alive: usize = 0;
+            let mut blurred: usize = 0;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                alive += 1;
+                if let Some(shadow) = node.style_ref().get_paint().box_shadow()
+                    && shadow.get_blur_radius() > 0.0
+                {
+                    blurred += 1;
+                }
+            }
+            (alive, blurred)
+        },
+        (0, 0),
+    );
+    assert!(
+        alive_count > 0,
+        "{context_tag}: scene must contain live mounted nodes"
+    );
+    assert_eq!(
+        blurred_shadows, 0,
+        "{context_tag}: expected 0 blurred box shadows (blur_radius > 0), got {blurred_shadows}"
+    );
+}
+
+fn read_chat_stream_scroll_state(app: &App) -> Option<(NodeId, Rect, f32, f32)> {
+    let target_a11y: &str = t(AppLocale::En, I18N_KEY_CHAT_A11Y_STREAM_SCROLL);
+    app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(NodeId, Rect, f32, f32)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == target_a11y);
+                if !matched {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let bounds: Rect = tree.node_screen_bounds(nid)?;
+                let lb: LayoutBox = node.get_layout_box();
+                let max_y: f32 =
+                    (lb.get_content_size().get_height() - lb.get_bounds().get_height()).max(0.0);
+                return Some((nid, bounds, lb.get_scroll_offset().get_y(), max_y));
+            }
+            None
+        },
+        None,
+    )
+}
+
+#[test]
+fn headless_e2e_full_matrix_all_pages_mobile_desktop_light_dark_zero_anomalies() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-full-matrix-v080");
+    seed_sample_workspace(&ws);
+    let mut big_src: String = String::with_capacity(2000 * 48);
+    for idx in 1..=2000_usize {
+        big_src.push_str(&format!(
+            "pub fn matrix_line_{idx:04}(val: usize) -> usize {{ val + {idx} }}\n"
+        ));
+    }
+    fs::write(ws.join("src/large_2000.rs"), &big_src).unwrap();
+
+    let viewports: [(PlatformKind, u32, u32, f32, SafeAreaInsets, bool, &str); 2] = [
+        (
+            PlatformKind::Android,
+            360,
+            800,
+            3.0,
+            SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0),
+            true,
+            "mobile-360x800",
+        ),
+        (
+            PlatformKind::MacOs,
+            1440,
+            900,
+            2.0,
+            SafeAreaInsets::default(),
+            false,
+            "desktop-1440x900",
+        ),
+    ];
+    let themes: [(ThemeModePreference, bool, &str); 2] = [
+        (ThemeModePreference::Light, false, "light"),
+        (ThemeModePreference::Dark, true, "dark"),
+    ];
+    let plugin_views: [(&str, &str); 6] = [
+        (VIEW_ID_CORE_PLUGINS, "plugins"),
+        (VIEW_ID_BUILTIN_SWARM, "swarm"),
+        (VIEW_ID_MEMORY, "memory"),
+        (VIEW_ID_ANALYTICS, "analytics"),
+        (VIEW_ID_BUILTIN_SKILLS, "skills"),
+        (VIEW_ID_BUILTIN_SCHEDULES, "schedules"),
+    ];
+    let pending_pill_text: &str = t(AppLocale::En, I18N_KEY_CHAT_PROMPT_REFRESH_PILL);
+
+    for (platform, width, height, scale, safe_insets, is_mobile, vp_tag) in viewports.into_iter() {
+        for (theme_pref, is_dark, theme_tag) in themes.into_iter() {
+            ReactiveRuntime::reset();
+            let home: PathBuf = ws.join(format!("home-{vp_tag}-{theme_tag}"));
+            fs::create_dir_all(&home).unwrap();
+            let mut spec: AgentBootSpec = AgentBootSpec::new(
+                platform,
+                RenderMode::Software,
+                width,
+                height,
+                ws.clone(),
+                PermissionMode::AutoSafe,
+            );
+            let _: &mut AgentBootSpec = spec.set_initial_scale(scale);
+            let _: &mut AgentBootSpec = spec.set_safe_area(safe_insets);
+            let (mut app, state): (App, AgentClientState) =
+                AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+            state.set_ui_locale(AppLocale::En);
+            state.set_theme_mode_preference(theme_pref, is_dark);
+            let chat_stats: FrameStats = settle_app_animations(&mut app);
+            assert_ne!(
+                chat_stats.get_frame_hash(),
+                0,
+                "{vp_tag}/{theme_tag}/chat must render non-blank frame"
+            );
+            assert_zero_anomalies_and_zero_blur(&app, &format!("{vp_tag}/{theme_tag}/chat"));
+
+            assert!(
+                !state
+                    .get_active_pending_prompt_refresh()
+                    .get_untracked()
+                    .any(),
+                "{vp_tag}/{theme_tag}: fresh boot must have zero false-positive pending prompt refresh"
+            );
+            assert!(
+                !ux_scene_contains_text(&app, pending_pill_text),
+                "{vp_tag}/{theme_tag}: fresh boot must not render pending updates pill"
+            );
+
+            let live_pal: ThemePalette = state.get_theme().get_tokens().get().get_palette();
+            if is_mobile {
+                let (_, hdr_btn_rect): (NodeId, Rect) =
+                    find_node_id_and_bounds_by_a11y(&app, SHELL_BTN_NEW_CHAT)
+                        .expect("mobile header New Chat button must be visible");
+                let hdr_btn_bottom: f32 = hdr_btn_rect.get_y() + hdr_btn_rect.get_height();
+                let (expected_hdr_h, _, _, _): (f32, Edges, f32, f32) =
+                    compute_workspace_header_geometry_for_platform(
+                        Size::new(width as f32, height as f32),
+                        safe_insets,
+                        WorkspaceViewportMode::Mobile,
+                        false,
+                        platform,
+                    );
+                let top_header_bottom: f32 = hdr_btn_bottom.max(expected_hdr_h);
+                let (_, hero_rect): (NodeId, Rect) =
+                    find_visible_text_bounds(&app, CHAT_WELCOME_HEADLINE)
+                        .expect("mobile empty chat hero must be visible");
+                assert!(
+                    hero_rect.get_y() >= top_header_bottom,
+                    "{vp_tag}/{theme_tag}: mobile hero top ({}) must be >= header bottom ({top_header_bottom})",
+                    hero_rect.get_y()
+                );
+                let (_, _, init_scroll_y, _): (NodeId, Rect, f32, f32) =
+                    read_chat_stream_scroll_state(&app).expect("mobile chat scroll container");
+                assert!(
+                    init_scroll_y.abs() <= 0.5,
+                    "{vp_tag}/{theme_tag}: empty mobile chat must boot at scroll_y=0, got {init_scroll_y}"
+                );
+
+                let (dock_id, dock_rect): (NodeId, Rect) =
+                    find_node_id_and_bounds_by_a11y(&app, CHAT_COMPOSER_DOCK_A11Y)
+                        .expect("mobile opaque composer dock must be visible");
+                let dock_bottom: f32 = dock_rect.get_y() + dock_rect.get_height();
+                assert!(
+                    (dock_bottom - (height as f32)).abs() <= 1.0,
+                    "{vp_tag}/{theme_tag}: composer dock bottom ({dock_bottom}) must be flush to {height}"
+                );
+                let (dock_bg_opt, dock_opacity, div_bg_opt, div_rect_opt): (
+                    Option<Color>,
+                    f32,
+                    Option<Color>,
+                    Option<Rect>,
+                ) = app.get_scene().with_read(
+                    |tree: &SceneTree| -> (Option<Color>, f32, Option<Color>, Option<Rect>) {
+                        let dock_node: &SceneNode = tree.get_node(dock_id).expect("dock alive");
+                        let dock_paint: PaintStyle = dock_node.style_ref().get_paint();
+                        let div_pair: (Option<Color>, Option<Rect>) = tree
+                            .children_iter(dock_id)
+                            .next()
+                            .map(|did: NodeId| {
+                                let bg_opt: Option<Color> =
+                                    tree.get_node(did).and_then(|dn: &SceneNode| {
+                                        dn.style_ref().get_paint().background_color()
+                                    });
+                                (bg_opt, tree.node_screen_bounds(did))
+                            })
+                            .unwrap_or((None, None));
+                        (
+                            dock_paint.background_color(),
+                            dock_paint.get_opacity(),
+                            div_pair.0,
+                            div_pair.1,
+                        )
+                    },
+                    (None, 0.0, None, None),
+                );
+                let dock_bg: Color = dock_bg_opt.expect("composer dock background color");
+                assert_eq!(dock_bg.get_alpha(), 255);
+                assert_eq!(dock_bg, live_pal.get_background());
+                assert!(dock_opacity >= 0.99);
+                assert_eq!(div_bg_opt, Some(live_pal.get_border()));
+                let div_rect: Rect = div_rect_opt.expect("composer dock top divider bounds");
+                assert!(div_rect.get_height() >= 1.0);
+            } else {
+                assert!(state.pinned_sidebar_plugin_views().is_empty());
+                assert!(
+                    find_visible_exact_text_bounds(&app, "Hello Wave").is_none(),
+                    "{vp_tag}/{theme_tag}: Hello Wave must not appear in default sidebar"
+                );
+                assert!(
+                    find_visible_exact_text_bounds(&app, "Analytics").is_none(),
+                    "{vp_tag}/{theme_tag}: unpinned Analytics must not appear in default sidebar"
+                );
+                assert!(find_visible_exact_text_bounds(&app, "Chat").is_some());
+                assert!(find_visible_exact_text_bounds(&app, "Plugins").is_some());
+
+                state.set_plugin_pinned_in_sidebar(VIEW_ID_ANALYTICS, true);
+                let _: FrameStats = settle_app_animations(&mut app);
+                assert!(
+                    find_visible_exact_text_bounds(&app, "Analytics").is_some(),
+                    "{vp_tag}/{theme_tag}: pinning Analytics must reveal sidebar nav item"
+                );
+                state.set_plugin_pinned_in_sidebar(VIEW_ID_ANALYTICS, false);
+                let _: FrameStats = settle_app_animations(&mut app);
+                assert!(
+                    find_visible_exact_text_bounds(&app, "Analytics").is_none(),
+                    "{vp_tag}/{theme_tag}: unpinning Analytics must hide sidebar nav item"
+                );
+            }
+
+            if !is_dark {
+                let (send_id, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, "Send")
+                    .expect("light mode composer Send button must exist");
+                let (dis_bg, dis_border, dis_opacity, dis_disabled): (
+                    Option<Color>,
+                    Border,
+                    f32,
+                    bool,
+                ) = app.get_scene().with_read(
+                    |tree: &SceneTree| -> (Option<Color>, Border, f32, bool) {
+                        let btn: &SceneNode = tree.get_node(send_id).expect("send node alive");
+                        let paint: PaintStyle = btn.style_ref().get_paint();
+                        let is_dis: bool = btn
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_disabled());
+                        (
+                            paint.background_color(),
+                            paint.get_border(),
+                            paint.get_opacity(),
+                            is_dis,
+                        )
+                    },
+                    (None, Border::default(), 0.0, false),
+                );
+                assert!(dis_disabled);
+                assert_eq!(dis_bg, Some(live_pal.get_muted()));
+                assert!(dis_border.get_width() >= 1.0);
+                assert_eq!(dis_border.get_color(), live_pal.get_border());
+                assert!(dis_opacity >= 0.99);
+            }
+
+            for (view_id, view_tag) in plugin_views.into_iter() {
+                state.select_plugin_view(view_id);
+                let view_stats: FrameStats = settle_app_animations(&mut app);
+                assert_ne!(
+                    view_stats.get_frame_hash(),
+                    0,
+                    "{vp_tag}/{theme_tag}/{view_tag} must render non-blank frame"
+                );
+                assert_zero_anomalies_and_zero_blur(
+                    &app,
+                    &format!("{vp_tag}/{theme_tag}/{view_tag}"),
+                );
+            }
+
+            state.select_plugin_view(VIEW_ID_CORE_CHAT);
+            let _: FrameStats = settle_app_animations(&mut app);
+
+            for tab_idx in 0..3_usize {
+                state.open_settings_tab(tab_idx);
+                let settings_stats: FrameStats = settle_app_animations(&mut app);
+                assert_ne!(settings_stats.get_frame_hash(), 0);
+                assert_zero_anomalies_and_zero_blur(
+                    &app,
+                    &format!("{vp_tag}/{theme_tag}/settings-tab-{tab_idx}"),
+                );
+            }
+            state.close_overlay(OverlayLayer::SettingsModal);
+            let _: FrameStats = settle_app_animations(&mut app);
+
+            if is_mobile {
+                state.push_overlay(OverlayLayer::MobileFilesDrawer);
+            } else {
+                let _: bool = state.get_right_pane_open().set(true);
+            }
+            let explorer_stats: FrameStats = settle_app_animations(&mut app);
+            assert_ne!(explorer_stats.get_frame_hash(), 0);
+            assert_zero_anomalies_and_zero_blur(&app, &format!("{vp_tag}/{theme_tag}/explorer"));
+
+            state.open_file_preview("src/large_2000.rs");
+            let code_stats: FrameStats = settle_app_animations(&mut app);
+            assert_ne!(code_stats.get_frame_hash(), 0);
+            let preview: FilePreviewPayload = state
+                .get_file_preview()
+                .get_untracked()
+                .expect("opening 2000-line file must populate FilePreviewPayload");
+            assert_eq!(preview.get_line_count(), 2000);
+            assert!(ux_scene_contains_text(&app, "matrix_line_0001"));
+            let live_code_nodes: usize = app.get_scene().with_read(
+                |tree: &SceneTree| -> usize {
+                    tree.get_nodes()
+                        .iter()
+                        .filter(|n: &&SceneNode| n.get_alive())
+                        .count()
+                },
+                0,
+            );
+            assert!(
+                live_code_nodes < 2_500,
+                "{vp_tag}/{theme_tag}: 2000-line Explorer code viewer must stay virtualized (<2500 nodes), got {live_code_nodes}"
+            );
+            assert_zero_anomalies_and_zero_blur(
+                &app,
+                &format!("{vp_tag}/{theme_tag}/explorer-2000-lines"),
+            );
+            state.close_overlay(OverlayLayer::CodeViewer);
+            if is_mobile {
+                state.close_overlay(OverlayLayer::MobileFilesDrawer);
+            } else {
+                let _: bool = state.get_right_pane_open().set(false);
+            }
+            let _: FrameStats = settle_app_animations(&mut app);
+
+            state.start_voice_call();
+            let voice_stats: FrameStats = settle_app_animations(&mut app);
+            assert_ne!(voice_stats.get_frame_hash(), 0);
+            assert!(state.get_voice_call_open().get_untracked());
+            for _ in 0..6_usize {
+                let _: bool = state.tick_voice_call_audio_frame(1.0 / 60.0);
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+            assert_zero_anomalies_and_zero_blur(&app, &format!("{vp_tag}/{theme_tag}/voice-call"));
+            state.end_voice_call();
+            let _: FrameStats = settle_app_animations(&mut app);
+
+            assert!(
+                !state
+                    .get_active_pending_prompt_refresh()
+                    .get_untracked()
+                    .any(),
+                "{vp_tag}/{theme_tag}: post-sweep must remain free of false-positive pending prompt refresh"
+            );
+            assert!(
+                !ux_scene_contains_text(&app, pending_pill_text),
+                "{vp_tag}/{theme_tag}: post-sweep must not show pending updates pill"
+            );
+        }
+    }
+
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn headless_e2e_mobile_chat_scroll_inertia_glides_smoothly_without_anomalies() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-mobile-scroll-inertia-v080");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    ReactiveRuntime::reset();
+    let safe_insets: SafeAreaInsets = SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0);
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        360,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = spec.set_initial_scale(3.0);
+    let _: &mut AgentBootSpec = spec.set_safe_area(safe_insets);
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    for idx in 0..24_usize {
+        state.push_chat_turn(
+            if idx % 2 == 0 {
+                ChatRole::User
+            } else {
+                ChatRole::Assistant
+            },
+            CHAT_AUTHOR_CLIENT,
+            format!(
+                "Turn #{idx}: Detailed scroll inertia verification message validating smooth touch flick deceleration across mobile viewport frames without jank or layout glitches."
+            ),
+            Vec::new(),
+        );
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    for _ in 0..4_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    let (scroll_nid, scroll_rect, _, max_scroll_y): (NodeId, Rect, f32, f32) =
+        read_chat_stream_scroll_state(&app).expect("mobile chat scroll container must exist");
+    assert!(
+        max_scroll_y > 400.0,
+        "24 seeded turns must produce generous scrollable range, got {max_scroll_y}"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_nid, Point::new(0.0, 0.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let drag_x: f32 = scroll_rect.get_x() + scroll_rect.get_width() * 0.5;
+    let start_y: f32 = scroll_rect.get_y() + scroll_rect.get_height() * 0.72;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, drag_x, start_y),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let mut last_y: f32 = start_y;
+    for step in 1..=8_usize {
+        last_y = start_y - (step as f32) * 20.0;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(1, drag_x, last_y),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, drag_x, last_y),
+    ));
+    let (_, _, y_at_release, _): (NodeId, Rect, f32, f32) =
+        read_chat_stream_scroll_state(&app).expect("scroll state at release");
+    assert!(
+        y_at_release > 40.0,
+        "touch drag must scroll chat stream before release, got {y_at_release}"
+    );
+    let mut prev_y: f32 = y_at_release;
+    let mut first_step_delta: f32 = 0.0;
+    let mut last_step_delta: f32 = 0.0;
+    for frame in 0..40_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let (_, _, cur_y, cur_max): (NodeId, Rect, f32, f32) =
+            read_chat_stream_scroll_state(&app).expect("scroll state during glide");
+        assert!(
+            cur_y.is_finite() && cur_y >= 0.0 && cur_y <= cur_max + 1.0,
+            "inertial scroll offset must remain finite and clamped, got {cur_y} (max={cur_max})"
+        );
+        assert!(
+            cur_y + 0.01 >= prev_y,
+            "forward inertial glide must remain monotonic without reverse jitter: prev={prev_y}, cur={cur_y}"
+        );
+        let step_delta: f32 = cur_y - prev_y;
+        if frame == 0 {
+            first_step_delta = step_delta;
+        }
+        last_step_delta = step_delta;
+        prev_y = cur_y;
+    }
+    assert!(
+        prev_y > y_at_release + 5.0,
+        "natural scroll inertia must continue gliding past pointer release: release={y_at_release}, final={prev_y}"
+    );
+    assert!(
+        last_step_delta <= first_step_delta + 0.01,
+        "inertial velocity must decay naturally over time: first={first_step_delta}, last={last_step_delta}"
+    );
+    assert_zero_anomalies_and_zero_blur(&app, "mobile-360x800/chat-scroll-inertia");
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

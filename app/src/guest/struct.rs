@@ -32,9 +32,19 @@ pub struct AgentHotSwapStateV1 {
     pub(crate) active_voice_call_stream_id: u64,
 }
 
-/// Full-App Dynamic WASM ABI v2 guest implementation for `euv-agent`.
-#[derive(Clone, Data, Debug)]
+/// Full-App Dynamic WASM ABI v2 guest implementation mounting the complete real `euv-agent` `App` and `AgentClientState`.
+#[derive(Data)]
 pub struct AgentGuestApp {
+    /// Mounted real `euv::App` running the complete `euv-agent` workspace UI inside this guest instance.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) app: Option<Box<App>>,
+    /// Live reactive [`AgentClientState`] backing the mounted `euv-agent` UI.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) agent_state: Option<AgentClientState>,
     /// Captured and live-mutated agent state transferred across hot-swaps.
     pub(crate) state: AgentHotSwapStateV1,
     /// Initial host environment metadata delivered via `euv_app_init`.

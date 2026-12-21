@@ -21,8 +21,8 @@ path = "src/main.rs"
 
 [features]
 default = []
-guest-wasm = ["euv/guest-wasm", "euv-ui/guest-wasm"]
 devtools = ["euv/devtools", "euv-automation/devtools"]
+guest-wasm = ["euv/guest-wasm", "euv-ui/guest-wasm", "euv-agent-runtime/guest-wasm"]
 
 [dependencies]
 euv-agent-kernel = { workspace = true }

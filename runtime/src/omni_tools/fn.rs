@@ -63,7 +63,7 @@ pub(crate) fn recall_relevant_memories(
 /// - `String` - Formatted `YYYY-MM-DD HH:MM:SS` local timestamp.
 #[must_use]
 pub(crate) fn current_omni_timestamp() -> String {
-    Local::now().format(OMNI_TIMESTAMP_FORMAT).to_string()
+    format_runtime_local_timestamp(OMNI_TIMESTAMP_FORMAT)
 }
 
 /// Generates a deterministic-prefix unique identifier for a newly inserted memory entry.

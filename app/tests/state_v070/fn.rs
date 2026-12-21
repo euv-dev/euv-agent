@@ -982,3 +982,233 @@ fn unified_v0741_platform_audio_bridge_monotonic_clock_and_platform_kind_parity(
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn headless_e2e_v080_full_agent_state_flows_and_real_guest_app_handoff() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("v080-e2e-state-home");
+    let ws: PathBuf = make_app_temp_dir("v080-e2e-state-ws");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec.clone(), Some(home.clone()))
+            .expect("v080 native app");
+    assert_eq!(app.present_mode(), PresentMode::VSync);
+
+    let mut prof_a: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = prof_a
+        .set_id("e2e-prof-a".to_string())
+        .set_name("Provider A".to_string())
+        .set_base_url("https://api.example.com/v1".to_string())
+        .set_api_key("sk-e2e-a".to_string())
+        .set_model_id("model-a".to_string());
+    let mut prof_b: ModelProviderProfile = ModelProviderProfile::default();
+    let _: &mut ModelProviderProfile = prof_b
+        .set_id("e2e-prof-b".to_string())
+        .set_name("Provider B".to_string())
+        .set_base_url("https://api.example.com/v1".to_string())
+        .set_api_key("sk-e2e-b".to_string())
+        .set_model_id("model-b".to_string());
+    let mut model_store: ModelConfigStore = ModelConfigStore::default();
+    model_store.upsert_profile(prof_a, true).unwrap();
+    model_store.upsert_profile(prof_b, false).unwrap();
+    let _: bool = state.get_model_store().set(model_store);
+    assert!(state.select_model_profile("e2e-prof-a"));
+    let root_thread: String = state.get_active_thread_id().get_untracked();
+    let second_thread: String = state.create_new_thread();
+    assert!(state.select_thread_model_profile("e2e-prof-b"));
+    state.select_thread(&root_thread);
+    assert_eq!(
+        state.get_active_thread_model_profile_id().get_untracked(),
+        "e2e-prof-a"
+    );
+    state.select_thread(&second_thread);
+    assert_eq!(
+        state.get_active_thread_model_profile_id().get_untracked(),
+        "e2e-prof-b"
+    );
+
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    state.select_plugin_view(VIEW_ID_MEMORY);
+    state.select_plugin_view(VIEW_ID_BUILTIN_SCHEDULES);
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: bool = state.get_model_form_open().set(true);
+    let _: bool = state.get_header_overflow_menu_open().set(true);
+    let _: bool = state
+        .get_history_context_menu()
+        .set(Some((root_thread.clone(), Point::new(16.0, 24.0))));
+    let _: bool = state
+        .get_chat_inspector_tab()
+        .set(Some(ChatInspectorTab::Charter));
+    assert!(state.handle_system_back_step());
+    assert!(state.get_history_context_menu().get_untracked().is_none());
+    assert!(state.handle_system_back_step());
+    assert!(!state.get_header_overflow_menu_open().get_untracked());
+    assert!(state.handle_system_back_step());
+    assert!(!state.get_model_form_open().get_untracked());
+    assert!(state.handle_system_back_step());
+    assert!(!state.get_settings_modal_open().get_untracked());
+    assert!(state.handle_system_back_step());
+    assert!(state.get_chat_inspector_tab().get_untracked().is_none());
+    assert!(state.handle_system_back_step());
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_MEMORY
+    );
+    assert!(state.handle_system_back_step());
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_PLUGINS
+    );
+    assert!(state.handle_system_back_step());
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_CHAT
+    );
+
+    state.select_thread(&root_thread);
+    let lvl1: String = state.create_child_subagent_thread(
+        &root_thread,
+        "planner",
+        "Planner",
+        "t-l1",
+        "Plan architecture",
+    );
+    let lvl2: String =
+        state.create_child_subagent_thread(&lvl1, "coder", "Coder", "t-l2", "Implement module");
+    let lvl3: String = state.create_child_subagent_thread(
+        &lvl2,
+        "verifier",
+        "Verifier",
+        "t-l3",
+        "Verify invariants",
+    );
+    assert_eq!(state.get_active_thread_id().get_untracked(), root_thread);
+    assert_eq!(
+        state.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_CHAT
+    );
+    let all_threads: Vec<AgentConversationThread> = state.get_threads().get_untracked();
+    assert!(all_threads.iter().any(|t: &AgentConversationThread| {
+        t.get_id().as_str() == lvl3.as_str()
+            && t.try_get_parent_thread_id().as_deref() == Some(lvl2.as_str())
+    }));
+
+    let _: SwarmBoardSnapshot = state
+        .swarm_board_engine()
+        .start_swarm("Release E2E Swarm", "Validate full stack");
+    state.set_chat_mode_for_thread(
+        &root_thread,
+        ChatExecutionMode::Swarm {
+            title: "Release E2E Swarm".to_string(),
+            board_open: true,
+        },
+    );
+    state.advance_chat_mode_after_turn(&root_thread, SWARM_COMPLETE_MARKER);
+    assert_eq!(
+        state.effective_chat_mode_for_thread(&root_thread),
+        ChatExecutionMode::Standard
+    );
+
+    state.set_permission_mode(PermissionMode::Yolo);
+    let _: u64 = state.flush_active_thread_prompt_epoch("e2e-yolo");
+    if let Some(mut snap) = state.thread_prompt_snapshot(&root_thread) {
+        let _: &mut FrozenPromptSnapshot = snap.set_is_pending_freeze(false);
+        state.commit_thread_prompt_snapshot(&root_thread, Some(snap), true);
+    }
+    state.recompute_pending_prompt_refresh_for_all_threads();
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+
+    PlatformAudioBridge::clear_hooks();
+    AgentClientState::wire_platform_audio_bridge();
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set_force(AudioRouteKind::Bluetooth),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        state.sync_platform_audio_route_from_bridge(),
+        AudioOutputRoute::Bluetooth
+    );
+    assert!(!state.get_voice_call_speaker_enabled().get_untracked());
+    let vc_ctrl: VoiceCallController = VoiceCallController::new(state.voice_engine());
+    let started_snap: VoiceCallSnapshot = vc_ctrl.start_call();
+    assert_eq!(started_snap.get_state(), VoiceCallState::Listening);
+    vc_ctrl.set_interim_transcript("");
+    assert_eq!(vc_ctrl.snapshot().get_state(), VoiceCallState::Listening);
+    let _: VoiceCallSnapshot = vc_ctrl.end_call();
+    PlatformAudioBridge::clear_hooks();
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker);
+
+    state.persist_unified_client_config();
+    state.persist_threads_store();
+
+    let mut guest_init_v1: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = guest_init_v1
+        .set_platform_name("macos".to_string())
+        .set_viewport_width(1280.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(2.0)
+        .set_dark_mode(true)
+        .set_app_version("0.8.0".to_string());
+    ReactiveRuntime::reset();
+    let (mut guest_app_1, guest_state_1): (App, AgentClientState) =
+        create_agent_guest_app(&guest_init_v1).expect("guest app v0.8.0");
+    assert_eq!(guest_app_1.present_mode(), PresentMode::VSync);
+    assert_eq!(guest_state_1.effective_app_version(), "0.8.0");
+    let dl_1: &DisplayList = guest_app_1.render_guest_display_list(Size::new(1280.0, 800.0), 2.0);
+    assert!(!dl_1.get_commands().is_empty());
+
+    guest_state_1.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: bool = guest_state_1
+        .get_composer_draft()
+        .set("survives full real-app guest swap".to_string());
+    guest_state_1.set_ui_locale(AppLocale::ZhCn);
+    guest_state_1.set_theme_mode_preference(ThemeModePreference::Dark, true);
+    let _: bool = guest_state_1.get_active_llm_stream_handle().set(55_100);
+    let theme_ev: GuestHostEvent =
+        GuestHostEvent::System(SystemEvent::ThemeChanged(ThemeMode::Dark));
+    let _: bool = guest_app_1.dispatch_guest_host_event(&theme_ev);
+    let swap_env: GuestSwapEnvelope = guest_state_1.snapshot_hot_swap_envelope();
+
+    let mut guest_init_v2: GuestHostInit = guest_init_v1;
+    let _: &mut GuestHostInit = guest_init_v2.set_app_version("0.8.1".to_string());
+    ReactiveRuntime::reset();
+    let (mut guest_app_2, guest_state_2): (App, AgentClientState) =
+        create_agent_guest_app(&guest_init_v2).expect("guest app v0.8.1");
+    guest_state_2
+        .restore_hot_swap_envelope(&swap_env)
+        .expect("restore v0.8.1 envelope");
+    assert_eq!(guest_state_2.effective_app_version(), "0.8.1");
+    assert_eq!(
+        guest_state_2.get_active_plugin_view_id().get_untracked(),
+        VIEW_ID_CORE_PLUGINS
+    );
+    assert_eq!(
+        guest_state_2.get_composer_draft().get_untracked(),
+        "survives full real-app guest swap"
+    );
+    assert_eq!(
+        guest_state_2.get_active_llm_stream_handle().get_untracked(),
+        55_100
+    );
+    let dl_2: &DisplayList = guest_app_2.render_guest_display_list(Size::new(390.0, 844.0), 3.0);
+    assert!(!dl_2.get_commands().is_empty());
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

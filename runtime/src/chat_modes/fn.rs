@@ -7,7 +7,7 @@ use super::*;
 /// - `String` - Formatted `HH:MM:SS` timestamp string.
 #[must_use]
 pub(crate) fn format_chat_mode_timestamp() -> String {
-    Local::now().format(CHAT_MODE_BOARD_TS_FMT).to_string()
+    format_runtime_local_timestamp(CHAT_MODE_BOARD_TS_FMT)
 }
 
 /// Trims the retained inline Swarm board post history when it exceeds [`SWARM_MAX_BOARD_MESSAGES`].

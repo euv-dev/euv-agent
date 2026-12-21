@@ -51,28 +51,3 @@ pub(crate) const AGENT_GUEST_STREAM_KIND_HTTP: &str = "http";
 
 /// Stream category tag for host-managed realtime voice call audio streams preserved across hot-swaps.
 pub(crate) const AGENT_GUEST_STREAM_KIND_AUDIO: &str = "audio";
-
-/// Header brand prefix rendered by `AgentGuestApp`.
-pub(crate) const AGENT_GUEST_UI_BRAND: &str = "Euv Agent";
-
-/// Status badge text rendered in the `AgentGuestApp` topbar.
-pub(crate) const AGENT_GUEST_UI_BADGE_ACTIVE: &str = "Full-App Hot Update Active";
-
-/// Topbar height in logical pixels for the guest display-list shell.
-pub(crate) const AGENT_GUEST_UI_TOPBAR_HEIGHT: f32 = 52.0;
-
-/// Sidebar width in logical pixels on desktop viewports.
-pub(crate) const AGENT_GUEST_UI_SIDEBAR_WIDTH: f32 = 224.0;
-
-/// Breakpoint width in logical pixels above which `AgentGuestApp` renders its sidebar.
-pub(crate) const AGENT_GUEST_UI_DESKTOP_BREAKPOINT: f32 = 768.0;
-
-/// Ordered navigation views rendered in the `AgentGuestApp` sidebar.
-pub(crate) const AGENT_GUEST_NAV_VIEWS: [(&str, &str); 6] = [
-    ("core.chat", "Chat"),
-    ("core.explorer", "Explorer"),
-    ("core.skills", "Skills"),
-    ("core.plugins", "Plugins"),
-    ("core.swarm", "Swarm"),
-    ("core.settings", "Settings"),
-];

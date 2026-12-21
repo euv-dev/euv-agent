@@ -15,6 +15,10 @@ autotests = false
 [lib]
 crate-type = ["rlib"]
 
+[features]
+default = []
+guest-wasm = []
+
 [dependencies]
 euv-agent-kernel = { workspace = true }
 euv-agent-protocol = { workspace = true }

@@ -175,14 +175,21 @@ pub(crate) fn flatten_visible_tree_rows(
     out
 }
 
-/// Returns the current Unix epoch timestamp in seconds across native and WebAssembly targets.
+/// Returns the current Unix epoch timestamp in seconds across native, browser, and `guest-wasm` targets.
 ///
 /// # Returns
 ///
 /// - `u64` - Current Unix epoch seconds clamped to non-negative values.
 #[must_use]
 pub(crate) fn current_epoch_secs() -> u64 {
-    Local::now().timestamp().max(0) as u64
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        GuestSdkHost::host_now_unix_ms() / 1_000
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        Local::now().timestamp().max(0) as u64
+    }
 }
 
 /// Formats a schedule recurrence interval in seconds into a concise localized label (e.g. `"Every 5m"`).
@@ -318,14 +325,44 @@ pub(crate) fn resolve_accessible_user_home(user_home: Option<PathBuf>) -> Option
     }
 }
 
-/// Returns the current Unix epoch timestamp in milliseconds across native and WebAssembly targets.
+/// Returns the current Unix epoch timestamp in milliseconds across native, browser, and `guest-wasm` targets.
 ///
 /// # Returns
 ///
 /// - `u64` - Current Unix epoch milliseconds clamped to non-negative values.
 #[must_use]
 pub(crate) fn current_epoch_ms() -> u64 {
-    Local::now().timestamp_millis().max(0) as u64
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        GuestSdkHost::host_now_unix_ms()
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        Local::now().timestamp_millis().max(0) as u64
+    }
+}
+
+/// Formats the current wall-clock timestamp with `fmt` without touching `chrono::Local::now()` under `guest-wasm`.
+///
+/// # Arguments
+///
+/// - `&str` - `chrono` strftime format specification.
+///
+/// # Returns
+///
+/// - `String` - Formatted timestamp string.
+#[must_use]
+pub(crate) fn format_local_timestamp(fmt: &str) -> String {
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let ms: i64 = i64::try_from(GuestSdkHost::host_now_unix_ms()).unwrap_or(0);
+        let dt: DateTime<Utc> = DateTime::from_timestamp_millis(ms).unwrap_or_default();
+        dt.format(fmt).to_string()
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        Local::now().format(fmt).to_string()
+    }
 }
 
 /// Resolves a persisted design scheme identifier string to its canonical [`DesignScheme`] variant.
@@ -1193,6 +1230,7 @@ pub(crate) fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageDat
 /// # Returns
 ///
 /// - `Value` - Structured JSON representation of the complete thread.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
     let AgentConversationThread {
@@ -1246,6 +1284,7 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
 /// # Returns
 ///
 /// - `Option<AgentConversationThread>` - Reconstructed thread or `None` when `val` is not an object.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 fn thread_from_json_value(val: &Value) -> Option<AgentConversationThread> {
     let obj: &Map<String, Value> = val.as_object()?;
@@ -1427,6 +1466,7 @@ pub(crate) fn is_subagent_dispatched_message(msg: &ChatMessageData) -> bool {
 /// # Arguments
 ///
 /// - `&mut AgentConversationThread` - Restored thread entry to sanitize in place.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
     if thread.get_title().trim().is_empty() {
         let _: &mut AgentConversationThread = thread.set_title(DEFAULT_THREAD_TITLE.to_string());
@@ -1472,6 +1512,7 @@ pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
 /// # Returns
 ///
 /// - `Result<String, String>` - Formatted JSON string or serialization error.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn serialize_threads_bundle_json(
     bundle: &PersistedThreadsBundle,
 ) -> Result<String, String> {
@@ -1497,6 +1538,7 @@ pub(crate) fn serialize_threads_bundle_json(
 /// # Returns
 ///
 /// - `Result<PersistedThreadsBundle, String>` - Parsed thread bundle or diagnostic error.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn deserialize_threads_bundle_json(raw: &str) -> Result<PersistedThreadsBundle, String> {
     let root: Value = from_str::<Value>(raw).map_err(|err: Error| err.to_string())?;
     let Some(obj) = root.as_object() else {
@@ -1573,10 +1615,15 @@ pub(crate) fn save_threads_bundle(
         let _io_guard: RwLockWriteGuard<'_, ()> = AgentSafeSync::rwlock_write(threads_io_lock());
         AgentConfigStore::write_file_atomically(path, json_text.as_bytes(), None, true)
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         let _: &Path = path;
         web_save_threads_bundle(bundle)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let _: (&Path, &PersistedThreadsBundle) = (path, bundle);
+        Ok(())
     }
 }
 
@@ -1714,10 +1761,15 @@ pub(crate) fn try_load_threads_bundle(
             }
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         let _: &Path = path;
         Ok(web_load_threads_bundle())
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let _: &Path = path;
+        Ok(None)
     }
 }
 
@@ -1730,6 +1782,7 @@ pub(crate) fn try_load_threads_bundle(
 /// # Returns
 ///
 /// - `String` - Base64-encoded ASCII string.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn encode_base64_bytes(bytes: &[u8]) -> String {
     let mut out: String = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -2144,6 +2197,7 @@ pub(crate) fn build_export_messages(
 ///
 /// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
 /// - `&str` - Newly arrived reasoning delta chunk.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn push_timeline_reasoning_delta(timeline: &mut Vec<ChatTimelineSegment>, chunk: &str) {
     if chunk.is_empty() {
         return;
@@ -2223,6 +2277,7 @@ pub(crate) fn push_timeline_call(timeline: &mut Vec<ChatTimelineSegment>, call_i
 ///
 /// - `&mut Vec<ChatTimelineSegment>` - Mutable chronological timeline segments.
 /// - `usize` - Zero-based dynamic block index in the turn's block list.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn push_timeline_dynamic_block(
     timeline: &mut Vec<ChatTimelineSegment>,
     block_index: usize,

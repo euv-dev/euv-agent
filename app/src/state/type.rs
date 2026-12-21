@@ -26,6 +26,7 @@ pub(crate) type CancelledRunRichParts = (
 pub(crate) type CancelledRunPayload = ((String, String, String), CancelledRunRichParts, bool);
 
 /// Cloned live UI hydration snapshot for an active running thread (`author`, `text`, `reasoning`, `calls`, `queued_prompts`, `dynamic_blocks`, `live_timeline`).
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) type ActiveThreadLiveSnapshot = (
     String,
     String,

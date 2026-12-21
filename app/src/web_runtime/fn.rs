@@ -286,7 +286,7 @@ pub(crate) fn compute_web_capture_scaled_dims(src_w: u32, src_h: u32, max_edge: 
 /// # Returns
 ///
 /// - `String` - Human-readable error message.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn js_error_to_string(err: &JsValue) -> String {
     if let Some(text) = err.as_string() {
@@ -313,7 +313,7 @@ fn js_error_to_string(err: &JsValue) -> String {
 /// # Returns
 ///
 /// - `Result<Storage, String>` - Browser `Storage` handle or diagnostic error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_local_storage() -> Result<Storage, String> {
     let loc: AppLocale = current_ui_locale();
     let win: Window = window().ok_or_else(|| t(loc, I18N_KEY_WEB_ERR_NO_WINDOW).to_string())?;
@@ -331,7 +331,7 @@ fn web_local_storage() -> Result<Storage, String> {
 /// # Returns
 ///
 /// - `Option<String>` - Stored string payload when present and readable.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_storage_get(key: &str) -> Option<String> {
     let storage: Storage = web_local_storage().ok()?;
@@ -348,7 +348,7 @@ pub(crate) fn web_storage_get(key: &str) -> Option<String> {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on write or browser quota/storage error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_storage_set(key: &str, value: &str) -> Result<(), String> {
     let storage: Storage = web_local_storage()?;
     storage
@@ -361,7 +361,7 @@ pub(crate) fn web_storage_set(key: &str, value: &str) -> Result<(), String> {
 /// # Returns
 ///
 /// - `ColdStartRecoveryBundle` - Hydrated recovery bundle with interrupted tasks marked.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
     let mut bundle: ColdStartRecoveryBundle = web_storage_get(WEB_STORAGE_KEY_COLD_START_RECOVERY)
@@ -383,7 +383,7 @@ pub(crate) fn web_load_cold_start_recovery() -> ColdStartRecoveryBundle {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on write success or storage error diagnostic.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_save_cold_start_recovery(bundle: &ColdStartRecoveryBundle) -> Result<(), String> {
     let clean: ColdStartRecoveryBundle = bundle.clone().sanitized();
     let json_text: String = to_string_pretty(&clean)
@@ -396,7 +396,7 @@ pub(crate) fn web_save_cold_start_recovery(bundle: &ColdStartRecoveryBundle) -> 
 /// # Returns
 ///
 /// - `(ClientConfigBundle, SecretVaultStore)` - Restored config bundle and local secrets vault, or clean defaults.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_load_client_config_bundle() -> (ClientConfigBundle, SecretVaultStore) {
     let vault: SecretVaultStore = web_load_secret_vault();
@@ -412,7 +412,7 @@ pub(crate) fn web_load_client_config_bundle() -> (ClientConfigBundle, SecretVaul
 /// # Returns
 ///
 /// - `SecretVaultStore` - Restored secret vault or empty default vault.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_load_secret_vault() -> SecretVaultStore {
     web_storage_get(WEB_STORAGE_KEY_SECRETS)
@@ -429,7 +429,7 @@ pub(crate) fn web_load_secret_vault() -> SecretVaultStore {
 /// # Returns
 ///
 /// - `Result<(ClientConfigBundle, SecretVaultStore), String>` - Redacted bundle and updated vault on success.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_save_client_config_bundle(
     bundle: &ClientConfigBundle,
 ) -> Result<(ClientConfigBundle, SecretVaultStore), String> {
@@ -455,7 +455,7 @@ pub(crate) fn web_save_client_config_bundle(
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on write success or storage error diagnostic.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_save_secret_vault(vault: &SecretVaultStore) -> Result<(), String> {
     let vault_json: String = to_string_pretty(vault)
         .map_err(|err: Error| format!("serialize web secrets failed: {err}"))?;
@@ -467,7 +467,7 @@ pub(crate) fn web_save_secret_vault(vault: &SecretVaultStore) -> Result<(), Stri
 /// # Returns
 ///
 /// - `Option<PersistedThreadsBundle>` - Restored thread bundle containing at least one thread, or `None`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_load_threads_bundle() -> Option<PersistedThreadsBundle> {
     let raw: String = web_storage_get(WEB_STORAGE_KEY_THREADS)?;
@@ -488,7 +488,7 @@ pub(crate) fn web_load_threads_bundle() -> Option<PersistedThreadsBundle> {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on save or serialization/storage error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_save_threads_bundle(bundle: &PersistedThreadsBundle) -> Result<(), String> {
     let json_text: String = serialize_threads_bundle_json(bundle)?;
     web_storage_set(WEB_STORAGE_KEY_THREADS, &json_text)
@@ -499,7 +499,7 @@ pub(crate) fn web_save_threads_bundle(bundle: &PersistedThreadsBundle) -> Result
 /// # Returns
 ///
 /// - `PairedPcStore` - Restored paired PC store or clean default.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_load_paired_pcs() -> PairedPcStore {
     let mut store: PairedPcStore = web_storage_get(WEB_STORAGE_KEY_PAIRED_PCS)
@@ -520,7 +520,7 @@ pub(crate) fn web_load_paired_pcs() -> PairedPcStore {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` on save or serialization/storage error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_save_paired_pcs(store: &PairedPcStore) -> Result<(), String> {
     let json_text: String = to_string_pretty(store)
         .map_err(|err: Error| format!("serialize web paired PCs failed: {err}"))?;
@@ -538,7 +538,7 @@ pub(crate) fn web_save_paired_pcs(store: &PairedPcStore) -> Result<(), String> {
 /// # Returns
 ///
 /// - `Result<(), String>` - `Ok(())` when download was triggered or browser DOM error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_trigger_blob_download(
     filename: &str,
     mime: &str,
@@ -582,7 +582,7 @@ pub(crate) fn web_trigger_blob_download(
 /// # Arguments
 ///
 /// - `&str` - Sanitized UTF-8 text payload to copy.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_copy_text_to_clipboard(text: &str) {
     let Some(win) = window() else {
         return;
@@ -600,7 +600,7 @@ pub(crate) fn web_copy_text_to_clipboard(text: &str) {
 /// # Arguments
 ///
 /// - `AgentClientState` - Shared reactive client state receiving the staged attachment.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_pick_attachment_file(state: AgentClientState) {
     let Some(win) = window() else {
         return;
@@ -696,7 +696,7 @@ pub(crate) fn web_pick_attachment_file(state: AgentClientState) {
 /// # Returns
 ///
 /// - `Result<Response, String>` - Browser `Response` object or CORS-annotated error string.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn web_fetch_response(
     method: &str,
     url: &str,
@@ -747,7 +747,7 @@ async fn web_fetch_response(
 /// # Returns
 ///
 /// - `bool` - `true` when aborted by cancellation, `false` when full sleep completed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn web_sleep_with_cancel(
     total_ms: u64,
     poll_ms: u64,
@@ -788,7 +788,7 @@ async fn web_sleep_with_cancel(
 /// # Returns
 ///
 /// - `Result<Response, String>` - Successful 2xx browser `Response` object or structured diagnostic error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn web_fetch_response_with_retry(
     method: &str,
     url: &str,
@@ -860,7 +860,7 @@ async fn web_fetch_response_with_retry(
 /// # Returns
 ///
 /// - `Result<String, String>` - UTF-8 text payload or browser read error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn web_response_text(resp: &Response) -> Result<String, String> {
     let promise: Promise = resp
         .text()
@@ -877,7 +877,7 @@ async fn web_response_text(resp: &Response) -> Result<String, String> {
 ///
 /// - `AgentClientState` - Shared reactive client state.
 /// - `ModelProviderProfile` - Target custom model profile with resolved API key.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProviderProfile) {
     let init_loc: AppLocale = state.active_locale_untracked();
     state.update_model_status_notice(
@@ -935,7 +935,7 @@ pub(crate) fn web_fetch_models_async(state: AgentClientState, profile: ModelProv
 ///
 /// - `AgentClientState` - Shared reactive client state.
 /// - `ModelProviderProfile` - Target custom model profile with resolved API key.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelProviderProfile) {
     let init_loc: AppLocale = state.active_locale_untracked();
     state.update_model_status_notice(
@@ -999,7 +999,7 @@ pub(crate) fn web_test_connection_async(state: AgentClientState, profile: ModelP
 /// # Returns
 ///
 /// - `Result<ProviderStepResponse, String>` - Completed step response or diagnostic error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn web_call_provider_step_streaming<ChunkFn>(
     profile: &ModelProviderProfile,
     resolved_key: &str,
@@ -1121,7 +1121,7 @@ where
 /// - `Vec<LlmChatMessage>` - Outgoing protocol conversation history including multimodal attachments.
 /// - `Option<String>` - Optional custom system persona text.
 /// - `(Rc<Cell<bool>>, AbortController)` - Cooperative cancellation flag and browser abort controller bound to the Stop button.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_spawn_direct_llm_turn(
     state: AgentClientState,
     thread_id: String,
@@ -1453,7 +1453,7 @@ pub(crate) fn web_spawn_direct_llm_turn(
 ///
 /// - `AgentClientState` - Shared reactive client state.
 /// - `PeerPairingPayload` - Parsed pairing URI payload containing endpoint URL and bearer token.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerPairingPayload) {
     let init_loc: AppLocale = state.active_locale_untracked();
     let _: bool = state
@@ -1520,7 +1520,7 @@ pub(crate) fn web_pair_pc_from_uri_async(state: AgentClientState, payload: PeerP
 ///
 /// - `AgentClientState` - Shared reactive client state.
 /// - `ConfigSyncQrPayload` - Parsed LAN configuration sync payload carrying endpoint URL and bearer token.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_fetch_config_sync_async(state: AgentClientState, payload: ConfigSyncQrPayload) {
     let loc: AppLocale = state.active_locale_untracked();
     let _: bool = state
@@ -1593,7 +1593,7 @@ pub(crate) fn web_fetch_config_sync_async(state: AgentClientState, payload: Conf
 /// - `RemoteChatStreamRequest` - Serialized remote chat stream request payload.
 /// - `Rc<Cell<bool>>` - Cooperative cancellation flag.
 /// - `AbortController` - Browser abort controller bound to the Stop button.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_spawn_remote_pc_llm_turn(
     state: AgentClientState,
     thread_id: String,
@@ -1772,7 +1772,7 @@ pub(crate) fn web_spawn_remote_pc_llm_turn(
 ///
 /// - `PairedPcProfile` - Target paired PC profile.
 /// - `String` - Thread identifier to cancel on the remote PC.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_dispatch_remote_chat_cancel(peer: PairedPcProfile, thread_id: String) {
     spawn_local(async move {
         let url: String =
@@ -1800,7 +1800,7 @@ pub(crate) fn web_dispatch_remote_chat_cancel(peer: PairedPcProfile, thread_id: 
 /// # Arguments
 ///
 /// - `&MediaStream` - Active browser media stream to stop.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn stop_browser_media_stream(stream: &MediaStream) {
     let tracks: Array = stream.get_tracks();
     for idx in 0..tracks.length() {
@@ -1816,7 +1816,7 @@ fn stop_browser_media_stream(stream: &MediaStream) {
 /// # Arguments
 ///
 /// - `VisionCaptureSource` - Target live capture source (`Camera` or `Screen`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_stop_live_vision_stream(source: VisionCaptureSource) {
     match source {
         VisionCaptureSource::Camera => {
@@ -1853,7 +1853,7 @@ pub(crate) fn web_stop_live_vision_stream(source: VisionCaptureSource) {
 /// # Returns
 ///
 /// - `Result<LiveVisionFrame, String>` - Encoded JPEG frame with RGBA preview pixels or canvas error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn snapshot_video_to_live_vision_frame(
     video: &HtmlVideoElement,
     source: VisionCaptureSource,
@@ -1924,7 +1924,7 @@ fn snapshot_video_to_live_vision_frame(
 /// # Arguments
 ///
 /// - `&HtmlVideoElement` - Offscreen `<video>` bound to an active `MediaStream`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn wait_for_video_ready(video: &HtmlVideoElement) {
     if let Ok(play_promise) = video.play() {
         let _: Result<JsValue, JsValue> = JsFuture::from(play_promise).await;
@@ -1956,7 +1956,7 @@ async fn wait_for_video_ready(video: &HtmlVideoElement) {
 /// - `CameraFacing` - Requested camera lens orientation (`Front` -> `"user"`, `Back` -> `"environment"`).
 /// - `u64` - Camera facing generation counter preventing stale frames from overwriting a flip.
 /// - `bool` - When `true`, re-opens the camera `MediaStream` if facing changed or no stream is open.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_capture_live_vision_frame(
     state: AgentClientState,
     source: VisionCaptureSource,
@@ -2183,7 +2183,7 @@ pub(crate) fn web_capture_live_vision_frame(
 /// # Returns
 ///
 /// - `bool` - `true` when at least one live vision frame preview was refreshed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_poll_live_vision_refresh(state: &AgentClientState) -> bool {
     let now_ms: u64 = current_epoch_ms();
     let mut changed: bool = false;
@@ -2258,7 +2258,7 @@ pub(crate) fn web_poll_live_vision_refresh(state: &AgentClientState) -> bool {
 /// # Returns
 ///
 /// - `WebAudioMeterSample` - Clamped RMS and 8-band speech cadence envelope tagged as `VoiceAudioMeterSource::Tts`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn compute_synthetic_tts_cadence_sample(
     elapsed_ms: f64,
@@ -2300,7 +2300,7 @@ pub(crate) fn compute_synthetic_tts_cadence_sample(
 /// # Returns
 ///
 /// - `u64` - Deterministic 64-bit cadence seed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn hash_web_tts_cadence_seed(text: &str) -> u64 {
     let mut acc: u64 = 1_469_598_103_934_665_603;
@@ -2316,7 +2316,7 @@ fn hash_web_tts_cadence_seed(text: &str) -> u64 {
 /// # Returns
 ///
 /// - `f64` - High-resolution browser timestamp in milliseconds.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn web_perf_now_ms() -> f64 {
     window()
@@ -2330,7 +2330,7 @@ fn web_perf_now_ms() -> f64 {
 /// # Returns
 ///
 /// - `Result<AudioContext, String>` - Active browser `AudioContext` handle or error diagnostic.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_ensure_audio_context() -> Result<AudioContext, String> {
     let existing: Option<AudioContext> =
         WEB_AUDIO_CONTEXT.with(|slot: &RefCell<Option<AudioContext>>| {
@@ -2366,7 +2366,7 @@ fn web_ensure_audio_context() -> Result<AudioContext, String> {
 /// # Arguments
 ///
 /// - `&AudioContext` - Browser Web Audio context to prime.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_prime_audio_context_silent_buffer(ctx: &AudioContext) {
     if let Ok(buffer) = ctx.create_buffer(1, 1, WEB_AUDIO_UNLOCK_SAMPLE_RATE)
         && let Ok(source) = ctx.create_buffer_source()
@@ -2381,7 +2381,7 @@ fn web_prime_audio_context_silent_buffer(ctx: &AudioContext) {
 }
 
 /// Primes browser `window.speechSynthesis` inside a user gesture with a zero-volume silent utterance when idle so asynchronous replies (`auto_speak_replies` and Voice Call) speak on the very first attempt.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_prime_speech_synthesis_gesture() {
     let Some(win) = window() else {
         return;
@@ -2411,7 +2411,7 @@ fn web_prime_speech_synthesis_gesture() {
 /// # Returns
 ///
 /// - `Result<AnalyserNode, String>` - Configured analyser node or browser creation error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_create_analyser_node(ctx: &AudioContext) -> Result<AnalyserNode, String> {
     let analyser: AnalyserNode = ctx
         .create_analyser()
@@ -2431,7 +2431,7 @@ fn web_create_analyser_node(ctx: &AudioContext) -> Result<AnalyserNode, String> 
 /// # Returns
 ///
 /// - `WebAudioMeterSample` - Normalized RMS and 8-band spectrum sample.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn web_read_analyser_sample(
     analyser: &AnalyserNode,
@@ -2474,7 +2474,7 @@ fn web_read_analyser_sample(
 /// # Returns
 ///
 /// - `Option<SpeechSynthesisVoice>` - Best available browser voice when populated.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 fn web_select_speech_voice(
     synth: &SpeechSynthesis,
@@ -2533,7 +2533,7 @@ fn web_select_speech_voice(
 }
 
 /// Unlocks and primes only the shared browser Web Audio `AudioContext` (`resume()` + 1-sample silent buffer) with an O(1) fast-path once running.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_unlock_audio_context_only() {
     let already_audio_primed: bool =
         WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
@@ -2567,7 +2567,7 @@ fn web_unlock_audio_context_only() {
 }
 
 /// Unlocks browser Web Audio (`AudioContext.resume()` + silent buffer prime, handling both `"suspended"` and iOS Safari `"interrupted"` states) and primes `window.speechSynthesis` synchronously inside a user gesture handler with an O(1) fast-path once running.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_tts_unlock_audio() {
     web_unlock_audio_context_only();
     let already_speech_primed: bool =
@@ -2592,7 +2592,7 @@ pub(crate) fn web_tts_unlock_audio() {
 }
 
 /// Installs idempotent global browser `pointerdown`, `touchstart`, and `keydown` listeners that unlock Web Audio (`AudioContext`) and Web Speech (`speechSynthesis`) automatically on the user's first interaction.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_audio_install_gesture_unlock() {
     let already_installed: bool =
         WEB_AUDIO_UNLOCK_STATE.with(|slot: &RefCell<WebAudioGestureUnlockState>| {
@@ -2630,7 +2630,7 @@ pub(crate) fn web_audio_install_gesture_unlock() {
 }
 
 /// Immediately stops any active browser TTS playback (`speechSynthesis.cancel()`, in-flight OpenAI `fetch()` abort, and active Web Audio `AudioBufferSourceNode`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_tts_stop() {
     if let Some(win) = window()
         && let Ok(synth) = win.speech_synthesis()
@@ -2669,7 +2669,7 @@ pub(crate) fn web_tts_stop() {
 /// # Returns
 ///
 /// - `bool` - Live browser TTS speaking flag.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_tts_is_speaking() -> bool {
     WEB_TTS_STATE.with(|slot: &RefCell<WebTtsRuntimeState>| {
@@ -2688,7 +2688,7 @@ pub(crate) fn web_tts_is_speaking() -> bool {
 /// - `u64` - Active monotonic TTS generation token guarding against stale callbacks.
 /// - `Rc<F>` - Shared state callback invoked with `(is_speaking, optional_notice)`.
 /// - `Option<String>` - Optional override notice shown when starting speech.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_speak_via_speech_synthesis<F>(
     spoken: &str,
     config: &VoiceConfig,
@@ -2834,7 +2834,7 @@ fn web_speak_via_speech_synthesis<F>(
 /// - `u64` - Monotonic Web TTS playback generation identifier.
 /// - `&Rc<F>` - Shared UI state callback.
 /// - `String` - Actionable remote TTS failure diagnostic.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_finish_cloud_tts_error<F>(gen_id: u64, cb: &Rc<F>, err_msg: String)
 where
     F: Fn(bool, Option<String>) + 'static,
@@ -2859,7 +2859,7 @@ where
 /// - `&str` - Optional fallback OpenAI-compatible API base URL from the active LLM profile.
 /// - `&str` - Optional fallback OpenAI-compatible API key from the active LLM profile.
 /// - `F` - State callback invoked with `(is_speaking, optional_notice_or_error)`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_tts_speak<F>(
     text: &str,
     config: &VoiceConfig,
@@ -3141,7 +3141,7 @@ pub(crate) fn web_tts_speak<F>(
 /// # Arguments
 ///
 /// - `F` - Completion callback invoked with `Ok(())` when live mic metering is active or `Err(String)` on permission/device failure.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_audio_start_mic_meter<F>(on_ready: F)
 where
     F: Fn(Result<(), String>) + 'static,
@@ -3243,7 +3243,7 @@ where
 }
 
 /// Stops the active browser microphone metering stream and disconnects its Web Audio nodes immediately.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_audio_stop_mic_meter() {
     WEB_MIC_METER_STATE.with(|slot: &RefCell<WebMicMeterState>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
@@ -3266,7 +3266,7 @@ pub(crate) fn web_audio_stop_mic_meter() {
 /// # Returns
 ///
 /// - `WebAudioMeterSample` - Live RMS energy, 8-band spectrum, and source tag (`Tts`, `Mic`, or `Silent`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_audio_poll_meter() -> WebAudioMeterSample {
     let tts_sample: Option<WebAudioMeterSample> =
@@ -3324,7 +3324,7 @@ pub(crate) fn web_audio_poll_meter() -> WebAudioMeterSample {
 /// - `&str` - Preferred BCP-47 language tag (e.g. `"zh-CN"`, `"en-US"`, or empty/auto for browser default).
 /// - `FInterim` - Callback invoked with live interim transcript previews.
 /// - `FFinal` - Callback invoked with committed final utterance transcripts.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
     language_hint: &str,
     on_interim: FInterim,
@@ -3349,7 +3349,7 @@ pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
 /// - `FInterim` - Callback invoked with live interim transcript previews.
 /// - `FFinal` - Callback invoked with committed final utterance transcripts.
 /// - `FError` - Callback invoked with actionable error diagnostics when speech recognition is unsupported or fails.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FError>(
     language_hint: &str,
     on_interim: FInterim,
@@ -3548,7 +3548,7 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
 }
 
 /// Stops any active browser Web Speech `SpeechRecognition` session immediately.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_speech_stop_continuous_stt() {
     WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {

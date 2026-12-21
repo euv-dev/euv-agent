@@ -5806,6 +5806,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         let on_copy = move |_: &Event| {
             let _: bool = Context::current().copy_to_clipboard(&copy_payload);
             #[cfg(target_arch = "wasm32")]
+            #[cfg(not(feature = "guest-wasm"))]
             web_copy_text_to_clipboard(&copy_payload);
             let _: bool = copied_sig.set_if_changed(true);
             let msg: String = t(cur_loc, I18N_KEY_EXPORT_COPIED_NOTICE).to_string();

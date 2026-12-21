@@ -165,7 +165,7 @@ pub(crate) fn slugify_a2a_peer_id(raw: &str) -> String {
 /// - `String` - Formatted timestamp string.
 #[must_use]
 pub(crate) fn current_a2a_timestamp() -> String {
-    Local::now().format(A2A_TIMESTAMP_FMT).to_string()
+    format_runtime_local_timestamp(A2A_TIMESTAMP_FMT)
 }
 
 /// Generates a unique monotonic identifier prefixed with `prefix` (for tasks, contexts, or messages).

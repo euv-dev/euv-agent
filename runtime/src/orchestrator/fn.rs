@@ -16,7 +16,7 @@ pub(crate) fn orchestrator_now_ms() -> u64 {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        Local::now().timestamp_millis().max(0) as u64
+        current_runtime_epoch_ms()
     }
 }
 

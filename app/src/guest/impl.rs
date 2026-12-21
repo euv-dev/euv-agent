@@ -400,115 +400,111 @@ impl AgentHotSwapStateV1 {
     }
 }
 
-/// Internal UI layout, navigation, and typography helpers for `AgentGuestApp`.
+/// Live reactive state synchronization and navigation helpers for `AgentGuestApp`.
 impl AgentGuestApp {
-    /// Builds a `TextStyle` with the given font size, weight, and foreground color.
+    /// Synchronizes `self.state` from the live mounted [`AgentClientState`] while preserving unrecognized host locale tags.
     ///
     /// # Arguments
     ///
-    /// - `f32` - Font size in logical pixels.
-    /// - `FontWeight` - Font weight.
-    /// - `Color` - Text foreground color.
-    ///
-    /// # Returns
-    ///
-    /// - `TextStyle` - Configured text style.
-    #[must_use]
-    fn make_text_style(size: f32, weight: FontWeight, color: Color) -> TextStyle {
-        let mut style: TextStyle = TextStyle::default();
-        let _: &mut TextStyle = style
-            .set_font_size(size)
-            .set_weight(weight)
-            .set_color(color);
-        style
-    }
-
-    /// Returns the display label for the currently active view identifier.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Active view identifier.
-    ///
-    /// # Returns
-    ///
-    /// - `&str` - Human-readable view title.
-    #[must_use]
-    fn route_display_label(route: &str) -> &str {
-        for &(view_id, label) in AGENT_GUEST_NAV_VIEWS.iter() {
-            if view_id == route {
-                return label;
-            }
+    /// - `&Self` - Mutable guest application reference.
+    fn sync_state_from_agent(&mut self) {
+        let fallback_locale: String = self.get_state().get_locale().clone();
+        let captured_opt: Option<AgentHotSwapStateV1> = {
+            let Self { agent_state, .. } = self;
+            agent_state.as_ref().map(|st: &AgentClientState| {
+                let mut snap: AgentHotSwapStateV1 = st.capture_hot_swap_state();
+                if AppLocale::from_tag_loose(&fallback_locale).is_none()
+                    && !fallback_locale.is_empty()
+                {
+                    let _: &mut AgentHotSwapStateV1 = snap.set_locale(fallback_locale);
+                }
+                snap
+            })
+        };
+        if let Some(captured) = captured_opt {
+            let _: &mut Self = self.set_state(captured);
         }
-        route
     }
 
-    /// Navigates to `next_route`, pushing the previous route onto the bounded history stack.
+    /// Synchronizes `release_update_snapshot` on the mounted [`AgentClientState`] with the active guest `app_version`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Guest application reference.
+    fn sync_effective_version_to_agent(&self) {
+        let ver: &str = self.get_app_version().trim().trim_start_matches('v');
+        let resolved: &str = if ver.is_empty() {
+            AGENT_CARGO_PKG_VERSION.trim_start_matches('v')
+        } else {
+            ver
+        };
+        let Self { agent_state, .. } = self;
+        if let Some(st) = agent_state.as_ref() {
+            let mut rel: ReleaseUpdateSnapshot = st.get_release_update_snapshot().get_untracked();
+            let _: &mut ReleaseUpdateSnapshot = rel
+                .set_current_version(resolved.to_string())
+                .set_latest_version(resolved.to_string())
+                .set_full_app_wasm_active(true);
+            let _: bool = st.get_release_update_snapshot().set(rel);
+        }
+    }
+
+    /// Navigates to `next_route` through the mounted [`AgentClientState`], falling back to local snapshot state when unmounted.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable guest application reference.
     /// - `&str` - Target view identifier.
     fn navigate_to(&mut self, next_route: &str) {
-        if next_route.is_empty() || self.get_state().get_active_route().as_str() == next_route {
+        let trimmed: &str = next_route.trim();
+        if trimmed.is_empty() {
             return;
         }
-        let previous: String = self.get_state().get_active_route().clone();
-        if !previous.is_empty() {
-            let stack: &mut Vec<String> = self.get_mut_state().get_mut_route_stack();
-            if stack.len() >= AGENT_HOT_SWAP_MAX_ROUTE_STACK {
-                let _: String = stack.remove(0);
+        let handled_live: bool = {
+            let Self { agent_state, .. } = self;
+            if let Some(st) = agent_state.as_ref() {
+                if st.get_active_plugin_view_id().get_untracked().as_str() != trimmed {
+                    st.select_plugin_view(trimmed);
+                }
+                true
+            } else {
+                false
             }
-            stack.push(previous);
+        };
+        if !handled_live {
+            if self.get_state().get_active_route().as_str() == trimmed {
+                return;
+            }
+            let previous: String = self.get_state().get_active_route().clone();
+            if !previous.is_empty() {
+                let stack: &mut Vec<String> = self.get_mut_state().get_mut_route_stack();
+                if stack.len() >= AGENT_HOT_SWAP_MAX_ROUTE_STACK {
+                    let _: String = stack.remove(0);
+                }
+                stack.push(previous);
+            }
+            let _: &mut AgentHotSwapStateV1 =
+                self.get_mut_state().set_active_route(trimmed.to_string());
         }
-        let _: &mut AgentHotSwapStateV1 = self
-            .get_mut_state()
-            .set_active_route(next_route.to_string());
         let _: &mut Self = self.set_dirty(true);
     }
 
-    /// Pops the top route from `route_stack` on System Back when non-empty.
+    /// Pops the top route from local fallback `route_stack` when no live `App` is mounted.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable guest application reference.
-    fn navigate_back(&mut self) {
+    fn navigate_back_fallback(&mut self) {
         if let Some(prev_route) = self.get_mut_state().get_mut_route_stack().pop() {
             let _: &mut AgentHotSwapStateV1 = self.get_mut_state().set_active_route(prev_route);
             let _: &mut Self = self.set_dirty(true);
         }
     }
-
-    /// Hit-tests sidebar navigation items at `pt` on desktop viewports.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Guest app reference.
-    /// - `Point` - Logical pointer position.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<&'static str>` - Matched view identifier when pointer falls inside a nav item.
-    #[must_use]
-    fn hit_test_nav_view(&self, pt: Point) -> Option<&'static str> {
-        if self.get_viewport_width() < AGENT_GUEST_UI_DESKTOP_BREAKPOINT {
-            return None;
-        }
-        if pt.get_x() > AGENT_GUEST_UI_SIDEBAR_WIDTH
-            || pt.get_y() < AGENT_GUEST_UI_TOPBAR_HEIGHT + 12.0
-        {
-            return None;
-        }
-        let rel_y: f32 = pt.get_y() - (AGENT_GUEST_UI_TOPBAR_HEIGHT + 12.0);
-        let idx: usize = (rel_y / 38.0) as usize;
-        AGENT_GUEST_NAV_VIEWS
-            .get(idx)
-            .map(|&(view_id, _): &(&'static str, &'static str)| view_id)
-    }
 }
 
 /// `GuestApp` ABI v2 lifecycle, event dispatch, stream reattachment, display-list rendering, and state handoff implementation for `AgentGuestApp`.
 impl GuestApp for AgentGuestApp {
-    /// Initializes `AgentGuestApp` from the host environment descriptor.
+    /// Initializes `AgentGuestApp` by mounting the full real `euv-agent` `App`, [`AgentClientState`], and `AgentWorkspaceRoot` from `GuestHostInit`.
     ///
     /// # Arguments
     ///
@@ -516,19 +512,27 @@ impl GuestApp for AgentGuestApp {
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready-to-render `euv-agent` guest application instance.
+    /// - `Self` - Ready-to-render real `euv-agent` guest application instance.
     fn init(init: GuestHostInit) -> Self {
         let mut state: AgentHotSwapStateV1 = AgentHotSwapStateV1::default();
         if !init.get_locale().is_empty() {
             let _: &mut AgentHotSwapStateV1 = state.set_locale(init.get_locale().clone());
         }
-        let version: String = if init.get_app_version().is_empty() {
-            env!("CARGO_PKG_VERSION").to_string()
+        let version: String = if init.get_app_version().trim().is_empty() {
+            AGENT_CARGO_PKG_VERSION.to_string()
         } else {
-            init.get_app_version().clone()
+            init.get_app_version().trim().to_string()
         };
-        let width: f32 = init.get_viewport_width().max(320.0);
-        let height: f32 = init.get_viewport_height().max(240.0);
+        let width: f32 = if init.get_viewport_width().is_finite() {
+            init.get_viewport_width().max(320.0)
+        } else {
+            APP_DEFAULT_WIDTH as f32
+        };
+        let height: f32 = if init.get_viewport_height().is_finite() {
+            init.get_viewport_height().max(240.0)
+        } else {
+            APP_DEFAULT_HEIGHT as f32
+        };
         let scale: f32 = if init.get_scale_factor().is_finite() && init.get_scale_factor() > 0.0 {
             init.get_scale_factor()
         } else {
@@ -536,7 +540,26 @@ impl GuestApp for AgentGuestApp {
         };
         let dark: bool = init.get_dark_mode();
         let now_ms: f64 = init.get_unix_time_ms() as f64;
-        Self {
+        let mut norm_init: GuestHostInit = init.clone();
+        let _: &mut GuestHostInit = norm_init
+            .set_viewport_width(width)
+            .set_viewport_height(height)
+            .set_scale_factor(scale)
+            .set_app_version(version.clone());
+        let (mounted_app, mounted_state): (Option<Box<App>>, Option<AgentClientState>) =
+            match create_agent_guest_app(&norm_init) {
+                Ok((real_app, real_state)) => {
+                    if let Some(loc) = AppLocale::from_tag_loose(state.get_locale().as_str()) {
+                        real_state.set_ui_locale(loc);
+                    }
+                    real_state.set_theme_mode_preference(ThemeModePreference::System, dark);
+                    (Some(Box::new(real_app)), Some(real_state))
+                }
+                Err(_) => (None, None),
+            };
+        let mut guest: Self = Self {
+            app: mounted_app,
+            agent_state: mounted_state,
             state,
             host_init: init,
             app_version: version,
@@ -551,10 +574,13 @@ impl GuestApp for AgentGuestApp {
             frame_count: 0,
             reattached_llm_chunks: 0,
             reattached_voice_events: 0,
-        }
+        };
+        guest.sync_effective_version_to_agent();
+        guest.sync_state_from_agent();
+        guest
     }
 
-    /// Processes a host window, system, stream, or custom event and marks the frame dirty when observable state changes.
+    /// Processes a host window, system, stream, or custom event directly through the mounted real `euv::App` and [`AgentClientState`].
     ///
     /// # Arguments
     ///
@@ -563,46 +589,66 @@ impl GuestApp for AgentGuestApp {
     fn handle_event(&mut self, event: GuestHostEvent) {
         let next_events: u64 = self.get_event_count().saturating_add(1);
         let _: &mut Self = self.set_event_count(next_events);
-        match event {
+        let mut force_dirty: bool = false;
+        match &event {
             GuestHostEvent::Window(win_ev) => match win_ev {
                 WindowEvent::Resized(_, width, height, scale) => {
-                    let next_w: f32 = (width as f32).max(1.0);
-                    let next_h: f32 = (height as f32).max(1.0);
-                    let next_scale: f32 = if scale.is_finite() && scale > 0.0 {
-                        scale
+                    let next_w: f32 = (*width as f32).max(1.0);
+                    let next_h: f32 = (*height as f32).max(1.0);
+                    let next_scale: f32 = if scale.is_finite() && *scale > 0.0 {
+                        *scale
                     } else {
                         1.0
                     };
                     let _: &mut Self = self
                         .set_viewport_width(next_w)
                         .set_viewport_height(next_h)
-                        .set_scale_factor(next_scale)
-                        .set_dirty(true);
-                }
-                WindowEvent::PointerDown(_, pointer) => {
-                    let ev_ptr: PointerEvent = pointer;
-                    if let Some(target_view) = self.hit_test_nav_view(ev_ptr.get_position()) {
-                        self.navigate_to(target_view);
-                    }
+                        .set_scale_factor(next_scale);
+                    force_dirty = true;
                 }
                 WindowEvent::RedrawRequested(_) => {
-                    let _: &mut Self = self.set_dirty(true);
+                    force_dirty = true;
                 }
                 _ => {}
             },
             GuestHostEvent::System(sys_ev) => match sys_ev {
                 SystemEvent::ThemeChanged(mode) => {
                     let is_dark: bool = matches!(mode, ThemeMode::Dark);
-                    let _: &mut Self = self.set_host_dark_mode(is_dark).set_dirty(true);
+                    let _: &mut Self = self.set_host_dark_mode(is_dark);
+                    {
+                        let Self { agent_state, .. } = self;
+                        if let Some(st) = agent_state.as_ref() {
+                            let pref: ThemeModePreference =
+                                st.get_theme().get_mode_preference().get_untracked();
+                            st.set_theme_mode_preference(pref, is_dark);
+                        }
+                    }
+                    force_dirty = true;
                 }
                 SystemEvent::LocaleChanged(locale) => {
                     if !locale.is_empty() {
-                        let _: &mut AgentHotSwapStateV1 = self.get_mut_state().set_locale(locale);
-                        let _: &mut Self = self.set_dirty(true);
+                        {
+                            let Self { agent_state, .. } = self;
+                            if let Some(st) = agent_state.as_ref()
+                                && let Some(loc) = AppLocale::from_tag_loose(locale.as_str())
+                            {
+                                st.set_ui_locale(loc);
+                            }
+                        }
+                        let _: &mut AgentHotSwapStateV1 =
+                            self.get_mut_state().set_locale(locale.clone());
+                        force_dirty = true;
                     }
                 }
                 SystemEvent::BackPressed => {
-                    self.navigate_back();
+                    let has_live_app: bool = {
+                        let Self { app, .. } = self;
+                        app.is_some()
+                    };
+                    if !has_live_app {
+                        self.navigate_back_fallback();
+                    }
+                    force_dirty = true;
                 }
                 SystemEvent::Resize {
                     width,
@@ -611,16 +657,16 @@ impl GuestApp for AgentGuestApp {
                 } => {
                     let next_w: f32 = width.max(1.0);
                     let next_h: f32 = height.max(1.0);
-                    let next_scale: f32 = if scale_factor.is_finite() && scale_factor > 0.0 {
-                        scale_factor
+                    let next_scale: f32 = if scale_factor.is_finite() && *scale_factor > 0.0 {
+                        *scale_factor
                     } else {
                         1.0
                     };
                     let _: &mut Self = self
                         .set_viewport_width(next_w)
                         .set_viewport_height(next_h)
-                        .set_scale_factor(next_scale)
-                        .set_dirty(true);
+                        .set_scale_factor(next_scale);
+                    force_dirty = true;
                 }
                 _ => {}
             },
@@ -628,100 +674,168 @@ impl GuestApp for AgentGuestApp {
                 request_id, done, ..
             } => {
                 let active_llm: u64 = self.get_state().get_active_llm_stream_id();
-                if active_llm != 0 && request_id == active_llm {
+                if active_llm != 0 && *request_id == active_llm {
                     let next_chunks: u64 = self.get_reattached_llm_chunks().saturating_add(1);
                     let _: &mut Self = self.set_reattached_llm_chunks(next_chunks);
-                    if done {
+                    if *done {
+                        {
+                            let Self { agent_state, .. } = self;
+                            if let Some(st) = agent_state.as_ref() {
+                                let _: bool = st.get_active_llm_stream_handle().set_if_changed(0);
+                            }
+                        }
                         let _: &mut AgentHotSwapStateV1 =
                             self.get_mut_state().set_active_llm_stream_id(0);
                     }
-                    let _: &mut Self = self.set_dirty(true);
+                    force_dirty = true;
                 }
             }
             GuestHostEvent::HttpError { request_id, .. } => {
                 let active_llm: u64 = self.get_state().get_active_llm_stream_id();
-                if active_llm != 0 && request_id == active_llm {
+                if active_llm != 0 && *request_id == active_llm {
+                    {
+                        let Self { agent_state, .. } = self;
+                        if let Some(st) = agent_state.as_ref() {
+                            let _: bool = st.get_active_llm_stream_handle().set_if_changed(0);
+                        }
+                    }
                     let _: &mut AgentHotSwapStateV1 =
                         self.get_mut_state().set_active_llm_stream_id(0);
-                    let _: &mut Self = self.set_dirty(true);
+                    force_dirty = true;
                 }
             }
             GuestHostEvent::AudioEvent { handle, .. } => {
                 let active_voice: u64 = self.get_state().get_active_voice_call_stream_id();
-                if active_voice != 0 && handle == active_voice {
+                if active_voice != 0 && *handle == active_voice {
                     let next_voice: u64 = self.get_reattached_voice_events().saturating_add(1);
-                    let _: &mut Self = self.set_reattached_voice_events(next_voice).set_dirty(true);
+                    let _: &mut Self = self.set_reattached_voice_events(next_voice);
+                    force_dirty = true;
                 }
             }
             GuestHostEvent::Custom { channel, payload } => {
                 if channel == AGENT_GUEST_CHANNEL_NAVIGATE {
-                    if let Ok(path) = from_utf8(&payload) {
+                    if let Ok(path) = from_utf8(payload) {
                         self.navigate_to(path);
+                        force_dirty = true;
                     }
-                } else if channel == AGENT_GUEST_CHANNEL_SELECT_THREAD {
-                    if let Ok(thread_id) = from_utf8(&payload) {
-                        let _: &mut AgentHotSwapStateV1 = self
-                            .get_mut_state()
-                            .set_active_thread_id(thread_id.to_string());
-                        let _: &mut Self = self.set_dirty(true);
+                } else {
+                    let Self {
+                        agent_state,
+                        state,
+                        host_dark_mode,
+                        ..
+                    } = self;
+                    if channel == AGENT_GUEST_CHANNEL_SELECT_THREAD {
+                        if let Ok(thread_id) = from_utf8(payload) {
+                            if let Some(st) = agent_state.as_ref() {
+                                let exists: bool = st.get_threads().get_untracked().iter().any(
+                                    |t: &AgentConversationThread| t.get_id().as_str() == thread_id,
+                                );
+                                if exists {
+                                    st.select_thread(thread_id);
+                                } else {
+                                    let _: bool = st
+                                        .get_active_thread_id()
+                                        .set_if_changed(thread_id.to_string());
+                                }
+                            }
+                            let _: &mut AgentHotSwapStateV1 =
+                                state.set_active_thread_id(thread_id.to_string());
+                            force_dirty = true;
+                        }
+                    } else if channel == AGENT_GUEST_CHANNEL_SET_DRAFT {
+                        if let Ok(draft) = from_utf8(payload) {
+                            if let Some(st) = agent_state.as_ref() {
+                                let _: bool =
+                                    st.get_composer_draft().set_if_changed(draft.to_string());
+                            }
+                            let _: &mut AgentHotSwapStateV1 =
+                                state.set_composer_draft(draft.to_string());
+                            force_dirty = true;
+                        }
+                    } else if channel == AGENT_GUEST_CHANNEL_SET_MODEL {
+                        if let Ok(model_id) = from_utf8(payload) {
+                            if let Some(st) = agent_state.as_ref()
+                                && !st.select_thread_model_profile(model_id)
+                            {
+                                let _: bool = st
+                                    .get_active_thread_model_profile_id()
+                                    .set_if_changed(model_id.to_string());
+                            }
+                            let _: &mut AgentHotSwapStateV1 =
+                                state.set_active_model_profile_id(model_id.to_string());
+                            force_dirty = true;
+                        }
+                    } else if channel == AGENT_GUEST_CHANNEL_LOCALE {
+                        if let Ok(tag) = from_utf8(payload)
+                            && !tag.is_empty()
+                        {
+                            if let Some(st) = agent_state.as_ref()
+                                && let Some(loc) = AppLocale::from_tag_loose(tag)
+                            {
+                                st.set_ui_locale(loc);
+                            }
+                            let _: &mut AgentHotSwapStateV1 = state.set_locale(tag.to_string());
+                            force_dirty = true;
+                        }
+                    } else if channel == AGENT_GUEST_CHANNEL_TOGGLE_THEME {
+                        let next_pref: u8 = if state.get_theme_mode_pref() == 1 {
+                            0
+                        } else {
+                            1
+                        };
+                        if let Some(st) = agent_state.as_ref() {
+                            let pref_enum: ThemeModePreference = if next_pref == 1 {
+                                ThemeModePreference::Dark
+                            } else {
+                                ThemeModePreference::Light
+                            };
+                            st.set_theme_mode_preference(pref_enum, *host_dark_mode);
+                        }
+                        let _: &mut AgentHotSwapStateV1 = state.set_theme_mode_pref(next_pref);
+                        force_dirty = true;
+                    } else if channel == AGENT_GUEST_CHANNEL_BIND_STREAMS && payload.len() == 16 {
+                        let llm_id: u64 = u64::from_le_bytes([
+                            payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
+                            payload[6], payload[7],
+                        ]);
+                        let voice_id: u64 = u64::from_le_bytes([
+                            payload[8],
+                            payload[9],
+                            payload[10],
+                            payload[11],
+                            payload[12],
+                            payload[13],
+                            payload[14],
+                            payload[15],
+                        ]);
+                        if let Some(st) = agent_state.as_ref() {
+                            let _: bool = st.get_active_llm_stream_handle().set_if_changed(llm_id);
+                            let _: bool = st
+                                .get_active_voice_call_stream_handle()
+                                .set_if_changed(voice_id);
+                        }
+                        let _: &mut AgentHotSwapStateV1 = state
+                            .set_active_llm_stream_id(llm_id)
+                            .set_active_voice_call_stream_id(voice_id);
+                        force_dirty = true;
                     }
-                } else if channel == AGENT_GUEST_CHANNEL_SET_DRAFT {
-                    if let Ok(draft) = from_utf8(&payload) {
-                        let _: &mut AgentHotSwapStateV1 =
-                            self.get_mut_state().set_composer_draft(draft.to_string());
-                        let _: &mut Self = self.set_dirty(true);
-                    }
-                } else if channel == AGENT_GUEST_CHANNEL_SET_MODEL {
-                    if let Ok(model_id) = from_utf8(&payload) {
-                        let _: &mut AgentHotSwapStateV1 = self
-                            .get_mut_state()
-                            .set_active_model_profile_id(model_id.to_string());
-                        let _: &mut Self = self.set_dirty(true);
-                    }
-                } else if channel == AGENT_GUEST_CHANNEL_LOCALE {
-                    if let Ok(tag) = from_utf8(&payload)
-                        && !tag.is_empty()
-                    {
-                        let _: &mut AgentHotSwapStateV1 =
-                            self.get_mut_state().set_locale(tag.to_string());
-                        let _: &mut Self = self.set_dirty(true);
-                    }
-                } else if channel == AGENT_GUEST_CHANNEL_TOGGLE_THEME {
-                    let next_pref: u8 = if self.get_state().get_theme_mode_pref() == 1 {
-                        0
-                    } else {
-                        1
-                    };
-                    let _: &mut AgentHotSwapStateV1 =
-                        self.get_mut_state().set_theme_mode_pref(next_pref);
-                    let _: &mut Self = self.set_dirty(true);
-                } else if channel == AGENT_GUEST_CHANNEL_BIND_STREAMS && payload.len() == 16 {
-                    let llm_id: u64 = u64::from_le_bytes([
-                        payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
-                        payload[6], payload[7],
-                    ]);
-                    let voice_id: u64 = u64::from_le_bytes([
-                        payload[8],
-                        payload[9],
-                        payload[10],
-                        payload[11],
-                        payload[12],
-                        payload[13],
-                        payload[14],
-                        payload[15],
-                    ]);
-                    let _: &mut AgentHotSwapStateV1 = self
-                        .get_mut_state()
-                        .set_active_llm_stream_id(llm_id)
-                        .set_active_voice_call_stream_id(voice_id);
-                    let _: &mut Self = self.set_dirty(true);
                 }
             }
             _ => {}
         }
+        let dispatched_dirty: bool = {
+            let Self { app, .. } = self;
+            app.as_mut()
+                .is_some_and(|real_app: &mut Box<App>| real_app.dispatch_guest_host_event(&event))
+        };
+        if force_dirty || dispatched_dirty {
+            let _: &mut Self = self.set_dirty(true);
+        }
+        self.sync_state_from_agent();
     }
 
-    /// Advances simulation clocks and reports whether a fresh frame render is needed.
+    /// Advances simulation clocks and reports whether the mounted real `App` requires a fresh frame render.
     ///
     /// # Arguments
     ///
@@ -740,14 +854,20 @@ impl GuestApp for AgentGuestApp {
         if now_ms.is_finite() {
             let _: &mut Self = self.set_now_ms(now_ms);
         }
-        if self.get_dirty() {
+        let app_needs_render: bool = {
+            let Self { app, .. } = self;
+            app.as_deref().is_some_and(|real_app: &App| {
+                real_app.has_active_animations() || real_app.has_pending_work()
+            })
+        };
+        if self.get_dirty() || app_needs_render {
             GuestTickOutcome::new(0, GUEST_TICK_FLAG_NEEDS_RENDER)
         } else {
             GuestTickOutcome::new(u32::MAX, 0)
         }
     }
 
-    /// Emits the complete zero-blur themed `euv-agent` shell `DisplayList` into `out` when dirty or resized.
+    /// Renders the real mounted `euv-agent` `App` into `out` via `App::render_guest_display_list` whenever dirty, resized, or animating.
     ///
     /// # Arguments
     ///
@@ -785,7 +905,13 @@ impl GuestApp for AgentGuestApp {
         let resized: bool = (self.get_viewport_width() - safe_w).abs() > 0.5
             || (self.get_viewport_height() - safe_h).abs() > 0.5
             || (self.get_scale_factor() - safe_scale).abs() > 0.01;
-        if !self.get_dirty() && !resized {
+        let app_pending: bool = {
+            let Self { app, .. } = self;
+            app.as_deref().is_some_and(|real_app: &App| {
+                real_app.has_active_animations() || real_app.has_pending_work()
+            })
+        };
+        if !self.get_dirty() && !resized && !app_pending {
             return false;
         }
         let _: &mut Self = self
@@ -795,143 +921,24 @@ impl GuestApp for AgentGuestApp {
             .set_dirty(false);
         let next_frames: u64 = self.get_frame_count().saturating_add(1);
         let _: &mut Self = self.set_frame_count(next_frames);
-        let tokens: ThemeTokens = self.get_state().resolve_tokens(self.get_host_dark_mode());
-        let palette: ThemePalette = tokens.get_palette();
-        let geometry: ThemeGeometry = tokens.get_geometry();
-        let border_w: f32 = geometry.get_border_width().max(1.0);
-        out.reset(Size::new(safe_w, safe_h), safe_scale);
-        out.push(DrawCommand::Clear(palette.get_background()));
-        out.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(0.0, 0.0, safe_w, AGENT_GUEST_UI_TOPBAR_HEIGHT),
-            color: palette.get_card(),
-            radius: CornerRadius::default(),
-            border: Border::new(border_w, palette.get_border()),
-        });
-        let ver_trimmed: &str = self.get_app_version().trim_start_matches('v');
-        let brand_title: String = format!("{AGENT_GUEST_UI_BRAND} · v{ver_trimmed}");
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(16.0, 14.0, (safe_w * 0.5).max(160.0), 24.0),
-            text: brand_title,
-            style: Self::make_text_style(16.0, FontWeight::SemiBold, palette.get_foreground()),
-        });
-        let badge_w: f32 = 196.0_f32.min((safe_w - 32.0).max(80.0));
-        let badge_x: f32 = (safe_w - badge_w - 16.0).max(16.0);
-        out.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(badge_x, 12.0, badge_w, 28.0),
-            color: palette.get_primary(),
-            radius: CornerRadius::all(14.0),
-            border: Border::default(),
-        });
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(badge_x + 10.0, 18.0, (badge_w - 20.0).max(40.0), 16.0),
-            text: AGENT_GUEST_UI_BADGE_ACTIVE.to_string(),
-            style: Self::make_text_style(
-                11.5,
-                FontWeight::SemiBold,
-                palette.get_primary_foreground(),
-            ),
-        });
-        let active_route: String = self.get_state().get_active_route().clone();
-        let desktop: bool = safe_w >= AGENT_GUEST_UI_DESKTOP_BREAKPOINT;
-        let content_x: f32 = if desktop {
-            out.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(
-                    0.0,
-                    AGENT_GUEST_UI_TOPBAR_HEIGHT,
-                    AGENT_GUEST_UI_SIDEBAR_WIDTH,
-                    (safe_h - AGENT_GUEST_UI_TOPBAR_HEIGHT).max(0.0),
-                ),
-                color: palette.get_card(),
-                radius: CornerRadius::default(),
-                border: Border::new(border_w, palette.get_border()),
-            });
-            for (idx, &(view_id, label)) in AGENT_GUEST_NAV_VIEWS.iter().enumerate() {
-                let item_y: f32 = AGENT_GUEST_UI_TOPBAR_HEIGHT + 12.0 + (idx as f32) * 38.0;
-                let selected: bool = view_id == active_route.as_str();
-                let item_bg: Color = if selected {
-                    palette.get_primary()
-                } else {
-                    palette.get_background()
-                };
-                let item_fg: Color = if selected {
-                    palette.get_primary_foreground()
-                } else {
-                    palette.get_foreground()
-                };
-                out.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(12.0, item_y, AGENT_GUEST_UI_SIDEBAR_WIDTH - 24.0, 32.0),
-                    color: item_bg,
-                    radius: CornerRadius::all(geometry.get_radius_md()),
-                    border: Border::new(border_w, palette.get_border()),
-                });
-                out.push(DrawCommand::TextRun {
-                    rect: Rect::new(
-                        22.0,
-                        item_y + 7.0,
-                        AGENT_GUEST_UI_SIDEBAR_WIDTH - 44.0,
-                        18.0,
-                    ),
-                    text: label.to_string(),
-                    style: Self::make_text_style(13.0, FontWeight::Medium, item_fg),
-                });
-            }
-            AGENT_GUEST_UI_SIDEBAR_WIDTH + 20.0
-        } else {
-            16.0
+        let rendered_dl: Option<DisplayList> = {
+            let Self { app, .. } = self;
+            app.as_mut().map(|real_app: &mut Box<App>| {
+                real_app
+                    .render_guest_display_list(Size::new(safe_w, safe_h), safe_scale)
+                    .clone()
+            })
         };
-        let card_w: f32 = (safe_w - content_x - 20.0).max(200.0);
-        let card_h: f32 = (safe_h - AGENT_GUEST_UI_TOPBAR_HEIGHT - 40.0).clamp(180.0, 340.0);
-        let card_y: f32 = AGENT_GUEST_UI_TOPBAR_HEIGHT + 20.0;
-        out.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(content_x, card_y, card_w, card_h),
-            color: palette.get_card(),
-            radius: CornerRadius::all(geometry.get_radius_lg()),
-            border: Border::new(border_w, palette.get_border()),
-        });
-        let heading: String = format!(
-            "{} ({})",
-            Self::route_display_label(&active_route),
-            active_route
-        );
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(content_x + 20.0, card_y + 20.0, card_w - 40.0, 26.0),
-            text: heading,
-            style: Self::make_text_style(20.0, FontWeight::Bold, palette.get_foreground()),
-        });
-        let session_line: String = format!(
-            "Thread: {} · Model: {} · Locale: {} · Stack: {}",
-            self.get_state().get_active_thread_id(),
-            self.get_state().get_active_model_profile_id(),
-            self.get_state().get_locale(),
-            self.get_state().get_route_stack().len(),
-        );
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(content_x + 20.0, card_y + 58.0, card_w - 40.0, 22.0),
-            text: session_line,
-            style: Self::make_text_style(13.5, FontWeight::Normal, palette.get_muted_foreground()),
-        });
-        let stream_line: String = format!(
-            "LLM Stream: {} ({} chunks) · Voice Stream: {} ({} events)",
-            self.get_state().get_active_llm_stream_id(),
-            self.get_reattached_llm_chunks(),
-            self.get_state().get_active_voice_call_stream_id(),
-            self.get_reattached_voice_events(),
-        );
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(content_x + 20.0, card_y + 90.0, card_w - 40.0, 22.0),
-            text: stream_line,
-            style: Self::make_text_style(13.0, FontWeight::Medium, palette.get_foreground()),
-        });
-        let draft_line: String = format!("Draft: {}", self.get_state().get_composer_draft());
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(content_x + 20.0, card_y + 122.0, card_w - 40.0, 22.0),
-            text: draft_line,
-            style: Self::make_text_style(13.0, FontWeight::Normal, palette.get_foreground()),
-        });
+        if let Some(real_dl) = rendered_dl {
+            *out = real_dl;
+        } else {
+            out.reset(Size::new(safe_w, safe_h), safe_scale);
+        }
+        self.sync_state_from_agent();
         true
     }
 
-    /// Captures the live `AgentHotSwapStateV1` inside a versioned `GuestSwapEnvelope`.
+    /// Captures the live `AgentHotSwapStateV1` from the mounted [`AgentClientState`] inside a versioned `GuestSwapEnvelope`.
     ///
     /// # Arguments
     ///
@@ -941,10 +948,24 @@ impl GuestApp for AgentGuestApp {
     ///
     /// - `GuestSwapEnvelope` - Serialized state handoff envelope.
     fn snapshot_state(&self) -> GuestSwapEnvelope {
-        self.get_state().to_swap_envelope(self.get_app_version())
+        let fallback_locale: String = self.get_state().get_locale().clone();
+        let Self { agent_state, .. } = self;
+        let live_snap: AgentHotSwapStateV1 = match agent_state.as_ref() {
+            Some(st) => {
+                let mut captured: AgentHotSwapStateV1 = st.capture_hot_swap_state();
+                if AppLocale::from_tag_loose(&fallback_locale).is_none()
+                    && !fallback_locale.is_empty()
+                {
+                    let _: &mut AgentHotSwapStateV1 = captured.set_locale(fallback_locale);
+                }
+                captured
+            }
+            None => self.get_state().clone(),
+        };
+        live_snap.to_swap_envelope(self.get_app_version())
     }
 
-    /// Restores a previously captured `GuestSwapEnvelope` into this guest application instance.
+    /// Restores a previously captured `GuestSwapEnvelope` directly into the mounted real [`AgentClientState`].
     ///
     /// # Arguments
     ///
@@ -956,7 +977,14 @@ impl GuestApp for AgentGuestApp {
     /// - `Result<(), GuestAbiError>` - `Ok(())` when restored cleanly, or validation error.
     fn restore_state(&mut self, envelope: GuestSwapEnvelope) -> Result<(), GuestAbiError> {
         let restored: AgentHotSwapStateV1 = AgentHotSwapStateV1::from_swap_envelope(&envelope)?;
+        {
+            let Self { agent_state, .. } = self;
+            if let Some(st) = agent_state.as_ref() {
+                st.apply_hot_swap_state(&restored);
+            }
+        }
         let _: &mut Self = self.set_state(restored).set_dirty(true);
+        self.sync_effective_version_to_agent();
         Ok(())
     }
 }
