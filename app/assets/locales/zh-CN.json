@@ -76,7 +76,7 @@
   "chat.btn_stop": "停止",
   "chat.btn_attach": "附件",
   "chat.btn_export": "导出",
-  "composer.placeholder": "输入消息或 /命令（/yolo、/mode、/model set、/plugins、/memory、/deepsearch、/help）...",
+  "composer.placeholder": "输入消息或 /命令 (/yolo, /mode, /model set, /plugins, /memory, /deepsearch, /help)...",
   "composer.dictate": "语音输入",
   "composer.recording": "正在聆听…松手停止",
   "composer.transcribing": "正在转写…",
