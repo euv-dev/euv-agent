@@ -908,8 +908,8 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let target_wrap_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(140.0))
-        Width::Min(Length::Number(140.0))
+        Flex::Basis(Length::Number(120.0))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
@@ -922,8 +922,8 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let approval_wrap_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(180.0))
-        Width::Min(Length::Number(180.0))
+        Flex::Basis(Length::Number(150.0))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
@@ -969,7 +969,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let policy_right_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(240.0))
+        Flex::Basis(Length::Number(180.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
@@ -1189,10 +1189,11 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     };
     let stream_actions_host_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
     };
     let stream_actions_host: NodeId = view! {
         row {
@@ -1230,7 +1231,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let search_wrap_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Flex::Basis(Length::Number(220.0))
+        Flex::Basis(Length::Number(160.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
     };
@@ -1578,15 +1579,19 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
     let handle_rec_vis: SceneHandle = ctx.get_scene().clone();
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let st_rec_motion: AgentClientState = state.clone();
+        let prev_show_rec: Cell<bool> = Cell::new(init_has_term_recovery);
         let _: Effect = Effect::new(move || {
             let show_rec: bool = !recovered_terms_sig.get().is_empty();
-            let reduced: bool = st_rec_motion.get_reduced_motion().get_untracked();
+            if prev_show_rec.replace(show_rec) == show_rec {
+                return;
+            }
+            let reduced: bool = is_app_reduced_motion(&st_rec_motion);
             handle_rec_vis.with_write(
                 |tree: &mut SceneTree| {
                     if show_rec {
                         animate_reveal_section(tree, term_recovery_host, reduced);
                     } else {
-                        animate_reveal_exit(tree, term_recovery_host, reduced);
+                        animate_reveal_exit(tree, term_recovery_host, true);
                     }
                 },
                 (),

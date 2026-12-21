@@ -325,6 +325,31 @@ pub(crate) fn resolve_accessible_user_home(user_home: Option<PathBuf>) -> Option
     }
 }
 
+/// Resolves the canonical persistent directory used for built-in release downloads and Full-App `.wasm` hot-updates.
+///
+/// Honors `EUV_UPDATES_DIR` (exported by Android `<filesDir>/euv-updates` and iOS `Library/Application Support/euv-updates` before Rust boot) so cold-start restoration always reads the exact directory where updates were staged; falls back to `<fallback_data_dir>/updates` when unset.
+///
+/// # Arguments
+///
+/// - `&Path` - Fallback agent data directory (`~/.euv-agent` or isolated test directory).
+///
+/// # Returns
+///
+/// - `PathBuf` - Unified persistent updates directory path.
+#[must_use]
+pub(crate) fn resolve_agent_updates_dir(fallback_data_dir: &Path) -> PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(raw_dir) = env::var_os(ENV_VAR_EUV_UPDATES_DIR) {
+            let trimmed: String = raw_dir.to_string_lossy().trim().to_string();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed);
+            }
+        }
+    }
+    fallback_data_dir.join(UPDATER_DOWNLOAD_SUBDIR)
+}
+
 /// Returns the current Unix epoch timestamp in milliseconds across native, browser, and `guest-wasm` targets.
 ///
 /// # Returns

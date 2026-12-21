@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "Kein konfiguriertes Modellprofil für die Sub-Agent-Ausführung verfügbar.",
   "runtime_err.subagent_not_found": "Sub-Agent-Profil nicht gefunden.",
   "history.expand_subagents": "{count} Sub-Agent-Threads ausklappen",
-  "history.collapse_subagents": "{count} Sub-Agent-Threads einklappen"
+  "history.collapse_subagents": "{count} Sub-Agent-Threads einklappen",
+  "chat.a11y_composer_dock": "Chat-Eingabeleiste",
+  "shell.btn_dismiss_export": "Exporthinweis schließen",
+  "shell.a11y_duo_rail_divider": "Hardware-Streifen-Trennlinie"
 }

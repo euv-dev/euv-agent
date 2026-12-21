@@ -49,6 +49,8 @@ class MobileHostScriptsTests(unittest.TestCase):
             '"XDG_CONFIG_HOME"',
             '"EUV_AGENT_DATA_DIR"',
             '"EUV_AGENT_APP_FILES_DIR"',
+            '"EUV_UPDATES_DIR"',
+            'File updatesDir = new File(appFiles, "euv-updates");',
             '"EUV_AGENT_HOME"',
             '"HOME"',
             "dispatchSystemLifecycleSync(5)",
@@ -67,6 +69,7 @@ class MobileHostScriptsTests(unittest.TestCase):
         ):
             self.assertIn(token, android_src, f"missing {token!r} in build-android-apk.py")
         self.assertNotIn("public static boolean httpDownload(", android_src)
+        self.assertNotIn('new File(cacheDir, "euv-updates")', android_src)
         for token in (
             '"EUV_BUILD_VERSION": version',
             '"TMPDIR"',
@@ -181,6 +184,9 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn('Os.setenv("TMPDIR", cacheDir.getAbsolutePath(), true);', activity)
             self.assertIn('Os.setenv("EUV_AGENT_DATA_DIR", dataDir.getAbsolutePath(), true);', activity)
             self.assertIn('Os.setenv("EUV_AGENT_APP_FILES_DIR", appFilesDir, true);', activity)
+            self.assertIn('File updatesDir = new File(appFiles, "euv-updates");', activity)
+            self.assertIn('Os.setenv("EUV_UPDATES_DIR", updatesDir.getAbsolutePath(), true);', activity)
+            self.assertNotIn('new File(cacheDir, "euv-updates")', activity)
             self.assertIn("if (hasPersistentStorageAccess() && canAccessAndWritePersistentDir(dataDir))", activity)
             self.assertIn("if (target.exists() && target.isFile() && target.length() > 0L)", activity)
             self.assertIn("pendingImeShowRunnable", activity)

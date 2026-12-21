@@ -1,5 +1,47 @@
 use super::*;
 
+/// Embedded official `vscode-icons` bundle accessors for [`AgentEmbeddedVscodeIconsBundle`].
+impl AgentEmbeddedVscodeIconsBundle {
+    /// Decodes the compiled-in `vscode-icons` binary bundle rooted at `cache_root`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Cache root directory anchoring relative SVG icon paths.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Decoded embedded bundle, or `None` when the payload is malformed.
+    #[must_use]
+    pub fn decode_into(cache_root: &Path) -> Option<Self> {
+        agent_decode_embedded_vscode_icons_bundle_into(cache_root)
+    }
+
+    /// Returns the process-wide lazily decoded embedded `vscode-icons` bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static Self` - Shared decoded bundle reference.
+    #[must_use]
+    pub fn shared() -> &'static Self {
+        agent_embedded_vscode_icons_bundle()
+    }
+
+    /// Lazily writes a single resolved SVG icon from `&Self` to `svg_path` on native targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Decoded embedded bundle reference.
+    /// - `&Path` - Resolved destination `.svg` icon path.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the SVG file is materialized on disk.
+    #[must_use]
+    pub fn materialize_icon(&self, svg_path: &Path) -> bool {
+        materialize_vscode_icon_from_bundle(self, svg_path)
+    }
+}
+
 /// Fluent prop setters and declarative rendering for [`CodeTreePane`].
 impl CodeTreePane {
     /// Binds the shared [`AgentClientState`] prop fluently for declarative `view!` mounting.

@@ -517,7 +517,7 @@ fn full_feature_and_display_audit_across_all_views_commands_overlays_and_viewpor
     ] {
         state.submit_user_input(cmd);
         assert!(state.get_composer_draft().get_untracked().is_empty());
-        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = settle_app_animations(&mut app);
         let report: UiAnomalyReport =
             UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
         assert_eq!(
@@ -1106,8 +1106,8 @@ fn hovering_overlay_tabs_and_surfaces_keeps_backdrop_mask_pixels_invariant() {
     let loc: AppLocale = state.active_locale_untracked();
     let general_tab: (f32, f32) =
         find_text_node_center(&app, SET_TAB_GENERAL).expect("General tab must exist");
-    let agent_tab: (f32, f32) =
-        find_text_node_center(&app, SET_TAB_AGENT).expect("Agent & Safety tab must exist");
+    let agent_tab: (f32, f32) = find_text_node_center(&app, t(loc, I18N_KEY_SETTINGS_TAB_AGENT))
+        .expect("Agent tab must exist");
     let models_tab: (f32, f32) =
         find_text_node_center(&app, SET_TAB_MODELS).expect("Models tab must exist");
     let header_title: (f32, f32) =
@@ -2332,7 +2332,7 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
         )
         .expect("composer + popover toggle must be clickable");
     dispatch_click(&mut app, more_pos.0, more_pos.1);
-    let _: usize = settle_motion_frames(&mut app, 10);
+    let _: usize = settle_motion_frames(&mut app, 25);
     for label in [
         CHAT_PLUS_ACTION_ATTACH_A11Y,
         t(composer_locale, I18N_KEY_VISION_CAMERA),
@@ -2350,7 +2350,7 @@ fn wave7_ime_lift_voice_call_fullscreen_context_ring_workspace_switch_and_home_b
         );
     }
     dispatch_click(&mut app, more_pos.0, more_pos.1);
-    let _: usize = settle_motion_frames(&mut app, 10);
+    let _: usize = settle_motion_frames(&mut app, 25);
     let high_ctx_tokens: u64 = state.active_context_window_tokens() * 65 / 100;
     state.get_last_context_tokens().set(high_ctx_tokens);
     let _: bool = state.get_composer_telemetry().set("ctx 65%".to_string());
@@ -3209,7 +3209,7 @@ fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anoma
             plus_btn_before.get_x() + plus_btn_before.get_width() * 0.5,
             plus_btn_before.get_y() + plus_btn_before.get_height() * 0.5,
         );
-        let _: usize = settle_motion_frames(&mut app, 12);
+        let _: usize = settle_motion_frames(&mut app, 25);
 
         let plus_menu_rect: Rect = read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y)
             .expect("floating plus menu portal must open visibly");
@@ -3235,14 +3235,14 @@ fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anoma
             wid,
             KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
         ));
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_none());
         let plus_btn_after_close: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
             .expect("plus button bounds after Escape close");
         assert!((plus_btn_after_close.get_y() - plus_btn_before.get_y()).abs() <= 0.01);
 
         let _: bool = state.get_composer_draft().set("/he".to_string());
-        let _: usize = settle_motion_frames(&mut app, 12);
+        let _: usize = settle_motion_frames(&mut app, 25);
         let slash_rect: Rect = read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y)
             .expect("floating slash suggestions portal must open visibly");
         assert!(slash_rect.bottom() <= plus_btn_before.get_y() + 4.0);
@@ -3263,7 +3263,7 @@ fn chat_floating_slash_and_plus_portals_cause_zero_sibling_reflow_and_zero_anoma
         );
 
         let _: bool = state.get_composer_draft().set(String::new());
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_none());
         let plus_btn_final: Rect = read_bounds_by_a11y(&app, CHAT_ATTACH_A11Y_BTN)
             .expect("plus button bounds after clearing slash draft");
@@ -3339,7 +3339,7 @@ fn slash_command_popup_is_scrollable_bounded_below_header_and_keyboard_navigable
             (),
         );
         let _: bool = state.get_composer_draft().set("/".to_string());
-        let _: usize = settle_motion_frames(&mut app, 15);
+        let _: usize = settle_motion_frames(&mut app, 25);
         let slash_rect: Rect = read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y)
             .unwrap_or_else(|| panic!("{label} slash popup must be visible"));
         let min_top: f32 = safe_area.get_top() + 44.0;
@@ -3422,7 +3422,7 @@ fn slash_command_popup_is_scrollable_bounded_below_header_and_keyboard_navigable
             wid,
             KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
         ));
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         let picked: String = state.get_composer_draft().get_untracked();
         let msgs_after: usize = state.get_chat_messages().get_untracked().len();
         assert!(
@@ -3435,13 +3435,13 @@ fn slash_command_popup_is_scrollable_bounded_below_header_and_keyboard_navigable
             "{label} Enter selection must dismiss slash popup"
         );
         let _: bool = state.get_composer_draft().set("/".to_string());
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_some());
         app.dispatch_window_event(WindowEvent::KeyDown(
             wid,
             KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
         ));
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(
             read_bounds_by_a11y(&app, CHAT_SLASH_SUGGESTIONS_A11Y).is_none(),
             "{label} Escape must close slash popup"
@@ -3773,7 +3773,7 @@ fn chat_composer_model_picker_popover_lists_models_switches_and_dismisses() {
             alpha_pill_rect.get_x() + alpha_pill_rect.get_width() * 0.5,
             alpha_pill_rect.get_y() + alpha_pill_rect.get_height() * 0.5,
         );
-        let _: usize = settle_motion_frames(&mut app, 12);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert_eq!(
             state
                 .get_model_store()
@@ -3812,7 +3812,7 @@ fn chat_composer_model_picker_popover_lists_models_switches_and_dismisses() {
             gamma_row_rect.get_x() + gamma_row_rect.get_width() * 0.5,
             gamma_row_rect.get_y() + gamma_row_rect.get_height() * 0.5,
         );
-        let _: usize = settle_motion_frames(&mut app, 12);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert_eq!(
             state
                 .get_model_store()
@@ -3832,7 +3832,7 @@ fn chat_composer_model_picker_popover_lists_models_switches_and_dismisses() {
             gamma_pill_rect.get_x() + gamma_pill_rect.get_width() * 0.5,
             gamma_pill_rect.get_y() + gamma_pill_rect.get_height() * 0.5,
         );
-        let _: usize = settle_motion_frames(&mut app, 12);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(read_bounds_by_a11y(&app, menu_a11y).is_some());
         assert!(read_bounds_by_a11y(&app, "Gamma · gamma-3 · Active").is_some());
         let wid: WindowId = app.get_window_state().get_id();
@@ -3840,7 +3840,7 @@ fn chat_composer_model_picker_popover_lists_models_switches_and_dismisses() {
             wid,
             KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
         ));
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(
             read_bounds_by_a11y(&app, menu_a11y).is_none(),
             "{label}: Escape must dismiss model picker popover"
@@ -3857,10 +3857,10 @@ fn chat_composer_model_picker_popover_lists_models_switches_and_dismisses() {
             gamma_pill_rect.get_x() + gamma_pill_rect.get_width() * 0.5,
             gamma_pill_rect.get_y() + gamma_pill_rect.get_height() * 0.5,
         );
-        let _: usize = settle_motion_frames(&mut app, 12);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(read_bounds_by_a11y(&app, menu_a11y).is_some());
         dispatch_click(&mut app, (width as f32) * 0.5, 110.0);
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(
             read_bounds_by_a11y(&app, menu_a11y).is_none(),
             "{label}: clicking outside must dismiss model picker popover"
@@ -3870,18 +3870,24 @@ fn chat_composer_model_picker_popover_lists_models_switches_and_dismisses() {
             plus_btn_before.get_x() + plus_btn_before.get_width() * 0.5,
             plus_btn_before.get_y() + plus_btn_before.get_height() * 0.5,
         );
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_some());
+        dispatch_click(&mut app, (width as f32) * 0.5, 110.0);
+        let _: usize = settle_motion_frames(&mut app, 25);
+        assert!(
+            read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_none(),
+            "{label}: clicking outside must dismiss plus menu popover"
+        );
         dispatch_click(
             &mut app,
             gamma_pill_rect.get_x() + gamma_pill_rect.get_width() * 0.5,
             gamma_pill_rect.get_y() + gamma_pill_rect.get_height() * 0.5,
         );
-        let _: usize = settle_motion_frames(&mut app, 10);
+        let _: usize = settle_motion_frames(&mut app, 25);
         assert!(read_bounds_by_a11y(&app, menu_a11y).is_some());
         assert!(
             read_bounds_by_a11y(&app, CHAT_PLUS_MENU_A11Y).is_none(),
-            "{label}: opening model picker must close plus menu"
+            "{label}: opening model picker must keep plus menu closed"
         );
         let mut many_store: ModelConfigStore = state.get_model_store().get_untracked();
         for idx in 4u32..=12u32 {

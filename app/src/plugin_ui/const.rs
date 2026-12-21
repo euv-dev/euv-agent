@@ -200,6 +200,6 @@ pub(crate) const EB_NAME_PLUGIN_VIEW: &str = "plugin-view";
 pub(crate) const EB_NAME_DYNAMIC_PLUGIN_VIEW: &str = "dynamic-plugin-view";
 /// Error boundary identifier isolating the Voice Studio workbench subtree.
 pub(crate) const EB_NAME_VOICE_STUDIO: &str = "voice-studio";
-#[cfg(target_os = "macos")]
+/// macOS System Settings deep link opening Privacy & Accessibility permissions.
 pub(crate) const PUI_CU_MACOS_A11Y_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";

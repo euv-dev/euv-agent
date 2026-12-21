@@ -320,7 +320,8 @@ fn mount_scheme_swatch_card(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(112.0))
-        Width::Min(Length::Number(104.0))
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
@@ -1396,7 +1397,7 @@ fn settings_pair_row_styles(min_px: f32) -> (Style, Style) {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(min_px))
-        Width::Min(Length::Number(min_px))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
@@ -1791,7 +1792,7 @@ fn mount_agent_safety_tab(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(SET_AGENT_NUM_FIELD_MIN_PX))
-        Width::Min(Length::Number(SET_AGENT_NUM_FIELD_MIN_PX))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
@@ -3199,10 +3200,11 @@ fn build_subagent_pairing_body(
         Text::Size(Length::Number(13.0))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
+        Text::Overflow(TextOverflow::Wrap)
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(0.0))
-        Width::Min(Length::Number(140.0))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
     };
     let title_text: String = t(loc, I18N_KEY_SETTINGS_PAIRING_TITLE).to_string();
@@ -3569,7 +3571,7 @@ fn mount_persistent_storage_card(state: &AgentClientState, tokens: ThemeTokens) 
         };
         let mut action_nodes: Vec<NodeId> = Vec::new();
         let show_grant: bool = !survives
-            && (PlatformKind::current() == PlatformKind::Android
+            && (Context::current().get_platform() == PlatformKind::Android
                 || st_card.active_device_platform() == DevicePlatform::Android);
         if show_grant {
             let st_grant: AgentClientState = st_card.clone();
@@ -4906,7 +4908,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
             Flex::Basis(Length::Number(0.0))
-            Width::Min(Length::Number(SET_PAIR_FIELD_MIN_PX))
+            Width::Min(Length::Number(0.0))
             Width::Max(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
             Flex::Wrap(FlexWrap::Wrap)
@@ -6296,12 +6298,13 @@ fn mount_extensions_sync_tab(state: &AgentClientState, tokens: ThemeTokens) -> N
         }
     };
     let host_btns_style: Style = style! {
-        Width::Size(Length::FitContent)
+        Width::Max(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_SM))
-        Flex::Shrink(FlexFactor::None)
+        Flex::Shrink(FlexFactor::One)
     };
     let host_btns_row: NodeId = view! {
         row {
@@ -6758,11 +6761,12 @@ where
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
+    let tab_min_w: f32 = if is_compact { 72.0 } else { 0.0 };
     let tab_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(0.0))
-        Width::Min(Length::Number(0.0))
+        Width::Min(Length::Number(tab_min_w))
         Height::Size(Length::Number(height_px))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Stretch)
@@ -7035,7 +7039,9 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cur_vp: WorkspaceViewportMode = vp_sig.get();
         let is_desktop: bool = cur_vp == WorkspaceViewportMode::Desktop;
-        let is_compact: bool = cur_vp == WorkspaceViewportMode::Mobile;
+        let cur_vp_w: f32 = Context::current().get_viewport_size().get().get_width();
+        let is_narrow_mobile: bool = cur_vp == WorkspaceViewportMode::Mobile && cur_vp_w < 360.0;
+        let is_compact: bool = is_narrow_mobile;
         let st_tabs: AgentClientState = st_layout.clone();
         let prev_tab: Cell<usize> = Cell::new(active_tab.get_untracked());
         let build_tab_body = move || -> Vec<NodeId> {
@@ -7074,19 +7080,19 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let cur_loc: AppLocale = nav_loc_sig.get();
             let current_idx: usize = active_tab.get();
-            let categories: [(&'static str, &'static str); 3] = [
-                (t(cur_loc, I18N_KEY_SETTINGS_TAB_GENERAL), SET_TAB_GENERAL),
-                (t(cur_loc, I18N_KEY_SETTINGS_TAB_MODELS), SET_TAB_MODELS),
-                (t(cur_loc, I18N_KEY_SETTINGS_TAB_AGENT), SET_TAB_AGENT),
+            let categories: [&'static str; 3] = [
+                t(cur_loc, I18N_KEY_SETTINGS_TAB_GENERAL),
+                t(cur_loc, I18N_KEY_SETTINGS_TAB_MODELS),
+                t(cur_loc, I18N_KEY_SETTINGS_TAB_AGENT),
             ];
             let mut btns: Vec<NodeId> = Vec::with_capacity(categories.len());
-            for (idx, (lbl, a11y_lbl)) in categories.iter().enumerate() {
+            for (idx, lbl) in categories.iter().copied().enumerate() {
                 let on_pick = move |_: &Event| {
                     let _: bool = active_tab.set_if_changed(idx);
                 };
                 btns.push(mount_settings_category_btn(
                     lbl,
-                    a11y_lbl,
+                    lbl,
                     current_idx == idx,
                     is_desktop,
                     is_compact,
@@ -7150,15 +7156,29 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 }
             }];
         }
-        let mobile_tab_bar_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(SET_NAV_PILL_MOBILE_H_PX + 2.0))
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::NoWrap)
-            Flex::AlignItems(AlignItems::Stretch)
-            Space::Gap(Length::Number(4.0))
-            Layout::Overflow(Overflow::Hidden)
-            Flex::Shrink(FlexFactor::None)
+        let mobile_tab_bar_style: Style = if is_narrow_mobile {
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(SET_NAV_PILL_MOBILE_H_PX + 2.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::NoWrap)
+                Flex::AlignItems(AlignItems::Stretch)
+                Space::Gap(Length::Number(4.0))
+                Layout::Overflow(Overflow::Scroll)
+                Interact::StopScroll(Toggle::On)
+                Flex::Shrink(FlexFactor::None)
+            }
+        } else {
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(SET_NAV_PILL_MOBILE_H_PX + 2.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::NoWrap)
+                Flex::AlignItems(AlignItems::Stretch)
+                Space::Gap(Length::Number(4.0))
+                Layout::Overflow(Overflow::Hidden)
+                Flex::Shrink(FlexFactor::None)
+            }
         };
         let tab_divider_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -7193,17 +7213,31 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             Layout::Overflow(Overflow::Hidden)
         };
         let mobile_tab_loc: AppLocale = st_layout.active_locale_untracked();
+        let tab_bar_node: NodeId = if is_narrow_mobile {
+            view! {
+                scroll {
+                    style: mobile_tab_bar_style
+                    role: A11yRole::TabList
+                    a11y_label: t(mobile_tab_loc, I18N_KEY_SETTINGS_A11Y_TAB_BAR).to_string()
+                    bind_children: build_category_nav
+                }
+            }
+        } else {
+            view! {
+                row {
+                    style: mobile_tab_bar_style
+                    role: A11yRole::TabList
+                    a11y_label: t(mobile_tab_loc, I18N_KEY_SETTINGS_A11Y_TAB_BAR).to_string()
+                    bind_children: build_category_nav
+                }
+            }
+        };
         vec![view! {
             column {
                 style: mobile_col_style
                 column {
                     style: tab_header_col_style
-                    row {
-                        style: mobile_tab_bar_style
-                        role: A11yRole::TabList
-                        a11y_label: t(mobile_tab_loc, I18N_KEY_SETTINGS_A11Y_TAB_BAR).to_string()
-                        bind_children: build_category_nav
-                    }
+                    { tab_bar_node }
                     view {
                         style: tab_divider_style
                     }

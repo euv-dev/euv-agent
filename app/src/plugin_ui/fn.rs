@@ -608,8 +608,10 @@ fn mount_voice_model_card(
     };
     let desc_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Text::Size(Length::Number(12.0))
         Text::Color(pal.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
     };
     let left_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
@@ -619,7 +621,7 @@ fn mount_voice_model_card(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(120.0))
-        Width::Min(Length::Number(120.0))
+        Width::Min(Length::Number(0.0))
     };
     let top_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -1497,7 +1499,9 @@ fn mount_minimal_memory_view(
     );
     let hdr_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
@@ -2447,36 +2451,31 @@ fn mount_minimal_computer_use_view(
             on_click: on_fg_tree
         }
     };
-    let quick_actions: NodeId = {
-        #[cfg(target_os = "macos")]
-        {
-            let st_perm: AgentClientState = state.clone();
-            let perm_btn: NodeId = view! {
-                EuvButton {
-                    label: t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_A11Y_SETTINGS).to_string()
-                    tokens: live_tok
-                    outline()
-                    small()
-                    on_click: move |_: &Event| {
-                        let _: Result<(), String> = st_perm.open_external_url(PUI_CU_MACOS_A11Y_URL);
-                    }
-                }
-            };
-            view! {
-                EuvActionRow {
-                    { apps_btn }
-                    { tree_btn }
-                    { perm_btn }
+    let quick_actions: NodeId = if Context::current().get_platform() == PlatformKind::MacOs {
+        let st_perm: AgentClientState = state.clone();
+        let perm_btn: NodeId = view! {
+            EuvButton {
+                label: t(cu_loc, I18N_KEY_WORKBENCH_COMPUTER_USE_A11Y_SETTINGS).to_string()
+                tokens: live_tok
+                outline()
+                small()
+                on_click: move |_: &Event| {
+                    let _: Result<(), String> = st_perm.open_external_url(PUI_CU_MACOS_A11Y_URL);
                 }
             }
+        };
+        view! {
+            EuvActionRow {
+                { apps_btn }
+                { tree_btn }
+                { perm_btn }
+            }
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            view! {
-                EuvActionRow {
-                    { apps_btn }
-                    { tree_btn }
-                }
+    } else {
+        view! {
+            EuvActionRow {
+                { apps_btn }
+                { tree_btn }
             }
         }
     };

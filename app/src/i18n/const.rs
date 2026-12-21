@@ -4557,6 +4557,8 @@ pub const I18N_KEY_CHAT_A11Y_VOICE_CALL_BTN: &str = "chat.a11y_voice_call_btn";
 
 /// Translation catalog key for `chat.a11y_composer_toolbar`.
 pub const I18N_KEY_CHAT_A11Y_COMPOSER_TOOLBAR: &str = "chat.a11y_composer_toolbar";
+/// Translation catalog key for `chat.a11y_composer_dock`.
+pub const I18N_KEY_CHAT_A11Y_COMPOSER_DOCK: &str = "chat.a11y_composer_dock";
 
 /// Translation catalog key for `chat.a11y_run_details_toggle`.
 pub const I18N_KEY_CHAT_A11Y_RUN_DETAILS_TOGGLE: &str = "chat.a11y_run_details_toggle";
@@ -4732,6 +4734,10 @@ pub const I18N_KEY_SHELL_A11Y_BOTTOM_SHEET_HANDLE: &str = "shell.a11y_bottom_she
 
 /// Translation catalog key for `shell.a11y_overflow_menu`.
 pub const I18N_KEY_SHELL_A11Y_OVERFLOW_MENU: &str = "shell.a11y_overflow_menu";
+/// Translation catalog key for `shell.btn_dismiss_export`.
+pub const I18N_KEY_SHELL_BTN_DISMISS_EXPORT: &str = "shell.btn_dismiss_export";
+/// Translation catalog key for `shell.a11y_duo_rail_divider`.
+pub const I18N_KEY_SHELL_A11Y_DUO_RAIL_DIVIDER: &str = "shell.a11y_duo_rail_divider";
 
 /// Translation catalog key for `shell.a11y_gutter_resize`.
 pub const I18N_KEY_SHELL_A11Y_GUTTER_RESIZE: &str = "shell.a11y_gutter_resize";

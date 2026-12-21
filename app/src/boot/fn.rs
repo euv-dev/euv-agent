@@ -104,7 +104,15 @@ pub(crate) fn create_agent_app_with_viewport(
         1.0
     };
     let host_platform: PlatformKind = PlatformKind::current();
-    let prefer_direct_gpu: bool = headless || host_platform.is_desktop() || host_platform.is_web();
+    let is_apple_mobile: bool = matches!(host_platform, PlatformKind::Ios | PlatformKind::IpadOs);
+    let prefer_direct_gpu: bool = [
+        headless,
+        host_platform.is_desktop(),
+        host_platform.is_web(),
+        is_apple_mobile,
+    ]
+    .into_iter()
+    .any(|flag: bool| flag);
     let render_cfg: RenderConfig = default_agent_render_config(mode, prefer_direct_gpu);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
@@ -329,6 +337,7 @@ pub(crate) fn resolve_agent_guest_platform_kind(raw: &str) -> PlatformKind {
         AGENT_GUEST_PLAT_WEB => PlatformKind::Web,
         AGENT_GUEST_PLAT_HARMONYOS => PlatformKind::HarmonyOs,
         AGENT_GUEST_PLAT_WEARABLE => PlatformKind::Wearable,
+        AGENT_GUEST_PLAT_HEADLESS => PlatformKind::Headless,
         _ => PlatformKind::MacOs,
     }
 }
@@ -377,6 +386,7 @@ pub(crate) fn create_agent_guest_app(
         sa_arr[3].max(0.0),
     );
     let platform: PlatformKind = resolve_agent_guest_platform_kind(init.get_platform_name());
+    PlatformKind::set_guest_host_platform(platform);
     let render_cfg: RenderConfig = default_agent_render_config(RenderMode::Software, false);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
@@ -402,6 +412,12 @@ pub(crate) fn create_agent_guest_app(
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
     app.dispatch_window_event(WindowEvent::System(SystemEvent::SafeAreaChanged(safe_area)));
+    let init_locale: &str = init.get_locale().trim();
+    if !init_locale.is_empty() {
+        app.dispatch_window_event(WindowEvent::System(SystemEvent::LocaleChanged(
+            init_locale.to_string(),
+        )));
+    }
     let dev_platform: DevicePlatform = map_euv_platform_kind(platform);
     let state: AgentClientState = AgentClientState::initialize(
         PathBuf::from(FALLBACK_WORKSPACE_DIR),
@@ -409,6 +425,11 @@ pub(crate) fn create_agent_guest_app(
         dev_platform,
         PermissionMode::AutoSafe,
     );
+    if !init_locale.is_empty()
+        && let Some(loc) = AppLocale::from_tag_loose(init_locale)
+    {
+        state.set_ui_locale(loc);
+    }
     let effective_ver: &str = if init.get_app_version().trim().is_empty() {
         AGENT_GUEST_FALLBACK_VERSION
     } else {

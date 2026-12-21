@@ -94,38 +94,6 @@ pub const AGENT_VSCODE_ICONS_THEME_ID: &str = "vscode-icons";
 /// Total number of official `.svg` icon files packed into `AGENT_VSCODE_ICONS_BUNDLE_BYTES`.
 pub const AGENT_VSCODE_ICONS_EXPECTED_SVG_COUNT: usize = 1664;
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_EXT_RUST: [&str; 1] = ["rs"];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_EXT_CONFIG: [&str; 8] =
-    ["toml", "json", "yaml", "yml", "lock", "ini", "cfg", "env"];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_EXT_DOCS: [&str; 4] = ["md", "txt", "rst", "adoc"];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_EXT_SCRIPT: [&str; 5] = ["sh", "bash", "zsh", "py", "rb"];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_EXT_WEB: [&str; 8] = ["ts", "tsx", "js", "jsx", "html", "css", "scss", "svg"];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_EXT_CODE: [&str; 11] = [
-    "c", "h", "cpp", "cc", "go", "java", "kt", "swift", "zig", "wgsl", "sql",
-];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_EXT_IMAGE: [&str; 9] = [
-    "png", "jpg", "jpeg", "webp", "gif", "ico", "bmp", "wav", "mp3",
-];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_SPECIAL_CONFIG_NAMES: [&str; 4] =
-    ["makefile", "dockerfile", "justfile", ".gitignore"];
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) const EXP_SPECIAL_DOC_NAMES: [&str; 3] = ["readme", "license", "changelog"];
 pub(crate) const EXP_TOP_BAR_HEIGHT_PX: f32 = 36.0;
 pub(crate) const EXP_CODE_HDR_DESKTOP_H: f32 = 36.0;
 pub(crate) const EXP_CODE_HDR_MOBILE_H: f32 = 40.0;

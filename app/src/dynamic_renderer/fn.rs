@@ -1441,7 +1441,9 @@ pub(crate) fn render_webview_surface_card(
     };
     let head_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
@@ -1493,7 +1495,9 @@ pub(crate) fn render_webview_surface_card(
     };
     let actions_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
@@ -2327,7 +2331,9 @@ pub(crate) fn render_live_euv_app(
     };
     let head_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_XS))
         Flex::Shrink(FlexFactor::None)
@@ -4106,7 +4112,9 @@ fn mount_euv_dynamic_node(
                 };
                 let top_row_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
                     Flex::Direction(FlexDirection::Row)
+                    Flex::Wrap(FlexWrap::Wrap)
                     Flex::AlignItems(AlignItems::Center)
                     Flex::JustifyContent(JustifyContent::SpaceBetween)
                     Space::Gap(Length::Number(SPACE_XS))
@@ -4115,11 +4123,16 @@ fn mount_euv_dynamic_node(
                     Text::Size(Length::Number(11.5))
                     Text::Weight(FontWeight::Medium)
                     Text::Color(lp.get_muted_foreground())
+                    Text::Overflow(TextOverflow::Wrap)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
                 };
                 let val_style: Style = style! {
                     Text::Size(Length::Number(20.0))
                     Text::Weight(FontWeight::Bold)
                     Text::Color(lp.get_foreground())
+                    Text::Overflow(TextOverflow::Ellipsis)
+                    Width::Min(Length::Number(0.0))
                 };
                 let accent_dot_style: Style = style! {
                     Width::Size(Length::Number(8.0))
@@ -4956,7 +4969,9 @@ fn mount_euv_dynamic_node(
             };
             let head_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
                 Flex::AlignItems(AlignItems::Center)
                 Flex::JustifyContent(JustifyContent::SpaceBetween)
                 Space::Gap(Length::Number(SPACE_XS))
@@ -4972,6 +4987,9 @@ fn mount_euv_dynamic_node(
                 Text::Size(Length::Number(12.5))
                 Text::Weight(FontWeight::SemiBold)
                 Text::Color(pal.get_foreground())
+                Text::Overflow(TextOverflow::Wrap)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
             };
             let hint_style: Style = style! {
                 Text::Size(Length::Number(11.0))

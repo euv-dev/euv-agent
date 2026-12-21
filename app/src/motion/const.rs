@@ -15,14 +15,17 @@ pub const MOTION_REVEAL_SECS: f32 = MOTION_MICRO_SECS;
 /// Modal and Command Palette entrance duration in seconds (`300ms`, aligned with `euv-ui` `MOTION_STANDARD_SECS`).
 pub const MOTION_MODAL_SECS: f32 = MOTION_STANDARD_SECS;
 
-/// Modal and Command Palette dismiss duration in seconds (`220ms`).
-pub const MOTION_MODAL_EXIT_SECS: f32 = MOTION_MICRO_SECS;
+/// Modal and Command Palette dismiss duration in seconds (`300ms`, symmetric with `euv-ui` `EuvModal`).
+pub const MOTION_MODAL_EXIT_SECS: f32 = MOTION_STANDARD_SECS;
 
-/// Slide-over drawer entrance duration in seconds (`300ms`, aligned with `euv-ui` `MOTION_STANDARD_SECS`).
+/// Slide-over drawer and bottom-sheet entrance duration in seconds (`300ms`, aligned with `euv-ui` `MOTION_STANDARD_SECS`).
 pub const MOTION_DRAWER_SECS: f32 = MOTION_STANDARD_SECS;
 
-/// Slide-over drawer exit duration in seconds (`220ms`).
-pub const MOTION_DRAWER_EXIT_SECS: f32 = MOTION_MICRO_SECS;
+/// Slide-over drawer and bottom-sheet exit duration in seconds (`300ms`, symmetric with entrance).
+pub const MOTION_DRAWER_EXIT_SECS: f32 = MOTION_STANDARD_SECS;
+
+/// Floating popover open/close transition duration in seconds (`300ms`, aligned with `ui-standards.md` §1.2 `MOTION_STANDARD_SECS`).
+pub const MOTION_POPOVER_SECS: f32 = MOTION_STANDARD_SECS;
 
 /// Slide-over drawer partial-drag snap-back duration in seconds (`360ms`, aligned with `euv-ui` `MOTION_EMPHASIZED_SECS`).
 pub const MOTION_DRAWER_SNAP_SECS: f32 = MOTION_EMPHASIZED_SECS;
@@ -90,8 +93,11 @@ pub const MOTION_CHROME_TOP_FALLBACK_Y_PX: f32 = 64.0;
 /// Fallback downward slide distance in logical pixels when bottom composer chrome layout height is unavailable (`128px`).
 pub const MOTION_CHROME_BOTTOM_FALLBACK_Y_PX: f32 = 128.0;
 
-/// Vertical lift offset in logical pixels for floating popover entrances and exits (`-8px`).
+/// Vertical lift offset in logical pixels for top-anchored floating popover entrances and exits (`-8px`).
 pub const MOTION_POPOVER_OFFSET_Y_PX: f32 = -8.0;
+
+/// Vertical lift offset in logical pixels for bottom-anchored floating popover entrances and exits (`+8px`).
+pub const MOTION_POPOVER_BOTTOM_OFFSET_Y_PX: f32 = 8.0;
 
 /// Subtle scale factor for floating popover entrances and exits (`0.96 -> 1.0`).
 pub const MOTION_POPOVER_FROM_SCALE: f32 = 0.96;

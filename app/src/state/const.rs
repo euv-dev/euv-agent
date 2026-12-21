@@ -1579,6 +1579,8 @@ pub(crate) const PLUG_SUBCMD_ENABLE: &str = "enable";
 pub(crate) const PLUG_SUBCMD_DISABLE: &str = "disable";
 pub(crate) const LANG_WORD_AUTO: &str = "auto";
 pub(crate) const UPDATER_DOWNLOAD_SUBDIR: &str = "updates";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_VAR_EUV_UPDATES_DIR: &str = "EUV_UPDATES_DIR";
 #[cfg(test)]
 pub(crate) const SNAP_MSG_UNCHANGED: &str = "No changes since the latest snapshot.";
 pub(crate) const SB_SUBCMD_STATUS: &str = "status";

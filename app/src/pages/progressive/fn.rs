@@ -503,9 +503,11 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
                 };
                 let badge_row_style: Style = style! {
                     Flex::Direction(FlexDirection::Row)
+                    Flex::Wrap(FlexWrap::Wrap)
                     Flex::AlignItems(AlignItems::Center)
                     Space::Gap(Length::Number(SPACE_XS))
-                    Flex::Shrink(FlexFactor::None)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
                 };
                 let name_style: Style = style! {
                     Text::Size(Length::Number(13.0))
@@ -715,7 +717,7 @@ pub(crate) fn render_progressive_panel(state: &AgentClientState, tokens: ThemeTo
             let title_btn_style: Style = style! {
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
-                Width::Min(Length::Number(140.0))
+                Width::Min(Length::Number(0.0))
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Padding(Edges::new(3.0, 6.0, 3.0, 6.0))

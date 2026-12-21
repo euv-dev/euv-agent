@@ -3135,14 +3135,18 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
     let handle_vis: SceneHandle = ctx.get_scene().clone();
     let handle_anchor: SceneHandle = ctx.get_scene().clone();
     let prev_vis: Cell<bool> = Cell::new(init_visible);
+    let st_pill_motion: AgentClientState = state.clone();
     let (pill_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let next_ids: Vec<String> = sessions_sig.with_ref(minimized_ids);
             let show: bool = !next_ids.is_empty();
-            let _: bool = minimized_ids_sig.set_if_changed(next_ids);
+            if show {
+                let _: bool = minimized_ids_sig.set_if_changed(next_ids);
+            }
             if prev_vis.replace(show) == show {
                 return;
             }
+            let reduced: bool = is_app_reduced_motion(&st_pill_motion);
             handle_vis.with_write(
                 |tree: &mut SceneTree| {
                     if show {
@@ -3152,7 +3156,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                 .get_mut_paint()
                                 .set_pointer_events(PointerEvents::Auto);
                         }
-                        animate_reveal_section(tree, pill, ThemeTokens::is_reduced_motion());
+                        animate_reveal_section(tree, pill, reduced);
                     } else {
                         if let Some(node) = tree.get_node_mut(pill) {
                             let _: &mut PaintStyle = node
@@ -3160,7 +3164,7 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
                                 .get_mut_paint()
                                 .set_pointer_events(PointerEvents::None);
                         }
-                        animate_reveal_exit(tree, pill, ThemeTokens::is_reduced_motion());
+                        animate_reveal_exit(tree, pill, reduced);
                     }
                 },
                 (),

@@ -655,15 +655,18 @@ pub(crate) fn render_active_chat_mode_banner(
             Layout::Overflow(Overflow::Hidden)
         };
         let actions_row_style: Style = style! {
-            Width::Size(Length::FitContent)
+            Width::Max(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(6.0))
-            Flex::Shrink(FlexFactor::None)
+            Flex::Shrink(FlexFactor::One)
         };
         let strip_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Space::Gap(Length::Number(SPACE_SM))

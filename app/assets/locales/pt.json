@@ -1825,5 +1825,8 @@
   "runtime_err.subagent_no_model": "Nenhum perfil de modelo configurado para execução do subagente.",
   "runtime_err.subagent_not_found": "Perfil de subagente não encontrado.",
   "history.expand_subagents": "Expandir {count} conversas de subagentes",
-  "history.collapse_subagents": "Recolher {count} conversas de subagentes"
+  "history.collapse_subagents": "Recolher {count} conversas de subagentes",
+  "chat.a11y_composer_dock": "Barra de composição do chat",
+  "shell.btn_dismiss_export": "Dispensar aviso de exportação",
+  "shell.a11y_duo_rail_divider": "Borda da faixa de hardware"
 }

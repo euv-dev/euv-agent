@@ -193,9 +193,11 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
             );
             let ctrl_row_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_XS))
-                Flex::Shrink(FlexFactor::None)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
             };
             let controls: NodeId = view! {
                 row {
@@ -291,7 +293,7 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(MOD_PAIR_FIELD_MIN_PX))
-        Width::Min(Length::Number(MOD_PAIR_FIELD_MIN_PX))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };

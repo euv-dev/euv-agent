@@ -69,7 +69,7 @@ fn mount_swarm_responsive_pair(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(left_min_px))
-        Width::Min(Length::Number(left_min_px))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
@@ -77,7 +77,7 @@ fn mount_swarm_responsive_pair(
         Flex::Grow(right_grow)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(right_min_px))
-        Width::Min(Length::Number(right_min_px))
+        Width::Min(Length::Number(0.0))
         Width::Max(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };

@@ -1208,7 +1208,1102 @@ fn headless_e2e_v080_full_agent_state_flows_and_real_guest_app_handoff() {
     );
     let dl_2: &DisplayList = guest_app_2.render_guest_display_list(Size::new(390.0, 844.0), 3.0);
     assert!(!dl_2.get_commands().is_empty());
+    PlatformKind::clear_guest_host_platform();
 
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn unified_updates_dir_and_guest_host_platform_parity() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let fallback_root: PathBuf = make_app_temp_dir("agent_updates_dir_v081");
+    let expected_fallback: PathBuf = fallback_root.join(UPDATER_DOWNLOAD_SUBDIR);
+    let resolved_default: PathBuf = resolve_agent_updates_dir(&fallback_root);
+    if env::var_os(ENV_VAR_EUV_UPDATES_DIR).is_none() {
+        assert_eq!(resolved_default, expected_fallback);
+    }
+
+    let mut android_init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = android_init
+        .set_platform_name("android".to_string())
+        .set_viewport_width(360.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(3.0)
+        .set_safe_area([36.0, 0.0, 24.0, 0.0])
+        .set_app_version("0.8.1".to_string());
+    ReactiveRuntime::reset();
+    let (mut android_app, android_state): (App, AgentClientState) =
+        create_agent_guest_app(&android_init).expect("android guest app");
+    assert_eq!(PlatformKind::current(), PlatformKind::Android);
+    assert!(PlatformKind::current().is_mobile());
+    assert_eq!(android_state.effective_app_version(), "0.8.1");
+    let android_dl: &DisplayList =
+        android_app.render_guest_display_list(Size::new(360.0, 800.0), 3.0);
+    assert!(!android_dl.get_commands().is_empty());
+
+    let mut ios_init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = ios_init
+        .set_platform_name("ios".to_string())
+        .set_viewport_width(466.0)
+        .set_viewport_height(678.0)
+        .set_scale_factor(3.0)
+        .set_safe_area([0.0, 84.0, 34.0, 0.0])
+        .set_app_version("0.8.1".to_string());
+    ReactiveRuntime::reset();
+    let (mut ios_app, _ios_state): (App, AgentClientState) =
+        create_agent_guest_app(&ios_init).expect("ios duo guest app");
+    assert_eq!(PlatformKind::current(), PlatformKind::Ios);
+    assert!(PlatformKind::current().is_mobile());
+    let ios_dl: &DisplayList = ios_app.render_guest_display_list(Size::new(466.0, 678.0), 3.0);
+    assert!(!ios_dl.get_commands().is_empty());
+
+    PlatformKind::clear_guest_host_platform();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&fallback_root);
+}
+
+#[test]
+fn top_right_overflow_and_top_inspector_collapse_animations_align_with_ui_standards() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    assert!((MOTION_POPOVER_SECS - MOTION_STANDARD_SECS).abs() <= f32::EPSILON);
+    assert!((MOTION_MODAL_EXIT_SECS - MOTION_STANDARD_SECS).abs() <= f32::EPSILON);
+    assert!((MOTION_DRAWER_EXIT_SECS - MOTION_STANDARD_SECS).abs() <= f32::EPSILON);
+    assert_eq!(MOTION_EASE_DEFAULT, MOTION_EASE_ENTER);
+    const {
+        assert!(MOTION_POPOVER_OFFSET_Y_PX < 0.0);
+        assert!(MOTION_POPOVER_BOTTOM_OFFSET_Y_PX > 0.0);
+    }
+
+    fn find_node_by_a11y(app: &App, label: &str) -> Option<NodeId> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<NodeId> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == label)
+                    {
+                        return Some(NodeId::new(idx as u32, node.get_generation()));
+                    }
+                }
+                None
+            },
+            None,
+        )
+    }
+    fn read_node_anim_state(
+        app: &App,
+        nid: NodeId,
+    ) -> (Display, PointerEvents, f32, f32, f32, f32) {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> (Display, PointerEvents, f32, f32, f32, f32) {
+                tree.get_node(nid)
+                    .map(|n: &SceneNode| {
+                        let st: &Style = n.style_ref();
+                        let paint: PaintStyle = st.get_paint();
+                        let tf: Transform2D = paint.get_transform();
+                        (
+                            st.get_layout().get_display(),
+                            paint.get_pointer_events(),
+                            paint.get_opacity(),
+                            tf.get_translate_y(),
+                            tf.get_scale_x(),
+                            n.get_layout_box().get_bounds().get_height(),
+                        )
+                    })
+                    .unwrap_or((Display::None, PointerEvents::None, 0.0, 0.0, 1.0, 0.0))
+            },
+            (Display::None, PointerEvents::None, 0.0, 0.0, 1.0, 0.0),
+        )
+    }
+
+    for (label, platform, width, height) in [
+        ("mobile", PlatformKind::Ios, 390u32, 844u32),
+        ("desktop", PlatformKind::MacOs, 1280u32, 800u32),
+    ] {
+        ReactiveRuntime::reset();
+        let ws: PathBuf = make_app_temp_dir(&format!("anim-align-{label}"));
+        seed_sample_workspace(&ws);
+        let spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let (mut app, state): (App, AgentClientState) =
+            AgentClientState::create_app_for_platform(spec).expect("create app");
+        state.set_ui_locale(AppLocale::En);
+        let mut prefs: UserPreferences = state.get_user_preferences().get_untracked();
+        let _: &mut UserPreferences = prefs.set_reduced_motion(false);
+        let _: bool = state.get_user_preferences().set(prefs);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        let overflow_card: NodeId =
+            find_node_by_a11y(&app, SHELL_OVERFLOW_MENU_A11Y).expect("overflow menu card node");
+        let overflow_backdrop: NodeId = app
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| tree.get_node(overflow_card).and_then(SceneNode::parent_id),
+                None,
+            )
+            .expect("overflow menu backdrop node");
+
+        let _: bool = state.get_header_overflow_menu_open().set(true);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert!(
+            app.has_active_animations(),
+            "{label}: opening top-right overflow menu must animate smoothly"
+        );
+        for _ in 0..5 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (ov_in_disp, ov_in_pe, ov_in_op, ov_in_ty, ov_in_sc, _): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, overflow_card);
+        assert_eq!(ov_in_disp, Display::Flex);
+        assert_eq!(ov_in_pe, PointerEvents::Auto);
+        assert!(
+            ov_in_op > 0.05 && ov_in_op < 0.995,
+            "{label} open opacity={ov_in_op}"
+        );
+        assert!(ov_in_ty < 0.0 && ov_in_ty > MOTION_POPOVER_OFFSET_Y_PX);
+        assert!(ov_in_sc > MOTION_POPOVER_FROM_SCALE && ov_in_sc < 1.0);
+        let _: FrameStats = settle_app_animations(&mut app);
+        let (_, _, ov_settled_op, ov_settled_ty, ov_settled_sc, ov_open_h): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, overflow_card);
+        assert!((ov_settled_op - 1.0).abs() <= 0.01);
+        assert!(ov_settled_ty.abs() <= 0.05);
+        assert!((ov_settled_sc - 1.0).abs() <= 0.005);
+        assert!(
+            ov_open_h > 150.0,
+            "{label}: settled overflow menu height must exceed 150px, got {ov_open_h}"
+        );
+
+        let _: bool = state.get_header_overflow_menu_open().set(false);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert!(
+            app.has_active_animations(),
+            "{label}: collapsing top-right overflow menu must animate smoothly"
+        );
+        for _ in 0..5 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (ov_out_disp, ov_out_pe, ov_out_op, ov_out_ty, ov_out_sc, ov_out_h): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, overflow_card);
+        let (bd_out_disp, bd_out_pe, bd_out_op, _, _, _): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, overflow_backdrop);
+        assert_eq!(ov_out_disp, Display::Flex);
+        assert_eq!(ov_out_pe, PointerEvents::None);
+        assert_eq!(bd_out_disp, Display::Flex);
+        assert_eq!(bd_out_pe, PointerEvents::None);
+        assert!(
+            (bd_out_op - 1.0).abs() <= 0.01,
+            "{label}: transparent overflow backdrop must stay opacity=1.0 to avoid double-fading card, got {bd_out_op}"
+        );
+        assert!(
+            ov_out_h >= ov_open_h - 2.0,
+            "{label}: overflow menu must retain full height during collapse instead of emptying to a sliver ({ov_out_h} vs {ov_open_h})"
+        );
+        assert!(
+            ov_out_op > 0.02 && ov_out_op < 0.95,
+            "{label}: mid-collapse overflow opacity must interpolate smoothly, got {ov_out_op}"
+        );
+        assert!(ov_out_ty < -0.2 && ov_out_ty > MOTION_POPOVER_OFFSET_Y_PX - 0.1);
+        assert!(ov_out_sc > MOTION_POPOVER_FROM_SCALE - 0.002 && ov_out_sc < 0.999);
+        let _: FrameStats = settle_app_animations(&mut app);
+        let (ov_final_disp, _, _, _, _, _): (Display, PointerEvents, f32, f32, f32, f32) =
+            read_node_anim_state(&app, overflow_card);
+        let (bd_final_disp, _, _, _, _, _): (Display, PointerEvents, f32, f32, f32, f32) =
+            read_node_anim_state(&app, overflow_backdrop);
+        assert_eq!(ov_final_disp, Display::None);
+        assert_eq!(bd_final_disp, Display::None);
+
+        let inspector_pop: NodeId = find_node_by_a11y(&app, CHAT_DETACHED_POPOVER_A11Y)
+            .expect("top detached inspector popover node");
+        let inspector_host: NodeId = app
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| tree.get_node(inspector_pop).and_then(SceneNode::parent_id),
+                None,
+            )
+            .expect("inspector host portal node");
+
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert!(
+            app.has_active_animations(),
+            "{label}: opening top inspector area must animate smoothly"
+        );
+        for _ in 0..5 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (ih_in_disp, _, ih_in_op, ih_in_ty, _, _): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, inspector_host);
+        let (ip_in_disp, ip_in_pe, ip_in_op, ip_in_ty, ip_in_sc, _): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, inspector_pop);
+        assert_eq!(ih_in_disp, Display::Flex);
+        assert!(
+            (ih_in_op - 1.0).abs() <= 0.01 && ih_in_ty.abs() <= 0.05,
+            "{label}: inspector_host must NOT double-fade or chrome-slide on open (op={ih_in_op}, ty={ih_in_ty})"
+        );
+        assert_eq!(ip_in_disp, Display::Flex);
+        assert_eq!(ip_in_pe, PointerEvents::Auto);
+        assert!(
+            ip_in_op > 0.05 && ip_in_op < 0.995,
+            "{label} inspector open op={ip_in_op}"
+        );
+        assert!(ip_in_ty < 0.0 && ip_in_ty > MOTION_POPOVER_OFFSET_Y_PX);
+        assert!(ip_in_sc > MOTION_POPOVER_FROM_SCALE && ip_in_sc < 1.0);
+        let _: FrameStats = settle_app_animations(&mut app);
+        let (_, _, _, _, _, insp_open_h): (Display, PointerEvents, f32, f32, f32, f32) =
+            read_node_anim_state(&app, inspector_pop);
+        assert!(
+            insp_open_h > 40.0,
+            "{label}: settled top inspector popover height must exceed 40px, got {insp_open_h}"
+        );
+
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert!(
+            app.has_active_animations(),
+            "{label}: collapsing top inspector area must animate smoothly"
+        );
+        for _ in 0..5 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (ih_out_disp, ih_out_pe, ih_out_op, ih_out_ty, _, _): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, inspector_host);
+        let (ip_out_disp, ip_out_pe, ip_out_op, ip_out_ty, ip_out_sc, ip_out_h): (
+            Display,
+            PointerEvents,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = read_node_anim_state(&app, inspector_pop);
+        assert_eq!(ih_out_disp, Display::Flex);
+        assert_eq!(ih_out_pe, PointerEvents::None);
+        assert!(
+            (ih_out_op - 1.0).abs() <= 0.01 && ih_out_ty.abs() <= 0.05,
+            "{label}: inspector_host must stay pinned without double-fade or upward chrome slide during collapse (op={ih_out_op}, ty={ih_out_ty})"
+        );
+        assert_eq!(ip_out_disp, Display::Flex);
+        assert_eq!(ip_out_pe, PointerEvents::None);
+        assert!(
+            ip_out_h >= insp_open_h - 2.0,
+            "{label}: top inspector popover must keep full height during collapse ({ip_out_h} vs {insp_open_h})"
+        );
+        assert!(
+            ip_out_op > 0.02 && ip_out_op < 0.95,
+            "{label}: mid-collapse top inspector opacity must interpolate smoothly, got {ip_out_op}"
+        );
+        assert!(ip_out_ty < -0.2 && ip_out_ty > MOTION_POPOVER_OFFSET_Y_PX - 0.1);
+        assert!(ip_out_sc > MOTION_POPOVER_FROM_SCALE - 0.002 && ip_out_sc < 0.999);
+        for _ in 0..8 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let (ih_late_disp, _, _, _, _, _): (Display, PointerEvents, f32, f32, f32, f32) =
+            read_node_anim_state(&app, inspector_host);
+        assert_eq!(
+            ih_late_disp,
+            Display::Flex,
+            "{label}: inspector_host must NOT hide prematurely at 220ms before the 300ms popover exit finishes"
+        );
+        let _: FrameStats = settle_app_animations(&mut app);
+        let (ih_final_disp, _, _, _, _, _): (Display, PointerEvents, f32, f32, f32, f32) =
+            read_node_anim_state(&app, inspector_host);
+        let (ip_final_disp, _, _, _, _, _): (Display, PointerEvents, f32, f32, f32, f32) =
+            read_node_anim_state(&app, inspector_pop);
+        assert_eq!(ih_final_disp, Display::None);
+        assert_eq!(ip_final_disp, Display::None);
+
+        let _: bool = state.get_composer_plus_menu_open().set(true);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert!(
+            app.has_active_animations(),
+            "{label}: composer plus popover must animate smoothly on open"
+        );
+        let _: FrameStats = settle_app_animations(&mut app);
+        let _: bool = state.get_composer_plus_menu_open().set(false);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        assert!(
+            app.has_active_animations(),
+            "{label}: composer plus popover must animate smoothly on close"
+        );
+        let _: bool = state.get_composer_plus_menu_open().set(true);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let _: FrameStats = settle_app_animations(&mut app);
+        let _: bool = state.get_composer_plus_menu_open().set(false);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = settle_app_animations(&mut app);
+        state.push_overlay(OverlayLayer::SettingsModal);
+        let _: FrameStats = settle_app_animations(&mut app);
+        state.close_overlay(OverlayLayer::SettingsModal);
+        let _: FrameStats = settle_app_animations(&mut app);
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let _: FrameStats = settle_app_animations(&mut app);
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        let _: bool = state.get_reduced_motion().set(true);
+        let _: bool = state.get_composer_plus_menu_open().set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(!app.has_active_animations());
+        let _: bool = state.get_composer_plus_menu_open().set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(!app.has_active_animations());
+        let _: bool = state.get_header_overflow_menu_open().set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(!app.has_active_animations());
+        let _: bool = state.get_header_overflow_menu_open().set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(!app.has_active_animations());
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(!app.has_active_animations());
+        state.toggle_chat_inspector_tab(ChatInspectorTab::Skills);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(!app.has_active_animations());
+        let _: bool = state.get_reduced_motion().set(false);
+        let _: bool = app.get_context().get_locale().set("zh-CN".to_string());
+        let _: AppLocale = detect_system_locale();
+        let _: bool = app.get_context().get_locale().set("en".to_string());
+
+        drop(app);
+        ReactiveRuntime::reset();
+        let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    }
+}
+
+#[test]
+fn ui_coverage_full_multiview_multitheme_multilocale_and_overlays_audit() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    fn audit_clean_and_zero_blur(app: &App, tag: &str) {
+        let rep: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            rep.get_error_count(),
+            0,
+            "{tag}: expected 0 UI anomaly errors, got {:?}",
+            rep.get_findings()
+        );
+        let blurred_nodes: usize = app.get_scene().with_read(
+            |tree: &SceneTree| -> usize {
+                tree.get_nodes()
+                    .iter()
+                    .filter(|n: &&SceneNode| {
+                        n.get_alive()
+                            && n.style_ref()
+                                .get_paint()
+                                .box_shadow()
+                                .is_some_and(|sh: Shadow| sh.get_blur_radius() > 0.0)
+                    })
+                    .count()
+            },
+            0,
+        );
+        assert_eq!(
+            blurred_nodes, 0,
+            "{tag}: found {blurred_nodes} nodes with non-zero blur shadow"
+        );
+    }
+    fn has_visible_text(app: &App, needle: &str) -> bool {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> bool {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_structurally_visible(nid) {
+                        continue;
+                    }
+                    if let NodeKind::Text(ref txt) = *node.get_kind()
+                        && txt.contains(needle)
+                    {
+                        return true;
+                    }
+                }
+                false
+            },
+            false,
+        )
+    }
+
+    let in_mem_theme: VscodeIconTheme =
+        VscodeIconTheme::from_memory_bundle(AGENT_VSCODE_ICONS_BUNDLE_BYTES)
+            .expect("in-memory vscode-icons bundle must decode on every platform");
+    assert!(
+        in_mem_theme
+            .resolve_file_icon_path("lib.rs", ThemeMode::Dark)
+            .is_some()
+    );
+    assert!(agent_embedded_vscode_file_raster_icon("lib.rs", ThemeMode::Dark, false).is_some());
+    assert!(
+        agent_embedded_vscode_folder_raster_icon("src", true, false, ThemeMode::Light, false)
+            .is_some()
+    );
+
+    let ws: PathBuf = make_app_temp_dir("ui-cov-matrix");
+    seed_sample_workspace(&ws);
+
+    let viewports: [(PlatformKind, u32, u32, f32, SafeAreaInsets, bool, &str); 5] = [
+        (
+            PlatformKind::Android,
+            320,
+            640,
+            2.0,
+            SafeAreaInsets::new(28.0, 0.0, 20.0, 0.0),
+            true,
+            "android-320x640",
+        ),
+        (
+            PlatformKind::Android,
+            360,
+            800,
+            3.0,
+            SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0),
+            true,
+            "android-360x800",
+        ),
+        (
+            PlatformKind::Ios,
+            390,
+            844,
+            3.0,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            true,
+            "ios-390x844",
+        ),
+        (
+            PlatformKind::Ios,
+            466,
+            678,
+            3.0,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+            true,
+            "duo-466x678",
+        ),
+        (
+            PlatformKind::MacOs,
+            1280,
+            800,
+            2.0,
+            SafeAreaInsets::default(),
+            false,
+            "macos-1280x800",
+        ),
+    ];
+
+    let extra_views: [(&str, &str); 4] = [
+        (VIEW_ID_DEEPSEARCH, "deepsearch"),
+        (VIEW_ID_REPLAY, "replay"),
+        (VIEW_ID_VOICE, "voice"),
+        (VIEW_ID_COMPUTER_USE, "computer-use"),
+    ];
+
+    for (platform, width, height, scale, safe, is_mobile, vp_tag) in viewports.into_iter() {
+        ReactiveRuntime::reset();
+        let home: PathBuf = ws.join(format!("home-{vp_tag}"));
+        fs::create_dir_all(&home).unwrap();
+        let mut spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            width,
+            height,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let _: &mut AgentBootSpec = spec.set_initial_scale(scale).set_safe_area(safe);
+        let (mut app, state): (App, AgentClientState) =
+            AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+        state.set_ui_locale(AppLocale::En);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        state.push_chat_turn(
+            ChatRole::User,
+            "User",
+            "Audit multi-viewport layout and mode banners.".to_string(),
+            Vec::new(),
+        );
+        state.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            "Verified responsive containers, CJK wrapping, and zero-blur borders across all tiers."
+                .to_string(),
+            Vec::new(),
+        );
+        let parent_tid: String = state.get_active_thread_id().get_untracked();
+        let child_tid: String = state.create_child_subagent_thread(
+            &parent_tid,
+            "auditor-child",
+            "Auditor",
+            "task-audit-1",
+            "Inspect nested sub-agent tree rendering",
+        );
+        let _: String = state.create_child_subagent_thread(
+            &child_tid,
+            "auditor-leaf",
+            "Verifier",
+            "task-audit-2",
+            "Verify recursive sub-agent indentation",
+        );
+        let _: Option<SessionSnapshotSummary> = state
+            .capture_active_session_snapshot("UI Audit Checkpoint", SessionSnapshotTrigger::Manual);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        for (theme_pref, dark_flag, theme_tag) in [
+            (ThemeModePreference::Light, false, "light"),
+            (ThemeModePreference::Dark, true, "dark"),
+        ] {
+            state.set_theme_mode_preference(theme_pref, dark_flag);
+            let _: FrameStats = settle_app_animations(&mut app);
+
+            let _: bool = state
+                .get_chat_execution_mode()
+                .set(ChatExecutionMode::Plan {
+                    objective: "Verify mobile plan mode banner containment".to_string(),
+                });
+            let _: FrameStats = settle_app_animations(&mut app);
+            audit_clean_and_zero_blur(&app, &format!("{vp_tag}/{theme_tag}/chat-plan"));
+
+            let _: bool = state
+                .get_chat_execution_mode()
+                .set(ChatExecutionMode::Swarm {
+                    title: "Audit Swarm".to_string(),
+                    board_open: true,
+                });
+            let _: FrameStats = settle_app_animations(&mut app);
+            audit_clean_and_zero_blur(&app, &format!("{vp_tag}/{theme_tag}/chat-swarm"));
+
+            let _: bool = state
+                .get_chat_execution_mode()
+                .set(ChatExecutionMode::Standard);
+            let _: FrameStats = settle_app_animations(&mut app);
+
+            for (vid, vtag) in extra_views.into_iter() {
+                state.select_plugin_view(vid);
+                let _: FrameStats = settle_app_animations(&mut app);
+                audit_clean_and_zero_blur(&app, &format!("{vp_tag}/{theme_tag}/{vtag}"));
+                if vid == VIEW_ID_COMPUTER_USE {
+                    let a11y_btn_lbl: &str = t(
+                        state.active_locale_untracked(),
+                        I18N_KEY_WORKBENCH_COMPUTER_USE_A11Y_SETTINGS,
+                    );
+                    assert_eq!(
+                        has_visible_text(&app, a11y_btn_lbl),
+                        platform == PlatformKind::MacOs,
+                        "{vp_tag}: macOS Accessibility button must render strictly on PlatformKind::MacOs"
+                    );
+                }
+            }
+            state.select_plugin_view(VIEW_ID_CORE_CHAT);
+            let _: FrameStats = settle_app_animations(&mut app);
+        }
+
+        if is_mobile {
+            state.push_overlay(OverlayLayer::MobileFilesDrawer);
+            let _: FrameStats = settle_app_animations(&mut app);
+            audit_clean_and_zero_blur(&app, &format!("{vp_tag}/mobile-explorer-drawer"));
+            state.close_overlay(OverlayLayer::MobileFilesDrawer);
+            let _: FrameStats = settle_app_animations(&mut app);
+        } else {
+            let _: bool = state.get_right_pane_open().set_if_changed(true);
+            let _: FrameStats = settle_app_animations(&mut app);
+            audit_clean_and_zero_blur(&app, &format!("{vp_tag}/desktop-explorer-pane"));
+        }
+
+        for overlay in [
+            OverlayLayer::CommandPalette,
+            OverlayLayer::ExportModal,
+            OverlayLayer::VoiceCallOverlay,
+        ] {
+            state.push_overlay(overlay);
+            let _: FrameStats = settle_app_animations(&mut app);
+            audit_clean_and_zero_blur(&app, &format!("{vp_tag}/overlay-{overlay:?}"));
+            state.close_overlay(overlay);
+            let _: FrameStats = settle_app_animations(&mut app);
+        }
+
+        let _: bool = state.get_header_overflow_menu_open().set(true);
+        let _: FrameStats = settle_app_animations(&mut app);
+        audit_clean_and_zero_blur(&app, &format!("{vp_tag}/overflow-menu"));
+        let _: bool = state.get_header_overflow_menu_open().set(false);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        for insp_tab in [ChatInspectorTab::Charter, ChatInspectorTab::Snapshots] {
+            state.toggle_chat_inspector_tab(insp_tab);
+            let _: FrameStats = settle_app_animations(&mut app);
+            audit_clean_and_zero_blur(&app, &format!("{vp_tag}/inspector-{insp_tab:?}"));
+            state.toggle_chat_inspector_tab(insp_tab);
+            let _: FrameStats = settle_app_animations(&mut app);
+        }
+
+        let _: bool = state.get_composer_plus_menu_open().set(true);
+        let _: FrameStats = settle_app_animations(&mut app);
+        audit_clean_and_zero_blur(&app, &format!("{vp_tag}/plus-menu"));
+        let _: bool = state.get_composer_plus_menu_open().set(false);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        let _: bool = state.get_composer_model_picker_open().set(true);
+        let _: FrameStats = settle_app_animations(&mut app);
+        audit_clean_and_zero_blur(&app, &format!("{vp_tag}/model-picker"));
+        let _: bool = state.get_composer_model_picker_open().set(false);
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        let _: bool = state.get_composer_draft().set("/".to_string());
+        let _: FrameStats = settle_app_animations(&mut app);
+        audit_clean_and_zero_blur(&app, &format!("{vp_tag}/slash-popup"));
+        let _: bool = state.get_composer_draft().set(String::new());
+        let _: FrameStats = settle_app_animations(&mut app);
+
+        drop(app);
+    }
+
+    set_current_ui_locale(AppLocale::En);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn ui_coverage_newly_fixed_mobile_scroll_settings_topbar_modal_and_i18n_regressions() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    fn find_visible_a11y_node(app: &App, label: &str) -> Option<(NodeId, Rect)> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<(NodeId, Rect)> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_structurally_visible(nid) {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == label)
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                    {
+                        return Some((nid, bounds));
+                    }
+                }
+                None
+            },
+            None,
+        )
+    }
+    fn any_visible_text_contains(app: &App, needle: &str) -> bool {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> bool {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_structurally_visible(nid) {
+                        continue;
+                    }
+                    if let NodeKind::Text(ref txt) = *node.get_kind()
+                        && txt.contains(needle)
+                    {
+                        return true;
+                    }
+                }
+                false
+            },
+            false,
+        )
+    }
+
+    let ws_mob: PathBuf = make_app_temp_dir("ui-reg-mobile");
+    seed_sample_workspace(&ws_mob);
+    ReactiveRuntime::reset();
+    let mut mob_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        390,
+        844,
+        ws_mob.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let _: &mut AgentBootSpec = mob_spec
+        .set_initial_scale(3.0)
+        .set_safe_area(SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0));
+    let (mut mob_app, mob_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(mob_spec).expect("mobile ios app");
+    mob_state.set_ui_locale(AppLocale::En);
+    let mut prefs: UserPreferences = mob_state.get_user_preferences().get_untracked();
+    let _: &mut UserPreferences = prefs.set_auto_hide_chrome_on_scroll(true);
+    let _: bool = mob_state.get_user_preferences().set(prefs);
+    for idx in 0..8_usize {
+        mob_state.push_chat_turn(
+            ChatRole::Assistant,
+            CHAT_AUTHOR_CLIENT,
+            format!("Long mobile conversation message #{idx} verifying invariant viewport height across mode banner and remote bar scroll auto-hide."),
+            Vec::new(),
+        );
+    }
+    let _: bool = mob_state
+        .get_chat_execution_mode()
+        .set(ChatExecutionMode::Plan {
+            objective: "Keep scroll viewport invariant during mobile chrome hide".to_string(),
+        });
+    let _: bool = mob_state
+        .get_active_thread_target()
+        .set(ThreadExecutionTarget::RemotePc {
+            pc_id: "pc-audit-1".to_string(),
+            pc_name: "Audit Mac Studio".to_string(),
+        });
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+
+    let (_, scroll_before): (NodeId, Rect) =
+        find_visible_a11y_node(&mob_app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("mobile stream scroll node");
+    let (_, spacer_before): (NodeId, Rect) =
+        find_visible_a11y_node(&mob_app, CHAT_TOP_SPACER_A11Y).expect("mobile top safe spacer");
+    for cycle in 0..3_usize {
+        let base_y: f32 = (cycle as f32) * 10.0;
+        mob_state.handle_chat_scroll(base_y, 0.0, false, false);
+        mob_state.handle_chat_scroll(base_y + 72.0, 72.0, false, false);
+        let _: FrameStats = settle_app_animations(&mut mob_app);
+        let (_, scroll_hidden): (NodeId, Rect) =
+            find_visible_a11y_node(&mob_app, CHAT_STREAM_SCROLL_A11Y)
+                .expect("stream scroll while hidden");
+        let (_, spacer_hidden): (NodeId, Rect) =
+            find_visible_a11y_node(&mob_app, CHAT_TOP_SPACER_A11Y)
+                .expect("top spacer while hidden");
+        assert!(
+            (scroll_hidden.get_y() - scroll_before.get_y()).abs() <= 0.01
+                && (scroll_hidden.get_height() - scroll_before.get_height()).abs() <= 0.01,
+            "cycle {cycle}: stream_scroll_node must not shift on chrome hide: before={scroll_before:?} hidden={scroll_hidden:?}"
+        );
+        assert!(
+            (spacer_hidden.get_height() - spacer_before.get_height()).abs() <= 1.0,
+            "cycle {cycle}: top_safe_spacer must stay invariant while remote bar auto-hides: before={} hidden={}",
+            spacer_before.get_height(),
+            spacer_hidden.get_height()
+        );
+        mob_state.handle_chat_scroll(base_y, -72.0, false, false);
+        let _: FrameStats = settle_app_animations(&mut mob_app);
+        let (_, scroll_shown): (NodeId, Rect) =
+            find_visible_a11y_node(&mob_app, CHAT_STREAM_SCROLL_A11Y)
+                .expect("stream scroll after reveal");
+        assert!(
+            (scroll_shown.get_y() - scroll_before.get_y()).abs() <= 0.01
+                && (scroll_shown.get_height() - scroll_before.get_height()).abs() <= 0.01,
+            "cycle {cycle}: stream_scroll_node must stay invariant on reveal"
+        );
+    }
+
+    let _: bool = mob_state.get_chrome_hidden().set_if_changed(true);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    mob_state.select_mobile_tab(MOBILE_TAB_HISTORY);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    assert!(
+        !mob_state.get_chrome_hidden().get_untracked(),
+        "switching mobile tab Chat -> History must reveal hidden top chrome"
+    );
+    mob_state.select_mobile_tab(MOBILE_TAB_CHAT);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+
+    let jump_a11y: &str = t(AppLocale::En, I18N_KEY_CHAT_JUMP_TO_LATEST_A11Y);
+    assert!(
+        find_visible_a11y_node(&mob_app, jump_a11y).is_none(),
+        "scroll-to-latest pill must stay hidden when at bottom"
+    );
+    let (mob_scroll_id, mob_scroll_rect): (NodeId, Rect) =
+        find_visible_a11y_node(&mob_app, CHAT_STREAM_SCROLL_A11Y)
+            .expect("mobile scroll node for jump-to-latest check");
+    mob_app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(mob_scroll_id, Point::new(0.0, 0.0));
+        },
+        (),
+    );
+    let _: FrameStats = mob_app.step_frame().unwrap();
+    let mob_wid: WindowId = mob_app.get_window_state().get_id();
+    let msx: f32 = mob_scroll_rect.get_x() + mob_scroll_rect.get_width() * 0.5;
+    let msy: f32 = mob_scroll_rect.get_y() + mob_scroll_rect.get_height() * 0.5;
+    mob_app.dispatch_window_event(WindowEvent::PointerMove(
+        mob_wid,
+        PointerEvent::mouse(msx, msy),
+    ));
+    mob_app.dispatch_window_event(WindowEvent::Scroll(mob_wid, Point::new(0.0, -40.0)));
+    let _: FrameStats = mob_app.step_frame().unwrap();
+    mob_state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Newest unread message below viewport for ellipsis check.".to_string(),
+        Vec::new(),
+    );
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    if let Some((pill_id, _)) = find_visible_a11y_node(&mob_app, jump_a11y) {
+        let (pill_hidden_overflow, child_ellipsis): (bool, bool) = mob_app.get_scene().with_read(
+            |tree: &SceneTree| -> (bool, bool) {
+                let p_ov: bool = tree.get_node(pill_id).is_some_and(|n: &SceneNode| {
+                    n.style_ref().get_layout().get_overflow() == Overflow::Hidden
+                });
+                let c_el: bool = tree.children_vec(pill_id).into_iter().any(|cid: NodeId| {
+                    tree.get_node(cid).is_some_and(|cn: &SceneNode| {
+                        cn.style_ref().get_text().get_overflow() == TextOverflow::Ellipsis
+                            && cn.style_ref().get_layout().get_overflow() == Overflow::Hidden
+                    })
+                });
+                (p_ov, c_el)
+            },
+            (false, false),
+        );
+        assert!(pill_hidden_overflow && child_ellipsis);
+    }
+
+    let mut dl_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = dl_snap
+        .set_phase(ReleaseUpdatePhase::Downloading)
+        .set_downloaded_bytes(420)
+        .set_total_bytes(1_000);
+    let _: bool = mob_state.get_release_update_snapshot().set(dl_snap);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    let upd_a11y: &str = t(AppLocale::En, I18N_KEY_SHELL_A11Y_UPDATE_PROGRESS);
+    assert!(
+        find_visible_a11y_node(&mob_app, upd_a11y).is_some(),
+        "topbar update pill must show during Downloading"
+    );
+    let mut done_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = done_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_full_app_wasm_active(true)
+        .set_latest_version("0.8.1".to_string());
+    let _: bool = mob_state.get_release_update_snapshot().set(done_snap);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    assert!(
+        find_visible_a11y_node(&mob_app, upd_a11y).is_none(),
+        "topbar update pill must hide after hot-update completes"
+    );
+    assert!(
+        !any_visible_text_contains(&mob_app, "v0.8.1 Hot"),
+        "topbar must never render a completed Hot version badge"
+    );
+
+    mob_state.select_plugin_view(VIEW_ID_BUILTIN_SKILLS);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+    mob_state.select_plugin_view(VIEW_ID_CORE_CHAT);
+    let _: FrameStats = settle_app_animations(&mut mob_app);
+
+    drop(mob_app);
+
+    ReactiveRuntime::reset();
+    let narrow_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::Android,
+        RenderMode::Software,
+        320,
+        640,
+        ws_mob.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut de_app, de_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(narrow_spec).expect("320dp de app");
+    de_state.set_ui_locale(AppLocale::De);
+    de_state.open_settings_tab(0);
+    let _: FrameStats = settle_app_animations(&mut de_app);
+    let tab_bar_a11y: &str = t(AppLocale::De, I18N_KEY_SETTINGS_A11Y_TAB_BAR);
+    let (tab_bar_id, _): (NodeId, Rect) =
+        find_visible_a11y_node(&de_app, tab_bar_a11y).expect("German Settings mobile tab bar");
+    let tab_bar_scrolls: bool = de_app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_node(tab_bar_id).is_some_and(|n: &SceneNode| {
+                n.style_ref().get_layout().get_overflow() == Overflow::Scroll
+            })
+        },
+        false,
+    );
+    assert!(
+        tab_bar_scrolls,
+        "Settings mobile tab bar must use Overflow::Scroll on 320dp viewports"
+    );
+    for key in [
+        I18N_KEY_SETTINGS_TAB_GENERAL,
+        I18N_KEY_SETTINGS_TAB_MODELS,
+        I18N_KEY_SETTINGS_TAB_AGENT,
+    ] {
+        let de_lbl: &str = t(AppLocale::De, key);
+        assert!(
+            find_visible_a11y_node(&de_app, de_lbl).is_some(),
+            "Settings tab a11y_label must use localized German label {de_lbl:?}"
+        );
+    }
+    let de_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&de_app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        de_rep.get_error_count(),
+        0,
+        "320dp German Settings tab bar anomalies: {:?}",
+        de_rep.get_findings()
+    );
+    drop(de_app);
+
+    ReactiveRuntime::reset();
+    let desk_spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws_mob.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut desk_app, desk_state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(desk_spec).expect("desktop macOS app");
+    desk_state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    let (more_id, more_rect): (NodeId, Rect) =
+        find_visible_a11y_node(&desk_app, SHELL_BTN_MORE_ACTIONS).expect("desktop topbar button");
+    let bg_before: Option<Color> = desk_app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Color> {
+            tree.get_node(more_id)
+                .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+        },
+        None,
+    );
+    let wid: WindowId = desk_app.get_window_state().get_id();
+    let mx: f32 = more_rect.get_x() + more_rect.get_width() * 0.5;
+    let my: f32 = more_rect.get_y() + more_rect.get_height() * 0.5;
+    desk_app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(mx, my)));
+    desk_app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(mx, my)));
+    let _: FrameStats = desk_app.step_frame().unwrap();
+    let bg_after: Option<Color> = desk_app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Color> {
+            tree.get_node(more_id)
+                .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+        },
+        None,
+    );
+    assert_eq!(
+        bg_before, bg_after,
+        "PC topbar button background must remain invariant on hover and press"
+    );
+
+    desk_state.open_settings_tab(0);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    let modal_tab_lbl: &str = t(AppLocale::En, I18N_KEY_SETTINGS_TAB_MODELS);
+    let (_, models_tab_rect): (NodeId, Rect) =
+        find_visible_a11y_node(&desk_app, modal_tab_lbl).expect("desktop settings Models tab");
+    desk_app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(
+            models_tab_rect.get_x() + models_tab_rect.get_width() * 0.5,
+            models_tab_rect.get_y() + models_tab_rect.get_height() * 0.5,
+        ),
+    ));
+    desk_app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(
+            models_tab_rect.get_x() + models_tab_rect.get_width() * 0.5,
+            models_tab_rect.get_y() + models_tab_rect.get_height() * 0.5,
+        ),
+    ));
+    let _: FrameStats = desk_app.step_frame().unwrap();
+    assert!(
+        desk_state.get_settings_modal_open().get_untracked(),
+        "inner click inside Settings modal must never dismiss or flicker backdrop"
+    );
+    desk_state.close_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+
+    desk_state.set_ui_locale(AppLocale::ZhCn);
+    let _: FrameStats = settle_app_animations(&mut desk_app);
+    let _: bool = desk_state.get_a2a_server_running().set(true);
+    let stopped_msg: String = desk_state
+        .toggle_a2a_server()
+        .expect("stop A2A server notice");
+    let expected_zh_stopped: &str = t(AppLocale::ZhCn, I18N_KEY_SETTINGS_MSG_A2A_SERVER_STOPPED);
+    assert_eq!(stopped_msg, expected_zh_stopped);
+    assert_eq!(
+        desk_state.get_a2a_status_notice().get_untracked(),
+        expected_zh_stopped
+    );
+    assert_ne!(
+        expected_zh_stopped,
+        t(AppLocale::En, I18N_KEY_SETTINGS_MSG_A2A_SERVER_STOPPED)
+    );
+    {
+        let _: bool = desk_state
+            .active_voice_downloads
+            .borrow_mut()
+            .insert(VOICE_RUNTIME_DOWNLOAD_KEY.to_string());
+    }
+    desk_state.install_voice_runtime_async();
+    let expected_zh_dl: &str = t(
+        AppLocale::ZhCn,
+        I18N_KEY_STATE_MSG_VOICE_ALREADY_DOWNLOADING,
+    );
+    assert_eq!(
+        desk_state.get_voice_studio_notice().get_untracked(),
+        expected_zh_dl
+    );
+    assert_ne!(
+        expected_zh_dl,
+        t(AppLocale::En, I18N_KEY_STATE_MSG_VOICE_ALREADY_DOWNLOADING)
+    );
+    for key in [
+        I18N_KEY_SHELL_BTN_DISMISS_EXPORT,
+        I18N_KEY_SHELL_A11Y_DUO_RAIL_DIVIDER,
+        I18N_KEY_CHAT_A11Y_COMPOSER_DOCK,
+    ] {
+        let zh_val: &str = t(AppLocale::ZhCn, key);
+        let en_val: &str = t(AppLocale::En, key);
+        assert!(!zh_val.is_empty() && zh_val != en_val);
+    }
+
+    drop(desk_app);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_mob);
 }

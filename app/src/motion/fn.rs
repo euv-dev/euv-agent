@@ -32,7 +32,7 @@ pub(crate) fn snap_node_motion_rest(tree: &mut SceneTree, node: NodeId) {
     }
 }
 
-/// Applies a crisp `120ms EaseOutCubic` micro-interaction feedback pulse to an interactive button, card, or tab.
+/// Applies a crisp `220ms EaseOutQuint` micro-interaction feedback pulse to an interactive button, card, or tab.
 ///
 /// # Arguments
 ///
@@ -52,7 +52,7 @@ pub(crate) fn attach_micro_transition(tree: &mut SceneTree, node: NodeId, reduce
     tree.start_transition(transition);
 }
 
-/// Plays a unified `180ms EaseOutCubic` fade and `14px` upward glide transition when switching center stage views.
+/// Plays a unified `220ms EaseOutQuint` fade and `14px` upward glide transition when switching center stage views.
 ///
 /// # Arguments
 ///
@@ -136,7 +136,7 @@ pub(crate) fn animate_mobile_page_slide_enter(
         dur,
         false,
     )
-    .with_easing(MOTION_EASE_DEFAULT);
+    .with_easing(MOTION_EASE_EXIT);
     tree.start_transition(transition);
 }
 
@@ -264,7 +264,7 @@ fn hide_overlay_immediately(tree: &mut SceneTree, backdrop: NodeId, surface: Nod
     tree.mark_dirty(backdrop, dirty_all);
 }
 
-/// Plays a unified `220ms EaseOutCubic` backdrop scrim fade (`0.0 -> 1.0`) and `0.94 -> 1.0` dialog scale + `18px` upward settle when opening a modal or Command Palette.
+/// Plays a unified `300ms EaseOutQuint` backdrop scrim fade (`0.0 -> 1.0`) and `0.94 -> 1.0` dialog scale + `18px` upward settle when opening a modal or Command Palette.
 ///
 /// # Arguments
 ///
@@ -339,7 +339,7 @@ pub(crate) fn animate_modal_enter(
     tree.start_transition(dialog_enter);
 }
 
-/// Plays a smooth `180ms EaseOutCubic` modal dismiss transition, hiding both backdrop and dialog only upon completion and immediately releasing pointer capture.
+/// Plays a symmetric `300ms EaseOutCubic` modal dismiss transition, hiding both backdrop and dialog only upon completion and immediately releasing pointer capture.
 ///
 /// # Arguments
 ///
@@ -386,7 +386,7 @@ pub(crate) fn animate_modal_exit(
     tree.start_transition(dialog_out);
 }
 
-/// Plays a unified `220ms EaseOutCubic` backdrop fade and true directional horizontal slide-in (`-width -> 0` or `+width -> 0`) for side drawers.
+/// Plays a unified `300ms EaseOutQuint` backdrop fade and true directional horizontal slide-in (`-width -> 0` or `+width -> 0`) for side drawers.
 ///
 /// # Arguments
 ///
@@ -460,7 +460,7 @@ pub(crate) fn animate_drawer_enter(
     tree.start_transition(panel_slide);
 }
 
-/// Plays a smooth `180ms EaseOutCubic` directional slide-out and backdrop fade when closing a side drawer, resuming cleanly from any live drag offset.
+/// Plays a symmetric `300ms EaseOutCubic` directional slide-out and backdrop fade when closing a side drawer, resuming cleanly from any live drag offset.
 ///
 /// # Arguments
 ///
@@ -716,7 +716,7 @@ fn compute_fullscreen_slide_distance(tree: &SceneTree, backdrop: NodeId, surface
     }
 }
 
-/// Plays a smooth `260ms EaseOutCubic` vertical slide-up, subtle `0.97 -> 1.0` scale, and fade-in entrance for edge-to-edge full-screen overlays such as Voice Call and Mobile Code Viewer.
+/// Plays a smooth `360ms EaseOutQuint` vertical slide-up, subtle `0.97 -> 1.0` scale, and fade-in entrance for edge-to-edge full-screen overlays such as Voice Call and Mobile Code Viewer.
 ///
 /// # Arguments
 ///
@@ -796,7 +796,7 @@ pub(crate) fn animate_fullscreen_sheet_enter(
     tree.start_transition(sheet_enter);
 }
 
-/// Plays a smooth `220ms EaseOutCubic` vertical slide-down, subtle `1.0 -> 0.97` scale, and fade-out dismiss transition for edge-to-edge full-screen overlays, hiding both backdrop and surface only upon completion.
+/// Plays a smooth `300ms EaseOutCubic` vertical slide-down, subtle `1.0 -> 0.97` scale, and fade-out dismiss transition for edge-to-edge full-screen overlays, hiding both backdrop and surface only upon completion.
 ///
 /// # Arguments
 ///
@@ -841,7 +841,7 @@ pub(crate) fn animate_fullscreen_sheet_exit(
     tree.start_transition(sheet_out);
 }
 
-/// Plays a unified `180ms EaseOutCubic` fade and `10px` upward settle for expandable panels, drawers, and revealed cards.
+/// Plays a unified `220ms EaseOutQuint` fade and `10px` upward settle for floating revealed pills and banners.
 ///
 /// # Arguments
 ///
@@ -926,7 +926,7 @@ pub(crate) fn animate_reveal_exit(tree: &mut SceneTree, node: NodeId, reduced_mo
     tree.start_transition(transition);
 }
 
-/// Plays a crisp `220ms EaseOutQuint` fade, subtle `0.96 -> 1.0` scale, and `-8px -> 0` entrance for floating overflow and context-menu popovers.
+/// Plays a crisp `300ms EaseOutQuint` fade, subtle `0.96 -> 1.0` scale, and `-8px -> 0` entrance for floating overflow and context-menu popovers (`ui-standards.md` §1.2).
 ///
 /// # Arguments
 ///
@@ -947,7 +947,8 @@ pub(crate) fn animate_popover_enter(
         MOTION_OVERLAY_FROM_OPACITY
     };
     let (start_tx, start_ty, start_sc): (f32, f32, f32) = if was_visible {
-        read_node_transform_metrics(tree, card)
+        let (tx, ty, sc): (f32, f32, f32) = read_node_transform_metrics(tree, card);
+        (tx, ty, sc.clamp(0.5, 1.0))
     } else {
         (0.0, MOTION_POPOVER_OFFSET_Y_PX, MOTION_POPOVER_FROM_SCALE)
     };
@@ -963,10 +964,11 @@ pub(crate) fn animate_popover_enter(
             .set_transform(Transform2D::default());
     }
     if let Some(node) = tree.get_node_mut(card) {
-        let _: &mut LayoutStyle = node
-            .get_mut_style()
-            .get_mut_layout()
-            .set_display(Display::Flex);
+        let style_mut: &mut Style = node.get_mut_style();
+        let _: &mut LayoutStyle = style_mut.get_mut_layout().set_display(Display::Flex);
+        let _: &mut PaintStyle = style_mut
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::Auto);
     }
     let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
     tree.mark_dirty(backdrop, dirty_all);
@@ -986,15 +988,15 @@ pub(crate) fn animate_popover_enter(
         tree.mark_dirty(card, dirty_all);
     }
     let card_in: NodeTransition = NodeTransition::for_node(card)
-        .with_duration(MOTION_REVEAL_SECS)
-        .with_easing(MOTION_EASE_DEFAULT)
+        .with_duration(MOTION_POPOVER_SECS)
+        .with_easing(MOTION_EASE_ENTER)
         .with_opacity(start_op, 1.0)
         .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
         .with_scale(start_sc, 1.0);
     tree.start_transition(card_in);
 }
 
-/// Plays a symmetric `220ms EaseOutCubic` fade-out, subtle `1.0 -> 0.96` scale, and `0 -> -8px` dismiss transition for floating overflow and context-menu popovers, hiding both backdrop and card only on completion.
+/// Plays a symmetric `300ms EaseOutCubic` fade-out, subtle `1.0 -> 0.96` scale, and `0 -> -8px` dismiss transition for floating overflow and context-menu popovers, holding the transparent parent backdrop at `opacity = 1.0` so `card` never double-fades and hiding both on completion.
 ///
 /// # Arguments
 ///
@@ -1014,29 +1016,137 @@ pub(crate) fn animate_popover_exit(
     }
     let cur_op: f32 = read_node_opacity(tree, card, 1.0);
     let (cur_tx, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, card);
+    let clamped_sc: f32 = cur_sc.clamp(0.5, 1.0);
     tree.clear_subtree_hover(backdrop);
     tree.cancel_subtree_transitions(backdrop);
     if let Some(node) = tree.get_node_mut(backdrop) {
         let _: &mut PaintStyle = node
             .get_mut_style()
             .get_mut_paint()
-            .set_pointer_events(PointerEvents::None);
+            .set_pointer_events(PointerEvents::None)
+            .set_opacity(1.0);
         tree.mark_dirty(backdrop, DIRTY_PAINT);
     }
-    let bg_out: NodeTransition = NodeTransition::fade(backdrop, 1.0, 0.0, MOTION_REVEAL_SECS, true)
-        .with_easing(MOTION_EASE_EXIT);
-    tree.start_transition(bg_out);
+    if let Some(node) = tree.get_node_mut(card) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        tree.mark_dirty(card, DIRTY_PAINT);
+    }
+    let bg_hold: NodeTransition =
+        NodeTransition::fade(backdrop, 1.0, 1.0, MOTION_POPOVER_SECS, true)
+            .with_easing(MOTION_EASE_EXIT);
+    tree.start_transition(bg_hold);
     let card_out: NodeTransition = NodeTransition::for_node(card)
-        .with_duration(MOTION_REVEAL_SECS)
+        .with_duration(MOTION_POPOVER_SECS)
         .with_easing(MOTION_EASE_EXIT)
         .with_opacity(cur_op, 0.0)
         .with_offset(
             Point::new(cur_tx, cur_ty),
             Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
         )
-        .with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE)
+        .with_scale(clamped_sc, MOTION_POPOVER_FROM_SCALE)
         .with_hide_on_complete(true);
     tree.start_transition(card_out);
+}
+
+/// Plays a symmetric `300ms` floating portal popover enter or exit transition (`MOTION_EASE_ENTER` / `MOTION_EASE_EXIT`, `0.96 <-> 1.0` scale, directional vertical glide) on a single `Position::Fixed` portal node.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Floating portal node handle (`slash_host`, `plus_menu_host`, `model_picker_host`).
+/// - `bool` - `true` to animate open, `false` to animate closed with `hide_on_complete = true`.
+/// - `f32` - Signed vertical offset in logical pixels (`-8px` for top-anchored popovers, `+8px` for bottom-anchored composer popovers).
+/// - `bool` - When `true`, settles instantaneously (`0ms`) without scheduling animation frames.
+pub(crate) fn animate_floating_portal_popover(
+    tree: &mut SceneTree,
+    portal: NodeId,
+    open: bool,
+    offset_y: f32,
+    reduced_motion: bool,
+) {
+    let dirty_all: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
+    if open {
+        let was_visible: bool = is_node_displayed(tree, portal);
+        let start_op: f32 = if was_visible {
+            read_node_opacity(tree, portal, MOTION_OVERLAY_FROM_OPACITY)
+        } else {
+            MOTION_OVERLAY_FROM_OPACITY
+        };
+        let (start_tx, start_ty, start_sc): (f32, f32, f32) = if was_visible {
+            let (tx, ty, sc): (f32, f32, f32) = read_node_transform_metrics(tree, portal);
+            (tx, ty, sc.clamp(0.5, 1.0))
+        } else {
+            (0.0, offset_y, MOTION_POPOVER_FROM_SCALE)
+        };
+        tree.cancel_node_transitions(portal);
+        if let Some(node) = tree.get_node_mut(portal) {
+            let st_mut: &mut Style = node.get_mut_style();
+            let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(Display::Flex);
+            let _: &mut PaintStyle = st_mut
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::Auto);
+        }
+        if reduced_motion {
+            snap_node_motion_rest(tree, portal);
+            tree.mark_dirty(portal, dirty_all);
+            return;
+        }
+        if let Some(node) = tree.get_node_mut(portal) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_opacity(start_op)
+                .set_transform(Transform2D::new(
+                    start_tx, start_ty, start_sc, start_sc, 0.0,
+                ));
+        }
+        tree.mark_dirty(portal, dirty_all);
+        let pop_in: NodeTransition = NodeTransition::for_node(portal)
+            .with_duration(MOTION_POPOVER_SECS)
+            .with_easing(MOTION_EASE_ENTER)
+            .with_opacity(start_op, 1.0)
+            .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
+            .with_scale(start_sc, 1.0);
+        tree.start_transition(pop_in);
+    } else {
+        let was_visible: bool = is_node_displayed(tree, portal);
+        tree.clear_subtree_hover(portal);
+        tree.cancel_node_transitions(portal);
+        if reduced_motion || !was_visible {
+            if let Some(node) = tree.get_node_mut(portal) {
+                let st_mut: &mut Style = node.get_mut_style();
+                let _: &mut LayoutStyle = st_mut.get_mut_layout().set_display(Display::None);
+                let _: &mut PaintStyle = st_mut
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None)
+                    .set_opacity(1.0)
+                    .set_transform(Transform2D::default());
+                tree.mark_dirty(portal, dirty_all);
+            }
+            return;
+        }
+        let cur_op: f32 = read_node_opacity(tree, portal, 1.0);
+        let (cur_tx, cur_ty, cur_sc): (f32, f32, f32) = read_node_transform_metrics(tree, portal);
+        let clamped_sc: f32 = cur_sc.clamp(0.5, 1.0);
+        if let Some(node) = tree.get_node_mut(portal) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_pointer_events(PointerEvents::None);
+            tree.mark_dirty(portal, DIRTY_PAINT);
+        }
+        let pop_out: NodeTransition = NodeTransition::for_node(portal)
+            .with_duration(MOTION_POPOVER_SECS)
+            .with_easing(MOTION_EASE_EXIT)
+            .with_opacity(cur_op, 0.0)
+            .with_offset(Point::new(cur_tx, cur_ty), Point::new(0.0, offset_y))
+            .with_scale(clamped_sc, MOTION_POPOVER_FROM_SCALE)
+            .with_hide_on_complete(true);
+        tree.start_transition(pop_out);
+    }
 }
 
 /// Smoothly hides or reveals a floating chrome bar (`header_wrap`, `inspector_host`, `composer_dock`) using slide + opacity transitions while respecting `reduced_motion` and caller-specified visible `PointerEvents`.

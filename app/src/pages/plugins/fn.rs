@@ -494,7 +494,7 @@ fn mount_dynamic_import_studio(
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Flex::Basis(Length::Number(132.0))
-        Width::Min(Length::Number(132.0))
+        Width::Min(Length::Number(0.0))
     };
     let st_cmd: AgentClientState = state.clone();
     let on_sample_cmd = move |_: &Event| {
@@ -916,8 +916,9 @@ fn mount_plugin_card(
     };
     let top_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
@@ -1061,8 +1062,9 @@ fn mount_plugin_card(
         };
         let pin_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Space::Gap(Length::Number(SPACE_SM))
@@ -1204,7 +1206,9 @@ fn mount_plugin_card(
         };
         let actions_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
         };

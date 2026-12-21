@@ -224,151 +224,190 @@ fn refresh_managed_skills_inventory(state: &AgentClientState, refresh_rev: Signa
 /// # Arguments
 ///
 /// - `(Context, AgentClientState)` - Active UI context for scheduling non-blocking poll timers and shared client state for refreshing progressive skills upon completion.
+/// - `(Rc<Cell<bool>>, Rc<Cell<u64>>)` - Section alive flag and active timer slot cancelled on unmount.
 /// - `Receiver<Result<SkillFetchOutcome, String>>` - One-shot worker channel receiving the remote fetch outcome.
 /// - `Signal<u64>` - Reactive managed skills revision counter.
 /// - `Signal<Option<SkillNameConflict>>` - Pending collision card signal.
-/// - `Signal<String>` - Active busy indicator signal.
-/// - `Signal<(bool, String)>` - Status notice `(is_error, message)` signal.
+/// - `(Signal<String>, Signal<(bool, String)>)` - Active busy indicator and status notice `(is_error, message)` signals.
 /// - `Signal<String>` - URL draft input signal cleared upon successful install.
 #[cfg(not(target_arch = "wasm32"))]
 fn schedule_fetch_poll(
     (ctx, state): (Context, AgentClientState),
+    (poll_alive, poll_timer): (Rc<Cell<bool>>, Rc<Cell<u64>>),
     rx: Receiver<Result<SkillFetchOutcome, String>>,
     refresh_rev: Signal<u64>,
     conflict_sig: Signal<Option<SkillNameConflict>>,
-    busy_sig: Signal<String>,
-    notice_sig: Signal<(bool, String)>,
+    (busy_sig, notice_sig): (Signal<String>, Signal<(bool, String)>),
     url_sig: Signal<String>,
 ) {
+    if !poll_alive.get() {
+        return;
+    }
+    let prev_tid: u64 = poll_timer.replace(0);
+    if prev_tid != 0 {
+        ctx.cancel_timeout(prev_tid);
+    }
     let retry_ctx: Context = ctx.clone();
-    let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
-        Ok(Ok(SkillFetchOutcome::Installed(item))) => {
-            let loc: AppLocale = state.active_locale_untracked();
-            let _: bool = busy_sig.set(String::new());
-            let _: bool = conflict_sig.set(None);
-            let _: bool = url_sig.set(String::new());
-            let _: bool = notice_sig.set((
-                false,
-                t_replace(
-                    loc,
-                    I18N_KEY_SKILLS_MSG_INSTALLED,
-                    &[
-                        (I18N_PH_NAME, item.get_name().as_str()),
-                        (I18N_PH_SCOPE, item.get_scope().dir_hint()),
-                    ],
-                ),
-            ));
-            refresh_managed_skills_inventory(&state, refresh_rev);
+    let cb_alive: Rc<Cell<bool>> = Rc::clone(&poll_alive);
+    let cb_timer: Rc<Cell<u64>> = Rc::clone(&poll_timer);
+    let tid: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || {
+        cb_timer.set(0);
+        if !cb_alive.get() {
+            return;
         }
-        Ok(Ok(SkillFetchOutcome::Overwritten(item))) => {
-            let loc: AppLocale = state.active_locale_untracked();
-            let _: bool = busy_sig.set(String::new());
-            let _: bool = conflict_sig.set(None);
-            let _: bool = url_sig.set(String::new());
-            let _: bool = notice_sig.set((
-                false,
-                t_replace(
-                    loc,
-                    I18N_KEY_SKILLS_MSG_OVERWROTE_IN,
-                    &[
-                        (I18N_PH_NAME, item.get_name().as_str()),
-                        (I18N_PH_SCOPE, item.get_scope().dir_hint()),
-                    ],
-                ),
-            ));
-            refresh_managed_skills_inventory(&state, refresh_rev);
-        }
-        Ok(Ok(SkillFetchOutcome::Conflict(conflict))) => {
-            let loc: AppLocale = state.active_locale_untracked();
-            let _: bool = busy_sig.set(String::new());
-            let _: bool = notice_sig.set((
-                false,
-                t_replace(
-                    loc,
-                    I18N_KEY_SKILLS_MSG_COLLISION,
-                    &[(I18N_PH_NAME, conflict.get_skill_name().as_str())],
-                ),
-            ));
-            let _: bool = conflict_sig.set(Some(conflict));
-        }
-        Ok(Err(err)) => {
-            let _: bool = busy_sig.set(String::new());
-            let _: bool = notice_sig.set((true, err));
-        }
-        Err(TryRecvError::Empty) => {
-            schedule_fetch_poll(
-                (retry_ctx, state),
-                rx,
-                refresh_rev,
-                conflict_sig,
-                busy_sig,
-                notice_sig,
-                url_sig,
-            );
-        }
-        Err(TryRecvError::Disconnected) => {
-            let loc: AppLocale = state.active_locale_untracked();
-            let _: bool = busy_sig.set(String::new());
-            let _: bool =
-                notice_sig.set((true, t(loc, I18N_KEY_SKILLS_MSG_WORKER_CLOSED).to_string()));
+        match rx.try_recv() {
+            Ok(Ok(SkillFetchOutcome::Installed(item))) => {
+                let loc: AppLocale = state.active_locale_untracked();
+                let _: bool = busy_sig.set(String::new());
+                let _: bool = conflict_sig.set(None);
+                let _: bool = url_sig.set(String::new());
+                let _: bool = notice_sig.set((
+                    false,
+                    t_replace(
+                        loc,
+                        I18N_KEY_SKILLS_MSG_INSTALLED,
+                        &[
+                            (I18N_PH_NAME, item.get_name().as_str()),
+                            (I18N_PH_SCOPE, item.get_scope().dir_hint()),
+                        ],
+                    ),
+                ));
+                refresh_managed_skills_inventory(&state, refresh_rev);
+            }
+            Ok(Ok(SkillFetchOutcome::Overwritten(item))) => {
+                let loc: AppLocale = state.active_locale_untracked();
+                let _: bool = busy_sig.set(String::new());
+                let _: bool = conflict_sig.set(None);
+                let _: bool = url_sig.set(String::new());
+                let _: bool = notice_sig.set((
+                    false,
+                    t_replace(
+                        loc,
+                        I18N_KEY_SKILLS_MSG_OVERWROTE_IN,
+                        &[
+                            (I18N_PH_NAME, item.get_name().as_str()),
+                            (I18N_PH_SCOPE, item.get_scope().dir_hint()),
+                        ],
+                    ),
+                ));
+                refresh_managed_skills_inventory(&state, refresh_rev);
+            }
+            Ok(Ok(SkillFetchOutcome::Conflict(conflict))) => {
+                let loc: AppLocale = state.active_locale_untracked();
+                let _: bool = busy_sig.set(String::new());
+                let _: bool = notice_sig.set((
+                    false,
+                    t_replace(
+                        loc,
+                        I18N_KEY_SKILLS_MSG_COLLISION,
+                        &[(I18N_PH_NAME, conflict.get_skill_name().as_str())],
+                    ),
+                ));
+                let _: bool = conflict_sig.set(Some(conflict));
+            }
+            Ok(Err(err)) => {
+                let _: bool = busy_sig.set(String::new());
+                let _: bool = notice_sig.set((true, err));
+            }
+            Err(TryRecvError::Empty) => {
+                schedule_fetch_poll(
+                    (retry_ctx, state),
+                    (cb_alive, cb_timer),
+                    rx,
+                    refresh_rev,
+                    conflict_sig,
+                    (busy_sig, notice_sig),
+                    url_sig,
+                );
+            }
+            Err(TryRecvError::Disconnected) => {
+                let loc: AppLocale = state.active_locale_untracked();
+                let _: bool = busy_sig.set(String::new());
+                let _: bool =
+                    notice_sig.set((true, t(loc, I18N_KEY_SKILLS_MSG_WORKER_CLOSED).to_string()));
+            }
         }
     });
+    poll_timer.set(tid);
 }
 
 /// Polls a background native skill re-fetch channel using `Context::schedule_timeout` and updates reactive signals when complete.
 ///
 /// # Arguments
 ///
-/// - `Context` - Active UI context for scheduling non-blocking poll timers.
+/// - `(Context, AgentClientState)` - Active UI context for scheduling non-blocking poll timers and shared client state for refreshing progressive skills upon completion.
+/// - `(Rc<Cell<bool>>, Rc<Cell<u64>>)` - Section alive flag and active timer slot cancelled on unmount.
 /// - `Receiver<Result<ManagedSkillItem, String>>` - One-shot worker channel receiving the updated skill item.
-/// - `AgentClientState` - Shared client state for refreshing progressive skills upon completion.
 /// - `Signal<u64>` - Reactive managed skills revision counter.
 /// - `Signal<String>` - Active busy indicator signal.
 /// - `Signal<(bool, String)>` - Status notice `(is_error, message)` signal.
 #[cfg(not(target_arch = "wasm32"))]
 fn schedule_refetch_poll(
-    ctx: Context,
+    (ctx, state): (Context, AgentClientState),
+    (poll_alive, poll_timer): (Rc<Cell<bool>>, Rc<Cell<u64>>),
     rx: Receiver<Result<ManagedSkillItem, String>>,
-    state: AgentClientState,
     refresh_rev: Signal<u64>,
     busy_sig: Signal<String>,
     notice_sig: Signal<(bool, String)>,
 ) {
+    if !poll_alive.get() {
+        return;
+    }
+    let prev_tid: u64 = poll_timer.replace(0);
+    if prev_tid != 0 {
+        ctx.cancel_timeout(prev_tid);
+    }
     let retry_ctx: Context = ctx.clone();
-    let _: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || match rx.try_recv() {
-        Ok(Ok(item)) => {
-            let loc: AppLocale = state.active_locale_untracked();
-            let _: bool = busy_sig.set(String::new());
-            let _: bool = notice_sig.set((
-                false,
-                t_replace(
-                    loc,
-                    I18N_KEY_SKILLS_MSG_REFETCHED,
-                    &[
-                        (I18N_PH_NAME, item.get_name().as_str()),
-                        (
-                            I18N_PH_SCOPE,
-                            I18nLabels::skill_install_scope(loc, item.get_scope()),
-                        ),
-                    ],
-                ),
-            ));
-            refresh_managed_skills_inventory(&state, refresh_rev);
+    let cb_alive: Rc<Cell<bool>> = Rc::clone(&poll_alive);
+    let cb_timer: Rc<Cell<u64>> = Rc::clone(&poll_timer);
+    let tid: u64 = ctx.schedule_timeout(SKILLS_POLL_INTERVAL_MS, move || {
+        cb_timer.set(0);
+        if !cb_alive.get() {
+            return;
         }
-        Ok(Err(err)) => {
-            let _: bool = busy_sig.set(String::new());
-            let _: bool = notice_sig.set((true, err));
-        }
-        Err(TryRecvError::Empty) => {
-            schedule_refetch_poll(retry_ctx, rx, state, refresh_rev, busy_sig, notice_sig);
-        }
-        Err(TryRecvError::Disconnected) => {
-            let loc: AppLocale = state.active_locale_untracked();
-            let _: bool = busy_sig.set(String::new());
-            let _: bool =
-                notice_sig.set((true, t(loc, I18N_KEY_SKILLS_MSG_WORKER_CLOSED).to_string()));
+        match rx.try_recv() {
+            Ok(Ok(item)) => {
+                let loc: AppLocale = state.active_locale_untracked();
+                let _: bool = busy_sig.set(String::new());
+                let _: bool = notice_sig.set((
+                    false,
+                    t_replace(
+                        loc,
+                        I18N_KEY_SKILLS_MSG_REFETCHED,
+                        &[
+                            (I18N_PH_NAME, item.get_name().as_str()),
+                            (
+                                I18N_PH_SCOPE,
+                                I18nLabels::skill_install_scope(loc, item.get_scope()),
+                            ),
+                        ],
+                    ),
+                ));
+                refresh_managed_skills_inventory(&state, refresh_rev);
+            }
+            Ok(Err(err)) => {
+                let _: bool = busy_sig.set(String::new());
+                let _: bool = notice_sig.set((true, err));
+            }
+            Err(TryRecvError::Empty) => {
+                schedule_refetch_poll(
+                    (retry_ctx, state),
+                    (cb_alive, cb_timer),
+                    rx,
+                    refresh_rev,
+                    busy_sig,
+                    notice_sig,
+                );
+            }
+            Err(TryRecvError::Disconnected) => {
+                let loc: AppLocale = state.active_locale_untracked();
+                let _: bool = busy_sig.set(String::new());
+                let _: bool =
+                    notice_sig.set((true, t(loc, I18N_KEY_SKILLS_MSG_WORKER_CLOSED).to_string()));
+            }
         }
     });
+    poll_timer.set(tid);
 }
 
 /// Mounts a compact comparison box inside the Skill Name Collision Decision Card.
@@ -669,7 +708,9 @@ fn mount_skill_conflict_card(
     };
     let actions_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
     };
@@ -900,8 +941,8 @@ fn mount_cross_scope_duplicate_card(
 /// - `bool` - Whether this skill is currently loaded in Tier 1 active context.
 /// - `&AgentClientState` - Shared client state.
 /// - `Signal<u64>` - Reactive managed skills revision counter.
-/// - `Signal<String>` - Active busy indicator signal.
-/// - `Signal<(bool, String)>` - Status notice signal.
+/// - `(Signal<String>, Signal<(bool, String)>)` - Active busy indicator and status notice signals.
+/// - `(Rc<Cell<bool>>, Rc<Cell<u64>>)` - Section alive flag and active poll timer slot cancelled on unmount.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -913,8 +954,8 @@ fn mount_managed_skill_card(
     is_active: bool,
     state: &AgentClientState,
     refresh_rev: Signal<u64>,
-    busy_sig: Signal<String>,
-    notice_sig: Signal<(bool, String)>,
+    (busy_sig, notice_sig): (Signal<String>, Signal<(bool, String)>),
+    (poll_alive, poll_timer): (Rc<Cell<bool>>, Rc<Cell<u64>>),
     tokens: ThemeTokens,
 ) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
@@ -956,7 +997,7 @@ fn mount_managed_skill_card(
     let title_btn_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
-        Width::Min(Length::Number(120.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
         Space::Padding(Edges::new(3.0, 6.0, 3.0, 6.0))
@@ -1075,7 +1116,9 @@ fn mount_managed_skill_card(
     };
     let actions_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(6.0))
     };
@@ -1129,6 +1172,8 @@ fn mount_managed_skill_card(
         let refetch_scope: SkillInstallScope = item.get_scope();
         let st_refetch: AgentClientState = state.clone();
         let ctx_refetch: Context = Context::current();
+        let refetch_alive: Rc<Cell<bool>> = Rc::clone(&poll_alive);
+        let refetch_timer: Rc<Cell<u64>> = Rc::clone(&poll_timer);
         let on_refetch = move |_: &Event| {
             if !busy_sig.get_untracked().is_empty() {
                 return;
@@ -1154,9 +1199,9 @@ fn mount_managed_skill_card(
                     let _: Result<(), SendError<Result<ManagedSkillItem, String>>> = tx.send(res);
                 });
                 schedule_refetch_poll(
-                    ctx_refetch.clone(),
+                    (ctx_refetch.clone(), st_refetch.clone()),
+                    (Rc::clone(&refetch_alive), Rc::clone(&refetch_timer)),
                     rx,
-                    st_refetch.clone(),
                     refresh_rev,
                     busy_sig,
                     notice_sig,
@@ -1164,8 +1209,21 @@ fn mount_managed_skill_card(
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _: (&Context, &String, SkillInstallScope, &AgentClientState) =
-                    (&ctx_refetch, &refetch_name, refetch_scope, &st_refetch);
+                let _: (
+                    &Context,
+                    &String,
+                    SkillInstallScope,
+                    &AgentClientState,
+                    &Rc<Cell<bool>>,
+                    &Rc<Cell<u64>>,
+                ) = (
+                    &ctx_refetch,
+                    &refetch_name,
+                    refetch_scope,
+                    &st_refetch,
+                    &refetch_alive,
+                    &refetch_timer,
+                );
                 let _: bool = notice_sig.set((
                     true,
                     t(card_loc, I18N_KEY_SKILLS_ERR_WASM_FETCH).to_string(),
@@ -1274,6 +1332,8 @@ pub(crate) fn render_skills_manager_section(
     let lifted_conflict_sig: Signal<Option<String>> = state.get_skill_conflict_dialog();
     let loc_sig: Signal<AppLocale> = state.get_active_locale();
     let prog_sig: Signal<ProgressiveContextState> = state.get_progressive_state();
+    let poll_alive: Rc<Cell<bool>> = Rc::new(Cell::new(true));
+    let active_poll_timer: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let input_wrap_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
@@ -1333,12 +1393,16 @@ pub(crate) fn render_skills_manager_section(
         }
     };
     let st_fetch_slot: AgentClientState = state.clone();
+    let fetch_slot_alive: Rc<Cell<bool>> = Rc::clone(&poll_alive);
+    let fetch_slot_timer: Rc<Cell<u64>> = Rc::clone(&active_poll_timer);
     let build_fetch_btn = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let busy_text: String = busy_sig.get();
         let is_busy: bool = !busy_text.is_empty();
         let st_fetch: AgentClientState = st_fetch_slot.clone();
         let ctx_fetch: Context = Context::current();
+        let fetch_alive: Rc<Cell<bool>> = Rc::clone(&fetch_slot_alive);
+        let fetch_timer: Rc<Cell<u64>> = Rc::clone(&fetch_slot_timer);
         let on_fetch = move |_: &Event| {
             if !busy_sig.get_untracked().is_empty() {
                 return;
@@ -1366,18 +1430,29 @@ pub(crate) fn render_skills_manager_section(
                 });
                 schedule_fetch_poll(
                     (ctx_fetch.clone(), st_fetch.clone()),
+                    (Rc::clone(&fetch_alive), Rc::clone(&fetch_timer)),
                     rx,
                     refresh_rev,
                     conflict_sig,
-                    busy_sig,
-                    notice_sig,
+                    (busy_sig, notice_sig),
                     url_input_sig,
                 );
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _: (&Context, SkillInstallScope, &AgentClientState) =
-                    (&ctx_fetch, target_scope, &st_fetch);
+                let _: (
+                    &Context,
+                    SkillInstallScope,
+                    &AgentClientState,
+                    &Rc<Cell<bool>>,
+                    &Rc<Cell<u64>>,
+                ) = (
+                    &ctx_fetch,
+                    target_scope,
+                    &st_fetch,
+                    &fetch_alive,
+                    &fetch_timer,
+                );
                 let _: bool = notice_sig.set((
                     true,
                     t(card_loc, I18N_KEY_SKILLS_ERR_WASM_FETCH).to_string(),
@@ -1508,6 +1583,8 @@ pub(crate) fn render_skills_manager_section(
         }
     };
     let st_list: AgentClientState = state.clone();
+    let list_poll_alive: Rc<Cell<bool>> = Rc::clone(&poll_alive);
+    let list_poll_timer: Rc<Cell<u64>> = Rc::clone(&active_poll_timer);
     let build_skill_list = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cur_loc: AppLocale = loc_sig.get();
@@ -1537,8 +1614,8 @@ pub(crate) fn render_skills_manager_section(
                 active,
                 &st_list,
                 refresh_rev,
-                busy_sig,
-                notice_sig,
+                (busy_sig, notice_sig),
+                (Rc::clone(&list_poll_alive), Rc::clone(&list_poll_timer)),
                 live_tok,
             ));
         }
@@ -1622,7 +1699,15 @@ pub(crate) fn render_skills_manager_section(
             { list_host }
         }
     };
+    let ctx_cleanup: Context = Context::current();
     let (conflict_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        ReactiveRuntime::on_cleanup(move || {
+            poll_alive.set(false);
+            let pending_tid: u64 = active_poll_timer.replace(0);
+            if pending_tid != 0 {
+                ctx_cleanup.cancel_timeout(pending_tid);
+            }
+        });
         let _: Effect = Effect::new(move || {
             let has_conflict: bool = conflict_sig.get().is_some();
             let next_lifted: Option<String> = has_conflict.then(|| "skill_conflict".to_string());
