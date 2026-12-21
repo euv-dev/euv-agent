@@ -38,6 +38,8 @@ use chrono::{DateTime, Utc};
 use euv_automation::VerifyProtocolReportV1;
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array};
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+use serde_json::{Error, to_string};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use std::fs::Metadata;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -104,6 +106,6 @@ use {
     euv_ui::*,
     flate2::read::ZlibDecoder,
     lombok_macros::{CustomDebug, Data, New},
-    serde_json::{Error, Map, Value, from_str, json, to_string, to_string_pretty},
+    serde_json::{Map, Value, from_str, json, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };

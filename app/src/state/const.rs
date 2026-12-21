@@ -1013,54 +1013,69 @@ pub(crate) const TKEY_TASK_ID: &str = "task_id";
 pub(crate) const TKEY_THREAD_ID: &str = "thread_id";
 
 /// JSON field key `version` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_VERSION: &str = "version";
 
 /// JSON field key `active_thread_id` inside `threads.json`.
 pub(crate) const TKEY_ACTIVE_THREAD_ID: &str = "active_thread_id";
 
 /// JSON field key `threads` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_THREADS: &str = "threads";
 
 /// JSON field key `created_at` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_CREATED_AT: &str = "created_at";
 
 /// JSON field key `updated_at` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_UPDATED_AT: &str = "updated_at";
 
 /// JSON field key `title` inside `threads.json`.
 pub(crate) const TKEY_TITLE: &str = "title";
 
 /// JSON field key `messages` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGES: &str = "messages";
 
 /// JSON field key `dynamic_blocks` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_DYNAMIC_BLOCKS: &str = "dynamic_blocks";
 
 /// JSON field key `message_blocks` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGE_BLOCKS: &str = "message_blocks";
 
 /// JSON field key `message_reasonings` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGE_REASONINGS: &str = "message_reasonings";
 
 /// JSON field key `message_timelines` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MESSAGE_TIMELINES: &str = "message_timelines";
 
 /// JSON field key `call_records` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_CALL_RECORDS: &str = "call_records";
 
 /// JSON field key `task_charter` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_TASK_CHARTER: &str = "task_charter";
 
 /// JSON field key `coordination_metrics` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_COORDINATION_METRICS: &str = "coordination_metrics";
 
 /// JSON field key `last_run_status` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_LAST_RUN_STATUS: &str = "last_run_status";
 
 /// JSON field key `last_run_duration_secs` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_LAST_RUN_DURATION_SECS: &str = "last_run_duration_secs";
 
 /// JSON field key `queued_prompts` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_QUEUED_PROMPTS: &str = "queued_prompts";
 
 /// JSON field key `author` inside persisted chat messages.
@@ -1118,6 +1133,7 @@ pub(crate) const TVAL_TOOL_FAILED: &str = "failed";
 pub(crate) const TURN_MSG_ID_PREFIX: &str = "turn-";
 
 /// Standard RFC 4648 Base64 alphabet used for pure-Rust multimodal attachment encoding.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -1274,36 +1290,46 @@ pub(crate) const OS_ARG_PS_COMMAND: &str = "-Command";
 pub(crate) const OS_SCRIPT_PS_PICK_FILE: &str = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
 
 /// JSON field key `execution_target` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_EXECUTION_TARGET: &str = "execution_target";
 
 /// JSON field key `permission_mode` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_PERMISSION_MODE: &str = "permission_mode";
 
 /// JSON field key `chat_execution_mode` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_CHAT_EXECUTION_MODE: &str = "chat_execution_mode";
 
 /// JSON field key `composer_draft` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_COMPOSER_DRAFT: &str = "composer_draft";
 
 /// JSON field key `workspace_path` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_WORKSPACE_PATH: &str = "workspace_path";
 
 /// JSON field key `model_profile_id` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_MODEL_PROFILE_ID: &str = "model_profile_id";
 
 /// JSON field key `output_level` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_OUTPUT_LEVEL: &str = "output_level";
 
 /// JSON field key `prompt_snapshot` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_PROMPT_SNAPSHOT: &str = "prompt_snapshot";
 
 /// JSON field key `parent_thread_id` inside `threads.json`.
 pub(crate) const TKEY_PARENT_THREAD_ID: &str = "parent_thread_id";
 
 /// JSON field key `subagent_task_id` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_SUBAGENT_TASK_ID: &str = "subagent_task_id";
 
 /// JSON field key `subagent_name` inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const TKEY_SUBAGENT_NAME: &str = "subagent_name";
 
 /// Maximum bounded depth of the navigation [`RouteEntry`] history stack for System Back popping.

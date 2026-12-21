@@ -275,6 +275,7 @@ pub(crate) struct LiveThreadTick {
 }
 
 /// Completed or disconnected per-thread background LLM run detached from `active_thread_runs` for finalization.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[derive(Debug)]
 pub(crate) struct FinishedThreadTurn {
     /// Owning conversation thread identifier.

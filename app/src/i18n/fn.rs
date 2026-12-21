@@ -420,6 +420,7 @@ pub(crate) fn t(locale: AppLocale, key: &str) -> &'static str {
 /// # Returns
 ///
 /// - `&'static str` - Localized string slice or `default_text`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[cfg(any(test, target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn t_or(locale: AppLocale, key: &str, default_text: &'static str) -> &'static str {

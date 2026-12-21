@@ -5723,6 +5723,7 @@ impl AgentClientState {
     /// - `&str` - Background conversation thread identifier.
     /// - `Option<TaskCharter>` - Optional updated Mission Charter.
     /// - `Option<CoordinationMetrics>` - Optional live coordination metrics snapshot.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     fn apply_background_thread_coord_updates(
         &self,
         thread_id: &str,
@@ -5755,6 +5756,7 @@ impl AgentClientState {
     /// # Arguments
     ///
     /// - `FinishedThreadTurn` - Detached completed thread run payload.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     fn finalize_thread_llm_turn(&self, finished: FinishedThreadTurn) {
         self.complete_in_flight_task_checkpoint(finished.thread_id.as_str());
         let FinishedThreadTurn {
@@ -25761,6 +25763,7 @@ impl AgentClientState {
     ///
     /// - `&str` - Active thread identifier whose turn just completed.
     /// - `&str` - Final assistant Markdown output from the completed turn.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     pub(crate) fn advance_chat_mode_after_turn(&self, thread_id: &str, assistant_output: &str) {
         let current: ChatExecutionMode = self.effective_chat_mode_for_thread(thread_id);
         match current {
@@ -28534,6 +28537,7 @@ impl AgentClientState {
     /// # Returns
     ///
     /// - `u64` - Accumulated switch count.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     #[must_use]
     fn take_pending_thread_switch_count(&self) -> u64 {
         let Self {
@@ -28552,6 +28556,7 @@ impl AgentClientState {
     /// # Returns
     ///
     /// - `u64` - Follow-up token estimate (`0` when absent or initial turn).
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     #[must_use]
     fn take_last_followup_user_tokens(&self, thread_id: &str) -> u64 {
         let Self {
