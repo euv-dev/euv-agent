@@ -58,6 +58,11 @@ pub(crate) struct RuntimeInner {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) next_dynamic_event_seq: u64,
+    /// Optional lock-free thread-safe plugin/MCP dispatcher enabling parallel worker-thread MCP calls.
+    #[new(skip)]
+    #[get(skip)]
+    #[set(skip)]
+    pub(crate) parallel_plugin_dispatcher: ParallelPluginDispatcherHandle,
 }
 
 /// Thread-safe unified execution engine driving both local UI actions and remote PC/Mobile RPC calls.

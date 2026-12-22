@@ -418,14 +418,6 @@ pub(crate) const CONTRACT_READONLY_DIRECTIVE: &str = "Read-only role enforced: i
 /// Default actor label recorded when `update_task_charter` omits an owner.
 pub(crate) const DEFAULT_COORD_ACTOR: &str = "main";
 
-/// Compaction marker heading used inside compacted LLM history summaries.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const COMPACT_LLM_SUMMARY_PREFIX: &str = "[Context Compacted]";
-
-/// Suffix inserted when an individually oversized message body is trimmed during emergency context compaction.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const COMPACT_TRUNCATED_SUFFIX: &str = "\n… [truncated for context budget]\n";
-
 /// Substring patterns identifying upstream HTTP 400 / provider context-length overflow errors eligible for automatic compaction recovery.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OVERFLOW_ERR_PATTERNS: [&str; 9] = [

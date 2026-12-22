@@ -2047,17 +2047,32 @@ impl VoiceEngineHandle {
     pub fn listen_native_stt_turn(&self) -> Result<String, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if NATIVE_LIVE_STT_IN_FLIGHT
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                return Ok(String::new());
+            }
             let lang: String = {
                 let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
                 guard.config.get_stt_language().clone()
             };
-            match invoke_native_stt_transcribe_hook(Path::new(""), &lang) {
+            let outcome: Option<Result<String, String>> =
+                invoke_native_stt_transcribe_hook(Path::new(""), &lang);
+            NATIVE_LIVE_STT_IN_FLIGHT.store(false, Ordering::Release);
+            match outcome {
                 Some(Ok(text)) => {
                     self.set_last_error(None);
                     Ok(text.trim().to_string())
                 }
                 Some(Err(err)) => {
-                    self.set_last_error(Some(err.clone()));
+                    let transient: bool = err.contains(VOICE_ERR_ANDROID_SPEECH_TIMEOUT)
+                        || err.contains(VOICE_ERR_ANDROID_NO_MATCH)
+                        || err.contains(VOICE_ERR_ANDROID_BUSY)
+                        || err.contains(VOICE_ERR_TIMED_OUT);
+                    if !transient {
+                        self.set_last_error(Some(err.clone()));
+                    }
                     Err(err)
                 }
                 None => Err(ERR_VOICE_FFMPEG_MISSING.to_string()),

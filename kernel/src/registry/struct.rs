@@ -82,3 +82,27 @@ pub struct PluginRegistry {
     /// Shared capability-scoped host context passed to plugin callbacks.
     pub(crate) host: PluginHostContext,
 }
+
+/// Lock-free snapshot of a validated external plugin tool invocation (MCP, HTTP, CLI, or StaticTemplate) ready to run on a parallel worker thread outside the [`PluginRegistry`] mutex.
+#[derive(Clone, CustomDebug, Data, New)]
+pub struct PreparedExternalToolCall {
+    /// Owning dynamic plugin identifier.
+    #[get(pub)]
+    pub(crate) plugin_id: String,
+    /// Invoked tool name.
+    #[get(pub)]
+    pub(crate) tool_name: String,
+    /// Cloned transport specification (`McpBridge`, `Http`, `Cli`, or `StaticTemplate`).
+    #[get(pub)]
+    pub(crate) transport: DynamicToolTransport,
+    /// Shared thread-safe external transport executor.
+    #[debug(skip)]
+    #[get(pub)]
+    pub(crate) tool_executor: SharedToolExecutor,
+    /// Active workspace root directory path.
+    #[get(pub)]
+    pub(crate) workspace_root: PathBuf,
+    /// Active execution permission posture.
+    #[get(pub, type(copy))]
+    pub(crate) permission_mode: PermissionMode,
+}

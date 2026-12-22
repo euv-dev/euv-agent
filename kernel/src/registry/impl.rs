@@ -1169,6 +1169,124 @@ impl PluginRegistry {
         result
     }
 
+    /// Runs `PreToolUse` hooks under the registry lock and, when `request` targets an external transport plugin (`McpBridge`, `Http`, `Cli`, or `StaticTemplate`), extracts a lock-free [`PreparedExternalToolCall`] so network or subprocess I/O can execute concurrently across worker threads without holding the registry mutex.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable plugin registry.
+    /// - `&PluginToolCallRequest` - Tool identifier and serialized JSON arguments.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<PreparedExternalToolCall>, PluginToolCallResult>` - `Ok(Some(prepared))` for lock-free parallel execution, `Ok(None)` for fast in-memory native plugins, or `Err(denied)` when a `PreToolUse` hook rejected the call.
+    pub fn prepare_parallel_external_tool(
+        &mut self,
+        request: &PluginToolCallRequest,
+    ) -> Result<Option<PreparedExternalToolCall>, PluginToolCallResult> {
+        let Some(&idx) = self.get_tool_index().get(request.get_tool_name()) else {
+            return Ok(None);
+        };
+        let pre_event: PluginHookEvent = PluginHookEvent::new(
+            PluginHookKind::PreToolUse,
+            request.get_tool_name().clone(),
+            request.get_arguments_json().clone(),
+        );
+        if let PluginHookDecision::Deny { reason } = self.run_hooks(&pre_event) {
+            return Err(PluginToolCallResult::new(false, reason));
+        }
+        let Self { slots, host, .. } = self;
+        let Some(slot) = slots.get(idx) else {
+            return Ok(None);
+        };
+        let manifest: &PluginManifest = slot.get_plugin().manifest();
+        let Some(spec) = manifest
+            .get_tools()
+            .iter()
+            .find(|item: &&PluginToolSpec| item.get_name() == request.get_tool_name())
+        else {
+            return Ok(None);
+        };
+        let Some(transport) = spec.transport_ref() else {
+            return Ok(None);
+        };
+        Ok(Some(PreparedExternalToolCall::new(
+            manifest.get_id().clone(),
+            spec.get_name().clone(),
+            transport.clone(),
+            Arc::clone(&host.tool_executor),
+            host.workspace_root.clone(),
+            host.permission_mode,
+        )))
+    }
+
+    /// Completes post-execution auditing (`ToolExecuted` event + `PostToolUse` hooks) after a lock-free [`PreparedExternalToolCall`] finishes on a worker thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable plugin registry.
+    /// - `&str` - Owning plugin identifier.
+    /// - `&PluginToolCallRequest` - Original tool request.
+    /// - `&PluginToolCallResult` - Completed tool execution result.
+    pub fn finish_parallel_external_tool(
+        &mut self,
+        plugin_id: &str,
+        request: &PluginToolCallRequest,
+        result: &PluginToolCallResult,
+    ) {
+        let post_event: PluginHookEvent = PluginHookEvent::new(
+            PluginHookKind::PostToolUse,
+            request.get_tool_name().clone(),
+            result.get_output().clone(),
+        );
+        {
+            let Self { host, .. } = self;
+            let _: u64 = host.publish_event(
+                plugin_id,
+                PluginEventKind::ToolExecuted,
+                format!("Executed tool {}", request.get_tool_name()),
+            );
+        }
+        let _: PluginHookDecision = self.run_hooks(&post_event);
+    }
+}
+
+/// Lock-free execution helper on [`PreparedExternalToolCall`].
+impl PreparedExternalToolCall {
+    /// Executes the prepared external transport (`McpBridge`, `Http`, `Cli`, or `StaticTemplate`) completely outside any [`PluginRegistry`] mutex.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Prepared external tool snapshot.
+    /// - `&str` - Serialized JSON arguments payload.
+    ///
+    /// # Returns
+    ///
+    /// - `PluginToolCallResult` - Structured execution result.
+    #[must_use]
+    pub fn execute(&self, args_json: &str) -> PluginToolCallResult {
+        let Self {
+            plugin_id,
+            tool_name,
+            transport,
+            tool_executor,
+            workspace_root,
+            permission_mode,
+        } = self;
+        match tool_executor.execute_transport(
+            plugin_id,
+            tool_name,
+            transport,
+            args_json,
+            workspace_root,
+            *permission_mode,
+        ) {
+            Ok(res) => res,
+            Err(err) => PluginToolCallResult::new(false, err.summary()),
+        }
+    }
+}
+
+impl PluginRegistry {
     /// Evaluates synchronous lifecycle hooks across ONLY currently enabled hook-capable plugins.
     ///
     /// # Arguments

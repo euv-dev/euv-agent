@@ -1020,3 +1020,19 @@ pub(crate) const VOICE_PS_DEFAULT_AUDIO_PROBE: &str = "Get-PnpDevice -Class Audi
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_VOICE_NATIVE_PCM_HOOK_MISSING: &str =
     "native live microphone PCM capture hook is not registered on this host";
+
+/// Android SpeechRecognizer speech-timeout diagnostic marker suppressed as transient during live calls.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ERR_ANDROID_SPEECH_TIMEOUT: &str = "error code 6";
+
+/// Android SpeechRecognizer no-match diagnostic marker suppressed as transient during live calls.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ERR_ANDROID_NO_MATCH: &str = "error code 7";
+
+/// Android SpeechRecognizer recognizer-busy diagnostic marker suppressed as transient during live calls.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ERR_ANDROID_BUSY: &str = "error code 8";
+
+/// Generic live STT timeout diagnostic marker suppressed as transient during live calls.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ERR_TIMED_OUT: &str = "timed out";

@@ -19,3 +19,6 @@ pub(crate) static AUDIO_ROUTE_HOOKS: OnceLock<RwLock<AudioOutputRouteHooks>> = O
 
 pub(crate) static NATIVE_VOICE_BRIDGE_HOOKS: OnceLock<RwLock<NativeVoiceBridgeHooks>> =
     OnceLock::new();
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) static NATIVE_LIVE_STT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);

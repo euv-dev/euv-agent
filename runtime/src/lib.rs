@@ -11,6 +11,7 @@ mod bridge;
 mod chat_modes;
 mod command_exec;
 mod config_store;
+mod context_harness;
 mod coordination;
 mod engine;
 mod engram_index;
@@ -31,6 +32,7 @@ mod skills;
 mod snapshot_store;
 mod swarm_runner;
 mod sync_lock;
+mod tool_scheduler;
 mod vision_capture;
 mod voice;
 mod workspace;
@@ -41,10 +43,11 @@ mod tests;
 
 pub use {
     a2a::*, analytics::*, bridge::*, chat_modes::*, command_exec::*, config_store::*,
-    coordination::*, engine::*, engram_index::*, http_retry::*, llm::*, mcp_client::*,
-    omni_tools::*, orchestrator::*, pairing::*, plugin_exec::*, preferences_store::*,
-    privacy_export::*, progressive_loader::*, recovery::*, sandbox::*, scheduler::*, skills::*,
-    snapshot_store::*, swarm_runner::*, sync_lock::*, vision_capture::*, voice::*, workspace::*,
+    context_harness::*, coordination::*, engine::*, engram_index::*, http_retry::*, llm::*,
+    mcp_client::*, omni_tools::*, orchestrator::*, pairing::*, plugin_exec::*,
+    preferences_store::*, privacy_export::*, progressive_loader::*, recovery::*, sandbox::*,
+    scheduler::*, skills::*, snapshot_store::*, swarm_runner::*, sync_lock::*, tool_scheduler::*,
+    vision_capture::*, voice::*, workspace::*,
 };
 
 pub use sparse_engram::*;
@@ -66,13 +69,14 @@ use std::{
     process::{
         self, Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
     },
-    ptr, slice,
+    ptr,
     str::{Lines, Utf8Error, from_utf8},
     sync::{
+        Condvar, Mutex, MutexGuard, PoisonError,
         atomic::AtomicUsize,
         mpsc::{Receiver, Sender, SyncSender, channel, sync_channel},
     },
-    thread::{JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
+    thread::{self, JoinHandle, Scope, available_parallelism, scope, sleep, spawn, yield_now},
     time::{Instant, SystemTime, UNIX_EPOCH},
     vec::Drain,
 };
@@ -89,6 +93,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::{Component, Components, Path, PathBuf},
     pin::Pin,
+    slice,
     str::SplitWhitespace,
     sync::{
         Arc, OnceLock, Weak,
