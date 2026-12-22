@@ -1225,3 +1225,212 @@ fn mobile_keyboard_composer_spacing_and_dynamic_stream_input_visibility() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn chat_messages_align_vertically_with_author_names_and_keep_avatar_gap_on_both_sides() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-chat-avatar-author-alignment");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+
+    let find_text_rect: fn(&App, &str) -> Option<Rect> = |app: &App, needle: &str| {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<Rect> {
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if let NodeKind::Text(txt) = node.get_kind()
+                            && txt.as_str() == needle
+                        {
+                            return tree.node_screen_bounds(nid);
+                        }
+                        for &child in tree.children_vec(nid).iter().rev() {
+                            stack.push(child);
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+    let find_avatar_rect: fn(&App, &str) -> Option<Rect> = |app: &App, initials: &str| {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<Rect> {
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt.as_str() == initials
+                        && let Some(pid) = node.parent_id()
+                    {
+                        return tree.node_screen_bounds(pid);
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+    let find_bubble_rect: fn(&App, &str) -> Option<Rect> = |app: &App, snippet: &str| {
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<Rect> {
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt.contains(snippet)
+                    {
+                        let mut cur: Option<NodeId> = node.parent_id();
+                        while let Some(pid) = cur {
+                            if let Some(pnode) = tree.get_node(pid)
+                                && pnode.paint_ref().get_border().get_width() > 0.0
+                            {
+                                return tree.node_screen_bounds(pid);
+                            }
+                            cur = tree.get_node(pid).and_then(SceneNode::parent_id);
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+
+    for (label, platform, vw, vh) in [
+        ("desktop", PlatformKind::MacOs, 1280u32, 820u32),
+        ("mobile", PlatformKind::Android, 390u32, 844u32),
+        ("ultra_narrow", PlatformKind::Android, 320u32, 640u32),
+    ] {
+        let case_home: PathBuf = home.join(label);
+        fs::create_dir_all(&case_home).unwrap();
+        let spec: AgentBootSpec = AgentBootSpec::new(
+            platform,
+            RenderMode::Software,
+            vw,
+            vh,
+            ws.clone(),
+            PermissionMode::AutoSafe,
+        );
+        let (mut app, state): (App, AgentClientState) =
+            AgentClientState::create_app_for_platform_with_home(spec, Some(case_home)).unwrap();
+        state.set_ui_locale(AppLocale::En);
+        settle_app_animations(&mut app);
+
+        state.push_chat_turn(
+            ChatRole::User,
+            "You",
+            "User alignment probe message".to_string(),
+            Vec::new(),
+        );
+        state.push_chat_turn(
+            ChatRole::Assistant,
+            "Assistant",
+            "Assistant alignment probe reply verifying vertical alignment with author label."
+                .to_string(),
+            Vec::new(),
+        );
+        let assistant_mid: String = state
+            .get_chat_messages()
+            .get_untracked()
+            .last()
+            .map(|m: &ChatMessageData| m.get_id().clone())
+            .expect("assistant message id must exist");
+        let mut tl_map: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+        let _: Option<Vec<ChatTimelineSegment>> = tl_map.insert(
+            assistant_mid,
+            vec![
+                ChatTimelineSegment::Text {
+                    markdown: "Assistant alignment probe reply verifying vertical alignment with author label."
+                        .to_string(),
+                },
+                ChatTimelineSegment::Text {
+                    markdown: "Continuation segment aligned with author.".to_string(),
+                },
+            ],
+        );
+        let _: bool = state.get_message_timelines().set(tl_map);
+        settle_app_animations(&mut app);
+
+        let user_author: Rect =
+            find_text_rect(&app, "You").expect("user author label must be visible");
+        let user_avatar: Rect =
+            find_avatar_rect(&app, "ME").expect("user avatar circle must be visible");
+        let user_bubble: Rect = find_bubble_rect(&app, "User alignment probe message")
+            .expect("user message bubble must be visible");
+
+        let assistant_author: Rect =
+            find_text_rect(&app, "Assistant").expect("assistant author label must be visible");
+        let assistant_avatar: Rect =
+            find_avatar_rect(&app, "AI").expect("assistant avatar circle must be visible");
+        let assistant_bubble: Rect = find_bubble_rect(&app, "Assistant alignment probe reply")
+            .expect("assistant message bubble must be visible");
+        let continuation_bubble: Rect = find_bubble_rect(&app, "Continuation segment aligned")
+            .expect("assistant continuation bubble must be visible");
+        let (_, copy_btn_rect): (NodeId, Rect) =
+            find_visible_node_by_a11y(&app, t(AppLocale::En, I18N_KEY_CHAT_BTN_COPY))
+                .expect("assistant Copy action button must mount");
+
+        assert!(
+            (assistant_bubble.get_x() - assistant_author.get_x()).abs() <= 1.5,
+            "{label}: assistant bubble left x ({}) must align with author name left x ({})",
+            assistant_bubble.get_x(),
+            assistant_author.get_x()
+        );
+        assert!(
+            (continuation_bubble.get_x() - assistant_author.get_x()).abs() <= 1.5,
+            "{label}: continuation bubble left x ({}) must align with author name left x ({})",
+            continuation_bubble.get_x(),
+            assistant_author.get_x()
+        );
+        assert!(
+            assistant_bubble.get_x() - assistant_avatar.right() >= 6.0,
+            "{label}: assistant bubble left x ({}) must keep >= 6px horizontal spacing from avatar right ({})",
+            assistant_bubble.get_x(),
+            assistant_avatar.right()
+        );
+        assert!(
+            (copy_btn_rect.get_x() - assistant_bubble.get_x()).abs() <= 1.5,
+            "{label}: assistant action bar left x ({}) must align with assistant bubble left x ({})",
+            copy_btn_rect.get_x(),
+            assistant_bubble.get_x()
+        );
+
+        assert!(
+            (user_bubble.right() - user_author.right()).abs() <= 1.5,
+            "{label}: user bubble right x ({}) must align with author name right x ({})",
+            user_bubble.right(),
+            user_author.right()
+        );
+        assert!(
+            user_avatar.get_x() - user_bubble.right() >= 6.0,
+            "{label}: user bubble right x ({}) must keep >= 6px horizontal spacing from avatar left ({})",
+            user_bubble.right(),
+            user_avatar.get_x()
+        );
+        assert!(
+            user_bubble.get_x() >= 0.0 && user_bubble.right() <= vw as f32 + 0.5,
+            "{label}: user bubble must stay within viewport bounds: {user_bubble:?}"
+        );
+        assert!(
+            assistant_bubble.get_x() >= 0.0 && assistant_bubble.right() <= vw as f32 + 0.5,
+            "{label}: assistant bubble must stay within viewport bounds: {assistant_bubble:?}"
+        );
+
+        let report: UiAnomalyReport =
+            UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+        assert_eq!(
+            report.get_error_count(),
+            0,
+            "{label}: chat alignment audit errors: {:?}",
+            report.get_findings()
+        );
+    }
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
