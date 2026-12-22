@@ -482,6 +482,29 @@ impl AgentClientState {
         }
         let initial_plugin_snapshots: Vec<PluginStatusSnapshot> = registry.snapshots();
         let plugin_registry: SharedPluginRegistry = Arc::new(RwLock::new(registry));
+        let parallel_reg: SharedPluginRegistry = Arc::clone(&plugin_registry);
+        let parallel_dispatcher: SharedPluginDispatcher = Arc::new(
+            move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+                let prepared_opt: Option<PreparedExternalToolCall> = {
+                    let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                        parallel_reg.blocking_write();
+                    match guard.prepare_parallel_external_tool(req) {
+                        Ok(Some(prepared)) => Some(prepared),
+                        Ok(None) => return guard.dispatch_tool_call(req),
+                        Err(denied) => return Some(denied),
+                    }
+                };
+                let prepared: PreparedExternalToolCall = prepared_opt?;
+                let outcome: PluginToolCallResult = prepared.execute(req.get_arguments_json());
+                {
+                    let mut guard: RwLockWriteGuard<'_, PluginRegistry> =
+                        parallel_reg.blocking_write();
+                    guard.finish_parallel_external_tool(prepared.get_plugin_id(), req, &outcome);
+                }
+                Some(outcome)
+            },
+        );
+        engine.set_parallel_plugin_dispatcher(Some(parallel_dispatcher));
         let initial_boot_workspace: PathBuf = engine.workspace_root();
         let initial_ws_path_str: String = initial_boot_workspace.to_string_lossy().into_owned();
         let initial_recent_ws: Vec<String> =
@@ -6683,68 +6706,6 @@ impl AgentClientState {
             .min(100) as u8
     }
 
-    /// Truncates a multi-line message into a compact single-line summary snippet bounded by `max_chars`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Raw message text.
-    /// - `usize` - Maximum UTF-8 character budget.
-    ///
-    /// # Returns
-    ///
-    /// - `String` - Normalized concise single-line snippet.
-    #[must_use]
-    fn truncate_compact_line(raw: &str, max_chars: usize) -> String {
-        let collapsed: String = raw
-            .lines()
-            .map(str::trim)
-            .filter(|line: &&str| !line.is_empty())
-            .collect::<Vec<&str>>()
-            .join(" ");
-        let count: usize = grapheme_count(&collapsed);
-        if count <= max_chars {
-            return collapsed;
-        }
-        let prefix: &str = take_graphemes(&collapsed, max_chars);
-        format!("{prefix}…")
-    }
-
-    /// Extracts deduplicated workspace-relative file paths referenced inside `text` into `out`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Turn text to scan for file path tokens.
-    /// - `&mut Vec<String>` - Output list receiving unique paths up to `COMPACT_MAX_PATH_ITEMS`.
-    fn extract_referenced_paths(text: &str, out: &mut Vec<String>) {
-        if out.len() >= COMPACT_MAX_PATH_ITEMS {
-            return;
-        }
-        for raw_token in text.split_whitespace() {
-            if out.len() >= COMPACT_MAX_PATH_ITEMS {
-                break;
-            }
-            let cleaned: &str = raw_token.trim_matches(|ch: char| {
-                matches!(
-                    ch,
-                    '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':'
-                )
-            });
-            if cleaned.len() < 4
-                || cleaned.contains(COMPACT_URL_SCHEME_MARKER)
-                || cleaned.starts_with('/')
-            {
-                continue;
-            }
-            let has_sep_and_ext: bool = cleaned.contains('/') && cleaned.contains('.');
-            if !has_sep_and_ext {
-                continue;
-            }
-            if !out.iter().any(|existing: &String| existing == cleaned) {
-                out.push(cleaned.to_string());
-            }
-        }
-    }
-
     /// Synthesizes a concise structured `[Context Compacted]` Markdown summary from archived conversation turns.
     ///
     /// # Arguments
@@ -6762,70 +6723,26 @@ impl AgentClientState {
         kept_count: usize,
         trigger_label: &str,
     ) -> String {
-        let mut goals: Vec<String> = Vec::new();
-        let mut findings: Vec<String> = Vec::new();
-        let mut paths: Vec<String> = Vec::new();
-        let mut commands: Vec<String> = Vec::new();
-        for msg in older.iter() {
-            let body: &str = msg.get_content().as_str();
-            Self::extract_referenced_paths(body, &mut paths);
-            let trimmed: &str = body.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if trimmed.starts_with('!') || trimmed.starts_with('/') {
-                if commands.len() < COMPACT_MAX_CMD_ITEMS {
-                    commands.push(Self::truncate_compact_line(trimmed, COMPACT_MAX_GOAL_CHARS));
-                }
-                continue;
-            }
-            match msg.get_role() {
-                ChatRole::User => {
-                    if goals.len() < COMPACT_MAX_GOAL_ITEMS {
-                        goals.push(Self::truncate_compact_line(trimmed, COMPACT_MAX_GOAL_CHARS));
-                    }
-                }
-                ChatRole::Assistant | ChatRole::System => {
-                    if findings.len() < COMPACT_MAX_FINDING_ITEMS {
-                        findings.push(Self::truncate_compact_line(
-                            trimmed,
-                            COMPACT_MAX_FINDING_CHARS,
-                        ));
-                    }
-                }
-            }
-        }
-        let mut lines: Vec<String> = vec![format!(
-            "**{COMPACT_HEADER_MARKER}** ({trigger_label}) · summarized {} earlier turn(s), kept {kept_count} recent turn(s).",
+        let older_llm: Vec<LlmChatMessage> = older
+            .iter()
+            .map(|msg: &ChatMessageData| {
+                let role: LlmMessageRole = match msg.get_role() {
+                    ChatRole::User => LlmMessageRole::User,
+                    ChatRole::Assistant => LlmMessageRole::Assistant,
+                    ChatRole::System => LlmMessageRole::System,
+                };
+                LlmChatMessage::new(role, msg.get_content().clone())
+            })
+            .collect();
+        let temp_log: SessionEventLog =
+            SessionEventLog::from_llm_messages("ui-compact".to_string(), &older_llm, 0);
+        let surface: Vec<ProjectedSurfaceMessage> = temp_log.project_surface();
+        let structured_summary: String =
+            ContextCompactor::build_deterministic_fallback_summary(&surface);
+        format!(
+            "**{COMPACT_HEADER_MARKER}** ({trigger_label}) · summarized {} earlier turn(s), kept {kept_count} recent turn(s).\n\n{structured_summary}",
             older.len()
-        )];
-        if !goals.is_empty() {
-            lines.push("### User Goals".to_string());
-            for item in goals.iter() {
-                lines.push(format!("- {item}"));
-            }
-        }
-        if !findings.is_empty() {
-            lines.push("### Key Findings".to_string());
-            for item in findings.iter() {
-                lines.push(format!("- {item}"));
-            }
-        }
-        if !paths.is_empty() {
-            let path_joined: String = paths
-                .iter()
-                .map(|p: &String| format!("`{p}`"))
-                .collect::<Vec<String>>()
-                .join(", ");
-            lines.push(format!("### Referenced Paths\n{path_joined}"));
-        }
-        if !commands.is_empty() {
-            lines.push("### Commands & Outcomes".to_string());
-            for cmd in commands.iter() {
-                lines.push(format!("- `{cmd}`"));
-            }
-        }
-        lines.join("\n")
+        )
     }
 
     /// Trims an oversized chat message body down to `max_chars`, preserving head and tail context around a truncation notice.

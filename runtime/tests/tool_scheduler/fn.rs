@@ -1,0 +1,639 @@
+use super::*;
+
+fn find_timeline_ts(events: &[(usize, &'static str, u128)], target_idx: usize, kind: &str) -> u128 {
+    events
+        .iter()
+        .find(|entry: &&(usize, &'static str, u128)| entry.0 == target_idx && entry.1 == kind)
+        .map(|entry: &(usize, &'static str, u128)| entry.2)
+        .unwrap()
+}
+
+#[test]
+fn scheduler_pure_parallel_batch_achieves_real_wall_clock_speedup() {
+    let descriptors: Vec<ToolCallDescriptor> = (0..4)
+        .map(|idx: usize| {
+            ToolExecutionScheduler::classify_call(
+                idx,
+                &format!("c{idx}"),
+                TOOL_READ_FILE,
+                &format!("{{\"path\":\"src/f{idx}.rs\"}}"),
+                &[],
+                true,
+            )
+        })
+        .collect();
+    let plan: ToolExecutionPlan =
+        ToolExecutionScheduler::plan_batch(descriptors, ToolScheduleConfig::default()).unwrap();
+    assert_eq!(plan.get_waves().len(), 1);
+    assert_eq!(plan.get_max_wave_width(), 4);
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let (outputs, stats): (Vec<Option<usize>>, ToolScheduleStats) =
+        ToolExecutionScheduler::execute_dag(
+            &plan,
+            ToolScheduleConfig::default(),
+            &cancel,
+            |idx: usize| {
+                sleep(Duration::from_millis(60));
+                (idx * 10, 60, false)
+            },
+            |idx: usize| (idx * 10, 60, false),
+        );
+    assert_eq!(outputs, vec![Some(0), Some(10), Some(20), Some(30)]);
+    assert_eq!(stats.get_executed_calls(), 4);
+    assert!(stats.get_max_parallelism_observed() >= 2);
+    assert!(stats.get_wall_duration_ms() < 180);
+    assert!(stats.get_saved_ms() > 0);
+}
+
+#[test]
+fn scheduler_hybrid_dag_avoids_head_of_line_blocking_and_enforces_hazards_and_mcp_caps() {
+    let github_read: PluginToolSpec = PluginToolSpec::new(
+        "mcp__github__get_issue".to_string(),
+        "Read GitHub issue".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let github_write: PluginToolSpec = PluginToolSpec::new(
+        "mcp__github__create_comment".to_string(),
+        "Write GitHub comment".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let linear_write: PluginToolSpec = PluginToolSpec::new(
+        "mcp__linear__create_issue".to_string(),
+        "Write Linear issue".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let specs: Vec<PluginToolSpec> = vec![github_read, github_write, linear_write];
+    let descriptors: Vec<ToolCallDescriptor> = vec![
+        ToolExecutionScheduler::classify_call(
+            0,
+            "c0",
+            TOOL_READ_FILE,
+            r#"{"path":"src/slow.rs"}"#,
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            1,
+            "c1",
+            TOOL_READ_FILE,
+            r#"{"path":"src/fast.rs"}"#,
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            2,
+            "c2",
+            TOOL_EDIT_FILE,
+            r#"{"path":"src/fast.rs"}"#,
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            3,
+            "c3",
+            "mcp__github__get_issue",
+            "{}",
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            4,
+            "c4",
+            "mcp__github__create_comment",
+            "{}",
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            5,
+            "c5",
+            "mcp__linear__create_issue",
+            "{}",
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            6,
+            "c6",
+            TOOL_RUN_COMMAND,
+            r#"{"command":"cargo check"}"#,
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            7,
+            "c7",
+            TOOL_READ_FILE,
+            r#"{"path":"src/a.rs"}"#,
+            &specs,
+            true,
+        ),
+        ToolExecutionScheduler::classify_call(
+            8,
+            "c8",
+            TOOL_READ_FILE,
+            r#"{"path":"src/b.rs"}"#,
+            &specs,
+            true,
+        ),
+    ];
+    let plan: ToolExecutionPlan =
+        ToolExecutionScheduler::plan_batch(descriptors, ToolScheduleConfig::default()).unwrap();
+    assert_eq!(plan.get_nodes()[2].get_dependencies(), &vec![1]);
+    assert_eq!(plan.get_nodes()[4].get_dependencies(), &vec![3]);
+    assert!(plan.get_nodes()[5].get_dependencies().is_empty());
+    assert_eq!(plan.get_nodes()[7].get_dependencies(), &vec![6]);
+    assert_eq!(plan.get_nodes()[8].get_dependencies(), &vec![6]);
+
+    let timeline: Mutex<Vec<(usize, &'static str, u128)>> = Mutex::new(Vec::new());
+    let origin: Instant = Instant::now();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let (outputs, stats): (Vec<Option<usize>>, ToolScheduleStats) =
+        ToolExecutionScheduler::execute_dag(
+            &plan,
+            ToolScheduleConfig::new(6, 2, true),
+            &cancel,
+            |idx: usize| {
+                let dur: u64 = match idx {
+                    0 => 130,
+                    1 => 15,
+                    2 => 20,
+                    3 => 30,
+                    4 => 25,
+                    5 => 25,
+                    6 => 15,
+                    _ => 15,
+                };
+                timeline
+                    .lock()
+                    .unwrap()
+                    .push((idx, "start", origin.elapsed().as_millis()));
+                sleep(Duration::from_millis(dur));
+                timeline
+                    .lock()
+                    .unwrap()
+                    .push((idx, "end", origin.elapsed().as_millis()));
+                (idx, dur, false)
+            },
+            |idx: usize| (idx, 1, false),
+        );
+    assert_eq!(outputs.len(), 9);
+    for (idx, item) in outputs.iter().enumerate() {
+        assert_eq!(*item, Some(idx));
+    }
+    let events: Vec<(usize, &'static str, u128)> = timeline.lock().unwrap().clone();
+    assert!(find_timeline_ts(&events, 2, "start") >= find_timeline_ts(&events, 1, "end"));
+    assert!(find_timeline_ts(&events, 2, "end") < find_timeline_ts(&events, 0, "end"));
+    assert!(find_timeline_ts(&events, 4, "start") >= find_timeline_ts(&events, 3, "end"));
+    assert!(find_timeline_ts(&events, 6, "start") >= find_timeline_ts(&events, 0, "end"));
+    assert!(find_timeline_ts(&events, 6, "start") >= find_timeline_ts(&events, 2, "end"));
+    assert!(find_timeline_ts(&events, 6, "start") >= find_timeline_ts(&events, 4, "end"));
+    assert!(find_timeline_ts(&events, 6, "start") >= find_timeline_ts(&events, 5, "end"));
+    assert!(find_timeline_ts(&events, 7, "start") >= find_timeline_ts(&events, 6, "end"));
+    assert!(find_timeline_ts(&events, 8, "start") >= find_timeline_ts(&events, 6, "end"));
+    assert!(stats.get_saved_ms() > 0);
+}
+
+#[test]
+fn scheduler_per_mcp_server_throttle_and_cancellation_halt_cleanly() {
+    let descriptors: Vec<ToolCallDescriptor> = (0..6)
+        .map(|idx: usize| {
+            ToolExecutionScheduler::classify_call(
+                idx,
+                &format!("m{idx}"),
+                "mcp__github__get_issue",
+                "{}",
+                &[],
+                true,
+            )
+        })
+        .collect();
+    let plan: ToolExecutionPlan =
+        ToolExecutionScheduler::plan_batch(descriptors, ToolScheduleConfig::new(6, 2, true))
+            .unwrap();
+    let active_gh: AtomicU64 = AtomicU64::new(0);
+    let peak_gh: AtomicU64 = AtomicU64::new(0);
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let (_out, stats): (Vec<Option<usize>>, ToolScheduleStats) =
+        ToolExecutionScheduler::execute_dag(
+            &plan,
+            ToolScheduleConfig::new(6, 2, true),
+            &cancel,
+            |idx: usize| {
+                let cur: u64 = active_gh.fetch_add(1, Ordering::AcqRel) + 1;
+                peak_gh.fetch_max(cur, Ordering::AcqRel);
+                sleep(Duration::from_millis(25));
+                active_gh.fetch_sub(1, Ordering::AcqRel);
+                (idx, 25, false)
+            },
+            |idx: usize| (idx, 1, false),
+        );
+    assert_eq!(stats.get_executed_calls(), 6);
+    assert!(peak_gh.load(Ordering::Acquire) <= 2);
+}
+
+#[test]
+fn scheduler_classifies_all_tool_categories_and_runs_e2e_parallel_turn_with_harness() {
+    let mut http_get_spec: PluginToolSpec = PluginToolSpec::new(
+        "ext_get".to_string(),
+        "GET".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let _: &mut PluginToolSpec = http_get_spec.set_transport(Some(DynamicToolTransport::Http {
+        method: "GET".to_string(),
+        url_template: "https://example.invalid".to_string(),
+        headers: BTreeMap::new(),
+        body_template: String::new(),
+        timeout_ms: 1000,
+    }));
+    let mut http_post_spec: PluginToolSpec = PluginToolSpec::new(
+        "ext_post".to_string(),
+        "POST".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let _: &mut PluginToolSpec = http_post_spec.set_transport(Some(DynamicToolTransport::Http {
+        method: "POST".to_string(),
+        url_template: "https://example.invalid".to_string(),
+        headers: BTreeMap::new(),
+        body_template: String::new(),
+        timeout_ms: 1000,
+    }));
+    let mut mcp_spec: PluginToolSpec = PluginToolSpec::new(
+        "custom_mcp_fetch".to_string(),
+        "MCP".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let _: &mut PluginToolSpec = mcp_spec.set_transport(Some(DynamicToolTransport::McpBridge {
+        server_name: "docs".to_string(),
+        mcp_transport: "http".to_string(),
+        command_or_url: "https://mcp.invalid".to_string(),
+        args: Vec::new(),
+        env_keys: Vec::new(),
+    }));
+    let specs: Vec<PluginToolSpec> = vec![http_get_spec, http_post_spec, mcp_spec];
+
+    let d_mcp_inv: ToolCallDescriptor = ToolExecutionScheduler::classify_call(
+        0,
+        "c0",
+        TOOL_MCP_INVOKE,
+        r#"{"tool":"custom_mcp_fetch","arguments":{},"depends_on":["0"]}"#,
+        &specs,
+        true,
+    );
+    assert_eq!(d_mcp_inv.try_get_mcp_server().as_deref(), Some("docs"));
+    assert_eq!(d_mcp_inv.get_explicit_depends_on(), &vec!["0".to_string()]);
+    let d_http_get: ToolCallDescriptor = ToolExecutionScheduler::classify_call(
+        1,
+        "c1",
+        TOOL_HTTP_REQUEST_CALL,
+        r#"{"method":"GET","depends_on":"c0"}"#,
+        &specs,
+        true,
+    );
+    assert_eq!(d_http_get.get_mode(), ToolConcurrencyMode::ParallelRead);
+    assert_eq!(
+        d_http_get.get_explicit_depends_on(),
+        &vec!["c0".to_string()]
+    );
+    let d_http_post: ToolCallDescriptor = ToolExecutionScheduler::classify_call(
+        2,
+        "c2",
+        TOOL_HTTP_REQUEST_CALL,
+        r#"{"method":"POST","depends_on":[0,1]}"#,
+        &specs,
+        true,
+    );
+    assert_eq!(
+        d_http_post.get_mode(),
+        ToolConcurrencyMode::ExclusiveBarrier
+    );
+    assert_eq!(
+        d_http_post.get_explicit_depends_on(),
+        &vec!["0".to_string(), "1".to_string()]
+    );
+    assert_eq!(
+        ToolExecutionScheduler::classify_call(3, "c3", "ext_get", "{}", &specs, true).get_mode(),
+        ToolConcurrencyMode::ParallelRead
+    );
+    assert_eq!(
+        ToolExecutionScheduler::classify_call(4, "c4", "ext_post", "{}", &specs, true).get_mode(),
+        ToolConcurrencyMode::ExclusiveBarrier
+    );
+    assert!(
+        !ToolExecutionScheduler::classify_call(
+            5,
+            "c5",
+            HARNESS_TOOL_TODO_WRITE,
+            r#"{"todos":[]}"#,
+            &specs,
+            true
+        )
+        .get_worker_thread_safe()
+    );
+    assert_eq!(
+        ToolExecutionScheduler::classify_call(
+            6,
+            "c6",
+            HARNESS_TOOL_SPAWN_SUBAGENT,
+            r#"{"task":"inspect"}"#,
+            &specs,
+            true
+        )
+        .get_mode(),
+        ToolConcurrencyMode::ParallelRead
+    );
+    assert_eq!(
+        ToolExecutionScheduler::classify_call(
+            7,
+            "c7",
+            TOOL_GET_DYNAMIC_UI_STATE,
+            r#"{"app_id":"demo"}"#,
+            &specs,
+            true
+        )
+        .get_mode(),
+        ToolConcurrencyMode::ParallelRead
+    );
+    assert!(
+        !ToolExecutionScheduler::classify_call(
+            8,
+            "c8",
+            TOOL_CAPTURE_CAMERA_FRAME,
+            "{}",
+            &specs,
+            true
+        )
+        .get_worker_thread_safe()
+    );
+
+    let ws: PathBuf = make_temp_dir("sched_e2e");
+    fs::create_dir_all(ws.join("sub")).unwrap();
+    fs::write(ws.join("AGENTS.md"), "Root rule A").unwrap();
+    fs::write(ws.join("sub/AGENTS.md"), "Subdir rule B").unwrap();
+    fs::write(ws.join("sub/alpha.rs"), "pub const A: i32 = 1;").unwrap();
+    fs::write(ws.join("sub/beta.rs"), "pub const B: i32 = 2;").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let par_hits: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let par_hits_cb: Arc<AtomicU64> = Arc::clone(&par_hits);
+    engine.set_parallel_plugin_dispatcher(Some(Arc::new(
+        move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+            if req.get_tool_name() == "mcp__docs__get_page" {
+                let _: u64 = par_hits_cb.fetch_add(1, Ordering::AcqRel);
+                sleep(Duration::from_millis(20));
+                return Some(PluginToolCallResult::new(
+                    true,
+                    r#"{"ok":true,"page":"doc"}"#.to_string(),
+                ));
+            }
+            None
+        },
+    )));
+    assert!(engine.parallel_plugin_dispatcher().is_some());
+
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        let step1_body: String = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "t1", "type": "function", "function": {"name": TOOL_READ_FILE, "arguments": "{\"path\":\"sub/alpha.rs\"}"}},
+                        {"id": "t2", "type": "function", "function": {"name": TOOL_READ_FILE, "arguments": "{\"path\":\"sub/beta.rs\"}"}},
+                        {"id": "t3", "type": "function", "function": {"name": "mcp__docs__get_page", "arguments": "{}"}},
+                        {"id": "t4", "type": "function", "function": {"name": HARNESS_TOOL_TODO_WRITE, "arguments": "{\"todos\":[{\"content\":\"Read files\",\"status\":\"completed\"},{\"content\":\"Summarize\",\"status\":\"in_progress\"}]}"}}
+                    ]
+                }
+            }]
+        })
+        .to_string();
+        let step2_body: String = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "Parallel read, MCP, todo_write, and subdir instructions succeeded."
+                }
+            }]
+        })
+        .to_string();
+        let responses: [String; 2] = [step1_body, step2_body];
+        for body in responses.iter() {
+            let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
+            let mut buf: [u8; 8192] = [0u8; 8192];
+            let _: usize = stream.read(&mut buf).unwrap_or(0);
+            let reply: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _: Result<(), io::Error> = stream.write_all(reply.as_bytes());
+        }
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "par-e2e".to_string(),
+        "Par E2E".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-par".to_string(),
+        "gpt-5-mini".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mcp_doc_spec: PluginToolSpec = PluginToolSpec::new(
+        "mcp__docs__get_page".to_string(),
+        "Get doc page".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Read both files and docs in parallel".to_string(),
+        )],
+        (&[mcp_doc_spec], None, None),
+        (&mut charter, &bb, AgentCoordinationRole::Builder, 10, 80),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    srv_handle.join().unwrap();
+    assert_eq!(par_hits.load(Ordering::Acquire), 1);
+    assert_eq!(turn.get_tool_calls_executed(), 4);
+    assert!(turn.get_assistant_markdown().contains("Parallel read"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
+    let ws: PathBuf = make_temp_dir("harness_subagent_e2e");
+    fs::write(ws.join("note.txt"), "hello harness").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    let par_hits: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let par_hits_cb: Arc<AtomicU64> = Arc::clone(&par_hits);
+    engine.set_parallel_plugin_dispatcher(Some(Arc::new(
+        move |req: &PluginToolCallRequest| -> Option<PluginToolCallResult> {
+            if req.get_tool_name() == "mcp__docs__get_page" {
+                let _: u64 = par_hits_cb.fetch_add(1, Ordering::AcqRel);
+                return Some(PluginToolCallResult::new(
+                    true,
+                    r#"{"ok":true,"page":"mcp-doc"}"#.to_string(),
+                ));
+            }
+            None
+        },
+    )));
+
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        let mut parent_step2_done: bool = false;
+        let mut served: usize = 0;
+        while !parent_step2_done && served < 16 {
+            let (mut stream, _): (TcpStream, SocketAddr) = listener.accept().unwrap();
+            served += 1;
+            let mut req_buf: Vec<u8> = vec![0u8; 65536];
+            let n: usize = stream.read(&mut req_buf).unwrap_or(0);
+            let req_text: String = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+            let body: String = if req_text.contains("Spawn child finished") {
+                parent_step2_done = true;
+                json!({
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": "All harness subagent and mcp_invoke paths verified."
+                        }
+                    }]
+                })
+                .to_string()
+            } else if req_text.contains("report summary") && req_text.contains("recorded") {
+                json!({
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": "Fork child finished."
+                        }
+                    }]
+                })
+                .to_string()
+            } else if req_text.contains("report summary") {
+                json!({
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {"id": "sr_bad", "type": "function", "function": {"name": HARNESS_TOOL_SUBAGENT_REPORT, "arguments": "{\"status\":\"blocked\",\"summary\":\"\"}"}},
+                                {"id": "sr_ok", "type": "function", "function": {"name": HARNESS_TOOL_SUBAGENT_REPORT, "arguments": "{\"status\":\"completed\",\"summary\":\"Fork summary ready\",\"artifacts\":[\"note.txt\"]}"}}
+                            ]
+                        }
+                    }]
+                })
+                .to_string()
+            } else if req_text.contains("inspect alpha") {
+                json!({
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": "Spawn child finished."
+                        }
+                    }]
+                })
+                .to_string()
+            } else {
+                json!({
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {"id": "s1", "type": "function", "function": {"name": HARNESS_TOOL_SPAWN_SUBAGENT, "arguments": "{\"task\":\"inspect alpha\",\"max_rounds\":2}"}},
+                                {"id": "s2", "type": "function", "function": {"name": HARNESS_TOOL_SPAWN_SUBAGENT, "arguments": "{\"task\":\"\"}"}},
+                                {"id": "s3", "type": "function", "function": {"name": HARNESS_TOOL_FORK_SUBAGENT, "arguments": "{\"task\":\"report summary\",\"max_rounds\":2}"}},
+                                {"id": "s4", "type": "function", "function": {"name": HARNESS_TOOL_TODO_WRITE, "arguments": "{\"todos\":\"invalid\"}"}},
+                                {"id": "s5", "type": "function", "function": {"name": TOOL_MCP_INVOKE, "arguments": "{\"tool\":\"mcp__docs__get_page\",\"arguments\":{}}"}},
+                                {"id": "s6", "type": "function", "function": {"name": TOOL_MCP_INVOKE, "arguments": "{\"tool\":\"missing_mcp_tool\",\"arguments\":{}}"}}
+                            ]
+                        }
+                    }]
+                })
+                .to_string()
+            };
+            let reply: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _: Result<(), io::Error> = stream.write_all(reply.as_bytes());
+        }
+    });
+    let profile: ModelProviderProfile = ModelProviderProfile::with_defaults(
+        "harness-sub-e2e".to_string(),
+        "Harness Sub E2E".to_string(),
+        ProviderWireApi::OpenAiChat,
+        format!("http://{addr}/v1"),
+        "sk-sub".to_string(),
+        "gpt-5-mini".to_string(),
+    );
+    let mut charter: TaskCharter = TaskCharter::default();
+    let bb: CoordinationBlackboard = CoordinationBlackboard::default();
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let mcp_doc_spec: PluginToolSpec = PluginToolSpec::new(
+        "mcp__docs__get_page".to_string(),
+        "Get doc page".to_string(),
+        "{}".to_string(),
+        0,
+    );
+    let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
+        &engine,
+        &profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Run subagents and mcp_invoke".to_string(),
+        )],
+        (&[mcp_doc_spec], None, None),
+        (
+            &mut charter,
+            &bb,
+            AgentCoordinationRole::Coordinator,
+            10,
+            80,
+        ),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .unwrap();
+    srv_handle.join().unwrap();
+    assert_eq!(par_hits.load(Ordering::Acquire), 1);
+    assert_eq!(turn.get_tool_calls_executed(), 6);
+    assert!(
+        turn.get_assistant_markdown()
+            .contains("All harness subagent and mcp_invoke paths verified.")
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

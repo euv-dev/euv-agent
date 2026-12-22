@@ -3041,6 +3041,20 @@ fn native_stt_hook_detection_and_turn_dispatch_work_cleanly() {
         Arc::new(|_path: &Path, _lang: &str| Err("mic busy".to_string()));
     VoiceEngineHandle::register_native_extended_hooks(None, Some(err_hook));
     assert!(engine.listen_native_stt_turn().is_err());
+    assert_eq!(engine.status().last_error_ref(), Some("mic busy"));
+
+    let ok_clear_hook: NativeSttTranscribeHook =
+        Arc::new(|_path: &Path, _lang: &str| Ok("ok".to_string()));
+    VoiceEngineHandle::register_native_extended_hooks(None, Some(ok_clear_hook));
+    assert_eq!(engine.listen_native_stt_turn().unwrap(), "ok");
+    assert!(engine.status().last_error_ref().is_none());
+
+    let busy_hook: NativeSttTranscribeHook = Arc::new(|_path: &Path, _lang: &str| {
+        Err("Android live SpeechRecognizer error code 8".to_string())
+    });
+    VoiceEngineHandle::register_native_extended_hooks(None, Some(busy_hook));
+    assert!(engine.listen_native_stt_turn().is_err());
+    assert!(engine.status().last_error_ref().is_none());
 
     VoiceEngineHandle::register_native_extended_hooks(None, None);
     assert!(!engine.has_native_stt_hook());

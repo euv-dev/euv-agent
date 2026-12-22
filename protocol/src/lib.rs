@@ -10,6 +10,7 @@ mod chat_modes;
 mod client_control;
 mod command;
 mod config;
+mod context_harness;
 mod coordination;
 mod dynamic_ui;
 mod model;
@@ -25,6 +26,7 @@ mod script_vm;
 mod session;
 mod skills;
 mod swarm;
+mod tool_scheduler;
 mod voice;
 
 #[cfg(test)]
@@ -32,10 +34,10 @@ mod voice;
 mod tests;
 
 pub use {
-    a2a::*, analytics::*, chat_modes::*, client_control::*, command::*, config::*, coordination::*,
-    dynamic_ui::*, model::*, omni::*, openui::*, pairing::*, permission::*, plugin::*,
-    preferences::*, progressive::*, rpc::*, script_vm::*, session::*, skills::*, swarm::*,
-    voice::*,
+    a2a::*, analytics::*, chat_modes::*, client_control::*, command::*, config::*,
+    context_harness::*, coordination::*, dynamic_ui::*, model::*, omni::*, openui::*, pairing::*,
+    permission::*, plugin::*, preferences::*, progressive::*, rpc::*, script_vm::*, session::*,
+    skills::*, swarm::*, tool_scheduler::*, voice::*,
 };
 
 use std::{

@@ -287,3 +287,44 @@ fn registry_dispatches_commands_tools_and_hooks_in_o1() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn registry_prepare_and_finish_parallel_external_tool_runs_lock_free() {
+    let tmp: PathBuf = make_temp_dir("parallel_ext_tool");
+    let mut reg: PluginRegistry = create_test_registry(&tmp);
+    let sample_json: &str = r#"{
+        "schema_version": 1,
+        "id": "ext.parallel.echo",
+        "name": "Parallel Echo",
+        "version": "1.0.0",
+        "default_enabled": true,
+        "capabilities": ["agent_tools"],
+        "tools": [{
+            "name": "echo_tool",
+            "description": "Echo static template",
+            "parameters_schema_json": "{}",
+            "transport": {
+                "transport": "static_template",
+                "response_template": "echo:{{args_json}}"
+            }
+        }]
+    }"#;
+    let _: DynamicImportOutcome = reg.import_from_json(sample_json, false).unwrap();
+    let req: PluginToolCallRequest =
+        PluginToolCallRequest::new("echo_tool".to_string(), r#"{"text":"hi"}"#.to_string());
+    let prepared_opt: Option<PreparedExternalToolCall> =
+        reg.prepare_parallel_external_tool(&req).unwrap();
+    let prepared: PreparedExternalToolCall = prepared_opt.expect("external transport prepared");
+    assert_eq!(prepared.get_tool_name(), "echo_tool");
+    let out: PluginToolCallResult = prepared.execute(req.get_arguments_json());
+    assert!(out.get_ok());
+    reg.finish_parallel_external_tool(prepared.get_plugin_id(), &req, &out);
+    let missing_req: PluginToolCallRequest =
+        PluginToolCallRequest::new("nonexistent_tool".to_string(), "{}".to_string());
+    assert!(
+        reg.prepare_parallel_external_tool(&missing_req)
+            .unwrap()
+            .is_none()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}

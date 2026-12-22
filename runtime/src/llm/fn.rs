@@ -712,6 +712,20 @@ fn compose_system_prompt_parts(
     ) {
         volatile_parts.push(ext_ctx);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ws_root: PathBuf = engine.workspace_root();
+        let mut instr_engine: AgentInstructionsEngine = AgentInstructionsEngine::new(
+            ws_root.clone(),
+            HARNESS_INSTRUCTIONS_DEFAULT_MAX_BYTES,
+            engine.user_home(),
+        );
+        let preloaded: Vec<LoadedInstructionFile> = instr_engine.preload(&ws_root);
+        let instr_block: String = AgentInstructionsEngine::format_preload_block(&preloaded);
+        if !instr_block.is_empty() {
+            volatile_parts.push(instr_block);
+        }
+    }
     (primary_system, volatile_parts.join("\n\n"), env_block)
 }
 
@@ -1341,6 +1355,10 @@ fn is_builtin_runtime_tool(tool_name: &str) -> bool {
             | TOOL_MCP_INVOKE
             | TOOL_TRANSCRIPT_SEARCH
             | TOOL_TRANSCRIPT_READ
+            | HARNESS_TOOL_TODO_WRITE
+            | HARNESS_TOOL_SPAWN_SUBAGENT
+            | HARNESS_TOOL_FORK_SUBAGENT
+            | HARNESS_TOOL_SUBAGENT_REPORT
     ) || is_a2a_tool_name(tool_name)
         || is_omni_tool_name(tool_name)
         || is_vision_tool_name(tool_name)
@@ -2236,6 +2254,56 @@ pub(crate) fn build_agent_tool_schemas() -> Vec<Value> {
                 (JKEY_PERSIST, JVAL_BOOLEAN, PARAM_DESC_DYN_PERSIST),
             ],
             &[],
+        ),
+        build_tool_schema(
+            HARNESS_TOOL_TODO_WRITE,
+            TOOL_DESC_TODO_WRITE,
+            vec![(HARNESS_JKEY_TODOS, JVAL_ARRAY, PARAM_DESC_TODO_LIST)],
+            &[HARNESS_JKEY_TODOS],
+        ),
+        build_tool_schema(
+            HARNESS_TOOL_SPAWN_SUBAGENT,
+            TOOL_DESC_SPAWN_SUBAGENT,
+            vec![
+                (JKEY_TASK, JVAL_STRING, PARAM_DESC_SUBAGENT_TASK),
+                (
+                    JKEY_MAX_ROUNDS,
+                    JVAL_INTEGER,
+                    PARAM_DESC_SUBAGENT_MAX_ROUNDS,
+                ),
+            ],
+            &[JKEY_TASK],
+        ),
+        build_tool_schema(
+            HARNESS_TOOL_FORK_SUBAGENT,
+            TOOL_DESC_FORK_SUBAGENT,
+            vec![
+                (JKEY_TASK, JVAL_STRING, PARAM_DESC_SUBAGENT_TASK),
+                (
+                    JKEY_MAX_ROUNDS,
+                    JVAL_INTEGER,
+                    PARAM_DESC_SUBAGENT_MAX_ROUNDS,
+                ),
+            ],
+            &[JKEY_TASK],
+        ),
+        build_tool_schema(
+            HARNESS_TOOL_SUBAGENT_REPORT,
+            TOOL_DESC_SUBAGENT_REPORT,
+            vec![
+                (HARNESS_JKEY_STATUS, JVAL_STRING, PARAM_DESC_SUBAGENT_STATUS),
+                (
+                    HARNESS_JKEY_SUMMARY,
+                    JVAL_STRING,
+                    PARAM_DESC_SUBAGENT_SUMMARY,
+                ),
+                (
+                    HARNESS_JKEY_ARTIFACTS,
+                    JVAL_ARRAY,
+                    PARAM_DESC_SUBAGENT_ARTIFACTS,
+                ),
+            ],
+            &[HARNESS_JKEY_STATUS, HARNESS_JKEY_SUMMARY],
         ),
     ];
     schemas.extend(build_omni_tool_schemas());
@@ -7419,7 +7487,20 @@ fn filter_tools_by_subagent_limits(
     let base: Vec<Value> = if depth > 0 {
         filter_tools_for_turn_at_depth(schemas, role, depth, "", &[], plugin_tools)
             .get_tools()
-            .clone()
+            .iter()
+            .filter(|schema: &&Value| {
+                let name: &str = schema
+                    .pointer(JPTR_FUNCTION_NAME)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                !(depth >= MAX_DELEGATION_DEPTH
+                    && matches!(
+                        name,
+                        HARNESS_TOOL_SPAWN_SUBAGENT | HARNESS_TOOL_FORK_SUBAGENT
+                    ))
+            })
+            .cloned()
+            .collect()
     } else {
         schemas.to_vec()
     };
@@ -7464,29 +7545,19 @@ pub(crate) fn summarize_compaction_slice_with_llm(
     profile.validate()?;
     let resolved_key: String = resolve_profile_api_key(profile);
     let client: HttpClient = build_llm_http_client(LLM_HTTP_TIMEOUT_SECS);
-    let mut prompt_lines: Vec<String> = Vec::new();
+    let mut sys_msgs: Vec<LlmChatMessage> = vec![LlmChatMessage::new(
+        LlmMessageRole::System,
+        COMPACT_ASYNC_SYSTEM_PROMPT.to_string(),
+    )];
     let charter_summary: String = charter.render_worker_summary(DEFAULT_WORKER_CHARTER_MAX_TOKENS);
     if !charter_summary.is_empty() {
-        prompt_lines.push(charter_summary);
+        sys_msgs.push(LlmChatMessage::new(LlmMessageRole::System, charter_summary));
     }
-    for (idx, entry) in transcript_entries_from_llm_messages(older, 0)
-        .into_iter()
-        .enumerate()
-    {
-        prompt_lines.push(format!(
-            "[turn {idx} | {}] {}",
-            entry.get_role(),
-            entry.get_content()
-        ));
-    }
-    let user_payload: String = prompt_lines.join("\n");
-    let msgs: Vec<LlmChatMessage> = vec![
-        LlmChatMessage::new(
-            LlmMessageRole::System,
-            COMPACT_ASYNC_SYSTEM_PROMPT.to_string(),
-        ),
-        LlmChatMessage::new(LlmMessageRole::User, user_payload),
-    ];
+    let temp_log: SessionEventLog =
+        SessionEventLog::from_llm_messages("compact-slice".to_string(), older, 0);
+    let surface: Vec<ProjectedSurfaceMessage> = temp_log.project_surface();
+    let msgs: Vec<LlmChatMessage> =
+        ContextCompactor::build_prefix_replay_request(&sys_msgs, &surface, None);
     let resp: ProviderStepResponse = call_provider_once_streaming_dispatch_with_epoch(
         &client,
         profile,
@@ -7500,97 +7571,174 @@ pub(crate) fn summarize_compaction_slice_with_llm(
     if trimmed.is_empty() {
         return Err(ERR_COMPACT_EMPTY_SUMMARY.to_string());
     }
+    let normalized: String = match CompactionPolicy::validate_summary(trimmed) {
+        Ok(valid_block) => valid_block,
+        Err(_) => trimmed.to_string(),
+    };
     let max_chars: usize = summary_budget_tokens
         .max(COMPACT_ASYNC_SUMMARY_MIN_TOKENS)
         .saturating_mul(COORD_CHARS_PER_TOKEN as u64) as usize;
-    if trimmed.chars().count() <= max_chars {
-        Ok(trimmed.to_string())
+    if normalized.chars().count() <= max_chars {
+        Ok(normalized)
     } else {
-        let byte_end: usize = trimmed
+        let byte_end: usize = normalized
             .char_indices()
             .nth(max_chars)
             .map(|(idx, _): (usize, char)| idx)
-            .unwrap_or(trimmed.len());
-        Ok(format!("{}{COORD_ELLIPSIS}", &trimmed[..byte_end]))
+            .unwrap_or(normalized.len());
+        Ok(format!("{}{COORD_ELLIPSIS}", &normalized[..byte_end]))
     }
 }
 
-/// Progressively folds stale tool observations and compacts `convo` with shrinking `keep_recent` (`6 -> 4 -> 2`) until occupancy drops below threshold.
+/// Executes a single isolated DSH harness subagent turn (`spawn_subagent` or `fork_subagent`) using fixed non-generic callback function pointers to guarantee bounded monomorphization.
 ///
 /// # Arguments
 ///
-/// - `&mut Vec<LlmChatMessage>` - Mutable protocol conversation history to compact in place.
-/// - `&mut TaskCharter` - Active mission charter preserved verbatim across compaction.
-/// - `&mut CoordinationMetrics` - Live coordination metrics updated with folded and compacted token savings.
-/// - `u64` - Effective context window size in tokens.
-/// - `u8` - Target compaction threshold percentage.
-/// - `bool` - When `true`, forces aggressive 1-round observation folding and emergency trimming.
+/// - `&AgentRuntimeEngine` - Active workspace runtime engine.
+/// - `&ModelProviderProfile` - Active model provider profile.
+/// - `&[LlmChatMessage]` - Initial child conversation history (`Spawn` fresh window or `Fork` inherited prefix).
+/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Active plugin tools, custom persona, and optional client control handler.
+/// - `(&CoordinationBlackboard, AgentCoordinationRole, Option<&FrozenPromptSnapshot>, SubAgentTurnLimits)` - Coordination context, optional shared parent prompt snapshot for `Fork`, and child guardrails.
+/// - `&AtomicBool` - Shared cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<LlmAgentTurnResult, String>` - Completed child turn result or execution error.
+#[cfg(not(target_arch = "wasm32"))]
+fn execute_harness_subagent_turn(
+    engine: &AgentRuntimeEngine,
+    profile: &ModelProviderProfile,
+    child_history: &[LlmChatMessage],
+    control_context: (
+        &[PluginToolSpec],
+        Option<&str>,
+        Option<&ClientControlHandler>,
+    ),
+    coord_and_limits: (
+        &CoordinationBlackboard,
+        AgentCoordinationRole,
+        Option<&FrozenPromptSnapshot>,
+        SubAgentTurnLimits,
+    ),
+    cancel_flag: &AtomicBool,
+) -> Result<LlmAgentTurnResult, String> {
+    fn noop_event(_: LlmStreamEvent) {}
+    fn noop_plugin(_: &PluginToolCallRequest) -> Option<PluginToolCallResult> {
+        None
+    }
+    let (blackboard, role, shared_snapshot, limits): (
+        &CoordinationBlackboard,
+        AgentCoordinationRole,
+        Option<&FrozenPromptSnapshot>,
+        SubAgentTurnLimits,
+    ) = coord_and_limits;
+    let mut child_charter: TaskCharter = TaskCharter::default();
+    let on_ev: fn(LlmStreamEvent) = noop_event;
+    let on_plug: fn(&PluginToolCallRequest) -> Option<PluginToolCallResult> = noop_plugin;
+    run_agent_turn_streaming_with_limits(
+        engine,
+        profile,
+        child_history,
+        control_context,
+        (&mut child_charter, blackboard, role, 0, 80),
+        (shared_snapshot, Some(&limits)),
+        (cancel_flag, on_ev, on_plug),
+    )
+}
+
+/// Runs the two-stage DSH non-destructive context harness compaction pipeline over `harness_log` and projects the updated surface back into `convo`.
+///
+/// Stage 1 executes pressure-gated deterministic middle-pruning (`ToolResultPruner`) without mutating raw events; when pressure recovers below threshold on non-overflow turns, Stage 2 is short-circuited completely.
+/// Stage 2 executes ratio-scaled 8-section structured compaction (`ContextCompactor`) with atomic tool-call/result boundary protection and prefix KV-cache replay.
+///
+/// # Arguments
+///
+/// - `&mut SessionEventLog` - Append-only session event log (raw events remain immutable).
+/// - `&mut Vec<LlmChatMessage>` - Active model-facing conversation buffer (leading system messages preserved).
+/// - `&mut CoordinationMetrics` - Live coordination metrics updated with pruned and compacted token savings.
+/// - `(&str, u64, u8, bool)` - Tuple `(model_id, effective_window, compact_threshold_pct, force_overflow)`.
 /// - `Option<(&Path, &str, &str)>` - Optional `(data_dir, thread_id, trigger)` archiving replaced turns once to disk.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when `convo` was shrunk or trimmed.
+/// - `(bool, bool)` - Tuple `(surface_changed, recovered_by_pruner_only)`.
 #[cfg(not(target_arch = "wasm32"))]
 fn compact_convo_to_budget(
+    harness_log: &mut SessionEventLog,
     convo: &mut Vec<LlmChatMessage>,
-    charter: &mut TaskCharter,
     metrics: &mut CoordinationMetrics,
-    effective_window: u64,
-    compact_threshold_pct: u8,
-    force_overflow: bool,
+    budget_ctx: (&str, u64, u8, bool),
     archive_ctx: Option<(&Path, &str, &str)>,
-) -> bool {
-    let mut compacted_any: bool = false;
-    let fold_rounds: usize = if force_overflow {
-        COMPACT_OVERFLOW_KEEP_ROUNDS
-    } else {
-        AGGRESSIVE_OBSERVATION_KEEP_ROUNDS
-    };
-    let fold_out: ObservationFoldOutcome = fold_stale_tool_observations(convo, fold_rounds);
-    if fold_out.get_folded_count() > 0 {
-        *convo = fold_out.get_messages().clone();
+) -> (bool, bool) {
+    let (model_id, effective_window, compact_threshold_pct, force_overflow): (&str, u64, u8, bool) =
+        budget_ctx;
+    let now_ms: u64 = current_llm_epoch_ms();
+    let sys_end: usize = convo
+        .iter()
+        .take_while(|msg: &&LlmChatMessage| msg.get_role() == LlmMessageRole::System)
+        .count();
+    let sys_msgs: Vec<LlmChatMessage> = convo[..sys_end].to_vec();
+    let sys_tokens: u64 = SessionEventLog::estimate_messages_tokens(&sys_msgs);
+    let threshold_ratio: f32 =
+        (f32::from(compact_threshold_pct.clamp(COMPACT_MIN_THRESHOLD_PCT, 95))) / 100.0;
+    let mut policy: CompactionPolicy = CompactionPolicy::default();
+    let _: &mut CompactionPolicy = policy.set_threshold_ratio(threshold_ratio);
+    let pruner_cfg: ToolResultPrunerConfig = ToolResultPrunerConfig::default();
+    let prune_out: ToolResultPruneOutcome = ToolResultPruner::prune_under_pressure(
+        harness_log,
+        &pruner_cfg,
+        &policy,
+        (model_id, effective_window, sys_tokens, now_ms, true),
+    );
+    let mut changed: bool = false;
+    if prune_out.get_pruned_count() > 0 {
         let next_fold_saved: u64 = metrics
             .get_folded_tokens_saved()
-            .saturating_add(fold_out.get_saved_tokens());
+            .saturating_add(prune_out.get_saved_tokens());
         let _: &mut CoordinationMetrics = metrics.set_folded_tokens_saved(next_fold_saved);
-        compacted_any = true;
+        let mut rebuilt: Vec<LlmChatMessage> = sys_msgs.clone();
+        rebuilt.extend(harness_log.project_llm_messages());
+        *convo = rebuilt;
+        changed = true;
+        if prune_out.get_recovered_without_llm() && !force_overflow {
+            return (true, true);
+        }
     }
-    let keep_steps: [usize; 3] = if force_overflow { [2, 2, 2] } else { [6, 4, 2] };
-    let target_threshold: u8 =
-        compact_threshold_pct.clamp(COMPACT_MIN_THRESHOLD_PCT, COMPACT_HARD_OVERFLOW_PCT);
-    let mut pending_archive: Option<(&Path, &str, &str)> = archive_ctx;
-    for keep_recent in keep_steps.into_iter() {
-        let prev_len: usize = convo.len();
-        let (arch_target, arch_trigger): (Option<(&Path, &str, u64)>, &str) =
-            match pending_archive.take() {
-                Some((dir, tid, trig)) => (Some((dir, tid, current_llm_epoch_ms())), trig),
-                None => (None, ""),
-            };
-        let (compacted_convo, saved_compact): (Vec<LlmChatMessage>, u64) =
-            compact_llm_messages_with_charter_and_archive(
-                convo,
-                charter,
-                keep_recent,
-                arch_target,
-                arch_trigger,
-            );
-        if saved_compact > 0 || compacted_convo.len() < prev_len {
-            *convo = compacted_convo;
+    let before_msgs: Vec<LlmChatMessage> = harness_log.project_llm_messages();
+    let before_tokens: u64 = SessionEventLog::estimate_messages_tokens(&before_msgs);
+    let compact_res: Result<bool, String> = ContextCompactor::compact_log_with(
+        harness_log,
+        &sys_msgs,
+        &policy,
+        (model_id, effective_window, now_ms, true),
+        |_req_msgs: &[LlmChatMessage]| Err("deterministic_inner_compact".to_string()),
+    );
+    if matches!(compact_res, Ok(true)) {
+        if let Some((dir, tid, trigger)) = archive_ctx {
+            let entries: Vec<ArchivedTranscriptEntry> =
+                transcript_entries_from_llm_messages(&before_msgs, 0);
+            if !entries.is_empty() {
+                let _: Result<ArchivedTranscriptSegment, String> =
+                    SessionSnapshotStore::append_transcript_segment(
+                        dir, tid, trigger, entries, now_ms,
+                    );
+            }
+        }
+        let after_msgs: Vec<LlmChatMessage> = harness_log.project_llm_messages();
+        let after_tokens: u64 = SessionEventLog::estimate_messages_tokens(&after_msgs);
+        let saved_compact: u64 = before_tokens.saturating_sub(after_tokens);
+        if saved_compact > 0 {
             let next_saved: u64 = metrics
                 .get_compaction_tokens_saved()
                 .saturating_add(saved_compact);
             let _: &mut CoordinationMetrics = metrics.set_compaction_tokens_saved(next_saved);
-            compacted_any = true;
         }
-        let post_occ: u8 = compute_live_occupancy_pct(convo, 0, effective_window);
-        if !force_overflow && post_occ < target_threshold && post_occ < COMPACT_HARD_OVERFLOW_PCT {
-            break;
-        }
-        if force_overflow {
-            break;
-        }
+        let mut rebuilt: Vec<LlmChatMessage> = sys_msgs;
+        rebuilt.extend(after_msgs);
+        *convo = rebuilt;
+        changed = true;
     }
-    compacted_any
+    (changed, false)
 }
 
 /// Replaces the contiguous leading `LlmMessageRole::System` slice of `convo` with `new_sys` while preserving every subsequent message verbatim.
@@ -7608,24 +7756,26 @@ fn replace_leading_system_messages(convo: &mut Vec<LlmChatMessage>, new_sys: Vec
     let _: Vec<LlmChatMessage> = convo.splice(..sys_end, new_sys).collect();
 }
 
-/// Shared inner mid-turn compaction and epoch-flush helper used identically by both budget/hard-overflow compaction and HTTP-400 context-overflow retries.
+/// Shared inner mid-turn DSH compaction and epoch-flush helper used identically by both budget/hard-overflow compaction and HTTP-400 context-overflow retries.
 ///
-/// Runs `compact_convo_to_budget`, re-injects the recency mission anchor, rebuilds the candidate [`FrozenPromptSnapshot`] with an incremented `prompt_epoch` (marked pending freeze until the next provider response), updates leading system messages and `all_tools`, and increments `prompt_refresh_count`.
+/// Runs the non-destructive DSH two-stage pipeline (`ToolResultPruner` -> `ContextCompactor`), short-circuiting epoch flush when pressure recovers via deterministic tool-result pruning alone, and omitting KV-cache-busting mission anchors.
 ///
 /// # Arguments
 ///
+/// - `&mut SessionEventLog` - Append-only session event log.
 /// - `&mut Vec<LlmChatMessage>` - Mutable conversation buffer.
 /// - `&mut Vec<Value>` - Mutable active tool schema array.
 /// - `&mut FrozenPromptSnapshot` - Mutable active prompt snapshot.
-/// - `&mut bool` - Mutable `snapshot_committed` flag reset to `false` until the next provider response arrives.
-/// - `(&mut TaskCharter, &mut CoordinationMetrics, usize, u64, u8, bool)` - Tuple `(charter, metrics, step_idx, effective_window, compact_threshold_pct, force_overflow)`.
+/// - `&mut bool` - Mutable `snapshot_committed` flag reset to `false` when prompt epoch refreshes.
+/// - `(&mut TaskCharter, &mut CoordinationMetrics, &str, u64, u8, bool)` - Tuple `(charter, metrics, model_id, effective_window, compact_threshold_pct, force_overflow)`.
 /// - `(&AgentRuntimeEngine, &[PluginToolSpec], Option<&str>, AgentCoordinationRole)` - Live rebuild context.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when compaction and epoch flush ran.
+/// - `bool` - `true` when pruning or compaction reduced active context surface.
 #[cfg(not(target_arch = "wasm32"))]
 fn flush_inner_compaction_epoch(
+    harness_log: &mut SessionEventLog,
     convo: &mut Vec<LlmChatMessage>,
     all_tools: &mut Vec<Value>,
     active_snapshot: &mut FrozenPromptSnapshot,
@@ -7633,7 +7783,7 @@ fn flush_inner_compaction_epoch(
     coord: (
         &mut TaskCharter,
         &mut CoordinationMetrics,
-        usize,
+        &str,
         u64,
         u8,
         bool,
@@ -7645,10 +7795,10 @@ fn flush_inner_compaction_epoch(
         AgentCoordinationRole,
     ),
 ) -> bool {
-    let (charter, metrics, step_idx, effective_window, compact_threshold_pct, force_overflow): (
+    let (charter, metrics, model_id, effective_window, compact_threshold_pct, force_overflow): (
         &mut TaskCharter,
         &mut CoordinationMetrics,
-        usize,
+        &str,
         u64,
         u8,
         bool,
@@ -7672,13 +7822,16 @@ fn flush_inner_compaction_epoch(
     } else {
         COMPACT_TRIGGER_INNER
     };
-    let compacted: bool = compact_convo_to_budget(
+    let (compacted, pruner_only): (bool, bool) = compact_convo_to_budget(
+        harness_log,
         convo,
-        charter,
         metrics,
-        effective_window,
-        compact_threshold_pct,
-        force_overflow,
+        (
+            model_id,
+            effective_window,
+            compact_threshold_pct,
+            force_overflow,
+        ),
         archive_dir
             .as_deref()
             .map(|dir: &Path| (dir, archive_tid, archive_trigger)),
@@ -7686,7 +7839,10 @@ fn flush_inner_compaction_epoch(
     if !compacted && !force_overflow {
         return false;
     }
-    *convo = inject_recency_mission_anchor(convo, charter, step_idx);
+    charter.record_compaction();
+    if pruner_only && !force_overflow {
+        return true;
+    }
     let next_epoch: u64 = active_snapshot.get_prompt_epoch().saturating_add(1);
     let mut refreshed: FrozenPromptSnapshot = build_frozen_prompt_snapshot(
         engine,
@@ -8083,6 +8239,23 @@ where
     convo.extend(sys_msgs);
     convo.extend(history.iter().cloned());
     let _: usize = attach_active_live_vision_frames_to_convo(engine, &mut convo, true);
+    let harness_session_id: String = if active_snapshot.get_transcript_thread_id().is_empty() {
+        DEFAULT_TRANSCRIPT_THREAD_ID.to_string()
+    } else {
+        active_snapshot.get_transcript_thread_id().clone()
+    };
+    let mut harness_log: SessionEventLog =
+        SessionEventLog::from_llm_messages(harness_session_id, history, current_llm_epoch_ms());
+    let ws_root_turn: PathBuf = engine.workspace_root();
+    let mut instructions_engine: AgentInstructionsEngine = AgentInstructionsEngine::new(
+        ws_root_turn.clone(),
+        HARNESS_INSTRUCTIONS_DEFAULT_MAX_BYTES,
+        engine.user_home(),
+    );
+    let _: Vec<LoadedInstructionFile> = instructions_engine.preload(&ws_root_turn);
+    let mut subagent_report_captured: Option<SubagentReportPayload> = None;
+    let parallel_plugin_dispatcher: Option<SharedPluginDispatcher> =
+        engine.parallel_plugin_dispatcher();
     let mut model_request_count: u32 = 0;
     let mut retry_count: u32 = 0;
     let mut budget_tier: BudgetTier =
@@ -8144,6 +8317,7 @@ where
             && convo.len() > 3
             && cooldown_ok
             && flush_inner_compaction_epoch(
+                &mut harness_log,
                 &mut convo,
                 &mut all_tools,
                 &mut active_snapshot,
@@ -8151,7 +8325,7 @@ where
                 (
                     charter,
                     &mut metrics,
-                    step_idx,
+                    profile.get_model_id().as_str(),
                     effective_window,
                     compact_threshold_pct,
                     is_hard_overflow,
@@ -8285,6 +8459,7 @@ where
                     overflow_retries = overflow_retries.saturating_add(1);
                     retry_count = retry_count.saturating_add(1);
                     let _: bool = flush_inner_compaction_epoch(
+                        &mut harness_log,
                         &mut convo,
                         &mut all_tools,
                         &mut active_snapshot,
@@ -8292,7 +8467,7 @@ where
                         (
                             charter,
                             &mut metrics,
-                            step_idx,
+                            profile.get_model_id().as_str(),
                             effective_window,
                             compact_threshold_pct,
                             true,
@@ -8477,15 +8652,22 @@ where
         if !step_resp.get_thinking_blocks().is_empty() {
             assistant_msg.set_thinking_blocks(step_resp.get_thinking_blocks().clone());
         }
+        let _: Option<u64> = harness_log.append_llm_message(current_llm_epoch_ms(), &assistant_msg);
         convo.push(assistant_msg);
         let mut step_paused_for_approval: bool = false;
         let mut step_vision_attachments: Vec<LlmMediaAttachment> = Vec::new();
-        for call in calls.iter() {
-            if cancel_flag.load(Ordering::Acquire) {
-                break;
-            }
+        let mut step_instruction_deltas: Vec<InstructionDelta> = Vec::new();
+        let transcript_tid: String = if active_snapshot.get_transcript_thread_id().is_empty() {
+            DEFAULT_TRANSCRIPT_THREAD_ID.to_string()
+        } else {
+            active_snapshot.get_transcript_thread_id().clone()
+        };
+        let mut preflights: Vec<PreFlightValidationResult> = Vec::with_capacity(calls.len());
+        let mut active_records: Vec<AgentCallRecord> = Vec::with_capacity(calls.len());
+        let mut descriptors: Vec<ToolCallDescriptor> = Vec::with_capacity(calls.len());
+        let has_parallel_plugin: bool = parallel_plugin_dispatcher.is_some();
+        for (idx, call) in calls.iter().enumerate() {
             on_event(LlmStreamEvent::ToolStarted(call.get_name().clone()));
-            let tool_start: Instant = Instant::now();
             let preflight: PreFlightValidationResult =
                 preflight_validate_tool_call(engine, call.get_name(), call.get_arguments_json());
             let attempted_next: u64 = metrics.get_tool_calls_attempted().saturating_add(1);
@@ -8501,7 +8683,7 @@ where
                 String,
             ) = classify_agent_call(call.get_name(), &normalized_args, plugin_tools);
             let record_id: String = if call.get_call_id().trim().is_empty() {
-                format!("call-{}-{}", step_idx + 1, call_records.len() + 1)
+                format!("call-{}-{}", step_idx + 1, call_records.len() + idx + 1)
             } else {
                 call.get_call_id().clone()
             };
@@ -8516,213 +8698,633 @@ where
             );
             active_record.set_timestamp(started_at);
             on_event(LlmStreamEvent::CallStarted(active_record.clone()));
-            let transcript_tid: &str = if active_snapshot.get_transcript_thread_id().is_empty() {
-                DEFAULT_TRANSCRIPT_THREAD_ID
-            } else {
-                active_snapshot.get_transcript_thread_id().as_str()
-            };
-            let tool_not_in_allowlist: bool = !allowed_tools.is_empty()
-                && !allowed_tools
-                    .iter()
-                    .any(|allow: &String| allow.as_str() == call.get_name().as_str());
-            let tool_denied_by_subagent_domain: bool = share_parent_prefix_for_subagent
-                && !is_domain_authorized_for_role_at_depth(
-                    role,
-                    classify_tool_domain(call.get_name(), plugin_tools),
-                    depth,
-                );
-            let (raw_tool_json, mutated, maybe_approval): (
-                String,
-                bool,
-                Option<LlmPendingApproval>,
-            ) = if tool_not_in_allowlist || tool_denied_by_subagent_domain {
-                (
-                    format_tool_error_with_hint(
-                        call.get_name(),
-                        ERR_CODE_TOOL_NOT_ALLOWED,
-                        ERR_CODE_TOOL_NOT_ALLOWED,
-                        HINT_TOOL_NOT_ALLOWED,
-                    ),
-                    false,
-                    None,
-                )
-            } else if call.get_name().as_str() == TOOL_UPDATE_TASK_CHARTER {
-                let out_json: String = execute_update_task_charter_tool(
-                    charter,
-                    Some(blackboard),
-                    preflight.get_repaired_args(),
-                    DEFAULT_COORD_ACTOR,
-                );
-                charter_dirty = true;
-                on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
-                (out_json, false, None)
-            } else if call.get_name().as_str() == TOOL_TOOL_SEARCH {
-                let out_json: String = execute_tool_search_tool(
-                    &full_catalog_tools,
-                    role,
-                    depth,
-                    preflight.get_repaired_args(),
-                    plugin_tools,
-                );
-                (out_json, false, None)
-            } else if call.get_name().as_str() == TOOL_TRANSCRIPT_SEARCH {
-                let out_json: String = execute_transcript_search_tool(
-                    archive_dir.as_deref(),
-                    transcript_tid,
-                    preflight.get_repaired_args(),
-                );
-                (out_json, false, None)
-            } else if call.get_name().as_str() == TOOL_TRANSCRIPT_READ {
-                let out_json: String = execute_transcript_read_tool(
-                    archive_dir.as_deref(),
-                    transcript_tid,
-                    preflight.get_repaired_args(),
-                );
-                (out_json, false, None)
-            } else if call.get_name().as_str() == TOOL_MCP_INVOKE {
-                match prepare_mcp_invoke_call(
-                    &full_catalog_tools,
-                    Some(&live_tool_names),
-                    role,
-                    depth,
-                    preflight.get_repaired_args(),
-                    plugin_tools,
-                ) {
-                    Ok(prep) => {
-                        if !allowed_tools.is_empty()
-                            && !allowed_tools.iter().any(|allow: &String| {
-                                allow.as_str() == prep.get_tool_name().as_str()
-                            })
-                        {
+            let desc: ToolCallDescriptor = ToolExecutionScheduler::classify_call(
+                idx,
+                call.get_call_id(),
+                call.get_name(),
+                &normalized_args,
+                plugin_tools,
+                has_parallel_plugin,
+            );
+            descriptors.push(desc);
+            active_records.push(active_record);
+            preflights.push(preflight);
+        }
+        let sched_cfg: ToolScheduleConfig = ToolScheduleConfig::default();
+        let plan: ToolExecutionPlan = ToolExecutionScheduler::plan_batch(
+            descriptors.clone(),
+            sched_cfg,
+        )
+        .unwrap_or_else(|_| {
+            ToolExecutionScheduler::plan_batch(descriptors, ToolScheduleConfig::new(1, 1, false))
+                .unwrap_or_else(|_| ToolExecutionPlan::new(Vec::new(), Vec::new(), 0, 0))
+        });
+        let harness_log_snapshot: SessionEventLog = harness_log.clone();
+        type StepCallExecOut = (
+            String,
+            bool,
+            Option<LlmPendingApproval>,
+            f32,
+            Option<(String, SubagentMode, SubagentReportPayload)>,
+        );
+        let (batch_outputs, sched_stats): (Vec<Option<StepCallExecOut>>, ToolScheduleStats) =
+            ToolExecutionScheduler::execute_dag(
+                &plan,
+                sched_cfg,
+                cancel_flag,
+                |idx: usize| -> (StepCallExecOut, u64, bool) {
+                    let tool_start: Instant = Instant::now();
+                    let call: &LlmToolCall = &calls[idx];
+                    let preflight: &PreFlightValidationResult = &preflights[idx];
+                    let normalized_args: &String = preflight.get_normalized_json();
+                    let tool_not_in_allowlist: bool = !allowed_tools.is_empty()
+                        && !allowed_tools
+                            .iter()
+                            .any(|allow: &String| allow.as_str() == call.get_name().as_str());
+                    let tool_denied_by_subagent_domain: bool = share_parent_prefix_for_subagent
+                        && !is_domain_authorized_for_role_at_depth(
+                            role,
+                            classify_tool_domain(call.get_name(), plugin_tools),
+                            depth,
+                        );
+                    let mut subagent_rep: Option<(String, SubagentMode, SubagentReportPayload)> =
+                        None;
+                    let (raw_tool_json, mutated, maybe_approval): (
+                        String,
+                        bool,
+                        Option<LlmPendingApproval>,
+                    ) = if tool_not_in_allowlist || tool_denied_by_subagent_domain {
+                        (
+                            format_tool_error_with_hint(
+                                call.get_name(),
+                                ERR_CODE_TOOL_NOT_ALLOWED,
+                                ERR_CODE_TOOL_NOT_ALLOWED,
+                                HINT_TOOL_NOT_ALLOWED,
+                            ),
+                            false,
+                            None,
+                        )
+                    } else if call.get_name().as_str() == TOOL_TOOL_SEARCH {
+                        let out_json: String = execute_tool_search_tool(
+                            &full_catalog_tools,
+                            role,
+                            depth,
+                            preflight.get_repaired_args(),
+                            plugin_tools,
+                        );
+                        (out_json, false, None)
+                    } else if call.get_name().as_str() == TOOL_TRANSCRIPT_SEARCH {
+                        let out_json: String = execute_transcript_search_tool(
+                            archive_dir.as_deref(),
+                            &transcript_tid,
+                            preflight.get_repaired_args(),
+                        );
+                        (out_json, false, None)
+                    } else if call.get_name().as_str() == TOOL_TRANSCRIPT_READ {
+                        let out_json: String = execute_transcript_read_tool(
+                            archive_dir.as_deref(),
+                            &transcript_tid,
+                            preflight.get_repaired_args(),
+                        );
+                        (out_json, false, None)
+                    } else if call.get_name().as_str() == HARNESS_TOOL_SPAWN_SUBAGENT
+                        || call.get_name().as_str() == HARNESS_TOOL_FORK_SUBAGENT
+                    {
+                        let mode: SubagentMode =
+                            if call.get_name().as_str() == HARNESS_TOOL_FORK_SUBAGENT {
+                                SubagentMode::Fork
+                            } else {
+                                SubagentMode::Spawn
+                            };
+                        if depth >= MAX_DELEGATION_DEPTH {
                             (
                                 format_tool_error_with_hint(
-                                    prep.get_tool_name(),
+                                    call.get_name(),
                                     ERR_CODE_TOOL_NOT_ALLOWED,
-                                    ERR_CODE_TOOL_NOT_ALLOWED,
+                                    "maximum subagent delegation depth reached",
                                     HINT_TOOL_NOT_ALLOWED,
                                 ),
                                 false,
                                 None,
                             )
                         } else {
-                            let mut invoked_call: LlmToolCall = LlmToolCall::new(
-                                call.get_call_id().clone(),
-                                prep.get_tool_name().clone(),
-                                prep.get_arguments_json().clone(),
-                            );
-                            if !call.get_thought_signature().is_empty() {
-                                invoked_call
-                                    .set_thought_signature(call.get_thought_signature().clone());
-                            }
-                            let (raw_out, was_mut, apr): (
-                                String,
-                                bool,
-                                Option<LlmPendingApproval>,
-                            ) = execute_agent_tool_call_with_client_control(
-                                engine,
-                                &invoked_call,
-                                &mut plugin_dispatch,
-                                client_control,
-                            );
-                            if active_snapshot
-                                .get_frozen_tool_names()
-                                .contains(prep.get_tool_name())
-                                && raw_out.contains(HINT_UNKNOWN_TOOL)
-                            {
+                            let task_prompt: String = preflight
+                                .get_repaired_args()
+                                .get(JKEY_TASK)
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            if task_prompt.is_empty() {
                                 (
-                                    format_tool_unavailable_pending_compact(
-                                        prep.get_tool_name(),
-                                        prep.get_server_name(),
+                                    format_tool_error_with_hint(
+                                        call.get_name(),
+                                        RPC_ERR_BAD_REQUEST,
+                                        "subagent requires a non-empty `task` string",
+                                        HINT_RUNTIME_RPC_ERROR,
                                     ),
                                     false,
                                     None,
                                 )
                             } else {
-                                (raw_out, was_mut, apr)
+                                let req_rounds: usize = preflight
+                                    .get_repaired_args()
+                                    .get(JKEY_MAX_ROUNDS)
+                                    .and_then(Value::as_u64)
+                                    .map_or(HARNESS_SUBAGENT_DEFAULT_ROUNDS, |v: u64| v as usize)
+                                    .clamp(1, HARNESS_SUBAGENT_MAX_ROUNDS);
+                                let child_history: Vec<LlmChatMessage> =
+                                    SubagentIsolationEngine::prepare_initial_history(
+                                        mode,
+                                        &harness_log_snapshot,
+                                        &task_prompt,
+                                    );
+                                let child_limits: SubAgentTurnLimits = SubAgentTurnLimits::new(
+                                    Vec::new(),
+                                    req_rounds,
+                                    0,
+                                    depth.saturating_add(1),
+                                );
+                                let shared_snap: Option<&FrozenPromptSnapshot> = match mode {
+                                    SubagentMode::Fork => Some(&active_snapshot),
+                                    SubagentMode::Spawn => None,
+                                };
+                                match execute_harness_subagent_turn(
+                                    engine,
+                                    profile,
+                                    &child_history,
+                                    (plugin_tools, custom_system_persona, client_control),
+                                    (blackboard, role, shared_snap, child_limits),
+                                    cancel_flag,
+                                ) {
+                                    Ok(child_res) => {
+                                        let summary: String =
+                                            child_res.get_assistant_markdown().trim().to_string();
+                                        let clean_summary: String = if summary.is_empty() {
+                                            "subagent completed without text summary".to_string()
+                                        } else {
+                                            summary
+                                        };
+                                        let agent_id: String =
+                                            format!("subagent-{}-{}", step_idx + 1, idx + 1);
+                                        let payload: SubagentReportPayload =
+                                            SubagentReportPayload::new(
+                                                SubagentReportStatus::Completed,
+                                                clean_summary.clone(),
+                                                Vec::new(),
+                                            );
+                                        subagent_rep = Some((agent_id.clone(), mode, payload));
+                                        let out_val: Value = json_obj(vec![
+                                            (JKEY_OK, Value::Bool(true)),
+                                            ("agent_id", jstr(&agent_id)),
+                                            (
+                                                "mode",
+                                                jstr(if mode == SubagentMode::Fork {
+                                                    "fork"
+                                                } else {
+                                                    "spawn"
+                                                }),
+                                            ),
+                                            (HARNESS_JKEY_STATUS, jstr("completed")),
+                                            (HARNESS_JKEY_SUMMARY, jstr(&clean_summary)),
+                                        ]);
+                                        (
+                                            to_string(&out_val)
+                                                .unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+                                            child_res.get_workspace_mutated(),
+                                            None,
+                                        )
+                                    }
+                                    Err(err_msg) => (
+                                        format_tool_error_with_hint(
+                                            call.get_name(),
+                                            RPC_ERR_EXECUTION_FAILED,
+                                            &err_msg,
+                                            HINT_RUNTIME_RPC_ERROR,
+                                        ),
+                                        false,
+                                        None,
+                                    ),
+                                }
                             }
                         }
-                    }
-                    Err(err_json) => (err_json, false, None),
-                }
-            } else if call.get_name().as_str() == TOOL_EXPAND_TOOLSET {
-                let out_json: String = execute_expand_toolset_tool_at_depth(
-                    role,
-                    depth,
-                    preflight.get_repaired_args(),
-                    &mut expanded_domains,
-                );
-                (out_json, false, None)
-            } else if call.get_name().as_str() == TOOL_RENDER_EUV_UI {
-                match execute_render_euv_ui_tool(preflight.get_repaired_args()) {
-                    Ok((block, receipt)) => {
-                        register_dynamic_ui_block_in_engine(engine, &block);
-                        on_event(LlmStreamEvent::DynamicUiMounted(block.clone()));
-                        dynamic_blocks.push(block);
-                        (receipt, false, None)
-                    }
-                    Err(err_msg) => (
-                        format_tool_error_with_hint(
-                            TOOL_RENDER_EUV_UI,
-                            RPC_ERR_BAD_REQUEST,
-                            &err_msg,
-                            HINT_RENDER_EUV_UI,
-                        ),
-                        false,
-                        None,
-                    ),
-                }
-            } else if is_vision_tool_name(call.get_name()) {
-                let outcome: VisionToolExecutionOutcome =
-                    engine.execute_vision_tool(call.get_name(), preflight.get_repaired_args());
-                if let Some(att) = outcome.try_get_attachment().clone() {
-                    step_vision_attachments.push(att);
-                }
-                (outcome.get_json_output().clone(), false, None)
-            } else if let Some(val_err) = preflight.try_get_validation_error() {
-                (
-                    format_tool_error_with_hint(
-                        call.get_name(),
-                        RPC_ERR_BAD_REQUEST,
-                        val_err,
-                        HINT_RUNTIME_RPC_ERROR,
-                    ),
-                    false,
-                    None,
-                )
-            } else {
-                let mut normalized_call: LlmToolCall = LlmToolCall::new(
-                    call.get_call_id().clone(),
-                    call.get_name().clone(),
-                    normalized_args.clone(),
-                );
-                if !call.get_thought_signature().is_empty() {
-                    normalized_call.set_thought_signature(call.get_thought_signature().clone());
-                }
-                let (raw_out, was_mut, apr): (String, bool, Option<LlmPendingApproval>) =
-                    execute_agent_tool_call_with_client_control(
-                        engine,
-                        &normalized_call,
-                        &mut plugin_dispatch,
-                        client_control,
-                    );
-                if active_snapshot
-                    .get_frozen_tool_names()
-                    .contains(call.get_name())
-                    && raw_out.contains(HINT_UNKNOWN_TOOL)
-                {
+                    } else if call.get_name().as_str() == TOOL_MCP_INVOKE {
+                        match prepare_mcp_invoke_call(
+                            &full_catalog_tools,
+                            Some(&live_tool_names),
+                            role,
+                            depth,
+                            preflight.get_repaired_args(),
+                            plugin_tools,
+                        ) {
+                            Ok(prep) => {
+                                if !allowed_tools.is_empty()
+                                    && !allowed_tools.iter().any(|allow: &String| {
+                                        allow.as_str() == prep.get_tool_name().as_str()
+                                    })
+                                {
+                                    (
+                                        format_tool_error_with_hint(
+                                            prep.get_tool_name(),
+                                            ERR_CODE_TOOL_NOT_ALLOWED,
+                                            ERR_CODE_TOOL_NOT_ALLOWED,
+                                            HINT_TOOL_NOT_ALLOWED,
+                                        ),
+                                        false,
+                                        None,
+                                    )
+                                } else {
+                                    let mut invoked_call: LlmToolCall = LlmToolCall::new(
+                                        call.get_call_id().clone(),
+                                        prep.get_tool_name().clone(),
+                                        prep.get_arguments_json().clone(),
+                                    );
+                                    if !call.get_thought_signature().is_empty() {
+                                        invoked_call.set_thought_signature(
+                                            call.get_thought_signature().clone(),
+                                        );
+                                    }
+                                    let (raw_out, was_mut, apr): (
+                                        String,
+                                        bool,
+                                        Option<LlmPendingApproval>,
+                                    ) = execute_agent_tool_call_with_client_control(
+                                        engine,
+                                        &invoked_call,
+                                        &mut |req: &PluginToolCallRequest| {
+                                            parallel_plugin_dispatcher
+                                                .as_ref()
+                                                .and_then(|disp: &SharedPluginDispatcher| disp(req))
+                                        },
+                                        client_control,
+                                    );
+                                    if active_snapshot
+                                        .get_frozen_tool_names()
+                                        .contains(prep.get_tool_name())
+                                        && raw_out.contains(HINT_UNKNOWN_TOOL)
+                                    {
+                                        (
+                                            format_tool_unavailable_pending_compact(
+                                                prep.get_tool_name(),
+                                                prep.get_server_name(),
+                                            ),
+                                            false,
+                                            None,
+                                        )
+                                    } else {
+                                        (raw_out, was_mut, apr)
+                                    }
+                                }
+                            }
+                            Err(err_json) => (err_json, false, None),
+                        }
+                    } else if let Some(val_err) = preflight.try_get_validation_error() {
+                        (
+                            format_tool_error_with_hint(
+                                call.get_name(),
+                                RPC_ERR_BAD_REQUEST,
+                                val_err,
+                                HINT_RUNTIME_RPC_ERROR,
+                            ),
+                            false,
+                            None,
+                        )
+                    } else {
+                        let mut normalized_call: LlmToolCall = LlmToolCall::new(
+                            call.get_call_id().clone(),
+                            call.get_name().clone(),
+                            normalized_args.clone(),
+                        );
+                        if !call.get_thought_signature().is_empty() {
+                            normalized_call
+                                .set_thought_signature(call.get_thought_signature().clone());
+                        }
+                        let (raw_out, was_mut, apr): (String, bool, Option<LlmPendingApproval>) =
+                            execute_agent_tool_call_with_client_control(
+                                engine,
+                                &normalized_call,
+                                &mut |req: &PluginToolCallRequest| {
+                                    parallel_plugin_dispatcher
+                                        .as_ref()
+                                        .and_then(|disp: &SharedPluginDispatcher| disp(req))
+                                },
+                                client_control,
+                            );
+                        if active_snapshot
+                            .get_frozen_tool_names()
+                            .contains(call.get_name())
+                            && raw_out.contains(HINT_UNKNOWN_TOOL)
+                        {
+                            (
+                                format_tool_unavailable_pending_compact(call.get_name(), ""),
+                                false,
+                                None,
+                            )
+                        } else {
+                            (raw_out, was_mut, apr)
+                        }
+                    };
+                    let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
+                    let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
+                    let halt_now: bool = false;
                     (
-                        format_tool_unavailable_pending_compact(call.get_name(), ""),
-                        false,
-                        None,
+                        (
+                            raw_tool_json,
+                            mutated,
+                            maybe_approval,
+                            tool_ms,
+                            subagent_rep,
+                        ),
+                        tool_dur_ms,
+                        halt_now,
                     )
-                } else {
-                    (raw_out, was_mut, apr)
-                }
+                },
+                |idx: usize| -> (StepCallExecOut, u64, bool) {
+                    let tool_start: Instant = Instant::now();
+                    let call: &LlmToolCall = &calls[idx];
+                    let preflight: &PreFlightValidationResult = &preflights[idx];
+                    let normalized_args: &String = preflight.get_normalized_json();
+                    let tool_not_in_allowlist: bool = !allowed_tools.is_empty()
+                        && !allowed_tools
+                            .iter()
+                            .any(|allow: &String| allow.as_str() == call.get_name().as_str());
+                    let tool_denied_by_subagent_domain: bool = share_parent_prefix_for_subagent
+                        && !is_domain_authorized_for_role_at_depth(
+                            role,
+                            classify_tool_domain(call.get_name(), plugin_tools),
+                            depth,
+                        );
+                    let mut subagent_rep: Option<(String, SubagentMode, SubagentReportPayload)> =
+                        None;
+                    let (raw_tool_json, mutated, maybe_approval): (
+                        String,
+                        bool,
+                        Option<LlmPendingApproval>,
+                    ) = if tool_not_in_allowlist || tool_denied_by_subagent_domain {
+                        (
+                            format_tool_error_with_hint(
+                                call.get_name(),
+                                ERR_CODE_TOOL_NOT_ALLOWED,
+                                ERR_CODE_TOOL_NOT_ALLOWED,
+                                HINT_TOOL_NOT_ALLOWED,
+                            ),
+                            false,
+                            None,
+                        )
+                    } else if call.get_name().as_str() == HARNESS_TOOL_TODO_WRITE {
+                        match TodoWriteEngine::execute_json(
+                            &mut harness_log,
+                            normalized_args,
+                            TodoWriteConfig::new(false),
+                            current_llm_epoch_ms(),
+                        ) {
+                            Ok(receipt) => (receipt, false, None),
+                            Err(err_msg) => (
+                                format_tool_error_with_hint(
+                                    HARNESS_TOOL_TODO_WRITE,
+                                    RPC_ERR_BAD_REQUEST,
+                                    &err_msg,
+                                    HINT_RUNTIME_RPC_ERROR,
+                                ),
+                                false,
+                                None,
+                            ),
+                        }
+                    } else if call.get_name().as_str() == HARNESS_TOOL_SUBAGENT_REPORT {
+                        let mut temp_log: SessionEventLog =
+                            SessionEventLog::new(transcript_tid.clone());
+                        let rep_mode: SubagentMode = if share_parent_prefix_for_subagent {
+                            SubagentMode::Fork
+                        } else {
+                            SubagentMode::Spawn
+                        };
+                        match SubagentIsolationEngine::record_report(
+                            &mut temp_log,
+                            &format!("child-d{depth}"),
+                            rep_mode,
+                            normalized_args,
+                            current_llm_epoch_ms(),
+                        ) {
+                            Ok(payload) => {
+                                subagent_report_captured = Some(payload.clone());
+                                subagent_rep = Some((format!("child-d{depth}"), rep_mode, payload));
+                                ("{\"ok\":true,\"recorded\":true}".to_string(), false, None)
+                            }
+                            Err(err_msg) => (
+                                format_tool_error_with_hint(
+                                    HARNESS_TOOL_SUBAGENT_REPORT,
+                                    RPC_ERR_BAD_REQUEST,
+                                    &err_msg,
+                                    HINT_RUNTIME_RPC_ERROR,
+                                ),
+                                false,
+                                None,
+                            ),
+                        }
+                    } else if call.get_name().as_str() == TOOL_UPDATE_TASK_CHARTER {
+                        let out_json: String = execute_update_task_charter_tool(
+                            charter,
+                            Some(blackboard),
+                            preflight.get_repaired_args(),
+                            DEFAULT_COORD_ACTOR,
+                        );
+                        charter_dirty = true;
+                        on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
+                        (out_json, false, None)
+                    } else if call.get_name().as_str() == TOOL_EXPAND_TOOLSET {
+                        let out_json: String = execute_expand_toolset_tool_at_depth(
+                            role,
+                            depth,
+                            preflight.get_repaired_args(),
+                            &mut expanded_domains,
+                        );
+                        (out_json, false, None)
+                    } else if call.get_name().as_str() == TOOL_RENDER_EUV_UI {
+                        match execute_render_euv_ui_tool(preflight.get_repaired_args()) {
+                            Ok((block, receipt)) => {
+                                register_dynamic_ui_block_in_engine(engine, &block);
+                                on_event(LlmStreamEvent::DynamicUiMounted(block.clone()));
+                                dynamic_blocks.push(block);
+                                (receipt, false, None)
+                            }
+                            Err(err_msg) => (
+                                format_tool_error_with_hint(
+                                    TOOL_RENDER_EUV_UI,
+                                    RPC_ERR_BAD_REQUEST,
+                                    &err_msg,
+                                    HINT_RENDER_EUV_UI,
+                                ),
+                                false,
+                                None,
+                            ),
+                        }
+                    } else if is_vision_tool_name(call.get_name()) {
+                        let outcome: VisionToolExecutionOutcome = engine
+                            .execute_vision_tool(call.get_name(), preflight.get_repaired_args());
+                        if let Some(att) = outcome.try_get_attachment().clone() {
+                            step_vision_attachments.push(att);
+                        }
+                        (outcome.get_json_output().clone(), false, None)
+                    } else if call.get_name().as_str() == TOOL_MCP_INVOKE {
+                        match prepare_mcp_invoke_call(
+                            &full_catalog_tools,
+                            Some(&live_tool_names),
+                            role,
+                            depth,
+                            preflight.get_repaired_args(),
+                            plugin_tools,
+                        ) {
+                            Ok(prep) => {
+                                if !allowed_tools.is_empty()
+                                    && !allowed_tools.iter().any(|allow: &String| {
+                                        allow.as_str() == prep.get_tool_name().as_str()
+                                    })
+                                {
+                                    (
+                                        format_tool_error_with_hint(
+                                            prep.get_tool_name(),
+                                            ERR_CODE_TOOL_NOT_ALLOWED,
+                                            ERR_CODE_TOOL_NOT_ALLOWED,
+                                            HINT_TOOL_NOT_ALLOWED,
+                                        ),
+                                        false,
+                                        None,
+                                    )
+                                } else {
+                                    let mut invoked_call: LlmToolCall = LlmToolCall::new(
+                                        call.get_call_id().clone(),
+                                        prep.get_tool_name().clone(),
+                                        prep.get_arguments_json().clone(),
+                                    );
+                                    if !call.get_thought_signature().is_empty() {
+                                        invoked_call.set_thought_signature(
+                                            call.get_thought_signature().clone(),
+                                        );
+                                    }
+                                    let (raw_out, was_mut, apr): (
+                                        String,
+                                        bool,
+                                        Option<LlmPendingApproval>,
+                                    ) = execute_agent_tool_call_with_client_control(
+                                        engine,
+                                        &invoked_call,
+                                        &mut plugin_dispatch,
+                                        client_control,
+                                    );
+                                    if active_snapshot
+                                        .get_frozen_tool_names()
+                                        .contains(prep.get_tool_name())
+                                        && raw_out.contains(HINT_UNKNOWN_TOOL)
+                                    {
+                                        (
+                                            format_tool_unavailable_pending_compact(
+                                                prep.get_tool_name(),
+                                                prep.get_server_name(),
+                                            ),
+                                            false,
+                                            None,
+                                        )
+                                    } else {
+                                        (raw_out, was_mut, apr)
+                                    }
+                                }
+                            }
+                            Err(err_json) => (err_json, false, None),
+                        }
+                    } else if let Some(val_err) = preflight.try_get_validation_error() {
+                        (
+                            format_tool_error_with_hint(
+                                call.get_name(),
+                                RPC_ERR_BAD_REQUEST,
+                                val_err,
+                                HINT_RUNTIME_RPC_ERROR,
+                            ),
+                            false,
+                            None,
+                        )
+                    } else {
+                        let mut normalized_call: LlmToolCall = LlmToolCall::new(
+                            call.get_call_id().clone(),
+                            call.get_name().clone(),
+                            normalized_args.clone(),
+                        );
+                        if !call.get_thought_signature().is_empty() {
+                            normalized_call
+                                .set_thought_signature(call.get_thought_signature().clone());
+                        }
+                        let (raw_out, was_mut, apr): (String, bool, Option<LlmPendingApproval>) =
+                            execute_agent_tool_call_with_client_control(
+                                engine,
+                                &normalized_call,
+                                &mut plugin_dispatch,
+                                client_control,
+                            );
+                        if active_snapshot
+                            .get_frozen_tool_names()
+                            .contains(call.get_name())
+                            && raw_out.contains(HINT_UNKNOWN_TOOL)
+                        {
+                            (
+                                format_tool_unavailable_pending_compact(call.get_name(), ""),
+                                false,
+                                None,
+                            )
+                        } else {
+                            (raw_out, was_mut, apr)
+                        }
+                    };
+                    let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
+                    let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
+                    let halt_now: bool = false;
+                    (
+                        (
+                            raw_tool_json,
+                            mutated,
+                            maybe_approval,
+                            tool_ms,
+                            subagent_rep,
+                        ),
+                        tool_dur_ms,
+                        halt_now,
+                    )
+                },
+            );
+        if sched_stats.get_max_parallelism_observed() > 1 {
+            raw_spans.push((
+                format!(
+                    "{TOOL_SCHED_TRACE_PREFIX} (waves={}, max_par={}, saved={}ms)",
+                    sched_stats.get_wave_count(),
+                    sched_stats.get_max_parallelism_observed(),
+                    sched_stats.get_saved_ms()
+                ),
+                sched_stats.get_wall_duration_ms() as f32,
+                DynamicTone::Primary,
+            ));
+        }
+        for (idx, maybe_out) in batch_outputs.into_iter().enumerate() {
+            let Some((raw_tool_json, mutated, maybe_approval, tool_ms, maybe_subagent_rep)) =
+                maybe_out
+            else {
+                continue;
             };
-            let tool_ms: f32 = tool_start.elapsed().as_secs_f32() * 1000.0;
-            let tool_dur_ms: u64 = tool_start.elapsed().as_millis() as u64;
+            let call: &LlmToolCall = &calls[idx];
+            let preflight: &PreFlightValidationResult = &preflights[idx];
+            let mut active_record: AgentCallRecord = active_records[idx].clone();
+            let tool_dur_ms: u64 = tool_ms.max(0.0) as u64;
             if mutated {
                 workspace_mutated = true;
+            }
+            if let Some((rep_agent_id, rep_mode, rep)) = maybe_subagent_rep {
+                let _: u64 = harness_log.append(
+                    current_llm_epoch_ms(),
+                    SessionEventKind::SubagentReport {
+                        agent_id: rep_agent_id,
+                        mode: rep_mode,
+                        status: rep.get_status(),
+                        summary: rep.get_summary().clone(),
+                        artifacts: rep.get_artifacts().clone(),
+                    },
+                );
             }
             if let Some(mut approval) = maybe_approval {
                 approval.set_tool_call_id(call.get_call_id().clone());
@@ -8750,6 +9352,17 @@ where
             if !is_err {
                 let succ_next: u64 = metrics.get_tool_calls_succeeded().saturating_add(1);
                 let _: &mut CoordinationMetrics = metrics.set_tool_calls_succeeded(succ_next);
+                if let Some(rel_path) = preflight
+                    .get_repaired_args()
+                    .get(JKEY_PATH)
+                    .and_then(Value::as_str)
+                    .filter(|p: &&str| !p.trim().is_empty())
+                {
+                    let abs_path: PathBuf = engine.workspace_root().join(rel_path);
+                    let deltas: Vec<InstructionDelta> =
+                        instructions_engine.on_file_tool_completed(call.get_name(), &abs_path);
+                    step_instruction_deltas.extend(deltas);
+                }
             }
             let trace_output: String =
                 budget_tool_output(&raw_tool_json, MAX_CALL_RECORD_OUTPUT_CHARS);
@@ -8792,6 +9405,7 @@ where
                 LlmChatMessage::new(LlmMessageRole::Tool, budgeted_json);
             tool_msg.set_tool_call_id(call.get_call_id().clone());
             tool_msg.set_tool_name(call.get_name().clone());
+            let _: Option<u64> = harness_log.append_llm_message(current_llm_epoch_ms(), &tool_msg);
             convo.push(tool_msg);
         }
         if step_paused_for_approval {
@@ -8800,6 +9414,17 @@ where
         }
         if !cancel_flag.load(Ordering::Acquire) {
             ensure_complete_trailing_tool_results(&mut convo);
+            for delta in step_instruction_deltas.into_iter() {
+                let reminder_text: String = AgentInstructionsEngine::format_delta_reminder(&delta);
+                let _: u64 = harness_log.append(
+                    current_llm_epoch_ms(),
+                    SessionEventKind::SystemReminder {
+                        source: delta.get_path().clone(),
+                        content: reminder_text.clone(),
+                    },
+                );
+                convo.push(LlmChatMessage::new(LlmMessageRole::User, reminder_text));
+            }
             if !step_vision_attachments.is_empty() {
                 let mut vision_msg: LlmChatMessage = LlmChatMessage::new(
                     LlmMessageRole::User,
@@ -8807,6 +9432,12 @@ where
                 );
                 let _: &mut LlmChatMessage = vision_msg.set_attachments(step_vision_attachments);
                 convo.push(vision_msg);
+            }
+            if subagent_report_captured.is_some() && depth > 0 {
+                if let Some(rep) = subagent_report_captured.take() {
+                    final_text = rep.get_summary().clone();
+                }
+                break;
             }
             if step_idx + 1 == max_steps && limits.is_none() {
                 hit_step_limit = true;
@@ -8959,8 +9590,8 @@ where
 /// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
 /// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
 /// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
-/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
-/// - `(&mut TaskCharter, &CoordinationBlackboard, AgentCoordinationRole, u8, u8)` - Coordination context tuple (unused on WebAssembly).
+/// - `CoordinatedControlContext<'_>` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
+/// - `CoordinatedRuntimeContext<'_>` - Coordination context tuple (unused on WebAssembly).
 /// - `(&AtomicBool, EventFn, PluginFn)` - Cancellation and callback tuple (unused on WebAssembly).
 ///
 /// # Returns
@@ -8971,18 +9602,8 @@ pub(crate) fn run_agent_turn_streaming_coordinated<EventFn, PluginFn>(
     _engine: &AgentRuntimeEngine,
     _profile: &ModelProviderProfile,
     _history: &[LlmChatMessage],
-    _control_context: (
-        &[PluginToolSpec],
-        Option<&str>,
-        Option<&ClientControlHandler>,
-    ),
-    _coord_context: (
-        &mut TaskCharter,
-        &CoordinationBlackboard,
-        AgentCoordinationRole,
-        u8,
-        u8,
-    ),
+    _control_context: CoordinatedControlContext<'_>,
+    _coord_context: CoordinatedRuntimeContext<'_>,
     _callbacks: (&AtomicBool, EventFn, PluginFn),
 ) -> Result<LlmAgentTurnResult, String>
 where
@@ -8999,8 +9620,8 @@ where
 /// - `&AgentRuntimeEngine` - Active runtime engine (unused on WebAssembly).
 /// - `&ModelProviderProfile` - Target custom model profile (unused on WebAssembly).
 /// - `&[LlmChatMessage]` - Conversation message history (unused on WebAssembly).
-/// - `(&[PluginToolSpec], Option<&str>, Option<&ClientControlHandler>)` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
-/// - `(&mut TaskCharter, &CoordinationBlackboard, AgentCoordinationRole, u8, u8)` - Coordination context tuple (unused on WebAssembly).
+/// - `CoordinatedControlContext<'_>` - Plugin tool specs, optional persona, and optional client control handler (unused on WebAssembly).
+/// - `CoordinatedRuntimeContext<'_>` - Coordination context tuple (unused on WebAssembly).
 /// - `Option<&FrozenPromptSnapshot>` - Optional frozen prompt snapshot (unused on WebAssembly).
 /// - `(&AtomicBool, EventFn, PluginFn)` - Cancellation and callback tuple (unused on WebAssembly).
 ///
@@ -9012,18 +9633,8 @@ pub(crate) fn run_agent_turn_streaming_with_snapshot<EventFn, PluginFn>(
     _engine: &AgentRuntimeEngine,
     _profile: &ModelProviderProfile,
     _history: &[LlmChatMessage],
-    _control_context: (
-        &[PluginToolSpec],
-        Option<&str>,
-        Option<&ClientControlHandler>,
-    ),
-    _coord_context: (
-        &mut TaskCharter,
-        &CoordinationBlackboard,
-        AgentCoordinationRole,
-        u8,
-        u8,
-    ),
+    _control_context: CoordinatedControlContext<'_>,
+    _coord_context: CoordinatedRuntimeContext<'_>,
     _initial_snapshot: Option<&FrozenPromptSnapshot>,
     _callbacks: (&AtomicBool, EventFn, PluginFn),
 ) -> Result<LlmAgentTurnResult, String>

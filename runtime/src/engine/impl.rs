@@ -13,6 +13,37 @@ impl RuntimeInner {
         user_home.as_deref()
     }
 
+    /// Installs a lock-free thread-safe [`SharedPluginDispatcher`] on this runtime engine for parallel worker-thread MCP and external plugin tool execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable runtime inner state.
+    /// - `Option<SharedPluginDispatcher>` - Optional thread-safe plugin/MCP dispatcher.
+    pub(crate) fn set_parallel_plugin_dispatcher(
+        &mut self,
+        dispatcher: Option<SharedPluginDispatcher>,
+    ) {
+        let Self {
+            parallel_plugin_dispatcher,
+            ..
+        } = self;
+        *parallel_plugin_dispatcher = ParallelPluginDispatcherHandle::from_option(dispatcher);
+    }
+
+    /// Clones the currently installed [`SharedPluginDispatcher`] when configured.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SharedPluginDispatcher>` - Active thread-safe dispatcher if configured.
+    #[must_use]
+    pub(crate) fn parallel_plugin_dispatcher(&self) -> Option<SharedPluginDispatcher> {
+        let Self {
+            parallel_plugin_dispatcher,
+            ..
+        } = self;
+        parallel_plugin_dispatcher.clone_dispatcher()
+    }
+
     /// Appends a monotonic [`PeerSyncEvent`] to the bounded synchronization ring buffer.
     ///
     /// # Arguments
@@ -104,6 +135,34 @@ impl AgentRuntimeEngine {
         Self {
             inner: Arc::new(RwLock::new(inner)),
         }
+    }
+
+    /// Registers a lock-free thread-safe [`SharedPluginDispatcher`] enabling parallel worker-thread MCP and external plugin tool execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Runtime engine handle.
+    /// - `Option<SharedPluginDispatcher>` - Optional thread-safe plugin/MCP dispatcher.
+    pub fn set_parallel_plugin_dispatcher(&self, dispatcher: Option<SharedPluginDispatcher>) {
+        let Self { inner } = self;
+        let mut guard: RwLockWriteGuard<'_, RuntimeInner> = safe_rwlock_write(inner);
+        guard.set_parallel_plugin_dispatcher(dispatcher);
+    }
+
+    /// Returns the currently registered thread-safe [`SharedPluginDispatcher`], if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Runtime engine handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SharedPluginDispatcher>` - Cloned thread-safe plugin/MCP dispatcher when configured.
+    #[must_use]
+    pub fn parallel_plugin_dispatcher(&self) -> Option<SharedPluginDispatcher> {
+        let Self { inner } = self;
+        let guard: RwLockReadGuard<'_, RuntimeInner> = safe_rwlock_read(inner);
+        guard.parallel_plugin_dispatcher()
     }
 
     /// Acquires a shared read guard on the internal `tokio::sync::RwLock`.

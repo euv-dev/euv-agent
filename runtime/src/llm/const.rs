@@ -53,7 +53,7 @@ pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
-pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command` (build, test, or check), fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Dynamic Live EUV UI, Telemetry & Runtime Logic (`render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `scroll`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state`, click/scroll telemetry (`id`, `scroll_state_key`, `on_scroll_action`, `on_click_action`, `payload`), and rich sandboxed `handlers` logic (`set_state`, `set_path`, `toggle_state`, `increment`, `eval_expr`, `for_each`, `while`, `filter_items`, `map_items`, `sort_items`, `append_item`, `remove_item`, `update_item_field`, `toggle_item_field`, `call_handler`, `emit_event`, `return`, `reset_state`, `open_webview`, `close_webview`, `http_fetch`, `send_prompt`, `copy_text`, `if`, `toast`, plus `$event`/`event` scope and ternary/indexing/collection expressions). Use `get_dynamic_ui_state` to inspect live state and scroll positions, `get_dynamic_ui_events` to read clicked elements/items/scroll/input events, and `run_dynamic_logic` to execute complex runtime logic pipelines on demand.\n4. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly to answer the user's question about their screen or surroundings, and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n5. If you need client controls, schedules, voice, analytics, sub-agents, or MCP tools not currently listed in your toolset, call `expand_toolset` immediately instead of giving up.\n6. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `todo_write`, `spawn_subagent`, `fork_subagent`, `subagent_report`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, track active steps with `todo_write` (full flat list replacement `{ todos: [{ content, status }] }`), make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command`, fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Subagent Isolation: use `spawn_subagent` for fresh isolated context windows (e.g. broad exploration or independent subtasks) and `fork_subagent` when the child needs your completed history prefix (sharing KV cache). Inside a subagent turn, call `subagent_report` to return concise distilled findings to the parent without leaking intermediate tool noise.\n4. Dynamic Live EUV UI, Telemetry & Runtime Logic (`render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `scroll`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state`, click/scroll telemetry, and sandboxed `handlers` logic.\n5. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n6. Treat appended `<system-reminder>` messages as authoritative incremental instructions or runtime notices without expecting earlier history to be rewritten. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
 
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
@@ -164,6 +164,53 @@ pub const TOOL_DESC_GIT_CLONE: &str = "Clone a Git repository into the active wo
 /// Tool schema description for `load_skill`.
 pub const TOOL_DESC_LOAD_SKILL: &str =
     "Load a discovered Tier 0 external skill body into Tier 1 on demand.";
+
+/// Tool schema description for `todo_write`.
+pub const TOOL_DESC_TODO_WRITE: &str = "Replace the session checklist with a flat list of `{ content, status }` items (`pending`, `in_progress`, `completed`).";
+
+/// Tool schema description for `spawn_subagent`.
+pub const TOOL_DESC_SPAWN_SUBAGENT: &str =
+    "Run an isolated subagent with a fresh context window and return its concise distilled report.";
+
+/// Tool schema description for `fork_subagent`.
+pub const TOOL_DESC_FORK_SUBAGENT: &str = "Run an isolated subagent inheriting the parent's completed history prefix (sharing KV cache) and return its concise distilled report.";
+
+/// Tool schema description for `subagent_report`.
+pub const TOOL_DESC_SUBAGENT_REPORT: &str = "Submit a structured concise report (`status`, `summary`, optional `artifacts`) from a subagent back to its parent session.";
+
+/// Parameter description for `todo_write.todos`.
+pub const PARAM_DESC_TODO_LIST: &str = "Full replacement array of `{ content: string, status: \"pending\"|\"in_progress\"|\"completed\" }` items.";
+
+/// Parameter description for `spawn_subagent` / `fork_subagent` `task`.
+pub const PARAM_DESC_SUBAGENT_TASK: &str = "Clear self-contained task brief for the subagent.";
+
+/// Parameter description for optional `max_rounds` cap on subagent calls.
+pub const PARAM_DESC_SUBAGENT_MAX_ROUNDS: &str =
+    "Optional maximum tool rounds for the subagent (1..12, default 8).";
+
+/// Parameter description for `subagent_report.status`.
+pub const PARAM_DESC_SUBAGENT_STATUS: &str =
+    "Report outcome status: `completed`, `blocked`, or `failed`.";
+
+/// Parameter description for `subagent_report.summary`.
+pub const PARAM_DESC_SUBAGENT_SUMMARY: &str =
+    "Concise distilled findings to return to the parent context.";
+
+/// Parameter description for `subagent_report.artifacts`.
+pub const PARAM_DESC_SUBAGENT_ARTIFACTS: &str =
+    "Optional list of file paths or artifact identifiers produced.";
+
+/// JSON key `task`.
+pub const JKEY_TASK: &str = "task";
+
+/// JSON key `max_rounds`.
+pub const JKEY_MAX_ROUNDS: &str = "max_rounds";
+
+/// Default maximum tool rounds executed by a spawned or forked harness subagent.
+pub const HARNESS_SUBAGENT_DEFAULT_ROUNDS: usize = 8;
+
+/// Hard upper cap on tool rounds executed by a spawned or forked harness subagent.
+pub const HARNESS_SUBAGENT_MAX_ROUNDS: usize = 12;
 
 /// Tool parameter description for optional directory path.
 pub const PARAM_DESC_DIR_PATH: &str = "Workspace-relative path (empty for root).";

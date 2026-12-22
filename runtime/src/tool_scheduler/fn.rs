@@ -1,0 +1,636 @@
+use super::*;
+
+/// Extracts optional explicit `depends_on` references (array of strings or integers, or comma-separated string) from parsed JSON tool arguments.
+///
+/// # Arguments
+///
+/// - `&Value` - Parsed tool arguments JSON object.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered explicit dependency tokens.
+#[must_use]
+pub(crate) fn extract_explicit_depends_on(args: &Value) -> Vec<String> {
+    let Some(val) = args.get(TOOL_SCHED_JKEY_DEPENDS_ON) else {
+        return Vec::new();
+    };
+    if let Some(arr) = val.as_array() {
+        return arr
+            .iter()
+            .filter_map(|item: &Value| {
+                if let Some(s) = item.as_str() {
+                    let clean: &str = s.trim();
+                    if clean.is_empty() {
+                        None
+                    } else {
+                        Some(clean.to_string())
+                    }
+                } else {
+                    item.as_u64().map(|n: u64| n.to_string())
+                }
+            })
+            .collect();
+    }
+    if let Some(s) = val.as_str() {
+        return s
+            .split(',')
+            .map(|part: &str| part.trim().to_string())
+            .filter(|part: &String| !part.is_empty())
+            .collect();
+    }
+    Vec::new()
+}
+
+/// Resolves the logical MCP server name for `tool_name` from active plugin tool specs or canonical `mcp__<server>__<tool>` naming.
+///
+/// # Arguments
+///
+/// - `&str` - Tool identifier.
+/// - `&[PluginToolSpec]` - Active plugin tool specifications.
+///
+/// # Returns
+///
+/// - `Option<String>` - Logical MCP server name when the tool targets an MCP server.
+#[must_use]
+pub(crate) fn resolve_mcp_server_for_tool(
+    tool_name: &str,
+    plugin_tools: &[PluginToolSpec],
+) -> Option<String> {
+    if let Some(spec) = plugin_tools
+        .iter()
+        .find(|item: &&PluginToolSpec| item.get_name() == tool_name)
+        && let Some(DynamicToolTransport::McpBridge { server_name, .. }) = spec.transport_ref()
+    {
+        let clean: &str = server_name.trim();
+        if !clean.is_empty() {
+            return Some(clean.to_string());
+        }
+    }
+    if let Some(rest) = tool_name.strip_prefix("mcp__")
+        && let Some((server, _)) = rest.split_once("__")
+        && !server.trim().is_empty()
+    {
+        return Some(server.trim().to_string());
+    }
+    if let Some(rest) = tool_name.strip_prefix("mcp_")
+        && let Some((server, _)) = rest.split_once('_')
+        && !server.trim().is_empty()
+    {
+        return Some(server.trim().to_string());
+    }
+    None
+}
+
+/// Classifies a single agent or MCP tool call into a [`ToolCallDescriptor`] with canonical resource locks, concurrency mode, and worker-thread eligibility.
+///
+/// # Arguments
+///
+/// - `usize` - Original 0-based index inside the LLM turn's `tool_calls` array.
+/// - `&str` - Tool call identifier.
+/// - `&str` - Tool function name.
+/// - `&str` - Normalized JSON arguments string.
+/// - `&[PluginToolSpec]` - Active plugin tool specifications for MCP/HTTP transport inspection.
+/// - `bool` - Whether a thread-safe `SharedPluginDispatcher` is available to run external plugin/MCP calls on worker threads.
+///
+/// # Returns
+///
+/// - `ToolCallDescriptor` - Complete classification ready for DAG compilation.
+#[must_use]
+pub(crate) fn classify_tool_call_for_schedule(
+    index: usize,
+    call_id: &str,
+    tool_name: &str,
+    normalized_args_json: &str,
+    plugin_tools: &[PluginToolSpec],
+    has_parallel_plugin_dispatcher: bool,
+) -> ToolCallDescriptor {
+    let parsed: Value = from_str::<Value>(normalized_args_json).unwrap_or(Value::Null);
+    let explicit_deps: Vec<String> = extract_explicit_depends_on(&parsed);
+    let (effective_tool, effective_args): (String, Value) = if tool_name == TOOL_MCP_INVOKE {
+        let target_tool: String = parsed
+            .get(JKEY_TOOL)
+            .and_then(Value::as_str)
+            .unwrap_or(tool_name)
+            .trim()
+            .to_string();
+        let nested_args: Value = parsed
+            .get(JKEY_ARGUMENTS)
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new()));
+        (target_tool, nested_args)
+    } else {
+        (tool_name.to_string(), parsed)
+    };
+    let path_arg: String = effective_args
+        .get(JKEY_PATH)
+        .and_then(Value::as_str)
+        .map(ToolResourceKey::normalize_path)
+        .unwrap_or_default();
+    let app_id_arg: String = effective_args
+        .get(JKEY_APP_ID)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let (mode, worker_safe, mcp_server, resources): (
+        ToolConcurrencyMode,
+        bool,
+        Option<String>,
+        Vec<ToolResourceAccess>,
+    ) = match effective_tool.as_str() {
+        TOOL_READ_FILE => (
+            ToolConcurrencyMode::ParallelRead,
+            true,
+            None,
+            vec![ToolResourceAccess::new(
+                ToolResourceKey::FilePath(path_arg),
+                ResourceAccessKind::SharedRead,
+            )],
+        ),
+        TOOL_LIST_DIRECTORY | TOOL_SEARCH_FILES => (
+            ToolConcurrencyMode::ParallelRead,
+            true,
+            None,
+            vec![ToolResourceAccess::new(
+                ToolResourceKey::DirectoryPath(path_arg),
+                ResourceAccessKind::SharedRead,
+            )],
+        ),
+        TOOL_EDIT_FILE | TOOL_WRITE_FILE => (
+            ToolConcurrencyMode::ResourceWrite,
+            true,
+            None,
+            vec![ToolResourceAccess::new(
+                ToolResourceKey::FilePath(path_arg),
+                ResourceAccessKind::ExclusiveWrite,
+            )],
+        ),
+        TOOL_TOOL_SEARCH
+        | TOOL_TRANSCRIPT_SEARCH
+        | TOOL_TRANSCRIPT_READ
+        | HARNESS_TOOL_SPAWN_SUBAGENT
+        | HARNESS_TOOL_FORK_SUBAGENT => (ToolConcurrencyMode::ParallelRead, true, None, Vec::new()),
+        TOOL_GET_DYNAMIC_UI_STATE | TOOL_GET_DYNAMIC_UI_EVENTS => (
+            ToolConcurrencyMode::ParallelRead,
+            true,
+            None,
+            vec![ToolResourceAccess::new(
+                ToolResourceKey::DynamicUiApp(app_id_arg),
+                ResourceAccessKind::SharedRead,
+            )],
+        ),
+        TOOL_HTTP_REQUEST_CALL => {
+            let method: String = effective_args
+                .get(TOOL_SCHED_JKEY_METHOD)
+                .and_then(Value::as_str)
+                .unwrap_or("GET")
+                .trim()
+                .to_ascii_uppercase();
+            let is_read: bool = TOOL_SCHED_HTTP_READ_METHODS.contains(&method.as_str());
+            if is_read {
+                (ToolConcurrencyMode::ParallelRead, true, None, Vec::new())
+            } else {
+                (
+                    ToolConcurrencyMode::ExclusiveBarrier,
+                    true,
+                    None,
+                    vec![ToolResourceAccess::new(
+                        ToolResourceKey::GlobalBarrier,
+                        ResourceAccessKind::ExclusiveWrite,
+                    )],
+                )
+            }
+        }
+        TOOL_RUN_COMMAND | TOOL_GIT_CLONE => (
+            ToolConcurrencyMode::ExclusiveBarrier,
+            true,
+            None,
+            vec![ToolResourceAccess::new(
+                ToolResourceKey::GlobalBarrier,
+                ResourceAccessKind::ExclusiveWrite,
+            )],
+        ),
+        TOOL_UPDATE_TASK_CHARTER
+        | TOOL_EXPAND_TOOLSET
+        | TOOL_LOAD_SKILL
+        | TOOL_RENDER_EUV_UI
+        | TOOL_RUN_DYNAMIC_LOGIC
+        | HARNESS_TOOL_TODO_WRITE
+        | HARNESS_TOOL_SUBAGENT_REPORT => (
+            ToolConcurrencyMode::ExclusiveBarrier,
+            false,
+            None,
+            vec![ToolResourceAccess::new(
+                ToolResourceKey::GlobalBarrier,
+                ResourceAccessKind::ExclusiveWrite,
+            )],
+        ),
+        _ => {
+            if let Some(server) = resolve_mcp_server_for_tool(&effective_tool, plugin_tools) {
+                let mcp_mode: ToolConcurrencyMode =
+                    ToolResourceKey::classify_mcp_tool(&effective_tool);
+                let mcp_res: Vec<ToolResourceAccess> = match mcp_mode {
+                    ToolConcurrencyMode::ParallelRead => vec![ToolResourceAccess::new(
+                        ToolResourceKey::McpServer(server.clone()),
+                        ResourceAccessKind::SharedRead,
+                    )],
+                    ToolConcurrencyMode::ResourceWrite => vec![ToolResourceAccess::new(
+                        ToolResourceKey::McpServer(server.clone()),
+                        ResourceAccessKind::ExclusiveWrite,
+                    )],
+                    ToolConcurrencyMode::ExclusiveBarrier => vec![ToolResourceAccess::new(
+                        ToolResourceKey::GlobalBarrier,
+                        ResourceAccessKind::ExclusiveWrite,
+                    )],
+                };
+                (
+                    mcp_mode,
+                    has_parallel_plugin_dispatcher,
+                    Some(server),
+                    mcp_res,
+                )
+            } else if let Some(spec) = plugin_tools
+                .iter()
+                .find(|item: &&PluginToolSpec| item.get_name() == effective_tool.as_str())
+                && let Some(DynamicToolTransport::Http { method, .. }) = spec.transport_ref()
+            {
+                let upper: String = method.trim().to_ascii_uppercase();
+                let is_read: bool = TOOL_SCHED_HTTP_READ_METHODS.contains(&upper.as_str());
+                if is_read {
+                    (
+                        ToolConcurrencyMode::ParallelRead,
+                        has_parallel_plugin_dispatcher,
+                        None,
+                        Vec::new(),
+                    )
+                } else {
+                    (
+                        ToolConcurrencyMode::ExclusiveBarrier,
+                        has_parallel_plugin_dispatcher,
+                        None,
+                        vec![ToolResourceAccess::new(
+                            ToolResourceKey::GlobalBarrier,
+                            ResourceAccessKind::ExclusiveWrite,
+                        )],
+                    )
+                }
+            } else if is_vision_tool_name(&effective_tool) {
+                (
+                    ToolConcurrencyMode::ExclusiveBarrier,
+                    false,
+                    None,
+                    vec![ToolResourceAccess::new(
+                        ToolResourceKey::GlobalBarrier,
+                        ResourceAccessKind::ExclusiveWrite,
+                    )],
+                )
+            } else {
+                (
+                    ToolConcurrencyMode::ExclusiveBarrier,
+                    has_parallel_plugin_dispatcher,
+                    None,
+                    vec![ToolResourceAccess::new(
+                        ToolResourceKey::GlobalBarrier,
+                        ResourceAccessKind::ExclusiveWrite,
+                    )],
+                )
+            }
+        }
+    };
+    let mut desc: ToolCallDescriptor = ToolCallDescriptor::new(
+        index,
+        call_id.to_string(),
+        effective_tool,
+        mode,
+        worker_safe,
+    );
+    let _: &mut ToolCallDescriptor = desc
+        .set_mcp_server(mcp_server)
+        .set_resources(resources)
+        .set_explicit_depends_on(explicit_deps);
+    desc
+}
+
+/// Executes a compiled [`ToolExecutionPlan`] DAG using a bounded dynamic ready-queue worker pool (`std::thread::scope`) with zero wave head-of-line blocking, per-MCP-server throttling, hybrid worker/coordinator dispatch, and strict `0..N` output order.
+///
+/// # Arguments
+///
+/// - `&ToolExecutionPlan` - Compiled DAG execution plan.
+/// - `ToolScheduleConfig` - Concurrency limits (`max_concurrency`, `max_per_mcp_server`, `parallel_enabled`).
+/// - `&AtomicBool` - Cooperative cancellation flag checked before dispatching every node.
+/// - `WorkerFn` - `Send + Sync` executor running worker-eligible nodes and returning `(output, duration_ms, should_halt_batch)`.
+/// - `MainFn` - Coordinator-thread executor running main-thread-only nodes and returning `(output, duration_ms, should_halt_batch)`.
+///
+/// # Returns
+///
+/// - `(Vec<Option<T>>, ToolScheduleStats)` - Ordered `0..N` node outputs and wall-clock speedup telemetry.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_tool_plan_dag<T, WorkerFn, MainFn>(
+    plan: &ToolExecutionPlan,
+    cfg: ToolScheduleConfig,
+    cancel_flag: &AtomicBool,
+    run_worker: WorkerFn,
+    mut run_main: MainFn,
+) -> (Vec<Option<T>>, ToolScheduleStats)
+where
+    T: Send,
+    WorkerFn: Fn(usize) -> (T, u64, bool) + Send + Sync,
+    MainFn: FnMut(usize) -> (T, u64, bool),
+{
+    let n: usize = plan.get_nodes().len();
+    let cfg: ToolScheduleConfig = cfg.sanitized();
+    let batch_start: Instant = Instant::now();
+    if n == 0 {
+        return (Vec::new(), ToolScheduleStats::default());
+    }
+    let worker_nodes_count: usize = plan
+        .get_nodes()
+        .iter()
+        .filter(|node: &&ToolPlanNode| node.get_descriptor().get_worker_thread_safe())
+        .count();
+    let worker_pool_size: usize = if !cfg.get_parallel_enabled() || worker_nodes_count <= 1 {
+        0
+    } else {
+        cfg.get_max_concurrency().min(worker_nodes_count)
+    };
+    let mut initial_remaining: Vec<usize> = Vec::with_capacity(n);
+    let mut worker_ready: VecDeque<usize> = VecDeque::new();
+    let mut main_ready: VecDeque<usize> = VecDeque::new();
+    for (idx, node) in plan.get_nodes().iter().enumerate() {
+        let deg: usize = node.get_dependencies().len();
+        initial_remaining.push(deg);
+        if deg == 0 {
+            if worker_pool_size > 0 && node.get_descriptor().get_worker_thread_safe() {
+                worker_ready.push_back(idx);
+            } else {
+                main_ready.push_back(idx);
+            }
+        }
+    }
+    let mut results_init: Vec<Option<T>> = Vec::with_capacity(n);
+    for _ in 0..n {
+        results_init.push(None);
+    }
+    let shared: Mutex<DagSchedulerState<T>> = Mutex::new(DagSchedulerState {
+        remaining_deps: initial_remaining,
+        worker_ready,
+        main_ready,
+        mcp_inflight: HashMap::new(),
+        active_inflight: 0,
+        max_parallelism: 0,
+        completed_count: 0,
+        worker_executed: 0,
+        main_executed: 0,
+        sum_duration_ms: 0,
+        results: results_init,
+        halted: false,
+    });
+    let condvar: Condvar = Condvar::new();
+    let max_per_server: usize = cfg.get_max_per_mcp_server();
+    let worker_ref: &WorkerFn = &run_worker;
+    scope(|s: &Scope<'_, '_>| {
+        for _ in 0..worker_pool_size {
+            let shared_ref: &Mutex<DagSchedulerState<T>> = &shared;
+            let cv_ref: &Condvar = &condvar;
+            let _: thread::ScopedJoinHandle<'_, ()> = s.spawn(move || {
+                loop {
+                    let next_idx: Option<(usize, Option<String>)> = {
+                        let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
+                            shared_ref.lock().unwrap_or_else(PoisonError::into_inner);
+                        loop {
+                            if cancel_flag.load(Ordering::Acquire) {
+                                guard.halted = true;
+                            }
+                            if guard.halted
+                                || (guard.completed_count >= n)
+                                || (guard.active_inflight == 0
+                                    && guard.worker_ready.is_empty()
+                                    && guard.main_ready.is_empty())
+                            {
+                                break None;
+                            }
+                            let mut picked_pos: Option<usize> = None;
+                            for (pos, &cand) in guard.worker_ready.iter().enumerate() {
+                                let srv_ok: bool = match plan.get_nodes()[cand]
+                                    .get_descriptor()
+                                    .try_get_mcp_server()
+                                {
+                                    Some(srv) => {
+                                        guard.mcp_inflight.get(srv).copied().unwrap_or(0)
+                                            < max_per_server
+                                    }
+                                    None => true,
+                                };
+                                if srv_ok {
+                                    picked_pos = Some(pos);
+                                    break;
+                                }
+                            }
+                            if let Some(pos) = picked_pos
+                                && let Some(idx) = guard.worker_ready.remove(pos)
+                            {
+                                let srv_opt: Option<String> = plan.get_nodes()[idx]
+                                    .get_descriptor()
+                                    .try_get_mcp_server()
+                                    .clone();
+                                if let Some(ref srv) = srv_opt {
+                                    let entry: &mut usize =
+                                        guard.mcp_inflight.entry(srv.clone()).or_insert(0);
+                                    *entry = entry.saturating_add(1);
+                                }
+                                guard.active_inflight = guard.active_inflight.saturating_add(1);
+                                if guard.active_inflight > guard.max_parallelism {
+                                    guard.max_parallelism = guard.active_inflight;
+                                }
+                                break Some((idx, srv_opt));
+                            }
+                            guard = cv_ref.wait(guard).unwrap_or_else(PoisonError::into_inner);
+                        }
+                    };
+                    let Some((idx, srv_opt)) = next_idx else {
+                        break;
+                    };
+                    let (out, dur_ms, halt_now): (T, u64, bool) = worker_ref(idx);
+                    {
+                        let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
+                            shared_ref.lock().unwrap_or_else(PoisonError::into_inner);
+                        if let Some(ref srv) = srv_opt
+                            && let Some(cnt) = guard.mcp_inflight.get_mut(srv)
+                        {
+                            *cnt = cnt.saturating_sub(1);
+                        }
+                        guard.active_inflight = guard.active_inflight.saturating_sub(1);
+                        guard.completed_count = guard.completed_count.saturating_add(1);
+                        guard.worker_executed = guard.worker_executed.saturating_add(1);
+                        guard.sum_duration_ms = guard.sum_duration_ms.saturating_add(dur_ms);
+                        guard.results[idx] = Some(out);
+                        if halt_now || cancel_flag.load(Ordering::Acquire) {
+                            guard.halted = true;
+                        } else {
+                            for &child in plan.get_nodes()[idx].get_dependents().iter() {
+                                guard.remaining_deps[child] =
+                                    guard.remaining_deps[child].saturating_sub(1);
+                                if guard.remaining_deps[child] == 0 {
+                                    if plan.get_nodes()[child]
+                                        .get_descriptor()
+                                        .get_worker_thread_safe()
+                                    {
+                                        guard.worker_ready.push_back(child);
+                                    } else {
+                                        guard.main_ready.push_back(child);
+                                    }
+                                }
+                            }
+                        }
+                        cv_ref.notify_all();
+                    }
+                }
+            });
+        }
+        loop {
+            let next_main: Option<usize> = {
+                let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
+                    shared.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    if cancel_flag.load(Ordering::Acquire) {
+                        guard.halted = true;
+                    }
+                    if let Some(idx) = guard.main_ready.pop_front() {
+                        if guard.halted {
+                            condvar.notify_all();
+                            break None;
+                        }
+                        guard.active_inflight = guard.active_inflight.saturating_add(1);
+                        if guard.active_inflight > guard.max_parallelism {
+                            guard.max_parallelism = guard.active_inflight;
+                        }
+                        break Some(idx);
+                    }
+                    if guard.halted
+                        || guard.completed_count >= n
+                        || (guard.active_inflight == 0 && guard.worker_ready.is_empty())
+                    {
+                        condvar.notify_all();
+                        break None;
+                    }
+                    guard = condvar.wait(guard).unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let Some(idx) = next_main else {
+                break;
+            };
+            let (out, dur_ms, halt_now): (T, u64, bool) = if plan.get_nodes()[idx]
+                .get_descriptor()
+                .get_worker_thread_safe()
+                && worker_pool_size == 0
+            {
+                worker_ref(idx)
+            } else {
+                run_main(idx)
+            };
+            {
+                let mut guard: MutexGuard<'_, DagSchedulerState<T>> =
+                    shared.lock().unwrap_or_else(PoisonError::into_inner);
+                guard.active_inflight = guard.active_inflight.saturating_sub(1);
+                guard.completed_count = guard.completed_count.saturating_add(1);
+                guard.main_executed = guard.main_executed.saturating_add(1);
+                guard.sum_duration_ms = guard.sum_duration_ms.saturating_add(dur_ms);
+                guard.results[idx] = Some(out);
+                if halt_now || cancel_flag.load(Ordering::Acquire) {
+                    guard.halted = true;
+                } else {
+                    for &child in plan.get_nodes()[idx].get_dependents().iter() {
+                        guard.remaining_deps[child] = guard.remaining_deps[child].saturating_sub(1);
+                        if guard.remaining_deps[child] == 0 {
+                            if worker_pool_size > 0
+                                && plan.get_nodes()[child]
+                                    .get_descriptor()
+                                    .get_worker_thread_safe()
+                            {
+                                guard.worker_ready.push_back(child);
+                            } else {
+                                guard.main_ready.push_back(child);
+                            }
+                        }
+                    }
+                }
+                condvar.notify_all();
+            }
+        }
+    });
+    let wall_ms: u64 = batch_start.elapsed().as_millis() as u64;
+    let state: DagSchedulerState<T> = shared.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let saved_ms: u64 = state.sum_duration_ms.saturating_sub(wall_ms);
+    let stats: ToolScheduleStats = ToolScheduleStats::from_summary(
+        (
+            n,
+            state.completed_count,
+            state.worker_executed,
+            state.main_executed,
+        ),
+        (plan.get_waves().len(), state.max_parallelism),
+        (state.sum_duration_ms, wall_ms, saved_ms),
+    );
+    (state.results, stats)
+}
+
+/// WebAssembly sequential deterministic fallback for [`ToolExecutionPlan`] execution.
+///
+/// # Arguments
+///
+/// - `&ToolExecutionPlan` - Compiled DAG execution plan.
+/// - `ToolScheduleConfig` - Unused concurrency configuration on single-threaded WebAssembly.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+/// - `WorkerFn` - Executor for worker-eligible nodes.
+/// - `MainFn` - Executor for coordinator-only nodes.
+///
+/// # Returns
+///
+/// - `(Vec<Option<T>>, ToolScheduleStats)` - Ordered `0..N` node outputs and execution telemetry.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_tool_plan_dag<T, WorkerFn, MainFn>(
+    plan: &ToolExecutionPlan,
+    _cfg: ToolScheduleConfig,
+    cancel_flag: &AtomicBool,
+    run_worker: WorkerFn,
+    mut run_main: MainFn,
+) -> (Vec<Option<T>>, ToolScheduleStats)
+where
+    WorkerFn: Fn(usize) -> (T, u64, bool),
+    MainFn: FnMut(usize) -> (T, u64, bool),
+{
+    let n: usize = plan.get_nodes().len();
+    let mut results: Vec<Option<T>> = Vec::with_capacity(n);
+    for _ in 0..n {
+        results.push(None);
+    }
+    let mut executed: usize = 0;
+    let mut sum_ms: u64 = 0;
+    'outer: for wave in plan.get_waves().iter() {
+        for &idx in wave.get_node_indices().iter() {
+            if cancel_flag.load(Ordering::Acquire) {
+                break 'outer;
+            }
+            let (out, dur_ms, halt_now): (T, u64, bool) = if plan.get_nodes()[idx]
+                .get_descriptor()
+                .get_worker_thread_safe()
+            {
+                run_worker(idx)
+            } else {
+                run_main(idx)
+            };
+            results[idx] = Some(out);
+            executed += 1;
+            sum_ms = sum_ms.saturating_add(dur_ms);
+            if halt_now {
+                break 'outer;
+            }
+        }
+    }
+    let stats: ToolScheduleStats = ToolScheduleStats::from_summary(
+        (n, executed, 0, executed),
+        (plan.get_waves().len(), usize::from(executed > 0)),
+        (sum_ms, sum_ms, 0),
+    );
+    (results, stats)
+}

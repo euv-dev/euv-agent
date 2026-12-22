@@ -911,14 +911,20 @@ fn mount_plugin_card(
         Space::Gap(Length::Number(SPACE_SM))
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
         Width::Min(Length::Number(0.0))
         Layout::Overflow(Overflow::Hidden)
+    };
+    let control_slot_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
     };
     let top_row_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
+        Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Space::Gap(Length::Number(SPACE_SM))
@@ -1181,7 +1187,10 @@ fn mount_plugin_card(
                         }
                     }
                 }
-                { control_node }
+                row {
+                    style: control_slot_style
+                    { control_node }
+                }
             }
             text {
                 style: desc_style
