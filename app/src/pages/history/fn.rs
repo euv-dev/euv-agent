@@ -465,7 +465,7 @@ fn mark_history_nodes_theme_owned(nodes: &[NodeId]) {
 /// - `u64` - Active or last run elapsed duration in seconds.
 /// - `usize` - Number of pending approval gates on this thread.
 /// - `&str` - Active tool or runtime status hint text.
-/// - `(Color, ThemePalette)` - Effective row background color and live theme palette tokens.
+/// - `(AppLocale, Color, ThemePalette)` - Active UI locale, effective row background color, and live theme palette tokens.
 ///
 /// # Returns
 ///
@@ -478,15 +478,15 @@ fn build_thread_status_decoration(
     elapsed_secs: u64,
     pending_approvals: usize,
     active_hint: &str,
-    row_theme: (Color, ThemePalette),
+    row_theme: (AppLocale, Color, ThemePalette),
 ) -> (Option<NodeId>, String, String) {
-    let (row_eff_bg, lp): (Color, ThemePalette) = row_theme;
-    let locale: AppLocale = current_ui_locale();
+    let (locale, row_eff_bg, lp): (AppLocale, Color, ThemePalette) = row_theme;
     let elapsed_text: String = format_elapsed_compact(elapsed_secs);
     let msgs_lbl: &str = t(locale, I18N_KEY_SIDEBAR_MSGS_SUFFIX);
     let approval_lbl: &str =
         I18nLabels::thread_run_status(locale, ThreadRunStatus::AwaitingApproval);
     let running_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Running);
+    let done_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Completed);
     let failed_lbl: &str = I18nLabels::thread_run_status(locale, ThreadRunStatus::Failed);
     match status {
         ThreadRunStatus::AwaitingApproval => {
@@ -666,7 +666,11 @@ fn build_thread_status_decoration(
             } else {
                 format!("{msg_count} {msgs_lbl} · {updated_at}")
             };
-            let a11y_suffix: String = format!(" · {HIST_GLYPH_DONE} {elapsed_text}");
+            let a11y_suffix: String = if elapsed_secs > 0 {
+                format!(" · {done_lbl} {elapsed_text}")
+            } else {
+                format!(" · {done_lbl}")
+            };
             (Some(badge_node), meta_line, a11y_suffix)
         }
         ThreadRunStatus::Failed => {
@@ -1246,13 +1250,15 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         on_new,
     );
     let ws_path_sig: Signal<String> = state.get_workspace_path();
+    let locale_brand_sig: Signal<AppLocale> = state.get_active_locale();
     let st_brand: AgentClientState = state.clone();
     let build_brand_name = move || -> Vec<NodeId> {
         let _ws_path: String = ws_path_sig.get();
+        let brand_loc: AppLocale = locale_brand_sig.get();
         let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let cp: ThemePalette = cur_tok.get_palette();
         let cg: ThemeGeometry = cur_tok.get_geometry();
-        let ws_name: String = st_brand.workspace_folder_name();
+        let ws_name: String = st_brand.workspace_display_name(brand_loc);
         let folder_icon_style: Style = style! {
             Width::Size(Length::Number(HIST_BRAND_ICON_PX))
             Height::Size(Length::Number(HIST_BRAND_ICON_PX))
@@ -1443,11 +1449,13 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         Space::Gap(Length::Number(2.0))
         Flex::Shrink(FlexFactor::None)
     };
+    let mut nav_scroll_node: NodeId = NodeId::default();
     let nav_section: NodeId = view! {
         column {
             style: nav_list_style
             { sec_label_node }
             scroll {
+                node_ref: nav_scroll_node
                 style: nav_scroll_style
                 a11y_label: t(hist_loc, I18N_KEY_HISTORY_A11Y_WORKSPACE_SCROLL).to_string()
                 column {
@@ -1924,7 +1932,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                         elapsed_secs,
                         pending_approvals,
                         active_hint,
-                        (row_eff_bg, lp),
+                        (list_loc, row_eff_bg, lp),
                     );
                 let st_sel: AgentClientState = st_list.clone();
                 let consumed_click: Rc<Cell<bool>> = Rc::clone(&consumed_list);
@@ -2220,7 +2228,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                                     next_secs,
                                     pending_approvals,
                                     &next_hint,
-                                    (row_eff_bg, lp),
+                                    (locale_list_sig.get_untracked(), row_eff_bg, lp),
                                 );
                             let write_meta = move |tree: &mut SceneTree| {
                                 if let Some(mnode) = tree.get_node_mut(meta_text_node) {
@@ -2556,6 +2564,22 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     );
                 }
             });
+            let h_cm_loc: SceneHandle = ctx_m.get_scene().clone();
+            let _: Effect = Effect::new(move || {
+                let cm_loc: AppLocale = locale_ctx_sig.get();
+                let next_lbl: String = t(cm_loc, I18N_KEY_HISTORY_A11Y_CONTEXT_MENU).to_string();
+                h_cm_loc.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(a11y) = tree
+                            .get_node_mut(menu_card)
+                            .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                        {
+                            let _: &mut A11yProps = a11y.set_label(next_lbl);
+                        }
+                    },
+                    (),
+                );
+            });
             Effect::new(move || {
                 let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let lp: ThemePalette = live_tok.get_palette();
@@ -2586,9 +2610,12 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         menu_backdrop
     };
     let mut footer_host_node: NodeId = NodeId::default();
+    let mut threads_scroll_node: NodeId = NodeId::default();
     let pane_node: NodeId = view! {
         column {
             style: pane_style
+            role: A11yRole::Navigation
+            a11y_label: t(hist_loc, I18N_KEY_SHELL_A11Y_SIDEBAR_NAV).to_string()
             { top_header }
             column {
                 style: middle_col_style
@@ -2602,6 +2629,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     { threads_heading_host }
                     { multi_select_bar_host }
                     scroll {
+                        node_ref: threads_scroll_node
                         style: pane_scroll_style
                         a11y_label: t(hist_loc, I18N_KEY_HISTORY_A11Y_THREADS_SCROLL).to_string()
                         column {
@@ -2622,10 +2650,39 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     };
     let handle_theme: SceneHandle = ctx.get_scene().clone();
     let handle_hist_safe: SceneHandle = ctx.get_scene().clone();
+    let handle_hist_loc: SceneHandle = ctx.get_scene().clone();
+    let locale_pane_sig: Signal<AppLocale> = state.get_active_locale();
     let gesture_sig: Signal<Option<GestureEvent>> = ctx.get_gesture();
     let st_gesture: AgentClientState = state.clone();
     let ctx_gesture: Context = ctx.clone();
     let (pane_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let live_loc: AppLocale = locale_pane_sig.get();
+            let nav_lbl: String = t(live_loc, I18N_KEY_SHELL_A11Y_SIDEBAR_NAV).to_string();
+            let new_lbl: String = t(live_loc, I18N_KEY_SIDEBAR_NEW_THREAD).to_string();
+            let ws_scroll_lbl: String =
+                t(live_loc, I18N_KEY_HISTORY_A11Y_WORKSPACE_SCROLL).to_string();
+            let threads_scroll_lbl: String =
+                t(live_loc, I18N_KEY_HISTORY_A11Y_THREADS_SCROLL).to_string();
+            handle_hist_loc.with_write(
+                |tree: &mut SceneTree| {
+                    for (nid, lbl) in [
+                        (pane_node, nav_lbl),
+                        (new_btn, new_lbl),
+                        (nav_scroll_node, ws_scroll_lbl),
+                        (threads_scroll_node, threads_scroll_lbl),
+                    ] {
+                        if let Some(a11y) = tree
+                            .get_node_mut(nid)
+                            .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                        {
+                            let _: &mut A11yProps = a11y.set_label(lbl);
+                        }
+                    }
+                },
+                (),
+            );
+        });
         let _: Effect = Effect::new(move || {
             let next_vp: WorkspaceViewportMode =
                 AgentClientState::classify_viewport(vp_size_sig.get().get_width());

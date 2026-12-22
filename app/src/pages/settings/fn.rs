@@ -4808,7 +4808,7 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             return vec![idle_col];
         }
         let dev_name: String = QrCodeMatrix::detect_local_device_name();
-        let ws_name: String = st_qr_body.workspace_folder_name();
+        let ws_name: String = st_qr_body.workspace_display_name(loc);
         let dev_meta: String = format!("{dev_name} · {ws_name}");
         let url_caption: String = if is_lan_mode && !host_url.trim().is_empty() {
             host_url
@@ -6703,7 +6703,7 @@ where
         let node: NodeId = view! {
             row {
                 style: btn_style
-                role: A11yRole::Button
+                role: A11yRole::Tab
                 a11y_label: a11y_label.to_string()
                 on_click: on_click
                 text {

@@ -2857,6 +2857,30 @@ pub(crate) fn render_voice_call_mini_pill(state: &AgentClientState, tokens: Them
             let (item_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 let _: Effect = Effect::new(move || {
                     let live_loc: AppLocale = pill_loc_sig.get();
+                    let next_pill_lbl: String =
+                        t(live_loc, I18N_KEY_VOICE_CALL_A11Y_MINI_PILL).to_string();
+                    let next_mute_lbl: String =
+                        t(live_loc, I18N_KEY_VOICE_CALL_A11Y_MINI_MUTE).to_string();
+                    let next_end_lbl: String =
+                        t(live_loc, I18N_KEY_VOICE_CALL_A11Y_MINI_END).to_string();
+                    handle_item.with_write(
+                        |tree: &mut SceneTree| {
+                            for (nid, lbl) in [
+                                (pill, next_pill_lbl.clone()),
+                                (restore_btn, next_pill_lbl),
+                                (mini_mute_btn, next_mute_lbl),
+                                (mini_end_btn, next_end_lbl),
+                            ] {
+                                if let Some(a11y) = tree
+                                    .get_node_mut(nid)
+                                    .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                                {
+                                    let _: &mut A11yProps = a11y.set_label(lbl);
+                                }
+                            }
+                        },
+                        (),
+                    );
                     let fallback_title: &str = t(live_loc, I18N_KEY_VOICE_SESSION_FALLBACK);
                     let item: Option<(String, String, bool)> =
                         sessions_sig.with_ref(|list: &Vec<VoiceCallSessionSummary>| {

@@ -229,6 +229,8 @@ fn mount_locked_core_toggle(plugin_name: &str, locale: AppLocale, tokens: ThemeT
             style: badge_pill_style
             role: A11yRole::Switch
             a11y_label: a11y_text
+            a11y_checked: Some(true)
+            a11y_disabled: true
             canvas {
                 style: lock_icon_style
                 painter: paint_badge_lock
@@ -325,6 +327,7 @@ fn mount_optional_toggle_switch(
             style: track_style
             role: A11yRole::Switch
             a11y_label: a11y_label
+            a11y_checked: Some(is_enabled)
             on_click: on_click
             row {
                 style: thumb_style
@@ -336,6 +339,7 @@ fn mount_optional_toggle_switch(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn) {
                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
         },
         (),

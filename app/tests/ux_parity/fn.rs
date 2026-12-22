@@ -1754,7 +1754,23 @@ fn wide_desktop_hides_mobile_bottom_nav_and_keeps_explorer_collapsed() {
             .unwrap();
     state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 0);
+    assert_eq!(count_visible_a11y_role(&app, A11yRole::Navigation), 1);
+    let only_nav_is_sidebar: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Navigation
+                            && a.get_label() == t(AppLocale::En, I18N_KEY_SHELL_A11Y_SIDEBAR_NAV)
+                    })
+            })
+        },
+        false,
+    );
+    assert!(
+        only_nav_is_sidebar,
+        "wide desktop should show only the sidebar Navigation landmark and hide mobile bottom nav"
+    );
     assert!(!state.get_right_pane_open().get_untracked());
     let report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());

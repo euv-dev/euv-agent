@@ -1732,8 +1732,8 @@ fn mount_editorial_welcome_stage(
         .iter()
         .filter(|s: &&PluginStatusSnapshot| s.get_enabled())
         .count();
-    let ws_name: String = state.workspace_folder_name();
     let loc: AppLocale = state.active_locale_untracked();
+    let ws_name: String = state.workspace_display_name(loc);
     let enabled_count_text: String = enabled_count.to_string();
     let hero_sub_key: &str = if is_compact {
         I18N_KEY_CHAT_STATUS_COMPACT
@@ -3665,13 +3665,15 @@ fn format_call_record_output_for_display(
         sections.push(header);
         let has_stdout: bool = !stdout_str.trim().is_empty();
         let has_stderr: bool = !stderr_str.trim().is_empty();
+        let stdout_tag: &str = t(locale, I18N_KEY_CHAT_STDOUT_LABEL);
+        let stderr_tag: &str = t(locale, I18N_KEY_CHAT_STDERR_LABEL);
         if has_stdout && has_stderr {
-            sections.push(format!("[stdout]\n{stdout_str}"));
-            sections.push(format!("[stderr]\n{stderr_str}"));
+            sections.push(format!("[{stdout_tag}]\n{stdout_str}"));
+            sections.push(format!("[{stderr_tag}]\n{stderr_str}"));
         } else if has_stdout {
             sections.push(stdout_str.to_string());
         } else if has_stderr {
-            sections.push(format!("[stderr]\n{stderr_str}"));
+            sections.push(format!("[{stderr_tag}]\n{stderr_str}"));
         } else {
             sections.push(t(locale, I18N_KEY_COMMON_NO_OUTPUT).to_string());
         }
@@ -8556,7 +8558,11 @@ fn mount_chat_inspector_drawer_inner(
                 {
                     let mut bb_lines: Vec<String> = Vec::new();
                     for lease in bb.get_leases().iter() {
-                        let mode_lbl: &str = if lease.get_exclusive() { "RW" } else { "RO" };
+                        let mode_lbl: &str = if lease.get_exclusive() {
+                            t(loc, I18N_KEY_CHAT_LEASE_RW)
+                        } else {
+                            t(loc, I18N_KEY_CHAT_LEASE_RO)
+                        };
                         bb_lines.push(t_replace(
                             loc,
                             I18N_KEY_CHAT_CHARTER_LEASE,
@@ -11624,9 +11630,12 @@ pub(crate) fn render_chat_panel(
                 Paint::Radius(Length::Number(lg.get_radius_sm()))
                 Interact::Cursor(CursorIcon::Pointer)
             };
+            let slash_item_a11y: String = format!("{cmd} · {desc}");
             let row_node: NodeId = view! {
                 row {
                     style: item_row_style
+                    role: A11yRole::MenuItem
+                    a11y_label: slash_item_a11y
                     on_click: on_pick
                     text {
                         style: cmd_style
@@ -11652,6 +11661,8 @@ pub(crate) fn render_chat_panel(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(row_node) {
                         let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                        let _: &mut InteractionState =
+                            node.get_mut_interaction().set_focusable(true);
                     }
                 },
                 (),

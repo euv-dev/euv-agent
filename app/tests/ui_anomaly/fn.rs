@@ -1674,7 +1674,8 @@ fn chat_agent_context_inspector_strip_and_inline_call_cards_render_cleanly() {
                         continue;
                     }
                     let is_target: bool = node.a11y_props_ref().is_some_and(|a: &A11yProps| {
-                        a.get_role() == A11yRole::Button && a.get_label() == label.as_str()
+                        matches!(a.get_role(), A11yRole::Button | A11yRole::TabList)
+                            && a.get_label() == label.as_str()
                     });
                     if is_target {
                         let nid: NodeId = NodeId::new(idx as u32, node.get_generation());

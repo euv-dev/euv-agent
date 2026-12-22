@@ -318,10 +318,16 @@ fn mount_run_history_item(
         Paint::Radius(Length::Number(row_radius))
     }
     .get_paint();
+    let toggle_a11y_label: String = t_replace(
+        locale,
+        I18N_KEY_SCHEDULES_A11Y_TOGGLE_RUN,
+        &[(I18N_PH_SUMMARY, summary_line.as_str())],
+    );
     let header_node: NodeId = view! {
         row {
             style: header_style
             role: A11yRole::Button
+            a11y_label: toggle_a11y_label
             on_click: on_toggle_run
             canvas {
                 style: chevron_style
@@ -373,6 +379,7 @@ fn mount_run_history_item(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(header_node) {
                 let _: &mut SceneNode = node.set_hover_style(Some(header_hover_paint));
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
             UiThemeState::mark_owned(tree, &[header_node]);
             tree.attach_scope(header_node, hdr_theme_scope);

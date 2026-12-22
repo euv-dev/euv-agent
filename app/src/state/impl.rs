@@ -13324,6 +13324,21 @@ impl AgentClientState {
             .to_string()
     }
 
+    /// Returns the localized workspace folder name for display in sidebar, welcome hero, and pairing cards.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active UI locale.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized default workspace name or real project directory basename.
+    #[must_use]
+    pub fn workspace_display_name(&self, locale: AppLocale) -> String {
+        let raw: String = self.workspace_folder_name();
+        I18nLabels::workspace_display_name(locale, &raw)
+    }
+
     /// Returns the active conversation thread title for the Codex center header.
     ///
     /// # Returns
