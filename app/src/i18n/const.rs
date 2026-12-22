@@ -139,6 +139,75 @@ pub const I18N_KEY_SIDEBAR_NEW_THREAD: &str = "sidebar.new_thread";
 /// Translation key for sidebar workspace section title.
 pub const I18N_KEY_SIDEBAR_WORKSPACE: &str = "sidebar.workspace";
 
+/// Translation key for localized default workspace display name.
+pub const I18N_KEY_SIDEBAR_DEFAULT_WORKSPACE: &str = "sidebar.default_workspace";
+
+/// Translation key for localized tool stdout section label.
+pub const I18N_KEY_CHAT_STDOUT_LABEL: &str = "chat.stdout_label";
+
+/// Translation key for localized tool stderr section label.
+pub const I18N_KEY_CHAT_STDERR_LABEL: &str = "chat.stderr_label";
+
+/// Translation key for localized exclusive read-write lease badge.
+pub const I18N_KEY_CHAT_LEASE_RW: &str = "chat.lease_rw";
+
+/// Translation key for localized shared read-only lease badge.
+pub const I18N_KEY_CHAT_LEASE_RO: &str = "chat.lease_ro";
+
+/// Translation key for localized schedule run history disclosure button a11y label.
+pub const I18N_KEY_SCHEDULES_A11Y_TOGGLE_RUN: &str = "schedules.a11y_toggle_run";
+
+/// Translation key for saved model profiles list accessibility label.
+pub const I18N_KEY_MODELS_A11Y_SAVED_LIST: &str = "models.a11y_saved_list";
+
+/// Translation key for swarm sub-agent profiles list accessibility label.
+pub const I18N_KEY_SWARM_A11Y_PROFILES_LIST: &str = "swarm.a11y_profiles_list";
+
+/// Translation key for swarm async sub-agent tasks list accessibility label.
+pub const I18N_KEY_SWARM_A11Y_TASKS_LIST: &str = "swarm.a11y_tasks_list";
+
+/// Translation key for swarm message board accessibility label.
+pub const I18N_KEY_SWARM_A11Y_BOARD: &str = "swarm.a11y_board";
+
+/// Translation key for top application header bar landmark accessibility label.
+pub const I18N_KEY_SHELL_A11Y_TOPBAR: &str = "shell.a11y_topbar";
+
+/// Translation key for sidebar workspace and threads navigation landmark accessibility label.
+pub const I18N_KEY_SHELL_A11Y_SIDEBAR_NAV: &str = "shell.a11y_sidebar_nav";
+
+/// Translation key for main workspace stage landmark accessibility label.
+pub const I18N_KEY_SHELL_A11Y_MAIN_CONTENT: &str = "shell.a11y_main_content";
+
+/// Translation key for shared UI show-password toggle label.
+pub const I18N_KEY_UI_SHOW_PASSWORD: &str = "ui.show_password";
+
+/// Translation key for shared UI hide-password toggle label.
+pub const I18N_KEY_UI_HIDE_PASSWORD: &str = "ui.hide_password";
+
+/// Translation key for shared UI log search placeholder.
+pub const I18N_KEY_UI_SEARCH_LOGS: &str = "ui.search_logs";
+
+/// Translation key for shared UI empty log state.
+pub const I18N_KEY_UI_NO_LOGS: &str = "ui.no_logs";
+
+/// Translation key for shared UI diff original column title.
+pub const I18N_KEY_UI_DIFF_ORIGINAL: &str = "ui.diff_original";
+
+/// Translation key for shared UI diff modified column title.
+pub const I18N_KEY_UI_DIFF_MODIFIED: &str = "ui.diff_modified";
+
+/// Translation key for shared UI diff empty state.
+pub const I18N_KEY_UI_NO_CHANGES: &str = "ui.no_changes";
+
+/// Translation key for shared UI error boundary title.
+pub const I18N_KEY_UI_ERROR_TITLE: &str = "ui.error_title";
+
+/// Translation key for shared UI error boundary retry button.
+pub const I18N_KEY_UI_ERROR_RETRY: &str = "ui.error_retry";
+
+/// Placeholder token for `{summary}` substitutions.
+pub const I18N_PH_SUMMARY: &str = "{summary}";
+
 /// Translation key for sidebar threads section title.
 pub const I18N_KEY_SIDEBAR_THREADS: &str = "sidebar.threads";
 

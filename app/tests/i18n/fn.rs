@@ -2647,3 +2647,178 @@ fn i18n_slash_hints_t_replace_voice_fallback_and_posix_locale_coverage() {
         },
     }
 }
+
+#[test]
+fn sidebar_default_workspace_localizes_and_cross_page_a11y_roles_are_complete() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    assert_eq!(
+        I18nLabels::workspace_display_name(AppLocale::En, "workspace"),
+        "Workspace"
+    );
+    assert_eq!(
+        I18nLabels::workspace_display_name(AppLocale::ZhCn, "workspace"),
+        "工作区"
+    );
+    assert_eq!(
+        I18nLabels::workspace_display_name(AppLocale::ZhCn, "Workspace"),
+        "工作区"
+    );
+    assert_eq!(
+        I18nLabels::workspace_display_name(AppLocale::ZhCn, ""),
+        "工作区"
+    );
+    assert_eq!(
+        I18nLabels::workspace_display_name(AppLocale::Ja, "workspace"),
+        "ワークスペース"
+    );
+    assert_eq!(
+        I18nLabels::workspace_display_name(AppLocale::En, APP_BRAND_NAME),
+        "Workspace"
+    );
+    assert_eq!(
+        I18nLabels::workspace_display_name(AppLocale::ZhCn, "my-custom-repo"),
+        "my-custom-repo"
+    );
+    let home: PathBuf = make_app_temp_dir("i18n-a11y-home");
+    let parent: PathBuf = make_app_temp_dir("i18n-a11y-ws-parent");
+    let ws: PathBuf = parent.join("workspace");
+    let _: () = fs::create_dir_all(&ws).unwrap();
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        820,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::ZhCn);
+    assert_eq!(
+        state.workspace_display_name(AppLocale::ZhCn),
+        t(AppLocale::ZhCn, I18N_KEY_SIDEBAR_DEFAULT_WORKSPACE)
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    let zh_texts: Vec<String> = collect_scene_visible_texts(&app);
+    assert!(
+        zh_texts
+            .iter()
+            .any(|txt: &String| txt == t(AppLocale::ZhCn, I18N_KEY_SIDEBAR_DEFAULT_WORKSPACE)),
+        "expected localized default workspace title in zh-CN sidebar"
+    );
+    assert!(
+        !zh_texts.iter().any(|txt: &String| txt == "workspace"),
+        "raw English 'workspace' leaked in zh-CN sidebar"
+    );
+    let has_zh_nav_and_main: (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut has_nav: bool = false;
+            let mut has_main: bool = false;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props_ref() {
+                    if a11y.get_role() == A11yRole::Navigation
+                        && a11y.get_label() == t(AppLocale::ZhCn, I18N_KEY_SHELL_A11Y_SIDEBAR_NAV)
+                    {
+                        has_nav = true;
+                    }
+                    if a11y.get_role() == A11yRole::Group
+                        && a11y.get_label() == t(AppLocale::ZhCn, I18N_KEY_SHELL_A11Y_MAIN_CONTENT)
+                    {
+                        has_main = true;
+                    }
+                }
+            }
+            (has_nav, has_main)
+        },
+        (false, false),
+    );
+    assert!(
+        has_zh_nav_and_main.0,
+        "missing Navigation landmark in zh-CN"
+    );
+    assert!(
+        has_zh_nav_and_main.1,
+        "missing main workspace stage landmark in zh-CN"
+    );
+    state.set_ui_locale(AppLocale::Ja);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_ja_nav: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && node.a11y_props_ref().is_some_and(|a11y: &A11yProps| {
+                        a11y.get_role() == A11yRole::Navigation
+                            && a11y.get_label() == t(AppLocale::Ja, I18N_KEY_SHELL_A11Y_SIDEBAR_NAV)
+                    })
+            })
+        },
+        false,
+    );
+    assert!(
+        has_ja_nav,
+        "sidebar Navigation landmark did not reactively switch to ja"
+    );
+    state.set_ui_locale(AppLocale::ZhCn);
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_plugin_switches: (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut has_locked: bool = false;
+            let mut has_toggle: bool = false;
+            for node in tree.get_nodes().iter() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Switch
+                {
+                    if a11y.get_disabled() && a11y.checked_state() == Some(true) {
+                        has_locked = true;
+                    }
+                    if !a11y.get_disabled() && a11y.checked_state().is_some() {
+                        has_toggle = true;
+                    }
+                }
+            }
+            (has_locked, has_toggle)
+        },
+        (false, false),
+    );
+    assert!(
+        has_plugin_switches.0,
+        "locked core plugin switch should expose checked=Some(true) and disabled=true"
+    );
+    assert!(
+        has_plugin_switches.1,
+        "optional plugin switch should expose checked state"
+    );
+    state.push_overlay(OverlayLayer::SettingsModal);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_settings_tab: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && node.a11y_props_ref().is_some_and(|a11y: &A11yProps| {
+                        a11y.get_role() == A11yRole::Tab && !a11y.get_label().is_empty()
+                    })
+            })
+        },
+        false,
+    );
+    assert!(
+        has_settings_tab,
+        "settings modal should expose Tab role items"
+    );
+    state.close_overlay(OverlayLayer::SettingsModal);
+    state.start_voice_call();
+    state.minimize_voice_call();
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.end_voice_call();
+}

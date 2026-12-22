@@ -1871,7 +1871,7 @@ pub(crate) fn render_chart_fullscreen_modal(
         };
         let gran_badge: NodeId = view! {
             EuvBadge {
-                label: localized_granularity_label(current_ui_locale(), snap.get_granularity()).to_string()
+                label: localized_granularity_label(loc, snap.get_granularity()).to_string()
                 tone: EuvTone::Neutral
                 tokens: live_tok
             }

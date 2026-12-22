@@ -521,6 +521,8 @@ pub(crate) fn mount_profiles_tab(
     let cards_host: NodeId = view! {
         column {
             style: cards_col_style
+            role: A11yRole::List
+            a11y_label: t(loc, I18N_KEY_SWARM_A11Y_PROFILES_LIST).to_string()
             bind_children: build_profile_cards
         }
     };
@@ -1083,6 +1085,8 @@ fn mount_roster_kanban_tab(
     let tasks_host: NodeId = view! {
         column {
             style: tasks_col_style
+            role: A11yRole::List
+            a11y_label: t(loc, I18N_KEY_SWARM_A11Y_TASKS_LIST).to_string()
             bind_children: build_async_tasks
         }
     };
@@ -1408,6 +1412,8 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
     let board_host: NodeId = view! {
         column {
             style: board_col_style
+            role: A11yRole::List
+            a11y_label: t(loc, I18N_KEY_SWARM_A11Y_BOARD).to_string()
             bind_children: build_board_children
         }
     };

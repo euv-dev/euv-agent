@@ -3451,7 +3451,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             let subtitle: String = if ws_name.trim().is_empty() {
                 pc.get_endpoint_url().clone()
             } else {
-                ws_name
+                I18nLabels::workspace_display_name(picker_loc, &ws_name)
             };
             let is_online: bool = pc.get_online();
             let dot_col: Color = if is_online {
@@ -4419,7 +4419,7 @@ fn mount_header_overflow_popover(
             };
             tab_nodes.push(tab_node);
         }
-        let rail_a11y: A11yProps = A11yProps::new(A11yRole::Button, out_a11y.to_string());
+        let rail_a11y: A11yProps = A11yProps::new(A11yRole::TabList, out_a11y.to_string());
         let rail_node: NodeId = view! {
             row {
                 style: tab_rail_style
@@ -5522,15 +5522,34 @@ pub(crate) fn mount_center_stage(
         Paint::Background(pal.get_background())
         Layout::Overflow(Overflow::Hidden)
     };
+    let init_stage_loc: AppLocale = stage_locale_sig.get_untracked();
     let stage_node: NodeId = view! {
         column {
             style: stage_style
+            role: A11yRole::Group
+            a11y_label: t(init_stage_loc, I18N_KEY_SHELL_A11Y_MAIN_CONTENT).to_string()
             { export_banner_host }
             { body_host }
         }
     };
     let h_stage_pad: SceneHandle = ctx.get_scene().clone();
+    let h_stage_loc: SceneHandle = ctx.get_scene().clone();
     let (stage_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let next_loc: AppLocale = stage_locale_sig.get();
+            let next_lbl: String = t(next_loc, I18N_KEY_SHELL_A11Y_MAIN_CONTENT).to_string();
+            h_stage_loc.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(a11y) = tree
+                        .get_node_mut(stage_node)
+                        .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+                    {
+                        let _: &mut A11yProps = a11y.set_label(next_lbl);
+                    }
+                },
+                (),
+            );
+        });
         Effect::new(move || {
             let vid_now: String = active_vid_sig.get();
             let vp_now: Size = vp_stage_sig.get();

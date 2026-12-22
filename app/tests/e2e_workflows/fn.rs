@@ -706,8 +706,11 @@ fn wave8_true_concurrent_multi_session_non_cancellation_and_sidebar_approval_lif
                             warn_ok = true;
                         }
                     }
+                    let done_lbl: &str =
+                        I18nLabels::thread_run_status(AppLocale::En, ThreadRunStatus::Completed);
                     if a11y.get_role() == A11yRole::Button
-                        && a11y.get_label().contains(HIST_GLYPH_DONE)
+                        && (a11y.get_label().contains(done_lbl)
+                            || a11y.get_label().contains(HIST_GLYPH_DONE))
                     {
                         done_ok = true;
                     }

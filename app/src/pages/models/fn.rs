@@ -72,6 +72,18 @@ fn mount_model_text_field(
             tokens: tokens
         }
     };
+    let a11y_hint: String = label.to_string();
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(a11y) = tree
+                .get_node_mut(input_node)
+                .and_then(|node: &mut SceneNode| node.get_mut_a11y().as_mut())
+            {
+                let _: &mut A11yProps = a11y.set_hint(a11y_hint);
+            }
+        },
+        (),
+    );
     view! {
         EuvField {
             label: label.to_string()
@@ -243,6 +255,8 @@ pub(crate) fn render_models_modal_body(state: &AgentClientState, tokens: ThemeTo
     let saved_host: NodeId = view! {
         column {
             style: saved_col_style
+            role: A11yRole::List
+            a11y_label: t(loc, I18N_KEY_MODELS_A11Y_SAVED_LIST).to_string()
             bind_children: build_saved_rows
         }
     };

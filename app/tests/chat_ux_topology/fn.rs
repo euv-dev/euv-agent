@@ -51,7 +51,8 @@ fn find_visible_button_by_label(tree: &SceneTree, needle: &str) -> Vec<(NodeId, 
             continue;
         }
         if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
-            a.get_role() == A11yRole::Button && a.get_label().contains(needle)
+            matches!(a.get_role(), A11yRole::Button | A11yRole::Tab)
+                && a.get_label().contains(needle)
         }) && let Some(bounds) = tree.node_screen_bounds(nid)
         {
             hits.push((nid, bounds));

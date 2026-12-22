@@ -705,4 +705,26 @@ impl I18nLabels {
     ) -> String {
         localized_plugin_key(locale, key, pairs, fallback)
     }
+
+    /// Formats a workspace folder name for display, localizing default/sentinel names such as `"workspace"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AppLocale` - Active UI locale.
+    /// - `&str` - Raw workspace folder basename.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Localized default workspace title when `raw` is empty, `"workspace"`, or the brand sentinel; otherwise `raw`.
+    #[must_use]
+    pub fn workspace_display_name(locale: AppLocale, raw: &str) -> String {
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("workspace")
+            || trimmed == APP_BRAND_NAME
+        {
+            return t(locale, I18N_KEY_SIDEBAR_DEFAULT_WORKSPACE).to_string();
+        }
+        trimmed.to_string()
+    }
 }
