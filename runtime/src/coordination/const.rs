@@ -393,6 +393,16 @@ pub(crate) const ERR_PREFLIGHT_MISSING_A2A_MESSAGE: &str =
 pub(crate) const ERR_PREFLIGHT_MISSING_A2A_TASK_ID: &str =
     "missing required non-empty `task_id` parameter for A2A task operation";
 
+/// Error returned when `apply_patch` omits `patch`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_PREFLIGHT_MISSING_PATCH: &str =
+    "missing required non-empty `patch` parameter for apply_patch";
+
+/// Error returned when `copy_file` or `move_file` omits `from` or `to`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_PREFLIGHT_MISSING_FROM_TO: &str =
+    "missing required non-empty `from` and `to` parameters";
+
 /// First-failure recovery coaching tailored for `edit_file`.
 pub(crate) const COACH_EDIT_FILE: &str = "Recovery coach: call `read_file` on the target path first to verify exact surrounding lines and whitespace, then supply a unique `old_text` block or set `replace_all: true`.";
 
@@ -450,15 +460,20 @@ pub(crate) const COMPACT_WINDOW_FALLBACK_CLAUDE: u64 = 200_000;
 
 /// Built-in read-only workspace inspection tools belonging to [`ToolDomain::WorkspaceRead`].
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const WORKSPACE_READ_TOOLS: [&str; 11] = [
+pub(crate) const WORKSPACE_READ_TOOLS: [&str; 16] = [
     TOOL_LIST_DIRECTORY,
     TOOL_READ_FILE,
+    TOOL_BATCH_READ_FILES,
+    TOOL_FILE_OUTLINE,
+    TOOL_FILE_STAT,
     TOOL_SEARCH_FILES,
     TOOL_CLIENT_OPEN_FILE_NAME,
     TOOL_GLOB_FILES,
     TOOL_GIT_STATUS,
     TOOL_GIT_DIFF,
     TOOL_GIT_LOG,
+    TOOL_GIT_BRANCH,
+    TOOL_GIT_SHOW,
     TOOL_INSPECT_IMAGE,
     TOOL_MEMORY_SEARCH,
     TOOL_ALIAS_MEMORY_RECALL,
@@ -466,9 +481,13 @@ pub(crate) const WORKSPACE_READ_TOOLS: [&str; 11] = [
 
 /// Built-in mutating workspace tools belonging to [`ToolDomain::WorkspaceWrite`].
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const WORKSPACE_WRITE_TOOLS: [&str; 5] = [
+pub(crate) const WORKSPACE_WRITE_TOOLS: [&str; 9] = [
     TOOL_EDIT_FILE,
+    TOOL_MULTI_EDIT_FILE,
+    TOOL_APPLY_PATCH,
     TOOL_WRITE_FILE,
+    TOOL_CREATE_DIRECTORY,
+    TOOL_COPY_FILE,
     TOOL_GIT_CLONE,
     TOOL_DELETE_FILE,
     TOOL_MOVE_FILE,

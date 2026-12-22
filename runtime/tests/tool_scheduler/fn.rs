@@ -637,3 +637,206 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn new_parity_tools_domains_scheduler_preflight_and_scoped_search_work() {
+    let ws: PathBuf = make_temp_dir("parity-coord-sched");
+    fs::create_dir_all(ws.join("sub")).unwrap();
+    fs::write(ws.join("sub/target.rs"), "pub fn ping_token() {}\n").unwrap();
+    fs::write(ws.join("root.rs"), "pub fn ping_token() {}\n").unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::Yolo,
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_BATCH_READ_FILES, &[]),
+        ToolDomain::WorkspaceRead
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_FILE_OUTLINE, &[]),
+        ToolDomain::WorkspaceRead
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_FILE_STAT, &[]),
+        ToolDomain::WorkspaceRead
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_GIT_BRANCH, &[]),
+        ToolDomain::WorkspaceRead
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_GIT_SHOW, &[]),
+        ToolDomain::WorkspaceRead
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_MULTI_EDIT_FILE, &[]),
+        ToolDomain::WorkspaceWrite
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_APPLY_PATCH, &[]),
+        ToolDomain::WorkspaceWrite
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_CREATE_DIRECTORY, &[]),
+        ToolDomain::WorkspaceWrite
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_COPY_FILE, &[]),
+        ToolDomain::WorkspaceWrite
+    );
+    assert_eq!(
+        classify_tool_domain(TOOL_ASK_USER_QUESTION, &[]),
+        ToolDomain::Core
+    );
+    let d_outline: ToolCallDescriptor = classify_tool_call_for_schedule(
+        0,
+        "c1",
+        TOOL_FILE_OUTLINE,
+        r#"{"path":"sub/target.rs"}"#,
+        &[],
+        false,
+    );
+    assert_eq!(d_outline.get_mode(), ToolConcurrencyMode::ParallelRead);
+    let d_multi: ToolCallDescriptor = classify_tool_call_for_schedule(
+        1,
+        "c2",
+        TOOL_MULTI_EDIT_FILE,
+        r#"{"path":"sub/target.rs","edits":[]}"#,
+        &[],
+        false,
+    );
+    assert_eq!(d_multi.get_mode(), ToolConcurrencyMode::ResourceWrite);
+    let d_patch: ToolCallDescriptor = classify_tool_call_for_schedule(
+        2,
+        "c3",
+        TOOL_APPLY_PATCH,
+        r#"{"patch":"*** Begin Patch"}"#,
+        &[],
+        false,
+    );
+    assert_eq!(d_patch.get_mode(), ToolConcurrencyMode::ExclusiveBarrier);
+    let bad_search_pf: PreFlightValidationResult = preflight_validate_tool_call(
+        &engine,
+        TOOL_SEARCH_FILES,
+        r#"{"query":"ping","path":"../escape"}"#,
+    );
+    assert!(bad_search_pf.try_get_validation_error().is_some());
+    let bad_cwd_pf: PreFlightValidationResult = preflight_validate_tool_call(
+        &engine,
+        TOOL_RUN_COMMAND,
+        r#"{"command":"pwd","cwd":"../escape"}"#,
+    );
+    assert!(bad_cwd_pf.try_get_validation_error().is_some());
+    let search_call: LlmToolCall = LlmToolCall::new(
+        "sc1".to_string(),
+        TOOL_SEARCH_FILES.to_string(),
+        r#"{"query":"ping_token","path":"sub","files_only":true}"#.to_string(),
+    );
+    let (search_out, search_mut, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call_with_plugin(
+            &engine,
+            &search_call,
+            &mut |_: &PluginToolCallRequest| None,
+        );
+    assert!(!search_mut);
+    let search_val: Value = from_str(&search_out).unwrap();
+    assert_eq!(search_val["scope_path"].as_str(), Some("sub"));
+    assert_eq!(search_val["matches"], json!(["sub/target.rs"]));
+    let escape_call: LlmToolCall = LlmToolCall::new(
+        "sc2".to_string(),
+        TOOL_SEARCH_FILES.to_string(),
+        r#"{"query":"ping_token","path":"../outside"}"#.to_string(),
+    );
+    let (escape_out, _, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call_with_plugin(
+            &engine,
+            &escape_call,
+            &mut |_: &PluginToolCallRequest| None,
+        );
+    assert!(escape_out.contains("error"));
+    assert!(BUILTIN_AGENT_EXECUTION_PROMPT.contains("web_search"));
+    assert!(BUILTIN_AGENT_EXECUTION_PROMPT.contains("multi_edit_file"));
+    assert!(BUILTIN_AGENT_EXECUTION_PROMPT.contains("apply_patch"));
+    let d_copy: ToolCallDescriptor = classify_tool_call_for_schedule(
+        3,
+        "c4",
+        TOOL_COPY_FILE,
+        r#"{"from":"root.rs","to":"sub/copied.rs"}"#,
+        &[],
+        false,
+    );
+    assert_eq!(d_copy.get_mode(), ToolConcurrencyMode::ResourceWrite);
+    let d_move: ToolCallDescriptor = classify_tool_call_for_schedule(
+        4,
+        "c5",
+        TOOL_MOVE_FILE,
+        r#"{"from":"root.rs","to":"sub/moved.rs"}"#,
+        &[],
+        false,
+    );
+    assert_eq!(d_move.get_mode(), ToolConcurrencyMode::ResourceWrite);
+    let d_batch: ToolCallDescriptor = classify_tool_call_for_schedule(
+        5,
+        "c6",
+        TOOL_BATCH_READ_FILES,
+        r#"{"files":[{"path":"root.rs"}]}"#,
+        &[],
+        false,
+    );
+    assert_eq!(d_batch.get_mode(), ToolConcurrencyMode::ParallelRead);
+    assert!(
+        preflight_validate_tool_call(&engine, TOOL_COPY_FILE, r#"{"from":"a"}"#)
+            .try_get_validation_error()
+            .is_some()
+    );
+    assert!(
+        preflight_validate_tool_call(&engine, TOOL_COPY_FILE, r#"{"from":"../a","to":"b"}"#)
+            .try_get_validation_error()
+            .is_some()
+    );
+    assert!(
+        preflight_validate_tool_call(&engine, TOOL_COPY_FILE, r#"{"from":"a","to":"b"}"#)
+            .try_get_validation_error()
+            .is_none()
+    );
+    assert!(
+        preflight_validate_tool_call(&engine, TOOL_APPLY_PATCH, r#"{"patch":""}"#)
+            .try_get_validation_error()
+            .is_some()
+    );
+    assert!(
+        preflight_validate_tool_call(&engine, TOOL_APPLY_PATCH, r#"{"patch":"*** Begin Patch"}"#)
+            .try_get_validation_error()
+            .is_none()
+    );
+    assert!(
+        preflight_validate_tool_call(&engine, TOOL_FILE_STAT, r#"{"path":""}"#)
+            .try_get_validation_error()
+            .is_some()
+    );
+    assert!(
+        preflight_validate_tool_call(&engine, TOOL_FILE_STAT, r#"{"path":"../escape"}"#)
+            .try_get_validation_error()
+            .is_some()
+    );
+    let mut advisor: ToolFailureAdvisor = ToolFailureAdvisor::default();
+    let (h1, _): (Option<String>, bool) =
+        advisor.record_outcome(TOOL_MULTI_EDIT_FILE, "a.rs", "boom", true);
+    assert!(h1.is_some());
+    let (h2, _): (Option<String>, bool) =
+        advisor.record_outcome(TOOL_BATCH_READ_FILES, "a.rs", "boom", true);
+    assert!(h2.is_some());
+    let cwd_cmd: LlmToolCall = LlmToolCall::new(
+        "cmd1".to_string(),
+        TOOL_RUN_COMMAND.to_string(),
+        r#"{"command":"pwd","cwd":"sub"}"#.to_string(),
+    );
+    let (cmd_out, _, _): (String, bool, Option<LlmPendingApproval>) =
+        execute_agent_tool_call_with_plugin(&engine, &cwd_cmd, &mut |_: &PluginToolCallRequest| {
+            None
+        });
+    assert!(cmd_out.contains("sub"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

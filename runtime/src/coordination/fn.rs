@@ -286,6 +286,7 @@ pub(crate) fn classify_tool_domain(tool_name: &str, plugin_tools: &[PluginToolSp
             | TOOL_CAPTURE_CAMERA_FRAME
             | TOOL_FLIP_CAMERA
             | TOOL_CAPTURE_SCREEN_FRAME
+            | TOOL_ASK_USER_QUESTION
     ) {
         return ToolDomain::Core;
     }
@@ -1890,13 +1891,37 @@ pub(crate) fn preflight_validate_tool_call(
             }
             _ => None,
         },
-        TOOL_READ_FILE | TOOL_WRITE_FILE => match get_non_empty(JKEY_PATH) {
+        TOOL_READ_FILE
+        | TOOL_WRITE_FILE
+        | TOOL_MULTI_EDIT_FILE
+        | TOOL_FILE_OUTLINE
+        | TOOL_FILE_STAT
+        | TOOL_CREATE_DIRECTORY
+        | TOOL_DELETE_FILE => match get_non_empty(JKEY_PATH) {
             None => Some(ERR_PREFLIGHT_MISSING_PATH.to_string()),
             Some(ref p) if !is_safe_workspace_rel_path(p) => {
                 Some(ERR_PREFLIGHT_UNSAFE_PATH.to_string())
             }
             _ => None,
         },
+        TOOL_COPY_FILE | TOOL_MOVE_FILE => {
+            match (get_non_empty(OMNI_KEY_FROM), get_non_empty(OMNI_KEY_TO)) {
+                (None, _) | (_, None) => Some(ERR_PREFLIGHT_MISSING_FROM_TO.to_string()),
+                (Some(ref from_p), Some(ref to_p))
+                    if !is_safe_workspace_rel_path(from_p) || !is_safe_workspace_rel_path(to_p) =>
+                {
+                    Some(ERR_PREFLIGHT_UNSAFE_PATH.to_string())
+                }
+                _ => None,
+            }
+        }
+        TOOL_APPLY_PATCH => {
+            if get_non_empty(OMNI_KEY_PATCH).is_none() {
+                Some(ERR_PREFLIGHT_MISSING_PATCH.to_string())
+            } else {
+                None
+            }
+        }
         TOOL_EDIT_FILE => match (get_non_empty(JKEY_PATH), get_non_empty(JKEY_OLD_TEXT)) {
             (None, _) => Some(ERR_PREFLIGHT_MISSING_PATH.to_string()),
             (Some(ref p), _) if !is_safe_workspace_rel_path(p) => {
@@ -1935,6 +1960,10 @@ pub(crate) fn preflight_validate_tool_call(
         TOOL_SEARCH_FILES => {
             if get_non_empty(JKEY_QUERY).is_none() {
                 Some(ERR_PREFLIGHT_MISSING_QUERY.to_string())
+            } else if let Some(ref p) = get_non_empty(JKEY_PATH)
+                && !is_safe_workspace_rel_path(p)
+            {
+                Some(ERR_PREFLIGHT_UNSAFE_PATH.to_string())
             } else {
                 None
             }
@@ -1942,6 +1971,10 @@ pub(crate) fn preflight_validate_tool_call(
         TOOL_RUN_COMMAND => {
             if get_non_empty(JKEY_COMMAND).is_none() {
                 Some(ERR_PREFLIGHT_MISSING_COMMAND.to_string())
+            } else if let Some(ref cwd) = get_non_empty(JKEY_CWD)
+                && !is_safe_workspace_rel_path(cwd)
+            {
+                Some(ERR_PREFLIGHT_UNSAFE_PATH.to_string())
             } else {
                 None
             }

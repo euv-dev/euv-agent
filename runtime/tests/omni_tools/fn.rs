@@ -231,7 +231,7 @@ fn omni_memory_store_persists_atomically_and_ranks_bm25_relevance() {
 #[test]
 fn omni_tool_schemas_dispatcher_permissions_and_conversation_export_work() {
     let schemas: Vec<Value> = build_omni_tool_schemas();
-    assert_eq!(schemas.len(), 17);
+    assert_eq!(schemas.len(), 27);
     for schema in schemas.iter() {
         let name: &str = schema["function"]["name"].as_str().unwrap();
         assert!(is_omni_tool_name(name));
@@ -661,4 +661,518 @@ fn omni_tools_sandbox_denials_git_failures_and_inspect_image_errors() {
         Some(false)
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn omni_tools_parity_new_ten_tools_and_plan_readonly_guards_work() {
+    let repo: PathBuf = make_temp_dir("omni-parity-10");
+    init_sample_git_repo(&repo);
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("Library/Noise")).unwrap();
+    fs::write(repo.join("Library/Noise/ignored.rs"), "fn nope() {}\n").unwrap();
+    fs::write(
+        repo.join("src/sample.rs"),
+        "pub struct Demo {}\npub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\n",
+    )
+    .unwrap();
+    let mem_store: OmniMemoryStore = OmniMemoryStore::open(repo.join(".euv-agent/memory.json"));
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        repo.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let ro_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        repo.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(pol.clone());
+        ro_engine.set_sandbox_policy(pol);
+    }
+    let (dir_ro, dir_ro_mut): (String, bool) = try_execute_omni_tool(
+        &ro_engine,
+        &mem_store,
+        TOOL_CREATE_DIRECTORY,
+        &json!({"path": "nested/dir"}),
+    )
+    .unwrap();
+    assert!(!dir_ro_mut);
+    assert!(dir_ro.contains(OMNI_ERR_CODE_DENIED));
+    let (dir_ok, dir_ok_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_CREATE_DIRECTORY,
+        &json!({"path": "nested/dir"}),
+    )
+    .unwrap();
+    assert!(dir_ok_mut);
+    assert!(dir_ok.contains("\"ok\":true"));
+    assert!(repo.join("nested/dir").is_dir());
+    let (copy_ok, copy_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_COPY_FILE,
+        &json!({"from": "src/sample.rs", "to": "nested/dir/sample_copy.rs"}),
+    )
+    .unwrap();
+    assert!(copy_mut);
+    assert!(copy_ok.contains("\"ok\":true"));
+    let (copy_dup, copy_dup_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_COPY_FILE,
+        &json!({"from": "src/sample.rs", "to": "nested/dir/sample_copy.rs", "overwrite": false}),
+    )
+    .unwrap();
+    assert!(!copy_dup_mut);
+    assert!(copy_dup.contains("\"ok\":false"));
+    let (copy_over, copy_over_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_COPY_FILE,
+        &json!({"from": "src/sample.rs", "to": "nested/dir/sample_copy.rs", "overwrite": true}),
+    )
+    .unwrap();
+    assert!(copy_over_mut);
+    assert!(copy_over.contains("\"ok\":true"));
+    let (me_fail, me_fail_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_MULTI_EDIT_FILE,
+        &json!({
+            "path": "src/sample.rs",
+            "edits": [
+                {"old_text": "1", "new_text": "10"},
+                {"old_text": "NONEXISTENT_TOKEN", "new_text": "20"}
+            ]
+        }),
+    )
+    .unwrap();
+    assert!(!me_fail_mut);
+    assert!(me_fail.contains("\"ok\":false"));
+    assert!(
+        fs::read_to_string(repo.join("src/sample.rs"))
+            .unwrap()
+            .contains("{ 1 }")
+    );
+    let (me_ok, me_ok_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_MULTI_EDIT_FILE,
+        &json!({
+            "path": "src/sample.rs",
+            "edits": [
+                {"old_text": "{ 1 }", "new_text": "{ 10 }"},
+                {"old_text": "{ 2 }", "new_text": "{ 20 }"}
+            ]
+        }),
+    )
+    .unwrap();
+    assert!(me_ok_mut);
+    assert!(me_ok.contains("\"applied_edits\":2"));
+    let after_me: String = fs::read_to_string(repo.join("src/sample.rs")).unwrap();
+    assert!(after_me.contains("{ 10 }") && after_me.contains("{ 20 }"));
+    let codex_patch: &str = "*** Begin Patch\n*** Add File: src/added.rs\n+pub fn gamma() -> i32 { 30 }\n*** Update File: src/sample.rs\n@@\n pub struct Demo {}\n-pub fn alpha() -> i32 { 10 }\n+pub fn alpha() -> i32 { 100 }\n*** Delete File: nested/dir/sample_copy.rs\n*** End Patch\n";
+    let (patch_ro, patch_ro_mut): (String, bool) = try_execute_omni_tool(
+        &ro_engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": codex_patch}),
+    )
+    .unwrap();
+    assert!(!patch_ro_mut);
+    assert!(patch_ro.contains(OMNI_ERR_CODE_DENIED));
+    let (patch_ok, patch_ok_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": codex_patch}),
+    )
+    .unwrap();
+    assert!(patch_ok_mut);
+    let patch_val: Value = from_str(&patch_ok).unwrap();
+    assert_eq!(patch_val["ok"].as_bool(), Some(true));
+    assert!(repo.join("src/added.rs").is_file());
+    assert!(!repo.join("nested/dir/sample_copy.rs").exists());
+    assert!(
+        fs::read_to_string(repo.join("src/sample.rs"))
+            .unwrap()
+            .contains("{ 100 }")
+    );
+    let unified_patch: &str = "--- a/src/added.rs\n+++ b/src/added.rs\n@@ -1,1 +1,1 @@\n-pub fn gamma() -> i32 { 30 }\n+pub fn gamma() -> i32 { 300 }\n";
+    let (up_ok, up_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": unified_patch}),
+    )
+    .unwrap();
+    assert!(up_mut);
+    assert!(up_ok.contains("\"ok\":true"));
+    assert!(
+        fs::read_to_string(repo.join("src/added.rs"))
+            .unwrap()
+            .contains("{ 300 }")
+    );
+    let (br_out, br_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_BATCH_READ_FILES,
+        &json!({
+            "files": [
+                {"path": "src/sample.rs", "start_line": 1, "end_line": 2},
+                {"path": "src/added.rs"},
+                {"path": "../escape.txt"}
+            ]
+        }),
+    )
+    .unwrap();
+    assert!(!br_mut);
+    let br_val: Value = from_str(&br_out).unwrap();
+    assert_eq!(br_val["ok"].as_bool(), Some(true));
+    assert_eq!(br_val["files"].as_array().unwrap().len(), 3);
+    assert_eq!(br_val["files"][0]["ok"].as_bool(), Some(true));
+    assert_eq!(br_val["files"][2]["ok"].as_bool(), Some(false));
+    let (outline_out, outline_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_FILE_OUTLINE,
+        &json!({"path": "src/sample.rs"}),
+    )
+    .unwrap();
+    assert!(!outline_mut);
+    let outline_val: Value = from_str(&outline_out).unwrap();
+    assert_eq!(outline_val["count"].as_u64(), Some(3));
+    let (stat_out, stat_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_FILE_STAT,
+        &json!({"path": "src/sample.rs"}),
+    )
+    .unwrap();
+    assert!(!stat_mut);
+    let stat_val: Value = from_str(&stat_out).unwrap();
+    assert_eq!(stat_val["exists"].as_bool(), Some(true));
+    assert_eq!(stat_val["language"].as_str(), Some(LANG_RUST));
+    let (branch_out, branch_mut): (String, bool) =
+        try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_BRANCH, &json!({})).unwrap();
+    assert!(!branch_mut);
+    let branch_val: Value = from_str(&branch_out).unwrap();
+    assert_eq!(branch_val["ok"].as_bool(), Some(true));
+    assert!(!branch_val["branches"].as_array().unwrap().is_empty());
+    let (show_bad, show_bad_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_GIT_SHOW,
+        &json!({"rev": "--stat"}),
+    )
+    .unwrap();
+    assert!(!show_bad_mut);
+    assert!(show_bad.contains("\"ok\":false"));
+    let (show_ok, show_ok_mut): (String, bool) =
+        try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_SHOW, &json!({"rev": "HEAD"})).unwrap();
+    assert!(!show_ok_mut);
+    assert!(show_ok.contains("\"ok\":true"));
+    let (ask_bad, ask_bad_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_ASK_USER_QUESTION,
+        &json!({"question": "Pick one", "options": ["Only one"]}),
+    )
+    .unwrap();
+    assert!(!ask_bad_mut);
+    assert!(ask_bad.contains("\"ok\":false"));
+    let (ask_ok, ask_ok_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_ASK_USER_QUESTION,
+        &json!({"question": "Choose backend", "options": ["SQLite", "Postgres"], "multi_select": false}),
+    )
+    .unwrap();
+    assert!(!ask_ok_mut);
+    let ask_val: Value = from_str(&ask_ok).unwrap();
+    assert_eq!(ask_val["awaiting_user_input"].as_bool(), Some(true));
+    assert_eq!(ask_val["options"].as_array().unwrap().len(), 2);
+    let (glob_out, glob_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_GLOB_FILES,
+        &json!({"pattern": "**/*.rs"}),
+    )
+    .unwrap();
+    assert!(!glob_mut);
+    assert!(glob_out.contains("src/sample.rs"));
+    assert!(!glob_out.contains("Library/Noise/ignored.rs"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
+    let repo: PathBuf = make_temp_dir("omni-parity-edges");
+    init_sample_git_repo(&repo);
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/dup.txt"), "dup\ndup\nkeep\n").unwrap();
+    fs::write(repo.join("src/big.txt"), "A".repeat(40_000)).unwrap();
+    fs::write(repo.join("src/del.txt"), "bye\n").unwrap();
+    let _: Output = Command::new("git")
+        .args(["add", "."])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let _: Output = Command::new("git")
+        .args(["commit", "-m", "add big file"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let mem_store: OmniMemoryStore = OmniMemoryStore::open(repo.join(".euv-agent/memory.json"));
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        repo.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let ro_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        repo.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    let ro_sb: SandboxEngine = SandboxEngine::new(SandboxPolicy::read_only(repo.clone()));
+    let mut deny_pol: SandboxPolicy = SandboxPolicy::workspace_write(repo.clone());
+    deny_pol
+        .get_mut_denied_paths()
+        .push(repo.join("src/dup.txt"));
+    let deny_sb: SandboxEngine = SandboxEngine::new(deny_pol);
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        engine.set_sandbox_policy(pol.clone());
+        ro_engine.set_sandbox_policy(pol);
+    }
+    let (me_ro, _): (String, bool) = try_execute_omni_tool(
+        &ro_engine,
+        &mem_store,
+        TOOL_MULTI_EDIT_FILE,
+        &json!({"path": "src/dup.txt", "edits": [{"old_text": "keep", "new_text": "k"}]}),
+    )
+    .unwrap();
+    assert!(me_ro.contains(OMNI_ERR_CODE_DENIED));
+    assert!(execute_multi_edit_file_with_sandbox(&ro_sb, &repo, "src/dup.txt", &[]).is_err());
+    assert!(
+        execute_multi_edit_file_with_sandbox(
+            &ro_sb,
+            &repo,
+            "src/dup.txt",
+            &[json!({"old_text": "keep", "new_text": "k"})]
+        )
+        .is_err()
+    );
+    let (me_empty_old, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_MULTI_EDIT_FILE,
+        &json!({"path": "src/dup.txt", "edits": [{"old_text": "", "new_text": "x"}]}),
+    )
+    .unwrap();
+    assert!(me_empty_old.contains("\"ok\":false"));
+    let (me_missing, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_MULTI_EDIT_FILE,
+        &json!({"path": "src/no_file.txt", "edits": [{"old_text": "a", "new_text": "b"}]}),
+    )
+    .unwrap();
+    assert!(me_missing.contains("\"ok\":false"));
+    let (me_ambig, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_MULTI_EDIT_FILE,
+        &json!({"path": "src/dup.txt", "edits": [{"old_text": "dup", "new_text": "one"}]}),
+    )
+    .unwrap();
+    assert!(me_ambig.contains("\"ok\":false"));
+    let (me_all, me_all_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_MULTI_EDIT_FILE,
+        &json!({"path": "src/dup.txt", "edits": [{"old_text": "dup", "new_text": "one", "replace_all": true}]}),
+    )
+    .unwrap();
+    assert!(me_all_mut);
+    assert!(me_all.contains("\"total_replacements\":2"));
+    assert!(execute_apply_patch_with_sandbox(&ro_sb, &repo, "   ").is_err());
+    assert!(execute_apply_patch_with_sandbox(&ro_sb, &repo, "plain text").is_err());
+    assert!(
+        execute_apply_patch_with_sandbox(
+            &ro_sb,
+            &repo,
+            "*** Begin Patch\n*** Add File: src/x.txt\n+hi\n*** End Patch\n"
+        )
+        .is_err()
+    );
+    let bad_hunk_patch: &str =
+        "*** Begin Patch\n*** Update File: src/dup.txt\n@@\n-MISSING\n+NEW\n*** End Patch\n";
+    let (ph_err, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": bad_hunk_patch}),
+    )
+    .unwrap();
+    assert!(ph_err.contains("\"ok\":false"));
+    let missing_upd_patch: &str =
+        "*** Begin Patch\n*** Update File: src/absent.txt\n@@\n-a\n+b\n*** End Patch\n";
+    let (pm_err, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": missing_upd_patch}),
+    )
+    .unwrap();
+    assert!(pm_err.contains("\"ok\":false"));
+    let del_dir_patch: &str = "*** Begin Patch\n*** Delete File: src\n*** End Patch\n";
+    let (pd_err, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": del_dir_patch}),
+    )
+    .unwrap();
+    assert!(pd_err.contains("\"ok\":false"));
+    let unified_add_del: &str = "--- /dev/null\n+++ b/src/u_new.txt\n@@ -0,0 +1,2 @@\n+line1\n+line2\n\\ No newline at end of file\n--- a/src/del.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+    let (uad_ok, uad_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": unified_add_del}),
+    )
+    .unwrap();
+    assert!(uad_mut);
+    assert!(uad_ok.contains("\"ok\":true"));
+    assert!(repo.join("src/u_new.txt").is_file());
+    assert!(!repo.join("src/del.txt").exists());
+    let (br_empty, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_BATCH_READ_FILES,
+        &json!({"files": []}),
+    )
+    .unwrap();
+    assert!(br_empty.contains("\"ok\":false"));
+    let br_deny: Value = execute_batch_read_files_with_sandbox(
+        &deny_sb,
+        &repo,
+        &[
+            json!({"path": "src/dup.txt"}),
+            json!({"path": "src/missing.txt"}),
+            json!({"path": "src/big.txt"}),
+            json!({"path": "src/big.txt"}),
+            json!({"path": "src/u_new.txt", "start_line": 99}),
+        ],
+    )
+    .unwrap();
+    assert_eq!(br_deny["truncated"].as_bool(), Some(true));
+    assert_eq!(br_deny["files"][0]["ok"].as_bool(), Some(false));
+    assert_eq!(br_deny["files"][1]["ok"].as_bool(), Some(false));
+    assert!(execute_file_outline_with_sandbox(&deny_sb, &repo, "src/dup.txt", 10).is_err());
+    assert!(execute_file_stat_with_sandbox(&deny_sb, &repo, "src/dup.txt").is_err());
+    assert!(execute_create_directory_with_sandbox(&ro_sb, &repo, "new_dir").is_err());
+    let (copy_ro, _): (String, bool) = try_execute_omni_tool(
+        &ro_engine,
+        &mem_store,
+        TOOL_COPY_FILE,
+        &json!({"from": "src/dup.txt", "to": "src/c.txt"}),
+    )
+    .unwrap();
+    assert!(copy_ro.contains(OMNI_ERR_CODE_DENIED));
+    assert!(
+        execute_copy_file_with_sandbox(&deny_sb, &repo, "src/dup.txt", "src/c.txt", false).is_err()
+    );
+    assert!(
+        execute_copy_file_with_sandbox(&ro_sb, &repo, "src/u_new.txt", "src/c.txt", false).is_err()
+    );
+    let (copy_missing, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_COPY_FILE,
+        &json!({"from": "src/nope.txt", "to": "src/c.txt"}),
+    )
+    .unwrap();
+    assert!(copy_missing.contains("\"ok\":false"));
+    let (copy_dir, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_COPY_FILE,
+        &json!({"from": "src", "to": "src/c.txt"}),
+    )
+    .unwrap();
+    assert!(copy_dir.contains("\"ok\":false"));
+    let (show_trunc, _): (String, bool) =
+        try_execute_omni_tool(&engine, &mem_store, TOOL_GIT_SHOW, &json!({"rev": ""})).unwrap();
+    let show_val: Value = from_str(&show_trunc).unwrap();
+    assert_eq!(show_val["ok"].as_bool(), Some(true));
+    assert_eq!(show_val["truncated"].as_bool(), Some(true));
+    let non_git: PathBuf = make_temp_dir("omni-non-git");
+    let non_git_engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        non_git.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    if !SandboxCapabilities::probe()
+        .get_isolation_level()
+        .is_os_enforced()
+    {
+        let mut pol: SandboxPolicy = non_git_engine.sandbox_engine().policy();
+        let _: &mut SandboxPolicy = pol.set_require_os_isolation(false);
+        non_git_engine.set_sandbox_policy(pol);
+    }
+    let (br_err, _): (String, bool) =
+        try_execute_omni_tool(&non_git_engine, &mem_store, TOOL_GIT_BRANCH, &json!({})).unwrap();
+    assert!(br_err.contains("\"ok\":false"));
+    let (sh_err, _): (String, bool) = try_execute_omni_tool(
+        &non_git_engine,
+        &mem_store,
+        TOOL_GIT_SHOW,
+        &json!({"rev": "HEAD"}),
+    )
+    .unwrap();
+    assert!(sh_err.contains("\"ok\":false"));
+    let (ask_empty_q, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_ASK_USER_QUESTION,
+        &json!({"question": "   ", "options": ["A", "B"]}),
+    )
+    .unwrap();
+    assert!(ask_empty_q.contains("\"ok\":false"));
+    let (glob_cap, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_GLOB_FILES,
+        &json!({"pattern": "**/*", "max_results": 1}),
+    )
+    .unwrap();
+    assert!(glob_cap.contains("\"truncated\":true"));
+    let (glob_esc, _): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_GLOB_FILES,
+        &json!({"pattern": "*", "path": "../escape"}),
+    )
+    .unwrap();
+    assert!(glob_esc.contains("\"ok\":false"));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&non_git);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&repo);
 }
