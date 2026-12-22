@@ -1068,27 +1068,27 @@ dependencies = [
 
 [[package]]
 name = "http-compress"
-version = "24.0.2"
+version = "23.7.0"
 dependencies = [
  "brotli",
  "flate2",
- "raw-ptr-cast 14.0.0",
+ "raw-ptr-cast 11.8.0",
  "twox-hash",
 ]
 
 [[package]]
 name = "http-constant"
-version = "24.0.2"
+version = "23.7.0"
 
 [[package]]
 name = "http-request"
-version = "24.0.2"
+version = "23.7.0"
 dependencies = [
  "bytes",
  "h2",
  "http",
  "http-type",
- "lombok-macros 14.0.0",
+ "lombok-macros 11.8.0",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -1099,13 +1099,13 @@ dependencies = [
 
 [[package]]
 name = "http-type"
-version = "24.0.2"
+version = "23.7.0"
 dependencies = [
  "hex",
  "http-compress",
  "http-constant",
- "lombok-macros 14.0.0",
- "raw-ptr-cast 14.0.0",
+ "lombok-macros 11.8.0",
+ "raw-ptr-cast 11.8.0",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -1386,6 +1386,17 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "lombok-macros"
+version = "11.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e451564fb3ea33d9270afa4f81b44ea05072354b0d3fadae1b122e07cdaa9e5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "lombok-macros"
@@ -1894,15 +1905,15 @@ checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
 name = "raw-ptr-cast"
-version = "12.2.0"
+version = "11.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57d425134a56b3434387744c43c710d35b1f0ac3b0ed53c073a988a92eb931a7"
+checksum = "cf102d90704c35a4acfe1314c2b196b8b85815e600eb0ce7f65371897222befb"
 
 [[package]]
 name = "raw-ptr-cast"
-version = "14.0.0"
+version = "12.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f30d98713227d14f245c4c3849cefea7009fb1c4899f2087004ff61369cde8b"
+checksum = "57d425134a56b3434387744c43c710d35b1f0ac3b0ed53c073a988a92eb931a7"
 
 [[package]]
 name = "raw-window-handle"
