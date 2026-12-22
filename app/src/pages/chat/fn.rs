@@ -16,36 +16,23 @@ fn current_scene_root_width(tree: &SceneTree) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Computes symmetric or ultra-narrow `(left_gutter, right_gutter)` horizontal insets so chat bubbles align on the exact same vertical line as the author name without hugging the avatar or edges.
+/// Computes symmetric `(left_gutter, right_gutter)` horizontal insets so every chat bubble's left and right maximum boundaries align strictly with the left and right author name edges without hugging avatars.
 ///
 /// # Arguments
 ///
-/// - `f32` - Active scene root width in logical pixels (`0.0` before first layout pass).
+/// - `f32` - Active scene root width in logical pixels (retained for responsive signature stability).
 /// - `bool` - `true` for right-aligned user messages, `false` for left-aligned assistant/system messages.
 ///
 /// # Returns
 ///
-/// - `(f32, f32)` - `(left_gutter, right_gutter)` padding values in logical pixels.
+/// - `(f32, f32)` - Symmetric `(left_gutter, right_gutter)` padding values in logical pixels.
 #[must_use]
 fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
-    if root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX {
-        if is_user {
-            (
-                CHAT_MSG_NARROW_OPPOSITE_GUTTER_PX,
-                CHAT_MSG_AVATAR_GUTTER_PX,
-            )
-        } else {
-            (
-                CHAT_MSG_AVATAR_GUTTER_PX,
-                CHAT_MSG_NARROW_OPPOSITE_GUTTER_PX,
-            )
-        }
-    } else {
-        (CHAT_MSG_AVATAR_GUTTER_PX, CHAT_MSG_AVATAR_GUTTER_PX)
-    }
+    let _: (f32, bool) = (root_w, is_user);
+    (CHAT_MSG_AVATAR_GUTTER_PX, CHAT_MSG_AVATAR_GUTTER_PX)
 }
 
-/// Wraps the bubble child of a mounted `EuvChatMessage` inside a padded alignment container so both left (assistant/system) and right (user) message edges align vertically with the author name and keep clear spacing from the avatar.
+/// Wraps the bubble child of a mounted `EuvChatMessage` inside a padded alignment container so both left (assistant/system) and right (user) message edges and maximum widths align vertically with the left and right author name boundaries.
 ///
 /// # Arguments
 ///
@@ -70,6 +57,8 @@ fn align_chat_message_bubble_with_author(msg_root: NodeId, role: ChatRole) {
     let (left_gutter, right_gutter): (f32, f32) = chat_message_horizontal_gutters(root_w, is_user);
     let host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Width::Max(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
         Space::Padding(Edges::new(0.0, right_gutter, 0.0, left_gutter))
@@ -85,12 +74,15 @@ fn align_chat_message_bubble_with_author(msg_root: NodeId, role: ChatRole) {
         |tree: &mut SceneTree| {
             let _: bool = tree.replace_child(msg_root, bubble_id, host_id);
             tree.append_child(host_id, bubble_id);
-            if is_ultra_narrow && let Some(node) = tree.get_node_mut(bubble_id) {
-                let _: &mut LayoutStyle = node
-                    .get_mut_style()
-                    .get_mut_layout()
+            if let Some(node) = tree.get_node_mut(bubble_id) {
+                let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                let _: &mut LayoutStyle = layout
                     .set_max_width(Length::Percent(100.0))
-                    .set_padding(Edges::new(10.0, 10.0, 10.0, 10.0));
+                    .set_min_width(Length::Number(0.0));
+                if is_ultra_narrow {
+                    let _: &mut LayoutStyle =
+                        layout.set_padding(Edges::new(10.0, 10.0, 10.0, 10.0));
+                }
             }
             tree.mark_dirty(msg_root, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
         },
@@ -4878,41 +4870,84 @@ fn mount_streaming_working_indicator(locale: AppLocale, tokens: ThemeTokens) -> 
     }
 }
 
-/// Mounts a compact reactive per-message Read Aloud / Stop action bar below an assistant message bubble wired to `toggle_speak_message` and `get_speaking_message_id`.
+/// Resolves the per-message token consumption caption, preferring provider-reported usage and falling back to a compact text token estimate so every message displays token consumption.
 ///
 /// # Arguments
 ///
-/// - `String` - Unique assistant message identifier tracked by `speaking_message_id`.
-/// - `String` - Markdown reply text read aloud on click.
-/// - `bool` - `true` on compact mobile viewports for `>= 44px` touch target sizing.
-/// - `bool` - `true` to display the Regenerate button (suppressed for delegated sub-agent reports).
-/// - `&AgentClientState` - Shared reactive client state.
-/// - `ThemeTokens` - Active live design tokens.
+/// - `&ChatMessageData` - Persisted chat message record.
+/// - `&str` - Rendered markdown fallback when `msg.get_content()` is empty.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted reactive assistant Read Aloud action bar handle.
+/// - `String` - Non-empty formatted token consumption caption, or empty string when message text is blank.
 #[must_use]
-fn mount_assistant_read_aloud_bar(
+pub(crate) fn resolve_message_token_usage_label(
+    msg: &ChatMessageData,
+    fallback_markdown: &str,
+) -> String {
+    let recorded: &str = msg.get_token_usage().trim();
+    if !recorded.is_empty() {
+        return recorded.to_string();
+    }
+    let source: &str = if msg.get_content().trim().is_empty() {
+        fallback_markdown
+    } else {
+        msg.get_content().as_str()
+    };
+    let est: u64 = AgentClientState::estimate_text_tokens(source);
+    if est > 0 {
+        format!(
+            "~{}{CHAT_MSG_TOKEN_USAGE_SUFFIX}",
+            AgentClientState::format_compact_tokens(est)
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// Mounts a hover-revealed per-message action bar below a chat message bubble with Copy, optional Read Aloud / Regenerate actions (for assistant replies), and a trailing token consumption readout.
+///
+/// # Arguments
+///
+/// - `NodeId` - Parent `EuvChatMessage` root receiving hover enter/leave tracking.
+/// - `ChatRole` - Participant role controlling alignment and assistant-only action buttons.
+/// - `String` - Unique message identifier tracked by `speaking_message_id` and `regenerate_message`.
+/// - `String` - Message text copied or spoken aloud on click.
+/// - `String` - Per-message token consumption label rendered after the action buttons.
+/// - `(bool, bool)` - Flags `(is_compact, allow_regenerate)`.
+/// - `(&AgentClientState, ThemeTokens)` - Shared reactive client state and live design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted hover-revealed message action bar handle.
+#[must_use]
+fn mount_chat_message_action_bar(
+    hover_host: NodeId,
+    role: ChatRole,
     message_id: String,
     spoken_text: String,
-    is_compact: bool,
-    allow_regenerate: bool,
-    state: &AgentClientState,
-    tokens: ThemeTokens,
+    token_label: String,
+    flags: (bool, bool),
+    runtime: (&AgentClientState, ThemeTokens),
 ) -> NodeId {
+    let (is_compact, allow_regenerate): (bool, bool) = flags;
+    let (state, tokens): (&AgentClientState, ThemeTokens) = runtime;
+    let is_user: bool = role == ChatRole::User;
+    let is_assistant: bool = role == ChatRole::Assistant;
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let init_pal: ThemePalette = init_tok.get_palette();
     let init_geo: ThemeGeometry = init_tok.get_geometry();
     let speaking_sig: Signal<bool> = state.get_voice_is_speaking();
     let speaking_id_sig: Signal<Option<String>> = state.get_speaking_message_id();
-    let init_active: bool = speaking_sig.get_untracked()
+    let init_active: bool = is_assistant
+        && speaking_sig.get_untracked()
         && speaking_id_sig
             .try_with_ref_untracked(|cur: &Option<String>| {
                 cur.as_deref() == Some(message_id.as_str())
             })
             .unwrap_or(false);
     let active_sig: Signal<bool> = Signal::new(init_active);
+    let hovered_sig: Signal<bool> = Signal::new(false);
     let init_surf_idle: SurfaceColors =
         init_pal.interaction_colors(InteractionRole::GhostSurface, init_active, false, false);
     let init_surf_hov: SurfaceColors =
@@ -4940,88 +4975,7 @@ fn mount_assistant_read_aloud_bar(
     let icon_px: f32 = 13.0;
     let pad_x: f32 = if is_compact { 8.0 } else { 7.0 };
     let btn_radius: f32 = init_geo.get_radius_md();
-    let icon_style: Style = style! {
-        Width::Size(Length::Number(icon_px))
-        Height::Size(Length::Number(icon_px))
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
-        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
-        let is_act: bool = active_sig.get_untracked();
-        let fg: Color = if is_act {
-            cur_pal.get_primary()
-        } else {
-            cur_pal.get_muted_foreground()
-        };
-        let key: &'static str = if is_act {
-            ICON_KEY_VOLUME_OFF
-        } else {
-            ICON_KEY_VOLUME
-        };
-        draw_exquisite_icon_by_key(key, bounds, dl, fg);
-    };
-    let lbl_style: Style = style! {
-        Text::Size(Length::Number(11.5))
-        Text::Weight(FontWeight::Medium)
-        Text::Color(init_fg)
-        Text::Overflow(TextOverflow::Clip)
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let btn_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Height::Size(Length::Number(btn_h))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Center)
-        Flex::JustifyContent(JustifyContent::Center)
-        Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
-        Paint::Background(init_bg)
-        Paint::Radius(Length::Number(btn_radius))
-        Flex::Shrink(FlexFactor::None)
-        Interact::Cursor(CursorIcon::Pointer)
-    };
     let bar_loc: AppLocale = state.active_locale_untracked();
-    let init_label: &str = if init_active {
-        t(bar_loc, I18N_KEY_CHAT_BTN_STOP_READING)
-    } else {
-        t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
-    };
-    let init_a11y: &str = if init_active {
-        t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_STOP_READING)
-    } else {
-        t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_READ_ALOUD)
-    };
-    let st_click: AgentClientState = state.clone();
-    let mid_click: String = message_id.clone();
-    let txt_click: String = spoken_text.clone();
-    let st_copy_btn: AgentClientState = state.clone();
-    let txt_copy_btn: String = spoken_text;
-    let st_regen_btn: AgentClientState = state.clone();
-    let mid_regen: String = message_id.clone();
-    let mut icon_node: NodeId = NodeId::default();
-    let mut lbl_node: NodeId = NodeId::default();
-    let read_btn: NodeId = view! {
-        row {
-            style: btn_style
-            role: A11yRole::Button
-            a11y_label: init_a11y.to_string()
-            on_click: move |_: &Event| {
-                st_click.toggle_speak_message(&mid_click, &txt_click);
-            }
-            canvas {
-                node_ref: icon_node
-                style: icon_style
-                painter: paint_icon
-            }
-            text {
-                node_ref: lbl_node
-                style: lbl_style
-                { init_label }
-            }
-        }
-    };
     let ghost_idle: SurfaceColors =
         init_pal.interaction_colors(InteractionRole::GhostSurface, false, false, false);
     let ghost_hov: SurfaceColors =
@@ -5060,6 +5014,8 @@ fn mount_assistant_read_aloud_bar(
         Flex::Shrink(FlexFactor::None)
         Interact::Cursor(CursorIcon::Pointer)
     };
+    let st_copy_btn: AgentClientState = state.clone();
+    let txt_copy_btn: String = spoken_text.clone();
     let copy_btn: NodeId = view! {
         row {
             style: copy_btn_style
@@ -5083,32 +5039,137 @@ fn mount_assistant_read_aloud_bar(
             }
         }
     };
-    let regen_btn_opt: Option<NodeId> = if allow_regenerate {
-        let paint_regen_icon = move |bounds: Rect, dl: &mut DisplayList| {
-            let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
-            draw_exquisite_icon_by_key(
-                ICON_KEY_REFRESH,
-                bounds,
-                dl,
-                cur_pal.get_muted_foreground(),
-            );
+    let mut read_nodes_opt: Option<(NodeId, NodeId, NodeId)> = None;
+    let mut regen_btn_opt: Option<NodeId> = None;
+    if is_assistant {
+        let icon_style: Style = style! {
+            Width::Size(Length::Number(icon_px))
+            Height::Size(Length::Number(icon_px))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
-        Some(view! {
+        let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
+            let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
+            let is_act: bool = active_sig.get_untracked();
+            let fg: Color = if is_act {
+                cur_pal.get_primary()
+            } else {
+                cur_pal.get_muted_foreground()
+            };
+            let key: &'static str = if is_act {
+                ICON_KEY_VOLUME_OFF
+            } else {
+                ICON_KEY_VOLUME
+            };
+            draw_exquisite_icon_by_key(key, bounds, dl, fg);
+        };
+        let lbl_style: Style = style! {
+            Text::Size(Length::Number(11.5))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(init_fg)
+            Text::Overflow(TextOverflow::Clip)
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let btn_style: Style = style! {
+            Width::Size(Length::FitContent)
+            Height::Size(Length::Number(btn_h))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Space::Gap(Length::Number(4.0))
+            Space::Padding(Edges::new(0.0, pad_x, 0.0, pad_x))
+            Paint::Background(init_bg)
+            Paint::Radius(Length::Number(btn_radius))
+            Flex::Shrink(FlexFactor::None)
+            Interact::Cursor(CursorIcon::Pointer)
+        };
+        let init_label: &str = if init_active {
+            t(bar_loc, I18N_KEY_CHAT_BTN_STOP_READING)
+        } else {
+            t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
+        };
+        let init_a11y: &str = if init_active {
+            t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_STOP_READING)
+        } else {
+            t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_READ_ALOUD)
+        };
+        let st_click: AgentClientState = state.clone();
+        let mid_click: String = message_id.clone();
+        let txt_click: String = spoken_text;
+        let mut icon_node: NodeId = NodeId::default();
+        let mut lbl_node: NodeId = NodeId::default();
+        let read_btn: NodeId = view! {
             row {
-                style: copy_btn_style
+                style: btn_style
                 role: A11yRole::Button
-                a11y_label: t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_REGEN).to_string()
+                a11y_label: init_a11y.to_string()
                 on_click: move |_: &Event| {
-                    let _: bool = st_regen_btn.regenerate_message(&mid_regen);
+                    st_click.toggle_speak_message(&mid_click, &txt_click);
                 }
                 canvas {
-                    style: copy_icon_style
-                    painter: paint_regen_icon
+                    node_ref: icon_node
+                    style: icon_style
+                    painter: paint_icon
                 }
                 text {
-                    style: copy_lbl_style
-                    { t(bar_loc, I18N_KEY_CHAT_BTN_REGENERATE) }
+                    node_ref: lbl_node
+                    style: lbl_style
+                    { init_label }
                 }
+            }
+        };
+        read_nodes_opt = Some((read_btn, icon_node, lbl_node));
+        if allow_regenerate {
+            let st_regen_btn: AgentClientState = state.clone();
+            let mid_regen: String = message_id.clone();
+            let paint_regen_icon = move |bounds: Rect, dl: &mut DisplayList| {
+                let cur_pal: ThemePalette =
+                    UiThemeState::live_tokens_untracked(tokens).get_palette();
+                draw_exquisite_icon_by_key(
+                    ICON_KEY_REFRESH,
+                    bounds,
+                    dl,
+                    cur_pal.get_muted_foreground(),
+                );
+            };
+            regen_btn_opt = Some(view! {
+                row {
+                    style: copy_btn_style
+                    role: A11yRole::Button
+                    a11y_label: t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_REGEN).to_string()
+                    on_click: move |_: &Event| {
+                        let _: bool = st_regen_btn.regenerate_message(&mid_regen);
+                    }
+                    canvas {
+                        style: copy_icon_style
+                        painter: paint_regen_icon
+                    }
+                    text {
+                        style: copy_lbl_style
+                        { t(bar_loc, I18N_KEY_CHAT_BTN_REGENERATE) }
+                    }
+                }
+            });
+        }
+    }
+    let token_node_opt: Option<NodeId> = if !token_label.trim().is_empty() {
+        let token_a11y: String = format!("{CHAT_MSG_TOKEN_USAGE_A11Y_PREFIX}{token_label}");
+        let token_style: Style = style! {
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(11.0))
+            Text::Color(copy_fg)
+            Text::Overflow(TextOverflow::Clip)
+            Space::Padding(Edges::new(0.0, 4.0, 0.0, 4.0))
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        Some(view! {
+            text {
+                style: token_style
+                role: A11yRole::Text
+                a11y_label: token_a11y
+                { token_label }
             }
         })
     } else {
@@ -5118,34 +5179,61 @@ fn mount_assistant_read_aloud_bar(
         .get_scene()
         .with_read(current_scene_root_width, 0.0);
     let (bar_left_gutter, bar_right_gutter): (f32, f32) =
-        chat_message_horizontal_gutters(bar_root_w, false);
+        chat_message_horizontal_gutters(bar_root_w, is_user);
+    let init_bar_opacity: Opacity = if init_active {
+        Opacity::Opaque
+    } else {
+        Opacity::Transparent
+    };
+    let init_bar_pe: PointerEvents = if init_active {
+        PointerEvents::Auto
+    } else {
+        PointerEvents::None
+    };
     let bar_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
         Space::Gap(Length::Number(4.0))
         Space::Padding(Edges::new(0.0, bar_right_gutter, 0.0, bar_left_gutter))
         Flex::Shrink(FlexFactor::None)
+        Paint::Opacity(init_bar_opacity)
+        Interact::PointerEvents(init_bar_pe)
     };
-    let bar_node: NodeId = if let Some(regen_btn) = regen_btn_opt {
-        view! {
-            row {
-                style: bar_style
-                { copy_btn }
-                { read_btn }
-                { regen_btn }
-            }
-        }
-    } else {
-        view! {
-            row {
-                style: bar_style
-                { copy_btn }
-                { read_btn }
-            }
+    let bar_node: NodeId = view! {
+        row {
+            style: bar_style
+            role: A11yRole::Group
+            a11y_label: CHAT_MSG_ACTION_BAR_A11Y.to_string()
+            { copy_btn }
         }
     };
+    let mut ctx: Context = Context::current();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some((read_btn, _, _)) = read_nodes_opt {
+                tree.append_child(bar_node, read_btn);
+            }
+            if let Some(regen_btn) = regen_btn_opt {
+                tree.append_child(bar_node, regen_btn);
+            }
+            if let Some(token_node) = token_node_opt {
+                tree.append_child(bar_node, token_node);
+            }
+        },
+        (),
+    );
+    ctx.on_hover(hover_host, move |ev: &Event| match ev.get_kind() {
+        EventKind::PointerEnter => {
+            let _: bool = hovered_sig.set_if_changed(true);
+        }
+        EventKind::PointerLeave => {
+            let _: bool = hovered_sig.set_if_changed(false);
+        }
+        _ => {}
+    });
     let read_hover: PaintStyle = style! {
         Paint::Background(init_hov)
         Paint::Radius(Length::Number(btn_radius))
@@ -5156,74 +5244,107 @@ fn mount_assistant_read_aloud_bar(
         Paint::Radius(Length::Number(btn_radius))
     }
     .get_paint();
-    let ctx: Context = Context::current();
     let h_scene: SceneHandle = ctx.get_scene().clone();
     let mid_watch: String = message_id;
     let (bar_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-            let is_speaking_now: bool = speaking_sig.get();
-            let cur_speaking_id: Option<String> = speaking_id_sig.get();
-            let is_this_speaking: bool =
-                is_speaking_now && cur_speaking_id.as_deref() == Some(mid_watch.as_str());
+            let is_hovered: bool = hovered_sig.get();
+            let is_this_speaking: bool = if is_assistant {
+                let is_speaking_now: bool = speaking_sig.get();
+                let cur_speaking_id: Option<String> = speaking_id_sig.get();
+                is_speaking_now && cur_speaking_id.as_deref() == Some(mid_watch.as_str())
+            } else {
+                false
+            };
             let _: bool = active_sig.set_if_changed(is_this_speaking);
+            let show_bar: bool = is_hovered || is_this_speaking;
             let lp: ThemePalette = live_tok.get_palette();
             let lg: ThemeGeometry = live_tok.get_geometry();
-            let g_idle: SurfaceColors = lp.interaction_colors(
-                InteractionRole::GhostSurface,
-                is_this_speaking,
-                false,
-                false,
-            );
-            let g_hov: SurfaceColors =
-                lp.interaction_colors(InteractionRole::GhostSurface, is_this_speaking, true, false);
-            let bg: Color = if is_this_speaking {
-                ThemeTokens::blend_over(lp.get_primary().with_alpha(26), lp.get_card())
+            let next_bar_opacity: f32 = if show_bar { 1.0 } else { 0.0 };
+            let next_bar_pe: PointerEvents = if show_bar {
+                PointerEvents::Auto
             } else {
-                g_idle.get_bg()
+                PointerEvents::None
             };
-            let fg: Color = if is_this_speaking {
-                lp.get_primary()
-            } else {
-                lp.get_muted_foreground()
-            };
-            let hov: Color = if is_this_speaking { bg } else { g_hov.get_bg() };
-            let next_lbl: &str = if is_this_speaking {
-                t(bar_loc, I18N_KEY_CHAT_BTN_STOP_READING)
-            } else {
-                t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
-            };
-            let next_a11y: &str = if is_this_speaking {
-                t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_STOP_READING)
-            } else {
-                t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_READ_ALOUD)
-            };
-            let next_hover: PaintStyle = style! {
-                Paint::Background(hov)
-                Paint::Radius(Length::Number(lg.get_radius_md()))
-            }
-            .get_paint();
+            let muted_fg: Color = lp.get_muted_foreground();
             h_scene.with_write(
                 |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(read_btn) {
+                    if let Some(node) = tree.get_node_mut(bar_node) {
                         let _: &mut PaintStyle = node
                             .get_mut_style()
                             .get_mut_paint()
-                            .set_background(Some(bg));
-                        let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
-                        if let Some(a11y) = node.get_mut_a11y().as_mut() {
-                            let _: &mut A11yProps = a11y.set_label(next_a11y.to_string());
+                            .set_opacity(next_bar_opacity)
+                            .set_pointer_events(next_bar_pe);
+                        tree.mark_dirty(bar_node, DIRTY_PAINT);
+                    }
+                    if let Some(token_node) = token_node_opt
+                        && let Some(tnode) = tree.get_node_mut(token_node)
+                    {
+                        let _: &mut TextStyle =
+                            tnode.get_mut_style().get_mut_text().set_color(muted_fg);
+                        tree.mark_dirty(token_node, DIRTY_PAINT);
+                    }
+                    if let Some((read_btn, icon_node, lbl_node)) = read_nodes_opt {
+                        let g_idle: SurfaceColors = lp.interaction_colors(
+                            InteractionRole::GhostSurface,
+                            is_this_speaking,
+                            false,
+                            false,
+                        );
+                        let g_hov: SurfaceColors = lp.interaction_colors(
+                            InteractionRole::GhostSurface,
+                            is_this_speaking,
+                            true,
+                            false,
+                        );
+                        let bg: Color = if is_this_speaking {
+                            ThemeTokens::blend_over(lp.get_primary().with_alpha(26), lp.get_card())
+                        } else {
+                            g_idle.get_bg()
+                        };
+                        let fg: Color = if is_this_speaking {
+                            lp.get_primary()
+                        } else {
+                            muted_fg
+                        };
+                        let hov: Color = if is_this_speaking { bg } else { g_hov.get_bg() };
+                        let next_lbl: &str = if is_this_speaking {
+                            t(bar_loc, I18N_KEY_CHAT_BTN_STOP_READING)
+                        } else {
+                            t(bar_loc, I18N_KEY_CHAT_BTN_READ_ALOUD)
+                        };
+                        let next_a11y: &str = if is_this_speaking {
+                            t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_STOP_READING)
+                        } else {
+                            t(bar_loc, I18N_KEY_CHAT_A11Y_MSG_READ_ALOUD)
+                        };
+                        let next_hover: PaintStyle = style! {
+                            Paint::Background(hov)
+                            Paint::Radius(Length::Number(lg.get_radius_md()))
                         }
-                        tree.mark_dirty(read_btn, DIRTY_PAINT);
+                        .get_paint();
+                        if let Some(node) = tree.get_node_mut(read_btn) {
+                            let _: &mut PaintStyle = node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg));
+                            let _: &mut SceneNode = node.set_hover_style(Some(next_hover));
+                            if let Some(a11y) = node.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_label(next_a11y.to_string());
+                            }
+                            tree.mark_dirty(read_btn, DIRTY_PAINT);
+                        }
+                        if let Some(tnode) = tree.get_node_mut(lbl_node) {
+                            let _: &mut SceneNode =
+                                tnode.set_kind(NodeKind::Text(next_lbl.to_string()));
+                            let _: &mut TextStyle =
+                                tnode.get_mut_style().get_mut_text().set_color(fg);
+                            let dirty: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                            tree.mark_dirty(lbl_node, dirty | DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(icon_node, DIRTY_PAINT);
                     }
-                    if let Some(tnode) = tree.get_node_mut(lbl_node) {
-                        let _: &mut SceneNode =
-                            tnode.set_kind(NodeKind::Text(next_lbl.to_string()));
-                        let _: &mut TextStyle = tnode.get_mut_style().get_mut_text().set_color(fg);
-                        let dirty: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
-                        tree.mark_dirty(lbl_node, dirty | DIRTY_PAINT);
-                    }
-                    tree.mark_dirty(icon_node, DIRTY_PAINT);
                 },
                 (),
             );
@@ -5231,7 +5352,9 @@ fn mount_assistant_read_aloud_bar(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            if let Some(node) = tree.get_node_mut(read_btn) {
+            if let Some((read_btn, _, _)) = read_nodes_opt
+                && let Some(node) = tree.get_node_mut(read_btn)
+            {
                 let _: &mut SceneNode = node.set_hover_style(Some(read_hover));
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
             }
@@ -5342,64 +5465,52 @@ fn mount_primary_chat_message_bubble(
         }
     };
     align_chat_message_bubble_with_author(mounted_msg, msg.get_role());
-    if msg.get_role() == ChatRole::Assistant && !markdown.trim().is_empty() {
+    let has_message_text: bool =
+        !markdown.trim().is_empty() || !msg.get_content().trim().is_empty();
+    let token_label: String = resolve_message_token_usage_label(msg, markdown);
+    let action_bar_opt: Option<NodeId> = if has_message_text || !token_label.is_empty() {
         let spoken_payload: String = if msg.get_content().trim().is_empty() {
             markdown.to_string()
         } else {
             msg.get_content().clone()
         };
-        let allow_regenerate: bool = !is_subagent_dispatched_message(msg);
-        let action_bar: NodeId = mount_assistant_read_aloud_bar(
+        let allow_regenerate: bool =
+            msg.get_role() == ChatRole::Assistant && !is_subagent_dispatched_message(msg);
+        Some(mount_chat_message_action_bar(
+            mounted_msg,
+            msg.get_role(),
             msg.get_id().clone(),
             spoken_payload,
-            is_compact,
-            allow_regenerate,
-            state,
-            tokens,
-        );
-        let ctx: Context = Context::current();
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
-                if let Some(legacy_id) = legacy_actions
-                    && let Some(legacy_node) = tree.get_node_mut(legacy_id)
-                {
-                    let _: &mut LayoutStyle = legacy_node
-                        .get_mut_style()
-                        .get_mut_layout()
-                        .set_display(Display::None);
-                    let _: &mut PaintStyle = legacy_node
-                        .get_mut_style()
-                        .get_mut_paint()
-                        .set_pointer_events(PointerEvents::None);
-                    tree.mark_dirty(legacy_id, DIRTY_LAYOUT | DIRTY_PAINT);
-                }
+            token_label,
+            (is_compact, allow_regenerate),
+            (state, tokens),
+        ))
+    } else {
+        None
+    };
+    let ctx: Context = Context::current();
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
+            if let Some(legacy_id) = legacy_actions
+                && let Some(legacy_node) = tree.get_node_mut(legacy_id)
+            {
+                let _: &mut LayoutStyle = legacy_node
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::None);
+                let _: &mut PaintStyle = legacy_node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_pointer_events(PointerEvents::None);
+                tree.mark_dirty(legacy_id, DIRTY_LAYOUT | DIRTY_PAINT);
+            }
+            if let Some(action_bar) = action_bar_opt {
                 tree.append_child(mounted_msg, action_bar);
-            },
-            (),
-        );
-    } else if msg.get_role() == ChatRole::User {
-        let ctx: Context = Context::current();
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
-                if let Some(legacy_id) = legacy_actions
-                    && let Some(legacy_node) = tree.get_node_mut(legacy_id)
-                {
-                    let _: &mut LayoutStyle = legacy_node
-                        .get_mut_style()
-                        .get_mut_layout()
-                        .set_display(Display::None);
-                    let _: &mut PaintStyle = legacy_node
-                        .get_mut_style()
-                        .get_mut_paint()
-                        .set_pointer_events(PointerEvents::None);
-                    tree.mark_dirty(legacy_id, DIRTY_LAYOUT | DIRTY_PAINT);
-                }
-            },
-            (),
-        );
-    }
+            }
+        },
+        (),
+    );
     mounted_msg
 }
 
@@ -9966,9 +10077,7 @@ pub(crate) fn compute_chat_message_render_fingerprint(
     msg.get_author().hash(&mut hasher);
     msg.get_timestamp().hash(&mut hasher);
     msg.get_content().hash(&mut hasher);
-    if show_msg_tokens {
-        msg.get_token_usage().hash(&mut hasher);
-    }
+    msg.get_token_usage().hash(&mut hasher);
     msg.get_is_streaming().hash(&mut hasher);
     msg.get_attachments().len().hash(&mut hasher);
     msg.get_citations().len().hash(&mut hasher);

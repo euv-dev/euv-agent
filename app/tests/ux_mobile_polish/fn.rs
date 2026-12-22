@@ -1324,15 +1324,16 @@ fn chat_messages_align_vertically_with_author_names_and_keep_avatar_gap_on_both_
         state.push_chat_turn(
             ChatRole::User,
             "You",
-            "User alignment probe message".to_string(),
+            "User alignment probe message that is intentionally long enough to wrap across multiple lines and verify that its maximum left boundary stops cleanly at the assistant author name edge.".to_string(),
             Vec::new(),
         );
-        state.push_chat_turn(
+        state.push_chat_turn_with_usage(
             ChatRole::Assistant,
             "Assistant",
-            "Assistant alignment probe reply verifying vertical alignment with author label."
+            "Assistant alignment probe reply that is intentionally long enough to wrap across multiple lines and verify that its maximum right boundary stops cleanly at the user author name edge."
                 .to_string(),
             Vec::new(),
+            Some("↑120 ↓45 tok".to_string()),
         );
         let assistant_mid: String = state
             .get_chat_messages()
@@ -1345,7 +1346,7 @@ fn chat_messages_align_vertically_with_author_names_and_keep_avatar_gap_on_both_
             assistant_mid,
             vec![
                 ChatTimelineSegment::Text {
-                    markdown: "Assistant alignment probe reply verifying vertical alignment with author label."
+                    markdown: "Assistant alignment probe reply that is intentionally long enough to wrap across multiple lines and verify that its maximum right boundary stops cleanly at the user author name edge."
                         .to_string(),
                 },
                 ChatTimelineSegment::Text {
@@ -1371,15 +1372,167 @@ fn chat_messages_align_vertically_with_author_names_and_keep_avatar_gap_on_both_
             .expect("assistant message bubble must be visible");
         let continuation_bubble: Rect = find_bubble_rect(&app, "Continuation segment aligned")
             .expect("assistant continuation bubble must be visible");
-        let (_, copy_btn_rect): (NodeId, Rect) =
-            find_visible_node_by_a11y(&app, t(AppLocale::En, I18N_KEY_CHAT_BTN_COPY))
-                .expect("assistant Copy action button must mount");
+        let (_, regen_btn_rect): (NodeId, Rect) =
+            find_visible_node_by_a11y(&app, t(AppLocale::En, I18N_KEY_CHAT_A11Y_MSG_REGEN))
+                .expect("assistant Regenerate action button must mount");
+        let (assistant_token_nid, assistant_token_rect): (NodeId, Rect) =
+            find_visible_node_by_a11y(&app, "Token usage: ↑120 ↓45 tok")
+                .expect("assistant token usage readout must mount after Regenerate");
+
+        let collect_action_bar_states: fn(&App) -> Vec<(f32, PointerEvents, Rect)> = |app: &App| {
+            app.get_scene().with_read(
+                |tree: &SceneTree| -> Vec<(f32, PointerEvents, Rect)> {
+                    let mut out: Vec<(f32, PointerEvents, Rect)> = Vec::new();
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_label() == CHAT_MSG_ACTION_BAR_A11Y)
+                            && let Some(rect) = tree.node_screen_bounds(nid)
+                        {
+                            let paint: PaintStyle = node.style_ref().get_paint();
+                            out.push((paint.get_opacity(), paint.get_pointer_events(), rect));
+                        }
+                    }
+                    out.sort_by(
+                        |a: &(f32, PointerEvents, Rect), b: &(f32, PointerEvents, Rect)| {
+                            a.2.get_y().total_cmp(&b.2.get_y())
+                        },
+                    );
+                    out
+                },
+                Vec::new(),
+            )
+        };
+
+        let bars_idle: Vec<(f32, PointerEvents, Rect)> = collect_action_bar_states(&app);
+        assert_eq!(
+            bars_idle.len(),
+            2,
+            "{label}: both user and assistant messages must mount hover action bars"
+        );
+        for (op, pe, _) in bars_idle.iter() {
+            assert!(
+                *op <= 0.01 && *pe == PointerEvents::None,
+                "{label}: action bar must stay hidden before hover (opacity={op}, pe={pe:?})"
+            );
+        }
+
+        let wid: WindowId = app.get_window_state().get_id();
+        let asst_cx: f32 = assistant_bubble.get_x() + assistant_bubble.get_width() * 0.5;
+        let asst_cy: f32 = assistant_bubble.get_y() + assistant_bubble.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(asst_cx, asst_cy),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let bars_hover_asst: Vec<(f32, PointerEvents, Rect)> = collect_action_bar_states(&app);
+        assert!(
+            bars_hover_asst[0].0 <= 0.01,
+            "{label}: user action bar must remain hidden while hovering assistant message"
+        );
+        assert!(
+            bars_hover_asst[1].0 >= 0.99 && bars_hover_asst[1].1 == PointerEvents::Auto,
+            "{label}: assistant action bar must reveal on hover: {:?}",
+            bars_hover_asst[1]
+        );
+
+        let user_cx: f32 = user_bubble.get_x() + user_bubble.get_width() * 0.5;
+        let user_cy: f32 = user_bubble.get_y() + user_bubble.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(user_cx, user_cy),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let bars_hover_user: Vec<(f32, PointerEvents, Rect)> = collect_action_bar_states(&app);
+        assert!(
+            bars_hover_user[0].0 >= 0.99 && bars_hover_user[0].1 == PointerEvents::Auto,
+            "{label}: user action bar must reveal on hover: {:?}",
+            bars_hover_user[0]
+        );
+        assert!(
+            bars_hover_user[1].0 <= 0.01,
+            "{label}: assistant action bar must hide when pointer moves to user message"
+        );
+        let fallback_msg: ChatMessageData = ChatMessageData::new(
+            "tok-fallback-probe".to_string(),
+            ChatRole::User,
+            "You".to_string(),
+            "12:00".to_string(),
+            "Fallback token estimate verification text.".to_string(),
+        );
+        assert!(
+            resolve_message_token_usage_label(&fallback_msg, "")
+                .ends_with(CHAT_MSG_TOKEN_USAGE_SUFFIX),
+            "{label}: message with empty recorded token_usage must estimate tokens"
+        );
+        let blank_msg: ChatMessageData = ChatMessageData::new(
+            "tok-blank-probe".to_string(),
+            ChatRole::Assistant,
+            "Assistant".to_string(),
+            "12:00".to_string(),
+            String::new(),
+        );
+        assert!(
+            resolve_message_token_usage_label(&blank_msg, "Fallback markdown text.")
+                .ends_with(CHAT_MSG_TOKEN_USAGE_SUFFIX)
+        );
+        assert!(resolve_message_token_usage_label(&blank_msg, "   ").is_empty());
+
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(2.0, 2.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let bars_after_leave: Vec<(f32, PointerEvents, Rect)> = collect_action_bar_states(&app);
+        assert!(
+            bars_after_leave
+                .iter()
+                .all(|(op, _, _): &(f32, PointerEvents, Rect)| *op <= 0.01),
+            "{label}: all action bars must hide when pointer leaves messages"
+        );
+
+        let token_count: usize = app.get_scene().with_read(
+            |tree: &SceneTree| -> usize {
+                tree.get_nodes()
+                    .iter()
+                    .filter(|n: &&SceneNode| {
+                        n.get_alive()
+                            && n.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                                a.get_label().starts_with(CHAT_MSG_TOKEN_USAGE_A11Y_PREFIX)
+                            })
+                    })
+                    .count()
+            },
+            0,
+        );
+        assert_eq!(
+            token_count, 2,
+            "{label}: both user and assistant messages must render per-message token usage"
+        );
+        let _: NodeId = assistant_token_nid;
+        if label == "desktop" {
+            let regen_cy: f32 = regen_btn_rect.get_y() + regen_btn_rect.get_height() * 0.5;
+            let token_cy: f32 =
+                assistant_token_rect.get_y() + assistant_token_rect.get_height() * 0.5;
+            assert!(
+                assistant_token_rect.get_x() >= regen_btn_rect.right() - 0.5
+                    && (token_cy - regen_cy).abs() <= 2.0,
+                "{label}: token usage ({assistant_token_rect:?}) must sit immediately after Regenerate ({regen_btn_rect:?})"
+            );
+        }
 
         assert!(
             (assistant_bubble.get_x() - assistant_author.get_x()).abs() <= 1.5,
             "{label}: assistant bubble left x ({}) must align with author name left x ({})",
             assistant_bubble.get_x(),
             assistant_author.get_x()
+        );
+        assert!(
+            assistant_bubble.right() <= user_author.right() + 1.5,
+            "{label}: assistant bubble max right ({}) must align within user author right boundary ({})",
+            assistant_bubble.right(),
+            user_author.right()
         );
         assert!(
             (continuation_bubble.get_x() - assistant_author.get_x()).abs() <= 1.5,
@@ -1393,18 +1546,18 @@ fn chat_messages_align_vertically_with_author_names_and_keep_avatar_gap_on_both_
             assistant_bubble.get_x(),
             assistant_avatar.right()
         );
-        assert!(
-            (copy_btn_rect.get_x() - assistant_bubble.get_x()).abs() <= 1.5,
-            "{label}: assistant action bar left x ({}) must align with assistant bubble left x ({})",
-            copy_btn_rect.get_x(),
-            assistant_bubble.get_x()
-        );
 
         assert!(
             (user_bubble.right() - user_author.right()).abs() <= 1.5,
             "{label}: user bubble right x ({}) must align with author name right x ({})",
             user_bubble.right(),
             user_author.right()
+        );
+        assert!(
+            user_bubble.get_x() >= assistant_author.get_x() - 1.5,
+            "{label}: user bubble max left ({}) must align within assistant author left boundary ({})",
+            user_bubble.get_x(),
+            assistant_author.get_x()
         );
         assert!(
             user_avatar.get_x() - user_bubble.right() >= 6.0,

@@ -929,17 +929,23 @@ pub(crate) const CHAT_MSG_ACTION_HEIGHT_DESKTOP_PX: f32 = 26.0;
 /// Logical height in pixels for the per-message Read Aloud action pill on compact mobile viewports (`28px`).
 pub(crate) const CHAT_MSG_ACTION_HEIGHT_MOBILE_PX: f32 = 28.0;
 
-/// Horizontal inset in logical pixels matching `EuvChatMessage` header padding (`2px`) + avatar diameter (`26px`) + header gap (`8px`) so message bubbles and actions align on the same vertical line as the author name on both sides.
+/// Horizontal inset in logical pixels matching `EuvChatMessage` header padding (`2px`) + avatar diameter (`26px`) + header gap (`8px`) so message bubbles, max-width bounds, and actions align with left and right author name boundaries.
 pub(crate) const CHAT_MSG_AVATAR_GUTTER_PX: f32 = 36.0;
 
-/// Opposite-side horizontal inset in logical pixels on ultra-narrow (`< 360px`) viewports so message text retains generous wrap width while preserving exact avatar-side author-name alignment.
-pub(crate) const CHAT_MSG_NARROW_OPPOSITE_GUTTER_PX: f32 = 8.0;
-
-/// Viewport width threshold in logical pixels below which chat bubbles tighten opposite-side gutters and inner padding.
+/// Viewport width threshold in logical pixels below which chat bubbles tighten inner padding.
 pub(crate) const CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX: f32 = 360.0;
 
 /// Vertical gap in logical pixels separating the avatar/author header row, aligned message bubble, and action bar.
 pub(crate) const CHAT_MSG_HEADER_BUBBLE_GAP_PX: f32 = 6.0;
+
+/// Accessibility label identifying each chat message's hover-revealed action and token-usage bar.
+pub(crate) const CHAT_MSG_ACTION_BAR_A11Y: &str = "Message actions";
+
+/// Accessibility label prefix identifying a per-message token usage readout placed after the action buttons.
+pub(crate) const CHAT_MSG_TOKEN_USAGE_A11Y_PREFIX: &str = "Token usage: ";
+
+/// Compact token suffix appended when formatting fallback estimated per-message token counts.
+pub(crate) const CHAT_MSG_TOKEN_USAGE_SUFFIX: &str = " tok";
 
 /// Logical height in pixels for action rows inside the `+` composer popover on desktop viewports.
 pub(crate) const CHAT_PLUS_MENU_ROW_DESKTOP_PX: f32 = 34.0;
