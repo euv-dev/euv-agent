@@ -49,6 +49,36 @@ pub const TOOL_HTTP_REQUEST_CALL: &str = "http_request_call";
 /// Tool name for speaking text aloud via the active warm Taiwanese Breeze2 TTS engine.
 pub const TOOL_SPEAK_TEXT: &str = "speak_text";
 
+/// Tool name for applying multiple atomic search-and-replace edits to one workspace file.
+pub const TOOL_MULTI_EDIT_FILE: &str = "multi_edit_file";
+
+/// Tool name for applying a multi-file unified diff or Codex patch inside the workspace.
+pub const TOOL_APPLY_PATCH: &str = "apply_patch";
+
+/// Tool name for reading multiple bounded workspace file slices in a single batch call.
+pub const TOOL_BATCH_READ_FILES: &str = "batch_read_files";
+
+/// Tool name for extracting structural symbols and headings with line numbers from a workspace file.
+pub const TOOL_FILE_OUTLINE: &str = "file_outline";
+
+/// Tool name for inspecting metadata of a workspace file or directory without reading full content.
+pub const TOOL_FILE_STAT: &str = "file_stat";
+
+/// Tool name for creating a directory strictly inside the active workspace.
+pub const TOOL_CREATE_DIRECTORY: &str = "create_directory";
+
+/// Tool name for copying a regular file strictly inside the active workspace.
+pub const TOOL_COPY_FILE: &str = "copy_file";
+
+/// Tool name for read-only Git branch listing inside the active workspace.
+pub const TOOL_GIT_BRANCH: &str = "git_branch";
+
+/// Tool name for read-only Git commit metadata and bounded diff inspection (`git show`).
+pub const TOOL_GIT_SHOW: &str = "git_show";
+
+/// Tool name for asking the user a structured clarifying question with candidate choices.
+pub const TOOL_ASK_USER_QUESTION: &str = "ask_user_question";
+
 /// Default maximum character limit returned by `web_fetch`.
 pub const DEFAULT_WEB_FETCH_MAX_CHARS: usize = 16_000;
 

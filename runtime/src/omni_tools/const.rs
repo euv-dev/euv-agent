@@ -710,8 +710,17 @@ pub(crate) const URL_UNRESERVED_PUNCT: &[u8] = b"-_.~";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTML_TAG_BOUNDARY_BYTES: &[u8] = b">/ \t\r\n";
 
-/// Directory names skipped during workspace glob discovery unless explicitly named in the pattern.
-pub(crate) const GLOB_SKIP_DIRS: [&str; 5] = [".git", "target", "node_modules", ".next", "dist"];
+/// Maximum directory entries visited during a single `glob_files` scan inside a project workspace.
+pub(crate) const GLOB_MAX_VISITED_ENTRIES: usize = 20_000;
+
+/// Reduced entry visit budget enforced when `glob_files` scans an un-scoped user home or filesystem root.
+pub(crate) const GLOB_HOME_MAX_VISITED_ENTRIES: usize = 2_000;
+
+/// Maximum directory recursion depth during a normal project `glob_files` scan.
+pub(crate) const GLOB_MAX_DEPTH: usize = 16;
+
+/// Reduced recursion depth enforced when `glob_files` scans an un-scoped user home or filesystem root.
+pub(crate) const GLOB_HOME_MAX_DEPTH: usize = 3;
 
 /// Blocked cloud metadata and internal SSRF hostnames rejected by `http_request_call`.
 pub(crate) const SSRF_BLOCKED_HOSTS: [&str; 4] = [
@@ -833,3 +842,352 @@ pub(crate) const ERR_HTTP_READ_ONLY_DENIED: &str =
 
 /// Error returned when `speak_text` receives empty text.
 pub(crate) const ERR_SPEAK_EMPTY_TEXT: &str = "speak_text requires non-empty text";
+
+/// JSON key `edits` for `multi_edit_file`.
+pub(crate) const OMNI_KEY_EDITS: &str = "edits";
+
+/// JSON key `old_text` for `multi_edit_file`.
+pub(crate) const OMNI_KEY_OLD_TEXT: &str = "old_text";
+
+/// JSON key `new_text` for `multi_edit_file`.
+pub(crate) const OMNI_KEY_NEW_TEXT: &str = "new_text";
+
+/// JSON key `replace_all` for `multi_edit_file`.
+pub(crate) const OMNI_KEY_REPLACE_ALL: &str = "replace_all";
+
+/// JSON key `applied_edits` returned by `multi_edit_file`.
+pub(crate) const OMNI_KEY_APPLIED_EDITS: &str = "applied_edits";
+
+/// JSON key `total_replacements` returned by `multi_edit_file`.
+pub(crate) const OMNI_KEY_TOTAL_REPLACEMENTS: &str = "total_replacements";
+
+/// JSON key `bytes_written` returned by `multi_edit_file`.
+pub(crate) const OMNI_KEY_BYTES_WRITTEN: &str = "bytes_written";
+
+/// JSON key `patch` for `apply_patch`.
+pub(crate) const OMNI_KEY_PATCH: &str = "patch";
+
+/// JSON key `files_added` returned by `apply_patch`.
+pub(crate) const OMNI_KEY_FILES_ADDED: &str = "files_added";
+
+/// JSON key `files_updated` returned by `apply_patch`.
+pub(crate) const OMNI_KEY_FILES_UPDATED: &str = "files_updated";
+
+/// JSON key `files_deleted` returned by `apply_patch`.
+pub(crate) const OMNI_KEY_FILES_DELETED: &str = "files_deleted";
+
+/// JSON key `start_line` for `batch_read_files`.
+pub(crate) const OMNI_KEY_START_LINE: &str = "start_line";
+
+/// JSON key `end_line` for `batch_read_files`.
+pub(crate) const OMNI_KEY_END_LINE: &str = "end_line";
+
+/// JSON key `total_lines` returned by `batch_read_files`.
+pub(crate) const OMNI_KEY_TOTAL_LINES: &str = "total_lines";
+
+/// JSON key `max_items` for `file_outline`.
+pub(crate) const OMNI_KEY_MAX_ITEMS: &str = "max_items";
+
+/// JSON key `items` returned by `file_outline`.
+pub(crate) const OMNI_KEY_ITEMS: &str = "items";
+
+/// JSON key `exists` returned by `file_stat`.
+pub(crate) const OMNI_KEY_EXISTS: &str = "exists";
+
+/// JSON key `is_file` returned by `file_stat`.
+pub(crate) const OMNI_KEY_IS_FILE: &str = "is_file";
+
+/// JSON key `is_dir` returned by `file_stat`.
+pub(crate) const OMNI_KEY_IS_DIR: &str = "is_dir";
+
+/// JSON key `byte_len` returned by `file_stat`.
+pub(crate) const OMNI_KEY_BYTE_LEN: &str = "byte_len";
+
+/// JSON key `line_count` returned by `file_stat`.
+pub(crate) const OMNI_KEY_LINE_COUNT: &str = "line_count";
+
+/// JSON key `is_binary` returned by `file_stat`.
+pub(crate) const OMNI_KEY_IS_BINARY: &str = "is_binary";
+
+/// JSON key `language` returned by `file_stat`.
+pub(crate) const OMNI_KEY_LANGUAGE: &str = "language";
+
+/// JSON key `readonly` returned by `file_stat`.
+pub(crate) const OMNI_KEY_READONLY: &str = "readonly";
+
+/// JSON key `modified_unix_secs` returned by `file_stat`.
+pub(crate) const OMNI_KEY_MODIFIED_UNIX_SECS: &str = "modified_unix_secs";
+
+/// JSON key `created` returned by `create_directory`.
+pub(crate) const OMNI_KEY_CREATED: &str = "created";
+
+/// JSON key `copied_bytes` returned by `copy_file`.
+pub(crate) const OMNI_KEY_COPIED_BYTES: &str = "copied_bytes";
+
+/// JSON key `overwrite` for `copy_file`.
+pub(crate) const OMNI_KEY_OVERWRITE: &str = "overwrite";
+
+/// JSON key `current` returned by `git_branch`.
+pub(crate) const OMNI_KEY_CURRENT: &str = "current";
+
+/// JSON key `branches` returned by `git_branch`.
+pub(crate) const OMNI_KEY_BRANCHES: &str = "branches";
+
+/// JSON key `rev` for `git_show`.
+pub(crate) const OMNI_KEY_REV: &str = "rev";
+
+/// JSON key `output` returned by `git_show`.
+pub(crate) const OMNI_KEY_OUTPUT: &str = "output";
+
+/// JSON key `question` for `ask_user_question`.
+pub(crate) const OMNI_KEY_QUESTION: &str = "question";
+
+/// JSON key `options` for `ask_user_question`.
+pub(crate) const OMNI_KEY_OPTIONS: &str = "options";
+
+/// JSON key `multi_select` for `ask_user_question`.
+pub(crate) const OMNI_KEY_MULTI_SELECT: &str = "multi_select";
+
+/// JSON key `awaiting_user_input` returned by `ask_user_question`.
+pub(crate) const OMNI_KEY_AWAITING_USER_INPUT: &str = "awaiting_user_input";
+
+/// JSON key `scope_warning` returned by `glob_files` on broad home-root scans.
+pub(crate) const OMNI_KEY_SCOPE_WARNING: &str = "scope_warning";
+
+/// Internal operation tag representing a file addition in `apply_patch`.
+pub(crate) const PATCH_OP_ADD: u8 = 0;
+
+/// Internal operation tag representing a file update in `apply_patch`.
+pub(crate) const PATCH_OP_UPDATE: u8 = 1;
+
+/// Internal operation tag representing a file deletion in `apply_patch`.
+pub(crate) const PATCH_OP_DELETE: u8 = 2;
+
+/// Codex patch directive prefix used to detect directive boundaries during parsing.
+pub(crate) const PATCH_CODEX_DIRECTIVE_PREFIX: &str = "*** ";
+
+/// Codex patch envelope opening marker.
+pub(crate) const PATCH_BEGIN_MARKER: &str = "*** Begin Patch";
+
+/// Codex patch envelope closing marker.
+pub(crate) const PATCH_END_MARKER: &str = "*** End Patch";
+
+/// Codex patch directive adding a new workspace file.
+pub(crate) const PATCH_ADD_FILE_PREFIX: &str = "*** Add File:";
+
+/// Codex patch directive updating an existing workspace file.
+pub(crate) const PATCH_UPDATE_FILE_PREFIX: &str = "*** Update File:";
+
+/// Codex patch directive deleting an existing workspace file.
+pub(crate) const PATCH_DELETE_FILE_PREFIX: &str = "*** Delete File:";
+
+/// Codex patch trailing EOF marker line.
+pub(crate) const PATCH_END_OF_FILE_MARKER: &str = "*** End of File";
+
+/// Unified diff source-file header prefix.
+pub(crate) const PATCH_UNIFIED_OLD_PREFIX: &str = "--- ";
+
+/// Unified diff destination-file header prefix.
+pub(crate) const PATCH_UNIFIED_NEW_PREFIX: &str = "+++ ";
+
+/// Unified diff and Codex patch hunk header prefix.
+pub(crate) const PATCH_UNIFIED_HUNK_PREFIX: &str = "@@";
+
+/// Unified diff null device marker indicating file creation or deletion.
+pub(crate) const PATCH_DEV_NULL: &str = "/dev/null";
+
+/// Unified diff no-newline marker line ignored during hunk parsing.
+pub(crate) const PATCH_NO_NEWLINE_MARKER: &str = "\\ No newline at end of file";
+
+/// Git `branch` subcommand.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OMNI_GIT_ARG_BRANCH_CMD: &str = "branch";
+
+/// Git branch list flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OMNI_GIT_ARG_LIST: &str = "--list";
+
+/// Git disable-color flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OMNI_GIT_ARG_NO_COLOR: &str = "--no-color";
+
+/// Git `show` subcommand.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OMNI_GIT_ARG_SHOW: &str = "show";
+
+/// Git show diffstat flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OMNI_GIT_ARG_STAT: &str = "--stat";
+
+/// Git show patch flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OMNI_GIT_ARG_PATCH: &str = "--patch";
+
+/// Default Git revision inspected by `git_show` when omitted.
+pub(crate) const OMNI_GIT_DEFAULT_REV: &str = "HEAD";
+
+/// Truncation suffix appended when `git_show` output exceeds [`MAX_GIT_DIFF_CHARS`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const GIT_SHOW_TRUNCATED_NOTE: &str = "\n... [git show output truncated]";
+
+/// Error returned when `multi_edit_file` receives an empty `edits` array.
+pub(crate) const ERR_MULTI_EDIT_EMPTY: &str = "multi_edit_file requires a non-empty edits array";
+
+/// Error returned when an item in `multi_edit_file.edits` omits `old_text`.
+pub(crate) const ERR_MULTI_EDIT_EMPTY_OLD: &str =
+    "each edit item requires a non-empty old_text string";
+
+/// Error returned when `multi_edit_file` targets a non-existent file.
+pub(crate) const ERR_MULTI_EDIT_MISSING_FILE: &str =
+    "target file does not exist for multi_edit_file";
+
+/// Error returned when `apply_patch` receives an empty patch string.
+pub(crate) const ERR_PATCH_EMPTY: &str = "patch text must not be empty";
+
+/// Error returned when `apply_patch` parses zero valid file operations.
+pub(crate) const ERR_PATCH_NO_OPS: &str = "patch contains no recognized file operations";
+
+/// Error returned when a patch hunk does not match target file content.
+pub(crate) const ERR_PATCH_HUNK_MISMATCH: &str =
+    "patch hunk context did not match target file contents";
+
+/// Error returned when `apply_patch` targets a missing file for update or delete.
+pub(crate) const ERR_PATCH_TARGET_MISSING: &str = "patch target file does not exist";
+
+/// Error returned when `batch_read_files` receives an empty `files` array.
+pub(crate) const ERR_BATCH_READ_EMPTY: &str = "batch_read_files requires a non-empty files array";
+
+/// Error returned when `copy_file` source path does not exist.
+pub(crate) const ERR_COPY_SOURCE_MISSING: &str = "copy_file source file does not exist";
+
+/// Error returned when `copy_file` source path points to a directory.
+pub(crate) const ERR_COPY_SOURCE_IS_DIR: &str =
+    "copy_file only copies regular files, not directories";
+
+/// Error returned when `copy_file` destination exists without `overwrite: true`.
+pub(crate) const ERR_COPY_DEST_EXISTS: &str =
+    "copy_file destination already exists; pass overwrite: true to replace";
+
+/// Error returned when `git_show` receives a malformed or flag-like revision argument.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_GIT_INVALID_REV: &str =
+    "git_show revision must be a non-empty ref without whitespace or leading dash";
+
+/// Error returned when `ask_user_question` receives an empty question.
+pub(crate) const ERR_ASK_USER_EMPTY_QUESTION: &str =
+    "ask_user_question requires a non-empty question";
+
+/// Error returned when `ask_user_question` receives fewer than two non-empty options.
+pub(crate) const ERR_ASK_USER_EMPTY_OPTIONS: &str =
+    "ask_user_question requires at least two non-empty options";
+
+/// Tool description for `multi_edit_file`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_MULTI_EDIT_FILE: &str = "Apply multiple exact search-and-replace hunks sequentially to a single workspace file and commit atomically (all-or-nothing).";
+
+/// Tool description for `apply_patch`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_APPLY_PATCH: &str = "Apply a multi-file unified diff or Codex `*** Begin Patch` patch strictly inside the workspace with all-or-nothing pre-validation.";
+
+/// Tool description for `batch_read_files`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_BATCH_READ_FILES: &str = "Read up to 16 workspace files (optionally with 1-based start_line/end_line ranges) in a single bounded call.";
+
+/// Tool description for `file_outline`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_FILE_OUTLINE: &str = "Extract structural symbols (functions, structs, enums, traits, impls, classes, headings) and 1-based line numbers from a workspace file.";
+
+/// Tool description for `file_stat`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_FILE_STAT: &str = "Inspect metadata (exists, is_file, is_dir, byte_len, line_count, is_binary, language, readonly, modified_unix_secs) for a workspace path.";
+
+/// Tool description for `create_directory`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_CREATE_DIRECTORY: &str =
+    "Create a directory (and any missing parents) strictly inside the active workspace.";
+
+/// Tool description for `copy_file`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_COPY_FILE: &str = "Copy a regular file strictly inside the active workspace without overwriting unless overwrite is true.";
+
+/// Tool description for `git_branch`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_GIT_BRANCH: &str =
+    "List local Git branches and identify the active branch in the workspace (read-only).";
+
+/// Tool description for `git_show`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_GIT_SHOW: &str = "Inspect a specific Git commit's metadata, diffstat, and bounded patch in the workspace (read-only).";
+
+/// Tool description for `ask_user_question`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DESC_TOOL_ASK_USER_QUESTION: &str = "Ask the user a structured multiple-choice clarifying question when genuinely blocked on an ambiguous requirement.";
+
+/// Parameter description for `multi_edit_file.edits`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_EDITS: &str =
+    "Ordered array of `{ old_text, new_text, replace_all? }` edits applied sequentially.";
+
+/// Parameter description for `multi_edit_file.edits[].old_text`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_OLD_TEXT: &str = "Exact substring to locate and replace.";
+
+/// Parameter description for `multi_edit_file.edits[].new_text`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_NEW_TEXT: &str = "Replacement text string.";
+
+/// Parameter description for `multi_edit_file.edits[].replace_all`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_REPLACE_ALL: &str =
+    "When true, replace every occurrence of old_text instead of requiring a unique match.";
+
+/// Parameter description for `apply_patch.patch`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_PATCH: &str =
+    "Unified diff (`--- a/...` / `+++ b/...`) or Codex `*** Begin Patch` patch text.";
+
+/// Parameter description for `batch_read_files.files`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_BATCH_FILES: &str =
+    "Ordered array of `{ path, start_line?, end_line? }` entries (max 16 files).";
+
+/// Parameter description for `batch_read_files.files[].start_line`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_START_LINE: &str = "Optional 1-based inclusive starting line number.";
+
+/// Parameter description for `batch_read_files.files[].end_line`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_END_LINE: &str = "Optional 1-based inclusive ending line number.";
+
+/// Parameter description for `file_outline.max_items`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_MAX_ITEMS: &str =
+    "Optional maximum symbol entries to return (default 200).";
+
+/// Parameter description for `create_directory.path`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_DIR_PATH: &str = "Workspace-relative directory path to create.";
+
+/// Parameter description for `copy_file.overwrite`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_OVERWRITE: &str =
+    "When true, overwrite an existing destination file (default false).";
+
+/// Parameter description for `git_show.rev`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_GIT_REV: &str =
+    "Git commit hash, tag, or ref to inspect (default HEAD).";
+
+/// Parameter description for `ask_user_question.question`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_QUESTION: &str = "Clear concise question to present to the user.";
+
+/// Parameter description for `ask_user_question.options`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_OPTIONS: &str =
+    "Ordered list of at least two concrete option labels for the user to choose from.";
+
+/// Parameter description for `ask_user_question.multi_select`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PDESC_OMNI_MULTI_SELECT: &str =
+    "When true, allow the user to pick multiple options (default false).";

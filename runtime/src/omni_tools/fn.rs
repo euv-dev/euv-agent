@@ -2413,6 +2413,56 @@ fn omni_json_obj(entries: Vec<(&str, Value)>) -> Value {
     Value::Object(map)
 }
 
+/// Builds an OpenAI-format function tool schema [`Value`] from pre-built JSON property definitions.
+///
+/// # Arguments
+///
+/// - `&str` - Tool identifier name.
+/// - `&str` - Tool description shown to the model.
+/// - `Vec<(&str, Value)>` - Pre-built property `(name, schema)` pairs.
+/// - `&[&str]` - Required parameter names.
+///
+/// # Returns
+///
+/// - `Value` - OpenAI function tool schema object.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn build_omni_schema_with_props(
+    name: &str,
+    description: &str,
+    prop_entries: Vec<(&str, Value)>,
+    required: &[&str],
+) -> Value {
+    let mut param_entries: Vec<(&str, Value)> = vec![
+        (OMNI_JKEY_TYPE, Value::String(OMNI_JVAL_OBJECT.to_string())),
+        (OMNI_JKEY_PROPERTIES, omni_json_obj(prop_entries)),
+    ];
+    if !required.is_empty() {
+        let req_arr: Vec<Value> = required
+            .iter()
+            .map(|r: &&str| Value::String((*r).to_string()))
+            .collect();
+        param_entries.push((OMNI_JKEY_REQUIRED, Value::Array(req_arr)));
+    }
+    omni_json_obj(vec![
+        (
+            OMNI_JKEY_TYPE,
+            Value::String(OMNI_JVAL_FUNCTION.to_string()),
+        ),
+        (
+            OMNI_JKEY_FUNCTION,
+            omni_json_obj(vec![
+                (OMNI_JKEY_NAME, Value::String(name.to_string())),
+                (
+                    OMNI_JKEY_DESCRIPTION,
+                    Value::String(description.to_string()),
+                ),
+                (OMNI_JKEY_PARAMETERS, omni_json_obj(param_entries)),
+            ]),
+        ),
+    ])
+}
+
 /// Builds a single OpenAI-format function tool schema [`Value`] with optional string-array properties.
 ///
 /// # Arguments
@@ -2450,33 +2500,55 @@ fn build_omni_single_schema(
         }
         prop_entries.push((p_name, omni_json_obj(field_entries)));
     }
-    let mut param_entries: Vec<(&str, Value)> = vec![
+    build_omni_schema_with_props(name, description, prop_entries, required)
+}
+
+/// Builds an array-of-objects JSON Schema property descriptor for structured omni tool inputs.
+///
+/// # Arguments
+///
+/// - `&str` - Top-level array property description.
+/// - `Vec<(&str, &str, &str)>` - Item object property triples `(name, json_type, description)`.
+/// - `&[&str]` - Required item object property names.
+///
+/// # Returns
+///
+/// - `Value` - JSON Schema property object with `type: "array"` and structured `items`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn build_omni_object_array_prop(
+    description: &str,
+    item_props: Vec<(&str, &str, &str)>,
+    item_required: &[&str],
+) -> Value {
+    let mut props: Vec<(&str, Value)> = Vec::with_capacity(item_props.len());
+    for (p_name, p_type, p_desc) in item_props.into_iter() {
+        props.push((
+            p_name,
+            omni_json_obj(vec![
+                (OMNI_JKEY_TYPE, Value::String(p_type.to_string())),
+                (OMNI_JKEY_DESCRIPTION, Value::String(p_desc.to_string())),
+            ]),
+        ));
+    }
+    let mut item_schema: Vec<(&str, Value)> = vec![
         (OMNI_JKEY_TYPE, Value::String(OMNI_JVAL_OBJECT.to_string())),
-        (OMNI_JKEY_PROPERTIES, omni_json_obj(prop_entries)),
+        (OMNI_JKEY_PROPERTIES, omni_json_obj(props)),
     ];
-    if !required.is_empty() {
-        let req_arr: Vec<Value> = required
+    if !item_required.is_empty() {
+        let req_arr: Vec<Value> = item_required
             .iter()
             .map(|r: &&str| Value::String((*r).to_string()))
             .collect();
-        param_entries.push((OMNI_JKEY_REQUIRED, Value::Array(req_arr)));
+        item_schema.push((OMNI_JKEY_REQUIRED, Value::Array(req_arr)));
     }
     omni_json_obj(vec![
+        (OMNI_JKEY_TYPE, Value::String(OMNI_JVAL_ARRAY.to_string())),
         (
-            OMNI_JKEY_TYPE,
-            Value::String(OMNI_JVAL_FUNCTION.to_string()),
+            OMNI_JKEY_DESCRIPTION,
+            Value::String(description.to_string()),
         ),
-        (
-            OMNI_JKEY_FUNCTION,
-            omni_json_obj(vec![
-                (OMNI_JKEY_NAME, Value::String(name.to_string())),
-                (
-                    OMNI_JKEY_DESCRIPTION,
-                    Value::String(description.to_string()),
-                ),
-                (OMNI_JKEY_PARAMETERS, omni_json_obj(param_entries)),
-            ]),
-        ),
+        (OMNI_JKEY_ITEMS, omni_json_obj(item_schema)),
     ])
 }
 
@@ -2498,8 +2570,17 @@ pub(crate) fn is_omni_tool_name(tool_name: &str) -> bool {
             | TOOL_GIT_STATUS
             | TOOL_GIT_DIFF
             | TOOL_GIT_LOG
+            | TOOL_GIT_BRANCH
+            | TOOL_GIT_SHOW
             | TOOL_DELETE_FILE
             | TOOL_MOVE_FILE
+            | TOOL_COPY_FILE
+            | TOOL_CREATE_DIRECTORY
+            | TOOL_MULTI_EDIT_FILE
+            | TOOL_APPLY_PATCH
+            | TOOL_BATCH_READ_FILES
+            | TOOL_FILE_OUTLINE
+            | TOOL_FILE_STAT
             | TOOL_INSPECT_IMAGE
             | TOOL_MEMORY_SAVE
             | TOOL_MEMORY_SEARCH
@@ -2510,6 +2591,7 @@ pub(crate) fn is_omni_tool_name(tool_name: &str) -> bool {
             | TOOL_GLOB_FILES
             | TOOL_HTTP_REQUEST_CALL
             | TOOL_SPEAK_TEXT
+            | TOOL_ASK_USER_QUESTION
     )
 }
 
@@ -2580,23 +2662,39 @@ pub(crate) fn glob_pattern_matches(pattern: &str, path: &str) -> bool {
     dp[plen][tlen]
 }
 
-/// Recursively collects bounded workspace files matching `pattern` under `dir`.
+/// Recursively collects bounded workspace files matching `pattern` under `dir` while enforcing depth, visit count, ignored-directory, and wall-clock budgets.
 ///
 /// # Arguments
 ///
 /// - `&Path` - Canonical workspace root directory.
 /// - `&Path` - Current directory being scanned.
 /// - `&str` - Normalized glob pattern.
-/// - `usize` - Maximum matches allowed before stopping.
-/// - `&mut Vec<String>` - Output list of matched `/`-normalized relative paths.
-fn collect_glob_matches(
+/// - `(usize, usize, usize, usize, bool)` - Budget tuple `(depth, max_results, max_depth, max_visited, skip_hidden_dirs)`.
+/// - `Option<Instant>` - Optional native wall-clock deadline.
+/// - `&mut (usize, bool, Vec<String>)` - Mutable scan state `(visited_entries, truncated, matched_paths)`.
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_glob_matches_budgeted(
     workspace_root: &Path,
     dir: &Path,
     pattern: &str,
-    max_results: usize,
-    out: &mut Vec<String>,
+    limits: (usize, usize, usize, usize, bool),
+    deadline: Option<Instant>,
+    state: &mut (usize, bool, Vec<String>),
 ) {
-    if out.len() >= max_results {
+    let (depth, max_results, max_depth, max_visited, skip_hidden_dirs): (
+        usize,
+        usize,
+        usize,
+        usize,
+        bool,
+    ) = limits;
+    let depth_or_hits_hit: bool = state.2.len() >= max_results || depth > max_depth;
+    if depth_or_hits_hit || state.0 >= max_visited {
+        state.1 = true;
+        return;
+    }
+    if deadline.is_some_and(|dl: Instant| Instant::now() >= dl) {
+        state.1 = true;
         return;
     }
     let Ok(read_dir) = fs::read_dir(dir) else {
@@ -2608,29 +2706,132 @@ fn collect_glob_matches(
         .collect();
     entries.sort();
     for entry_path in entries.into_iter() {
-        if out.len() >= max_results {
+        if state.2.len() >= max_results || state.0 >= max_visited {
+            state.1 = true;
             break;
         }
+        if deadline.is_some_and(|dl: Instant| Instant::now() >= dl) {
+            state.1 = true;
+            break;
+        }
+        state.0 = state.0.saturating_add(1);
         if !is_path_within_canon_root(workspace_root, &entry_path) {
             continue;
         }
         let file_name: &str = entry_path.file_name().and_then(OsStr::to_str).unwrap_or("");
-        if entry_path.is_dir() {
-            let skip_dir: bool =
-                GLOB_SKIP_DIRS.contains(&file_name) && !pattern.contains(file_name);
-            if !skip_dir {
-                collect_glob_matches(workspace_root, &entry_path, pattern, max_results, out);
+        let is_dir: bool = fs::symlink_metadata(&entry_path)
+            .map(|m: Metadata| m.file_type().is_dir())
+            .unwrap_or(false);
+        if is_dir {
+            let skip_ignored: bool =
+                IGNORED_WORKSPACE_DIRS.contains(&file_name) && !pattern.contains(file_name);
+            let skip_hidden: bool =
+                skip_hidden_dirs && file_name.starts_with('.') && !pattern.contains(file_name);
+            if !skip_ignored && !skip_hidden {
+                collect_glob_matches_budgeted(
+                    workspace_root,
+                    &entry_path,
+                    pattern,
+                    (
+                        depth + 1,
+                        max_results,
+                        max_depth,
+                        max_visited,
+                        skip_hidden_dirs,
+                    ),
+                    deadline,
+                    state,
+                );
             }
         } else if let Ok(rel) = entry_path.strip_prefix(workspace_root) {
             let rel_str: String = rel.to_string_lossy().replace('\\', "/");
             if glob_pattern_matches(pattern, &rel_str) {
-                out.push(rel_str);
+                state.2.push(rel_str);
             }
         }
     }
 }
 
-/// Finds workspace files matching `pattern` (`*`, `**`, `?`) within bounded result limits and strict workspace containment.
+/// WebAssembly variant recursively collecting bounded workspace files matching `pattern` under `dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonical workspace root directory.
+/// - `&Path` - Current directory being scanned.
+/// - `&str` - Normalized glob pattern.
+/// - `(usize, usize, usize, usize, bool)` - Budget tuple `(depth, max_results, max_depth, max_visited, skip_hidden_dirs)`.
+/// - `&mut (usize, bool, Vec<String>)` - Mutable scan state `(visited_entries, truncated, matched_paths)`.
+#[cfg(target_arch = "wasm32")]
+fn collect_glob_matches_budgeted(
+    workspace_root: &Path,
+    dir: &Path,
+    pattern: &str,
+    limits: (usize, usize, usize, usize, bool),
+    state: &mut (usize, bool, Vec<String>),
+) {
+    let (depth, max_results, max_depth, max_visited, skip_hidden_dirs): (
+        usize,
+        usize,
+        usize,
+        usize,
+        bool,
+    ) = limits;
+    let depth_or_hits_hit: bool = state.2.len() >= max_results || depth > max_depth;
+    if depth_or_hits_hit || state.0 >= max_visited {
+        state.1 = true;
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = read_dir
+        .filter_map(|res: Result<DirEntry, io::Error>| res.ok())
+        .map(|entry: DirEntry| entry.path())
+        .collect();
+    entries.sort();
+    for entry_path in entries.into_iter() {
+        if state.2.len() >= max_results || state.0 >= max_visited {
+            state.1 = true;
+            break;
+        }
+        state.0 = state.0.saturating_add(1);
+        if !is_path_within_canon_root(workspace_root, &entry_path) {
+            continue;
+        }
+        let file_name: &str = entry_path.file_name().and_then(OsStr::to_str).unwrap_or("");
+        let is_dir: bool = fs::symlink_metadata(&entry_path)
+            .map(|m: Metadata| m.file_type().is_dir())
+            .unwrap_or(false);
+        if is_dir {
+            let skip_ignored: bool =
+                IGNORED_WORKSPACE_DIRS.contains(&file_name) && !pattern.contains(file_name);
+            let skip_hidden: bool =
+                skip_hidden_dirs && file_name.starts_with('.') && !pattern.contains(file_name);
+            if !skip_ignored && !skip_hidden {
+                collect_glob_matches_budgeted(
+                    workspace_root,
+                    &entry_path,
+                    pattern,
+                    (
+                        depth + 1,
+                        max_results,
+                        max_depth,
+                        max_visited,
+                        skip_hidden_dirs,
+                    ),
+                    state,
+                );
+            }
+        } else if let Ok(rel) = entry_path.strip_prefix(workspace_root) {
+            let rel_str: String = rel.to_string_lossy().replace('\\', "/");
+            if glob_pattern_matches(pattern, &rel_str) {
+                state.2.push(rel_str);
+            }
+        }
+    }
+}
+
+/// Finds workspace files matching `pattern` (`*`, `**`, `?`) within bounded result limits and strict workspace containment, returning `(matches, truncated, scope_warning)`.
 ///
 /// # Arguments
 ///
@@ -2641,13 +2842,13 @@ fn collect_glob_matches(
 ///
 /// # Returns
 ///
-/// - `Result<Vec<String>, String>` - Sorted workspace-relative matched paths or validation error.
-pub(crate) fn execute_glob_files(
+/// - `Result<(Vec<String>, bool, Option<String>), String>` - Matched paths, truncation indicator, and optional broad-home warning.
+pub(crate) fn execute_glob_files_detailed(
     workspace_root: &Path,
     pattern: &str,
     rel_subdir: Option<&str>,
     max_results: usize,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, bool, Option<String>), String> {
     let clean_pattern: &str = pattern.trim();
     if clean_pattern.is_empty() {
         return Err(ERR_GLOB_EMPTY_PATTERN.to_string());
@@ -2659,7 +2860,8 @@ pub(crate) fn execute_glob_files(
     };
     let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
         .unwrap_or_else(|_: String| workspace_root.to_path_buf());
-    let scan_root: PathBuf = match rel_subdir.map(str::trim).filter(|s: &&str| !s.is_empty()) {
+    let clean_sub: Option<&str> = rel_subdir.map(str::trim).filter(|s: &&str| !s.is_empty());
+    let scan_root: PathBuf = match clean_sub {
         Some(sub) => {
             let sub_path: &Path = Path::new(sub);
             if sub_path.is_absolute()
@@ -2680,9 +2882,69 @@ pub(crate) fn execute_glob_files(
         }
         None => canon_root.clone(),
     };
-    let mut matches: Vec<String> = Vec::new();
-    collect_glob_matches(&canon_root, &scan_root, clean_pattern, limit, &mut matches);
+    let broad_unscoped_home: bool =
+        clean_sub.is_none() && is_workspace_root_broad_home(&canon_root);
+    let max_depth: usize = if broad_unscoped_home {
+        GLOB_HOME_MAX_DEPTH
+    } else {
+        GLOB_MAX_DEPTH
+    };
+    let max_visited: usize = if broad_unscoped_home {
+        GLOB_HOME_MAX_VISITED_ENTRIES
+    } else {
+        GLOB_MAX_VISITED_ENTRIES
+    };
+    let limits: (usize, usize, usize, usize, bool) =
+        (0, limit, max_depth, max_visited, broad_unscoped_home);
+    let mut state: (usize, bool, Vec<String>) = (0, false, Vec::new());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let deadline: Option<Instant> =
+            Some(Instant::now() + Duration::from_millis(WORKSPACE_MAX_SEARCH_DURATION_MS));
+        collect_glob_matches_budgeted(
+            &canon_root,
+            &scan_root,
+            clean_pattern,
+            limits,
+            deadline,
+            &mut state,
+        );
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        collect_glob_matches_budgeted(&canon_root, &scan_root, clean_pattern, limits, &mut state);
+    }
+    let (_, truncated, mut matches): (usize, bool, Vec<String>) = state;
     matches.sort();
+    let scope_warning: Option<String> = if broad_unscoped_home {
+        Some(WORKSPACE_HOME_SCOPE_WARNING.to_string())
+    } else {
+        None
+    };
+    Ok((matches, truncated, scope_warning))
+}
+
+/// Finds workspace files matching `pattern` (`*`, `**`, `?`) within bounded result limits and strict workspace containment.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Glob pattern supporting `*`, `**`, and `?`.
+/// - `Option<&str>` - Optional workspace-relative subdirectory scope.
+/// - `usize` - Maximum number of matched paths to return (`1..=500`).
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, String>` - Sorted workspace-relative matched paths or validation error.
+#[cfg(test)]
+pub(crate) fn execute_glob_files(
+    workspace_root: &Path,
+    pattern: &str,
+    rel_subdir: Option<&str>,
+    max_results: usize,
+) -> Result<Vec<String>, String> {
+    let (matches, _, _): (Vec<String>, bool, Option<String>) =
+        execute_glob_files_detailed(workspace_root, pattern, rel_subdir, max_results)?;
     Ok(matches)
 }
 
@@ -2986,7 +3248,951 @@ pub(crate) fn execute_speak_text(
     ]))
 }
 
-/// Builds deterministic OpenAI-format JSON tool schemas for all 14 omni-agent tools.
+/// Applies multiple sequential exact search-and-replace edits to a single workspace file and commits once atomically.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine validating write access.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative file path.
+/// - `&[Value]` - Ordered JSON edit descriptors (`{ old_text, new_text, replace_all? }`).
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON receipt on atomic commit or diagnostic error without partial disk mutation.
+pub(crate) fn execute_multi_edit_file_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    rel_path: &str,
+    edits: &[Value],
+) -> Result<Value, String> {
+    if edits.is_empty() {
+        return Err(ERR_MULTI_EDIT_EMPTY.to_string());
+    }
+    let resolved: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
+    let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Write);
+    if !dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            dec.get_rule(),
+            dec.get_reason()
+        ));
+    }
+    reject_hardlink_on_write(&resolved)?;
+    let meta: Metadata =
+        fs::metadata(&resolved).map_err(|_: io::Error| ERR_MULTI_EDIT_MISSING_FILE.to_string())?;
+    if !meta.is_file() {
+        return Err(ERR_MULTI_EDIT_MISSING_FILE.to_string());
+    }
+    if meta.len() > MAX_EDIT_FILE_BYTES as u64 {
+        return Err(ERR_EDIT_FILE_TOO_LARGE.to_string());
+    }
+    let mut working: String = fs::read_to_string(&resolved)
+        .map_err(|err: io::Error| format!("read `{rel_path}` failed: {err}"))?;
+    let mut total_replacements: usize = 0;
+    for (idx, item) in edits.iter().enumerate() {
+        let old_text: &str = item
+            .get(OMNI_KEY_OLD_TEXT)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        if old_text.is_empty() {
+            return Err(format!("edit #{idx}: {ERR_MULTI_EDIT_EMPTY_OLD}"));
+        }
+        let new_text: &str = item
+            .get(OMNI_KEY_NEW_TEXT)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("");
+        let replace_all: bool = item
+            .get(OMNI_KEY_REPLACE_ALL)
+            .and_then(|v: &Value| v.as_bool())
+            .unwrap_or(false);
+        let matches: usize = working.matches(old_text).count();
+        if matches == 0 {
+            return Err(format!(
+                "edit #{idx}: old_text not found in `{rel_path}` (no changes written)"
+            ));
+        }
+        if matches > 1 && !replace_all {
+            return Err(format!(
+                "edit #{idx}: old_text matched {matches} times in `{rel_path}`; provide more context or set replace_all: true (no changes written)"
+            ));
+        }
+        if replace_all {
+            working = working.replace(old_text, new_text);
+            total_replacements = total_replacements.saturating_add(matches);
+        } else {
+            working = working.replacen(old_text, new_text, 1);
+            total_replacements = total_replacements.saturating_add(1);
+        }
+    }
+    let clean_rel: &str = rel_path.trim().trim_start_matches("./");
+    let (bytes_written, _): (usize, FileDiffPayload) =
+        write_workspace_file_atomic(workspace_root, clean_rel, &working)?;
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(true)),
+        (OMNI_KEY_PATH, Value::String(clean_rel.to_string())),
+        (OMNI_KEY_APPLIED_EDITS, Value::from(edits.len() as u64)),
+        (
+            OMNI_KEY_TOTAL_REPLACEMENTS,
+            Value::from(total_replacements as u64),
+        ),
+        (OMNI_KEY_BYTES_WRITTEN, Value::from(bytes_written as u64)),
+    ]))
+}
+
+/// Normalizes a unified-diff file header path by stripping optional timestamps and leading `a/` or `b/` prefixes.
+///
+/// # Arguments
+///
+/// - `&str` - Raw path token after `--- ` or `+++ `.
+///
+/// # Returns
+///
+/// - `String` - Normalized workspace-relative path or `/dev/null`.
+#[must_use]
+fn normalize_unified_diff_header_path(raw: &str) -> String {
+    let before_tab: &str = raw.split('\t').next().unwrap_or(raw).trim();
+    let unquoted: &str = before_tab.trim_matches('"');
+    if unquoted == PATCH_DEV_NULL {
+        return PATCH_DEV_NULL.to_string();
+    }
+    let stripped: &str = unquoted
+        .strip_prefix("a/")
+        .or_else(|| unquoted.strip_prefix("b/"))
+        .unwrap_or(unquoted);
+    stripped.trim_start_matches("./").to_string()
+}
+
+/// Parses Codex `*** Begin Patch` or standard unified diff text into ordered [`PatchFileOp`] entries.
+///
+/// # Arguments
+///
+/// - `&str` - Raw patch text supplied to `apply_patch`.
+///
+/// # Returns
+///
+/// - `Vec<PatchFileOp>` - Parsed patch operations.
+#[must_use]
+fn parse_patch_operations(patch_text: &str) -> Vec<PatchFileOp> {
+    let lines: Vec<&str> = patch_text
+        .lines()
+        .map(|l: &str| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    let mut ops: Vec<PatchFileOp> = Vec::new();
+    let is_codex_format: bool = lines.iter().any(|l: &&str| {
+        let t: &str = l.trim();
+        t == PATCH_BEGIN_MARKER
+            || t.starts_with(PATCH_ADD_FILE_PREFIX)
+            || t.starts_with(PATCH_UPDATE_FILE_PREFIX)
+            || t.starts_with(PATCH_DELETE_FILE_PREFIX)
+    });
+    let mut idx: usize = 0;
+    if is_codex_format {
+        while idx < lines.len() {
+            let line: &str = lines[idx].trim();
+            if line == PATCH_END_MARKER {
+                break;
+            }
+            if let Some(rest) = line.strip_prefix(PATCH_ADD_FILE_PREFIX) {
+                let rel: String = rest.trim().to_string();
+                idx += 1;
+                let mut added: Vec<String> = Vec::new();
+                while idx < lines.len() {
+                    let cur: &str = lines[idx];
+                    let trimmed: &str = cur.trim();
+                    if trimmed.starts_with(PATCH_CODEX_DIRECTIVE_PREFIX) {
+                        break;
+                    }
+                    if let Some(body) = cur.strip_prefix('+') {
+                        added.push(body.to_string());
+                    } else if cur.is_empty() {
+                        added.push(String::new());
+                    }
+                    idx += 1;
+                }
+                ops.push(PatchFileOp {
+                    op_kind: PATCH_OP_ADD,
+                    rel_path: rel,
+                    hunks: Vec::new(),
+                    added_lines: added,
+                });
+            } else if let Some(rest) = line.strip_prefix(PATCH_DELETE_FILE_PREFIX) {
+                let rel: String = rest.trim().to_string();
+                ops.push(PatchFileOp {
+                    op_kind: PATCH_OP_DELETE,
+                    rel_path: rel,
+                    hunks: Vec::new(),
+                    added_lines: Vec::new(),
+                });
+                idx += 1;
+            } else if let Some(rest) = line.strip_prefix(PATCH_UPDATE_FILE_PREFIX) {
+                let rel: String = rest.trim().to_string();
+                idx += 1;
+                let mut hunks: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+                let mut cur_old: Vec<String> = Vec::new();
+                let mut cur_new: Vec<String> = Vec::new();
+                while idx < lines.len() {
+                    let cur: &str = lines[idx];
+                    let trimmed: &str = cur.trim();
+                    if trimmed == PATCH_END_OF_FILE_MARKER {
+                        idx += 1;
+                        continue;
+                    }
+                    if trimmed.starts_with(PATCH_CODEX_DIRECTIVE_PREFIX) {
+                        break;
+                    }
+                    if cur.starts_with(PATCH_UNIFIED_HUNK_PREFIX) {
+                        if !cur_old.is_empty() || !cur_new.is_empty() {
+                            hunks.push((take(&mut cur_old), take(&mut cur_new)));
+                        }
+                    } else if let Some(ctx) = cur.strip_prefix(' ') {
+                        cur_old.push(ctx.to_string());
+                        cur_new.push(ctx.to_string());
+                    } else if let Some(rem) = cur.strip_prefix('-') {
+                        cur_old.push(rem.to_string());
+                    } else if let Some(add) = cur.strip_prefix('+') {
+                        cur_new.push(add.to_string());
+                    } else if cur.is_empty() && (!cur_old.is_empty() || !cur_new.is_empty()) {
+                        cur_old.push(String::new());
+                        cur_new.push(String::new());
+                    }
+                    idx += 1;
+                }
+                if !cur_old.is_empty() || !cur_new.is_empty() {
+                    hunks.push((cur_old, cur_new));
+                }
+                ops.push(PatchFileOp {
+                    op_kind: PATCH_OP_UPDATE,
+                    rel_path: rel,
+                    hunks,
+                    added_lines: Vec::new(),
+                });
+            } else {
+                idx += 1;
+            }
+        }
+        return ops;
+    }
+    while idx < lines.len() {
+        let cur: &str = lines[idx];
+        if let Some(old_raw) = cur.strip_prefix(PATCH_UNIFIED_OLD_PREFIX)
+            && idx + 1 < lines.len()
+            && let Some(new_raw) = lines[idx + 1].strip_prefix(PATCH_UNIFIED_NEW_PREFIX)
+        {
+            let old_path: String = normalize_unified_diff_header_path(old_raw);
+            let new_path: String = normalize_unified_diff_header_path(new_raw);
+            idx += 2;
+            let mut hunks: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+            let mut cur_old: Vec<String> = Vec::new();
+            let mut cur_new: Vec<String> = Vec::new();
+            let mut added_lines: Vec<String> = Vec::new();
+            while idx < lines.len() {
+                let hline: &str = lines[idx];
+                if hline.starts_with(PATCH_UNIFIED_OLD_PREFIX)
+                    && idx + 1 < lines.len()
+                    && lines[idx + 1].starts_with(PATCH_UNIFIED_NEW_PREFIX)
+                {
+                    break;
+                }
+                if hline == PATCH_NO_NEWLINE_MARKER {
+                    idx += 1;
+                    continue;
+                }
+                if hline.starts_with(PATCH_UNIFIED_HUNK_PREFIX) {
+                    if !cur_old.is_empty() || !cur_new.is_empty() {
+                        hunks.push((take(&mut cur_old), take(&mut cur_new)));
+                    }
+                } else if let Some(ctx) = hline.strip_prefix(' ') {
+                    cur_old.push(ctx.to_string());
+                    cur_new.push(ctx.to_string());
+                } else if let Some(rem) = hline.strip_prefix('-') {
+                    cur_old.push(rem.to_string());
+                } else if let Some(add) = hline.strip_prefix('+') {
+                    cur_new.push(add.to_string());
+                    added_lines.push(add.to_string());
+                }
+                idx += 1;
+            }
+            if !cur_old.is_empty() || !cur_new.is_empty() {
+                hunks.push((cur_old, cur_new));
+            }
+            if old_path == PATCH_DEV_NULL && new_path != PATCH_DEV_NULL {
+                ops.push(PatchFileOp {
+                    op_kind: PATCH_OP_ADD,
+                    rel_path: new_path,
+                    hunks: Vec::new(),
+                    added_lines,
+                });
+            } else if new_path == PATCH_DEV_NULL && old_path != PATCH_DEV_NULL {
+                ops.push(PatchFileOp {
+                    op_kind: PATCH_OP_DELETE,
+                    rel_path: old_path,
+                    hunks: Vec::new(),
+                    added_lines: Vec::new(),
+                });
+            } else if !new_path.is_empty() && new_path != PATCH_DEV_NULL {
+                ops.push(PatchFileOp {
+                    op_kind: PATCH_OP_UPDATE,
+                    rel_path: new_path,
+                    hunks,
+                    added_lines: Vec::new(),
+                });
+            }
+            continue;
+        }
+        idx += 1;
+    }
+    ops
+}
+
+/// Applies ordered patch hunks `(old_lines, new_lines)` sequentially in memory to `existing` text.
+///
+/// # Arguments
+///
+/// - `&str` - Current file contents.
+/// - `&[(Vec<String>, Vec<String>)]` - Ordered patch hunks to locate and splice.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Updated file text or mismatch diagnostic.
+fn apply_hunks_to_lines(
+    existing: &str,
+    hunks: &[(Vec<String>, Vec<String>)],
+) -> Result<String, String> {
+    let had_trailing_newline: bool = existing.ends_with('\n');
+    let mut current: Vec<String> = existing
+        .lines()
+        .map(|l: &str| l.strip_suffix('\r').unwrap_or(l).to_string())
+        .collect();
+    let mut cursor: usize = 0;
+    for (old_lines, new_lines) in hunks.iter() {
+        if old_lines.is_empty() {
+            let insert_at: usize = cursor.min(current.len());
+            let _: Vec<String> = current
+                .splice(insert_at..insert_at, new_lines.iter().cloned())
+                .collect();
+            cursor = insert_at.saturating_add(new_lines.len());
+            continue;
+        }
+        let target_len: usize = old_lines.len();
+        if target_len > current.len() {
+            return Err(ERR_PATCH_HUNK_MISMATCH.to_string());
+        }
+        let max_start: usize = current.len() - target_len;
+        let found_after_cursor: Option<usize> = (cursor..=max_start)
+            .find(|pos: &usize| current[*pos..(*pos + target_len)] == old_lines[..]);
+        let found_pos: Option<usize> = found_after_cursor.or_else(|| {
+            (0..cursor.min(max_start + 1))
+                .find(|pos: &usize| current[*pos..(*pos + target_len)] == old_lines[..])
+        });
+        let Some(start) = found_pos else {
+            return Err(ERR_PATCH_HUNK_MISMATCH.to_string());
+        };
+        let _: Vec<String> = current
+            .splice(start..(start + target_len), new_lines.iter().cloned())
+            .collect();
+        cursor = start.saturating_add(new_lines.len());
+    }
+    let mut rebuilt: String = current.join("\n");
+    if (had_trailing_newline || !rebuilt.is_empty()) && !rebuilt.ends_with('\n') {
+        rebuilt.push('\n');
+    }
+    Ok(rebuilt)
+}
+
+/// Validates and applies a multi-file Codex or unified diff patch strictly inside `workspace_root` with all-or-nothing pre-validation.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine validating write paths.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Raw patch text.
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON summary of added, updated, and deleted paths or error without partial mutations.
+pub(crate) fn execute_apply_patch_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    patch_text: &str,
+) -> Result<Value, String> {
+    if patch_text.trim().is_empty() {
+        return Err(ERR_PATCH_EMPTY.to_string());
+    }
+    let ops: Vec<PatchFileOp> = parse_patch_operations(patch_text);
+    if ops.is_empty() {
+        return Err(ERR_PATCH_NO_OPS.to_string());
+    }
+    let mut staged_writes: Vec<(String, String, bool)> = Vec::new();
+    let mut staged_deletes: Vec<(String, PathBuf)> = Vec::new();
+    for op in ops.into_iter() {
+        let PatchFileOp {
+            op_kind,
+            rel_path,
+            hunks,
+            added_lines,
+        } = op;
+        let clean_rel: String = rel_path.trim().trim_start_matches("./").to_string();
+        let resolved: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, &clean_rel)?;
+        let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Write);
+        if !dec.is_allowed() {
+            return Err(format!(
+                "sandbox denied ({}): {}",
+                dec.get_rule(),
+                dec.get_reason()
+            ));
+        }
+        reject_hardlink_on_write(&resolved)?;
+        if op_kind == PATCH_OP_ADD {
+            let mut content: String = added_lines.join("\n");
+            if !content.is_empty() {
+                content.push('\n');
+            }
+            staged_writes.push((clean_rel, content, true));
+        } else if op_kind == PATCH_OP_DELETE {
+            let meta: Metadata = fs::symlink_metadata(&resolved)
+                .map_err(|_: io::Error| format!("{ERR_PATCH_TARGET_MISSING}: `{clean_rel}`"))?;
+            if meta.is_dir() {
+                return Err(ERR_OMNI_DELETE_NOT_FILE.to_string());
+            }
+            staged_deletes.push((clean_rel, resolved));
+        } else {
+            let meta: Metadata = fs::metadata(&resolved)
+                .map_err(|_: io::Error| format!("{ERR_PATCH_TARGET_MISSING}: `{clean_rel}`"))?;
+            if !meta.is_file() {
+                return Err(format!("{ERR_PATCH_TARGET_MISSING}: `{clean_rel}`"));
+            }
+            if meta.len() > MAX_EDIT_FILE_BYTES as u64 {
+                return Err(ERR_EDIT_FILE_TOO_LARGE.to_string());
+            }
+            let existing: String = fs::read_to_string(&resolved)
+                .map_err(|err: io::Error| format!("read `{clean_rel}` failed: {err}"))?;
+            let updated: String = apply_hunks_to_lines(&existing, &hunks)
+                .map_err(|err: String| format!("`{clean_rel}`: {err}"))?;
+            staged_writes.push((clean_rel, updated, false));
+        }
+    }
+    let mut files_added: Vec<Value> = Vec::new();
+    let mut files_updated: Vec<Value> = Vec::new();
+    let mut files_deleted: Vec<Value> = Vec::new();
+    for (rel, content, is_add) in staged_writes.into_iter() {
+        let _: (usize, FileDiffPayload) =
+            write_workspace_file_atomic(workspace_root, &rel, &content)?;
+        if is_add {
+            files_added.push(Value::String(rel));
+        } else {
+            files_updated.push(Value::String(rel));
+        }
+    }
+    for (rel, abs_path) in staged_deletes.into_iter() {
+        fs::remove_file(&abs_path)
+            .map_err(|err: io::Error| format!("delete `{rel}` failed: {err}"))?;
+        files_deleted.push(Value::String(rel));
+    }
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(true)),
+        (OMNI_KEY_FILES_ADDED, Value::Array(files_added)),
+        (OMNI_KEY_FILES_UPDATED, Value::Array(files_updated)),
+        (OMNI_KEY_FILES_DELETED, Value::Array(files_deleted)),
+    ]))
+}
+
+/// Reads up to [`WORKSPACE_BATCH_READ_MAX_FILES`] workspace files (with optional 1-based line ranges) within a combined character budget.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine validating read access.
+/// - `&Path` - Workspace root directory.
+/// - `&[Value]` - Ordered file request entries (`{ path, start_line?, end_line? }`).
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON payload containing per-file results and truncation status.
+pub(crate) fn execute_batch_read_files_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    entries: &[Value],
+) -> Result<Value, String> {
+    if entries.is_empty() {
+        return Err(ERR_BATCH_READ_EMPTY.to_string());
+    }
+    let capped_count: usize = entries.len().min(WORKSPACE_BATCH_READ_MAX_FILES);
+    let mut truncated_batch: bool = entries.len() > WORKSPACE_BATCH_READ_MAX_FILES;
+    let mut remaining_chars: usize = WORKSPACE_BATCH_READ_MAX_CHARS;
+    let mut results: Vec<Value> = Vec::with_capacity(capped_count);
+    for entry in entries.iter().take(capped_count) {
+        let rel_path: &str = entry
+            .get(OMNI_KEY_PATH)
+            .and_then(|v: &Value| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let start_opt: Option<usize> = entry
+            .get(OMNI_KEY_START_LINE)
+            .and_then(|v: &Value| v.as_u64())
+            .map(|n: u64| n as usize);
+        let end_opt: Option<usize> = entry
+            .get(OMNI_KEY_END_LINE)
+            .and_then(|v: &Value| v.as_u64())
+            .map(|n: u64| n as usize);
+        let resolved: PathBuf = match resolve_workspace_path(workspace_root, rel_path) {
+            Ok(p) => p,
+            Err(err) => {
+                results.push(omni_json_obj(vec![
+                    (OMNI_KEY_PATH, Value::String(rel_path.to_string())),
+                    (OMNI_KEY_OK, Value::Bool(false)),
+                    (OMNI_KEY_ERROR, Value::String(err)),
+                ]));
+                continue;
+            }
+        };
+        let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Read);
+        if !dec.is_allowed() {
+            results.push(omni_json_obj(vec![
+                (OMNI_KEY_PATH, Value::String(rel_path.to_string())),
+                (OMNI_KEY_OK, Value::Bool(false)),
+                (
+                    OMNI_KEY_ERROR,
+                    Value::String(format!(
+                        "sandbox denied ({}): {}",
+                        dec.get_rule(),
+                        dec.get_reason()
+                    )),
+                ),
+            ]));
+            continue;
+        }
+        let max_bytes: usize = if start_opt.is_some() || end_opt.is_some() {
+            MAX_EDIT_FILE_BYTES
+        } else {
+            DEFAULT_MAX_PREVIEW_BYTES
+        };
+        match read_workspace_file(workspace_root, rel_path, max_bytes) {
+            Ok(preview) => {
+                let all_lines: Vec<&str> = preview.get_content().lines().collect();
+                let total_lines: usize = all_lines.len();
+                let start_line: usize = start_opt.unwrap_or(1).max(1);
+                let end_line: usize = end_opt
+                    .unwrap_or(total_lines.max(1))
+                    .min(total_lines.max(1));
+                let mut slice_text: String = if total_lines == 0 || start_line > total_lines {
+                    String::new()
+                } else {
+                    all_lines[(start_line - 1)..end_line].join("\n")
+                };
+                let mut file_truncated: bool = preview.get_truncated();
+                if slice_text.chars().count() > remaining_chars {
+                    slice_text = slice_text.chars().take(remaining_chars).collect();
+                    file_truncated = true;
+                    truncated_batch = true;
+                }
+                let consumed: usize = slice_text.chars().count();
+                remaining_chars = remaining_chars.saturating_sub(consumed);
+                results.push(omni_json_obj(vec![
+                    (OMNI_KEY_PATH, Value::String(preview.get_rel_path().clone())),
+                    (OMNI_KEY_OK, Value::Bool(true)),
+                    (OMNI_KEY_START_LINE, Value::from(start_line as u64)),
+                    (OMNI_KEY_END_LINE, Value::from(end_line as u64)),
+                    (OMNI_KEY_TOTAL_LINES, Value::from(total_lines as u64)),
+                    (OMNI_KEY_TRUNCATED, Value::Bool(file_truncated)),
+                    (OMNI_KEY_CONTENT, Value::String(slice_text)),
+                ]));
+            }
+            Err(err) => {
+                results.push(omni_json_obj(vec![
+                    (OMNI_KEY_PATH, Value::String(rel_path.to_string())),
+                    (OMNI_KEY_OK, Value::Bool(false)),
+                    (OMNI_KEY_ERROR, Value::String(err)),
+                ]));
+            }
+        }
+    }
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(true)),
+        (OMNI_KEY_COUNT, Value::from(results.len() as u64)),
+        (OMNI_KEY_TRUNCATED, Value::Bool(truncated_batch)),
+        (OMNI_KEY_FILES, Value::Array(results)),
+    ]))
+}
+
+/// Extracts structural symbol definitions and 1-based line numbers from a workspace file under sandbox read validation.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine validating read access.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative file path.
+/// - `usize` - Maximum outline items to return (`0` defaults to [`WORKSPACE_OUTLINE_MAX_ITEMS`]).
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON `{ ok, path, count, items }` or diagnostic error.
+pub(crate) fn execute_file_outline_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    rel_path: &str,
+    max_items: usize,
+) -> Result<Value, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Read);
+    if !dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            dec.get_rule(),
+            dec.get_reason()
+        ));
+    }
+    let entries: Vec<WorkspaceOutlineEntry> =
+        outline_workspace_file(workspace_root, rel_path, max_items)?;
+    let count: usize = entries.len();
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(true)),
+        (
+            OMNI_KEY_PATH,
+            Value::String(rel_path.trim().trim_start_matches("./").to_string()),
+        ),
+        (OMNI_KEY_COUNT, Value::from(count as u64)),
+        (
+            OMNI_KEY_ITEMS,
+            to_value(&entries).unwrap_or(Value::Array(Vec::new())),
+        ),
+    ]))
+}
+
+/// Inspects structured metadata for a workspace path under sandbox read validation.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine validating read access.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative path to inspect.
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON metadata snapshot or validation error.
+pub(crate) fn execute_file_stat_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<Value, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Read);
+    if !dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            dec.get_rule(),
+            dec.get_reason()
+        ));
+    }
+    let stat: WorkspaceFileStat = stat_workspace_path(workspace_root, rel_path)?;
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(true)),
+        (OMNI_KEY_PATH, Value::String(stat.get_path().clone())),
+        (OMNI_KEY_EXISTS, Value::Bool(stat.get_exists())),
+        (OMNI_KEY_IS_FILE, Value::Bool(stat.get_is_file())),
+        (OMNI_KEY_IS_DIR, Value::Bool(stat.get_is_dir())),
+        (OMNI_KEY_BYTE_LEN, Value::from(stat.get_byte_len())),
+        (
+            OMNI_KEY_LINE_COUNT,
+            Value::from(stat.get_line_count() as u64),
+        ),
+        (OMNI_KEY_IS_BINARY, Value::Bool(stat.get_is_binary())),
+        (
+            OMNI_KEY_LANGUAGE,
+            Value::String(stat.get_language().clone()),
+        ),
+        (OMNI_KEY_READONLY, Value::Bool(stat.get_readonly())),
+        (
+            OMNI_KEY_MODIFIED_UNIX_SECS,
+            Value::from(stat.get_modified_unix_secs()),
+        ),
+    ]))
+}
+
+/// Safely creates a directory (and any missing parents) strictly inside `workspace_root` after validating write access.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine validating write access.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative directory path to create.
+///
+/// # Returns
+///
+/// - `Result<String, String>` - Normalized created relative path or error diagnostic.
+pub(crate) fn execute_create_directory_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<String, String> {
+    let target: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, rel_path)?;
+    let dec: SandboxDecision = sandbox.check_path(&target, SandboxAccessKind::Write);
+    if !dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            dec.get_rule(),
+            dec.get_reason()
+        ));
+    }
+    fs::create_dir_all(&target)
+        .map_err(|err: io::Error| format!("create_directory `{rel_path}` failed: {err}"))?;
+    Ok(rel_path.trim().trim_start_matches("./").to_string())
+}
+
+/// Safely copies a regular file strictly inside `workspace_root` after validating sandbox read/write access and hardlink safety.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Active sandbox engine validating read and write access.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative source file path.
+/// - `&str` - Workspace-relative destination file path.
+/// - `bool` - Whether overwriting an existing destination file is permitted.
+///
+/// # Returns
+///
+/// - `Result<u64, String>` - Number of copied bytes or error diagnostic.
+pub(crate) fn execute_copy_file_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    from_rel: &str,
+    to_rel: &str,
+    overwrite: bool,
+) -> Result<u64, String> {
+    let src: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, from_rel)?;
+    let dst: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, to_rel)?;
+    let src_dec: SandboxDecision = sandbox.check_path(&src, SandboxAccessKind::Read);
+    if !src_dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            src_dec.get_rule(),
+            src_dec.get_reason()
+        ));
+    }
+    let dst_dec: SandboxDecision = sandbox.check_path(&dst, SandboxAccessKind::Write);
+    if !dst_dec.is_allowed() {
+        return Err(format!(
+            "sandbox denied ({}): {}",
+            dst_dec.get_rule(),
+            dst_dec.get_reason()
+        ));
+    }
+    reject_hardlink_on_write(&dst)?;
+    let src_meta: Metadata =
+        fs::symlink_metadata(&src).map_err(|_: io::Error| ERR_COPY_SOURCE_MISSING.to_string())?;
+    if src_meta.is_dir() {
+        return Err(ERR_COPY_SOURCE_IS_DIR.to_string());
+    }
+    if dst.exists() && !overwrite {
+        return Err(ERR_COPY_DEST_EXISTS.to_string());
+    }
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err: io::Error| format!("create destination parent failed: {err}"))?;
+    }
+    fs::copy(&src, &dst)
+        .map_err(|err: io::Error| format!("copy `{from_rel}` -> `{to_rel}` failed: {err}"))
+}
+
+/// Lists local Git branches and identifies the active branch in `workspace_root` through `sandbox` (read-only).
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
+/// - `&Path` - Workspace root directory.
+///
+/// # Returns
+///
+/// - `Result<(String, Vec<String>), String>` - `(current_branch, all_branches)` tuple or error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_git_branch_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+) -> Result<(String, Vec<String>), String> {
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        OMNI_GIT_CMD.to_string(),
+        vec![
+            OMNI_GIT_ARG_BRANCH_CMD.to_string(),
+            OMNI_GIT_ARG_LIST.to_string(),
+            OMNI_GIT_ARG_NO_COLOR.to_string(),
+        ],
+    );
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
+    let output: SandboxCommandOutput =
+        sandbox
+            .execute_blocking(&req)
+            .map_err(|deny: SandboxDecision| {
+                format!(
+                    "sandbox denied ({}): {}",
+                    deny.get_rule(),
+                    deny.get_reason()
+                )
+            })?;
+    if output.get_exit_code() != 0 {
+        let stderr: String = output.get_stderr().trim().to_string();
+        return Err(format!("git branch failed: {stderr}"));
+    }
+    let mut current: String = String::new();
+    let mut branches: Vec<String> = Vec::new();
+    for raw_line in output.get_stdout().lines() {
+        let trimmed: &str = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(active) = trimmed.strip_prefix("* ") {
+            let clean: String = active.trim().to_string();
+            current = clean.clone();
+            branches.push(clean);
+        } else {
+            branches.push(trimmed.to_string());
+        }
+    }
+    Ok((current, branches))
+}
+
+/// WebAssembly stub rejecting sandboxed `git_branch` cleanly.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Ignored sandbox engine on WebAssembly.
+/// - `&Path` - Ignored workspace root on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<(String, Vec<String>), String>` - Unsupported error on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_git_branch_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+) -> Result<(String, Vec<String>), String> {
+    let _: (&SandboxEngine, &Path) = (sandbox, workspace_root);
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Inspects a specific Git commit's summary, diffstat, and bounded patch through `sandbox` (read-only).
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Enforcing sandbox engine.
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Commit hash, tag, or ref (empty defaults to `HEAD`).
+///
+/// # Returns
+///
+/// - `Result<(String, bool), String>` - `(output, truncated)` tuple or error diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn execute_git_show_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    rev: &str,
+) -> Result<(String, bool), String> {
+    let clean_rev: &str = if rev.trim().is_empty() {
+        OMNI_GIT_DEFAULT_REV
+    } else {
+        rev.trim()
+    };
+    if clean_rev.starts_with('-')
+        || clean_rev.contains('\0')
+        || clean_rev.chars().any(char::is_whitespace)
+    {
+        return Err(ERR_GIT_INVALID_REV.to_string());
+    }
+    let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
+        OMNI_GIT_CMD.to_string(),
+        vec![
+            OMNI_GIT_ARG_SHOW.to_string(),
+            OMNI_GIT_ARG_STAT.to_string(),
+            OMNI_GIT_ARG_PATCH.to_string(),
+            OMNI_GIT_ARG_NO_COLOR.to_string(),
+            clean_rev.to_string(),
+        ],
+    );
+    let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
+    let output: SandboxCommandOutput =
+        sandbox
+            .execute_blocking(&req)
+            .map_err(|deny: SandboxDecision| {
+                format!(
+                    "sandbox denied ({}): {}",
+                    deny.get_rule(),
+                    deny.get_reason()
+                )
+            })?;
+    if output.get_exit_code() != 0 {
+        let stderr: String = output.get_stderr().trim().to_string();
+        return Err(format!("git show failed: {stderr}"));
+    }
+    let raw: &str = output.get_stdout().as_str();
+    if raw.chars().count() > MAX_GIT_DIFF_CHARS {
+        let mut clipped: String = raw.chars().take(MAX_GIT_DIFF_CHARS).collect();
+        clipped.push_str(GIT_SHOW_TRUNCATED_NOTE);
+        return Ok((clipped, true));
+    }
+    Ok((raw.to_string(), false))
+}
+
+/// WebAssembly stub rejecting sandboxed `git_show` cleanly.
+///
+/// # Arguments
+///
+/// - `&SandboxEngine` - Ignored sandbox engine on WebAssembly.
+/// - `&Path` - Ignored workspace root on WebAssembly.
+/// - `&str` - Ignored revision on WebAssembly.
+///
+/// # Returns
+///
+/// - `Result<(String, bool), String>` - Unsupported error on WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn execute_git_show_with_sandbox(
+    sandbox: &SandboxEngine,
+    workspace_root: &Path,
+    rev: &str,
+) -> Result<(String, bool), String> {
+    let _: (&SandboxEngine, &Path, &str) = (sandbox, workspace_root, rev);
+    Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
+}
+
+/// Validates and packages a structured clarifying question payload for interactive user confirmation.
+///
+/// # Arguments
+///
+/// - `&str` - Question text to present to the user.
+/// - `&[Value]` - Candidate option strings.
+/// - `bool` - Whether multiple options may be selected simultaneously.
+///
+/// # Returns
+///
+/// - `Result<Value, String>` - Structured JSON question payload or validation error.
+pub(crate) fn execute_ask_user_question(
+    question: &str,
+    options: &[Value],
+    multi_select: bool,
+) -> Result<Value, String> {
+    let clean_question: &str = question.trim();
+    if clean_question.is_empty() {
+        return Err(ERR_ASK_USER_EMPTY_QUESTION.to_string());
+    }
+    let clean_options: Vec<Value> = options
+        .iter()
+        .filter_map(|v: &Value| v.as_str())
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+        .map(|s: &str| Value::String(s.to_string()))
+        .collect();
+    if clean_options.len() < 2 {
+        return Err(ERR_ASK_USER_EMPTY_OPTIONS.to_string());
+    }
+    Ok(omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(true)),
+        (OMNI_KEY_AWAITING_USER_INPUT, Value::Bool(true)),
+        (OMNI_KEY_QUESTION, Value::String(clean_question.to_string())),
+        (OMNI_KEY_OPTIONS, Value::Array(clean_options)),
+        (OMNI_KEY_MULTI_SELECT, Value::Bool(multi_select)),
+    ]))
+}
+
+/// Builds deterministic OpenAI-format JSON tool schemas for all 27 omni-agent tools.
 ///
 /// # Returns
 ///
@@ -3142,7 +4348,140 @@ pub(crate) fn build_omni_tool_schemas() -> Vec<Value> {
             ],
             &[OMNI_KEY_TEXT],
         ),
+        build_omni_schema_with_props(
+            TOOL_MULTI_EDIT_FILE,
+            DESC_TOOL_MULTI_EDIT_FILE,
+            vec![
+                (
+                    OMNI_KEY_PATH,
+                    omni_json_obj(vec![
+                        (OMNI_JKEY_TYPE, Value::String(OMNI_JVAL_STRING.to_string())),
+                        (
+                            OMNI_JKEY_DESCRIPTION,
+                            Value::String(PDESC_OMNI_PATH.to_string()),
+                        ),
+                    ]),
+                ),
+                (
+                    OMNI_KEY_EDITS,
+                    build_omni_object_array_prop(
+                        PDESC_OMNI_EDITS,
+                        vec![
+                            (OMNI_KEY_OLD_TEXT, OMNI_JVAL_STRING, PDESC_OMNI_OLD_TEXT),
+                            (OMNI_KEY_NEW_TEXT, OMNI_JVAL_STRING, PDESC_OMNI_NEW_TEXT),
+                            (
+                                OMNI_KEY_REPLACE_ALL,
+                                OMNI_JVAL_BOOLEAN,
+                                PDESC_OMNI_REPLACE_ALL,
+                            ),
+                        ],
+                        &[OMNI_KEY_OLD_TEXT, OMNI_KEY_NEW_TEXT],
+                    ),
+                ),
+            ],
+            &[OMNI_KEY_PATH, OMNI_KEY_EDITS],
+        ),
+        build_omni_single_schema(
+            TOOL_APPLY_PATCH,
+            DESC_TOOL_APPLY_PATCH,
+            vec![(OMNI_KEY_PATCH, OMNI_JVAL_STRING, PDESC_OMNI_PATCH)],
+            &[OMNI_KEY_PATCH],
+        ),
+        build_omni_schema_with_props(
+            TOOL_BATCH_READ_FILES,
+            DESC_TOOL_BATCH_READ_FILES,
+            vec![(
+                OMNI_KEY_FILES,
+                build_omni_object_array_prop(
+                    PDESC_OMNI_BATCH_FILES,
+                    vec![
+                        (OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_PATH),
+                        (
+                            OMNI_KEY_START_LINE,
+                            OMNI_JVAL_INTEGER,
+                            PDESC_OMNI_START_LINE,
+                        ),
+                        (OMNI_KEY_END_LINE, OMNI_JVAL_INTEGER, PDESC_OMNI_END_LINE),
+                    ],
+                    &[OMNI_KEY_PATH],
+                ),
+            )],
+            &[OMNI_KEY_FILES],
+        ),
+        build_omni_single_schema(
+            TOOL_FILE_OUTLINE,
+            DESC_TOOL_FILE_OUTLINE,
+            vec![
+                (OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_PATH),
+                (OMNI_KEY_MAX_ITEMS, OMNI_JVAL_INTEGER, PDESC_OMNI_MAX_ITEMS),
+            ],
+            &[OMNI_KEY_PATH],
+        ),
+        build_omni_single_schema(
+            TOOL_FILE_STAT,
+            DESC_TOOL_FILE_STAT,
+            vec![(OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_PATH)],
+            &[OMNI_KEY_PATH],
+        ),
+        build_omni_single_schema(
+            TOOL_CREATE_DIRECTORY,
+            DESC_TOOL_CREATE_DIRECTORY,
+            vec![(OMNI_KEY_PATH, OMNI_JVAL_STRING, PDESC_OMNI_DIR_PATH)],
+            &[OMNI_KEY_PATH],
+        ),
+        build_omni_single_schema(
+            TOOL_COPY_FILE,
+            DESC_TOOL_COPY_FILE,
+            vec![
+                (OMNI_KEY_FROM, OMNI_JVAL_STRING, PDESC_OMNI_FROM),
+                (OMNI_KEY_TO, OMNI_JVAL_STRING, PDESC_OMNI_TO),
+                (OMNI_KEY_OVERWRITE, OMNI_JVAL_BOOLEAN, PDESC_OMNI_OVERWRITE),
+            ],
+            &[OMNI_KEY_FROM, OMNI_KEY_TO],
+        ),
+        build_omni_single_schema(TOOL_GIT_BRANCH, DESC_TOOL_GIT_BRANCH, Vec::new(), &[]),
+        build_omni_single_schema(
+            TOOL_GIT_SHOW,
+            DESC_TOOL_GIT_SHOW,
+            vec![(OMNI_KEY_REV, OMNI_JVAL_STRING, PDESC_OMNI_GIT_REV)],
+            &[],
+        ),
+        build_omni_single_schema(
+            TOOL_ASK_USER_QUESTION,
+            DESC_TOOL_ASK_USER_QUESTION,
+            vec![
+                (OMNI_KEY_QUESTION, OMNI_JVAL_STRING, PDESC_OMNI_QUESTION),
+                (OMNI_KEY_OPTIONS, OMNI_JVAL_ARRAY, PDESC_OMNI_OPTIONS),
+                (
+                    OMNI_KEY_MULTI_SELECT,
+                    OMNI_JVAL_BOOLEAN,
+                    PDESC_OMNI_MULTI_SELECT,
+                ),
+            ],
+            &[OMNI_KEY_QUESTION, OMNI_KEY_OPTIONS],
+        ),
     ]
+}
+
+/// Serializes a structured read-only permission denial JSON payload for mutating omni tools.
+///
+/// # Returns
+///
+/// - `String` - Compact JSON string `{"ok":false,"code":"permission_denied","error":"..."}`.
+#[must_use]
+fn omni_read_only_denied_json() -> String {
+    let payload: Value = omni_json_obj(vec![
+        (OMNI_KEY_OK, Value::Bool(false)),
+        (
+            OMNI_KEY_CODE,
+            Value::String(OMNI_ERR_CODE_DENIED.to_string()),
+        ),
+        (
+            OMNI_KEY_ERROR,
+            Value::String(ERR_OMNI_READ_ONLY_DENIED.to_string()),
+        ),
+    ]);
+    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string())
 }
 
 /// Serializes a JSON error payload for an omni-tool failure.
@@ -3539,17 +4878,22 @@ pub(crate) fn try_execute_omni_tool(
                 .and_then(|v: &Value| v.as_u64())
                 .map(|n: u64| n as usize)
                 .unwrap_or(DEFAULT_GLOB_MAX_RESULTS);
-            match execute_glob_files(&ws_root, pattern, subdir, max_results) {
-                Ok(files) => {
+            match execute_glob_files_detailed(&ws_root, pattern, subdir, max_results) {
+                Ok((files, scan_truncated, scope_warning)) => {
                     let count: usize = files.len();
-                    let truncated: bool = count >= max_results.clamp(1, MAX_GLOB_RESULTS);
+                    let truncated: bool =
+                        scan_truncated || count >= max_results.clamp(1, MAX_GLOB_RESULTS);
                     let arr: Vec<Value> = files.into_iter().map(Value::String).collect();
-                    let payload: Value = omni_json_obj(vec![
+                    let mut fields: Vec<(&str, Value)> = vec![
                         (OMNI_KEY_OK, Value::Bool(true)),
                         (OMNI_KEY_COUNT, Value::from(count as u64)),
                         (OMNI_KEY_TRUNCATED, Value::Bool(truncated)),
                         (OMNI_KEY_FILES, Value::Array(arr)),
-                    ]);
+                    ];
+                    if let Some(warning) = scope_warning {
+                        fields.push((OMNI_KEY_SCOPE_WARNING, Value::String(warning)));
+                    }
+                    let payload: Value = omni_json_obj(fields);
                     (
                         to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                         false,
@@ -3598,6 +4942,215 @@ pub(crate) fn try_execute_omni_tool(
                 .and_then(|v: &Value| v.as_f64())
                 .map(|n: f64| n as f32);
             match execute_speak_text(engine, text, rate) {
+                Ok(payload) => (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_MULTI_EDIT_FILE => {
+            if is_read_only {
+                (omni_read_only_denied_json(), false)
+            } else {
+                let path: &str = args
+                    .get(OMNI_KEY_PATH)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                let edits: &[Value] = args
+                    .get(OMNI_KEY_EDITS)
+                    .and_then(|v: &Value| v.as_array())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                match execute_multi_edit_file_with_sandbox(&sandbox, &ws_root, path, edits) {
+                    Ok(payload) => (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        true,
+                    ),
+                    Err(err) => (omni_error_json(&err), false),
+                }
+            }
+        }
+        TOOL_APPLY_PATCH => {
+            if is_read_only {
+                (omni_read_only_denied_json(), false)
+            } else {
+                let patch: &str = args
+                    .get(OMNI_KEY_PATCH)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                match execute_apply_patch_with_sandbox(&sandbox, &ws_root, patch) {
+                    Ok(payload) => (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        true,
+                    ),
+                    Err(err) => (omni_error_json(&err), false),
+                }
+            }
+        }
+        TOOL_BATCH_READ_FILES => {
+            let files: &[Value] = args
+                .get(OMNI_KEY_FILES)
+                .and_then(|v: &Value| v.as_array())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            match execute_batch_read_files_with_sandbox(&sandbox, &ws_root, files) {
+                Ok(payload) => (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_FILE_OUTLINE => {
+            let path: &str = args
+                .get(OMNI_KEY_PATH)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let max_items: usize = args
+                .get(OMNI_KEY_MAX_ITEMS)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(WORKSPACE_OUTLINE_MAX_ITEMS);
+            match execute_file_outline_with_sandbox(&sandbox, &ws_root, path, max_items) {
+                Ok(payload) => (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_FILE_STAT => {
+            let path: &str = args
+                .get(OMNI_KEY_PATH)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            match execute_file_stat_with_sandbox(&sandbox, &ws_root, path) {
+                Ok(payload) => (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                ),
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_CREATE_DIRECTORY => {
+            if is_read_only {
+                (omni_read_only_denied_json(), false)
+            } else {
+                let path: &str = args
+                    .get(OMNI_KEY_PATH)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                match execute_create_directory_with_sandbox(&sandbox, &ws_root, path) {
+                    Ok(created) => {
+                        let payload: Value = omni_json_obj(vec![
+                            (OMNI_KEY_OK, Value::Bool(true)),
+                            (OMNI_KEY_CREATED, Value::String(created)),
+                        ]);
+                        (
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            true,
+                        )
+                    }
+                    Err(err) => (omni_error_json(&err), false),
+                }
+            }
+        }
+        TOOL_COPY_FILE => {
+            if is_read_only {
+                (omni_read_only_denied_json(), false)
+            } else {
+                let from: &str = args
+                    .get(OMNI_KEY_FROM)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                let to: &str = args
+                    .get(OMNI_KEY_TO)
+                    .and_then(|v: &Value| v.as_str())
+                    .unwrap_or("");
+                let overwrite: bool = args
+                    .get(OMNI_KEY_OVERWRITE)
+                    .and_then(|v: &Value| v.as_bool())
+                    .unwrap_or(false);
+                match execute_copy_file_with_sandbox(&sandbox, &ws_root, from, to, overwrite) {
+                    Ok(copied) => {
+                        let payload: Value = omni_json_obj(vec![
+                            (OMNI_KEY_OK, Value::Bool(true)),
+                            (
+                                OMNI_KEY_FROM,
+                                Value::String(from.trim().trim_start_matches("./").to_string()),
+                            ),
+                            (
+                                OMNI_KEY_TO,
+                                Value::String(to.trim().trim_start_matches("./").to_string()),
+                            ),
+                            (OMNI_KEY_COPIED_BYTES, Value::from(copied)),
+                        ]);
+                        (
+                            to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                            true,
+                        )
+                    }
+                    Err(err) => (omni_error_json(&err), false),
+                }
+            }
+        }
+        TOOL_GIT_BRANCH => match execute_git_branch_with_sandbox(&sandbox, &ws_root) {
+            Ok((current, branches)) => {
+                let branch_vals: Vec<Value> = branches.into_iter().map(Value::String).collect();
+                let payload: Value = omni_json_obj(vec![
+                    (OMNI_KEY_OK, Value::Bool(true)),
+                    (OMNI_KEY_CURRENT, Value::String(current)),
+                    (OMNI_KEY_BRANCHES, Value::Array(branch_vals)),
+                ]);
+                (
+                    to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                    false,
+                )
+            }
+            Err(err) => (omni_error_json(&err), false),
+        },
+        TOOL_GIT_SHOW => {
+            let rev: &str = args
+                .get(OMNI_KEY_REV)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or(OMNI_GIT_DEFAULT_REV);
+            let effective_rev: &str = if rev.trim().is_empty() {
+                OMNI_GIT_DEFAULT_REV
+            } else {
+                rev.trim()
+            };
+            match execute_git_show_with_sandbox(&sandbox, &ws_root, effective_rev) {
+                Ok((output, truncated)) => {
+                    let payload: Value = omni_json_obj(vec![
+                        (OMNI_KEY_OK, Value::Bool(true)),
+                        (OMNI_KEY_REV, Value::String(effective_rev.to_string())),
+                        (OMNI_KEY_TRUNCATED, Value::Bool(truncated)),
+                        (OMNI_KEY_OUTPUT, Value::String(output)),
+                    ]);
+                    (
+                        to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
+                        false,
+                    )
+                }
+                Err(err) => (omni_error_json(&err), false),
+            }
+        }
+        TOOL_ASK_USER_QUESTION => {
+            let question: &str = args
+                .get(OMNI_KEY_QUESTION)
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
+            let options: &[Value] = args
+                .get(OMNI_KEY_OPTIONS)
+                .and_then(|v: &Value| v.as_array())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let multi_select: bool = args
+                .get(OMNI_KEY_MULTI_SELECT)
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false);
+            match execute_ask_user_question(question, options, multi_select) {
                 Ok(payload) => (
                     to_string(&payload).unwrap_or_else(|_| OMNI_EMPTY_JSON_OBJ.to_string()),
                     false,

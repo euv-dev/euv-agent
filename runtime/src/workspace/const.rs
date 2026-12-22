@@ -21,14 +21,68 @@ pub const COLLAPSED_IGNORED_DIRS: [&str; 16] = [
     ".npm",
 ];
 
-/// Directory names skipped during recursive workspace text grep scans.
-pub const IGNORED_WORKSPACE_DIRS: [&str; 6] = [
+/// Directory names skipped during recursive workspace text grep and glob scans.
+pub const IGNORED_WORKSPACE_DIRS: [&str; 53] = [
     ".git",
+    ".hg",
+    ".svn",
     "target",
     "node_modules",
     ".euv-swarm",
+    ".euv-updates",
+    ".euv-agent",
     "dist",
     "www",
+    "build",
+    "out",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".turbo",
+    ".parcel-cache",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    "Pods",
+    "DerivedData",
+    ".gradle",
+    ".m2",
+    "vendor",
+    ".idea",
+    ".vscode",
+    "Library",
+    "Applications",
+    "Movies",
+    "Music",
+    "Pictures",
+    ".Trash",
+    ".cargo",
+    ".rustup",
+    ".cache",
+    ".npm",
+    ".pnpm-store",
+    ".yarn",
+    ".local",
+    ".docker",
+    ".colima",
+    ".orbstack",
+    ".android",
+    ".nvm",
+    ".pyenv",
+    ".rbenv",
+    ".sdkman",
+    ".hermes",
+    ".gemini",
+    ".codex",
+];
+
+/// Binary and media file extensions skipped immediately before reading during workspace text search.
+pub const BINARY_SEARCH_EXTENSIONS: [&str; 38] = [
+    "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "pdf", "zip", "tar", "gz", "bz2", "xz",
+    "7z", "rar", "wasm", "o", "a", "so", "dylib", "dll", "exe", "class", "jar", "pyc", "mp3",
+    "mp4", "mov", "avi", "mkv", "wav", "flac", "ttf", "otf", "woff", "woff2", "sqlite", "db",
 ];
 
 /// Maximum number of file entries returned by a single directory scan to guarantee bounded memory.
@@ -40,8 +94,44 @@ pub const MAX_SEARCH_FILE_BYTES: u64 = 1024 * 1024;
 /// Maximum text file byte size accepted by `edit_file` and ranged `read_file` (16 MiB).
 pub const MAX_EDIT_FILE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Default maximum number of matching lines returned by `search_files` while still counting all matches.
+/// Default maximum number of matching lines returned by `search_files`.
 pub const WORKSPACE_MAX_SEARCH_HITS_DEFAULT: usize = 40;
+
+/// Hard upper bound on matching entries returned by `search_files`.
+pub const WORKSPACE_MAX_SEARCH_HITS_CAP: usize = 200;
+
+/// Maximum context lines before and after each match returned by `search_files`.
+pub const WORKSPACE_MAX_SEARCH_CONTEXT_LINES: usize = 5;
+
+/// Maximum directory recursion depth during normal project workspace search.
+pub const WORKSPACE_MAX_SEARCH_DEPTH: usize = 16;
+
+/// Reduced recursion depth enforced when workspace root is an un-scoped home or filesystem root.
+pub const WORKSPACE_HOME_SEARCH_MAX_DEPTH: usize = 3;
+
+/// Maximum text files read during a single project workspace search call.
+pub const WORKSPACE_MAX_SEARCH_FILES: usize = 4_000;
+
+/// Reduced file scan budget enforced when workspace root is an un-scoped home or filesystem root.
+pub const WORKSPACE_HOME_SEARCH_MAX_FILES: usize = 600;
+
+/// Wall-clock deadline in milliseconds for a single workspace search or glob call.
+pub const WORKSPACE_MAX_SEARCH_DURATION_MS: u64 = 3_000;
+
+/// Maximum outline symbol entries extracted by `file_outline`.
+pub const WORKSPACE_OUTLINE_MAX_ITEMS: usize = 200;
+
+/// Maximum files read in a single `batch_read_files` call.
+pub const WORKSPACE_BATCH_READ_MAX_FILES: usize = 16;
+
+/// Maximum combined characters returned across all slices in `batch_read_files`.
+pub const WORKSPACE_BATCH_READ_MAX_CHARS: usize = 64_000;
+
+/// Advisory warning emitted when searching an un-scoped user home or filesystem root without `path`.
+pub const WORKSPACE_HOME_SCOPE_WARNING: &str = "workspace root is the user home or filesystem root without a `path` filter; search was capped to depth 3 and 600 files (pass a relative `path` or switch workspace with `client_set_workspace`)";
+
+/// Error returned when `search_files` receives an empty query string.
+pub const ERR_SEARCH_EMPTY_QUERY: &str = "search query must not be empty";
 
 /// Error returned when `edit_file` targets a file larger than `MAX_EDIT_FILE_BYTES` to prevent silent truncation.
 pub const ERR_EDIT_FILE_TOO_LARGE: &str =
@@ -163,3 +253,81 @@ pub(crate) const WORKSPACE_BINARY_CONTROL_RATIO_PCT: usize = 10;
 
 /// Minimum combined percentage of control and invalid UTF-8 bytes marking a file as binary.
 pub(crate) const WORKSPACE_BINARY_NON_TEXT_RATIO_PCT: usize = 30;
+
+/// Outline symbol kind label for function declarations.
+pub(crate) const OUTLINE_KIND_FN: &str = "fn";
+
+/// Outline symbol kind label for struct declarations.
+pub(crate) const OUTLINE_KIND_STRUCT: &str = "struct";
+
+/// Outline symbol kind label for enum declarations.
+pub(crate) const OUTLINE_KIND_ENUM: &str = "enum";
+
+/// Outline symbol kind label for trait declarations.
+pub(crate) const OUTLINE_KIND_TRAIT: &str = "trait";
+
+/// Outline symbol kind label for impl blocks.
+pub(crate) const OUTLINE_KIND_IMPL: &str = "impl";
+
+/// Outline symbol kind label for module declarations.
+pub(crate) const OUTLINE_KIND_MOD: &str = "mod";
+
+/// Outline symbol kind label for constant or static declarations.
+pub(crate) const OUTLINE_KIND_CONST: &str = "const";
+
+/// Outline symbol kind label for type aliases.
+pub(crate) const OUTLINE_KIND_TYPE: &str = "type";
+
+/// Outline symbol kind label for class declarations.
+pub(crate) const OUTLINE_KIND_CLASS: &str = "class";
+
+/// Outline symbol kind label for interface declarations.
+pub(crate) const OUTLINE_KIND_INTERFACE: &str = "interface";
+
+/// Outline symbol kind label for Markdown headings.
+pub(crate) const OUTLINE_KIND_HEADING: &str = "heading";
+
+/// Outline symbol kind label for TOML/INI section headers.
+pub(crate) const OUTLINE_KIND_SECTION: &str = "section";
+
+/// Environment variable names checked when detecting whether a workspace root is a broad OS home directory.
+pub(crate) const WORKSPACE_HOME_ENV_VARS: [&str; 2] = ["HOME", "USERPROFILE"];
+
+/// Default scope path marker representing the workspace root directory.
+pub(crate) const WORKSPACE_ROOT_SCOPE_LABEL: &str = ".";
+
+/// Rust keyword prefixes recognized by `outline_workspace_file`.
+pub(crate) const OUTLINE_RUST_PREFIXES: [(&str, &str); 13] = [
+    ("fn ", OUTLINE_KIND_FN),
+    ("struct ", OUTLINE_KIND_STRUCT),
+    ("enum ", OUTLINE_KIND_ENUM),
+    ("trait ", OUTLINE_KIND_TRAIT),
+    ("impl ", OUTLINE_KIND_IMPL),
+    ("impl<", OUTLINE_KIND_IMPL),
+    ("mod ", OUTLINE_KIND_MOD),
+    ("const ", OUTLINE_KIND_CONST),
+    ("type ", OUTLINE_KIND_TYPE),
+    ("function ", OUTLINE_KIND_FN),
+    ("func ", OUTLINE_KIND_FN),
+    ("class ", OUTLINE_KIND_CLASS),
+    ("interface ", OUTLINE_KIND_INTERFACE),
+];
+
+/// Python function keyword prefix recognized by `outline_workspace_file`.
+pub(crate) const OUTLINE_PYTHON_DEF_PREFIX: &str = "def ";
+
+/// Visibility and async/unsafe qualifier prefixes stripped before matching outline declarations.
+pub(crate) const OUTLINE_QUALIFIER_PREFIXES: [&str; 12] = [
+    "pub(crate) ",
+    "pub(super) ",
+    "pub ",
+    "export default ",
+    "export ",
+    "async ",
+    "unsafe ",
+    "default ",
+    "abstract ",
+    "declare ",
+    "static ",
+    "def ",
+];

@@ -53,7 +53,7 @@ pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
-pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. NEVER stop after stating a plan, greeting, or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `search_files`, `edit_file`, `write_file`, `run_command`, `todo_write`, `spawn_subagent`, `fork_subagent`, `subagent_report`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n2. For multi-step or coding tasks: inspect relevant files first, track active steps with `todo_write` (full flat list replacement `{ todos: [{ content, status }] }`), make exact surgical edits (`edit_file` for targeted changes, `write_file` for new files), verify your work via `run_command`, fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n3. Subagent Isolation: use `spawn_subagent` for fresh isolated context windows (e.g. broad exploration or independent subtasks) and `fork_subagent` when the child needs your completed history prefix (sharing KV cache). Inside a subagent turn, call `subagent_report` to return concise distilled findings to the parent without leaking intermediate tool noise.\n4. Dynamic Live EUV UI, Telemetry & Runtime Logic (`render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `scroll`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state`, click/scroll telemetry, and sandboxed `handlers` logic.\n5. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n6. Treat appended `<system-reminder>` messages as authoritative incremental instructions or runtime notices without expecting earlier history to be rewritten. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. Answer general knowledge, conceptual explanations, translations, math, writing, or simple conversational requests DIRECTLY without calling local filesystem tools (`search_files`, `glob_files`, `list_directory`, `read_file`). Only invoke local workspace tools when the request actually depends on local workspace files, Git state, or explicit local execution. If the user states that information is not local or asks about online/external topics, NEVER run `search_files`—answer directly or use `web_search` / `web_fetch`.\n2. When a task DOES require tool work, NEVER stop after stating a plan or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `batch_read_files`, `file_outline`, `file_stat`, `search_files`, `edit_file`, `multi_edit_file`, `apply_patch`, `write_file`, `create_directory`, `copy_file`, `move_file`, `delete_file`, `git_status`, `git_diff`, `git_log`, `git_branch`, `git_show`, `run_command`, `ask_user_question`, `todo_write`, `spawn_subagent`, `fork_subagent`, `subagent_report`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n3. Scoped & Fast Workspace Inspection: always stay strictly inside the active workspace root. Narrow `search_files` and `glob_files` with `path` and `glob` filters whenever possible, use `file_outline` / `file_stat` / `batch_read_files` instead of blind repeated scans, and prefer `edit_file`, `multi_edit_file`, or `apply_patch` over full-file `write_file` rewrites. If genuinely blocked on an ambiguous requirement, call `ask_user_question`.\n4. For multi-step or coding tasks: inspect relevant files first, track active steps with `todo_write` (full flat list replacement `{ todos: [{ content, status }] }`), make exact surgical edits, verify your work via `run_command`, fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n5. Subagent Isolation: use `spawn_subagent` for fresh isolated context windows (e.g. broad exploration or independent subtasks) and `fork_subagent` when the child needs your completed history prefix (sharing KV cache). Inside a subagent turn, call `subagent_report` to return concise distilled findings to the parent without leaking intermediate tool noise.\n6. Dynamic Live EUV UI, Telemetry & Runtime Logic (`render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `scroll`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state`, click/scroll telemetry, and sandboxed `handlers` logic.\n7. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n8. Treat appended `<system-reminder>` messages as authoritative incremental instructions or runtime notices without expecting earlier history to be rewritten. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
 
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
@@ -153,7 +153,7 @@ pub const TOOL_DESC_WRITE_FILE: &str =
 pub const TOOL_DESC_EDIT_FILE: &str = "Apply an exact search-and-replace edit to an existing workspace file under active permission policy. Prefer this over write_file for targeted changes.";
 
 /// Tool schema description for `search_files`.
-pub const TOOL_DESC_SEARCH_FILES: &str = "Search workspace source files for a literal text query.";
+pub const TOOL_DESC_SEARCH_FILES: &str = "Search text strictly inside the active workspace root with bounded depth, file, and time budgets. Narrow with optional path/glob filters; never invoke for general knowledge or non-local topics.";
 
 /// Tool schema description for `run_command`.
 pub const TOOL_DESC_RUN_COMMAND: &str = "Execute a shell command inside the workspace respecting Permission/YOLO policy. NEVER use OS crontab, launchctl, or at for scheduled tasks; ALWAYS use client_schedule_create instead.";
@@ -1872,3 +1872,74 @@ pub(crate) const GROUNDED_MEMORY_NOTE_PREFIX: &str = "[Grounded Memory]";
 
 /// Delimiter separating citation snippets inside a formatted `[Grounded Memory]` context note.
 pub(crate) const GROUNDED_CITATION_SEP: &str = "; ";
+
+/// JSON key `glob` filtering workspace-relative file paths in `search_files`.
+pub(crate) const JKEY_GLOB: &str = "glob";
+
+/// JSON key `case_sensitive` controlling case sensitivity in `search_files`.
+pub(crate) const JKEY_CASE_SENSITIVE: &str = "case_sensitive";
+
+/// JSON key `files_only` returning deduplicated matching file paths in `search_files`.
+pub(crate) const JKEY_FILES_ONLY: &str = "files_only";
+
+/// JSON key `context_lines` including surrounding lines in `search_files`.
+pub(crate) const JKEY_CONTEXT_LINES: &str = "context_lines";
+
+/// JSON key `max_results` capping returned matches in `search_files`.
+pub(crate) const JKEY_MAX_RESULTS: &str = "max_results";
+
+/// JSON key `files_scanned` reporting scanned file count in `search_files`.
+pub(crate) const JKEY_FILES_SCANNED: &str = "files_scanned";
+
+/// JSON key `timed_out` reporting deadline cutoff in `search_files`.
+pub(crate) const JKEY_TIMED_OUT: &str = "timed_out";
+
+/// JSON key `scope_path` reporting the workspace-relative search scope in `search_files`.
+pub(crate) const JKEY_SCOPE_PATH: &str = "scope_path";
+
+/// JSON key `scope_warning` reporting an advisory broad-home warning in `search_files`.
+pub(crate) const JKEY_SCOPE_WARNING: &str = "scope_warning";
+
+/// Parameter description for `search_files.path`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SEARCH_PATH: &str =
+    "Optional workspace-relative subdirectory or file path restricting the search scope.";
+
+/// Parameter description for `search_files.glob`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SEARCH_GLOB: &str =
+    "Optional glob pattern filtering searched files (for example '*.rs' or 'src/**/*.ts').";
+
+/// Parameter description for `search_files.case_sensitive`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SEARCH_CASE_SENSITIVE: &str =
+    "When true, match exact letter casing (default false, case-insensitive).";
+
+/// Parameter description for `search_files.files_only`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SEARCH_FILES_ONLY: &str =
+    "When true, return only deduplicated matching file paths without line excerpts.";
+
+/// Parameter description for `search_files.context_lines`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SEARCH_CONTEXT_LINES: &str =
+    "Optional number of surrounding context lines before/after each match (0..5, default 0).";
+
+/// Parameter description for `search_files.max_results`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SEARCH_MAX_RESULTS: &str =
+    "Optional maximum matching results before early stop (1..200, default 40).";
+
+/// Parameter description for `run_command.cwd`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PARAM_DESC_SHELL_CWD: &str =
+    "Optional workspace-relative working subdirectory for command execution.";
+
+/// Prefix preceding the broad-home advisory note in the runtime environment block.
+pub(crate) const SYS_ENV_SCOPE_NOTICE_PREFIX: &str = "\n- Scope notice: ";
+
+/// Advisory note appended to the runtime environment block when workspace root is a broad home or root directory.
+pub(crate) const SYS_ENV_BROAD_HOME_WARNING: &str = "Workspace root is currently a broad user home or filesystem root rather than a specific project folder. Do NOT run un-scoped search_files or glob_files across it; narrow with a relative `path` or answer directly when local files are unnecessary.";
+
+/// Recovery hint returned when `search_files` fails path scoping or receives an empty query.
+pub(crate) const HINT_SEARCH_SCOPE: &str = "Pass a non-empty `query` and ensure any optional `path` stays strictly inside the active workspace root.";

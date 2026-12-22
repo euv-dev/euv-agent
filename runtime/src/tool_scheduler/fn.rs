@@ -138,7 +138,7 @@ pub(crate) fn classify_tool_call_for_schedule(
         Option<String>,
         Vec<ToolResourceAccess>,
     ) = match effective_tool.as_str() {
-        TOOL_READ_FILE => (
+        TOOL_READ_FILE | TOOL_FILE_OUTLINE | TOOL_FILE_STAT | TOOL_INSPECT_IMAGE => (
             ToolConcurrencyMode::ParallelRead,
             true,
             None,
@@ -147,7 +147,7 @@ pub(crate) fn classify_tool_call_for_schedule(
                 ResourceAccessKind::SharedRead,
             )],
         ),
-        TOOL_LIST_DIRECTORY | TOOL_SEARCH_FILES => (
+        TOOL_LIST_DIRECTORY | TOOL_SEARCH_FILES | TOOL_GLOB_FILES => (
             ToolConcurrencyMode::ParallelRead,
             true,
             None,
@@ -156,12 +156,60 @@ pub(crate) fn classify_tool_call_for_schedule(
                 ResourceAccessKind::SharedRead,
             )],
         ),
-        TOOL_EDIT_FILE | TOOL_WRITE_FILE => (
+        TOOL_BATCH_READ_FILES
+        | TOOL_GIT_STATUS
+        | TOOL_GIT_DIFF
+        | TOOL_GIT_LOG
+        | TOOL_GIT_BRANCH
+        | TOOL_GIT_SHOW => (ToolConcurrencyMode::ParallelRead, true, None, Vec::new()),
+        TOOL_EDIT_FILE
+        | TOOL_MULTI_EDIT_FILE
+        | TOOL_WRITE_FILE
+        | TOOL_CREATE_DIRECTORY
+        | TOOL_DELETE_FILE => (
             ToolConcurrencyMode::ResourceWrite,
             true,
             None,
             vec![ToolResourceAccess::new(
                 ToolResourceKey::FilePath(path_arg),
+                ResourceAccessKind::ExclusiveWrite,
+            )],
+        ),
+        TOOL_COPY_FILE | TOOL_MOVE_FILE => {
+            let from_arg: String = effective_args
+                .get(OMNI_KEY_FROM)
+                .and_then(Value::as_str)
+                .map(ToolResourceKey::normalize_path)
+                .unwrap_or_default();
+            let to_arg: String = effective_args
+                .get(OMNI_KEY_TO)
+                .and_then(Value::as_str)
+                .map(ToolResourceKey::normalize_path)
+                .unwrap_or_default();
+            let src_kind: ResourceAccessKind = if effective_tool.as_str() == TOOL_MOVE_FILE {
+                ResourceAccessKind::ExclusiveWrite
+            } else {
+                ResourceAccessKind::SharedRead
+            };
+            (
+                ToolConcurrencyMode::ResourceWrite,
+                true,
+                None,
+                vec![
+                    ToolResourceAccess::new(ToolResourceKey::FilePath(from_arg), src_kind),
+                    ToolResourceAccess::new(
+                        ToolResourceKey::FilePath(to_arg),
+                        ResourceAccessKind::ExclusiveWrite,
+                    ),
+                ],
+            )
+        }
+        TOOL_APPLY_PATCH | TOOL_ASK_USER_QUESTION => (
+            ToolConcurrencyMode::ExclusiveBarrier,
+            true,
+            None,
+            vec![ToolResourceAccess::new(
+                ToolResourceKey::GlobalBarrier,
                 ResourceAccessKind::ExclusiveWrite,
             )],
         ),

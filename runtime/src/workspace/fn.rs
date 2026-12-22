@@ -436,6 +436,305 @@ pub(crate) fn write_workspace_file_atomic(
     Ok((new_content.len(), diff))
 }
 
+/// Returns `true` when `canon_root` equals the OS user home directory or a filesystem root.
+///
+/// # Arguments
+///
+/// - `&Path` - Canonicalized workspace root path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when scanning without a subdirectory filter would traverse a broad home or root filesystem.
+#[must_use]
+pub(crate) fn is_workspace_root_broad_home(canon_root: &Path) -> bool {
+    if canon_root.parent().is_none() {
+        return true;
+    }
+    for env_key in WORKSPACE_HOME_ENV_VARS {
+        if let Ok(home_raw) = env::var(env_key) {
+            let trimmed: &str = home_raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let home_path: PathBuf = PathBuf::from(trimmed);
+            let canon_home: PathBuf = home_path.canonicalize().unwrap_or(home_path);
+            if canon_home == canon_root {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` when `path` carries a known binary or media file extension that should be skipped during text search.
+///
+/// # Arguments
+///
+/// - `&Path` - Candidate file path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the extension is in [`BINARY_SEARCH_EXTENSIONS`].
+#[must_use]
+fn is_binary_search_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|val: &OsStr| val.to_str()) else {
+        return false;
+    };
+    let lower: String = ext.to_ascii_lowercase();
+    BINARY_SEARCH_EXTENSIONS.contains(&lower.as_str())
+}
+
+/// Returns `true` when `rel_path` satisfies the optional glob filter (matching full relative path or basename when pattern has no `/`).
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional glob filter string.
+/// - `&str` - Workspace-relative `/`-normalized file path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when no glob is supplied or `rel_path` matches it.
+#[must_use]
+fn matches_optional_search_glob(glob_opt: Option<&str>, rel_path: &str) -> bool {
+    let Some(raw_pat) = glob_opt.map(str::trim).filter(|s: &&str| !s.is_empty()) else {
+        return true;
+    };
+    if raw_pat.contains('/') {
+        glob_pattern_matches(raw_pat, rel_path)
+    } else {
+        let base_name: &str = rel_path.rsplit('/').next().unwrap_or(rel_path);
+        glob_pattern_matches(raw_pat, base_name) || glob_pattern_matches(raw_pat, rel_path)
+    }
+}
+
+/// Searches workspace text files with strict workspace containment, optional relative path and glob filters, binary skipping, early-stop caps, and a wall-clock deadline.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&WorkspaceSearchOptions` - Scoped search parameters.
+///
+/// # Returns
+///
+/// - `Result<WorkspaceSearchOutcome, String>` - Bounded search matches, telemetry, and optional scope warning.
+pub(crate) fn search_workspace_text_scoped(
+    workspace_root: &Path,
+    options: &WorkspaceSearchOptions,
+) -> Result<WorkspaceSearchOutcome, String> {
+    let raw_query: &str = options.get_query().trim();
+    if raw_query.is_empty() {
+        return Err(ERR_SEARCH_EMPTY_QUERY.to_string());
+    }
+    let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
+        .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
+    let rel_scope_raw: &str = options.try_get_rel_path().map(str::trim).unwrap_or("");
+    let scan_target: PathBuf =
+        if rel_scope_raw.is_empty() || rel_scope_raw == WORKSPACE_ROOT_SCOPE_LABEL {
+            canon_root.clone()
+        } else {
+            let resolved: PathBuf = resolve_workspace_path(&canon_root, rel_scope_raw)?;
+            if !resolved.exists() {
+                return Err(ERR_PATH_NOT_FOUND.to_string());
+            }
+            resolved
+        };
+    let broad_home_unscoped: bool =
+        is_workspace_root_broad_home(&canon_root) && scan_target == canon_root;
+    let max_depth: usize = if broad_home_unscoped {
+        WORKSPACE_HOME_SEARCH_MAX_DEPTH
+    } else {
+        WORKSPACE_MAX_SEARCH_DEPTH
+    };
+    let max_files: usize = if broad_home_unscoped {
+        WORKSPACE_HOME_SEARCH_MAX_FILES
+    } else {
+        WORKSPACE_MAX_SEARCH_FILES
+    };
+    let max_hits: usize = if options.get_max_hits() == 0 {
+        WORKSPACE_MAX_SEARCH_HITS_DEFAULT
+    } else {
+        options.get_max_hits().min(WORKSPACE_MAX_SEARCH_HITS_CAP)
+    };
+    let count_cap: usize = if broad_home_unscoped {
+        max_hits.saturating_add(1)
+    } else {
+        max_hits
+            .saturating_mul(10)
+            .min(1_000)
+            .max(max_hits.saturating_add(1))
+    };
+    let context_lines: usize = options
+        .get_context_lines()
+        .min(WORKSPACE_MAX_SEARCH_CONTEXT_LINES);
+    let needle: String = if options.get_case_sensitive() {
+        raw_query.to_string()
+    } else {
+        raw_query.to_ascii_lowercase()
+    };
+    let mut hits: Vec<String> = Vec::new();
+    let mut total_matches: usize = 0;
+    let mut files_scanned: usize = 0;
+    let mut budget_hit: bool = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut timed_out: bool = false;
+    #[cfg(target_arch = "wasm32")]
+    let timed_out: bool = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    let started: Instant = Instant::now();
+    #[cfg(not(target_arch = "wasm32"))]
+    let deadline: Duration = Duration::from_millis(WORKSPACE_MAX_SEARCH_DURATION_MS);
+    let glob_opt: Option<&str> = options.try_get_glob();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(scan_target.clone(), 0)];
+    while let Some((current, depth)) = stack.pop() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if started.elapsed() >= deadline {
+            timed_out = true;
+            budget_hit = true;
+            break;
+        }
+        if hits.len() >= max_hits || files_scanned >= max_files {
+            budget_hit = true;
+            break;
+        }
+        if !is_path_within_canon_root(&canon_root, &current) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&current) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if depth >= max_depth {
+                budget_hit = true;
+                continue;
+            }
+            let Ok(read_dir) = fs::read_dir(&current) else {
+                continue;
+            };
+            let mut children: Vec<PathBuf> = read_dir
+                .filter_map(|entry: Result<DirEntry, io::Error>| entry.ok())
+                .map(|entry: DirEntry| entry.path())
+                .collect();
+            children.sort();
+            for child in children.into_iter().rev() {
+                let child_name: &str = child
+                    .file_name()
+                    .and_then(|val: &OsStr| val.to_str())
+                    .unwrap_or("");
+                if IGNORED_WORKSPACE_DIRS.contains(&child_name) {
+                    continue;
+                }
+                if broad_home_unscoped && child_name.starts_with('.') {
+                    continue;
+                }
+                stack.push((child, depth + 1));
+            }
+            continue;
+        }
+        if !meta.is_file()
+            || meta.len() > MAX_SEARCH_FILE_BYTES
+            || is_binary_search_extension(&current)
+        {
+            continue;
+        }
+        let rel: String = current
+            .strip_prefix(&canon_root)
+            .ok()
+            .map(|val: &Path| val.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        if rel.is_empty() || !matches_optional_search_glob(glob_opt, &rel) {
+            continue;
+        }
+        files_scanned = files_scanned.saturating_add(1);
+        let Ok(raw_bytes) = fs::read(&current) else {
+            continue;
+        };
+        if is_likely_binary_bytes(&raw_bytes, false) {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(raw_bytes) else {
+            continue;
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            let is_match: bool = if options.get_case_sensitive() {
+                line.contains(&needle)
+            } else {
+                line.to_ascii_lowercase().contains(&needle)
+            };
+            if !is_match {
+                continue;
+            }
+            if options.get_files_only() {
+                total_matches = total_matches.saturating_add(1);
+                if hits.len() < max_hits {
+                    hits.push(rel.clone());
+                } else {
+                    budget_hit = true;
+                }
+                break;
+            }
+            total_matches = total_matches.saturating_add(1);
+            if hits.len() < max_hits {
+                if context_lines == 0 {
+                    hits.push(format!("{rel}:{}: {}", idx + 1, line.trim()));
+                } else {
+                    let start: usize = idx.saturating_sub(context_lines);
+                    let end: usize = (idx + context_lines + 1).min(lines.len());
+                    let mut block: String = String::new();
+                    for (line_idx, ctx_line) in lines.iter().enumerate().take(end).skip(start) {
+                        let sep: char = if line_idx == idx { ':' } else { '-' };
+                        if !block.is_empty() {
+                            block.push('\n');
+                        }
+                        block.push_str(&format!(
+                            "{rel}{sep}{}{sep} {}",
+                            line_idx + 1,
+                            ctx_line.trim()
+                        ));
+                    }
+                    hits.push(block);
+                }
+            } else {
+                budget_hit = true;
+                if total_matches >= count_cap {
+                    break;
+                }
+            }
+        }
+        if total_matches >= count_cap {
+            budget_hit = true;
+            break;
+        }
+    }
+    let scope_path: String = if scan_target == canon_root {
+        WORKSPACE_ROOT_SCOPE_LABEL.to_string()
+    } else {
+        scan_target
+            .strip_prefix(&canon_root)
+            .ok()
+            .map(|p: &Path| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| WORKSPACE_ROOT_SCOPE_LABEL.to_string())
+    };
+    let scope_warning: Option<String> = if broad_home_unscoped {
+        Some(WORKSPACE_HOME_SCOPE_WARNING.to_string())
+    } else {
+        None
+    };
+    let truncated: bool = budget_hit || total_matches > hits.len();
+    Ok(WorkspaceSearchOutcome {
+        matches: hits,
+        total_matches,
+        files_scanned,
+        truncated,
+        timed_out,
+        scope_path,
+        scope_warning,
+    })
+}
+
 /// Searches workspace text files for case-insensitive occurrences of `query` up to `max_hits`.
 ///
 /// # Arguments
@@ -479,80 +778,330 @@ pub(crate) fn search_workspace_text_counted(
     }
     let canon_root: PathBuf = canonicalize_with_leaf(workspace_root, Path::new(""))
         .map_err(|_: String| ERR_PATH_OUTSIDE_WORKSPACE.to_string())?;
+    let broad_home: bool = is_workspace_root_broad_home(&canon_root);
+    let max_depth: usize = if broad_home {
+        WORKSPACE_HOME_SEARCH_MAX_DEPTH
+    } else {
+        WORKSPACE_MAX_SEARCH_DEPTH
+    };
+    let max_files: usize = if broad_home {
+        WORKSPACE_HOME_SEARCH_MAX_FILES
+    } else {
+        WORKSPACE_MAX_SEARCH_FILES
+    };
     let mut hits: Vec<String> = Vec::new();
     let mut total_matches: usize = 0;
+    let mut files_scanned: usize = 0;
+    let mut budget_hit: bool = false;
     let cap: usize = max_hits.max(1);
-    search_dir_recursive(
-        &canon_root,
-        &canon_root,
-        &needle,
-        cap,
-        &mut hits,
-        &mut total_matches,
-    );
-    let truncated: bool = total_matches > hits.len();
-    Ok((hits, total_matches, truncated))
-}
-
-/// Recursive helper scanning source files for `needle` while skipping ignored directories, counting every matching line even after `max_hits` entries are collected.
-///
-/// # Arguments
-///
-/// - `&Path` - Workspace root for relative path formatting.
-/// - `&Path` - Current directory being traversed.
-/// - `&str` - Lowercase search needle.
-/// - `usize` - Maximum hits retained in `hits`.
-/// - `&mut Vec<String>` - Output accumulator for formatted hits.
-/// - `&mut usize` - Cumulative counter of all matching lines across scanned files.
-fn search_dir_recursive(
-    workspace_root: &Path,
-    dir: &Path,
-    needle: &str,
-    max_hits: usize,
-    hits: &mut Vec<String>,
-    total_matches: &mut usize,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut sorted_paths: Vec<PathBuf> = entries
-        .filter_map(|entry: Result<DirEntry, io::Error>| entry.ok())
-        .map(|entry: DirEntry| entry.path())
-        .collect();
-    sorted_paths.sort();
-    for path in sorted_paths.into_iter() {
-        let name: String = path
-            .file_name()
-            .and_then(|val: &OsStr| val.to_str())
-            .unwrap_or_default()
-            .to_string();
-        if IGNORED_WORKSPACE_DIRS.contains(&name.as_str()) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let started: Instant = Instant::now();
+    #[cfg(not(target_arch = "wasm32"))]
+    let deadline: Duration = Duration::from_millis(WORKSPACE_MAX_SEARCH_DURATION_MS);
+    let mut stack: Vec<(PathBuf, usize)> = vec![(canon_root.clone(), 0)];
+    while let Some((current, depth)) = stack.pop() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if started.elapsed() >= deadline {
+            budget_hit = true;
+            break;
+        }
+        if files_scanned >= max_files {
+            budget_hit = true;
+            break;
+        }
+        if !is_path_within_canon_root(&canon_root, &current) {
             continue;
         }
-        if !is_path_within_canon_root(workspace_root, &path) {
+        let Ok(meta) = fs::symlink_metadata(&current) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
             continue;
         }
-        if path.is_dir() {
-            search_dir_recursive(workspace_root, &path, needle, max_hits, hits, total_matches);
-        } else if let Ok(meta) = fs::metadata(&path)
-            && meta.len() <= MAX_SEARCH_FILE_BYTES
-            && let Ok(text) = fs::read_to_string(&path)
+        if meta.is_dir() {
+            if depth >= max_depth {
+                budget_hit = true;
+                continue;
+            }
+            let Ok(read_dir) = fs::read_dir(&current) else {
+                continue;
+            };
+            let mut children: Vec<PathBuf> = read_dir
+                .filter_map(|entry: Result<DirEntry, io::Error>| entry.ok())
+                .map(|entry: DirEntry| entry.path())
+                .collect();
+            children.sort();
+            for child in children.into_iter().rev() {
+                let child_name: &str = child
+                    .file_name()
+                    .and_then(|val: &OsStr| val.to_str())
+                    .unwrap_or("");
+                if IGNORED_WORKSPACE_DIRS.contains(&child_name) {
+                    continue;
+                }
+                if broad_home && child_name.starts_with('.') {
+                    continue;
+                }
+                stack.push((child, depth + 1));
+            }
+            continue;
+        }
+        if !meta.is_file()
+            || meta.len() > MAX_SEARCH_FILE_BYTES
+            || is_binary_search_extension(&current)
         {
-            let rel: String = path
-                .strip_prefix(workspace_root)
-                .ok()
-                .map(|val: &Path| val.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|| name.clone());
-            for (idx, line) in text.lines().enumerate() {
-                if line.to_ascii_lowercase().contains(needle) {
-                    *total_matches = total_matches.saturating_add(1);
-                    if hits.len() < max_hits {
-                        hits.push(format!("{rel}:{}: {}", idx + 1, line.trim()));
-                    }
+            continue;
+        }
+        files_scanned = files_scanned.saturating_add(1);
+        let Ok(raw_bytes) = fs::read(&current) else {
+            continue;
+        };
+        if is_likely_binary_bytes(&raw_bytes, false) {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(raw_bytes) else {
+            continue;
+        };
+        let rel: String = current
+            .strip_prefix(&canon_root)
+            .ok()
+            .map(|val: &Path| val.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        for (idx, line) in text.lines().enumerate() {
+            if line.to_ascii_lowercase().contains(&needle) {
+                total_matches = total_matches.saturating_add(1);
+                if hits.len() < cap {
+                    hits.push(format!("{rel}:{}: {}", idx + 1, line.trim()));
                 }
             }
         }
     }
+    let truncated: bool = budget_hit || total_matches > hits.len();
+    Ok((hits, total_matches, truncated))
+}
+
+/// Inspects metadata for a workspace-relative path without exposing files outside `workspace_root`.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative path to inspect.
+///
+/// # Returns
+///
+/// - `Result<WorkspaceFileStat, String>` - Structured metadata snapshot or boundary error.
+pub(crate) fn stat_workspace_path(
+    workspace_root: &Path,
+    rel_path: &str,
+) -> Result<WorkspaceFileStat, String> {
+    let resolved: PathBuf = resolve_workspace_path(workspace_root, rel_path)?;
+    let norm_rel: String = rel_path.trim().trim_start_matches("./").replace('\\', "/");
+    let display_rel: String = if norm_rel.is_empty() {
+        WORKSPACE_ROOT_SCOPE_LABEL.to_string()
+    } else {
+        norm_rel
+    };
+    if !resolved.exists() {
+        return Ok(WorkspaceFileStat {
+            path: display_rel,
+            exists: false,
+            is_file: false,
+            is_dir: false,
+            byte_len: 0,
+            line_count: 0,
+            is_binary: false,
+            language: LANG_TEXT.to_string(),
+            readonly: false,
+            modified_unix_secs: 0,
+        });
+    }
+    let meta: Metadata =
+        fs::metadata(&resolved).map_err(|err: io::Error| format!("metadata error: {err}"))?;
+    let is_file: bool = meta.is_file();
+    let is_dir: bool = meta.is_dir();
+    let byte_len: u64 = if is_file { meta.len() } else { 0 };
+    let readonly: bool = meta.permissions().readonly();
+    #[cfg(not(target_arch = "wasm32"))]
+    let modified_unix_secs: u64 = meta
+        .modified()
+        .ok()
+        .and_then(|t: SystemTime| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d: Duration| d.as_secs())
+        .unwrap_or(0);
+    #[cfg(target_arch = "wasm32")]
+    let modified_unix_secs: u64 = 0;
+    let language: String = if is_file {
+        detect_code_language(&display_rel).to_string()
+    } else {
+        LANG_TEXT.to_string()
+    };
+    let mut is_binary: bool = false;
+    let mut line_count: usize = 0;
+    if is_file && byte_len <= MAX_SEARCH_FILE_BYTES {
+        if let Ok(bytes) = fs::read(&resolved) {
+            is_binary = is_likely_binary_bytes(&bytes, false);
+            if !is_binary && let Ok(text) = String::from_utf8(bytes) {
+                line_count = text.lines().count();
+            }
+        }
+    } else if is_file {
+        is_binary = is_binary_search_extension(&resolved);
+    }
+    Ok(WorkspaceFileStat {
+        path: display_rel,
+        exists: true,
+        is_file,
+        is_dir,
+        byte_len,
+        line_count,
+        is_binary,
+        language,
+        readonly,
+        modified_unix_secs,
+    })
+}
+
+/// Extracts top-level structural symbols and section headings from a workspace source file.
+///
+/// # Arguments
+///
+/// - `&Path` - Workspace root directory.
+/// - `&str` - Workspace-relative file path.
+/// - `usize` - Maximum outline items retained (`0` defaults to [`WORKSPACE_OUTLINE_MAX_ITEMS`]).
+///
+/// # Returns
+///
+/// - `Result<Vec<WorkspaceOutlineEntry>, String>` - Ordered symbol/heading outline entries or error.
+pub(crate) fn outline_workspace_file(
+    workspace_root: &Path,
+    rel_path: &str,
+    max_items: usize,
+) -> Result<Vec<WorkspaceOutlineEntry>, String> {
+    let preview: FilePreviewPayload =
+        read_workspace_file(workspace_root, rel_path, MAX_SEARCH_FILE_BYTES as usize)?;
+    let cap: usize = if max_items == 0 {
+        WORKSPACE_OUTLINE_MAX_ITEMS
+    } else {
+        max_items.min(WORKSPACE_OUTLINE_MAX_ITEMS)
+    };
+    let language: &str = preview.get_language().as_str();
+    let mut out: Vec<WorkspaceOutlineEntry> = Vec::new();
+    for (idx, raw_line) in preview.get_content().lines().enumerate() {
+        if out.len() >= cap {
+            break;
+        }
+        let trimmed: &str = raw_line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if language == LANG_MARKDOWN {
+            if trimmed.starts_with('#') {
+                let heading: &str = trimmed.trim_start_matches('#').trim();
+                if !heading.is_empty() {
+                    out.push(WorkspaceOutlineEntry {
+                        kind: OUTLINE_KIND_HEADING.to_string(),
+                        name: heading.to_string(),
+                        line: idx + 1,
+                    });
+                }
+            }
+            continue;
+        }
+        if language == LANG_TOML {
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                let sec: &str = trimmed.trim_matches(|c: char| c == '[' || c == ']').trim();
+                if !sec.is_empty() {
+                    out.push(WorkspaceOutlineEntry {
+                        kind: OUTLINE_KIND_SECTION.to_string(),
+                        name: sec.to_string(),
+                        line: idx + 1,
+                    });
+                }
+            }
+            continue;
+        }
+        if let Some((kind, name)) = extract_code_outline_symbol(trimmed) {
+            out.push(WorkspaceOutlineEntry {
+                kind: kind.to_string(),
+                name,
+                line: idx + 1,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Extracts a `(kind, name)` pair from a trimmed source line when it declares a symbol.
+///
+/// # Arguments
+///
+/// - `&str` - Left-trimmed source code line.
+///
+/// # Returns
+///
+/// - `Option<(&'static str, String)>` - Detected symbol kind and identifier when matched.
+#[must_use]
+fn extract_code_outline_symbol(trimmed: &str) -> Option<(&'static str, String)> {
+    let mut rest: &str = trimmed;
+    loop {
+        let mut stripped: bool = false;
+        for prefix in OUTLINE_QUALIFIER_PREFIXES {
+            if let Some(next) = rest.strip_prefix(prefix) {
+                if prefix == OUTLINE_PYTHON_DEF_PREFIX {
+                    let sym: String = take_outline_ident(next);
+                    if !sym.is_empty() {
+                        return Some((OUTLINE_KIND_FN, sym));
+                    }
+                    return None;
+                }
+                rest = next.trim_start();
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    for (kw, kind) in OUTLINE_RUST_PREFIXES {
+        if let Some(after) = rest.strip_prefix(kw) {
+            let sym: String = if kind == OUTLINE_KIND_IMPL {
+                after
+                    .split('{')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(80)
+                    .collect()
+            } else {
+                take_outline_ident(after)
+            };
+            if !sym.is_empty() {
+                return Some((kind, sym));
+            }
+            return None;
+        }
+    }
+    None
+}
+
+/// Extracts the leading identifier token from a declaration tail string.
+///
+/// # Arguments
+///
+/// - `&str` - Declaration substring immediately following a keyword.
+///
+/// # Returns
+///
+/// - `String` - Leading identifier characters or empty string.
+#[must_use]
+fn take_outline_ident(input: &str) -> String {
+    let trimmed: &str = input.trim_start();
+    let body: &str = trimmed.strip_prefix("r#").unwrap_or(trimmed);
+    body.chars()
+        .take_while(|c: &char| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
 }
 
 /// Reads the committed `HEAD` revision of `rel_path` inside `workspace_root` for read-only Git diff inspection.

@@ -644,10 +644,17 @@ pub(crate) fn build_static_system_environment_block(engine: &AgentRuntimeEngine)
         let detected_shell: String = "sh".to_string();
         (detected_shell, SYS_ENV_SHELL_GUIDANCE_POSIX, "/")
     };
-    format!(
+    let canon_ws: PathBuf = canonicalize_with_leaf(&engine.workspace_root(), Path::new(""))
+        .unwrap_or_else(|_: String| engine.workspace_root());
+    let mut block: String = format!(
         "{SYS_ENV_BLOCK_HEADER}\n- Host OS: {host_os} ({host_arch})\n- Device platform: {}\n- Default shell: {shell_name} ({shell_guidance})\n- Path separator: {path_sep}\n- Workspace root: {ws_root}",
         platform.display_label(),
-    )
+    );
+    if is_workspace_root_broad_home(&canon_ws) {
+        block.push_str(SYS_ENV_SCOPE_NOTICE_PREFIX);
+        block.push_str(SYS_ENV_BROAD_HOME_WARNING);
+    }
+    block
 }
 
 /// Composes `(primary_system, context_system, env_block)` from `engine` and an explicit [`ProgressiveContextState`] without performing a redundant filesystem scan.
@@ -2196,13 +2203,36 @@ pub(crate) fn build_agent_tool_schemas() -> Vec<Value> {
         build_tool_schema(
             TOOL_SEARCH_FILES,
             TOOL_DESC_SEARCH_FILES,
-            vec![(JKEY_QUERY, JVAL_STRING, PARAM_DESC_SEARCH_QUERY)],
+            vec![
+                (JKEY_QUERY, JVAL_STRING, PARAM_DESC_SEARCH_QUERY),
+                (JKEY_PATH, JVAL_STRING, PARAM_DESC_SEARCH_PATH),
+                (JKEY_GLOB, JVAL_STRING, PARAM_DESC_SEARCH_GLOB),
+                (
+                    JKEY_CASE_SENSITIVE,
+                    JVAL_BOOLEAN,
+                    PARAM_DESC_SEARCH_CASE_SENSITIVE,
+                ),
+                (JKEY_FILES_ONLY, JVAL_BOOLEAN, PARAM_DESC_SEARCH_FILES_ONLY),
+                (
+                    JKEY_CONTEXT_LINES,
+                    JVAL_INTEGER,
+                    PARAM_DESC_SEARCH_CONTEXT_LINES,
+                ),
+                (
+                    JKEY_MAX_RESULTS,
+                    JVAL_INTEGER,
+                    PARAM_DESC_SEARCH_MAX_RESULTS,
+                ),
+            ],
             &[JKEY_QUERY],
         ),
         build_tool_schema(
             TOOL_RUN_COMMAND,
             TOOL_DESC_RUN_COMMAND,
-            vec![(JKEY_COMMAND, JVAL_STRING, PARAM_DESC_SHELL_COMMAND)],
+            vec![
+                (JKEY_COMMAND, JVAL_STRING, PARAM_DESC_SHELL_COMMAND),
+                (JKEY_CWD, JVAL_STRING, PARAM_DESC_SHELL_CWD),
+            ],
             &[JKEY_COMMAND],
         ),
         build_tool_schema(
@@ -2779,8 +2809,15 @@ pub(crate) fn is_workspace_path_tool(tool_name: &str) -> bool {
         TOOL_LIST_DIRECTORY,
         TOOL_READ_FILE,
         TOOL_EDIT_FILE,
+        TOOL_MULTI_EDIT_FILE,
         TOOL_WRITE_FILE,
         TOOL_SEARCH_FILES,
+        TOOL_GLOB_FILES,
+        TOOL_FILE_OUTLINE,
+        TOOL_FILE_STAT,
+        TOOL_CREATE_DIRECTORY,
+        TOOL_DELETE_FILE,
+        TOOL_INSPECT_IMAGE,
     ]
     .contains(&tool_name)
 }
@@ -3603,25 +3640,88 @@ pub(crate) fn execute_agent_tool_call(
                 .and_then(|v: &Value| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let rel_path: Option<String> = args
+                .get(JKEY_PATH)
+                .and_then(|v: &Value| v.as_str())
+                .map(str::trim)
+                .filter(|s: &&str| !s.is_empty())
+                .map(str::to_string);
+            let glob: Option<String> = args
+                .get(JKEY_GLOB)
+                .and_then(|v: &Value| v.as_str())
+                .map(str::trim)
+                .filter(|s: &&str| !s.is_empty())
+                .map(str::to_string);
+            let case_sensitive: bool = args
+                .get(JKEY_CASE_SENSITIVE)
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false);
+            let files_only: bool = args
+                .get(JKEY_FILES_ONLY)
+                .and_then(|v: &Value| v.as_bool())
+                .unwrap_or(false);
+            let context_lines: usize = args
+                .get(JKEY_CONTEXT_LINES)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(0);
+            let max_hits: usize = args
+                .get(JKEY_MAX_RESULTS)
+                .and_then(|v: &Value| v.as_u64())
+                .map(|n: u64| n as usize)
+                .unwrap_or(WORKSPACE_MAX_SEARCH_HITS_DEFAULT);
+            let opts: WorkspaceSearchOptions = WorkspaceSearchOptions {
+                query,
+                rel_path,
+                glob,
+                case_sensitive,
+                files_only,
+                context_lines,
+                max_hits,
+            };
             let ws_root: String = engine.device_info().get_workspace_root().clone();
-            let (hits, total_matches, truncated): (Vec<String>, usize, bool) =
-                search_workspace_text_counted(
-                    Path::new(&ws_root),
-                    &query,
-                    WORKSPACE_MAX_SEARCH_HITS_DEFAULT,
-                )
-                .unwrap_or_else(|_| (Vec::new(), 0, false));
-            let match_vals: Vec<Value> = hits.into_iter().map(Value::String).collect();
-            let payload: Value = json_obj(vec![
-                (JKEY_MATCHES, Value::Array(match_vals)),
-                (JKEY_TOTAL_MATCHES, Value::from(total_matches)),
-                (JKEY_TRUNCATED, Value::Bool(truncated)),
-            ]);
-            return (
-                to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
-                false,
-                None,
-            );
+            match search_workspace_text_scoped(Path::new(&ws_root), &opts) {
+                Ok(outcome) => {
+                    let match_vals: Vec<Value> = outcome
+                        .get_matches()
+                        .iter()
+                        .cloned()
+                        .map(Value::String)
+                        .collect();
+                    let mut fields: Vec<(&str, Value)> = vec![
+                        (JKEY_MATCHES, Value::Array(match_vals)),
+                        (JKEY_TOTAL_MATCHES, Value::from(outcome.get_total_matches())),
+                        (JKEY_FILES_SCANNED, Value::from(outcome.get_files_scanned())),
+                        (JKEY_TRUNCATED, Value::Bool(outcome.get_truncated())),
+                        (JKEY_TIMED_OUT, Value::Bool(outcome.get_timed_out())),
+                        (
+                            JKEY_SCOPE_PATH,
+                            Value::String(outcome.get_scope_path().clone()),
+                        ),
+                    ];
+                    if let Some(warning) = outcome.try_get_scope_warning() {
+                        fields.push((JKEY_SCOPE_WARNING, Value::String(warning.to_string())));
+                    }
+                    let payload: Value = json_obj(fields);
+                    return (
+                        to_string(&payload).unwrap_or_else(|_| EMPTY_JSON_OBJ.to_string()),
+                        false,
+                        None,
+                    );
+                }
+                Err(err) => {
+                    return (
+                        format_tool_error_with_hint(
+                            TOOL_SEARCH_FILES,
+                            RPC_ERR_BAD_REQUEST,
+                            &err,
+                            HINT_SEARCH_SCOPE,
+                        ),
+                        false,
+                        None,
+                    );
+                }
+            }
         }
         TOOL_RUN_COMMAND => {
             let command: String = args
@@ -3629,9 +3729,15 @@ pub(crate) fn execute_agent_tool_call(
                 .and_then(|v: &Value| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let cwd: Option<String> = args
+                .get(JKEY_CWD)
+                .and_then(|v: &Value| v.as_str())
+                .map(str::trim)
+                .filter(|s: &&str| !s.is_empty())
+                .map(str::to_string);
             engine.dispatch_rpc(AgentRpcRequest::ExecuteCommand {
                 command,
-                cwd: None,
+                cwd,
                 harness: AgentHarnessKind::Native,
                 origin_device: origin,
             })

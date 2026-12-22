@@ -477,8 +477,10 @@ impl ToolFailureAdvisor {
             return (Some(pivot), true);
         }
         let coaching: &str = match tool_name {
-            TOOL_EDIT_FILE => COACH_EDIT_FILE,
-            TOOL_READ_FILE => COACH_READ_FILE,
+            TOOL_EDIT_FILE | TOOL_MULTI_EDIT_FILE | TOOL_APPLY_PATCH => COACH_EDIT_FILE,
+            TOOL_READ_FILE | TOOL_BATCH_READ_FILES | TOOL_FILE_OUTLINE | TOOL_FILE_STAT => {
+                COACH_READ_FILE
+            }
             TOOL_WRITE_FILE => COACH_WRITE_FILE,
             TOOL_RUN_COMMAND => COACH_RUN_COMMAND,
             TOOL_SEARCH_FILES => COACH_SEARCH_FILES,
