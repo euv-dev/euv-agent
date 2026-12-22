@@ -1,35 +1,98 @@
 use super::*;
 
-/// Tunes symmetric chat bubble horizontal padding on ultra-narrow (`< 360px`) mobile viewports without clipping or truncating any text.
+/// Reads the current scene root layout width in logical pixels.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Active scene tree reference.
+///
+/// # Returns
+///
+/// - `f32` - Root viewport width in logical pixels (`0.0` before first layout pass).
+#[must_use]
+fn current_scene_root_width(tree: &SceneTree) -> f32 {
+    tree.get_node(tree.get_root())
+        .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_width())
+        .unwrap_or(0.0)
+}
+
+/// Computes symmetric or ultra-narrow `(left_gutter, right_gutter)` horizontal insets so chat bubbles align on the exact same vertical line as the author name without hugging the avatar or edges.
+///
+/// # Arguments
+///
+/// - `f32` - Active scene root width in logical pixels (`0.0` before first layout pass).
+/// - `bool` - `true` for right-aligned user messages, `false` for left-aligned assistant/system messages.
+///
+/// # Returns
+///
+/// - `(f32, f32)` - `(left_gutter, right_gutter)` padding values in logical pixels.
+#[must_use]
+fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
+    if root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX {
+        if is_user {
+            (
+                CHAT_MSG_NARROW_OPPOSITE_GUTTER_PX,
+                CHAT_MSG_AVATAR_GUTTER_PX,
+            )
+        } else {
+            (
+                CHAT_MSG_AVATAR_GUTTER_PX,
+                CHAT_MSG_NARROW_OPPOSITE_GUTTER_PX,
+            )
+        }
+    } else {
+        (CHAT_MSG_AVATAR_GUTTER_PX, CHAT_MSG_AVATAR_GUTTER_PX)
+    }
+}
+
+/// Wraps the bubble child of a mounted `EuvChatMessage` inside a padded alignment container so both left (assistant/system) and right (user) message edges align vertically with the author name and keep clear spacing from the avatar.
 ///
 /// # Arguments
 ///
 /// - `NodeId` - Root node returned by `EuvChatMessage::mount`.
-fn adapt_ultra_narrow_chat_bubble(msg_root: NodeId) {
+/// - `ChatRole` - Message role controlling left vs. right alignment.
+fn align_chat_message_bubble_with_author(msg_root: NodeId, role: ChatRole) {
+    let is_user: bool = role == ChatRole::User;
     let ctx: Context = Context::current();
+    let (root_w, bubble_opt): (f32, Option<NodeId>) = ctx.get_scene().with_read(
+        |tree: &SceneTree| -> (f32, Option<NodeId>) {
+            (
+                current_scene_root_width(tree),
+                tree.children_iter(msg_root).nth(1),
+            )
+        },
+        (0.0, None),
+    );
+    let Some(bubble_id) = bubble_opt else {
+        return;
+    };
+    let is_ultra_narrow: bool = root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX;
+    let (left_gutter, right_gutter): (f32, f32) = chat_message_horizontal_gutters(root_w, is_user);
+    let host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
+        Space::Padding(Edges::new(0.0, right_gutter, 0.0, left_gutter))
+        Flex::Shrink(FlexFactor::None)
+        Paint::Background(COLOR_TRANSPARENT)
+    };
+    let host_id: NodeId = view! {
+        column {
+            style: host_style
+        }
+    };
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            let root_w: f32 = tree
-                .get_node(tree.get_root())
-                .map(|node: &SceneNode| node.get_layout_box().get_bounds().get_width())
-                .unwrap_or(0.0);
-            if root_w <= 0.0 || root_w >= 360.0 {
-                return;
+            let _: bool = tree.replace_child(msg_root, bubble_id, host_id);
+            tree.append_child(host_id, bubble_id);
+            if is_ultra_narrow && let Some(node) = tree.get_node_mut(bubble_id) {
+                let _: &mut LayoutStyle = node
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_max_width(Length::Percent(100.0))
+                    .set_padding(Edges::new(10.0, 10.0, 10.0, 10.0));
             }
-            let children: Vec<NodeId> = tree.children_vec(msg_root);
-            for child_id in children.into_iter() {
-                if let Some(node) = tree.get_node_mut(child_id) {
-                    let max_w: Length = node.style_ref().get_layout().get_max_width();
-                    if matches!(max_w, Length::Percent(pct) if pct >= 90.0) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_max_width(Length::Percent(100.0))
-                            .set_padding(Edges::new(10.0, 8.0, 10.0, 8.0));
-                        tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
-                    }
-                }
-            }
+            tree.mark_dirty(msg_root, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
         },
         (),
     );
@@ -5051,14 +5114,18 @@ fn mount_assistant_read_aloud_bar(
     } else {
         None
     };
+    let bar_root_w: f32 = Context::current()
+        .get_scene()
+        .with_read(current_scene_root_width, 0.0);
+    let (bar_left_gutter, bar_right_gutter): (f32, f32) =
+        chat_message_horizontal_gutters(bar_root_w, false);
     let bar_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Width::Max(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(0.0, 0.0, 0.0, 2.0))
+        Space::Padding(Edges::new(0.0, bar_right_gutter, 0.0, bar_left_gutter))
         Flex::Shrink(FlexFactor::None)
     };
     let bar_node: NodeId = if let Some(regen_btn) = regen_btn_opt {
@@ -5217,7 +5284,7 @@ fn mount_primary_chat_message_bubble(
         String::new()
     };
     let msg_item_style: Style = style! {
-        Space::Gap(Length::Number(4.0))
+        Space::Gap(Length::Number(CHAT_MSG_HEADER_BUBBLE_GAP_PX))
         Flex::Shrink(FlexFactor::None)
     };
     let st_copy: AgentClientState = state.clone();
@@ -5274,7 +5341,7 @@ fn mount_primary_chat_message_bubble(
             }
         }
     };
-    adapt_ultra_narrow_chat_bubble(mounted_msg);
+    align_chat_message_bubble_with_author(mounted_msg, msg.get_role());
     if msg.get_role() == ChatRole::Assistant && !markdown.trim().is_empty() {
         let spoken_payload: String = if msg.get_content().trim().is_empty() {
             markdown.to_string()
@@ -5379,6 +5446,7 @@ pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<Dyn
 /// # Arguments
 ///
 /// - `Signal<String>` - Raw streaming Markdown text signal.
+/// - `bool` - `true` when the host is mounted directly below an `EuvChatMessage` and needs avatar-column horizontal gutters.
 /// - `&AgentClientState` - Shared reactive client state.
 /// - `ThemeTokens` - Active live design tokens.
 ///
@@ -5388,6 +5456,7 @@ pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<Dyn
 #[must_use]
 fn mount_streaming_openui_host(
     raw_sig: Signal<String>,
+    apply_avatar_gutter: bool,
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> (Signal<String>, NodeId) {
@@ -5397,10 +5466,21 @@ fn mount_streaming_openui_host(
     let init_has_blocks: bool = !init_blocks.is_empty();
     let prose_sig: Signal<String> = Signal::new(init_prose);
     let blocks_sig: Signal<Vec<DynamicUiBlock>> = Signal::new(init_blocks);
+    let host_pad: Edges = if apply_avatar_gutter {
+        let root_w: f32 = Context::current()
+            .get_scene()
+            .with_read(current_scene_root_width, 0.0);
+        let (left_gutter, right_gutter): (f32, f32) =
+            chat_message_horizontal_gutters(root_w, false);
+        Edges::new(0.0, right_gutter, 0.0, left_gutter)
+    } else {
+        Edges::default()
+    };
     let host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(host_pad)
         Flex::Shrink(FlexFactor::None)
         if init_has_blocks { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
     };
@@ -5487,7 +5567,7 @@ fn mount_timeline_continuation_bubble_reactive(
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_surf: SurfaceColors = pal.surface(SurfaceRole::Card);
     let (prose_sig, openui_host): (Signal<String>, NodeId) =
-        mount_streaming_openui_host(content_sig, state, tokens);
+        mount_streaming_openui_host(content_sig, false, state, tokens);
     let st_copy: AgentClientState = state.clone();
     let md_node: NodeId = view! {
         EuvStreamingMarkdown {
@@ -5501,6 +5581,16 @@ fn mount_timeline_continuation_bubble_reactive(
             }
         }
     };
+    let root_w: f32 = Context::current()
+        .get_scene()
+        .with_read(current_scene_root_width, 0.0);
+    let is_ultra_narrow: bool = root_w > 0.0 && root_w < CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX;
+    let (left_gutter, right_gutter): (f32, f32) = chat_message_horizontal_gutters(root_w, false);
+    let bubble_pad: Edges = if is_ultra_narrow {
+        Edges::new(10.0, 10.0, 10.0, 10.0)
+    } else {
+        Edges::new(11.0, 15.0, 11.0, 15.0)
+    };
     let init_has_prose: bool = !prose_sig.get_untracked().trim().is_empty();
     let bubble_style: Style = style! {
         Layout::Display(if init_has_prose { Display::Flex } else { Display::None })
@@ -5510,7 +5600,7 @@ fn mount_timeline_continuation_bubble_reactive(
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
         Space::Gap(Length::Number(SPACE_XS))
-        Space::Padding(Edges::new(11.0, 15.0, 11.0, 15.0))
+        Space::Padding(bubble_pad)
         Flex::Shrink(FlexFactor::None)
         Paint::Background(card_surf.get_bg())
         Paint::Border(Border::new(geo.get_border_width(), card_surf.get_border()))
@@ -5521,6 +5611,7 @@ fn mount_timeline_continuation_bubble_reactive(
         Flex::Direction(FlexDirection::Column)
         Flex::AlignItems(AlignItems::Start)
         Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::new(0.0, right_gutter, 0.0, left_gutter))
         Flex::Shrink(FlexFactor::None)
         Paint::Background(COLOR_TRANSPARENT)
     };
@@ -5567,7 +5658,6 @@ fn mount_timeline_continuation_bubble_reactive(
         },
         (),
     );
-    adapt_ultra_narrow_chat_bubble(wrapper);
     wrapper
 }
 
@@ -11153,6 +11243,7 @@ pub(crate) fn render_chat_panel(
                                         let (prose_sig, openui_host): (Signal<String>, NodeId) =
                                             mount_streaming_openui_host(
                                                 seg_content_sig,
+                                                true,
                                                 &st_live_copy,
                                                 live_tok,
                                             );
@@ -11183,7 +11274,10 @@ pub(crate) fn render_chat_panel(
                                                 }
                                             }
                                         };
-                                        adapt_ultra_narrow_chat_bubble(live_msg);
+                                        align_chat_message_bubble_with_author(
+                                            live_msg,
+                                            ChatRole::Assistant,
+                                        );
                                         nodes.push(live_msg);
                                         nodes.push(openui_host);
                                     } else {
@@ -11385,7 +11479,7 @@ pub(crate) fn render_chat_panel(
                     }
                 }
             };
-            adapt_ultra_narrow_chat_bubble(live_msg);
+            align_chat_message_bubble_with_author(live_msg, ChatRole::Assistant);
             nodes.push(live_msg);
         } else if !has_reasoning && !rendered_any_calls && streaming_dyn_blocks.is_empty() {
             nodes.push(mount_streaming_working_indicator(live_loc, live_tok));
