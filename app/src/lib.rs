@@ -66,6 +66,7 @@ use std::{
 use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
+    cmp,
     collections::{BTreeMap, BTreeSet, HashMap, hash_map::DefaultHasher},
     f32::consts::{PI, TAU},
     ffi::OsStr,

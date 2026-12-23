@@ -234,6 +234,8 @@ pub struct ActiveThreadRun {
     /// Whether this turn was initiated during an active real-time Voice Call session.
     #[get(type(copy))]
     pub(crate) voice_call_bound: bool,
+    /// Latest system-free conversation checkpoint emitted after completed tool rounds or before an error.
+    pub(crate) last_checkpoint_convo: Vec<LlmChatMessage>,
 }
 
 /// Drained per-tick incremental streaming events for a single still-running thread before reactive UI propagation.
@@ -314,6 +316,24 @@ pub(crate) struct FinishedThreadTurn {
     pub(crate) voice_call_bound: bool,
     /// Latest frozen prompt snapshot drained immediately before completion, if any.
     pub(crate) live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
+    /// Latest system-free conversation checkpoint captured before completion or failure.
+    pub(crate) last_checkpoint_convo: Vec<LlmChatMessage>,
+}
+
+/// Reusable mid-turn checkpoint preserved when an LLM turn fails so `/retry` resumes from existing tool results and partial output instead of restarting from scratch.
+#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+pub struct FailedTurnResumeCheckpoint {
+    /// Identifier of the appended client error callout message removed when retrying.
+    pub(crate) error_message_id: String,
+    /// Optional identifier of the preserved partial assistant message kept in chat history on retry.
+    pub(crate) partial_message_id: Option<String>,
+    /// Exact system-free LLM conversation history captured up through all completed tool calls.
+    pub(crate) checkpoint_convo: Vec<LlmChatMessage>,
+    /// Accumulated partial assistant reply text streamed prior to failure.
+    pub(crate) partial_text: String,
+    /// Number of completed tool calls already captured in `checkpoint_convo`.
+    #[get(type(copy))]
+    pub(crate) completed_tool_calls: usize,
 }
 
 /// Suspended LLM tool-calling turn awaiting one or more interactive permission approvals before resuming.
@@ -469,6 +489,10 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) pending_tool_resumes: PendingToolResumeMap,
+    /// Per-thread map of reusable checkpoints captured when an LLM turn fails partway through.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) failed_turn_resumes: FailedTurnResumeMap,
     /// Reactive per-thread sidebar runtime map tracking live status (`Running`, `AwaitingApproval`, `Completed`, `Failed`), elapsed seconds, approval counts, and active tool hints.
     #[get(type(copy))]
     pub(crate) thread_run_states: Signal<BTreeMap<String, ThreadSidebarRuntime>>,
@@ -1140,11 +1164,16 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) live_config_fingerprints: LiveConfigFingerprintSlot,
-    /// Timestamp of the last throttled 500ms filesystem hot-reload check on native hosts.
+    /// Timestamp of the last throttled filesystem hot-reload check on native hosts.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     #[get(skip)]
     pub(crate) last_config_hot_reload: LastConfigHotReloadSlot,
+    /// Pending off-thread filesystem fingerprint probe channel preventing main-thread hot-reload stalls.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) live_config_probe_rx: LiveConfigProbeSlot,
     /// Real-time normalized audio RMS amplitude (`0.0..=1.0`) driving the 60fps Voice Call orb.
     #[get(type(copy))]
     pub(crate) orb_audio_rms: Signal<f32>,

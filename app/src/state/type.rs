@@ -88,6 +88,9 @@ pub(crate) type PendingComputerUseReceiver =
 /// Concurrent per-thread map of suspended LLM tool conversations awaiting interactive user permission approvals, keyed by thread ID.
 pub type PendingToolResumeMap = Rc<RefCell<BTreeMap<String, PendingToolResumeState>>>;
 
+/// Per-thread map of reusable mid-turn progress checkpoints captured before a transient failure so retry continues instead of restarting from scratch.
+pub type FailedTurnResumeMap = Rc<RefCell<BTreeMap<String, FailedTurnResumeCheckpoint>>>;
+
 /// Per-session isolation registry mapping each conversation thread ID to its owned [`ThreadSessionIsolation`] state.
 pub type ThreadSessionIsolationMap = Rc<RefCell<BTreeMap<String, ThreadSessionIsolation>>>;
 
@@ -173,9 +176,13 @@ pub type LiveConfigFingerprintMap = BTreeMap<PathBuf, (u128, u64)>;
 /// UI-thread shared slot storing the last observed filesystem fingerprints of watched configuration files.
 pub type LiveConfigFingerprintSlot = Rc<RefCell<LiveConfigFingerprintMap>>;
 
-/// Last filesystem hot-reload check timestamp slot enforcing the 500ms polling cadence on native hosts.
+/// Last filesystem hot-reload check timestamp slot enforcing the polling cadence on native hosts.
 #[cfg(not(target_arch = "wasm32"))]
 pub type LastConfigHotReloadSlot = Rc<Cell<Option<Instant>>>;
+
+/// Non-blocking UI-thread channel slot receiving off-thread watched configuration filesystem fingerprints.
+#[cfg(not(target_arch = "wasm32"))]
+pub type LiveConfigProbeSlot = Rc<RefCell<Option<Receiver<LiveConfigFingerprintMap>>>>;
 
 /// Active thread fields extracted while hydrating persisted conversation history on boot.
 pub(crate) type RestoredActiveThreadFields = (

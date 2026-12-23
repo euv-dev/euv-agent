@@ -883,6 +883,135 @@ fn code_block_fullscreen_persists_across_resize_and_safe_area_events() {
 }
 
 #[test]
+fn code_block_fullscreen_persists_across_new_messages_and_window_eviction() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("code-fullscreen-new-messages");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let mut spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1320,
+        840,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    spec.set_initial_scale(2.0);
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform(spec).unwrap();
+    let first_code_msg: ChatMessageData = ChatMessageData::new(
+        "fs-hist-msg-1".to_string(),
+        ChatRole::Assistant,
+        "Assistant".to_string(),
+        "12:00:00".to_string(),
+        "```rust\npub fn keep_fullscreen_alive() -> usize {\n    99\n}\n```".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![first_code_msg.clone()]);
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_pos: (f32, f32) = find_text_node_center(&app, "Fullscreen")
+        .expect("EuvCodeBlock Fullscreen button must be mounted in chat history");
+    dispatch_click(&mut app, fs_pos.0, fs_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "clicking Fullscreen must open the fullscreen code overlay"
+    );
+    let mut growing_msgs: Vec<ChatMessageData> = vec![
+        first_code_msg.clone(),
+        ChatMessageData::new(
+            "fs-hist-msg-2".to_string(),
+            ChatRole::User,
+            "You".to_string(),
+            "12:00:05".to_string(),
+            "Follow-up question while inspecting code fullscreen".to_string(),
+        ),
+        ChatMessageData::new(
+            "fs-hist-msg-3".to_string(),
+            ChatRole::Assistant,
+            "Assistant".to_string(),
+            "12:00:06".to_string(),
+            "Here is a new reply arriving while fullscreen is active.".to_string(),
+        ),
+    ];
+    let _: bool = state.get_chat_messages().set(growing_msgs.clone());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "new chat messages must not close an active code block fullscreen overlay"
+    );
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_timeline()
+        .set(vec![ChatTimelineSegment::Text {
+            markdown: "Streaming update chunk 1...".to_string(),
+        }]);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "live streaming chunks must not close an active history code block fullscreen overlay"
+    );
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: bool = state.get_streaming_timeline().set(Vec::new());
+    for idx in 4..42usize {
+        growing_msgs.push(ChatMessageData::new(
+            format!("fs-hist-msg-{idx}"),
+            if idx % 2 == 0 {
+                ChatRole::User
+            } else {
+                ChatRole::Assistant
+            },
+            if idx % 2 == 0 { "You" } else { "Assistant" }.to_string(),
+            format!("Window sliding message #{idx}"),
+            "12:01:00".to_string(),
+        ));
+    }
+    let _: bool = state.get_chat_messages().set(growing_msgs.clone());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "evicting the originating message beyond the 30-message window must keep fullscreen open via parking host"
+    );
+    assert!(state.pop_top_overlay());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!EuvOverlayStack::has_fullscreen());
+    let _: bool = state.get_chat_messages().set(Vec::new());
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_timeline()
+        .set(vec![ChatTimelineSegment::Text {
+            markdown: "```rust\npub fn live_stream_block() -> bool {\n    true\n}\n```".to_string(),
+        }]);
+    let _: FrameStats = app.step_frame().unwrap();
+    let live_fs_pos: (f32, f32) = find_text_node_center(&app, "Fullscreen")
+        .expect("live streaming code block must expose Fullscreen button");
+    dispatch_click(&mut app, live_fs_pos.0, live_fs_pos.1);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "live streaming code block Fullscreen button must open overlay"
+    );
+    let committed_stream_msg: ChatMessageData = ChatMessageData::new(
+        "fs-stream-committed-1".to_string(),
+        ChatRole::Assistant,
+        "Assistant".to_string(),
+        "12:02:00".to_string(),
+        "```rust\npub fn live_stream_block() -> bool {\n    true\n}\n```".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![committed_stream_msg]);
+    let _: bool = state.get_composer_streaming().set(false);
+    let _: bool = state.get_streaming_timeline().set(Vec::new());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "finishing streaming and committing the message into history must keep fullscreen open"
+    );
+    assert!(state.pop_top_overlay());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!EuvOverlayStack::has_fullscreen());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
 fn inline_dynamic_ui_without_delete_and_streaming_markdown_deltas() {
     let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
     let ws: PathBuf = make_app_temp_dir("inline-streaming");

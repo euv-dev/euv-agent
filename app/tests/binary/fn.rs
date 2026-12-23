@@ -34,3 +34,21 @@ fn default_workspace_root_prefers_explicit_flag_then_user_home_directory() {
         assert_ne!(resolved, PathBuf::from("/"));
     }
 }
+
+#[test]
+fn interactive_frame_deadline_paces_default_and_explicit_fps_caps() {
+    let base: Instant = Instant::now();
+    let (dl_wait, wait_ms): (Instant, Option<u32>) =
+        compute_interactive_frame_deadline(None, base, base, base + Duration::from_millis(2));
+    assert!(dl_wait > base);
+    assert!(wait_ms.is_some_and(|ms: u32| (10..=20).contains(&ms)));
+    let (dl_on_time, wait_none): (Instant, Option<u32>) =
+        compute_interactive_frame_deadline(Some(120), base, base, base + Duration::from_millis(10));
+    assert!(wait_none.is_none());
+    assert!(dl_on_time > base);
+    let far_now: Instant = base + Duration::from_millis(250);
+    let (dl_clamped, wait_far): (Instant, Option<u32>) =
+        compute_interactive_frame_deadline(Some(60), base, base, far_now);
+    assert!(wait_far.is_none());
+    assert_eq!(dl_clamped, far_now);
+}

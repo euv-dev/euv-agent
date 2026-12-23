@@ -1246,6 +1246,67 @@ pub(crate) fn chat_message_from_json_value(val: &Value) -> Option<ChatMessageDat
     Some(msg)
 }
 
+/// Truncates oversized persisted tool-call text fields on a valid UTF-8 boundary so `threads.json` never bloats into multi-megabyte UI stalls.
+///
+/// # Arguments
+///
+/// - `&str` - Original tool-call input or output text.
+/// - `usize` - Maximum allowed UTF-8 byte budget before appending an ellipsis suffix.
+///
+/// # Returns
+///
+/// - `String` - Bounded UTF-8 string safe for compact persistence.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+#[must_use]
+fn truncate_persisted_call_text(raw: &str, max_bytes: usize) -> String {
+    if raw.len() <= max_bytes {
+        return raw.to_string();
+    }
+    let mut end: usize = max_bytes.min(raw.len());
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out: String = String::with_capacity(end + 3);
+    out.push_str(&raw[..end]);
+    out.push_str("...");
+    out
+}
+
+/// Returns bounded copies of `records` suitable for fast `threads.json` persistence without multi-megabyte raw tool dumps.
+///
+/// # Arguments
+///
+/// - `&[AgentCallRecord]` - Thread call history records.
+///
+/// # Returns
+///
+/// - `Vec<AgentCallRecord>` - Persistence-bounded call records.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+#[must_use]
+fn sanitize_persisted_call_records(records: &[AgentCallRecord]) -> Vec<AgentCallRecord> {
+    records
+        .iter()
+        .map(|rec: &AgentCallRecord| {
+            let mut bounded: AgentCallRecord = rec.clone();
+            if bounded.get_arguments_json().len() > PERSISTED_CALL_TEXT_MAX_BYTES {
+                let next_in: String = truncate_persisted_call_text(
+                    bounded.get_arguments_json(),
+                    PERSISTED_CALL_TEXT_MAX_BYTES,
+                );
+                let _: &mut AgentCallRecord = bounded.set_arguments_json(next_in);
+            }
+            if bounded.get_output_text().len() > PERSISTED_CALL_TEXT_MAX_BYTES {
+                let next_out: String = truncate_persisted_call_text(
+                    bounded.get_output_text(),
+                    PERSISTED_CALL_TEXT_MAX_BYTES,
+                );
+                let _: &mut AgentCallRecord = bounded.set_output_text(next_out);
+            }
+            bounded
+        })
+        .collect()
+}
+
 /// Serializes an [`AgentConversationThread`] and all associated thread data into a JSON [`Value`].
 ///
 /// # Arguments
@@ -1270,6 +1331,8 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         .iter()
         .map(chat_message_to_json_value)
         .collect();
+    let persisted_calls: Vec<AgentCallRecord> =
+        sanitize_persisted_call_records(thread.get_call_records());
     json!({
         JKEY_ID: thread.get_id(),
         TKEY_TITLE: thread.get_title(),
@@ -1280,7 +1343,7 @@ fn thread_to_json_value(thread: &AgentConversationThread) -> Value {
         TKEY_MESSAGE_BLOCKS: thread.get_message_blocks(),
         TKEY_MESSAGE_REASONINGS: thread.get_message_reasonings(),
         TKEY_MESSAGE_TIMELINES: thread.get_message_timelines(),
-        TKEY_CALL_RECORDS: thread.get_call_records(),
+        TKEY_CALL_RECORDS: persisted_calls,
         TKEY_TASK_CHARTER: thread.get_task_charter(),
         TKEY_COORDINATION_METRICS: thread.get_coordination_metrics(),
         TKEY_LAST_RUN_STATUS: thread.get_last_run_status(),
@@ -1509,6 +1572,14 @@ pub(crate) fn normalize_restored_thread(thread: &mut AgentConversationThread) {
     }
     for msg in thread.get_mut_messages().iter_mut() {
         let _: &mut ChatMessageData = msg.set_is_streaming(false);
+    }
+    for call in thread.get_mut_call_records().iter_mut() {
+        if matches!(
+            call.get_status(),
+            AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
+        ) {
+            let _: &mut AgentCallRecord = call.set_status(AgentCallStatus::Cancelled);
+        }
     }
     let last_is_assistant: bool = thread
         .get_messages()

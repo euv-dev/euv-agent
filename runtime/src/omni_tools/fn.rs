@@ -1344,12 +1344,34 @@ pub(crate) fn execute_web_search(
     Err(ERR_OMNI_WASM_UNSUPPORTED.to_string())
 }
 
-/// Runs a read-only `git status --porcelain=v1 -b` inside `workspace_root` under `sandbox` and returns a structured [`GitStatusSnapshot`].
+/// Resolves the fastest direct `git` executable path, bypassing macOS `/usr/bin/git`'s slow `xcrun` cache shim when a direct binary is installed.
+///
+/// # Returns
+///
+/// - `String` - Executable path or fallback `"git"` binary name.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn resolve_git_program() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        OMNI_MACOS_DIRECT_GIT_PATHS
+            .iter()
+            .find(|candidate: &&&str| Path::new(candidate).is_file())
+            .map(|candidate: &&str| (*candidate).to_string())
+            .unwrap_or_else(|| OMNI_GIT_CMD.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        OMNI_GIT_CMD.to_string()
+    }
+}
+
+/// Runs `git status --porcelain=v1 -b` inside the sandbox and parses changed files cleanly.
 ///
 /// # Arguments
 ///
 /// - `&SandboxEngine` - Enforcing sandbox engine.
-/// - `&Path` - Active workspace root directory.
+/// - `&Path` - Workspace root directory.
 ///
 /// # Returns
 ///
@@ -1360,7 +1382,7 @@ pub(crate) fn execute_git_status_with_sandbox(
     workspace_root: &Path,
 ) -> Result<GitStatusSnapshot, String> {
     let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
-        OMNI_GIT_CMD.to_string(),
+        resolve_git_program(),
         vec![
             OMNI_GIT_ARG_STATUS.to_string(),
             OMNI_GIT_ARG_PORCELAIN.to_string(),
@@ -1465,7 +1487,7 @@ pub(crate) fn execute_git_diff_with_sandbox(
         args.push(clean_rel.clone());
     }
     let mut req: SandboxCommandRequest =
-        SandboxCommandRequest::program(OMNI_GIT_CMD.to_string(), args);
+        SandboxCommandRequest::program(resolve_git_program(), args);
     let _: &mut SandboxCommandRequest = req.set_cwd(Some(workspace_root.to_path_buf()));
     let output: SandboxCommandOutput =
         sandbox
@@ -1536,7 +1558,7 @@ pub(crate) fn execute_git_log_with_sandbox(
         limit.min(MAX_GIT_LOG_LIMIT)
     };
     let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
-        OMNI_GIT_CMD.to_string(),
+        resolve_git_program(),
         vec![
             OMNI_GIT_ARG_LOG.to_string(),
             OMNI_GIT_ARG_COUNT.to_string(),
@@ -4011,7 +4033,7 @@ pub(crate) fn execute_git_branch_with_sandbox(
     workspace_root: &Path,
 ) -> Result<(String, Vec<String>), String> {
     let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
-        OMNI_GIT_CMD.to_string(),
+        resolve_git_program(),
         vec![
             OMNI_GIT_ARG_BRANCH_CMD.to_string(),
             OMNI_GIT_ARG_LIST.to_string(),
@@ -4099,7 +4121,7 @@ pub(crate) fn execute_git_show_with_sandbox(
         return Err(ERR_GIT_INVALID_REV.to_string());
     }
     let mut req: SandboxCommandRequest = SandboxCommandRequest::program(
-        OMNI_GIT_CMD.to_string(),
+        resolve_git_program(),
         vec![
             OMNI_GIT_ARG_SHOW.to_string(),
             OMNI_GIT_ARG_STAT.to_string(),

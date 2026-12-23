@@ -1010,6 +1010,404 @@ fn jump_latest_pill_only_shows_when_latest_message_is_below_viewport() {
 }
 
 #[test]
+fn jump_latest_pill_hides_immediately_when_collapsing_expanded_list_fits_viewport() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("jump-latest-collapse-hide");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        960,
+        720,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
+    let mut burst_calls: Vec<AgentCallRecord> = Vec::new();
+    let mut segs: Vec<ChatTimelineSegment> = Vec::new();
+    for idx in 0..22usize {
+        let cid: String = format!("burst-collapse-call-{idx}");
+        let rec: AgentCallRecord = make_test_call(
+            &cid,
+            "m-burst-collapse",
+            AgentCallCategory::ToolCall,
+            "workspace",
+            "read_file",
+            (AgentCallStatus::Succeeded, 12),
+            &format!("Read file #{idx} with detailed verification output line 1\nline 2\nline 3"),
+        );
+        burst_calls.push(rec);
+        segs.push(ChatTimelineSegment::Call { call_id: cid });
+    }
+    segs.push(ChatTimelineSegment::Text {
+        markdown: "All 22 workspace files verified cleanly.".to_string(),
+    });
+    let mut tl_map: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = tl_map.insert("m-burst-collapse".to_string(), segs);
+    let _: bool = state.get_thread_call_records().set(burst_calls);
+    let _: bool = state.get_message_timelines().set(tl_map);
+    let burst_msg: ChatMessageData = ChatMessageData::new(
+        "m-burst-collapse".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "12:10:00".to_string(),
+        "All 22 workspace files verified cleanly.".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![burst_msg]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let group_id: String = "m-burst-collapse:burst:0".to_string();
+    state.toggle_call_group_expanded(&group_id);
+    for _ in 0..4 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    let wid: WindowId = app.get_window_state().get_id();
+    let scroll_pt: Point = Point::new(480.0, 300.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(scroll_pt.get_x(), scroll_pt.get_y()),
+    ));
+    for _ in 0..6 {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -240.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    let pill_when_expanded: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Jump to latest"),
+        Vec::new(),
+    );
+    assert_eq!(
+        pill_when_expanded.len(),
+        1,
+        "Jump to latest must appear while expanded call burst pushes latest content below viewport"
+    );
+    state.toggle_call_group_expanded(&group_id);
+    for _ in 0..4 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = settle_app_animations(&mut app);
+    let pill_after_collapse: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "Jump to latest"),
+        Vec::new(),
+    );
+    assert!(
+        pill_after_collapse.is_empty(),
+        "Jump to latest must hide immediately once collapsing the call list fits all messages in the viewport"
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn retry_failed_turn_reuses_completed_tool_checkpoint_and_partial_output() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("retry-reuse-checkpoint");
+    seed_sample_workspace(&ws);
+    let state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        None,
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    let active_tid: String = state.get_active_thread_id().get_untracked();
+    let user_msg: ChatMessageData = ChatMessageData::new(
+        "u-cp-1".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "Audit tests and summarize failures".to_string(),
+        "12:20:00".to_string(),
+    );
+    let partial_msg: ChatMessageData = ChatMessageData::new(
+        "a-partial-cp-1".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "Already checked protocol suite.".to_string(),
+        "12:20:05".to_string(),
+    );
+    let err_msg: ChatMessageData = ChatMessageData::new(
+        "a-err-cp-1".to_string(),
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT.to_string(),
+        "Model request error: upstream 502".to_string(),
+        "12:20:06".to_string(),
+    );
+    let checkpoint_convo: Vec<LlmChatMessage> = vec![
+        LlmChatMessage::new(
+            LlmMessageRole::User,
+            "Audit tests and summarize failures".to_string(),
+        ),
+        LlmChatMessage::new(
+            LlmMessageRole::Tool,
+            "protocol tests: 100 passed, 0 failed".to_string(),
+        ),
+        LlmChatMessage::new(
+            LlmMessageRole::Assistant,
+            "Already checked protocol suite.".to_string(),
+        ),
+    ];
+    let cp: FailedTurnResumeCheckpoint = FailedTurnResumeCheckpoint::new(
+        "a-err-cp-1".to_string(),
+        Some("a-partial-cp-1".to_string()),
+        checkpoint_convo.clone(),
+        "Already checked protocol suite.".to_string(),
+        1,
+    );
+    let resume_hist: Vec<LlmChatMessage> = AgentClientState::build_retry_resume_history(
+        Some(&cp),
+        &[user_msg.clone(), partial_msg.clone()],
+        "Audit tests and summarize failures",
+    );
+    assert_eq!(resume_hist.len(), 4);
+    assert_eq!(resume_hist[1].get_role(), LlmMessageRole::Tool);
+    assert_eq!(
+        resume_hist[1].get_content(),
+        "protocol tests: 100 passed, 0 failed"
+    );
+    assert_eq!(resume_hist[2].get_role(), LlmMessageRole::Assistant);
+    assert_eq!(
+        resume_hist[2].get_content(),
+        "Already checked protocol suite."
+    );
+    assert_eq!(resume_hist[3].get_role(), LlmMessageRole::User);
+    assert_eq!(
+        resume_hist[3].get_content(),
+        RETRY_CONTINUE_FROM_PARTIAL_PROMPT
+    );
+    let _: bool =
+        state
+            .get_chat_messages()
+            .set(vec![user_msg.clone(), partial_msg.clone(), err_msg]);
+    state.record_failed_turn_resume_checkpoint(&active_tid, cp);
+    assert!(state.failed_turn_resume_snapshot(&active_tid).is_some());
+    assert!(state.retry_failed_turn(Some("a-err-cp-1")));
+    let msgs_after_reuse: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        msgs_after_reuse
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "u-cp-1")
+    );
+    assert!(
+        msgs_after_reuse
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "a-partial-cp-1")
+    );
+    assert!(
+        !msgs_after_reuse
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "a-err-cp-1")
+    );
+    assert!(state.failed_turn_resume_snapshot(&active_tid).is_none());
+    let step0_err: ChatMessageData = ChatMessageData::new(
+        "a-err-step0".to_string(),
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT.to_string(),
+        "Model request error: immediate disconnect".to_string(),
+        "12:21:00".to_string(),
+    );
+    let _: bool = state
+        .get_chat_messages()
+        .set(vec![user_msg.clone(), step0_err]);
+    assert!(state.retry_failed_turn(Some("a-err-step0")));
+    let msgs_after_step0: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert_eq!(
+        msgs_after_step0
+            .iter()
+            .filter(|m: &&ChatMessageData| m.get_role() == ChatRole::User)
+            .count(),
+        1
+    );
+    assert!(
+        !msgs_after_step0
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "a-err-step0")
+    );
+    let mut stale_thread: AgentConversationThread = AgentConversationThread::new(
+        "stale-t1".to_string(),
+        "Stale thread".to_string(),
+        "12:00:00".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut big_call: AgentCallRecord = make_test_call(
+        "stale-running-1",
+        "m-stale",
+        AgentCallCategory::ToolCall,
+        "workspace",
+        "read_file",
+        (AgentCallStatus::Running, 0),
+        &"x".repeat(20_000),
+    );
+    let _: &mut AgentCallRecord = big_call.set_arguments_json("y".repeat(20_000));
+    let _: &mut AgentConversationThread = stale_thread.set_call_records(vec![big_call]);
+    normalize_restored_thread(&mut stale_thread);
+    assert_eq!(
+        stale_thread.get_call_records()[0].get_status(),
+        AgentCallStatus::Cancelled
+    );
+    let encoded_bundle: String = serialize_threads_bundle_json(&PersistedThreadsBundle::new(
+        THREADS_BUNDLE_VERSION,
+        "stale-t1".to_string(),
+        vec![stale_thread],
+    ))
+    .unwrap();
+    let decoded_bundle: PersistedThreadsBundle =
+        deserialize_threads_bundle_json(&encoded_bundle).unwrap();
+    assert!(
+        decoded_bundle.get_threads()[0].get_call_records()[0]
+            .get_output_text()
+            .len()
+            <= PERSISTED_CALL_TEXT_MAX_BYTES + 3
+    );
+    assert!(
+        decoded_bundle.get_threads()[0].get_call_records()[0]
+            .get_arguments_json()
+            .len()
+            <= PERSISTED_CALL_TEXT_MAX_BYTES + 3
+    );
+    let fallback_hist: Vec<LlmChatMessage> = AgentClientState::build_retry_resume_history(
+        None,
+        &[user_msg.clone(), partial_msg.clone()],
+        "Audit tests and summarize failures",
+    );
+    assert!(fallback_hist.len() >= 3);
+    assert_eq!(
+        fallback_hist.last().unwrap().get_content(),
+        RETRY_CONTINUE_FROM_PARTIAL_PROMPT
+    );
+    let _: bool = state.retry_failed_turn(Some("missing-msg-id"));
+    let _: bool = state.retry_failed_turn(Some("u-cp-1"));
+    let _: bool = state.get_chat_messages().set(vec![partial_msg.clone()]);
+    assert!(!state.retry_failed_turn(Some("a-partial-cp-1")));
+    let blank_user: ChatMessageData = ChatMessageData::new(
+        "u-blank-1".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "12:22:00".to_string(),
+        "   ".to_string(),
+    );
+    let _: bool = state
+        .get_chat_messages()
+        .set(vec![blank_user, partial_msg.clone()]);
+    assert!(!state.retry_failed_turn(Some("a-partial-cp-1")));
+    let _: bool = state
+        .get_chat_messages()
+        .set(vec![user_msg.clone(), partial_msg.clone()]);
+    let cp_partial: FailedTurnResumeCheckpoint = FailedTurnResumeCheckpoint::new(
+        "a-err-other".to_string(),
+        Some("a-partial-cp-1".to_string()),
+        checkpoint_convo,
+        "Already checked protocol suite.".to_string(),
+        1,
+    );
+    state.record_failed_turn_resume_checkpoint(&active_tid, cp_partial);
+    assert!(state.retry_failed_turn(Some("a-partial-cp-1")));
+    let kept_partial: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        kept_partial
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "a-partial-cp-1")
+    );
+    let mut cjk_call: AgentCallRecord = make_test_call(
+        "cjk-call-1",
+        "m-cjk",
+        AgentCallCategory::ToolCall,
+        "workspace",
+        "read_file",
+        (AgentCallStatus::Succeeded, 5),
+        &"中".repeat(4_000),
+    );
+    let _: &mut AgentCallRecord = cjk_call.set_arguments_json("文".repeat(4_000));
+    let mut cjk_thread: AgentConversationThread = AgentConversationThread::new(
+        "cjk-t1".to_string(),
+        "CJK thread".to_string(),
+        "12:00:00".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let _: &mut AgentConversationThread = cjk_thread.set_call_records(vec![cjk_call]);
+    let cjk_json: String = serialize_threads_bundle_json(&PersistedThreadsBundle::new(
+        THREADS_BUNDLE_VERSION,
+        "cjk-t1".to_string(),
+        vec![cjk_thread],
+    ))
+    .unwrap();
+    let cjk_decoded: PersistedThreadsBundle = deserialize_threads_bundle_json(&cjk_json).unwrap();
+    assert!(
+        cjk_decoded.get_threads()[0].get_call_records()[0]
+            .get_output_text()
+            .ends_with("...")
+    );
+    let home_dir: PathBuf = make_app_temp_dir("retry-async-probe-home");
+    let skip_dir: PathBuf = ws.join(".agents/skills/node_modules");
+    let _: Result<(), io::Error> = fs::create_dir_all(&skip_dir);
+    let _: Result<(), io::Error> = fs::write(skip_dir.join("ignored.md"), "skip");
+    let live_state: AgentClientState = AgentClientState::initialize(
+        ws.clone(),
+        Some(home_dir.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::AutoSafe,
+    );
+    live_state.persist_threads_store_sync();
+    assert!(live_state.active_threads_store_path().is_file());
+    let _: bool = live_state.poll_live_config_hot_reload_if_due();
+    let _: bool = live_state.poll_live_config_hot_reload_if_due();
+    sleep(Duration::from_millis(80));
+    let _: bool = live_state.poll_live_config_hot_reload_if_due();
+    let tie_a: PluginViewSpec = PluginViewSpec::new(
+        "view.tie.a".to_string(),
+        "Alpha".to_string(),
+        "sparkles".to_string(),
+        PluginSlotKind::CenterView,
+        10,
+        true,
+    );
+    let tie_b: PluginViewSpec = PluginViewSpec::new(
+        "view.tie.b".to_string(),
+        "alpha".to_string(),
+        "sparkles".to_string(),
+        PluginSlotKind::CenterView,
+        10,
+        true,
+    );
+    let tie_c: PluginViewSpec = PluginViewSpec::new(
+        "view.tie.c".to_string(),
+        "Alpha".to_string(),
+        "sparkles".to_string(),
+        PluginSlotKind::CenterView,
+        10,
+        true,
+    );
+    assert_eq!(
+        compare_sidebar_plugin_views(&tie_a, &tie_b, AppLocale::En),
+        cmp::Ordering::Less
+    );
+    assert_eq!(
+        compare_sidebar_plugin_views(&tie_a, &tie_c, AppLocale::En),
+        cmp::Ordering::Less
+    );
+    let mock_profile: ModelProviderProfile = ModelProviderProfile::new(
+        "retry-model-1".to_string(),
+        "Retry Mock".to_string(),
+        ProviderWireApi::OpenAiChat,
+        "http://127.0.0.1:1/v1".to_string(),
+        "sk-test".to_string(),
+        "retry-test-model".to_string(),
+    );
+    let mut store: ModelConfigStore = live_state.get_model_store().get_untracked();
+    store.upsert_profile(mock_profile, true).unwrap();
+    let _: bool = live_state.get_model_store().set(store);
+    let _: bool = live_state
+        .get_chat_messages()
+        .set(vec![user_msg.clone(), partial_msg.clone()]);
+    assert!(live_state.retry_failed_turn(Some("a-partial-cp-1")));
+    live_state.cancel_active_llm_turn();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home_dir);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
 fn duplicate_call_ids_use_latest_record_for_persisted_and_live_topology() {
     let stale: AgentCallRecord = make_test_call(
         "duplicate-call",
@@ -3103,7 +3501,12 @@ fn send_while_streaming_retry_code_preview_topology_pan_and_list_cache_work_end_
     assert!(
         !msgs_after_retry
             .iter()
-            .any(|m: &ChatMessageData| m.get_id() == "a-partial-1" || m.get_id() == "a-err-1")
+            .any(|m: &ChatMessageData| m.get_id() == "a-err-1")
+    );
+    assert!(
+        msgs_after_retry
+            .iter()
+            .any(|m: &ChatMessageData| m.get_id() == "a-partial-1")
     );
     assert!(
         msgs_after_retry

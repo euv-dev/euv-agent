@@ -791,6 +791,32 @@ fn build_remote_pc_thread_badge(
     }
 }
 
+/// Compares two sidebar plugin view specifications in deterministic lexicographical order by localized display title.
+///
+/// # Arguments
+///
+/// - `&PluginViewSpec` - Left-hand sidebar plugin view specification.
+/// - `&PluginViewSpec` - Right-hand sidebar plugin view specification.
+/// - `AppLocale` - Active UI locale used to resolve visible titles.
+///
+/// # Returns
+///
+/// - `cmp::Ordering` - Case-insensitive lexicographical order tie-broken by exact title and view id.
+#[must_use]
+pub(crate) fn compare_sidebar_plugin_views(
+    lhs: &PluginViewSpec,
+    rhs: &PluginViewSpec,
+    locale: AppLocale,
+) -> cmp::Ordering {
+    let lhs_title: String = localized_plugin_view_title(locale, lhs.get_id(), lhs.get_title());
+    let rhs_title: String = localized_plugin_view_title(locale, rhs.get_id(), rhs.get_title());
+    lhs_title
+        .to_lowercase()
+        .cmp(&rhs_title.to_lowercase())
+        .then_with(|| lhs_title.cmp(&rhs_title))
+        .then_with(|| lhs.get_id().cmp(rhs.get_id()))
+}
+
 /// Mounts a single interactive sidebar navigation row for a plugin view specification.
 ///
 /// # Arguments
@@ -1411,8 +1437,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
             };
             rank(a.get_id().as_str())
                 .cmp(&rank(b.get_id().as_str()))
-                .then_with(|| a.get_order().cmp(&b.get_order()))
-                .then_with(|| a.get_id().cmp(b.get_id()))
+                .then_with(|| compare_sidebar_plugin_views(a, b, nav_loc))
         });
         let mut nodes: Vec<NodeId> = Vec::with_capacity(nav_views.len());
         for view_spec in nav_views.iter() {

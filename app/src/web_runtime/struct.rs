@@ -41,6 +41,8 @@ pub struct WebActiveThreadRun {
     pub(crate) voice_call_bound: bool,
     /// Optional paired remote PC target used to dispatch best-effort remote cancel on stop.
     pub(crate) remote_peer: Option<PairedPcProfile>,
+    /// Latest system-free conversation checkpoint captured during this Web turn for reuse on retry.
+    pub(crate) last_checkpoint_convo: Vec<LlmChatMessage>,
 }
 
 /// Active browser live media stream and offscreen `<video>` capture surface for Web Camera or Screen Share.

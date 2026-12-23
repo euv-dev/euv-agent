@@ -574,23 +574,72 @@ pub(crate) fn chat_scroll_can_advance_down_with_threshold(
     max_scroll_y > margin && (max_scroll_y - scroll_y).max(0.0) > margin
 }
 
-/// Returns whether the chat scroll container has more than `CHAT_UNREAD_PILL_THRESHOLD_PX` of remaining downward scroll travel.
+/// Returns `true` when any node in `roots` contains a currently visible fullscreen `NodeKind::Portal` (`z_index >= Z_INDEX_FULLSCREEN`).
 ///
 /// # Arguments
 ///
-/// - `f32` - Current vertical scroll offset in logical pixels.
-/// - `f32` - Maximum vertical scroll offset in logical pixels.
+/// - `&SceneTree` - Active retained scene tree.
+/// - `&[NodeId]` - Candidate ancestor subtree root handles.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` only when the container overflows and sits further than the threshold above physical bottom.
+/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
 #[must_use]
-fn chat_scroll_can_advance_down(scroll_y: f32, max_scroll_y: f32) -> bool {
-    chat_scroll_can_advance_down_with_threshold(
-        scroll_y,
-        max_scroll_y,
-        CHAT_UNREAD_PILL_THRESHOLD_PX,
-    )
+fn tree_has_visible_fullscreen_portal_in_subtrees(tree: &SceneTree, roots: &[NodeId]) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
+    for &portal_id in tree.portal_nodes().iter() {
+        let Some(pnode) = tree.get_node(portal_id) else {
+            continue;
+        };
+        let pstyle: &Style = pnode.style_ref();
+        if pstyle.get_layout().get_display() == Display::None
+            || pstyle.get_paint().get_opacity() <= 0.0
+            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
+            || !tree.has_children(portal_id)
+        {
+            continue;
+        }
+        let mut cursor: Option<NodeId> = Some(portal_id);
+        while let Some(cur_id) = cursor {
+            if roots.contains(&cur_id) {
+                return true;
+            }
+            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
+        }
+    }
+    false
+}
+
+/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so `replace_children_safe` or hiding `host` never closes the user's fullscreen viewer.
+///
+/// # Arguments
+///
+/// - `&SceneHandle` - Active scene handle.
+/// - `NodeId` - Source container whose children are about to be replaced or hidden.
+/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
+/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
+fn park_fullscreen_subtrees_from_host(
+    scene: &SceneHandle,
+    host: NodeId,
+    parking_host: NodeId,
+    keep_children: &[NodeId],
+) {
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            let outgoing: Vec<NodeId> = tree
+                .children_iter(host)
+                .filter(|cid: &NodeId| !keep_children.contains(cid))
+                .collect();
+            for child_id in outgoing.into_iter() {
+                if tree_has_visible_fullscreen_portal_in_subtrees(tree, &[child_id]) {
+                    tree.append_child(parking_host, child_id);
+                }
+            }
+        },
+        (),
+    );
 }
 
 /// Schedules a coalesced post-layout check to sync measured top chrome heights and clear stale jump-to-latest state.
@@ -600,15 +649,15 @@ fn chat_scroll_can_advance_down(scroll_y: f32, max_scroll_y: f32) -> bool {
 /// - `&Context` - Active UI context owning the timeout queue and scene handle.
 /// - `&Rc<Cell<(u64, u8)>>` - Shared slot storing `(timer_id, remaining_ticks)` so already-armed timers extend without reallocating.
 /// - `&Rc<Cell<(f32, f32, f32, f32)>>` - Last applied `(mode_banner_h, inspector_h, dock_h, scroll_content_h)` metrics.
-/// - `[NodeId; 4]` - Watched `[mode_banner_host, inspector_host, composer_dock, stream_scroll_node]` handles.
-/// - `(Signal<u64>, Signal<bool>)` - Tuple of `(layout_resync_sig, has_unread_below_sig)`.
+/// - `[NodeId; 6]` - Watched `[mode_banner_host, inspector_host, composer_dock, stream_scroll_node, messages_host, streaming_host]` handles.
+/// - `(Signal<u64>, Signal<bool>, Signal<bool>)` - Tuple of `(layout_resync_sig, has_unread_below_sig, streaming_sig)`.
 /// - `u8` - Remaining post-layout follow-up ticks allowed before stopping.
 fn schedule_chat_layout_resync(
     ctx: &Context,
     timer_state: &Rc<Cell<(u64, u8)>>,
     applied_metrics: &Rc<Cell<(f32, f32, f32, f32)>>,
-    nodes: [NodeId; 4],
-    signals: (Signal<u64>, Signal<bool>),
+    nodes: [NodeId; 6],
+    signals: (Signal<u64>, Signal<bool>, Signal<bool>),
     remaining_ticks: u8,
 ) {
     let (prev_tid, prev_rem): (u64, u8) = timer_state.get();
@@ -629,10 +678,14 @@ fn schedule_chat_layout_resync(
         if ticks_left == 0 {
             return;
         }
-        let (resync_sig, unread_sig): (Signal<u64>, Signal<bool>) = signals;
+        let (resync_sig, unread_sig, is_streaming_sig): (Signal<u64>, Signal<bool>, Signal<bool>) =
+            signals;
+        let is_streaming_now: bool = is_streaming_sig.get_untracked();
+        let unread_thresh_px: f32 = resolve_chat_unread_threshold_px(unread_sig.get_untracked());
+        let cached_dock_prev: f32 = metrics_cb.get().2;
         let (
             (cur_banner, cur_insp, cur_dock, cur_content),
-            (can_scroll_down, scroll_dirty, animating),
+            (has_offscreen_below, scroll_dirty, animating),
         ): ChatLayoutResyncSample = ctx_cb.get_scene().with_read(
             |tree: &SceneTree| {
                 let measure_visible: fn(&SceneTree, NodeId, bool) -> f32 =
@@ -663,14 +716,32 @@ fn schedule_chat_layout_resync(
                         let max_sy: f32 = (ch - lb.get_bounds().get_height()).max(0.0);
                         (
                             ch,
-                            chat_scroll_can_advance_down(lb.get_scroll_offset().get_y(), max_sy),
+                            chat_scroll_can_advance_down_with_threshold(
+                                lb.get_scroll_offset().get_y(),
+                                max_sy,
+                                unread_thresh_px,
+                            ),
                             n.get_dirty().intersects(dirty_layout_mask),
                         )
                     })
                     .unwrap_or((0.0, false, false));
+                let eff_dock_h: f32 = if dock_h > 1.0 {
+                    dock_h
+                } else {
+                    cached_dock_prev
+                };
+                let latest_below_vp: Option<bool> = measure_chat_latest_vs_viewport_bottom(
+                    tree,
+                    (nodes[3], nodes[4], nodes[5], nodes[2]),
+                    (eff_dock_h, is_streaming_now, 0.0),
+                )
+                .map(|(latest_y, vis_bottom): (Option<f32>, f32)| {
+                    is_latest_chat_message_below_viewport(latest_y, vis_bottom, unread_thresh_px)
+                });
+                let actually_below: bool = can_down && latest_below_vp.unwrap_or(true);
                 (
                     (banner_h, insp_h, dock_h, content_h),
-                    (can_down, is_dirty, tree.has_active_transitions()),
+                    (actually_below, is_dirty, tree.has_active_transitions()),
                 )
             },
             ((0.0, 0.0, 0.0, 0.0), (false, false, false)),
@@ -682,15 +753,24 @@ fn schedule_chat_layout_resync(
             || (cur_insp - prev_insp).abs() > CHAT_LAYOUT_RESYNC_EPS_PX
             || (stable_dock - prev_dock).abs() > CHAT_LAYOUT_RESYNC_EPS_PX
             || (cur_content - prev_content).abs() > CHAT_LAYOUT_RESYNC_EPS_PX;
-        let stale_unread: bool = unread_sig.get_untracked() && !scroll_dirty && !can_scroll_down;
+        let stale_unread: bool =
+            unread_sig.get_untracked() && !scroll_dirty && !has_offscreen_below;
+        if stale_unread {
+            let _: bool = unread_sig.set_if_changed(false);
+        }
         if geom_changed || stale_unread {
             metrics_cb.set((cur_banner, cur_insp, stable_dock, cur_content));
             let next_tick: u64 = resync_sig.get_untracked().wrapping_add(1);
             let _: bool = resync_sig.set_if_changed(next_tick);
         }
-        let keep_polling: bool = [geom_changed, animating, scroll_dirty]
-            .into_iter()
-            .any(|flag: bool| flag);
+        let keep_polling: bool = [
+            geom_changed,
+            animating,
+            scroll_dirty,
+            unread_sig.get_untracked(),
+        ]
+        .into_iter()
+        .any(|flag: bool| flag);
         let next_ticks: u8 = ticks_left - 1;
         if next_ticks > 0 && keep_polling {
             schedule_chat_layout_resync(
@@ -10317,6 +10397,20 @@ pub(crate) fn render_chat_panel(
             lvl.shows_message_tokens() && p.get_telemetry().get_show_message_tokens();
         (lvl, show_tok)
     });
+    let fs_parking_style: Style = style! {
+        Layout::Position(Position::Absolute)
+        Width::Size(Length::Number(0.0))
+        Height::Size(Length::Number(0.0))
+        Layout::Display(Display::Flex)
+        Layout::Overflow(Overflow::Hidden)
+        Paint::Opacity(Opacity::Number(1.0))
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let fs_parking_host: NodeId = view! {
+        view {
+            style: fs_parking_style
+        }
+    };
     let msg_subtree_cache: MessageSubtreeCache = Rc::new(RefCell::new(HashMap::new()));
     let st_stream: AgentClientState = state.clone();
     let build_message_stream = move || -> Vec<NodeId> {
@@ -10415,13 +10509,18 @@ pub(crate) fn render_chat_panel(
                 theme_key_now,
             );
             if let Some((cached_fp, cached_nodes)) = prev_cache.remove(msg.get_id())
-                && cached_fp == msg_fp
                 && !cached_nodes.is_empty()
                 && scene_cache_chk.with_read(
                     |tree: &SceneTree| {
-                        cached_nodes
+                        let all_alive: bool = cached_nodes
                             .iter()
-                            .all(|nid: &NodeId| tree.get_node(*nid).is_some())
+                            .all(|nid: &NodeId| tree.get_node(*nid).is_some());
+                        all_alive
+                            && (cached_fp == msg_fp
+                                || tree_has_visible_fullscreen_portal_in_subtrees(
+                                    tree,
+                                    &cached_nodes,
+                                ))
                     },
                     false,
                 )
@@ -11062,6 +11161,12 @@ pub(crate) fn render_chat_panel(
         Effect::new(move || {
             let next_children: Vec<NodeId> =
                 Context::with(ctx_msgs_host.clone(), &build_message_stream);
+            park_fullscreen_subtrees_from_host(
+                &sc_msgs_host,
+                messages_host,
+                fs_parking_host,
+                &next_children,
+            );
             sc_msgs_host.replace_children_safe(messages_host, next_children);
         })
     });
@@ -11610,14 +11715,36 @@ pub(crate) fn render_chat_panel(
     let streaming_host: NodeId = view! {
         column {
             style: streaming_host_style
-            bind_children: build_streaming_slot
         }
     };
+    let ctx_stream_host: Context = Context::current();
+    let sc_stream_host: SceneHandle = ctx_stream_host.get_scene().clone();
+    let (stream_slot_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_children: Vec<NodeId> =
+                Context::with(ctx_stream_host.clone(), &build_streaming_slot);
+            park_fullscreen_subtrees_from_host(
+                &sc_stream_host,
+                streaming_host,
+                fs_parking_host,
+                &next_children,
+            );
+            sc_stream_host.replace_children_safe(streaming_host, next_children);
+        })
+    });
     let stream_vis_scene: SceneHandle = Context::current().get_scene().clone();
     let (stream_vis_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let active: bool = streaming_sig.get();
             let want_disp: Display = if active { Display::Flex } else { Display::None };
+            if !active {
+                park_fullscreen_subtrees_from_host(
+                    &stream_vis_scene,
+                    streaming_host,
+                    fs_parking_host,
+                    &[],
+                );
+            }
             stream_vis_scene.with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(streaming_host)
@@ -11635,6 +11762,7 @@ pub(crate) fn render_chat_panel(
     Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(streaming_host, streaming_sync_scope);
+            tree.attach_scope(streaming_host, stream_slot_scope);
             tree.attach_scope(streaming_host, stream_vis_scope);
         },
         (),
@@ -13523,6 +13651,7 @@ pub(crate) fn render_chat_panel(
                     }
                 }
                 { inspector_host }
+                { fs_parking_host }
                 { slash_host }
                 { plus_menu_backdrop }
                 { plus_menu_host }
@@ -13696,12 +13825,24 @@ pub(crate) fn render_chat_panel(
     let layout_resync_sig: Signal<u64> = Signal::new(0);
     let resync_timer_state: Rc<Cell<(u64, u8)>> = Rc::new(Cell::new((0, 0)));
     let applied_metrics: Rc<Cell<(f32, f32, f32, f32)>> = Rc::new(Cell::new((0.0, 0.0, 0.0, 0.0)));
-    let resync_nodes: [NodeId; 4] = [
+    let resync_nodes: [NodeId; 6] = [
         mode_banner_host,
         inspector_host,
         composer_dock,
         stream_scroll_node,
+        messages_host,
+        streaming_host,
     ];
+    let ctx_resync_collapse: Context = ctx.clone();
+    let timer_resync_collapse: Rc<Cell<(u64, u8)>> = Rc::clone(&resync_timer_state);
+    let metrics_collapse: Rc<Cell<(f32, f32, f32, f32)>> = Rc::clone(&applied_metrics);
+    let exp_groups_resync_sig: Signal<BTreeSet<String>> = state.get_expanded_call_group_ids();
+    let exp_calls_resync_sig: Signal<BTreeSet<String>> = state.get_expanded_call_ids();
+    let exp_reasonings_resync_sig: Signal<BTreeSet<String>> = expanded_reasonings_sig;
+    let ptr_down_resync_sig: Signal<u64> = state.get_workspace_pointer_down_nonce();
+    let handle_fs_park_cleanup: SceneHandle = ctx.get_scene().clone();
+    let fs_global_active_sig: Signal<bool> = EuvFullscreenContext::use_active();
+    let dock_h_for_jump: Rc<Cell<f32>> = Rc::clone(&last_visible_dock_h);
     let ctx_resync_cleanup: Context = ctx.clone();
     let timer_resync_cleanup: Rc<Cell<(u64, u8)>> = Rc::clone(&resync_timer_state);
     let ctx_resync_prefs: Context = ctx.clone();
@@ -13720,6 +13861,27 @@ pub(crate) fn render_chat_panel(
         ReactiveRuntime::on_cleanup(move || {
             let (pending, _): (u64, u8) = timer_resync_cleanup.replace((0, 0));
             ctx_resync_cleanup.cancel_timeout(pending);
+        });
+        let _: Effect = Effect::new(move || {
+            let _groups_len: usize = exp_groups_resync_sig.with_ref(BTreeSet::len);
+            let _calls_len: usize = exp_calls_resync_sig.with_ref(BTreeSet::len);
+            let _reasonings_len: usize = exp_reasonings_resync_sig.with_ref(BTreeSet::len);
+            let _ptr_nonce: u64 = ptr_down_resync_sig.get();
+            if has_unread_below_sig.get_untracked() {
+                schedule_chat_layout_resync(
+                    &ctx_resync_collapse,
+                    &timer_resync_collapse,
+                    &metrics_collapse,
+                    resync_nodes,
+                    (layout_resync_sig, has_unread_below_sig, jump_stream_sig),
+                    CHAT_LAYOUT_RESYNC_MAX_TICKS,
+                );
+            }
+        });
+        let _: Effect = Effect::new(move || {
+            if !fs_global_active_sig.get() {
+                handle_fs_park_cleanup.replace_children_safe(fs_parking_host, Vec::new());
+            }
         });
         let _: Effect = Effect::new(move || {
             let _tid: String = active_thread_stick_sig.get();
@@ -13747,8 +13909,9 @@ pub(crate) fn render_chat_panel(
             let unread_now: bool = has_unread_below_sig.get();
             let show_jump: bool = has_messages_jump && unread_now && !has_overlay;
             let _vp_jump: Size = vp_sig_chat.get();
-            let resync_jump: u64 = layout_resync_sig.get();
-            let from_jump_resync: bool = prev_jump_resync.replace(resync_jump) != resync_jump;
+            let _jump_resync_tick: u64 = layout_resync_sig.get();
+            let _from_jump_resync: bool =
+                prev_jump_resync.replace(_jump_resync_tick) != _jump_resync_tick;
             let _safe: SafeAreaInsets = safe_sig.get();
             let hidden_now: bool = chrome_hidden_sig.get();
             let jump_pad: Edges = if hidden_now {
@@ -13759,36 +13922,65 @@ pub(crate) fn render_chat_panel(
             let reduced_jump: bool = is_app_reduced_motion(&st_jump_motion);
             let mut clear_stale_unread: bool = !has_messages_jump && unread_now;
             let mut effective_show_out: bool = false;
+            let jump_unread_thresh_px: f32 = resolve_chat_unread_threshold_px(unread_now);
+            let jump_cached_dock_h: f32 = dock_h_for_jump.get();
             handle_jump_vis.with_write(
                 |tree: &mut SceneTree| {
                     let dirty_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    let effective_show: bool =
-                        if show_jump && from_jump_resync && !is_streaming_jump {
-                            let (live_can_scroll_down, scroll_dirty): (bool, bool) = tree
-                                .get_node(stream_scroll_node)
-                                .map(|n: &SceneNode| {
-                                    let lb: LayoutBox = n.get_layout_box();
-                                    let max_sy: f32 = (lb.get_content_size().get_height()
-                                        - lb.get_bounds().get_height())
-                                    .max(0.0);
-                                    (
-                                        chat_scroll_can_advance_down(
-                                            lb.get_scroll_offset().get_y(),
-                                            max_sy,
-                                        ),
-                                        n.get_dirty().intersects(dirty_sub),
-                                    )
-                                })
-                                .unwrap_or((false, false));
-                            if !scroll_dirty && !live_can_scroll_down {
-                                clear_stale_unread = true;
-                                false
-                            } else {
-                                true
-                            }
+                    let effective_show: bool = if show_jump {
+                        let (live_can_scroll_down, scroll_dirty, has_valid_bounds): (
+                            bool,
+                            bool,
+                            bool,
+                        ) = tree
+                            .get_node(stream_scroll_node)
+                            .map(|n: &SceneNode| {
+                                let lb: LayoutBox = n.get_layout_box();
+                                let vp_h: f32 = lb.get_bounds().get_height();
+                                let max_sy: f32 =
+                                    (lb.get_content_size().get_height() - vp_h).max(0.0);
+                                (
+                                    chat_scroll_can_advance_down_with_threshold(
+                                        lb.get_scroll_offset().get_y(),
+                                        max_sy,
+                                        jump_unread_thresh_px,
+                                    ),
+                                    n.get_dirty().intersects(dirty_sub),
+                                    vp_h > 1.0,
+                                )
+                            })
+                            .unwrap_or((false, false, false));
+                        let latest_below_vp: Option<bool> = measure_chat_latest_vs_viewport_bottom(
+                            tree,
+                            (
+                                stream_scroll_node,
+                                messages_host,
+                                streaming_host,
+                                composer_dock,
+                            ),
+                            (jump_cached_dock_h, is_streaming_jump, 0.0),
+                        )
+                        .map(
+                            |(latest_y, vis_bottom): (Option<f32>, f32)| {
+                                is_latest_chat_message_below_viewport(
+                                    latest_y,
+                                    vis_bottom,
+                                    jump_unread_thresh_px,
+                                )
+                            },
+                        );
+                        if has_valid_bounds
+                            && !scroll_dirty
+                            && (!live_can_scroll_down || latest_below_vp == Some(false))
+                        {
+                            clear_stale_unread = true;
+                            false
                         } else {
-                            show_jump
-                        };
+                            true
+                        }
+                    } else {
+                        false
+                    };
                     effective_show_out = effective_show;
                     let dirty_all: u16 = dirty_sub | DIRTY_PAINT;
                     if let Some(node) = tree.get_node_mut(jump_latest_host) {
@@ -14643,7 +14835,7 @@ pub(crate) fn render_chat_panel(
                     &timer_resync_prefs,
                     &metrics_prefs,
                     resync_nodes,
-                    (layout_resync_sig, has_unread_below_sig),
+                    (layout_resync_sig, has_unread_below_sig, jump_stream_sig),
                     CHAT_LAYOUT_RESYNC_MAX_TICKS,
                 );
             }
@@ -14670,6 +14862,7 @@ pub(crate) fn render_chat_panel(
             let _mode_scroll: bool = chat_mode_sig.with_ref(ChatExecutionMode::is_active);
             let _inspector_scroll: bool = inspector_tab_sig.get().is_some();
             let _charter_scroll: bool = charter_sig.with_ref(TaskCharter::has_active_content);
+            let _expanded_reasonings_len: usize = expanded_reasonings_sig.with_ref(BTreeSet::len);
             let scroll_resync_tick: u64 = layout_resync_sig.get();
             let from_scroll_resync: bool =
                 prev_scroll_resync.replace(scroll_resync_tick) != scroll_resync_tick;
@@ -14910,7 +15103,7 @@ pub(crate) fn render_chat_panel(
                     &timer_resync_scroll,
                     &metrics_scroll,
                     resync_nodes,
-                    (layout_resync_sig, has_unread_below_sig),
+                    (layout_resync_sig, has_unread_below_sig, jump_stream_sig),
                     CHAT_LAYOUT_RESYNC_MAX_TICKS,
                 );
             }

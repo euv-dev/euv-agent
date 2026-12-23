@@ -523,6 +523,9 @@ pub const MSG_INTERRUPTED_SUFFIX: &str = "\n\n*(interrupted)*";
 /// Status banner shown when regenerating an assistant turn from the preceding user prompt.
 pub const MSG_REGENERATING_TURN: &str = "Regenerating response…";
 
+/// Concise continuation prompt appended when retrying a partially completed turn so the model resumes seamlessly without repeating completed content or re-running finished tools.
+pub const RETRY_CONTINUE_FROM_PARTIAL_PROMPT: &str = "Continue seamlessly from where your previous response was interrupted. Reuse all already completed work, reasoning, and tool results above without repeating them or re-running already completed tool calls.";
+
 /// Timeout in seconds waiting for the UI thread to execute a live `ClientControlAction` request.
 #[cfg(not(target_arch = "wasm32"))]
 pub const CLIENT_CONTROL_TIMEOUT_SECS: u64 = 10;
@@ -909,8 +912,11 @@ pub const NATIVE_ACTION_MIC_RECORD_START: &str = "mic_record_start";
 /// Native action bridge command name stopping active Android `AudioRecord` capture and finalizing the WAV header.
 pub const NATIVE_ACTION_MIC_RECORD_STOP: &str = "mic_record_stop";
 
-/// Live filesystem configuration hot-reload polling cadence in milliseconds (`500ms`).
-pub const LIVE_CONFIG_HOT_RELOAD_INTERVAL_MS: u64 = 500;
+/// Default interactive desktop frame-pacing cap in Hz preventing 100% CPU busy-spinning while input events still wake immediately.
+pub const AGENT_DEFAULT_INTERACTIVE_FPS_CAP: u32 = 60;
+
+/// Live filesystem configuration hot-reload polling cadence in milliseconds (`2000ms`).
+pub const LIVE_CONFIG_HOT_RELOAD_INTERVAL_MS: u64 = 2_000;
 
 /// Minimum debounce interval in milliseconds between background `threads.json` disk flushes.
 pub const THREADS_PERSIST_DEBOUNCE_MS: u64 = 500;
@@ -1455,6 +1461,24 @@ pub(crate) const WATCH_SKILL_DIR_MAX_DEPTH: usize = 6;
 /// Maximum filesystem entries collected per watched skill/rule root during hot-reload polling.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WATCH_SKILL_DIR_MAX_ENTRIES: usize = 512;
+
+/// Maximum UTF-8 byte length persisted per tool-call `arguments_json` or `output_text` field inside `threads.json`.
+pub(crate) const PERSISTED_CALL_TEXT_MAX_BYTES: usize = 8_192;
+
+/// Heavy non-rule directory basenames skipped during recursive skill/rule hot-reload fingerprinting.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const WATCH_SKILL_DIR_SKIP_NAMES: [&str; 10] = [
+    ".git",
+    "node_modules",
+    "target",
+    ".venv",
+    "__pycache__",
+    "dist",
+    "build",
+    "cache",
+    "logs",
+    "brain",
+];
 
 /// Git metadata directory name used to avoid subprocesses outside repositories.
 #[cfg(not(target_arch = "wasm32"))]
