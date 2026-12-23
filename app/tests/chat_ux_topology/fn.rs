@@ -5184,6 +5184,33 @@ fn chat_messages_code_blocks_tool_calls_and_explorer_preview_enable_text_selecti
         None,
     );
     assert_eq!(ts_mode, Some(TextSelectMode::None));
+    let author_mode: Option<TextSelectMode> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| find_selectable_text(tree, "Agent"), None);
+    assert_eq!(author_mode, Some(TextSelectMode::None));
+    let copy_btn_mode: Option<TextSelectMode> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| find_selectable_text(tree, "Copy"), None);
+    if let Some(cm) = copy_btn_mode {
+        assert_eq!(cm, TextSelectMode::None);
+    }
+    let sample_diff: FileDiffPayload = FileDiffPayload::new(
+        "select_probe.rs".to_string(),
+        "pub fn diff_old_select_probe() -> usize { 1 }\n".to_string(),
+        "pub fn diff_new_select_probe() -> usize { 2 }\n".to_string(),
+        1,
+        1,
+    );
+    let _: bool = state.get_latest_diff().set(Some(sample_diff));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Diff);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let diff_code_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "diff_new_select_probe"),
+        None,
+    );
+    assert_eq!(diff_code_mode, Some(TextSelectMode::SelectAndCopy));
     drop(app);
     drop(state);
     ReactiveRuntime::reset();

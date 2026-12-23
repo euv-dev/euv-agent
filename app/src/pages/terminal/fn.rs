@@ -743,6 +743,7 @@ fn mount_expandable_log_row(
         Text::Color(detail_muted_fg)
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
     let copy_payload: String = term_format_copy_payload(entry);
     let copy_lbl: &str = if is_copied {
@@ -1424,6 +1425,7 @@ pub(crate) fn render_terminal_panel(state: &AgentClientState, tokens: ThemeToken
             Text::Size(Length::Number(11.5))
             Text::Color(lp.get_muted_foreground())
             Text::Overflow(TextOverflow::Wrap)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         let text_col_style: Style = style! {
             Flex::Grow(FlexFactor::One)

@@ -257,6 +257,7 @@ pub(crate) fn mount_profiles_tab(
                 Text::Size(Length::Number(12.0))
                 Text::Color(pal.get_muted_foreground())
                 Text::Overflow(TextOverflow::Wrap)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let role_badge: NodeId = view! {
                 EuvBadge {
@@ -961,6 +962,7 @@ fn mount_roster_kanban_tab(
                 Text::Size(Length::Number(12.0))
                 Text::Color(cp.get_muted_foreground())
                 Text::Overflow(TextOverflow::Wrap)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let state_badge: NodeId = view! {
                 EuvBadge {
@@ -1318,6 +1320,7 @@ fn mount_collaboration_board_tab(state: &AgentClientState, tokens: ThemeTokens) 
                 Text::Size(Length::Number(geo.get_font_body()))
                 Text::Color(pal.get_foreground())
                 Text::Overflow(TextOverflow::Wrap)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let mut mention_badges: Vec<NodeId> = Vec::new();
             if msg.get_broadcast_all() {

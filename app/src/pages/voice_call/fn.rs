@@ -1718,6 +1718,7 @@ pub(crate) fn render_voice_call_overlay(
         Text::Align(TextAlign::Center)
         Layout::Overflow(Overflow::Hidden)
         Text::Overflow(TextOverflow::Ellipsis)
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
     let caption_node: NodeId = view! {
         text {

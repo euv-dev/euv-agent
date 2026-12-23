@@ -4865,11 +4865,15 @@ fn mount_call_record_branch(
         };
         let cat_display: &str =
             I18nLabels::agent_call_category_display(detail_loc, owned_record.get_category());
+        let detail_target: String = format_call_record_display_target(&owned_record);
         let meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
-            format!("{cat_display} · {}", owned_record.get_source_label())
+            format!(
+                "{cat_display} · {} · {detail_target}",
+                owned_record.get_source_label()
+            )
         } else {
             format!(
-                "{cat_display} · {} · {}",
+                "{cat_display} · {} · {detail_target} · {}",
                 owned_record.get_source_label(),
                 owned_record.get_timestamp()
             )
