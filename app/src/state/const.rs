@@ -1463,6 +1463,7 @@ pub(crate) const WATCH_SKILL_DIR_MAX_DEPTH: usize = 6;
 pub(crate) const WATCH_SKILL_DIR_MAX_ENTRIES: usize = 512;
 
 /// Maximum UTF-8 byte length persisted per tool-call `arguments_json` or `output_text` field inside `threads.json`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const PERSISTED_CALL_TEXT_MAX_BYTES: usize = 8_192;
 
 /// Heavy non-rule directory basenames skipped during recursive skill/rule hot-reload fingerprinting.

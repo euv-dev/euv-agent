@@ -287,6 +287,25 @@ def run_agent_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: P
     wasm_env = dict(env)
     wasm_env["RUSTFLAGS"] = '-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
     run_gate("ci wasm-check", ["cargo", "check", "--workspace", "--lib", "--target", "wasm32-unknown-unknown"], snapshot, wasm_env)
+    guest_wasm_env = dict(env)
+    guest_wasm_env["RUSTFLAGS"] = "-D warnings"
+    run_gate(
+        "ci wasm-check (guest-wasm)",
+        [
+            "cargo",
+            "check",
+            "-p",
+            "euv-agent-app",
+            "--lib",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--no-default-features",
+            "--features",
+            "guest-wasm",
+        ],
+        snapshot,
+        guest_wasm_env,
+    )
 
     print("pre-commit (euv-agent): [ci build] checking all android abis ...", flush=True)
     for target in ANDROID_TARGETS:
