@@ -1254,6 +1254,29 @@ impl SandboxEngine {
                 extra_reads.push(canon);
             }
         }
+        let mut toolchain_reads: Vec<PathBuf> = Vec::new();
+        for env_key in [SB_ENV_RUSTUP_HOME, SB_ENV_CARGO_HOME] {
+            if let Ok(raw_dir) = env::var(env_key) {
+                let candidate: PathBuf = PathBuf::from(raw_dir.trim());
+                if candidate.is_dir()
+                    && let Ok(canon) = fs::canonicalize(&candidate)
+                {
+                    Self::collect_ancestor_literals(&canon, &mut meta_ancestors);
+                    toolchain_reads.push(canon);
+                }
+            }
+        }
+        if let Some(home_dir) = resolve_home_dir() {
+            for rel_tc in SB_SBPL_READ_HOME_TOOLCHAIN_SUBPATHS {
+                let candidate: PathBuf = home_dir.join(rel_tc);
+                if candidate.exists()
+                    && let Ok(canon) = fs::canonicalize(&candidate)
+                {
+                    Self::collect_ancestor_literals(&canon, &mut meta_ancestors);
+                    toolchain_reads.push(canon);
+                }
+            }
+        }
         let mut extra_writes: Vec<PathBuf> = Vec::new();
         for extra in policy.get_allowed_write_paths() {
             if let Ok(canon) = canonicalize_with_leaf(canonical_workspace, extra) {
@@ -1287,7 +1310,11 @@ impl SandboxEngine {
             let esc: String = escape_sbpl_literal(&tmp_dir.to_string_lossy())?;
             profile.push_str(&format!("  (subpath \"{esc}\")\n"));
         }
-        for canon in extra_reads.iter().chain(extra_writes.iter()) {
+        for canon in extra_reads
+            .iter()
+            .chain(extra_writes.iter())
+            .chain(toolchain_reads.iter())
+        {
             let esc: String = escape_sbpl_literal(&canon.to_string_lossy())?;
             profile.push_str(&format!("  (subpath \"{esc}\")\n"));
         }
@@ -1696,8 +1723,74 @@ impl SandboxEngine {
                     .env(SB_ENV_TMPDIR, tmp_dir)
                     .env(SB_ENV_TEMP, tmp_dir)
                     .env("TMP", tmp_dir);
+                #[cfg(target_os = "macos")]
+                {
+                    let _: &mut Command = cmd
+                        .env(SB_ENV_XCRUN_CACHE_PATH, tmp_dir.join(SB_XCRUN_CACHE_FILE))
+                        .env(SB_ENV_DARWIN_USER_TEMP_DIR, tmp_dir);
+                }
                 if !plan.get_env().contains_key(SB_ENV_HOME) {
                     let _: &mut Command = cmd.env(SB_ENV_HOME, tmp_dir);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let host_home: Option<PathBuf> = resolve_home_dir();
+                let resolved_rustup: Option<PathBuf> = env::var(SB_ENV_RUSTUP_HOME)
+                    .ok()
+                    .map(|v: String| PathBuf::from(v.trim()))
+                    .filter(|p: &PathBuf| p.is_dir())
+                    .or_else(|| {
+                        host_home
+                            .as_ref()
+                            .map(|h: &PathBuf| h.join(".rustup"))
+                            .filter(|p: &PathBuf| p.is_dir())
+                    });
+                let resolved_cargo: Option<PathBuf> = env::var(SB_ENV_CARGO_HOME)
+                    .ok()
+                    .map(|v: String| PathBuf::from(v.trim()))
+                    .filter(|p: &PathBuf| p.is_dir())
+                    .or_else(|| {
+                        host_home
+                            .as_ref()
+                            .map(|h: &PathBuf| h.join(".cargo"))
+                            .filter(|p: &PathBuf| p.is_dir())
+                    });
+                if !plan.get_env().contains_key(SB_ENV_RUSTUP_HOME)
+                    && let Some(ref rustup_dir) = resolved_rustup
+                {
+                    let _: &mut Command = cmd.env(SB_ENV_RUSTUP_HOME, rustup_dir);
+                }
+                if !plan.get_env().contains_key(SB_ENV_CARGO_HOME)
+                    && let Some(ref cargo_dir) = resolved_cargo
+                {
+                    let _: &mut Command = cmd.env(SB_ENV_CARGO_HOME, cargo_dir);
+                }
+                let base_path: String =
+                    plan.get_env().get(SB_ENV_PATH).cloned().unwrap_or_default();
+                let mut path_parts: Vec<String> = base_path
+                    .split(':')
+                    .filter(|seg: &&str| !seg.trim().is_empty())
+                    .map(ToString::to_string)
+                    .collect();
+                let mut extra_bins: Vec<PathBuf> =
+                    SB_MACOS_EXTRA_PATH_DIRS.iter().map(PathBuf::from).collect();
+                if let Some(ref cargo_dir) = resolved_cargo {
+                    extra_bins.push(cargo_dir.join("bin"));
+                }
+                if let Some(ref home_dir) = host_home {
+                    extra_bins.push(home_dir.join(".local/bin"));
+                }
+                for bin_dir in extra_bins {
+                    if bin_dir.is_dir() {
+                        let text: String = bin_dir.to_string_lossy().into_owned();
+                        if !path_parts.iter().any(|p: &String| p == &text) {
+                            path_parts.push(text);
+                        }
+                    }
+                }
+                if !path_parts.is_empty() {
+                    let _: &mut Command = cmd.env(SB_ENV_PATH, path_parts.join(":"));
                 }
             }
             #[cfg(unix)]

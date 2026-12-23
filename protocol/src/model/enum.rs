@@ -106,6 +106,8 @@ pub enum LlmStreamEvent {
     DynamicUiMounted(DynamicUiBlock),
     /// Live notification emitted when a thread's frozen prompt epoch is committed after the first provider response or refreshed across compaction.
     PromptEpochRefreshed(Box<FrozenPromptSnapshot>),
+    /// Incremental system-free conversation checkpoint emitted after completed tool rounds or before a mid-turn error so retry resumes without redoing completed work.
+    TurnCheckpoint(Vec<LlmChatMessage>),
     /// Terminal completion payload containing the finalized turn result or error string.
     Completed(Box<Result<LlmAgentTurnResult, String>>),
 }

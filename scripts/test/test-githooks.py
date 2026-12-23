@@ -222,7 +222,9 @@ class AgentGitHooksTests(unittest.TestCase):
             "    if [[ \"${RUSTFLAGS:-}\" != \"-D warnings\" ]]; then exit 1; fi\n"
             "fi\n"
             "if [[ \"$*\" == *\"--target wasm32-unknown-unknown\"* ]]; then\n"
-            "    if [[ \"${RUSTFLAGS:-}\" != '-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend=\"wasm_js\"' ]]; then exit 1; fi\n"
+            "    if [[ \"$*\" == *\"--features guest-wasm\"* ]]; then\n"
+            "        if [[ \"${RUSTFLAGS:-}\" != \"-D warnings\" ]]; then exit 1; fi\n"
+            "    elif [[ \"${RUSTFLAGS:-}\" != '-D warnings -C target-feature=+bulk-memory --cfg getrandom_backend=\"wasm_js\"' ]]; then exit 1; fi\n"
             "fi\n"
             "if [[ \"$*\" == *\"--no-run --message-format=json\"* ]]; then\n"
             f"    printf '{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"euv_agent_app\",\"kind\":[\"lib\"]}},\"profile\":{{\"test\":true}},\"executable\":\"{fake_app}\"}}\\n'\n"
@@ -535,6 +537,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "cargo check --workspace --lib --target armv7-linux-androideabi",
             "cargo check --workspace --lib --target x86_64-linux-android",
             "cargo check --workspace --lib --target wasm32-unknown-unknown",
+            "cargo check -p euv-agent-app --lib --target wasm32-unknown-unknown --no-default-features --features guest-wasm",
         )
         for fragment in expected:
             self.assertTrue(any(fragment in command for command in cmds), f"missing {fragment}: {cmds}")
@@ -564,6 +567,7 @@ class AgentGitHooksTests(unittest.TestCase):
             "cargo check --workspace --lib --target armv7-linux-androideabi",
             "cargo check --workspace --lib --target x86_64-linux-android",
             "cargo check --workspace --lib --target wasm32-unknown-unknown",
+            "cargo check -p euv-agent-app --lib --target wasm32-unknown-unknown --no-default-features --features guest-wasm",
         )
         for pattern in patterns:
             with self.subTest(pattern=pattern):

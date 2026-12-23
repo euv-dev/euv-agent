@@ -11,16 +11,58 @@ use std::{
 use {
     euv::{App, Context, FrameStats, PanicForensicsRecord, PlatformError, RenderMode},
     euv_agent_app::{
-        AGENT_MIN_FRAME_DT_SECS, APP_DEFAULT_HEIGHT, APP_DEFAULT_WIDTH, AgentClientState,
-        BACKGROUND_ACTIVE_POLL_INTERVAL_MS, CLI_FLAG_CONNECT, CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS,
-        CLI_FLAG_HOST, CLI_FLAG_HYBRID, CLI_FLAG_INTERACTIVE, CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN,
-        CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO, DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR,
-        LLM_STREAM_POLL_INTERVAL_MS, PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS,
-        VISION_POLL_INTERVAL_MS, VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
+        AGENT_DEFAULT_INTERACTIVE_FPS_CAP, AGENT_MIN_FRAME_DT_SECS, APP_DEFAULT_HEIGHT,
+        APP_DEFAULT_WIDTH, AgentClientState, BACKGROUND_ACTIVE_POLL_INTERVAL_MS, CLI_FLAG_CONNECT,
+        CLI_FLAG_HARDWARE, CLI_FLAG_HEADLESS, CLI_FLAG_HOST, CLI_FLAG_HYBRID, CLI_FLAG_INTERACTIVE,
+        CLI_FLAG_SOFTWARE, CLI_FLAG_TOKEN, CLI_FLAG_WORKSPACE, CLI_FLAG_YOLO,
+        DEFAULT_PAIRING_TOKEN, ENV_AGENT_INSPECTOR_ADDR, LLM_STREAM_POLL_INTERVAL_MS,
+        PEER_EVENT_POLL_INTERVAL_MS, SUBAGENT_POLL_INTERVAL_MS, VISION_POLL_INTERVAL_MS,
+        VOICE_CALL_POLL_INTERVAL_MS, VOICE_POLL_INTERVAL_MS,
     },
     euv_agent_protocol::PermissionMode,
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
 };
+
+/// Computes the next frame pacing deadline and optional millisecond sleep duration for the interactive event loop.
+///
+/// # Arguments
+///
+/// - `Option<u32>` - Optional explicit application FPS cap (`None` defaults to `AGENT_DEFAULT_INTERACTIVE_FPS_CAP`).
+/// - `Instant` - Frame start timestamp.
+/// - `Instant` - Previous target frame deadline.
+/// - `Instant` - Current timestamp after stepping the frame.
+///
+/// # Returns
+///
+/// - `(Instant, Option<u32>)` - Updated deadline and optional sleep duration in milliseconds.
+#[must_use]
+fn compute_interactive_frame_deadline(
+    fps_limit: Option<u32>,
+    frame_start: Instant,
+    next_deadline: Instant,
+    now: Instant,
+) -> (Instant, Option<u32>) {
+    let effective_fps_cap: u32 = fps_limit
+        .unwrap_or(AGENT_DEFAULT_INTERACTIVE_FPS_CAP)
+        .max(1);
+    let target_hz: f64 = f64::from(effective_fps_cap);
+    let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
+    let advanced: Instant = next_deadline.checked_add(target).unwrap_or(frame_start);
+    if now >= advanced {
+        let clamped: Instant = if now.duration_since(advanced) > target {
+            now
+        } else {
+            advanced
+        };
+        (clamped, None)
+    } else {
+        let remaining_ms: u32 = advanced
+            .duration_since(now)
+            .as_millis()
+            .clamp(1, u32::MAX as u128) as u32;
+        (advanced, Some(remaining_ms))
+    }
+}
 
 /// Runs the interactive native event loop with zero-wakeup event-driven idle sleep and optional `devtools` bridge polling.
 ///
@@ -256,31 +298,20 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
             }
         }
         let _: usize = dev_bridge.poll(app);
-        let effective_fps_cap: Option<u32> = app
-            .fps_limit()
-            .or_else(|| voice_call_orb_visible.then_some(60));
-        if let Some(fps_cap) = effective_fps_cap {
-            let target_hz: f64 = f64::from(fps_cap.max(1));
-            let target: Duration = Duration::from_secs_f64(1.0 / target_hz);
-            next_deadline = next_deadline.checked_add(target).unwrap_or(frame_start);
-            let now: Instant = Instant::now();
-            if now >= next_deadline {
-                if now.duration_since(next_deadline) > target {
-                    next_deadline = now;
-                }
-            } else {
-                let remaining_ms: u32 = next_deadline
-                    .duration_since(now)
-                    .as_millis()
-                    .clamp(1, u32::MAX as u128) as u32;
-                let _: Result<bool, PlatformError> = app.wait_idle_events_timeout(remaining_ms);
-            }
-        } else {
-            next_deadline = frame_start;
+        let (updated_deadline, wait_ms_opt): (Instant, Option<u32>) =
+            compute_interactive_frame_deadline(
+                app.fps_limit(),
+                frame_start,
+                next_deadline,
+                Instant::now(),
+            );
+        next_deadline = updated_deadline;
+        if let Some(remaining_ms) = wait_ms_opt {
+            let _: Result<bool, PlatformError> = app.wait_idle_events_timeout(remaining_ms);
         }
     }
     state.sync_active_thread_snapshot();
-    state.persist_threads_store();
+    state.persist_threads_store_sync();
     state.stop_local_peer_host();
     state.stop_local_a2a_server();
     last_stats

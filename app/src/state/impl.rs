@@ -912,6 +912,7 @@ impl AgentClientState {
             #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             web_active_thread_runs: Rc::new(RefCell::new(BTreeMap::new())),
             pending_tool_resumes: Rc::new(RefCell::new(BTreeMap::new())),
+            failed_turn_resumes: Rc::new(RefCell::new(BTreeMap::new())),
             thread_run_states: Signal::new(initial_thread_run_states),
             left_pane_open: Signal::new(initial_prefs.get_default_left_pane_open()),
             right_pane_open: Signal::new(initial_prefs.get_default_right_pane_open()),
@@ -1144,6 +1145,8 @@ impl AgentClientState {
             live_config_fingerprints: Rc::new(RefCell::new(BTreeMap::new())),
             #[cfg(not(target_arch = "wasm32"))]
             last_config_hot_reload: Rc::new(Cell::new(None)),
+            #[cfg(not(target_arch = "wasm32"))]
+            live_config_probe_rx: Rc::new(RefCell::new(None)),
             orb_audio_rms: Signal::new(0.0),
             orb_audio_bands: Signal::new([0.0; 8]),
             orb_audio_source: Signal::new(OrbAudioSource::Silent),
@@ -1472,8 +1475,47 @@ impl AgentClientState {
         let _: bool = self.get_active_thread_title().set_if_changed(next);
     }
 
-    /// Atomically persists all conversation threads and active selection to `~/.euv-agent/threads.json` (skipped during headless isolated test sessions).
+    /// Atomically persists all conversation threads and active selection to `~/.euv-agent/threads.json`, offloading non-blocking desktop runtime saves onto the coalescing background writer once the store exists.
     pub fn persist_threads_store(&self) {
+        {
+            let Self {
+                threads_persist_dirty,
+                ..
+            } = self;
+            threads_persist_dirty.set(false);
+        }
+        {
+            let Self {
+                threads_last_persisted_at,
+                ..
+            } = self;
+            threads_last_persisted_at.set(Some(MonotonicInstant::now()));
+        }
+        if self.is_headless_isolated() || self.is_threads_persist_blocked() {
+            return;
+        }
+        let bundle: PersistedThreadsBundle = PersistedThreadsBundle::new(
+            THREADS_BUNDLE_VERSION,
+            self.get_active_thread_id().get_untracked(),
+            self.get_threads().get_untracked(),
+        );
+        let threads_path: PathBuf = self.active_threads_store_path();
+        #[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
+        if threads_path.is_file() {
+            enqueue_threads_bundle_write(threads_path, bundle);
+            return;
+        }
+        if let Err(err) = drain_and_save_threads_bundle(&threads_path, &bundle) {
+            self.push_log(
+                LogLevel::Warn,
+                LOG_SRC_PREFS,
+                format!("Failed to persist threads store: {err}"),
+            );
+        }
+    }
+
+    /// Synchronously drains any queued background writer and durably commits `threads.json` before process exit.
+    pub fn persist_threads_store_sync(&self) {
         {
             let Self {
                 threads_persist_dirty,
@@ -4405,6 +4447,7 @@ impl AgentClientState {
                 provider_name: ANALYTICS_FALLBACK_MODEL_ID.to_string(),
                 model_id: active_model,
                 voice_call_bound: false,
+                last_checkpoint_convo: Vec::new(),
             };
             {
                 let Self {
@@ -4770,7 +4813,265 @@ impl AgentClientState {
         true
     }
 
-    /// Retries a failed or completed turn cleanly from its preceding user prompt without pushing a duplicate user message.
+    /// Returns the reusable failed-turn checkpoint stored for `thread_id`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FailedTurnResumeCheckpoint>` - Stored checkpoint when available.
+    #[must_use]
+    pub fn failed_turn_resume_snapshot(
+        &self,
+        thread_id: &str,
+    ) -> Option<FailedTurnResumeCheckpoint> {
+        let Self {
+            failed_turn_resumes,
+            ..
+        } = self;
+        failed_turn_resumes.borrow().get(thread_id).cloned()
+    }
+
+    /// Stores a reusable failed-turn checkpoint for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    /// - `FailedTurnResumeCheckpoint` - Reusable checkpoint snapshot.
+    pub fn record_failed_turn_resume_checkpoint(
+        &self,
+        thread_id: &str,
+        checkpoint: FailedTurnResumeCheckpoint,
+    ) {
+        let Self {
+            failed_turn_resumes,
+            ..
+        } = self;
+        let _: Option<FailedTurnResumeCheckpoint> = failed_turn_resumes
+            .borrow_mut()
+            .insert(thread_id.to_string(), checkpoint);
+    }
+
+    /// Removes and returns any stored reusable failed-turn checkpoint for `thread_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conversation thread identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FailedTurnResumeCheckpoint>` - Removed checkpoint, if present.
+    fn take_failed_turn_resume_checkpoint(
+        &self,
+        thread_id: &str,
+    ) -> Option<FailedTurnResumeCheckpoint> {
+        let Self {
+            failed_turn_resumes,
+            ..
+        } = self;
+        failed_turn_resumes.borrow_mut().remove(thread_id)
+    }
+
+    /// Builds the continuation history sent to the LLM when retrying a partially completed turn.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&FailedTurnResumeCheckpoint>` - Optional in-memory checkpoint captured before failure.
+    /// - `&[ChatMessageData]` - Preserved thread chat messages up to and including any partial assistant output.
+    /// - `&str` - Preceding user prompt fallback text.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<LlmChatMessage>` - Exact continuation history reusing completed tool results and partial assistant output.
+    #[must_use]
+    pub fn build_retry_resume_history(
+        checkpoint: Option<&FailedTurnResumeCheckpoint>,
+        preserved_messages: &[ChatMessageData],
+        fallback_prompt: &str,
+    ) -> Vec<LlmChatMessage> {
+        if let Some(cp) = checkpoint
+            && !cp.get_checkpoint_convo().is_empty()
+        {
+            let mut exact: Vec<LlmChatMessage> = cp.get_checkpoint_convo().clone();
+            if exact
+                .last()
+                .is_some_and(|m: &LlmChatMessage| m.get_role() == LlmMessageRole::Assistant)
+            {
+                exact.push(LlmChatMessage::new(
+                    LlmMessageRole::User,
+                    RETRY_CONTINUE_FROM_PARTIAL_PROMPT.to_string(),
+                ));
+            }
+            return exact;
+        }
+        let trailing_prompt: &str = if preserved_messages
+            .last()
+            .is_some_and(|m: &ChatMessageData| m.get_role() == ChatRole::Assistant)
+        {
+            RETRY_CONTINUE_FROM_PARTIAL_PROMPT
+        } else {
+            fallback_prompt
+        };
+        build_llm_history_from_messages(preserved_messages, trailing_prompt)
+    }
+
+    /// Attempts to retry a failed turn in `active_id` by reusing already completed tool results and partial assistant output instead of restarting from scratch.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional target message ID; when omitted, inspects the latest message in the active thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when reusable progress was preserved and dispatched; `false` when caller should fall back to clean regeneration.
+    fn try_retry_failed_turn_reusing_progress(&self, message_id: Option<&str>) -> bool {
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let mut messages: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
+        if messages.is_empty() {
+            return false;
+        }
+        let target_idx: usize =
+            if let Some(explicit_id) = message_id.map(str::trim).filter(|s: &&str| !s.is_empty()) {
+                let Some(pos) = messages
+                    .iter()
+                    .position(|msg: &ChatMessageData| msg.get_id().as_str() == explicit_id)
+                else {
+                    return false;
+                };
+                pos
+            } else {
+                messages.len() - 1
+            };
+        if is_subagent_dispatched_message(&messages[target_idx])
+            || messages[target_idx].get_role() != ChatRole::Assistant
+        {
+            return false;
+        }
+        let mut user_idx: usize = target_idx;
+        while user_idx > 0 && messages[user_idx].get_role() != ChatRole::User {
+            user_idx -= 1;
+        }
+        if messages[user_idx].get_role() != ChatRole::User {
+            return false;
+        }
+        let target_id: String = messages[target_idx].get_id().clone();
+        let checkpoint_opt: Option<FailedTurnResumeCheckpoint> = self
+            .failed_turn_resume_snapshot(&active_id)
+            .filter(|cp: &FailedTurnResumeCheckpoint| {
+                cp.get_error_message_id().as_str() == target_id.as_str()
+                    || cp
+                        .partial_message_id
+                        .as_deref()
+                        .is_some_and(|pid: &str| pid == target_id.as_str())
+            });
+        let has_in_mem_convo: bool = checkpoint_opt
+            .as_ref()
+            .is_some_and(|cp: &FailedTurnResumeCheckpoint| !cp.get_checkpoint_convo().is_empty());
+        let has_prior_partial_msg: bool = target_idx > user_idx + 1
+            && messages[(user_idx + 1)..target_idx]
+                .iter()
+                .any(|msg: &ChatMessageData| {
+                    msg.get_role() == ChatRole::Assistant
+                        && msg.get_author().as_str() != CHAT_AUTHOR_CLIENT
+                        && !msg.get_content().trim().is_empty()
+                });
+        let target_is_client_error: bool = messages[target_idx].get_author().as_str()
+            == CHAT_AUTHOR_CLIENT
+            || checkpoint_opt
+                .as_ref()
+                .is_some_and(|cp: &FailedTurnResumeCheckpoint| {
+                    cp.get_error_message_id().as_str() == target_id.as_str()
+                });
+        let target_has_reusable_content: bool =
+            !target_is_client_error && !messages[target_idx].get_content().trim().is_empty();
+        if !has_in_mem_convo && !has_prior_partial_msg && !target_has_reusable_content {
+            return false;
+        }
+        let fallback_prompt: String = messages[user_idx].get_content().clone();
+        if fallback_prompt.trim().is_empty() {
+            return false;
+        }
+        let consumed_cp: Option<FailedTurnResumeCheckpoint> =
+            self.take_failed_turn_resume_checkpoint(&active_id);
+        let _: u64 = self.bump_llm_generation_and_cancel_thread(&active_id);
+        self.clear_pending_tool_resume_for_thread(&active_id);
+        let _: bool = self
+            .get_streaming_msg_content()
+            .set_if_changed(String::new());
+        let _: bool = self
+            .get_streaming_reasoning_content()
+            .set_if_changed(String::new());
+        let _: bool = self.get_streaming_call_records().set(Vec::new());
+        let _: bool = self.get_streaming_dynamic_blocks().set(Vec::new());
+        let _: bool = self.get_streaming_timeline().set(Vec::new());
+        let _: bool = self.get_composer_streaming().set_if_changed(false);
+        let keep_len: usize = if target_is_client_error {
+            target_idx
+        } else {
+            target_idx + 1
+        };
+        let removed_ids: Vec<String> = messages[keep_len..]
+            .iter()
+            .map(|msg: &ChatMessageData| msg.get_id().clone())
+            .collect();
+        messages.truncate(keep_len);
+        let mut blocks_map: BTreeMap<String, Vec<DynamicUiBlock>> =
+            self.get_message_blocks().get_untracked();
+        let mut reasonings_map: BTreeMap<String, String> =
+            self.get_message_reasonings().get_untracked();
+        let mut timelines_map: BTreeMap<String, Vec<ChatTimelineSegment>> =
+            self.get_message_timelines().get_untracked();
+        for removed_id in removed_ids.iter() {
+            let _: Option<Vec<DynamicUiBlock>> = blocks_map.remove(removed_id);
+            let _: Option<String> = reasonings_map.remove(removed_id);
+            let _: Option<Vec<ChatTimelineSegment>> = timelines_map.remove(removed_id);
+        }
+        let mut rebuilt_dyn: Vec<DynamicUiBlock> = Vec::new();
+        for msg in messages.iter() {
+            if let Some(msg_blks) = blocks_map.get(msg.get_id()) {
+                rebuilt_dyn.extend(msg_blks.iter().cloned());
+            }
+        }
+        let _: bool = self.get_chat_messages().set(messages.clone());
+        let _: bool = self.get_message_blocks().set(blocks_map);
+        let _: bool = self.get_message_reasonings().set(reasonings_map);
+        let _: bool = self.get_message_timelines().set(timelines_map);
+        let _: bool = self.get_dynamic_blocks().set(rebuilt_dyn);
+        self.sync_active_thread_snapshot();
+        let _: bool = self
+            .get_status_banner()
+            .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_REGENERATING));
+        if !self.thread_execution_target(&active_id).is_remote()
+            && self.resolve_thread_model_profile(&active_id).is_none()
+        {
+            let loc: AppLocale = self.active_locale_untracked();
+            let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
+            let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {
+                title: t(loc, I18N_KEY_STATE_MSG_NO_MODEL_TITLE).to_string(),
+                subtitle: desc.to_string(),
+                actions: vec![DynamicActionItem::new(
+                    t(loc, I18N_KEY_CHAT_BTN_CONFIG_MODEL).to_string(),
+                    CMD_MODELS.to_string(),
+                    DynamicButtonVariant::Primary,
+                )],
+            };
+            self.push_chat_turn(
+                ChatRole::Assistant,
+                CHAT_AUTHOR_CLIENT,
+                desc.to_string(),
+                vec![action],
+            );
+            return true;
+        }
+        let resume_history: Vec<LlmChatMessage> =
+            Self::build_retry_resume_history(consumed_cp.as_ref(), &messages, &fallback_prompt);
+        self.spawn_llm_turn_for_thread_with_exact_history(&active_id, resume_history, Vec::new());
+        true
+    }
+
+    /// Retries a failed or completed turn cleanly, reusing already completed tool calls and partial assistant output whenever available instead of restarting from scratch.
     ///
     /// # Arguments
     ///
@@ -4778,8 +5079,11 @@ impl AgentClientState {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when a preceding user prompt was located and re-dispatched.
+    /// - `bool` - `true` when a preceding user prompt or reusable checkpoint was located and re-dispatched.
     pub fn retry_failed_turn(&self, message_id: Option<&str>) -> bool {
+        if self.try_retry_failed_turn_reusing_progress(message_id) {
+            return true;
+        }
         if let Some(explicit_id) = message_id.map(str::trim).filter(|s: &&str| !s.is_empty())
             && self.regenerate_message(explicit_id)
         {
@@ -5039,6 +5343,9 @@ impl AgentClientState {
                                 run.get_mut_streaming_dynamic_blocks().push(block);
                                 push_timeline_dynamic_block(run.get_mut_live_timeline(), blk_idx);
                             }
+                        }
+                        Ok(LlmStreamEvent::TurnCheckpoint(cp_convo)) => {
+                            let _: &mut ActiveThreadRun = run.set_last_checkpoint_convo(cp_convo);
                         }
                         Ok(LlmStreamEvent::ToolStarted(_))
                         | Ok(LlmStreamEvent::CharterUpdated(_))
@@ -5457,6 +5764,10 @@ impl AgentClientState {
                             Ok(LlmStreamEvent::PromptEpochRefreshed(snapshot)) => {
                                 live_prompt_snapshot = Some(snapshot);
                             }
+                            Ok(LlmStreamEvent::TurnCheckpoint(cp_convo)) => {
+                                let _: &mut ActiveThreadRun =
+                                    run.set_last_checkpoint_convo(cp_convo);
+                            }
                             Ok(LlmStreamEvent::Completed(outcome)) => {
                                 completed_outcome = Some(*outcome);
                                 break;
@@ -5490,6 +5801,7 @@ impl AgentClientState {
                             live_timeline: run.get_live_timeline().clone(),
                             voice_call_bound: run.get_voice_call_bound(),
                             live_prompt_snapshot,
+                            last_checkpoint_convo: run.get_last_checkpoint_convo().clone(),
                         });
                         finished_ids.push(tid.clone());
                         continue;
@@ -5816,6 +6128,7 @@ impl AgentClientState {
             live_timeline,
             voice_call_bound,
             live_prompt_snapshot,
+            last_checkpoint_convo,
         } = finished;
         if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
             self.thread_execution_target(&thread_id)
@@ -5873,6 +6186,8 @@ impl AgentClientState {
         }
         match outcome {
             Ok(turn) => {
+                let _: Option<FailedTurnResumeCheckpoint> =
+                    self.take_failed_turn_resume_checkpoint(&thread_id);
                 let pending_count: usize = turn.get_pending_approvals().len();
                 let final_secs: u64 = elapsed_secs.max(turn.get_elapsed_ms() / 1000);
                 let thread_yolo_active: bool = self
@@ -6335,6 +6650,7 @@ impl AgentClientState {
                     ctrl.set_error(&err_msg);
                     self.sync_voice_call_snapshot();
                 }
+                let mut persisted_partial_id: Option<String> = None;
                 if !partial_stream.trim().is_empty()
                     || !partial_reasoning.trim().is_empty()
                     || !live_timeline.is_empty()
@@ -6369,6 +6685,7 @@ impl AgentClientState {
                             partial_timeline,
                         );
                     }
+                    persisted_partial_id = Some(partial_msg_id);
                 }
                 if is_foreground {
                     let _: bool = self.get_queued_user_prompts().set(Vec::new());
@@ -6397,7 +6714,7 @@ impl AgentClientState {
                         ),
                     ],
                 };
-                let _: String = self.append_message_to_thread_returning_id(
+                let err_msg_id: String = self.append_message_to_thread_returning_id(
                     &thread_id,
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
@@ -6405,6 +6722,23 @@ impl AgentClientState {
                     vec![err_block, retry_panel],
                     None,
                 );
+                let completed_tools: usize = last_checkpoint_convo
+                    .iter()
+                    .filter(|m: &&LlmChatMessage| m.get_role() == LlmMessageRole::Tool)
+                    .count();
+                if !last_checkpoint_convo.is_empty()
+                    || persisted_partial_id.is_some()
+                    || !partial_stream.trim().is_empty()
+                {
+                    let cp: FailedTurnResumeCheckpoint = FailedTurnResumeCheckpoint::new(
+                        err_msg_id,
+                        persisted_partial_id,
+                        last_checkpoint_convo,
+                        partial_stream,
+                        completed_tools,
+                    );
+                    self.record_failed_turn_resume_checkpoint(&thread_id, cp);
+                }
                 self.push_log(LogLevel::Error, LOG_SRC_MODEL, err_msg);
                 self.persist_threads_store();
             }
@@ -9893,6 +10227,19 @@ impl AgentClientState {
     pub fn start_local_peer_host(&self, bind_addr: &str, token: String) -> Result<String, String> {
         let resolved_token: String = self.resolve_runtime_secret(&token);
         let Self { bridge_host, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        let server: PeerBridgeServer = {
+            let active_model_label: String = self.get_active_model().get_untracked();
+            let executor: RemoteChatExecutor = self.build_pc_remote_chat_executor();
+            PeerBridgeServer::start_with_chat_executor(
+                bind_addr,
+                resolved_token,
+                self.get_engine().clone(),
+                active_model_label,
+                executor,
+            )?
+        };
+        #[cfg(target_arch = "wasm32")]
         let server: PeerBridgeServer =
             PeerBridgeServer::start(bind_addr, resolved_token, self.get_engine().clone())?;
         let endpoint: String = server.endpoint_url();
@@ -12215,6 +12562,7 @@ impl AgentClientState {
                 provider_name: provider_name.clone(),
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
+                last_checkpoint_convo: Vec::new(),
             };
             {
                 let Self {
@@ -12399,6 +12747,7 @@ impl AgentClientState {
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
                 remote_peer: None,
+                last_checkpoint_convo: Vec::new(),
             };
             {
                 let Self {
@@ -12546,6 +12895,7 @@ impl AgentClientState {
                 provider_name: display_pc_name.clone(),
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
+                last_checkpoint_convo: Vec::new(),
             };
             {
                 let Self {
@@ -12700,6 +13050,7 @@ impl AgentClientState {
                 model_id: model_label.clone(),
                 voice_call_bound: voice_call_live,
                 remote_peer: Some(peer.clone()),
+                last_checkpoint_convo: Vec::new(),
             };
             {
                 let Self {
@@ -12924,6 +13275,9 @@ impl AgentClientState {
                 LlmStreamEvent::PromptEpochRefreshed(snapshot) => {
                     prompt_snapshot_update = Some(snapshot);
                 }
+                LlmStreamEvent::TurnCheckpoint(cp_convo) => {
+                    let _: &mut WebActiveThreadRun = run.set_last_checkpoint_convo(cp_convo);
+                }
                 LlmStreamEvent::Completed(_) => return,
             }
             let elapsed_secs: u64 =
@@ -13061,6 +13415,7 @@ impl AgentClientState {
             live_timeline: run.get_live_timeline().clone(),
             voice_call_bound: run.get_voice_call_bound(),
             live_prompt_snapshot: None,
+            last_checkpoint_convo: run.get_last_checkpoint_convo().clone(),
         };
         self.finalize_thread_llm_turn(finished);
     }
@@ -13954,11 +14309,11 @@ impl AgentClientState {
         self.persist_unified_client_config();
     }
 
-    /// Returns the ordered list of currently **enabled** plugin views explicitly pinned by the user for sidebar display (empty by default).
+    /// Returns the ordered list of currently **enabled** plugin views explicitly pinned by the user for sidebar display in lexicographical order (empty by default).
     ///
     /// # Returns
     ///
-    /// - `Vec<PluginViewSpec>` - Enabled user-pinned plugin views in user pin order.
+    /// - `Vec<PluginViewSpec>` - Enabled user-pinned plugin views sorted lexicographically by localized title.
     #[must_use]
     pub fn pinned_sidebar_plugin_views(&self) -> Vec<PluginViewSpec> {
         let pinned_ids: Vec<String> = self
@@ -13992,6 +14347,10 @@ impl AgentClientState {
                 }
             }
         }
+        let locale: AppLocale = self.active_locale_untracked();
+        views_out.sort_by(|lhs: &PluginViewSpec, rhs: &PluginViewSpec| {
+            compare_sidebar_plugin_views(lhs, rhs, locale)
+        });
         views_out
     }
 
@@ -17167,6 +17526,9 @@ impl AgentClientState {
                 .any(|t: &AgentConversationThread| t.get_id() == found.get_thread_id())
         {
             self.select_thread(found.get_thread_id());
+        }
+        if self.try_retry_failed_turn_reusing_progress(None) {
+            return true;
         }
         let resume_prompt: String = if found.get_partial_assistant_text().trim().is_empty() {
             found.get_prompt().clone()
@@ -27497,13 +27859,67 @@ impl AgentClientState {
         Some((mtime_nanos, meta.len()))
     }
 
-    /// Captures current `(mtime, size)` fingerprints for all watched local configuration and telemetry files.
+    /// Captures current `(mtime, size)` fingerprints for all watched local configuration and telemetry paths off-thread or synchronously, deduplicating overlapping workspace and user-home roots.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<PathBuf>` - Explicit configuration, secrets, peer, analytics, A2A, and MCP file paths.
+    /// - `PathBuf` - Active workspace root directory.
+    /// - `Option<PathBuf>` - Optional user home directory.
     ///
     /// # Returns
     ///
     /// - `LiveConfigFingerprintMap` - Map from watched path to current `(mtime_nanos, len_bytes)`.
     #[cfg(not(target_arch = "wasm32"))]
-    fn snapshot_watched_config_fingerprints(&self) -> LiveConfigFingerprintMap {
+    fn snapshot_watched_config_fingerprints_for_paths(
+        fixed_paths: Vec<PathBuf>,
+        ws_root: PathBuf,
+        user_home: Option<PathBuf>,
+    ) -> LiveConfigFingerprintMap {
+        let mut map: LiveConfigFingerprintMap = BTreeMap::new();
+        for path in fixed_paths.into_iter() {
+            if let Some(fp) = Self::stat_file_fingerprint(&path) {
+                let _: Option<(u128, u64)> = map.insert(path, fp);
+            }
+        }
+        for (rel_file, _) in WORKSPACE_RULE_FILES.iter() {
+            let rule_path: PathBuf = ws_root.join(rel_file);
+            if let Some(fp) = Self::stat_file_fingerprint(&rule_path) {
+                let _: Option<(u128, u64)> = map.insert(rule_path, fp);
+            }
+        }
+        for rel_extra in [COPILOT_INSTRUCTIONS_FILE, CLINE_RULES_FILE] {
+            let extra_path: PathBuf = ws_root.join(rel_extra);
+            if let Some(fp) = Self::stat_file_fingerprint(&extra_path) {
+                let _: Option<(u128, u64)> = map.insert(extra_path, fp);
+            }
+        }
+        let mut unique_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+        for (rel_dir, _) in WORKSPACE_RULE_DIRS
+            .iter()
+            .chain(WORKSPACE_SKILL_DIRS.iter())
+        {
+            let _: bool = unique_dirs.insert(ws_root.join(rel_dir));
+        }
+        if let Some(home_dir) = user_home {
+            for (rel_dir, _) in USER_RULE_DIRS.iter().chain(USER_SKILL_DIRS.iter()) {
+                let _: bool = unique_dirs.insert(home_dir.join(rel_dir));
+            }
+        }
+        for dir_path in unique_dirs.into_iter() {
+            let mut seen_count: usize = 0;
+            Self::collect_dir_fingerprints_recursive(&dir_path, &mut map, 0, &mut seen_count);
+        }
+        map
+    }
+
+    /// Collects the explicit file paths, workspace root, and user home inputs needed for watched config fingerprinting.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec<PathBuf>, PathBuf, Option<PathBuf>)` - Tuple of `(fixed_paths, workspace_root, user_home)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn collect_watched_config_probe_inputs(&self) -> (Vec<PathBuf>, PathBuf, Option<PathBuf>) {
         let cfg_path: PathBuf = self.active_client_config_path();
         let secrets_path: PathBuf = self.active_secrets_vault_path();
         let paired_path: PathBuf = self.active_paired_pcs_path();
@@ -27525,48 +27941,20 @@ impl AgentClientState {
                 .join(WATCH_WORKSPACE_DOT_DIR)
                 .join(WATCH_MCP_FILE_NAME),
         );
-        let mut map: LiveConfigFingerprintMap = BTreeMap::new();
-        for path in paths.into_iter() {
-            if let Some(fp) = Self::stat_file_fingerprint(&path) {
-                let _: Option<(u128, u64)> = map.insert(path, fp);
-            }
-        }
-        for (rel_file, _) in WORKSPACE_RULE_FILES.iter() {
-            let rule_path: PathBuf = ws_root.join(rel_file);
-            if let Some(fp) = Self::stat_file_fingerprint(&rule_path) {
-                let _: Option<(u128, u64)> = map.insert(rule_path, fp);
-            }
-        }
-        for rel_extra in [COPILOT_INSTRUCTIONS_FILE, CLINE_RULES_FILE] {
-            let extra_path: PathBuf = ws_root.join(rel_extra);
-            if let Some(fp) = Self::stat_file_fingerprint(&extra_path) {
-                let _: Option<(u128, u64)> = map.insert(extra_path, fp);
-            }
-        }
-        for (rel_dir, _) in WORKSPACE_RULE_DIRS
-            .iter()
-            .chain(WORKSPACE_SKILL_DIRS.iter())
-        {
-            let mut seen_count: usize = 0;
-            Self::collect_dir_fingerprints_recursive(
-                &ws_root.join(rel_dir),
-                &mut map,
-                0,
-                &mut seen_count,
-            );
-        }
-        if let Some(home_dir) = self.get_engine().user_home() {
-            for (rel_dir, _) in USER_RULE_DIRS.iter().chain(USER_SKILL_DIRS.iter()) {
-                let mut seen_count: usize = 0;
-                Self::collect_dir_fingerprints_recursive(
-                    &home_dir.join(rel_dir),
-                    &mut map,
-                    0,
-                    &mut seen_count,
-                );
-            }
-        }
-        map
+        let user_home: Option<PathBuf> = self.get_engine().user_home();
+        (paths, ws_root, user_home)
+    }
+
+    /// Captures current `(mtime, size)` fingerprints for all watched local configuration and telemetry files.
+    ///
+    /// # Returns
+    ///
+    /// - `LiveConfigFingerprintMap` - Map from watched path to current `(mtime_nanos, len_bytes)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn snapshot_watched_config_fingerprints(&self) -> LiveConfigFingerprintMap {
+        let (paths, ws_root, user_home): (Vec<PathBuf>, PathBuf, Option<PathBuf>) =
+            self.collect_watched_config_probe_inputs();
+        Self::snapshot_watched_config_fingerprints_for_paths(paths, ws_root, user_home)
     }
 
     /// Refreshes recorded filesystem fingerprints immediately after local client writes to prevent hot-reload echo loops.
@@ -27582,7 +27970,7 @@ impl AgentClientState {
         }
     }
 
-    /// Throttled ~500ms filesystem hot-reload check invoked on each native UI event loop tick.
+    /// Throttled filesystem hot-reload check invoked on each native UI event loop tick, offloading periodic directory walks onto a background thread on interactive desktop runs so the main UI thread never stalls.
     ///
     /// # Returns
     ///
@@ -27597,6 +27985,34 @@ impl AgentClientState {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let mut completed_probe: Option<LiveConfigFingerprintMap> = None;
+            let probe_in_flight: bool = {
+                let Self {
+                    live_config_probe_rx,
+                    ..
+                } = self;
+                let mut slot: RefMut<'_, Option<Receiver<LiveConfigFingerprintMap>>> =
+                    live_config_probe_rx.borrow_mut();
+                match slot.as_ref() {
+                    Some(rx) => match rx.try_recv() {
+                        Ok(fps) => {
+                            *slot = None;
+                            completed_probe = Some(fps);
+                            false
+                        }
+                        Err(TryRecvError::Empty) => true,
+                        Err(TryRecvError::Disconnected) => {
+                            *slot = None;
+                            false
+                        }
+                    },
+                    None => false,
+                }
+            };
+            let probe_reloaded: bool = match completed_probe {
+                Some(fps) => self.apply_live_config_fingerprints(fps),
+                None => false,
+            };
             let due: bool = {
                 let Self {
                     last_config_hot_reload,
@@ -27609,8 +28025,8 @@ impl AgentClientState {
                     None => true,
                 }
             };
-            if !due {
-                return deferred_applied;
+            if !due || probe_in_flight {
+                return probe_reloaded || deferred_applied;
             }
             {
                 let Self {
@@ -27619,7 +28035,33 @@ impl AgentClientState {
                 } = self;
                 last_config_hot_reload.set(Some(Instant::now()));
             }
-            self.poll_live_config_hot_reload() || deferred_applied
+            if !self.is_headless_isolated() {
+                let (paths, ws_root, user_home): (Vec<PathBuf>, PathBuf, Option<PathBuf>) =
+                    self.collect_watched_config_probe_inputs();
+                let (tx, rx): (
+                    Sender<LiveConfigFingerprintMap>,
+                    Receiver<LiveConfigFingerprintMap>,
+                ) = channel();
+                {
+                    let Self {
+                        live_config_probe_rx,
+                        ..
+                    } = self;
+                    *live_config_probe_rx.borrow_mut() = Some(rx);
+                }
+                ResourceIsolationPool::global().submit(ResourcePriority::Background, move || {
+                    let fps: LiveConfigFingerprintMap =
+                        Self::snapshot_watched_config_fingerprints_for_paths(
+                            paths, ws_root, user_home,
+                        );
+                    let _: Result<(), SendError<LiveConfigFingerprintMap>> = tx.send(fps);
+                });
+                return probe_reloaded || deferred_applied;
+            }
+            let reloaded_now: bool = self.poll_live_config_hot_reload();
+            [reloaded_now, probe_reloaded, deferred_applied]
+                .into_iter()
+                .any(|flag: bool| flag)
         }
     }
 
@@ -27636,6 +28078,22 @@ impl AgentClientState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let current_fps: LiveConfigFingerprintMap = self.snapshot_watched_config_fingerprints();
+            self.apply_live_config_fingerprints(current_fps)
+        }
+    }
+
+    /// Compares a freshly collected watched-file fingerprint snapshot against the last observed state and hot-reloads any changed configuration, rule, skill, or analytics entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `LiveConfigFingerprintMap` - Freshly sampled `(mtime_nanos, len_bytes)` fingerprint map.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one watched file changed and updated live client state.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_live_config_fingerprints(&self, current_fps: LiveConfigFingerprintMap) -> bool {
+        {
             let prev_fps: LiveConfigFingerprintMap = {
                 let Self {
                     live_config_fingerprints,
@@ -28042,16 +28500,32 @@ impl AgentClientState {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
-        let mut sorted: Vec<PathBuf> = entries
+        let mut sorted: Vec<(PathBuf, bool)> = entries
             .filter_map(|item: Result<DirEntry, io::Error>| item.ok())
-            .map(|item: DirEntry| item.path())
+            .filter_map(|item: DirEntry| {
+                let ft: fs::FileType = item.file_type().ok()?;
+                if ft.is_symlink() {
+                    return None;
+                }
+                let path: PathBuf = item.path();
+                let is_dir: bool = ft.is_dir();
+                if is_dir
+                    && path
+                        .file_name()
+                        .and_then(|n: &OsStr| n.to_str())
+                        .is_some_and(|name: &str| WATCH_SKILL_DIR_SKIP_NAMES.contains(&name))
+                {
+                    return None;
+                }
+                Some((path, is_dir))
+            })
             .collect();
-        sorted.sort();
-        for path in sorted.into_iter() {
+        sorted.sort_by(|a: &(PathBuf, bool), b: &(PathBuf, bool)| a.0.cmp(&b.0));
+        for (path, is_dir) in sorted.into_iter() {
             if *seen_count >= WATCH_SKILL_DIR_MAX_ENTRIES {
                 break;
             }
-            if path.is_dir() {
+            if is_dir {
                 Self::collect_dir_fingerprints_recursive(&path, map, depth + 1, seen_count);
             } else if let Some(fp) = Self::stat_file_fingerprint(&path) {
                 let _: Option<(u128, u64)> = map.insert(path, fp);

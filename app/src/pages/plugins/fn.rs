@@ -1063,6 +1063,7 @@ fn mount_plugin_card(
         let pin_lbl_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
             Width::Min(Length::Number(0.0))
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::Medium)
@@ -1074,7 +1075,7 @@ fn mount_plugin_card(
             Width::Size(Length::Percent(100.0))
             Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Space::Gap(Length::Number(SPACE_SM))

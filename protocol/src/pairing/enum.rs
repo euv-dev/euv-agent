@@ -38,6 +38,8 @@ pub enum RemoteStreamEvent {
     DynamicUiMounted(DynamicUiBlock),
     /// Live notification emitted when the remote PC commits or refreshes a frozen prompt epoch.
     PromptEpochRefreshed(Box<FrozenPromptSnapshot>),
+    /// Incremental system-free conversation checkpoint emitted after completed tool rounds or before a mid-turn error.
+    TurnCheckpoint(Vec<LlmChatMessage>),
     /// Terminal completion payload carrying either the finalized [`LlmAgentTurnResult`] or an error string.
     Completed(Box<Result<LlmAgentTurnResult, String>>),
 }

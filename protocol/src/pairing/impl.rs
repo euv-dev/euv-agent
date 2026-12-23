@@ -82,6 +82,7 @@ impl RemoteStreamEvent {
             LlmStreamEvent::MetricsUpdated(metrics) => Self::MetricsUpdated(metrics),
             LlmStreamEvent::DynamicUiMounted(block) => Self::DynamicUiMounted(block),
             LlmStreamEvent::PromptEpochRefreshed(snapshot) => Self::PromptEpochRefreshed(snapshot),
+            LlmStreamEvent::TurnCheckpoint(convo) => Self::TurnCheckpoint(convo),
             LlmStreamEvent::Completed(result) => Self::Completed(result),
         }
     }
@@ -103,6 +104,7 @@ impl RemoteStreamEvent {
             Self::MetricsUpdated(metrics) => LlmStreamEvent::MetricsUpdated(metrics),
             Self::DynamicUiMounted(block) => LlmStreamEvent::DynamicUiMounted(block),
             Self::PromptEpochRefreshed(snapshot) => LlmStreamEvent::PromptEpochRefreshed(snapshot),
+            Self::TurnCheckpoint(convo) => LlmStreamEvent::TurnCheckpoint(convo),
             Self::Completed(result) => LlmStreamEvent::Completed(result),
         }
     }

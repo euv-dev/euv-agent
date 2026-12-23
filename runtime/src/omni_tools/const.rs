@@ -120,6 +120,15 @@ pub(crate) const GIT_META_DIR_NAME: &str = ".git";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_GIT_CMD: &str = "git";
 
+/// Direct macOS Git binary locations checked before `/usr/bin/git` to bypass the slow `xcrun` cache shim inside Seatbelt.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const OMNI_MACOS_DIRECT_GIT_PATHS: [&str; 4] = [
+    "/opt/homebrew/bin/git",
+    "/usr/local/bin/git",
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+];
+
 /// Git `status` subcommand.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OMNI_GIT_ARG_STATUS: &str = "status";

@@ -143,8 +143,34 @@ pub(crate) const SB_ENV_HOME: &str = "HOME";
 pub(crate) const SB_ENV_USERPROFILE: &str = "USERPROFILE";
 
 /// Environment variable listing executable search directories.
-#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "linux", target_os = "macos")
+))]
 pub(crate) const SB_ENV_PATH: &str = "PATH";
+
+/// Environment variable pointing to the user's Rustup toolchain home directory.
+pub(crate) const SB_ENV_RUSTUP_HOME: &str = "RUSTUP_HOME";
+
+/// Environment variable pointing to the user's Cargo home directory.
+pub(crate) const SB_ENV_CARGO_HOME: &str = "CARGO_HOME";
+
+/// macOS environment variable redirecting `xcrun` cache writes into the private sandbox temp directory.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const SB_ENV_XCRUN_CACHE_PATH: &str = "XCRUN_CACHE_PATH";
+
+/// macOS environment variable overriding Darwin's per-user temporary directory for `xcrun` and system tools.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const SB_ENV_DARWIN_USER_TEMP_DIR: &str = "DARWIN_USER_TEMP_DIR";
+
+/// Filename for the private per-invocation `xcrun` cache inside the sandbox temp directory.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const SB_XCRUN_CACHE_FILE: &str = "xcrun_db";
+
+/// Standard macOS developer binary directories appended to sandboxed `PATH` when missing (for Finder/Dock GUI launches).
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+pub(crate) const SB_MACOS_EXTRA_PATH_DIRS: [&str; 3] =
+    ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"];
 
 /// Standard Unix search directories checked when locating Linux sandbox binaries.
 #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
@@ -818,6 +844,19 @@ pub(crate) const SB_SBPL_READ_SUBPATHS: [&str; 16] = [
     "/private/var/select",
     "/opt/homebrew",
     "/Applications/Xcode.app",
+];
+
+/// macOS Seatbelt user-home read-only developer toolchain subpaths (credentials remain explicitly denied downstream).
+pub(crate) const SB_SBPL_READ_HOME_TOOLCHAIN_SUBPATHS: [&str; 9] = [
+    ".cargo/bin",
+    ".cargo/registry",
+    ".cargo/config.toml",
+    ".rustup",
+    ".nvm",
+    ".fnm",
+    ".volta",
+    ".pyenv",
+    ".local/bin",
 ];
 
 /// macOS Seatbelt literal device paths writable in all active modes.

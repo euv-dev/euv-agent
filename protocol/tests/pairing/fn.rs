@@ -172,6 +172,10 @@ fn paired_pc_store_upsert_find_remove_and_remote_stream_event_roundtrip() {
             description: "OK".to_string(),
             tone: DynamicTone::Success,
         }),
+        LlmStreamEvent::TurnCheckpoint(vec![
+            LlmChatMessage::new(LlmMessageRole::User, "Run cargo check".to_string()),
+            LlmChatMessage::new(LlmMessageRole::Tool, "Finished check cleanly".to_string()),
+        ]),
         LlmStreamEvent::Completed(Box::new(Ok(turn_result))),
         LlmStreamEvent::Completed(Box::new(Err("network failed".to_string()))),
     ];

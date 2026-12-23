@@ -1624,6 +1624,7 @@ fn voice_call_background_barge_in_cancels_turn_and_idle_poll_avoids_churn() {
         provider_name: String::new(),
         model_id: String::new(),
         voice_call_bound: true,
+        last_checkpoint_convo: Vec::new(),
     };
     let _: Option<ActiveThreadRun> = state
         .active_thread_runs

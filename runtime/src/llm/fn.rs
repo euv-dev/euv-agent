@@ -8642,7 +8642,21 @@ where
                     on_event(LlmStreamEvent::CharterUpdated(charter.clone()));
                     on_event(LlmStreamEvent::MetricsUpdated(metrics.clone()));
                 }
-                Err(err_msg) => return Err(err_msg),
+                Err(err_msg) => {
+                    if total_tools > 0 || !final_text.trim().is_empty() {
+                        let cp_convo: Vec<LlmChatMessage> = convo
+                            .iter()
+                            .filter(|msg: &&LlmChatMessage| {
+                                msg.get_role() != LlmMessageRole::System
+                            })
+                            .cloned()
+                            .collect();
+                        if !cp_convo.is_empty() {
+                            on_event(LlmStreamEvent::TurnCheckpoint(cp_convo));
+                        }
+                    }
+                    return Err(err_msg);
+                }
             }
         };
         if !step_resp.get_reasoning_text().is_empty() {
@@ -9541,6 +9555,14 @@ where
         }
         if !cancel_flag.load(Ordering::Acquire) {
             ensure_complete_trailing_tool_results(&mut convo);
+            let cp_convo: Vec<LlmChatMessage> = convo
+                .iter()
+                .filter(|msg: &&LlmChatMessage| msg.get_role() != LlmMessageRole::System)
+                .cloned()
+                .collect();
+            if !cp_convo.is_empty() {
+                on_event(LlmStreamEvent::TurnCheckpoint(cp_convo));
+            }
             for delta in step_instruction_deltas.into_iter() {
                 let reminder_text: String = AgentInstructionsEngine::format_delta_reminder(&delta);
                 let _: u64 = harness_log.append(
