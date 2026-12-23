@@ -32,6 +32,98 @@ fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
     (CHAT_MSG_AVATAR_GUTTER_PX, CHAT_MSG_AVATAR_GUTTER_PX)
 }
 
+/// Enables interactive text selection and copy across a mounted chat message bubble and any embedded `EuvCodeBlock` code bodies while keeping headers, buttons, and line-number gutters non-selectable.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree containing the mounted bubble.
+/// - `NodeId` - Bubble container node handle.
+fn enable_selectable_text_in_bubble_subtree(tree: &mut SceneTree, root: NodeId) {
+    if let Some(node) = tree.get_node_mut(root) {
+        let _: &mut TextStyle = node
+            .get_mut_style()
+            .get_mut_text()
+            .set_text_select(Some(TextSelectMode::SelectAndCopy));
+    }
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(cur) = stack.pop() {
+        let children: Vec<NodeId> = tree.children_iter(cur).collect();
+        let is_code_h_scroll: bool = tree.get_node(cur).is_some_and(|node: &SceneNode| {
+            matches!(node.get_kind(), NodeKind::ScrollView)
+                && node.parent_id().is_some_and(|pid: NodeId| {
+                    tree.get_node(pid).is_some_and(|pnode: &SceneNode| {
+                        pnode.style_ref().get_layout().get_flex_direction() == FlexDirection::Row
+                    })
+                })
+        });
+        if is_code_h_scroll {
+            if let Some(node) = tree.get_node_mut(cur) {
+                let _: &mut TextStyle = node
+                    .get_mut_style()
+                    .get_mut_text()
+                    .set_text_select(Some(TextSelectMode::SelectAndCopy));
+            }
+            for child_id in &children {
+                if let Some(cnode) = tree.get_node_mut(*child_id) {
+                    let _: &mut TextStyle = cnode
+                        .get_mut_style()
+                        .get_mut_text()
+                        .set_text_select(Some(TextSelectMode::SelectAndCopy));
+                }
+                let grand_children: Vec<NodeId> = tree.children_iter(*child_id).collect();
+                for gc_id in grand_children {
+                    if let Some(gc_node) = tree.get_node_mut(gc_id)
+                        && gc_node.style_ref().text_ref().text_select_mode()
+                            == Some(TextSelectMode::None)
+                    {
+                        let _: &mut TextStyle = gc_node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_text_select(Some(TextSelectMode::SelectAndCopy));
+                    }
+                }
+            }
+        }
+        for child_id in children {
+            stack.push(child_id);
+        }
+    }
+}
+
+/// Attaches a scoped reactive effect to a live-streaming `EuvChatMessage` so newly materialized Markdown blocks and fenced `EuvCodeBlock` bodies inherit `TextSelectMode::SelectAndCopy` as chunks stream in.
+///
+/// # Arguments
+///
+/// - `NodeId` - Mounted `EuvChatMessage` root handle.
+/// - `Signal<String>` - Live streaming Markdown content signal driving the message bubble.
+fn attach_live_bubble_selection_sync(msg_root: NodeId, content_sig: Signal<String>) {
+    let ctx: Context = Context::current();
+    let h_scene: SceneHandle = ctx.get_scene().clone();
+    let (sel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let _: usize = content_sig
+                .try_with_ref(|txt: &String| txt.len())
+                .unwrap_or(0);
+            h_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(host_id) = tree.children_iter(msg_root).nth(1) {
+                        let bubble_id: NodeId =
+                            tree.children_iter(host_id).next().unwrap_or(host_id);
+                        enable_selectable_text_in_bubble_subtree(tree, bubble_id);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(msg_root, sel_scope);
+        },
+        (),
+    );
+}
+
 /// Wraps the bubble child of a mounted `EuvChatMessage` inside a padded alignment container so both left (assistant/system) and right (user) message edges and maximum widths align vertically with the left and right author name boundaries.
 ///
 /// # Arguments
@@ -84,6 +176,7 @@ fn align_chat_message_bubble_with_author(msg_root: NodeId, role: ChatRole) {
                         layout.set_padding(Edges::new(10.0, 10.0, 10.0, 10.0));
                 }
             }
+            enable_selectable_text_in_bubble_subtree(tree, bubble_id);
             tree.mark_dirty(msg_root, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
         },
         (),
@@ -967,7 +1060,330 @@ fn estimate_streaming_content_height(markdown: &str, viewport_w: f32) -> f32 {
     lines * 19.0 + 48.0
 }
 
-/// Mounts a compact single-row collapsible drawer summarizing a consecutive burst of two or more tool calls, expanding all individual call cards cleanly in place on click without remounting sibling messages.
+/// Paints a crisp `14px` semantic execution status indicator (active blue spinner arc, emerald checkmark circle, crimson alert badge, amber waiting ring, or muted cancel badge).
+///
+/// # Arguments
+///
+/// - `AgentCallStatus` - Lifecycle status of the execution call.
+/// - `Rect` - Target canvas bounding rectangle in logical pixels.
+/// - `&mut DisplayList` - Destination GPU display list.
+/// - `ThemePalette` - Active theme color palette.
+fn draw_call_status_indicator(
+    status: AgentCallStatus,
+    bounds: Rect,
+    dl: &mut DisplayList,
+    pal: ThemePalette,
+) {
+    let side: f32 = bounds.get_width().min(bounds.get_height()).max(10.0);
+    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+    let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+    let r: f32 = side * 0.5 - 1.0;
+    let sw: f32 = (side * 0.115).clamp(1.25, 1.75);
+    let ring_rect: Rect = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
+    let (accent, _, _): (Color, Color, Color) = call_status_colors(status, pal);
+    match status {
+        AgentCallStatus::Running => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: ring_rect,
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all(r),
+                border: Border::new(sw, accent.with_alpha(55)),
+            });
+            let segs: usize = 10;
+            let start_ang: f32 = -PI * 0.5;
+            let span_ang: f32 = PI * 1.45;
+            let arc_r: f32 = (r - sw * 0.35).max(2.0);
+            for step in 0..segs {
+                let a0: f32 = start_ang + span_ang * (step as f32 / segs as f32);
+                let a1: f32 = start_ang + span_ang * ((step + 1) as f32 / segs as f32);
+                dl.push(DrawCommand::Line {
+                    from: Point::new(cx + arc_r * a0.cos(), cy + arc_r * a0.sin()),
+                    to: Point::new(cx + arc_r * a1.cos(), cy + arc_r * a1.sin()),
+                    color: accent,
+                    width: sw,
+                });
+            }
+        }
+        AgentCallStatus::Succeeded => {
+            let fill: Color = ThemeTokens::blend_over(accent.with_alpha(30), pal.get_card());
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: ring_rect,
+                color: fill,
+                radius: CornerRadius::all(r),
+                border: Border::new(sw, accent),
+            });
+            dl.push(DrawCommand::Line {
+                from: Point::new(cx - r * 0.38, cy + r * 0.04),
+                to: Point::new(cx - r * 0.08, cy + r * 0.36),
+                color: accent,
+                width: sw,
+            });
+            dl.push(DrawCommand::Line {
+                from: Point::new(cx - r * 0.08, cy + r * 0.36),
+                to: Point::new(cx + r * 0.42, cy - r * 0.28),
+                color: accent,
+                width: sw,
+            });
+        }
+        AgentCallStatus::Failed => {
+            let fill: Color = ThemeTokens::blend_over(accent.with_alpha(32), pal.get_card());
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: ring_rect,
+                color: fill,
+                radius: CornerRadius::all(r),
+                border: Border::new(sw, accent),
+            });
+            dl.push(DrawCommand::Line {
+                from: Point::new(cx, cy - r * 0.42),
+                to: Point::new(cx, cy + r * 0.08),
+                color: accent,
+                width: sw,
+            });
+            dl.push(DrawCommand::Circle {
+                center: Point::new(cx, cy + r * 0.38),
+                radius: (sw * 0.65).max(0.9),
+                color: accent,
+            });
+        }
+        AgentCallStatus::AwaitingApproval => {
+            let fill: Color = ThemeTokens::blend_over(accent.with_alpha(34), pal.get_card());
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: ring_rect,
+                color: fill,
+                radius: CornerRadius::all(r),
+                border: Border::new(sw, accent),
+            });
+            dl.push(DrawCommand::Circle {
+                center: Point::new(cx, cy),
+                radius: (r * 0.32).max(1.5),
+                color: accent,
+            });
+        }
+        AgentCallStatus::Cancelled => {
+            dl.push(DrawCommand::FillRoundedRect {
+                rect: ring_rect,
+                color: COLOR_TRANSPARENT,
+                radius: CornerRadius::all(r),
+                border: Border::new(sw, accent),
+            });
+            dl.push(DrawCommand::Line {
+                from: Point::new(cx - r * 0.35, cy + r * 0.35),
+                to: Point::new(cx + r * 0.35, cy - r * 0.35),
+                color: accent,
+                width: sw,
+            });
+        }
+    }
+}
+
+/// Resolves and paints a crisp `13px` monochrome category micro-icon matching a tool, MCP, skill, or client call's semantic intent.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Call record whose category and name select the micro-icon.
+/// - `Rect` - Target canvas bounding rectangle in logical pixels.
+/// - `&mut DisplayList` - Destination GPU display list.
+/// - `Color` - Monochrome foreground stroke color.
+fn draw_call_category_micro_icon(
+    record: &AgentCallRecord,
+    bounds: Rect,
+    dl: &mut DisplayList,
+    color: Color,
+) {
+    let glyph: AppIconGlyph = match record.get_category() {
+        AgentCallCategory::McpCall => AppIconGlyph::Plugins,
+        AgentCallCategory::SkillLoad => AppIconGlyph::Rules,
+        AgentCallCategory::ClientControl => AppIconGlyph::Gear,
+        AgentCallCategory::ToolCall => {
+            let lower: String = record.get_name().to_ascii_lowercase();
+            if lower == TOOL_RUN_COMMAND
+                || CHAT_CALL_ICON_SHELL_KEYS
+                    .iter()
+                    .any(|kw: &&str| lower.contains(*kw))
+            {
+                AppIconGlyph::Terminal
+            } else if CHAT_CALL_ICON_SEARCH_KEYS
+                .iter()
+                .any(|kw: &&str| lower.contains(*kw))
+            {
+                AppIconGlyph::Search
+            } else if CHAT_CALL_ICON_MEMORY_KEYS
+                .iter()
+                .any(|kw: &&str| lower.contains(*kw))
+            {
+                AppIconGlyph::Memory
+            } else if CHAT_CALL_ICON_SWARM_KEYS
+                .iter()
+                .any(|kw: &&str| lower.contains(*kw))
+            {
+                AppIconGlyph::Swarm
+            } else {
+                AppIconGlyph::Files
+            }
+        }
+    };
+    draw_app_icon_glyph(glyph, bounds, dl, color);
+}
+
+/// Paints the left vertical trunk rail and curved quarter-circle L-connector joining a tool-call tree row to its parent burst container.
+///
+/// # Arguments
+///
+/// - `bool` - `true` when this branch is the final row in the tree (terminating the vertical trunk at the elbow).
+/// - `bool` - `true` when this branch is actively running or awaiting approval (accent-tinted rail).
+/// - `Rect` - Gutter canvas bounding rectangle in logical pixels.
+/// - `&mut DisplayList` - Destination GPU display list.
+/// - `ThemePalette` - Active theme color palette.
+fn draw_tree_connector_gutter(
+    is_last: bool,
+    is_active: bool,
+    bounds: Rect,
+    dl: &mut DisplayList,
+    pal: ThemePalette,
+) {
+    let rail_x: f32 = bounds.get_x() + CHAT_CALL_TREE_RAIL_X_PX;
+    let top_y: f32 = bounds.get_y();
+    let bot_y: f32 = bounds.get_y() + bounds.get_height();
+    let mid_y: f32 = (top_y + CHAT_CALL_TREE_BRANCH_MID_Y_PX)
+        .min(bot_y - 3.0)
+        .max(top_y + 4.0);
+    let end_x: f32 = (bounds.get_x() + bounds.get_width() - 2.0).max(rail_x + 4.0);
+    let curve_r: f32 = 5.5_f32
+        .min((end_x - rail_x) * 0.65)
+        .min((mid_y - top_y).max(2.0));
+    let stroke_w: f32 = 1.5;
+    let rail_col: Color = if is_active {
+        ThemeTokens::blend_over(pal.get_primary().with_alpha(150), pal.get_border())
+    } else {
+        pal.get_border()
+    };
+    let elbow_top_y: f32 = (mid_y - curve_r).max(top_y);
+    if elbow_top_y > top_y {
+        dl.push(DrawCommand::Line {
+            from: Point::new(rail_x, top_y),
+            to: Point::new(rail_x, elbow_top_y),
+            color: rail_col,
+            width: stroke_w,
+        });
+    }
+    if !is_last && bot_y > elbow_top_y {
+        dl.push(DrawCommand::Line {
+            from: Point::new(rail_x, elbow_top_y),
+            to: Point::new(rail_x, bot_y),
+            color: pal.get_border(),
+            width: stroke_w,
+        });
+    }
+    let arc_cx: f32 = rail_x + curve_r;
+    let arc_cy: f32 = elbow_top_y;
+    let arc_segs: usize = 4;
+    for step in 0..arc_segs {
+        let a0: f32 = PI - (PI * 0.5) * (step as f32 / arc_segs as f32);
+        let a1: f32 = PI - (PI * 0.5) * ((step + 1) as f32 / arc_segs as f32);
+        dl.push(DrawCommand::Line {
+            from: Point::new(arc_cx + curve_r * a0.cos(), arc_cy + curve_r * a0.sin()),
+            to: Point::new(arc_cx + curve_r * a1.cos(), arc_cy + curve_r * a1.sin()),
+            color: rail_col,
+            width: stroke_w,
+        });
+    }
+    if end_x > arc_cx {
+        dl.push(DrawCommand::Line {
+            from: Point::new(arc_cx, mid_y),
+            to: Point::new(end_x, mid_y),
+            color: rail_col,
+            width: stroke_w,
+        });
+    }
+}
+
+/// Splits a call record's display target into a primary action verb and an optional secondary muted detail string for two-tone single-row typography.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to split.
+///
+/// # Returns
+///
+/// - `(String, String)` - Pair of `(primary_verb, secondary_detail)`.
+#[must_use]
+fn split_call_verb_and_detail(record: &AgentCallRecord) -> (String, String) {
+    let full: String = format_call_record_display_target(record);
+    if let Some((left, right)) = full.split_once(CHAT_CALL_TARGET_SEP) {
+        return (left.trim().to_string(), right.trim().to_string());
+    }
+    if let Some((left, right)) = full.split_once(' ') {
+        return (left.trim().to_string(), right.trim().to_string());
+    }
+    (full, String::new())
+}
+
+/// Extracts a concise single-line green/red outcome preview from a completed or failed [`AgentCallRecord`] for inline tree scanning.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record whose output should be summarized.
+///
+/// # Returns
+///
+/// - `Option<String>` - Single-line truncated outcome summary when non-empty and terminal, otherwise `None`.
+#[must_use]
+fn extract_call_record_outcome_preview(record: &AgentCallRecord) -> Option<String> {
+    if !matches!(
+        record.get_status(),
+        AgentCallStatus::Succeeded | AgentCallStatus::Failed
+    ) {
+        return None;
+    }
+    let trimmed: &str = record.get_output_text().trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let raw_line: String = if record.get_name().as_str() == TOOL_RUN_COMMAND
+        && let Ok(parsed) = from_str::<Value>(trimmed)
+        && let Some(obj) = parsed.as_object()
+    {
+        let stdout_first: &str = obj
+            .get(JKEY_STDOUT)
+            .and_then(|v: &Value| v.as_str())
+            .and_then(|s: &str| s.lines().find(|ln: &&str| !ln.trim().is_empty()))
+            .map(str::trim)
+            .unwrap_or("");
+        let stderr_first: &str = obj
+            .get(JKEY_STDERR)
+            .and_then(|v: &Value| v.as_str())
+            .and_then(|s: &str| s.lines().find(|ln: &&str| !ln.trim().is_empty()))
+            .map(str::trim)
+            .unwrap_or("");
+        if record.get_status() == AgentCallStatus::Failed && !stderr_first.is_empty() {
+            stderr_first.to_string()
+        } else if !stdout_first.is_empty() {
+            stdout_first.to_string()
+        } else if !stderr_first.is_empty() {
+            stderr_first.to_string()
+        } else {
+            return None;
+        }
+    } else {
+        trimmed
+            .lines()
+            .find(|ln: &&str| !ln.trim().is_empty())
+            .map(|ln: &str| ln.trim().to_string())
+            .unwrap_or_default()
+    };
+    if raw_line.is_empty() {
+        return None;
+    }
+    let clipped: String = truncate_topology_text(&raw_line, CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS);
+    let prefix: &str = if record.get_status() == AgentCallStatus::Failed {
+        CHAT_CALL_OUTCOME_ERR_PREFIX
+    } else {
+        CHAT_CALL_OUTCOME_OK_PREFIX
+    };
+    Some(format!("{prefix}{clipped}"))
+}
+
+/// Mounts a compact three-tier nested execution-tree drawer summarizing a consecutive burst of two or more tool calls, expanding all individual tree branches and a hairline telemetry footer in place on click without remounting sibling messages.
 ///
 /// # Arguments
 ///
@@ -979,7 +1395,7 @@ fn estimate_streaming_content_height(markdown: &str, viewport_w: f32) -> f32 {
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted collapsible tool-call burst drawer handle.
+/// - `NodeId` - Mounted collapsible tool-call burst execution-tree drawer handle.
 #[must_use]
 fn mount_call_burst_drawer(
     group_id: &str,
@@ -1006,8 +1422,13 @@ fn mount_call_burst_drawer(
     let mut failed_count: usize = 0;
     let mut done_count: usize = 0;
     let mut total_ms: u64 = 0;
+    let mut distinct_sources: BTreeSet<String> = BTreeSet::new();
     for rec in records {
         total_ms = total_ms.saturating_add(rec.get_duration_ms());
+        let src_trimmed: &str = rec.get_source_label().trim();
+        if !src_trimmed.is_empty() {
+            let _: bool = distinct_sources.insert(src_trimmed.to_string());
+        }
         match rec.get_status() {
             AgentCallStatus::Running => {
                 running_name = Some(rec.get_name().clone());
@@ -1036,7 +1457,7 @@ fn mount_call_burst_drawer(
     } else {
         AgentCallStatus::Succeeded
     };
-    let (dot_col, badge_bg, badge_fg): (Color, Color, Color) = call_status_colors(agg_status, pal);
+    let (_, badge_bg, badge_fg): (Color, Color, Color) = call_status_colors(agg_status, pal);
     let dur_text: String = if total_ms > 0 {
         format_compact_duration_ms(total_ms)
     } else if is_live_stream || running_name.is_some() {
@@ -1062,30 +1483,51 @@ fn mount_call_burst_drawer(
     };
     let a11y_label: String =
         t(loc, I18N_KEY_CHAT_CALL_BURST_EXPAND_A11Y).replace(CHAT_TPL_TOTAL, &total.to_string());
-    let card_radius: f32 = geo.get_radius_md();
-    let dot_style: Style = style! {
-        Width::Size(Length::Number(7.0))
-        Height::Size(Length::Number(7.0))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Paint::Background(dot_col)
+    let shell_bg: Color = ThemeTokens::blend_over(pal.get_muted().with_alpha(96), pal.get_card());
+    let shell_radius: f32 = geo.get_radius_lg();
+    let badge_icon_bg: Color = if agg_status == AgentCallStatus::Running {
+        pal.get_primary()
+    } else {
+        pal.get_foreground()
+    };
+    let badge_icon_fg: Color = pal.readable_foreground_with(pal.get_background(), badge_icon_bg);
+    let lead_badge_style: Style = style! {
+        Width::Size(Length::Number(CHAT_CALL_BURST_ICON_BADGE_PX))
+        Height::Size(Length::Number(CHAT_CALL_BURST_ICON_BADGE_PX))
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Paint::Background(badge_icon_bg)
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let count_badge_style: Style = style! {
+    let lead_glyph_style: Style = style! {
+        Width::Size(Length::Number(13.0))
+        Height::Size(Length::Number(13.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let paint_lead_glyph = move |bounds: Rect, dl: &mut DisplayList| {
+        draw_app_icon_glyph(AppIconGlyph::Swarm, bounds, dl, badge_icon_fg);
+    };
+    let status_pill_style: Style = style! {
         Width::Size(Length::FitContent)
-        Text::Size(Length::Number(10.0))
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(10.5))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(badge_fg)
         Paint::Background(badge_bg)
         Paint::Radius(Length::Number(RADIUS_PILL))
-        Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+        Space::Padding(Edges::new(2.0, 7.0, 2.0, 7.0))
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let count_badge_text: String = format!("{done_count}/{total}");
+    let status_word: &str = I18nLabels::agent_call_status_badge(loc, agg_status);
+    let status_pill_text: String =
+        format!("{CHAT_CALL_PILL_DOT_PREFIX}{status_word} {done_count}/{total}");
     let summary_style: Style = style! {
-        Text::Size(Length::Number(12.0))
-        Text::Weight(FontWeight::Medium)
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
@@ -1124,7 +1566,7 @@ fn mount_call_burst_drawer(
         Space::Gap(Length::Number(8.0))
         Space::Padding(Edges::new(7.0, 10.0, 7.0, 10.0))
         Paint::Background(COLOR_TRANSPARENT)
-        Paint::Radius(Length::Number(card_radius))
+        Paint::Radius(Length::Number(shell_radius))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
@@ -1135,16 +1577,20 @@ fn mount_call_burst_drawer(
             role: A11yRole::Button
             a11y_label: a11y_label
             on_click: on_toggle
-            view {
-                style: dot_style
-            }
-            text {
-                style: count_badge_style
-                { count_badge_text }
+            row {
+                style: lead_badge_style
+                canvas {
+                    style: lead_glyph_style
+                    painter: paint_lead_glyph
+                }
             }
             text {
                 style: summary_style
                 { summary_text }
+            }
+            text {
+                style: status_pill_style
+                { status_pill_text }
             }
             canvas {
                 node_ref: chev_node
@@ -1155,27 +1601,148 @@ fn mount_call_burst_drawer(
     };
     let header_hover: PaintStyle = style! {
         Paint::Background(pal.get_muted())
-        Paint::Radius(Length::Number(card_radius))
+        Paint::Radius(Length::Number(shell_radius))
     }
     .get_paint();
     let st_body: AgentClientState = state.clone();
+    let footer_dur: String = dur_text;
+    let footer_src_count: usize = distinct_sources.len();
     let build_burst_body = move || -> Vec<NodeId> {
         if !group_expanded_sig.get() {
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-        let mut cards: Vec<NodeId> = Vec::with_capacity(owned_records.len());
-        for rec in owned_records.iter() {
-            cards.push(mount_call_record_card(rec, &st_body, live_tok));
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let body_loc: AppLocale = st_body.active_locale_untracked();
+        let rec_len: usize = owned_records.len();
+        let mut branch_rows: Vec<NodeId> = Vec::with_capacity(rec_len);
+        for (idx, rec) in owned_records.iter().enumerate() {
+            let is_last: bool = idx + 1 == rec_len;
+            let is_active: bool = matches!(
+                rec.get_status(),
+                AgentCallStatus::Running | AgentCallStatus::AwaitingApproval
+            );
+            let gutter_style: Style = style! {
+                Width::Size(Length::Number(CHAT_CALL_TREE_GUTTER_W_PX))
+                Height::Min(Length::Number(30.0))
+                Flex::Shrink(FlexFactor::None)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let paint_gutter = move |bounds: Rect, dl: &mut DisplayList| {
+                let cur_pal: ThemePalette =
+                    UiThemeState::live_tokens_untracked(tokens).get_palette();
+                draw_tree_connector_gutter(is_last, is_active, bounds, dl, cur_pal);
+            };
+            let branch_card: NodeId = mount_call_record_branch(rec, &st_body, live_tok, true);
+            let branch_wrap_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Padding(Edges::new(1.0, 0.0, if is_last { 1.0 } else { 3.0 }, 0.0))
+            };
+            let tree_row_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Stretch)
+                Space::Gap(Length::Number(0.0))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let row_node: NodeId = view! {
+                row {
+                    style: tree_row_style
+                    canvas {
+                        style: gutter_style
+                        painter: paint_gutter
+                    }
+                    column {
+                        style: branch_wrap_style
+                        { branch_card }
+                    }
+                }
+            };
+            branch_rows.push(row_node);
         }
-        mark_chat_nodes_theme_owned(&cards);
-        cards
+        let inset_card_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(0.0))
+            Space::Padding(Edges::new(6.0, 8.0, 6.0, 6.0))
+            Paint::Background(lp.get_card())
+            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+            Paint::Radius(Length::Number(lg.get_radius_md()))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let inset_card: NodeId = view! {
+            column {
+                style: inset_card_style
+                for row_node in branch_rows {
+                    { row_node }
+                }
+            }
+        };
+        let footer_div_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
+            Paint::Background(lp.get_border())
+            Flex::Shrink(FlexFactor::None)
+        };
+        let calls_unit: &str = t(body_loc, I18N_KEY_CHAT_RUN_DETAILS_CALLS_SUFFIX);
+        let footer_summary: String = if footer_src_count > 1 {
+            format!(
+                "{footer_dur}{CHAT_TELE_SEP}{done_count}/{total} {calls_unit}{CHAT_TELE_SEP}{footer_src_count}x"
+            )
+        } else {
+            format!("{footer_dur}{CHAT_TELE_SEP}{done_count}/{total} {calls_unit}")
+        };
+        let footer_text_style: Style = style! {
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(10.5))
+            Text::Color(lp.get_muted_foreground())
+            Text::Overflow(TextOverflow::Ellipsis)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
+        };
+        let footer_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Padding(Edges::new(5.0, 4.0, 1.0, 4.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let footer_col_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(2.0))
+            Space::Padding(Edges::new(4.0, 0.0, 0.0, 0.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let footer_col: NodeId = view! {
+            column {
+                style: footer_col_style
+                view {
+                    style: footer_div_style
+                }
+                row {
+                    style: footer_row_style
+                    a11y_label: CHAT_CALL_TREE_FOOTER_A11Y
+                    text {
+                        style: footer_text_style
+                        { footer_summary }
+                    }
+                }
+            }
+        };
+        let out_nodes: Vec<NodeId> = vec![inset_card, footer_col];
+        mark_chat_nodes_theme_owned(&out_nodes);
+        out_nodes
     };
     let body_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(4.0))
-        Space::Padding(Edges::new(4.0, 8.0, 8.0, 8.0))
+        Space::Padding(Edges::new(2.0, 8.0, 8.0, 8.0))
         Flex::Shrink(FlexFactor::None)
         if init_expanded { Layout::Display(Display::Flex) } else { Layout::Display(Display::None) }
     };
@@ -1189,9 +1756,9 @@ fn mount_call_burst_drawer(
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(0.0))
-        Paint::Background(pal.get_card())
+        Paint::Background(shell_bg)
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(card_radius))
+        Paint::Radius(Length::Number(shell_radius))
         Flex::Shrink(FlexFactor::None)
     };
     let card_node: NodeId = view! {
@@ -3850,43 +4417,6 @@ fn matches_trace_filter(category: AgentCallCategory, filter: ChatTraceFilter) ->
     }
 }
 
-/// Resolves `(badge_bg, badge_fg)` theme colors for an [`AgentCallCategory`] tag pill.
-///
-/// # Arguments
-///
-/// - `AgentCallCategory` - Execution call category.
-/// - `ThemePalette` - Active theme color palette.
-///
-/// # Returns
-///
-/// - `(Color, Color)` - Contrast-safe `(background, foreground)` color pair.
-#[must_use]
-fn call_category_colors(category: AgentCallCategory, pal: ThemePalette) -> (Color, Color) {
-    let card_bg: Color = pal.get_card();
-    match category {
-        AgentCallCategory::McpCall => {
-            let bg: Color = ThemeTokens::blend_over(pal.get_primary().with_alpha(32), card_bg);
-            let fg: Color = pal.readable_foreground_with(pal.get_primary(), bg);
-            (bg, fg)
-        }
-        AgentCallCategory::ToolCall => {
-            let bg: Color = pal.get_muted();
-            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
-            (bg, fg)
-        }
-        AgentCallCategory::ClientControl => {
-            let bg: Color = ThemeTokens::blend_over(pal.get_warning().with_alpha(34), card_bg);
-            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
-            (bg, fg)
-        }
-        AgentCallCategory::SkillLoad => {
-            let bg: Color = ThemeTokens::blend_over(pal.get_success().with_alpha(32), card_bg);
-            let fg: Color = pal.readable_foreground_with(pal.get_foreground(), bg);
-            (bg, fg)
-        }
-    }
-}
-
 /// Resolves `(dot_color, badge_bg, badge_fg)` theme colors for an [`AgentCallStatus`] indicator.
 ///
 /// # Arguments
@@ -4072,6 +4602,14 @@ where
 /// - `&AgentClientState` - Shared reactive client state handling expand toggles and clipboard logging.
 /// - `ThemeTokens` - Active design tokens.
 ///
+/// Mounts a standalone collapsible tool/MCP/skill call card with status ring, category micro-icon, two-tone target row, compact outcome preview, and selectable input/output code blocks.
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to render.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+///
 /// # Returns
 ///
 /// - `NodeId` - Mounted call record card node handle.
@@ -4081,6 +4619,28 @@ fn mount_call_record_card(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    mount_call_record_branch(record, state, tokens, false)
+}
+
+/// Mounts a call execution row either as a standalone bordered card (`in_tree == false`) or as a borderless tree branch inside an expanded multi-call execution burst (`in_tree == true`).
+///
+/// # Arguments
+///
+/// - `&AgentCallRecord` - Execution trace record to render.
+/// - `&AgentClientState` - Shared reactive client state.
+/// - `ThemeTokens` - Active live design tokens.
+/// - `bool` - `true` when mounted as a borderless branch inside an inset execution-tree container.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted call record card or branch node handle.
+#[must_use]
+fn mount_call_record_branch(
+    record: &AgentCallRecord,
+    state: &AgentClientState,
+    tokens: ThemeTokens,
+    in_tree: bool,
+) -> NodeId {
     let pal: ThemePalette = tokens.get_palette();
     let geo: ThemeGeometry = tokens.get_geometry();
     let card_loc: AppLocale = state.active_locale_untracked();
@@ -4089,26 +4649,51 @@ fn mount_call_record_card(
         .try_with_ref_untracked(|set: &BTreeSet<String>| set.contains(record.get_id().as_str()))
         .unwrap_or(false);
     let card_expanded_sig: Signal<bool> = Signal::new(init_expanded);
-    let (cat_bg, cat_fg): (Color, Color) = call_category_colors(record.get_category(), pal);
-    let (dot_col, st_bg, st_fg): (Color, Color, Color) =
-        call_status_colors(record.get_status(), pal);
-    let card_radius: f32 = geo.get_radius_md();
-    let cat_badge_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Text::Size(Length::Number(10.0))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(cat_fg)
-        Paint::Background(cat_bg)
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
+    let call_status: AgentCallStatus = record.get_status();
+    let card_radius: f32 = if in_tree {
+        geo.get_radius_sm()
+    } else {
+        geo.get_radius_md()
+    };
+    let status_icon_style: Style = style! {
+        Width::Size(Length::Number(CHAT_CALL_STATUS_ICON_PX))
+        Height::Size(Length::Number(CHAT_CALL_STATUS_ICON_PX))
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let target_style: Style = style! {
+    let paint_status = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
+        draw_call_status_indicator(call_status, bounds, dl, cur_pal);
+    };
+    let cat_icon_style: Style = style! {
+        Width::Size(Length::Number(CHAT_CALL_CATEGORY_ICON_PX))
+        Height::Size(Length::Number(CHAT_CALL_CATEGORY_ICON_PX))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let icon_record: AgentCallRecord = record.clone();
+    let paint_cat_icon = move |bounds: Rect, dl: &mut DisplayList| {
+        let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
+        draw_call_category_micro_icon(&icon_record, bounds, dl, cur_pal.get_muted_foreground());
+    };
+    let (verb_text, detail_text): (String, String) = split_call_verb_and_detail(record);
+    let has_detail: bool = !detail_text.is_empty();
+    let verb_style: Style = style! {
         Text::Family(FontFamily::Monospace)
         Text::Size(Length::Number(12.0))
-        Text::Weight(FontWeight::Medium)
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(pal.get_foreground())
+        Flex::Grow(if has_detail { FlexFactor::None } else { FlexFactor::One })
+        Flex::Shrink(if has_detail { FlexFactor::None } else { FlexFactor::One })
+        Width::Min(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let detail_style: Style = style! {
+        Text::Family(FontFamily::Monospace)
+        Text::Size(Length::Number(11.5))
+        Text::Color(pal.get_muted_foreground())
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
@@ -4116,27 +4701,8 @@ fn mount_call_record_card(
         Text::Overflow(TextOverflow::Ellipsis)
         Interact::PointerEvents(PointerEvents::None)
     };
-    let dot_style: Style = style! {
-        Width::Size(Length::Number(7.0))
-        Height::Size(Length::Number(7.0))
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Paint::Background(dot_col)
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
-    let st_badge_style: Style = style! {
-        Width::Size(Length::FitContent)
-        Text::Size(Length::Number(10.0))
-        Text::Weight(FontWeight::Medium)
-        Text::Color(st_fg)
-        Paint::Background(st_bg)
-        Paint::Radius(Length::Number(RADIUS_PILL))
-        Space::Padding(Edges::new(2.0, 6.0, 2.0, 6.0))
-        Flex::Shrink(FlexFactor::None)
-        Interact::PointerEvents(PointerEvents::None)
-    };
     let latency_text: String = if record.get_status().is_terminal() {
-        format!("{}ms", record.get_duration_ms())
+        format_compact_duration_ms(record.get_duration_ms())
     } else {
         t(card_loc, I18N_KEY_CHAT_STREAMING_LIVE).to_string()
     };
@@ -4176,38 +4742,53 @@ fn mount_call_record_card(
     let on_toggle = move |_: &Event| {
         st_toggle.toggle_call_record_expanded(&rec_id_toggle);
     };
+    let header_pad: Edges = if in_tree {
+        Edges::new(5.0, 8.0, 5.0, 6.0)
+    } else {
+        Edges::new(7.0, 10.0, 7.0, 10.0)
+    };
     let header_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Row)
         Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(6.0))
-        Space::Padding(Edges::new(6.0, 10.0, 6.0, 10.0))
+        Space::Gap(Length::Number(7.0))
+        Space::Padding(header_pad)
         Paint::Background(COLOR_TRANSPARENT)
         Paint::Radius(Length::Number(card_radius))
         Interact::Cursor(CursorIcon::Pointer)
         Flex::Shrink(FlexFactor::None)
     };
     let mut chev_node: NodeId = NodeId::default();
+    let detail_node_opt: Option<NodeId> = if has_detail {
+        Some(view! {
+            text {
+                style: detail_style
+                { detail_text }
+            }
+        })
+    } else {
+        None
+    };
     let header_row: NodeId = view! {
         row {
             style: header_style
             role: A11yRole::Button
             a11y_label: toggle_a11y
             on_click: on_toggle
-            text {
-                style: cat_badge_style
-                { cat_text }
+            canvas {
+                style: status_icon_style
+                painter: paint_status
+            }
+            canvas {
+                style: cat_icon_style
+                painter: paint_cat_icon
             }
             text {
-                style: target_style
-                { target_label }
+                style: verb_style
+                { verb_text }
             }
-            view {
-                style: dot_style
-            }
-            text {
-                style: st_badge_style
-                { st_text }
+            if let Some(detail_node) = detail_node_opt {
+                { detail_node }
             }
             text {
                 style: latency_style
@@ -4225,6 +4806,40 @@ fn mount_call_record_card(
         Paint::Radius(Length::Number(card_radius))
     }
     .get_paint();
+    let outcome_preview_opt: Option<NodeId> =
+        extract_call_record_outcome_preview(record).map(|preview_line: String| {
+            let outcome_fg: Color = if call_status == AgentCallStatus::Failed {
+                pal.readable_foreground_with(pal.get_destructive(), pal.get_card())
+            } else {
+                pal.readable_foreground_with(pal.get_success(), pal.get_card())
+            };
+            let preview_left_pad: f32 = if in_tree { 27.0 } else { 31.0 };
+            let preview_wrap_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Space::Padding(Edges::new(0.0, 10.0, 5.0, preview_left_pad))
+                Flex::Shrink(FlexFactor::None)
+            };
+            let preview_text_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Text::Family(FontFamily::Monospace)
+                Text::Size(Length::Number(11.0))
+                Text::Color(outcome_fg)
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
+            };
+            view! {
+                row {
+                    style: preview_wrap_style
+                    text {
+                        style: preview_text_style
+                        { preview_line }
+                    }
+                }
+            }
+        });
     let owned_record: AgentCallRecord = record.clone();
     let st_detail: AgentClientState = state.clone();
     let build_call_detail = move || -> Vec<NodeId> {
@@ -4250,11 +4865,15 @@ fn mount_call_record_card(
         };
         let cat_display: &str =
             I18nLabels::agent_call_category_display(detail_loc, owned_record.get_category());
+        let detail_target: String = format_call_record_display_target(&owned_record);
         let meta_caption: String = if owned_record.get_timestamp().trim().is_empty() {
-            format!("{cat_display} · {}", owned_record.get_source_label())
+            format!(
+                "{cat_display} · {} · {detail_target}",
+                owned_record.get_source_label()
+            )
         } else {
             format!(
-                "{cat_display} · {} · {}",
+                "{cat_display} · {} · {detail_target} · {}",
                 owned_record.get_source_label(),
                 owned_record.get_timestamp()
             )
@@ -4263,6 +4882,7 @@ fn mount_call_record_card(
             Text::Size(Length::Number(11.0))
             Text::Color(lp.get_muted_foreground())
             Text::Overflow(TextOverflow::Wrap)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         let sec_lbl_style: Style = style! {
             Text::Size(Length::Number(11.0))
@@ -4295,6 +4915,7 @@ fn mount_call_record_card(
                 size_mode: EuvCodeBlockSizeMode::Fixed
                 max_height: CHAT_CALL_INPUT_MAX_HEIGHT_PX
                 collapsed_by_default: false
+                text_select: TextSelectMode::SelectAndCopy
                 on_copy: move |raw_code: &str| {
                     let copy_loc: AppLocale = st_copy_in.active_locale_untracked();
                     handle_chat_copy_snippet(
@@ -4314,6 +4935,7 @@ fn mount_call_record_card(
                 size_mode: EuvCodeBlockSizeMode::Fixed
                 max_height: CHAT_CALL_OUTPUT_MAX_HEIGHT_PX
                 collapsed_by_default: false
+                text_select: TextSelectMode::SelectAndCopy
                 on_copy: move |raw_code: &str| {
                     let copy_loc: AppLocale = st_copy_out.active_locale_untracked();
                     handle_chat_copy_snippet(
@@ -4328,7 +4950,7 @@ fn mount_call_record_card(
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
             Space::Gap(Length::Number(6.0))
-            Space::Padding(Edges::new(4.0, 10.0, 10.0, 10.0))
+            Space::Padding(Edges::new(4.0, 10.0, 10.0, if in_tree { 6.0 } else { 10.0 }))
             Flex::Shrink(FlexFactor::None)
         };
         let detail_node: NodeId = view! {
@@ -4379,19 +5001,33 @@ fn mount_call_record_card(
             bind_children: build_call_detail
         }
     };
-    let card_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Column)
-        Space::Gap(Length::Number(0.0))
-        Paint::Background(pal.get_card())
-        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-        Paint::Radius(Length::Number(card_radius))
-        Flex::Shrink(FlexFactor::None)
+    let card_style: Style = if in_tree {
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(0.0))
+            Paint::Background(COLOR_TRANSPARENT)
+            Paint::Radius(Length::Number(card_radius))
+            Flex::Shrink(FlexFactor::None)
+        }
+    } else {
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(0.0))
+            Paint::Background(pal.get_card())
+            Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+            Paint::Radius(Length::Number(card_radius))
+            Flex::Shrink(FlexFactor::None)
+        }
     };
     let card_node: NodeId = view! {
         column {
             style: card_style
             { header_row }
+            if let Some(preview_node) = outcome_preview_opt {
+                { preview_node }
+            }
             { detail_host }
         }
     };
@@ -4471,19 +5107,23 @@ fn mount_reasoning_card(
     let init_text: String = reasoning_sig.get_untracked();
     let char_count: usize = init_text.chars().count();
     let spark_style: Style = style! {
-        Width::Size(Length::Number(13.0))
-        Height::Size(Length::Number(13.0))
+        Width::Size(Length::Number(CHAT_CALL_STATUS_ICON_PX))
+        Height::Size(Length::Number(CHAT_CALL_STATUS_ICON_PX))
         Flex::Shrink(FlexFactor::None)
         Interact::PointerEvents(PointerEvents::None)
     };
     let paint_spark = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_pal: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
-        let fg: Color = if is_live {
-            cur_pal.get_primary()
+        if is_live {
+            draw_call_status_indicator(AgentCallStatus::Running, bounds, dl, cur_pal);
         } else {
-            cur_pal.get_muted_foreground()
-        };
-        draw_app_icon_glyph(AppIconGlyph::Sparkles, bounds, dl, fg);
+            draw_app_icon_glyph(
+                AppIconGlyph::Sparkles,
+                bounds,
+                dl,
+                cur_pal.get_muted_foreground(),
+            );
+        }
     };
     let chev_style: Style = style! {
         Width::Size(Length::Number(12.0))
@@ -5796,6 +6436,7 @@ fn mount_timeline_continuation_bubble_reactive(
         Paint::Background(card_surf.get_bg())
         Paint::Border(Border::new(geo.get_border_width(), card_surf.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
     let outer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -5838,6 +6479,7 @@ fn mount_timeline_continuation_bubble_reactive(
                             node.get_mut_style().get_mut_layout().set_display(want_disp);
                         tree.mark_dirty(bubble_node, DIRTY_LAYOUT | DIRTY_PAINT);
                     }
+                    enable_selectable_text_in_bubble_subtree(tree, bubble_node);
                 },
                 (),
             );
@@ -5845,6 +6487,7 @@ fn mount_timeline_continuation_bubble_reactive(
     });
     Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
+            enable_selectable_text_in_bubble_subtree(tree, bubble_node);
             tree.attach_scope(wrapper, prose_scope);
         },
         (),
@@ -11492,6 +12135,7 @@ pub(crate) fn render_chat_panel(
                                             live_msg,
                                             ChatRole::Assistant,
                                         );
+                                        attach_live_bubble_selection_sync(live_msg, prose_sig);
                                         nodes.push(live_msg);
                                         nodes.push(openui_host);
                                     } else {
@@ -11694,6 +12338,7 @@ pub(crate) fn render_chat_panel(
                 }
             };
             align_chat_message_bubble_with_author(live_msg, ChatRole::Assistant);
+            attach_live_bubble_selection_sync(live_msg, stream_content_sig);
             nodes.push(live_msg);
         } else if !has_reasoning && !rendered_any_calls && streaming_dyn_blocks.is_empty() {
             nodes.push(mount_streaming_working_indicator(live_loc, live_tok));

@@ -201,6 +201,7 @@ fn mount_workspace_switcher_section(state: &AgentClientState, tokens: ThemeToken
             Text::Color(lp.get_muted_foreground())
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         let col_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -4260,6 +4261,7 @@ fn mount_a2a_protocol_section(
                 Text::Size(Length::Number(11.5))
                 Text::Color(lp.get_muted_foreground())
                 Text::Overflow(TextOverflow::Wrap)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let badge: NodeId = view! {
                 EuvBadge {

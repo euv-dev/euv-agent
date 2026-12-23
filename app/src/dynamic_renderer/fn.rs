@@ -345,6 +345,7 @@ pub(crate) fn render_dynamic_ui_block(
                     show_line_numbers: true
                     highlight_lines: highlight_lines.clone()
                     size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                    text_select: TextSelectMode::SelectAndCopy
                 }
             };
             let card_style: Style = style! {
@@ -404,6 +405,7 @@ pub(crate) fn render_dynamic_ui_block(
                     new_title: resolved_new_title
                     mode: diff_mode
                     max_height: 420.0
+                    text_select: TextSelectMode::SelectAndCopy
                     style: diff_node_style
                 }
             }
@@ -862,6 +864,7 @@ pub(crate) fn render_approval_gate_card(
         Text::Family(FontFamily::Monospace)
         Text::Size(Length::Number(10.5))
         Text::Color(pal.get_muted_foreground())
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
         Flex::Shrink(FlexFactor::None)
     };
     let id_label: String = format!("#{approval_id}");
@@ -900,6 +903,7 @@ pub(crate) fn render_approval_gate_card(
         Text::LineHeight(LineHeight::Number(1.40))
         Text::Color(summary_fg)
         Text::Overflow(TextOverflow::Wrap)
+        Text::SelectMode(TextSelectMode::SelectAndCopy)
     };
     let id_approve: String = approval_id.to_string();
     let st_approve: AgentClientState = state.clone();
@@ -3216,6 +3220,7 @@ fn mount_euv_dynamic_node(
                 EuvMarkdown {
                     source: init_md
                     tokens: live_tok
+                    text_select: TextSelectMode::SelectAndCopy
                 }
             }
         }
@@ -3235,6 +3240,7 @@ fn mount_euv_dynamic_node(
                         filename: filename.clone()
                         show_line_numbers: true
                         size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                        text_select: TextSelectMode::SelectAndCopy
                     }
                 }
             } else {
@@ -3245,6 +3251,7 @@ fn mount_euv_dynamic_node(
                         language: EuvCodeLanguage::from(language.as_str())
                         show_line_numbers: true
                         size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                        text_select: TextSelectMode::SelectAndCopy
                     }
                 }
             }

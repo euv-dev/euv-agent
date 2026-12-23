@@ -1391,6 +1391,7 @@ pub(crate) fn render_code_editor_surface(
                                     header_actions: header_actions
                                     size_mode: EuvCodeBlockSizeMode::Fixed
                                     fill_height: true
+                                    text_select: TextSelectMode::SelectAndCopy
                                 }
                             };
                             let ctx_cb: Context = Context::current();
@@ -1505,6 +1506,7 @@ pub(crate) fn render_code_editor_surface(
                                     )
                                     mode: DiffViewMode::Unified
                                     fill_height: true
+                                    text_select: TextSelectMode::SelectAndCopy
                                     style: diff_item_style
                                 }
                             };

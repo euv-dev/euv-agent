@@ -4967,3 +4967,252 @@ fn round6_interactive_game_canvas_settings_roles_and_tier_coverage() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn chat_messages_code_blocks_tool_calls_and_explorer_preview_enable_text_selection() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("chat-text-select-and-tree-v095");
+    seed_sample_workspace(&ws);
+    let probe_file: PathBuf = ws.join("select_probe.rs");
+    fs::write(
+        &probe_file,
+        "pub fn explorer_select_probe() -> usize {\n    99\n}\n",
+    )
+    .unwrap();
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1280,
+        820,
+        1.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    let _: bool = state.get_active_locale().set(AppLocale::En);
+    state.set_chat_output_level(ChatOutputLevel::FullProcess);
+    let mut call_read: AgentCallRecord = make_test_call(
+        "sel-call-1",
+        "msg-sel-assist",
+        AgentCallCategory::ToolCall,
+        "workspace",
+        "read_file",
+        (AgentCallStatus::Succeeded, 18),
+        "Read 42 lines from select_probe.rs",
+    );
+    let _: &mut AgentCallRecord = call_read.set_arguments_json(
+        "{\"path\":\"select_probe.rs\",\"probe_arg\":\"arg_select_token\"}".to_string(),
+    );
+    let mut call_cmd: AgentCallRecord = make_test_call(
+        "sel-call-2",
+        "msg-sel-assist",
+        AgentCallCategory::ToolCall,
+        "terminal",
+        TOOL_RUN_COMMAND,
+        (AgentCallStatus::Failed, 64),
+        "{\"exit_code\":1,\"duration_ms\":64,\"stdout\":\"\",\"stderr\":\"error_select_stderr_line\"}",
+    );
+    let _: &mut AgentCallRecord =
+        call_cmd.set_arguments_json("{\"command\":\"cargo check\"}".to_string());
+    let call_mcp: AgentCallRecord = make_test_call(
+        "sel-call-3",
+        "msg-sel-assist",
+        AgentCallCategory::McpCall,
+        "mcp-search",
+        "web_search",
+        (AgentCallStatus::Running, 0),
+        "",
+    );
+    let call_skill: AgentCallRecord = make_test_call(
+        "sel-call-4",
+        "msg-sel-assist",
+        AgentCallCategory::SkillLoad,
+        "skills",
+        "memory_recall",
+        (AgentCallStatus::AwaitingApproval, 0),
+        "",
+    );
+    let call_client: AgentCallRecord = make_test_call(
+        "sel-call-5",
+        "msg-sel-assist",
+        AgentCallCategory::ClientControl,
+        "swarm-ctrl",
+        "swarm_dispatch",
+        (AgentCallStatus::Cancelled, 5),
+        "",
+    );
+    let timeline: Vec<ChatTimelineSegment> = vec![
+        ChatTimelineSegment::Text {
+            markdown: "Assistant prose select probe\n\n```rust\nfn chat_code_select_probe() -> i32 { 7 }\n```".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "sel-call-1".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "sel-call-2".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "sel-call-3".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "sel-call-4".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "sel-call-5".to_string(),
+        },
+        ChatTimelineSegment::Text {
+            markdown: "Continuation prose select probe".to_string(),
+        },
+    ];
+    let mut tl_map: BTreeMap<String, Vec<ChatTimelineSegment>> = BTreeMap::new();
+    let _: Option<Vec<ChatTimelineSegment>> = tl_map.insert("msg-sel-assist".to_string(), timeline);
+    let _: bool = state.get_thread_call_records().set(vec![
+        call_read,
+        call_cmd,
+        call_mcp,
+        call_skill,
+        call_client,
+    ]);
+    let _: bool = state.get_message_timelines().set(tl_map);
+    let user_msg: ChatMessageData = ChatMessageData::new(
+        "msg-sel-user".to_string(),
+        ChatRole::User,
+        "You".to_string(),
+        "12:30:00".to_string(),
+        "User prompt select probe".to_string(),
+    );
+    let assist_msg: ChatMessageData = ChatMessageData::new(
+        "msg-sel-assist".to_string(),
+        ChatRole::Assistant,
+        "Agent".to_string(),
+        "12:30:02".to_string(),
+        "Assistant prose select probe".to_string(),
+    );
+    let _: bool = state.get_chat_messages().set(vec![user_msg, assist_msg]);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let find_selectable_text: fn(&SceneTree, &str) -> Option<TextSelectMode> =
+        |tree: &SceneTree, needle: &str| -> Option<TextSelectMode> {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(ref txt) = *node.get_kind()
+                        && txt.contains(needle)
+                    {
+                        return Some(tree.effective_text_select_mode(nid));
+                    }
+                    for child_id in tree.children_iter(nid) {
+                        stack.push(child_id);
+                    }
+                }
+            }
+            None
+        };
+    let user_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "User prompt select probe"),
+        None,
+    );
+    assert_eq!(user_mode, Some(TextSelectMode::SelectAndCopy));
+    let assist_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "Assistant prose select probe"),
+        None,
+    );
+    assert_eq!(assist_mode, Some(TextSelectMode::SelectAndCopy));
+    let cont_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "Continuation prose select probe"),
+        None,
+    );
+    assert_eq!(cont_mode, Some(TextSelectMode::SelectAndCopy));
+    let code_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "chat_code_select_probe"),
+        None,
+    );
+    assert_eq!(code_mode, Some(TextSelectMode::SelectAndCopy));
+    let burst_btns: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| find_visible_button_by_label(tree, "5 steps"),
+        Vec::new(),
+    );
+    assert_eq!(burst_btns.len(), 1);
+    assert!(
+        burst_btns[0].1.get_height() <= 46.0,
+        "collapsed execution-tree burst header must remain <= 46px, got {}px",
+        burst_btns[0].1.get_height()
+    );
+    state.toggle_call_group_expanded("msg-sel-assist:burst:1");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let outcome_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "Read 42 lines from select_probe.rs"),
+        None,
+    );
+    assert_eq!(outcome_mode, Some(TextSelectMode::SelectAndCopy));
+    let err_outcome_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "error_select_stderr_line"),
+        None,
+    );
+    assert_eq!(err_outcome_mode, Some(TextSelectMode::SelectAndCopy));
+    state.toggle_call_record_expanded("sel-call-1");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let call_arg_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "arg_select_token"),
+        None,
+    );
+    assert_eq!(call_arg_mode, Some(TextSelectMode::SelectAndCopy));
+    assert_zero_ui_anomaly_errors(&mut app, "call-tree-light");
+    state.toggle_theme_mode();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_zero_ui_anomaly_errors(&mut app, "call-tree-dark");
+    let preview_payload: FilePreviewPayload = FilePreviewPayload::new(
+        "select_probe.rs".to_string(),
+        "rust".to_string(),
+        "pub fn explorer_select_probe() -> usize {\n    99\n}\n".to_string(),
+        3,
+        52,
+        false,
+    );
+    let _: bool = state.get_file_preview().set(Some(preview_payload));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Preview);
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let explorer_code_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "explorer_select_probe"),
+        None,
+    );
+    assert_eq!(explorer_code_mode, Some(TextSelectMode::SelectAndCopy));
+    let ts_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "12:30:00"),
+        None,
+    );
+    assert_eq!(ts_mode, Some(TextSelectMode::None));
+    let author_mode: Option<TextSelectMode> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| find_selectable_text(tree, "Agent"), None);
+    assert_eq!(author_mode, Some(TextSelectMode::None));
+    let copy_btn_mode: Option<TextSelectMode> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| find_selectable_text(tree, "Copy"), None);
+    if let Some(cm) = copy_btn_mode {
+        assert_eq!(cm, TextSelectMode::None);
+    }
+    let sample_diff: FileDiffPayload = FileDiffPayload::new(
+        "select_probe.rs".to_string(),
+        "pub fn diff_old_select_probe() -> usize { 1 }\n".to_string(),
+        "pub fn diff_new_select_probe() -> usize { 2 }\n".to_string(),
+        1,
+        1,
+    );
+    let _: bool = state.get_latest_diff().set(Some(sample_diff));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Diff);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let diff_code_mode: Option<TextSelectMode> = app.get_scene().with_read(
+        |tree: &SceneTree| find_selectable_text(tree, "diff_new_select_probe"),
+        None,
+    );
+    assert_eq!(diff_code_mode, Some(TextSelectMode::SelectAndCopy));
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
