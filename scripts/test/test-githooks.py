@@ -299,6 +299,14 @@ class AgentGitHooksTests(unittest.TestCase):
             self.assertNotIn("fail-fast: false", wf.read_text(encoding="utf-8"), wf.name)
         self.assertEqual(workflow.count("runs-on: macos-latest"), 2)
         self.assertNotIn("os: macos-latest", workflow)
+        pkg_ios = re.split(r"^  [a-z0-9-]+:$", workflow.split("\n  package-ios:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("package-macos", pkg_ios.split("needs:", 1)[1].splitlines()[0])
+        clients_wf = (RUST_WORKFLOW.parent / "build-clients.yml").read_text(encoding="utf-8")
+        self.assertEqual(clients_wf.count("runs-on: macos-latest"), 2)
+        self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'", clients_wf)
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'false'", clients_wf)
+        build_ios_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("\n  build-ios:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("needs: [build-macos]", build_ios_job)
 
     def test_release_never_replaces_an_existing_version(self) -> None:
         repo = "euv-agent"

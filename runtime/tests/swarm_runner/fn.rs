@@ -1587,3 +1587,137 @@ fn snapshot_live_prompt_state_matches_frozen_prompt_snapshot_across_permission_m
     }
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn prompt_refresh_ignores_transient_voice_directive_and_runtime_skill_toggles() {
+    let base: PathBuf = make_temp_dir("prompt-refresh-no-false-positive");
+    let skill_dir: PathBuf = base.join(".agents/skills/demo-skill");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: demo-skill\ndescription: Demo skill\n---\nDemo body",
+    )
+    .unwrap();
+    let engine: AgentRuntimeEngine = AgentRuntimeEngine::create(
+        base.clone(),
+        Some(base.clone()),
+        DevicePlatform::MacOs,
+        PermissionMode::PlanReadOnly,
+    );
+    let voice_persona: String = format!(
+        "Custom concise persona\n\n{VOICE_CALL_FAST_SYSTEM_DIRECTIVE_PREFIX} Reply concisely."
+    );
+    let frozen: FrozenPromptSnapshot = ProviderStepResponse::build_frozen_prompt_snapshot(
+        &engine,
+        &[],
+        Some(&voice_persona),
+        AgentCoordinationRole::PlanReadOnly,
+        (128_000, 1, false, 1_700_000_000_000),
+    );
+    let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::UnloadProgressiveSkill {
+        skill_id: "demo-skill".to_string(),
+    });
+    let prog: ProgressiveContextState = engine.progressive_snapshot();
+    let (live_fp, live_tools, live_skills, live_digest): LivePromptStateTuple =
+        ProviderStepResponse::snapshot_live_prompt_state(
+            &engine,
+            &prog,
+            &[],
+            Some("Custom concise persona"),
+            AgentCoordinationRole::PlanReadOnly,
+        );
+    let diff: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+        &PendingPromptRefresh::default(),
+        &frozen,
+        &live_fp,
+        &live_tools,
+        &live_skills,
+        live_digest,
+    );
+    assert!(
+        !diff.any(),
+        "voice directive or unload_progressive_skill must not trigger false refresh: {:?}",
+        diff.summary_labels()
+    );
+    let (changed_fp, changed_tools, changed_skills, changed_digest): LivePromptStateTuple =
+        ProviderStepResponse::snapshot_live_prompt_state(
+            &engine,
+            &prog,
+            &[],
+            Some("Different user persona"),
+            AgentCoordinationRole::PlanReadOnly,
+        );
+    let real_diff: PendingPromptRefresh = PendingPromptRefresh::diff_against(
+        &PendingPromptRefresh::default(),
+        &frozen,
+        &changed_fp,
+        &changed_tools,
+        &changed_skills,
+        changed_digest,
+    );
+    assert!(real_diff.get_persona_changed());
+    let plugin_dir: PathBuf = base.join("sample-skill-pack");
+    fs::create_dir_all(plugin_dir.join("skills/refs")).unwrap();
+    fs::write(
+        plugin_dir.join("plugin.json"),
+        r#"{"schema_version":1,"id":"sample.rust-review-pack","name":"Rust Review Skill Pack","version":"1.0.0","description":"Test skill pack","category":"knowledge","author":"Test","icon":"rules","default_enabled":true,"capabilities":["skill_pack"],"skill_packs":[{"id":"rust-review","name":"Rust Review","description":"Test pack","relative_markdown_path":"skills/SKILL.md"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        plugin_dir.join("skills/SKILL.md"),
+        "---\nname: rust-review\ndescription: Plugin review skill\n---\nReview body",
+    )
+    .unwrap();
+    fs::write(plugin_dir.join("skills/refs/guide.md"), "Tier2 guide").unwrap();
+    let mut reg: PluginRegistry = PluginRegistry::create(
+        base.clone(),
+        PermissionMode::AutoSafe,
+        base.join(".euv-agent/plugins.json"),
+        base.join(".euv-agent/plugins"),
+        RuntimeExternalToolExecutor::create_shared(engine.clone()),
+    );
+    let _: DynamicImportOutcome = reg.import_from_directory(&plugin_dir).unwrap();
+    assert!(engine.sync_registry_skill_packs(&reg) >= 1);
+    let plugin_sid: String = engine
+        .progressive_snapshot()
+        .get_discovered()
+        .iter()
+        .find(|m: &&SkillMetadata| m.get_id().starts_with(PLUGIN_SKILL_ID_PREFIX))
+        .map(|m: &SkillMetadata| m.get_id().clone())
+        .unwrap();
+    let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::LoadProgressiveSkill {
+        skill_id: plugin_sid.clone(),
+    });
+    let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::LoadProgressiveResource {
+        skill_id: plugin_sid.clone(),
+        rel_path: "refs/guide.md".to_string(),
+    });
+    let _: AgentRpcResponse = engine.dispatch_rpc(AgentRpcRequest::ScanProgressiveRules {
+        workspace_root: None,
+    });
+    let after_scan: ProgressiveContextState = engine.progressive_snapshot();
+    assert!(
+        after_scan
+            .get_discovered()
+            .iter()
+            .any(|m: &SkillMetadata| m.get_id().as_str() == plugin_sid.as_str())
+    );
+    assert!(after_scan.get_active_skills().contains_key(&plugin_sid));
+    let mut empty_path_prog: ProgressiveContextState = ProgressiveContextState::default();
+    empty_path_prog.register_discovered(SkillMetadata::new(
+        "inline-skill".to_string(),
+        "Inline".to_string(),
+        "No disk path".to_string(),
+        AgentRuleVendor::AgentSkills,
+        RuleScope::GlobalUser,
+        String::new(),
+    ));
+    let _: LivePromptStateTuple = ProviderStepResponse::snapshot_live_prompt_state(
+        &engine,
+        &empty_path_prog,
+        &[],
+        None,
+        AgentCoordinationRole::PlanReadOnly,
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&base);
+}

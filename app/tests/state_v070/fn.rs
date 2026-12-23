@@ -2307,3 +2307,123 @@ fn ui_coverage_newly_fixed_mobile_scroll_settings_topbar_modal_and_i18n_regressi
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws_mob);
 }
+
+#[test]
+fn zero_false_positive_prompt_refresh_across_modes_skills_voice_and_workspaces() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let home: PathBuf = make_app_temp_dir("v093-prompt-clean-home");
+    let ws_a: PathBuf = make_app_temp_dir("v093-prompt-clean-ws-a");
+    let ws_b: PathBuf = make_app_temp_dir("v093-prompt-clean-ws-b");
+    seed_sample_workspace(&ws_a);
+    seed_sample_workspace(&ws_b);
+    let skill_dir: PathBuf = ws_a.join(".agents/skills/ws-a-skill");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: ws-a-skill\ndescription: Workspace A skill\n---\nSkill body",
+    )
+    .unwrap();
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws_a.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    let tid_a: String = state.get_active_thread_id().get_untracked();
+    for mode in [
+        PermissionMode::PlanReadOnly,
+        PermissionMode::AskAlways,
+        PermissionMode::AutoSafe,
+        PermissionMode::Yolo,
+    ] {
+        state.set_permission_mode(mode);
+        let _: u64 = state.flush_active_thread_prompt_epoch("test-mode-switch");
+        let mut snap: FrozenPromptSnapshot = state.thread_prompt_snapshot(&tid_a).unwrap();
+        let _: &mut FrozenPromptSnapshot = snap.set_is_pending_freeze(false);
+        state.commit_thread_prompt_snapshot(&tid_a, Some(snap), true);
+        state.recompute_pending_prompt_refresh_for_all_threads();
+        assert!(
+            !state
+                .get_active_pending_prompt_refresh()
+                .get_untracked()
+                .any(),
+            "false-positive prompt refresh after committing snapshot in mode {:?}",
+            mode
+        );
+    }
+    state.unload_progressive_skill("ws-a-skill");
+    state.recompute_pending_prompt_refresh_for_all_threads();
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    state.load_progressive_skill("ws-a-skill");
+    state.recompute_pending_prompt_refresh_for_all_threads();
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    let voice_snap: FrozenPromptSnapshot = ProviderStepResponse::build_frozen_prompt_snapshot(
+        state.get_engine(),
+        &state.active_plugin_tools_snapshot(),
+        Some(VOICE_CALL_FAST_SYSTEM_DIRECTIVE),
+        AgentCoordinationRole::from_role_and_permission(
+            DEFAULT_MAIN_AGENT_ROLE,
+            state.get_permission_policy().get_untracked().get_mode(),
+        ),
+        (128_000, 9, false, 1_700_000_000_000),
+    );
+    state.commit_thread_prompt_snapshot(&tid_a, Some(voice_snap.clone()), true);
+    state.recompute_pending_prompt_refresh_for_all_threads();
+    assert!(
+        !state
+            .get_active_pending_prompt_refresh()
+            .get_untracked()
+            .any()
+    );
+    let tid_b: String = state.create_new_thread();
+    assert_ne!(tid_a, tid_b);
+    let ws_b_str: String = ws_b.to_string_lossy().into_owned();
+    let sw_res: Result<String, String> = state.switch_workspace_root(&ws_b_str);
+    assert!(sw_res.is_ok(), "switch_workspace_root failed: {:?}", sw_res);
+    state.recompute_pending_prompt_refresh_for_all_threads();
+    state.select_thread(&tid_a);
+    let after_switch: PendingPromptRefresh =
+        state.get_active_pending_prompt_refresh().get_untracked();
+    assert!(
+        !after_switch.any(),
+        "switching between two threads in different workspaces must not leave stale prompt refresh: labels={:?} added_tools={:?} removed_tools={:?} added_skills={:?} removed_skills={:?}",
+        after_switch.summary_labels(),
+        after_switch.get_added_tools(),
+        after_switch.get_removed_tools(),
+        after_switch.get_added_skills(),
+        after_switch.get_removed_skills(),
+    );
+    state.commit_thread_prompt_snapshot("untracked-fresh-thread", Some(voice_snap.clone()), true);
+    assert!(
+        state
+            .thread_prompt_snapshot("untracked-fresh-thread")
+            .is_some()
+    );
+    {
+        let (_tx, rx): (
+            Sender<DeferredStartupResult>,
+            Receiver<DeferredStartupResult>,
+        ) = channel();
+        *state.deferred_startup_rx.borrow_mut() = Some(rx);
+        state.recompute_pending_prompt_refresh_for_all_threads();
+        *state.deferred_startup_rx.borrow_mut() = None;
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_a);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws_b);
+}

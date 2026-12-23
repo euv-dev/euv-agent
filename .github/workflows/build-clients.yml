@@ -19,8 +19,9 @@ defaults:
 
 env:
   CARGO_INCREMENTAL: '0'
-  CARGO_PROFILE_RELEASE_LTO: thin
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
 
 jobs:
   build-native:
@@ -266,6 +267,7 @@ jobs:
           if-no-files-found: error
 
   build-ios:
+    needs: [build-macos]
     runs-on: macos-latest
     timeout-minutes: 90
     steps:

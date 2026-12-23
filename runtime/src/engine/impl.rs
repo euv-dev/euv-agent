@@ -1064,6 +1064,20 @@ impl AgentRuntimeEngine {
                 .set_workspace_root(next_ws.trim().to_string());
         }
         let ws: PathBuf = guard.get_workspace_root().clone();
+        let preserved_plugin_skills: Vec<SkillMetadata> = guard
+            .get_progressive()
+            .get_discovered()
+            .iter()
+            .filter(|meta: &&SkillMetadata| meta.get_id().starts_with(PLUGIN_SKILL_ID_PREFIX))
+            .cloned()
+            .collect();
+        let prev_active_plugin_ids: BTreeSet<String> = guard
+            .get_progressive()
+            .get_active_skills()
+            .keys()
+            .filter(|id: &&String| id.starts_with(PLUGIN_SKILL_ID_PREFIX))
+            .cloned()
+            .collect();
         let prev_resources: HashMap<String, HashMap<String, String>> = guard
             .get_progressive()
             .get_active_skills()
@@ -1092,6 +1106,22 @@ impl AgentRuntimeEngine {
                 for (rel_path, content) in res_map.iter() {
                     let _: Result<(), String> =
                         scanned.attach_tier2_resource(skill_id, rel_path.clone(), content.clone());
+                }
+            }
+        }
+        for plugin_meta in preserved_plugin_skills.into_iter() {
+            let plugin_skill_id: String = plugin_meta.get_id().clone();
+            scanned.register_discovered(plugin_meta);
+            if prev_active_plugin_ids.contains(&plugin_skill_id) {
+                let _: Result<(), String> = load_tier1_skill(&mut scanned, &plugin_skill_id);
+                if let Some(res_map) = prev_resources.get(&plugin_skill_id) {
+                    for (rel_path, content) in res_map.iter() {
+                        let _: Result<(), String> = scanned.attach_tier2_resource(
+                            &plugin_skill_id,
+                            rel_path.clone(),
+                            content.clone(),
+                        );
+                    }
                 }
             }
         }

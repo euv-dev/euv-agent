@@ -58,6 +58,9 @@ pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-exe
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
 
+/// Leading prefix identifying the transient real-time voice-call directive appended to per-turn system prompts so prompt-refresh fingerprinting ignores live voice-call mode toggles.
+pub const VOICE_CALL_FAST_SYSTEM_DIRECTIVE_PREFIX: &str = "You are in a live real-time voice call.";
+
 /// HTTP header name for Bearer authorization.
 pub const HEADER_AUTHORIZATION: &str = "Authorization";
 
