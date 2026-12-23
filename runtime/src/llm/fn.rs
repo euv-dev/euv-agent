@@ -614,7 +614,6 @@ pub(crate) fn build_agent_tool_schemas_with_coordination(
 /// - `String` - Static multi-line runtime environment section with zero volatile timestamps or counters.
 #[must_use]
 pub(crate) fn build_static_system_environment_block(engine: &AgentRuntimeEngine) -> String {
-    let ws_root: String = engine.workspace_root().to_string_lossy().to_string();
     let platform: DevicePlatform = engine.device_info().get_platform();
     let host_os: &str = env::consts::OS;
     let host_arch: &str = env::consts::ARCH;
@@ -646,8 +645,9 @@ pub(crate) fn build_static_system_environment_block(engine: &AgentRuntimeEngine)
     };
     let canon_ws: PathBuf = canonicalize_with_leaf(&engine.workspace_root(), Path::new(""))
         .unwrap_or_else(|_: String| engine.workspace_root());
+    let canon_ws_str: String = canon_ws.to_string_lossy().to_string();
     let mut block: String = format!(
-        "{SYS_ENV_BLOCK_HEADER}\n- Host OS: {host_os} ({host_arch})\n- Device platform: {}\n- Default shell: {shell_name} ({shell_guidance})\n- Path separator: {path_sep}\n- Workspace root: {ws_root}",
+        "{SYS_ENV_BLOCK_HEADER}\n- Host OS: {host_os} ({host_arch})\n- Device platform: {}\n- Default shell: {shell_name} ({shell_guidance})\n- Path separator: {path_sep}\n- Workspace root: {canon_ws_str}",
         platform.display_label(),
     );
     if is_workspace_root_broad_home(&canon_ws) {
@@ -825,6 +825,27 @@ fn select_canonical_tool_schemas(
     )
 }
 
+/// Strips any transient real-time voice-call system directive from `custom_system_persona` so voice-call turns never trigger false-positive persona drift.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Raw optional custom system persona string.
+///
+/// # Returns
+///
+/// - `&str` - Trimmed persistent user persona without transient voice-call directives.
+#[must_use]
+fn normalize_persona_for_prompt_fingerprint(custom_system_persona: Option<&str>) -> &str {
+    let trimmed: &str = custom_system_persona.unwrap_or("").trim();
+    if trimmed.is_empty() || trimmed.starts_with(VOICE_CALL_FAST_SYSTEM_DIRECTIVE_PREFIX) {
+        return "";
+    }
+    match trimmed.find(VOICE_CALL_FAST_SYSTEM_DIRECTIVE_PREFIX) {
+        Some(idx) => trimmed[..idx].trim_end(),
+        None => trimmed,
+    }
+}
+
 /// Computes deterministic 64-bit FNV-1a [`PromptRefreshFingerprints`] across all prompt-affecting runtime sources.
 ///
 /// # Arguments
@@ -862,14 +883,16 @@ pub(crate) fn compute_prompt_refresh_fingerprints(
         skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_UNIT);
         skills_hash = fnv1a_update(skills_hash, meta.get_description().as_bytes());
         skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_UNIT);
-        skills_hash = fnv1a_update(skills_hash, meta.get_entry_path().as_bytes());
+        let raw_entry: &str = meta.get_entry_path().as_str();
+        let norm_entry: String = if raw_entry.is_empty() {
+            String::new()
+        } else {
+            canonicalize_with_leaf(Path::new(raw_entry), Path::new(""))
+                .map(|p: PathBuf| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_: String| raw_entry.to_string())
+        };
+        skills_hash = fnv1a_update(skills_hash, norm_entry.as_bytes());
         skills_hash = fnv1a_update(skills_hash, &[u8::from(meta.get_pinned())]);
-        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_RECORD);
-    }
-    for (skill_id, loaded) in prog.get_active_skills().iter() {
-        skills_hash = fnv1a_update(skills_hash, skill_id.as_bytes());
-        skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_UNIT);
-        skills_hash = fnv1a_update(skills_hash, loaded.get_body_markdown().as_bytes());
         skills_hash = fnv1a_update(skills_hash, CACHE_KEY_SEP_RECORD);
     }
     let mut mcp_hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -902,10 +925,8 @@ pub(crate) fn compute_prompt_refresh_fingerprints(
         plugins_hash = fnv1a_update(plugins_hash, spec.get_parameters_schema_json().as_bytes());
         plugins_hash = fnv1a_update(plugins_hash, CACHE_KEY_SEP_RECORD);
     }
-    let persona_hash: u64 = fnv1a_update(
-        0xcbf2_9ce4_8422_2325,
-        custom_system_persona.unwrap_or("").trim().as_bytes(),
-    );
+    let normalized_persona: &str = normalize_persona_for_prompt_fingerprint(custom_system_persona);
+    let persona_hash: u64 = fnv1a_update(0xcbf2_9ce4_8422_2325, normalized_persona.as_bytes());
     let environment_hash: u64 = fnv1a_update(0xcbf2_9ce4_8422_2325, env_block.as_bytes());
     let permissions_hash: u64 =
         fnv1a_update(0xcbf2_9ce4_8422_2325, perm_mode.display_label().as_bytes());

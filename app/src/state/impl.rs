@@ -1405,6 +1405,7 @@ impl AgentClientState {
                 let _: bool = self.get_workspace_tree().set(payload.tree);
                 let _: bool = self.get_git_statuses().set(payload.git_statuses);
                 let _: bool = self.get_progressive_state().set(payload.progressive);
+                self.recompute_pending_prompt_refresh_for_all_threads();
             }
             let _: bool = self
                 .get_analytics_available_models()
@@ -3029,6 +3030,11 @@ impl AgentClientState {
             };
             if prev_target != next_target || ws_changed {
                 self.refresh_workspace_tree_async();
+            }
+            if ws_changed {
+                self.rescan_progressive_rules();
+            } else {
+                self.recompute_pending_prompt_refresh_for_all_threads();
             }
             self.persist_threads_store_debounced();
         }
@@ -8116,6 +8122,7 @@ impl AgentClientState {
                         self.activate_yolo_for_thread(&active_tid, None, true);
                     } else {
                         let _: bool = self.get_permission_policy().set(policy);
+                        self.sync_local_session_isolation_permission_mode(mode);
                         self.persist_unified_client_config();
                     }
                 }
@@ -8555,6 +8562,7 @@ impl AgentClientState {
             _ => PermissionPolicy::with_mode(PermissionMode::Yolo),
         };
         let _: bool = self.get_permission_policy().set(next_policy);
+        self.sync_local_session_isolation_permission_mode(PermissionMode::Yolo);
         let mut local_thread_ids: Vec<String> = self
             .get_threads()
             .get_untracked()
@@ -13842,6 +13850,20 @@ impl AgentClientState {
             plugin_registry, ..
         } = self;
         AgentSafeSync::rwlock_read(plugin_registry)
+    }
+
+    /// Returns a cloned snapshot of all currently active plugin tool specifications.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<PluginToolSpec>` - Active plugin tool specs for prompt snapshotting and refresh diffs.
+    #[must_use]
+    pub(crate) fn active_plugin_tools_snapshot(&self) -> Vec<PluginToolSpec> {
+        self.read_plugin_registry()
+            .active_tools()
+            .into_iter()
+            .map(|(_, spec): (String, PluginToolSpec)| spec)
+            .collect()
     }
 
     /// Acquires an exclusive write guard on the microkernel `tokio::sync::RwLock<PluginRegistry>`.
@@ -27423,6 +27445,7 @@ impl AgentClientState {
                 })
         {
             let _: bool = self.get_permission_policy().set(restored_policy);
+            self.sync_local_session_isolation_permission_mode(next_perm_mode);
         }
         let next_schedules: Vec<ScheduledAgentTask> = clean_bundle.get_schedules().clone();
         if self.get_scheduled_tasks().get_untracked() != next_schedules {
@@ -28122,13 +28145,25 @@ impl AgentClientState {
         let next_epoch: u64 = snapshot
             .as_ref()
             .map_or(0, FrozenPromptSnapshot::get_prompt_epoch);
+        let active_id: String = self.get_active_thread_id().get_untracked();
+        let current_perm: PermissionMode = self.get_permission_policy().get_untracked().get_mode();
+        let current_ws: String = self.get_workspace_path().get_untracked();
         {
             let Self {
                 session_isolations, ..
             } = self;
             if let Ok(mut map) = session_isolations.try_borrow_mut() {
                 let iso: &mut ThreadSessionIsolation =
-                    map.entry(thread_id.to_string()).or_default();
+                    map.entry(thread_id.to_string()).or_insert_with(|| {
+                        let mut fresh: ThreadSessionIsolation = ThreadSessionIsolation::default();
+                        let _: &mut ThreadSessionIsolation =
+                            fresh.set_permission_mode(current_perm);
+                        if thread_id == active_id.as_str() && !current_ws.is_empty() {
+                            let _: &mut ThreadSessionIsolation =
+                                fresh.set_workspace_path(Some(current_ws.clone()));
+                        }
+                        fresh
+                    });
                 let _: &mut ThreadSessionIsolation = iso.set_prompt_snapshot(snapshot.clone());
                 if clear_pending {
                     let _: &mut ThreadSessionIsolation =
@@ -28144,7 +28179,6 @@ impl AgentClientState {
             let _: &mut AgentConversationThread = entry.set_prompt_snapshot(snapshot);
             let _: bool = self.get_threads().set(threads);
         }
-        let active_id: String = self.get_active_thread_id().get_untracked();
         if active_id.as_str() == thread_id {
             let _: bool = self.get_active_prompt_epoch().set_if_changed(next_epoch);
             if clear_pending {
@@ -28191,15 +28225,38 @@ impl AgentClientState {
         }
     }
 
+    /// Synchronizes the stored `permission_mode` across all local thread entries in `session_isolations` so thread isolation mirrors the global local permission posture.
+    ///
+    /// # Arguments
+    ///
+    /// - `PermissionMode` - Authoritative global local permission posture.
+    fn sync_local_session_isolation_permission_mode(&self, mode: PermissionMode) {
+        let remote_ids: BTreeSet<String> = self
+            .get_threads()
+            .get_untracked()
+            .into_iter()
+            .filter(|thread: &AgentConversationThread| thread.get_execution_target().is_remote())
+            .map(|thread: AgentConversationThread| thread.get_id().clone())
+            .collect();
+        let Self {
+            session_isolations, ..
+        } = self;
+        if let Ok(mut map) = session_isolations.try_borrow_mut() {
+            for (tid, iso) in map.iter_mut() {
+                if !remote_ids.contains(tid) {
+                    let _: &mut ThreadSessionIsolation = iso.set_permission_mode(mode);
+                }
+            }
+        }
+    }
+
     /// Recomputes [`PendingPromptRefresh`] across all tracked threads against live global state without mutating any thread's frozen prompt snapshot.
     pub fn recompute_pending_prompt_refresh_for_all_threads(&self) {
+        if self.has_pending_deferred_startup() {
+            return;
+        }
         let prog: ProgressiveContextState = self.get_engine().progressive_snapshot();
-        let active_plugin_tools: Vec<PluginToolSpec> = self
-            .read_plugin_registry()
-            .active_tools()
-            .into_iter()
-            .map(|(_, spec): (String, PluginToolSpec)| spec)
-            .collect();
+        let active_plugin_tools: Vec<PluginToolSpec> = self.active_plugin_tools_snapshot();
         let prefs_snap: UserPreferences = self.get_user_preferences().get_untracked();
         let persona_trimmed: String = prefs_snap.get_custom_system_persona().trim().to_string();
         let persona_opt: Option<&str> = if persona_trimmed.is_empty() {
@@ -28207,7 +28264,22 @@ impl AgentClientState {
         } else {
             Some(persona_trimmed.as_str())
         };
-        let mut live_by_perm: BTreeMap<PermissionMode, LivePromptStateTuple> = BTreeMap::new();
+        let live_perm: PermissionMode = self.get_engine().device_info().get_permission_mode();
+        let live_role: AgentCoordinationRole =
+            AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, live_perm);
+        let (live_fp, live_tools, live_skills, live_digest): LivePromptStateTuple =
+            ProviderStepResponse::snapshot_live_prompt_state(
+                self.get_engine(),
+                &prog,
+                &active_plugin_tools,
+                persona_opt,
+                live_role,
+            );
+        let live_ws: String = self
+            .get_engine()
+            .workspace_root()
+            .to_string_lossy()
+            .into_owned();
         let active_id: String = self.get_active_thread_id().get_untracked();
         let mut active_pending_next: PendingPromptRefresh = PendingPromptRefresh::default();
         {
@@ -28216,38 +28288,31 @@ impl AgentClientState {
             } = self;
             if let Ok(mut map) = session_isolations.try_borrow_mut() {
                 for (tid, iso) in map.iter_mut() {
-                    let thread_perm: PermissionMode = iso.get_permission_mode();
-                    let (live_fp, live_tools, live_skills, live_digest): &LivePromptStateTuple =
-                        live_by_perm.entry(thread_perm).or_insert_with(|| {
-                            let role: AgentCoordinationRole =
-                                AgentCoordinationRole::from_role_and_permission(
-                                    DEFAULT_MAIN_AGENT_ROLE,
-                                    thread_perm,
-                                );
-                            ProviderStepResponse::snapshot_live_prompt_state(
-                                self.get_engine(),
-                                &prog,
-                                &active_plugin_tools,
-                                persona_opt,
-                                role,
-                            )
-                        });
+                    let is_active: bool = tid.as_str() == active_id.as_str();
+                    if !is_active
+                        && iso
+                            .try_get_workspace_path()
+                            .as_deref()
+                            .is_some_and(|ws: &str| !ws.is_empty() && ws != live_ws.as_str())
+                    {
+                        continue;
+                    }
                     let next_pending: PendingPromptRefresh = match iso.try_get_prompt_snapshot() {
                         Some(frozen) if !frozen.get_is_pending_freeze() => {
                             PendingPromptRefresh::diff_against(
                                 iso.get_pending_prompt_refresh(),
                                 frozen,
-                                live_fp,
-                                live_tools,
-                                live_skills,
-                                *live_digest,
+                                &live_fp,
+                                &live_tools,
+                                &live_skills,
+                                live_digest,
                             )
                         }
                         _ => PendingPromptRefresh::default(),
                     };
                     let _: &mut ThreadSessionIsolation =
                         iso.set_pending_prompt_refresh(next_pending.clone());
-                    if tid.as_str() == active_id.as_str() {
+                    if is_active {
                         active_pending_next = next_pending;
                     }
                 }

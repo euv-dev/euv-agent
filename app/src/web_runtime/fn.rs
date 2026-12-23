@@ -1139,6 +1139,7 @@ pub(crate) fn web_spawn_direct_llm_turn(
         let role: AgentCoordinationRole =
             AgentCoordinationRole::from_role_and_permission(DEFAULT_MAIN_AGENT_ROLE, perm_mode);
         let ctx_win: u64 = state.active_context_window_tokens().max(1);
+        let active_plugin_tools: Vec<PluginToolSpec> = state.active_plugin_tools_snapshot();
         let (mut active_snapshot, mut snapshot_committed): (FrozenPromptSnapshot, bool) =
             match state.thread_prompt_snapshot(&thread_id) {
                 Some(snap) if !snap.get_is_pending_freeze() => (snap, true),
@@ -1149,7 +1150,7 @@ pub(crate) fn web_spawn_direct_llm_turn(
                     let candidate: FrozenPromptSnapshot =
                         ProviderStepResponse::build_frozen_prompt_snapshot(
                             state.get_engine(),
-                            &[],
+                            &active_plugin_tools,
                             custom_persona.as_deref(),
                             role,
                             (ctx_win, target_epoch, true, started_ms),

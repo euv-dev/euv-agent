@@ -928,7 +928,7 @@ jobs:
           if-no-files-found: error
 
   package-ios:
-    needs: [setup, check, clippy, tests, coverage, build, wasm-check]
+    needs: [setup, check, clippy, tests, coverage, build, wasm-check, package-macos]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
     timeout-minutes: 90
