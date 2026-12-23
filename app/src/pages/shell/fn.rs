@@ -5713,6 +5713,7 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
                 language: code_lang
                 filename: export_filename
                 size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                text_select: TextSelectMode::SelectAndCopy
             }
         };
         let st_copy: AgentClientState = st_preview.clone();

@@ -994,3 +994,51 @@ pub(crate) const CHAT_MODEL_PICKER_MAX_H_DESKTOP_PX: f32 = 300.0;
 
 /// Maximum height in logical pixels for the floating composer model-picker popover on compact mobile viewports.
 pub(crate) const CHAT_MODEL_PICKER_MAX_H_MOBILE_PX: f32 = 240.0;
+
+/// Width in logical pixels of the left vertical trunk + curved L-connector gutter column inside tool-call execution trees.
+pub(crate) const CHAT_CALL_TREE_GUTTER_W_PX: f32 = 22.0;
+
+/// X offset in logical pixels of the vertical trunk rail inside the tool-call tree connector gutter.
+pub(crate) const CHAT_CALL_TREE_RAIL_X_PX: f32 = 8.0;
+
+/// Vertical center Y offset in logical pixels where each curved branch connector meets its tool-call status indicator.
+pub(crate) const CHAT_CALL_TREE_BRANCH_MID_Y_PX: f32 = 15.0;
+
+/// Diameter in logical pixels of the semantic tool-call status indicator (spinner arc, check circle, or alert badge).
+pub(crate) const CHAT_CALL_STATUS_ICON_PX: f32 = 14.0;
+
+/// Size in logical pixels of the monochrome tool/MCP/skill category micro-icon inside call tree rows.
+pub(crate) const CHAT_CALL_CATEGORY_ICON_PX: f32 = 13.0;
+
+/// Size in logical pixels of the high-contrast rounded icon badge leading a multi-call execution burst header.
+pub(crate) const CHAT_CALL_BURST_ICON_BADGE_PX: f32 = 22.0;
+
+/// Maximum grapheme length for the compact single-line green/red outcome preview shown beneath completed call rows.
+pub(crate) const CHAT_CALL_OUTCOME_PREVIEW_MAX_CHARS: usize = 78;
+
+/// Prefix glyph rendered ahead of a succeeded call's compact single-line outcome summary.
+pub(crate) const CHAT_CALL_OUTCOME_OK_PREFIX: &str = "✓ ";
+
+/// Prefix glyph rendered ahead of a failed call's compact single-line error summary.
+pub(crate) const CHAT_CALL_OUTCOME_ERR_PREFIX: &str = "! ";
+
+/// Prefix glyph rendered ahead of a running/pending status pill label.
+pub(crate) const CHAT_CALL_PILL_DOT_PREFIX: &str = "• ";
+
+/// Tool name substrings routed to the search magnifying-glass micro-icon in call trees.
+pub(crate) const CHAT_CALL_ICON_SEARCH_KEYS: [&str; 5] = ["search", "grep", "find", "web", "fetch"];
+
+/// Tool name substrings routed to the memory database micro-icon in call trees.
+pub(crate) const CHAT_CALL_ICON_MEMORY_KEYS: [&str; 3] = ["memory", "recall", "remember"];
+
+/// Tool name substrings routed to the swarm multi-agent micro-icon in call trees.
+pub(crate) const CHAT_CALL_ICON_SWARM_KEYS: [&str; 4] = ["swarm", "agent", "subagent", "delegate"];
+
+/// Tool name substrings routed to the terminal micro-icon in call trees.
+pub(crate) const CHAT_CALL_ICON_SHELL_KEYS: [&str; 4] = ["command", "shell", "exec", "bash"];
+
+/// Delimiter separating the tool verb from its concise target detail inside display targets.
+pub(crate) const CHAT_CALL_TARGET_SEP: &str = " · ";
+
+/// Accessibility label identifying the expanded execution-tree telemetry footer strip.
+pub(crate) const CHAT_CALL_TREE_FOOTER_A11Y: &str = "Execution tree telemetry";

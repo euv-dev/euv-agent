@@ -345,6 +345,7 @@ pub(crate) fn render_dynamic_ui_block(
                     show_line_numbers: true
                     highlight_lines: highlight_lines.clone()
                     size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                    text_select: TextSelectMode::SelectAndCopy
                 }
             };
             let card_style: Style = style! {
@@ -3235,6 +3236,7 @@ fn mount_euv_dynamic_node(
                         filename: filename.clone()
                         show_line_numbers: true
                         size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                        text_select: TextSelectMode::SelectAndCopy
                     }
                 }
             } else {
@@ -3245,6 +3247,7 @@ fn mount_euv_dynamic_node(
                         language: EuvCodeLanguage::from(language.as_str())
                         show_line_numbers: true
                         size_mode: EuvCodeBlockSizeMode::AutoExpandHeight
+                        text_select: TextSelectMode::SelectAndCopy
                     }
                 }
             }
