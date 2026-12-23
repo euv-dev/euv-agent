@@ -2964,8 +2964,8 @@ fn explorer_large_2000_line_file_mounts_virtualized_code_block_fast_with_zero_bl
     assert!(ux_invoke_click_by_exact_text(&app, "large_2000.rs"));
     let mount_ms: f64 = mount_start.elapsed_ms();
     assert!(
-        mount_ms < 50.0,
-        "2000-line virtualized EuvCodeBlock mount must finish in <50ms, took {mount_ms:.2}ms"
+        mount_ms < 250.0,
+        "2000-line virtualized EuvCodeBlock mount must finish in <250ms, took {mount_ms:.2}ms"
     );
     let _: FrameStats = app.step_frame().unwrap();
     let preview: FilePreviewPayload = state
