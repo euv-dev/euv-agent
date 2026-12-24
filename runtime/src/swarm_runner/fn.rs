@@ -200,7 +200,8 @@ pub(crate) fn try_flush_coalesced_locked(
     if guard.coalesced_buffer.is_empty() {
         return Vec::new();
     }
-    if !force && guard.in_turn {
+    let busy: bool = guard.in_turn || guard.user_typing;
+    if !force && (busy || guard.compacting) {
         return Vec::new();
     }
     while let Some(&oldest_ms) = guard.recent_flush_epochs_ms.front() {

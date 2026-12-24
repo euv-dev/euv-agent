@@ -189,3 +189,133 @@ pub(crate) fn parse_harness_todo_status(raw: &str) -> Option<HarnessTodoStatus> 
         _ => None,
     }
 }
+
+/// Formats a concise pyramid-structured user brief capped at `max_chars` UTF-8 codepoints (headline + first paragraph first).
+///
+/// # Arguments
+///
+/// - `&str` - Concise conclusion headline.
+/// - `&str` - Full worker or coordinator report body.
+/// - `usize` - Maximum UTF-8 character budget (`0` falls back to [`HARNESS_PYRAMID_MAX_CHARS`]).
+///
+/// # Returns
+///
+/// - `String` - Scannable pyramid brief never exceeding `max_chars`.
+#[must_use]
+pub(crate) fn format_pyramid_brief(headline: &str, body: &str, max_chars: usize) -> String {
+    let cap: usize = if max_chars == 0 {
+        HARNESS_PYRAMID_MAX_CHARS
+    } else {
+        max_chars
+    };
+    let clean_head: &str = headline.trim();
+    let first_para: &str = body
+        .split("\n\n")
+        .map(str::trim)
+        .find(|seg: &&str| !seg.is_empty())
+        .unwrap_or("");
+    let combined: String = if clean_head.is_empty() {
+        first_para.to_string()
+    } else if first_para.is_empty() {
+        clean_head.to_string()
+    } else {
+        format!("{clean_head}\n\n{first_para}")
+    };
+    let char_len: usize = combined.chars().count();
+    let has_more_paragraphs: bool = body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|seg: &&str| !seg.is_empty())
+        .count()
+        > 1;
+    if char_len <= cap && !has_more_paragraphs {
+        return combined;
+    }
+    let suffix: &str = "...";
+    let keep: usize = cap.saturating_sub(suffix.len());
+    let truncated: String = combined.chars().take(keep).collect();
+    format!("{}{suffix}", truncated.trim_end())
+}
+
+/// Extracts distinct lowercase search terms (`>= 3` chars, excluding common stopwords) from `query`.
+///
+/// # Arguments
+///
+/// - `&str` - Free-form query text.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered distinct query terms for zero-token archive scanning.
+#[must_use]
+pub(crate) fn extract_archive_query_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for raw in query.split(|ch: char| !ch.is_alphanumeric() && ch != '_' && ch != '-') {
+        let lower: String = raw.trim().to_ascii_lowercase();
+        let len: usize = lower.chars().count();
+        if len < 3 {
+            continue;
+        }
+        let is_stop: bool = matches!(
+            lower.as_str(),
+            "the"
+                | "and"
+                | "for"
+                | "with"
+                | "that"
+                | "this"
+                | "from"
+                | "into"
+                | "about"
+                | "what"
+                | "when"
+                | "where"
+                | "have"
+                | "will"
+        );
+        if !is_stop && seen.insert(lower.clone()) {
+            terms.push(lower);
+        }
+    }
+    terms
+}
+
+/// Extracts `(role_label, verbatim_text)` from a raw conversational [`SessionEventKind`].
+///
+/// # Arguments
+///
+/// - `&SessionEventKind` - Event payload reference.
+///
+/// # Returns
+///
+/// - `Option<(&'static str, &str)>` - Role tag and verbatim content for searchable conversational events.
+#[must_use]
+pub(crate) fn extract_verbatim_event_text(kind: &SessionEventKind) -> Option<(&'static str, &str)> {
+    match kind {
+        SessionEventKind::UserMessage { content } => Some(("user", content.as_str())),
+        SessionEventKind::AssistantMessage { content, .. } => Some(("assistant", content.as_str())),
+        SessionEventKind::SubagentReport { summary, .. } => Some(("subagent", summary.as_str())),
+        _ => None,
+    }
+}
+
+/// Trims `text` cleanly to at most `max_chars` Unicode scalar values.
+///
+/// # Arguments
+///
+/// - `&str` - Source text slice.
+/// - `usize` - Maximum scalar count.
+///
+/// # Returns
+///
+/// - `String` - Bounded text string.
+#[must_use]
+pub(crate) fn clip_chars(text: &str, max_chars: usize) -> String {
+    let trimmed: &str = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let keep: usize = max_chars.saturating_sub(3);
+    let head: String = trimmed.chars().take(keep).collect();
+    format!("{}...", head.trim_end())
+}

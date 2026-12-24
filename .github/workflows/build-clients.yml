@@ -135,6 +135,7 @@ jobs:
         with:
           name: euv-agent-${{ steps.package.outputs.version }}-client-${{ matrix.platform }}
           path: euv-agent/dist/client-${{ matrix.platform }}
+          overwrite: true
           if-no-files-found: error
 
   build-web-wasm:
@@ -181,11 +182,12 @@ jobs:
         with:
           name: euv-agent-${{ steps.package.outputs.workspace-version }}-client-web-wasm
           path: euv-agent/dist/web
+          overwrite: true
           if-no-files-found: error
 
-  build-macos:
-    runs-on: macos-latest
-    timeout-minutes: 90
+  build-apple:
+    runs-on: macos-15-intel
+    timeout-minutes: 150
     steps:
       - name: Checkout euv-agent
         uses: actions/checkout@v4
@@ -202,16 +204,16 @@ jobs:
         with:
           python-version: '3.14'
 
-      - name: Install Rust macOS targets
+      - name: Install Rust Apple targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
 
       - name: Cache Rust dependencies
         uses: ./euv-agent/.github/actions/cache-cargo
         with:
-          lane: clients-macos-darwin-release
+          lane: clients-macos-ios-apple-macos15-intel-pr-fast-release
 
       - name: Build release macOS clients
         id: package
@@ -221,9 +223,19 @@ jobs:
           VERSION="$(python3 -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
-          for entry in \
-            "macos-aarch64:aarch64-apple-darwin:arm64:true:true" \
-            "macos-x86_64:x86_64-apple-darwin:x86_64:false:false"; do
+          HOST_ARCH="$(uname -m)"
+          if [ "${HOST_ARCH}" = "arm64" ] || [ "${HOST_ARCH}" = "aarch64" ]; then
+            MACOS_ENTRIES=(
+              "macos-aarch64:aarch64-apple-darwin:arm64:true:true"
+              "macos-x86_64:x86_64-apple-darwin:x86_64:false:true"
+            )
+          else
+            MACOS_ENTRIES=(
+              "macos-x86_64:x86_64-apple-darwin:x86_64:true:true"
+              "macos-aarch64:aarch64-apple-darwin:arm64:false:true"
+            )
+          fi
+          for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r PLATFORM TARGET DMG_ARCH SMOKE CLEAN <<< "${entry}"
             cargo build --release --target "${TARGET}" -p euv-agent-app --bin euv-agent
             BIN_PATH="target/${TARGET}/release/euv-agent"
@@ -252,59 +264,12 @@ jobs:
             fi
           done
 
-      - name: Upload macos-aarch64 client artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: euv-agent-${{ steps.package.outputs.version }}-client-macos-aarch64
-          path: euv-agent/dist/client-macos-aarch64
-          if-no-files-found: error
-
-      - name: Upload macos-x86_64 client artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: euv-agent-${{ steps.package.outputs.version }}-client-macos-x86_64
-          path: euv-agent/dist/client-macos-x86_64
-          if-no-files-found: error
-
-  build-ios:
-    needs: [build-macos]
-    runs-on: macos-latest
-    timeout-minutes: 90
-    env:
-      CARGO_PROFILE_RELEASE_LTO: thin
-    steps:
-      - name: Checkout euv-agent
-        uses: actions/checkout@v4
-        with:
-          path: euv-agent
-
-      - name: Checkout sibling workspace dependencies
-        uses: ./euv-agent/.github/actions/checkout-siblings
-        with:
-          token: ${{ secrets.SIBLING_REPO_TOKEN }}
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-
-      - name: Install Rust iOS targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          targets: aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
-
-      - name: Cache Rust dependencies
-        uses: ./euv-agent/.github/actions/cache-cargo
-        with:
-          lane: clients-ios-apple-release
-
       - name: Build release iOS bundles and libraries
-        id: package
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
         run: |
           set -euo pipefail
-          VERSION="$(python3 -B scripts/package_version.py)"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          VERSION="${{ steps.package.outputs.version }}"
           python3 scripts/build-ios-sim-app.py \
             --render hardware \
             --release \
@@ -329,11 +294,28 @@ jobs:
             fi
           done
 
+      - name: Upload macos-aarch64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-${{ steps.package.outputs.version }}-client-macos-aarch64
+          path: euv-agent/dist/client-macos-aarch64
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload macos-x86_64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-agent-${{ steps.package.outputs.version }}-client-macos-x86_64
+          path: euv-agent/dist/client-macos-x86_64
+          overwrite: true
+          if-no-files-found: error
+
       - name: Upload iOS Simulator client artifact
         uses: actions/upload-artifact@v4
         with:
           name: euv-agent-${{ steps.package.outputs.version }}-client-ios-sim-arm64
           path: euv-agent/dist/ios/EuvAgent-${{ steps.package.outputs.version }}-ios-sim-arm64.tar.gz
+          overwrite: true
           if-no-files-found: error
 
       - name: Upload ios-arm64 artifact
@@ -341,6 +323,7 @@ jobs:
         with:
           name: euv-agent-${{ steps.package.outputs.version }}-client-ios-arm64
           path: euv-agent/dist/ios-ios-arm64
+          overwrite: true
           if-no-files-found: error
 
       - name: Upload ios-sim-x86_64 artifact
@@ -348,4 +331,5 @@ jobs:
         with:
           name: euv-agent-${{ steps.package.outputs.version }}-client-ios-sim-x86_64
           path: euv-agent/dist/ios-ios-sim-x86_64
+          overwrite: true
           if-no-files-found: error

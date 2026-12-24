@@ -33,3 +33,11 @@ pub struct TodoWriteEngine;
 /// Isolated subagent context manager separating clean `spawn` from history-sharing `fork` and dedicated `subagent_report` delivery.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SubagentIsolationEngine;
+
+/// Step-1 zero-token mechanical delivery verifier guarding coordinator and user acceptance.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DeliveryPreCheck;
+
+/// Deterministic attention and quota circuit-breaker policy governing proactive background patrols.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AttentionGatePolicy;

@@ -823,3 +823,590 @@ fn voice_orb_draw_target_guard_and_desktop_docked_code_viewer_branches() {
     let _: FrameStats = settle_app_animations(&mut app);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn voice_call_pcm_frame_processing_disconnect_reconnect_and_self_control_actions() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-pcm-and-self-control");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    assert_ne!(
+        hash_voice_call_thread_tag("thread-a"),
+        hash_voice_call_thread_tag("thread-b")
+    );
+    let ctrl: VoiceCallController = VoiceCallController::new(state.voice_engine().clone());
+    let _: VoiceCallSnapshot = ctrl.start_call();
+    let (tx, rx): VoiceCallUtteranceChannel = channel();
+    let mut pcm_buf: Vec<i16> = Vec::new();
+    let mut counters: (u64, usize) = (0, 0);
+    let spec_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let loud_frame: [i16; 320] = [20_000_i16; 320];
+    let quiet_frame: [i16; 320] = [0_i16; 320];
+    for _ in 0..45 {
+        let keep: bool = process_voice_call_pcm_frame(
+            &loud_frame,
+            hash_voice_call_thread_tag("thread-a"),
+            (&ctrl, &state.voice_engine(), &tx),
+            &mut pcm_buf,
+            &mut counters,
+            &spec_flag,
+        );
+        assert!(keep);
+    }
+    for _ in 0..35 {
+        let _: bool = process_voice_call_pcm_frame(
+            &quiet_frame,
+            hash_voice_call_thread_tag("thread-a"),
+            (&ctrl, &state.voice_engine(), &tx),
+            &mut pcm_buf,
+            &mut counters,
+            &spec_flag,
+        );
+    }
+    assert!(rx.try_recv().is_ok());
+    drop(rx);
+    for _ in 0..10 {
+        let _: bool = process_voice_call_pcm_frame(
+            &loud_frame,
+            hash_voice_call_thread_tag("thread-a"),
+            (&ctrl, &state.voice_engine(), &tx),
+            &mut pcm_buf,
+            &mut counters,
+            &spec_flag,
+        );
+    }
+    let mut saw_disconnect_stop: bool = false;
+    for _ in 0..35 {
+        if !process_voice_call_pcm_frame(
+            &quiet_frame,
+            hash_voice_call_thread_tag("thread-a"),
+            (&ctrl, &state.voice_engine(), &tx),
+            &mut pcm_buf,
+            &mut counters,
+            &spec_flag,
+        ) {
+            saw_disconnect_stop = true;
+            break;
+        }
+    }
+    assert!(saw_disconnect_stop);
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    let mut init_map: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = init_map.insert("count".to_string(), Value::from(1));
+    let sig_a: Signal<BTreeMap<String, Value>> =
+        state.dynamic_app_state_signal("shared-demo", &init_map);
+    let mut updated_map: BTreeMap<String, Value> = sig_a.get_untracked();
+    let _: Option<Value> = updated_map.insert("count".to_string(), Value::from(42));
+    let _: bool = sig_a.set(updated_map);
+    let mut extra_init: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = extra_init.insert("count".to_string(), Value::from(1));
+    let _: Option<Value> = extra_init.insert("label".to_string(), Value::from("kept"));
+    let sig_b: Signal<BTreeMap<String, Value>> =
+        state.dynamic_app_state_signal("shared-demo", &extra_init);
+    assert_eq!(sig_b.get_untracked().get("count"), Some(&Value::from(42)));
+    assert_eq!(
+        sig_b.get_untracked().get("label"),
+        Some(&Value::from("kept"))
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::GetClientSnapshot)
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::VoiceCallControl {
+                op: "status".to_string(),
+                thread_id: None,
+                audio_route: None,
+                endpointing_mode: None,
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::VoiceCallControl {
+                op: "set_endpointing".to_string(),
+                thread_id: None,
+                audio_route: None,
+                endpointing_mode: Some("balanced".to_string()),
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::UpdateControl {
+                op: "status".to_string(),
+                kind: None,
+                auto_install: None,
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::SandboxControl {
+                op: "status".to_string(),
+                mode: None,
+                path: None,
+                network_policy: None,
+                confirmed: None,
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::SandboxControl {
+                op: "set_network".to_string(),
+                mode: None,
+                path: None,
+                network_policy: Some("loopback_only".to_string()),
+                confirmed: None,
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::PeerA2aControl {
+                op: "status".to_string(),
+                bind_addr: None,
+                token: None,
+                peer_id: None,
+                peer_name: None,
+                peer_url: None,
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::SessionControl {
+                op: "set_max_subagents".to_string(),
+                thread_id: None,
+                max_subagents: Some(3),
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::ExtensionsControl {
+                op: "list_skills".to_string(),
+                id: None,
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::UiControl {
+                op: "open_settings".to_string(),
+                overlay: None,
+                settings_tab: Some(1),
+            })
+            .is_ok()
+    );
+    assert!(
+        state
+            .execute_client_control_action(ClientControlAction::UiControl {
+                op: "close_settings".to_string(),
+                overlay: None,
+                settings_tab: None,
+            })
+            .is_ok()
+    );
+    for (op, route, ep, expect_ok) in [
+        ("toggle_mute", None, None, true),
+        ("toggle_speaker", None, None, true),
+        ("minimize", None, None, true),
+        ("restore", None, None, true),
+        ("set_audio_route", Some("cycle"), None, true),
+        ("set_audio_route", Some("speaker"), None, true),
+        ("set_audio_route", Some("earpiece"), None, true),
+        ("set_audio_route", Some("headphones"), None, true),
+        ("set_audio_route", Some("bluetooth"), None, true),
+        ("set_audio_route", Some("invalid"), None, false),
+        ("set_endpointing", None, Some("turbo"), true),
+        ("set_endpointing", None, Some("relaxed"), true),
+        ("set_endpointing", None, Some("invalid"), false),
+        ("interrupt", None, None, true),
+        ("flush_utterance", None, None, true),
+        ("end", None, None, true),
+        ("unknown_op", None, None, false),
+    ] {
+        let res: Result<Value, String> =
+            state.execute_client_control_action(ClientControlAction::VoiceCallControl {
+                op: op.to_string(),
+                thread_id: None,
+                audio_route: route.map(str::to_string),
+                endpointing_mode: ep.map(str::to_string),
+            });
+        assert_eq!(res.is_ok(), expect_ok);
+    }
+    for (op, kind, auto_inst, expect_ok) in [
+        ("download", Some("invalid"), None, false),
+        ("cancel", None, None, true),
+        ("install", None, None, true),
+        ("rollback", None, None, true),
+        ("restore_builtin", None, None, true),
+        ("set_auto_install", None, Some(false), true),
+        ("set_auto_install", None, None, false),
+        ("unknown_op", None, None, false),
+    ] {
+        let res: Result<Value, String> =
+            state.execute_client_control_action(ClientControlAction::UpdateControl {
+                op: op.to_string(),
+                kind: kind.map(str::to_string),
+                auto_install: auto_inst,
+            });
+        assert_eq!(res.is_ok(), expect_ok);
+    }
+    let extra_path: String = ws.to_string_lossy().to_string();
+    for (op, mode, path, net, expect_ok) in [
+        ("set_mode", Some("read_only"), None, None, true),
+        ("set_mode", Some("workspace_write"), None, None, true),
+        ("set_mode", Some("restricted"), None, None, true),
+        ("set_mode", Some("invalid"), None, None, false),
+        ("add_read_path", None, Some(extra_path.as_str()), None, true),
+        (
+            "remove_read_path",
+            None,
+            Some(extra_path.as_str()),
+            None,
+            true,
+        ),
+        (
+            "add_write_path",
+            None,
+            Some(extra_path.as_str()),
+            None,
+            true,
+        ),
+        (
+            "remove_write_path",
+            None,
+            Some(extra_path.as_str()),
+            None,
+            true,
+        ),
+        (
+            "add_denied_path",
+            None,
+            Some(extra_path.as_str()),
+            None,
+            true,
+        ),
+        (
+            "remove_denied_path",
+            None,
+            Some(extra_path.as_str()),
+            None,
+            true,
+        ),
+        ("add_read_path", None, None, None, false),
+        ("set_network", None, None, Some("deny_all"), true),
+        ("set_network", None, None, Some("allow_all"), true),
+        ("set_network", None, None, Some("invalid"), false),
+        ("clear_audit", None, None, None, true),
+        ("unknown_op", None, None, None, false),
+    ] {
+        let res: Result<Value, String> =
+            state.execute_client_control_action(ClientControlAction::SandboxControl {
+                op: op.to_string(),
+                mode: mode.map(str::to_string),
+                path: path.map(str::to_string),
+                network_policy: net.map(str::to_string),
+                confirmed: Some(true),
+            });
+        assert_eq!(res.is_ok(), expect_ok);
+    }
+    for (op, pid, purl, expect_ok) in [
+        ("stop_peer_host", None, None, true),
+        ("disconnect_peer", None, None, true),
+        ("probe_peer", None, None, false),
+        ("stop_a2a_server", None, None, true),
+        ("add_a2a_peer", None, None, false),
+        ("remove_a2a_peer", Some("nonexistent"), None, true),
+        ("remove_a2a_peer", None, None, false),
+        ("refresh_a2a_peers", None, None, true),
+        ("unknown_op", None, None, false),
+    ] {
+        let res: Result<Value, String> =
+            state.execute_client_control_action(ClientControlAction::PeerA2aControl {
+                op: op.to_string(),
+                bind_addr: None,
+                token: None,
+                peer_id: pid.map(str::to_string),
+                peer_name: None,
+                peer_url: purl.map(str::to_string),
+            });
+        assert_eq!(res.is_ok(), expect_ok);
+    }
+    for (op, max_sub, expect_ok) in [
+        ("status", None, true),
+        ("cancel_turn", None, true),
+        ("clear_logs", None, true),
+        ("list_subagents", None, true),
+        ("set_max_subagents", None, false),
+        ("unknown_op", None, false),
+    ] {
+        let res: Result<Value, String> =
+            state.execute_client_control_action(ClientControlAction::SessionControl {
+                op: op.to_string(),
+                thread_id: None,
+                max_subagents: max_sub,
+            });
+        assert_eq!(res.is_ok(), expect_ok);
+    }
+    for (op, id, expect_ok) in [
+        ("load_skill", None, false),
+        ("unload_skill", None, false),
+        ("list_mcp", None, true),
+        ("probe_mcp", None, false),
+        ("refresh_plugins", None, true),
+        ("unknown_op", None, false),
+    ] {
+        let res: Result<Value, String> =
+            state.execute_client_control_action(ClientControlAction::ExtensionsControl {
+                op: op.to_string(),
+                id: id.map(str::to_string),
+            });
+        assert_eq!(res.is_ok(), expect_ok);
+    }
+    for (op, overlay, expect_ok) in [
+        ("status", None, true),
+        ("open_overlay", Some("settings"), true),
+        ("close_overlay", Some("settings"), true),
+        ("toggle_overlay", Some("command_palette"), true),
+        ("open_overlay", Some("voice_call"), true),
+        ("open_overlay", Some("code_viewer"), true),
+        ("open_overlay", Some("export"), true),
+        ("open_overlay", Some("attach"), true),
+        ("open_overlay", Some("topology"), true),
+        ("open_overlay", Some("chart"), true),
+        ("open_overlay", Some("history_drawer"), true),
+        ("open_overlay", Some("files_drawer"), true),
+        ("pop_overlay", None, true),
+        ("open_overlay", Some("bogus"), false),
+        ("open_overlay", None, false),
+        ("close_overlay", None, false),
+        ("toggle_overlay", None, false),
+        ("unknown_op", None, false),
+    ] {
+        let res: Result<Value, String> =
+            state.execute_client_control_action(ClientControlAction::UiControl {
+                op: op.to_string(),
+                overlay: overlay.map(str::to_string),
+                settings_tab: None,
+            });
+        assert_eq!(res.is_ok(), expect_ok);
+    }
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn voice_call_pcm_barge_in_speculative_native_mic_and_client_control_coverage() {
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("voice-barge-native-cov");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (_app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let ctrl: VoiceCallController = VoiceCallController::new(state.voice_engine().clone());
+    let _: VoiceCallSnapshot = ctrl.start_call();
+    let (tx, _rx): VoiceCallUtteranceChannel = channel();
+    let mut pcm_buf: Vec<i16> = Vec::new();
+    let mut counters: (u64, usize) = (0, 0);
+    let spec_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let loud: [i16; 320] = [24_000_i16; 320];
+    let needed_frames: usize = (VOICE_CALL_SPECULATIVE_MIN_SAMPLES / loud.len()) + 6;
+    for _ in 0..needed_frames {
+        let _: bool = process_voice_call_pcm_frame(
+            &loud,
+            hash_voice_call_thread_tag("spec-cov"),
+            (&ctrl, &state.voice_engine(), &tx),
+            &mut pcm_buf,
+            &mut counters,
+            &spec_flag,
+        );
+    }
+    sleep(Duration::from_millis(40));
+    let _: Vec<String> = ctrl.push_llm_delta("Hello world from euv agent. ");
+    let mut saw_barge_in: bool = false;
+    for _ in 0..12 {
+        let prev_len: usize = pcm_buf.len();
+        let _: bool = process_voice_call_pcm_frame(
+            &loud,
+            hash_voice_call_thread_tag("spec-cov"),
+            (&ctrl, &state.voice_engine(), &tx),
+            &mut pcm_buf,
+            &mut counters,
+            &spec_flag,
+        );
+        if pcm_buf.len() == loud.len() && prev_len > loud.len() {
+            saw_barge_in = true;
+            break;
+        }
+    }
+    assert!(saw_barge_in);
+    let _: VoiceCallSnapshot = ctrl.end_call();
+    let start_calls: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let read_calls: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let stop_calls: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let sc: Arc<AtomicU64> = Arc::clone(&start_calls);
+    let rc: Arc<AtomicU64> = Arc::clone(&read_calls);
+    let stc: Arc<AtomicU64> = Arc::clone(&stop_calls);
+    VoiceEngineHandle::register_native_mic_pcm_hooks(
+        Some(Arc::new(move || -> Result<(), String> {
+            let n: u64 = sc.fetch_add(1, Ordering::AcqRel);
+            if n == 0 {
+                Err("transient-mic-busy".to_string())
+            } else {
+                Ok(())
+            }
+        })),
+        Some(Arc::new(move |_max: usize| -> Result<Vec<i16>, String> {
+            let n: u64 = rc.fetch_add(1, Ordering::AcqRel);
+            if n == 0 {
+                Ok(Vec::new())
+            } else if n == 1 {
+                Ok(vec![100_i16; 320])
+            } else if n == 2 {
+                Err("read-glitch".to_string())
+            } else {
+                Ok(Vec::new())
+            }
+        })),
+        Some(Arc::new(move || {
+            let _: u64 = stc.fetch_add(1, Ordering::AcqRel);
+        })),
+    );
+    state.start_voice_call();
+    sleep(Duration::from_millis(520));
+    state.end_voice_call();
+    sleep(Duration::from_millis(40));
+    assert!(start_calls.load(Ordering::Acquire) >= 2);
+    assert!(read_calls.load(Ordering::Acquire) >= 2);
+    assert!(stop_calls.load(Ordering::Acquire) >= 1);
+    VoiceEngineHandle::register_native_mic_pcm_hooks(None, None, None);
+    let tid: String = state.get_active_thread_id().get_untracked();
+    for action in [
+        ClientControlAction::VoiceCallControl {
+            op: "mute".to_string(),
+            thread_id: Some(tid.clone()),
+            audio_route: None,
+            endpointing_mode: None,
+        },
+        ClientControlAction::VoiceCallControl {
+            op: "restore".to_string(),
+            thread_id: Some(tid.clone()),
+            audio_route: None,
+            endpointing_mode: None,
+        },
+        ClientControlAction::VoiceCallControl {
+            op: "end".to_string(),
+            thread_id: Some(tid.clone()),
+            audio_route: None,
+            endpointing_mode: None,
+        },
+        ClientControlAction::VoiceCallControl {
+            op: "set_audio_route".to_string(),
+            thread_id: None,
+            audio_route: None,
+            endpointing_mode: None,
+        },
+        ClientControlAction::UpdateControl {
+            op: "download".to_string(),
+            kind: Some("wasm".to_string()),
+            auto_install: None,
+        },
+        ClientControlAction::UpdateControl {
+            op: "download".to_string(),
+            kind: Some("installer".to_string()),
+            auto_install: None,
+        },
+        ClientControlAction::SandboxControl {
+            op: "set_mode".to_string(),
+            mode: Some("disabled".to_string()),
+            path: None,
+            network_policy: None,
+            confirmed: Some(true),
+        },
+        ClientControlAction::SandboxControl {
+            op: "set_mode".to_string(),
+            mode: Some("full_access".to_string()),
+            path: None,
+            network_policy: None,
+            confirmed: Some(true),
+        },
+        ClientControlAction::PeerA2aControl {
+            op: "start_peer_host".to_string(),
+            bind_addr: Some("127.0.0.1:0".to_string()),
+            token: Some("tok".to_string()),
+            peer_id: None,
+            peer_name: None,
+            peer_url: None,
+        },
+        ClientControlAction::PeerA2aControl {
+            op: "stop_peer_host".to_string(),
+            bind_addr: None,
+            token: None,
+            peer_id: None,
+            peer_name: None,
+            peer_url: None,
+        },
+        ClientControlAction::PeerA2aControl {
+            op: "start_a2a_server".to_string(),
+            bind_addr: Some("127.0.0.1:0".to_string()),
+            token: Some("tok".to_string()),
+            peer_id: None,
+            peer_name: None,
+            peer_url: None,
+        },
+        ClientControlAction::PeerA2aControl {
+            op: "add_a2a_peer".to_string(),
+            bind_addr: None,
+            token: Some("tok".to_string()),
+            peer_id: None,
+            peer_name: Some("p1".to_string()),
+            peer_url: Some("http://127.0.0.1:1".to_string()),
+        },
+        ClientControlAction::PeerA2aControl {
+            op: "probe_peer".to_string(),
+            bind_addr: None,
+            token: None,
+            peer_id: Some("p1".to_string()),
+            peer_name: None,
+            peer_url: None,
+        },
+        ClientControlAction::PeerA2aControl {
+            op: "stop_a2a_server".to_string(),
+            bind_addr: None,
+            token: None,
+            peer_id: None,
+            peer_name: None,
+            peer_url: None,
+        },
+    ] {
+        let _: Result<Value, String> = state.execute_client_control_action(action);
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

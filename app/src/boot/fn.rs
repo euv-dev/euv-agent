@@ -125,7 +125,7 @@ pub(crate) fn create_agent_app_with_viewport(
     }
     let mut app_cfg: AppConfig =
         AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
-    app_cfg.set_window(window_cfg);
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_headless(headless);
     let user_home: Option<PathBuf> = if headless {
         None
     } else {
@@ -143,7 +143,7 @@ pub(crate) fn create_agent_app_with_viewport(
         }
     };
     let (mut app, state): (App, AgentClientState) = if headless {
-        let mut created_app: App = App::headless(app_cfg)?;
+        let mut created_app: App = App::new(app_cfg)?;
         if (init_scale - 1.0).abs() > 0.005 {
             let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
             let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
@@ -1143,6 +1143,493 @@ fn web_agent_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -
     changed
 }
 
+/// Logs a diagnostic error string to browser `console.error` using pure `Reflect` APIs.
+///
+/// # Arguments
+///
+/// - `&str` - Diagnostic message text.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_log_console_error(msg: &str) {
+    let g: Object = global();
+    let Ok(console_val) = Reflect::get(g.as_ref(), &JsValue::from_str(WEB_PROP_CONSOLE)) else {
+        return;
+    };
+    let Ok(err_val) = Reflect::get(&console_val, &JsValue::from_str(WEB_METHOD_ERROR)) else {
+        return;
+    };
+    let Ok(err_fn) = err_val.dyn_into::<Function>() else {
+        return;
+    };
+    drop(err_fn.call1(&console_val, &JsValue::from_str(msg)));
+}
+
+/// Buffers a browser event into the bounded FIFO deferred queue when `WEB_AGENT_RUNTIME` is contended and wakes the rAF pump.
+///
+/// # Arguments
+///
+/// - `WebAgentDeferredEvent` - Event to replay on the next non-contended runtime turn.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_push_deferred_event(event: WebAgentDeferredEvent) {
+    WEB_AGENT_DEFERRED_EVENTS.with(|slot: &RefCell<VecDeque<WebAgentDeferredEvent>>| {
+        if let Ok(mut q) = slot.try_borrow_mut() {
+            if q.len() >= WEB_AGENT_MAX_DEFERRED_EVENTS {
+                let _: Option<WebAgentDeferredEvent> = q.pop_front();
+            }
+            q.push_back(event);
+        }
+    });
+    web_agent_mark_needs_frame();
+}
+
+/// Returns whether any deferred browser events are awaiting replay into `WEB_AGENT_RUNTIME`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one deferred event is buffered.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[must_use]
+fn web_agent_has_deferred_events() -> bool {
+    WEB_AGENT_DEFERRED_EVENTS.with(|slot: &RefCell<VecDeque<WebAgentDeferredEvent>>| {
+        slot.try_borrow()
+            .map(|q: Ref<'_, VecDeque<WebAgentDeferredEvent>>| !q.is_empty())
+            .unwrap_or(false)
+    })
+}
+
+/// Drains buffered deferred browser events in strict FIFO order into `app` and `state`.
+///
+/// # Arguments
+///
+/// - `&mut App` - Active WebAssembly `App` instance.
+/// - `&mut AgentClientState` - Active client state paired with `app`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one deferred event was dispatched.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_drain_deferred_events(app: &mut App, state: &mut AgentClientState) -> bool {
+    let mut batch: VecDeque<WebAgentDeferredEvent> = VecDeque::new();
+    WEB_AGENT_DEFERRED_EVENTS.with(|slot: &RefCell<VecDeque<WebAgentDeferredEvent>>| {
+        if let Ok(mut q) = slot.try_borrow_mut() {
+            batch = take(&mut *q);
+        }
+    });
+    if batch.is_empty() {
+        return false;
+    }
+    let wid: WindowId = app.get_window_state().get_id();
+    for ev in batch {
+        match ev {
+            WebAgentDeferredEvent::PointerDown(ptr) => {
+                let _: bool = web_agent_flush_pending_inputs(app);
+                app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+            }
+            WebAgentDeferredEvent::PointerUp(ptr) => {
+                let _: bool = web_agent_flush_pending_inputs(app);
+                app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+            }
+            WebAgentDeferredEvent::PointerCancel(pointer_id) => {
+                let _: bool = web_agent_flush_pending_inputs(app);
+                app.dispatch_window_event(WindowEvent::PointerCancel(wid, pointer_id));
+            }
+            WebAgentDeferredEvent::KeyDown {
+                key,
+                code,
+                mods,
+                repeat,
+                ime_active,
+            } => {
+                let mapped: KeyCode = map_web_dom_key(&key, &code);
+                let key_ev: WindowEvent =
+                    WindowEvent::KeyDown(wid, KeyEvent::new(mapped, mods, repeat));
+                app.dispatch_window_event(key_ev);
+                if web_should_dispatch_text_input(ime_active, mods, &key) {
+                    app.dispatch_window_event(WindowEvent::TextInput(wid, key));
+                }
+            }
+            WebAgentDeferredEvent::KeyUp { key, code, mods } => {
+                let mapped: KeyCode = map_web_dom_key(&key, &code);
+                app.dispatch_window_event(WindowEvent::KeyUp(
+                    wid,
+                    KeyEvent::new(mapped, mods, false),
+                ));
+            }
+            WebAgentDeferredEvent::TextInput(text) => {
+                app.dispatch_window_event(WindowEvent::TextInput(wid, text));
+            }
+            WebAgentDeferredEvent::Ime(ime_ev) => {
+                app.dispatch_window_event(WindowEvent::Ime(wid, ime_ev));
+            }
+            WebAgentDeferredEvent::System(sys_ev) => {
+                if matches!(sys_ev, SystemEvent::Foreground) {
+                    let _: bool = state.on_foreground_resume();
+                }
+                app.dispatch_system_event(sys_ev);
+                let pump: bool = app.should_pump_frames();
+                WEB_AGENT_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
+            }
+            WebAgentDeferredEvent::FontsReady => {
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let root_id: NodeId = tree.get_root();
+                        let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(root_id, dirty_layout | DIRTY_PAINT);
+                    },
+                    (),
+                );
+            }
+            WebAgentDeferredEvent::SafeAreaSync => {
+                let measured: SafeAreaInsets = web_agent_query_effective_safe_area();
+                let effective: SafeAreaInsets = if app.is_immersive_fullscreen() {
+                    SafeAreaInsets::default()
+                } else {
+                    measured
+                };
+                let current: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
+                if current != effective {
+                    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective));
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Resolves the currently connected `<canvas>` element, querying `doc` if `WebPlatform` replaced the previous canvas during a backend handoff.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser document.
+///
+/// # Returns
+///
+/// - `Option<HtmlCanvasElement>` - Currently connected active `<canvas>` element.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_active_canvas(doc: &Document) -> Option<HtmlCanvasElement> {
+    let cached: Option<HtmlCanvasElement> =
+        WEB_AGENT_ACTIVE_CANVAS.with(|slot: &RefCell<Option<HtmlCanvasElement>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<HtmlCanvasElement>>| guard.clone())
+        });
+    if let Some(canvas) = cached
+        && canvas.is_connected()
+    {
+        return Some(canvas);
+    }
+    let found_el: Element = doc.query_selector(WEB_SELECTOR_CANVAS).ok()??;
+    let found_canvas: HtmlCanvasElement = found_el.dyn_into::<HtmlCanvasElement>().ok()?;
+    WEB_AGENT_ACTIVE_CANVAS.with(|slot: &RefCell<Option<HtmlCanvasElement>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Some(found_canvas.clone());
+        }
+    });
+    Some(found_canvas)
+}
+
+/// Attaches `webglcontextlost` and `webglcontextrestored` recovery handlers onto `canvas`.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+/// - `&HtmlCanvasElement` - Target `<canvas>` element.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_attach_webgl_context_listeners(win: &Window, canvas: &HtmlCanvasElement) {
+    let win_lost: Window = win.clone();
+    let on_lost: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
+        web_agent_prevent_default(&ev);
+        WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
+        WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+        web_agent_start_raf_pump(&win_lost);
+    }) as Box<dyn FnMut(JsValue)>);
+    drop(canvas.add_event_listener_with_callback(
+        WEB_EVENT_WEBGL_CONTEXT_LOST,
+        on_lost.as_ref().unchecked_ref(),
+    ));
+    on_lost.forget();
+    let win_restored: Window = win.clone();
+    let on_restored: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
+        WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(true));
+        web_agent_push_deferred_event(WebAgentDeferredEvent::FontsReady);
+        web_agent_start_raf_pump(&win_restored);
+    }) as Box<dyn FnMut(JsValue)>);
+    drop(canvas.add_event_listener_with_callback(
+        WEB_EVENT_WEBGL_CONTEXT_RESTORED,
+        on_restored.as_ref().unchecked_ref(),
+    ));
+    on_restored.forget();
+}
+
+/// Attaches a pure-`Reflect` browser `ResizeObserver` onto `canvas` with zero `new Function` / `eval` so strict CSP passes cleanly.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&HtmlCanvasElement` - Active `<canvas>` element.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_attach_canvas_resize_observer(win: &Window, canvas: &HtmlCanvasElement) {
+    WEB_AGENT_RESIZE_OBSERVER.with(|slot: &RefCell<Option<JsValue>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut()
+            && let Some(prev_ro) = guard.take()
+            && let Ok(disc_val) = Reflect::get(&prev_ro, &JsValue::from_str(WEB_METHOD_DISCONNECT))
+            && let Ok(disc_fn) = disc_val.dyn_into::<Function>()
+        {
+            drop(disc_fn.call0(&prev_ro));
+        }
+    });
+    let Ok(ctor_val) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_CTOR_RESIZE_OBSERVER))
+    else {
+        return;
+    };
+    let Ok(ctor_fn) = ctor_val.dyn_into::<Function>() else {
+        return;
+    };
+    let win_ro: Window = win.clone();
+    let on_entries: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |entries: JsValue| {
+        if !Array::is_array(&entries) {
+            return;
+        }
+        let arr: Array = Array::from(&entries);
+        let len: u32 = arr.length();
+        if len == 0 {
+            return;
+        }
+        let entry: JsValue = arr.get(len - 1);
+        let mut phys_w: f64 = 0.0;
+        let mut phys_h: f64 = 0.0;
+        if let Ok(dp_box) = Reflect::get(
+            &entry,
+            &JsValue::from_str(WEB_PROP_DEVICE_PIXEL_CONTENT_BOX),
+        ) && Array::is_array(&dp_box)
+        {
+            let dp_arr: Array = Array::from(&dp_box);
+            if dp_arr.length() > 0 {
+                let first: JsValue = dp_arr.get(0);
+                phys_w = Reflect::get(&first, &JsValue::from_str(WEB_PROP_INLINE_SIZE))
+                    .ok()
+                    .and_then(|val: JsValue| val.as_f64())
+                    .unwrap_or(0.0);
+                phys_h = Reflect::get(&first, &JsValue::from_str(WEB_PROP_BLOCK_SIZE))
+                    .ok()
+                    .and_then(|val: JsValue| val.as_f64())
+                    .unwrap_or(0.0);
+            }
+        }
+        let mut css_w: f64 = 0.0;
+        let mut css_h: f64 = 0.0;
+        if let Ok(rect) = Reflect::get(&entry, &JsValue::from_str(WEB_PROP_CONTENT_RECT))
+            && !rect.is_null()
+            && !rect.is_undefined()
+        {
+            css_w = Reflect::get(&rect, &JsValue::from_str(WEB_PROP_WIDTH))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .unwrap_or(0.0);
+            css_h = Reflect::get(&rect, &JsValue::from_str(WEB_PROP_HEIGHT))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .unwrap_or(0.0);
+        }
+        let mut metrics_changed: bool = false;
+        if phys_w.is_finite()
+            && phys_h.is_finite()
+            && phys_w >= WEB_AGENT_MIN_CSS_DIM
+            && phys_h >= WEB_AGENT_MIN_CSS_DIM
+        {
+            let obs_w: u32 = phys_w.round().max(1.0) as u32;
+            let obs_h: u32 = phys_h.round().max(1.0) as u32;
+            let prev_phys: (u32, u32) = WEB_AGENT_OBSERVED_PHYS_SIZE.with(Cell::get);
+            if prev_phys != (obs_w, obs_h) {
+                WEB_AGENT_OBSERVED_PHYS_SIZE
+                    .with(|cell: &Cell<(u32, u32)>| cell.set((obs_w, obs_h)));
+                metrics_changed = true;
+            }
+        }
+        if css_w.is_finite()
+            && css_h.is_finite()
+            && css_w >= WEB_AGENT_MIN_CSS_DIM
+            && css_h >= WEB_AGENT_MIN_CSS_DIM
+        {
+            let (_, _, _, _, next_dpr): (u32, u32, u32, u32, f32) =
+                resolve_web_viewport_dims(css_w, css_h, win_ro.device_pixel_ratio());
+            let (left_c, top_c, prev_css_w, prev_css_h, prev_dpr): (f64, f64, f64, f64, f32) =
+                WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
+            if (prev_css_w - css_w).abs() > 0.25
+                || (prev_css_h - css_h).abs() > 0.25
+                || (prev_dpr - next_dpr).abs() > 0.005
+            {
+                WEB_AGENT_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+                    cell.set((left_c, top_c, css_w, css_h, next_dpr));
+                });
+                metrics_changed = true;
+            }
+            WEB_AGENT_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(true));
+        }
+        if metrics_changed {
+            web_agent_schedule_viewport_resize(&win_ro);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let ctor_args: Array = Array::of1(on_entries.as_ref().unchecked_ref());
+    let Ok(ro_val) = Reflect::construct(&ctor_fn, &ctor_args) else {
+        return;
+    };
+    let Ok(obs_val) = Reflect::get(&ro_val, &JsValue::from_str(WEB_METHOD_OBSERVE)) else {
+        return;
+    };
+    let Ok(obs_fn) = obs_val.dyn_into::<Function>() else {
+        return;
+    };
+    let opts: Object = Object::new();
+    let _: Result<bool, JsValue> = Reflect::set(
+        opts.as_ref(),
+        &JsValue::from_str(WEB_PROP_BOX),
+        &JsValue::from_str(WEB_BOX_DEVICE_PIXEL_CONTENT),
+    );
+    let attached: bool = obs_fn
+        .call2(&ro_val, canvas.as_ref(), opts.as_ref())
+        .is_ok()
+        || obs_fn.call1(&ro_val, canvas.as_ref()).is_ok();
+    if attached {
+        on_entries.forget();
+        WEB_AGENT_RESIZE_OBSERVER.with(|slot: &RefCell<Option<JsValue>>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                *guard = Some(ro_val);
+            }
+        });
+    }
+}
+
+/// Arms an event-driven `matchMedia("(resolution: <dpr>dppx)")` watcher in pure Rust without `new Function` / `eval`.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_arm_dpr_media_watcher(win: &Window) {
+    let raw_dpr: f64 = win.device_pixel_ratio();
+    let safe_dpr: f64 = if raw_dpr.is_finite() && raw_dpr > 0.0 {
+        raw_dpr
+    } else {
+        1.0
+    };
+    let query: String = format!("(resolution: {safe_dpr}dppx)");
+    let Ok(Some(mql)) = win.match_media(&query) else {
+        return;
+    };
+    let win_next: Window = win.clone();
+    let on_change: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        WEB_AGENT_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
+        web_agent_schedule_viewport_resize(&win_next);
+        web_agent_arm_dpr_media_watcher(&win_next);
+    }) as Box<dyn FnMut(JsValue)>);
+    if mql
+        .add_event_listener_with_callback(WEB_EVENT_CHANGE, on_change.as_ref().unchecked_ref())
+        .is_ok()
+    {
+        WEB_AGENT_DPR_WATCHER.with(|slot: &WebDprWatcher| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                if let Some((prev_mql, prev_cb)) = guard.take() {
+                    drop(prev_mql.remove_event_listener_with_callback(
+                        WEB_EVENT_CHANGE,
+                        prev_cb.as_ref().unchecked_ref(),
+                    ));
+                }
+                *guard = Some((mql, on_change));
+            }
+        });
+    }
+}
+
+/// Attaches a one-shot `document.fonts.ready` Promise callback in pure Rust with rejection handling and zero `new Function` / `eval`.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&Document` - Active browser `Document`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_attach_fonts_ready_listener(win: &Window, doc: &Document) {
+    let Ok(fonts) = Reflect::get(doc.as_ref(), &JsValue::from_str(WEB_PROP_FONTS)) else {
+        return;
+    };
+    if fonts.is_null() || fonts.is_undefined() {
+        return;
+    }
+    let Ok(ready_val) = Reflect::get(&fonts, &JsValue::from_str(WEB_PROP_READY)) else {
+        return;
+    };
+    let Ok(promise) = ready_val.dyn_into::<Promise>() else {
+        return;
+    };
+    let win_fonts: Window = win.clone();
+    let on_ready: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let mut applied: bool = false;
+        WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
+            if let Ok(mut borrow) = slot.try_borrow_mut()
+                && let Some((app, _)) = borrow.as_mut()
+            {
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let root_id: NodeId = tree.get_root();
+                        let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(root_id, dirty_layout | DIRTY_PAINT);
+                    },
+                    (),
+                );
+                applied = true;
+            }
+        });
+        if !applied {
+            web_agent_push_deferred_event(WebAgentDeferredEvent::FontsReady);
+            return;
+        }
+        WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+        if web_agent_should_pump_frames() {
+            web_agent_start_raf_pump(&win_fonts);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let on_err: Closure<dyn FnMut(JsValue)> =
+        Closure::wrap(Box::new(move |_: JsValue| {}) as Box<dyn FnMut(JsValue)>);
+    let _: Promise = promise.then2(&on_ready, &on_err);
+    on_ready.forget();
+    on_err.forget();
+}
+
+/// Ensures `WEB_AGENT_ACTIVE_CANVAS` points to the live connected `<canvas>` and rebinds observers after a backend canvas handoff.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&Document` - Active browser `Document`.
+///
+/// # Returns
+///
+/// - `Option<HtmlCanvasElement>` - Currently connected active `<canvas>` element.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_agent_sync_active_canvas(win: &Window, doc: &Document) -> Option<HtmlCanvasElement> {
+    let was_connected: bool =
+        WEB_AGENT_ACTIVE_CANVAS.with(|slot: &RefCell<Option<HtmlCanvasElement>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<HtmlCanvasElement>>| {
+                    guard.as_ref().map(|c: &HtmlCanvasElement| c.is_connected())
+                })
+                .unwrap_or(false)
+        });
+    let active: HtmlCanvasElement = web_agent_active_canvas(doc)?;
+    if !was_connected {
+        WEB_AGENT_APPLIED_VIEWPORT_RECT.with(|cell: &Cell<(f64, f64, f64, f64)>| {
+            cell.set((0.0, 0.0, 0.0, 0.0));
+        });
+        WEB_AGENT_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
+        WEB_AGENT_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(false));
+        WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(true));
+        web_agent_attach_canvas_resize_observer(win, &active);
+        web_agent_attach_webgl_context_listeners(win, &active);
+    }
+    Some(active)
+}
+
 /// Applies the cached `(css_w, css_h, dpr)` metrics to the `<canvas>` backing store and `App`.
 ///
 /// # Arguments
@@ -1151,9 +1638,9 @@ fn web_agent_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when physical canvas dimensions or DPI scale changed.
+/// - `Option<bool>` - `Some(changed)` when applied to `App`, or `None` when `WEB_AGENT_RUNTIME` was mutably borrowed.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
+fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> Option<bool> {
     let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) =
         WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
     let css_changed: bool = web_agent_sync_canvas_css_rect(canvas, left, top, css_w, css_h);
@@ -1173,10 +1660,10 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
         ViewportMetrics::from_exact(css_w, css_h, phys_w, phys_h, safe_dpr);
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         let Ok(mut borrow) = slot.try_borrow_mut() else {
-            return css_changed;
+            return None;
         };
         let Some((app, _)) = borrow.as_mut() else {
-            return css_changed;
+            return Some(css_changed);
         };
         let ws: WindowState = app.get_window_state();
         let prev_metrics: ViewportMetrics = ViewportMetrics::from_exact(
@@ -1190,7 +1677,7 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
             || canvas.width() != phys_w
             || canvas.height() != phys_h;
         if !size_diff {
-            return css_changed;
+            return Some(css_changed);
         }
         if canvas.width() != phys_w {
             canvas.set_width(phys_w);
@@ -1199,7 +1686,7 @@ fn web_agent_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
             canvas.set_height(phys_h);
         }
         app.set_exact_physical_viewport(phys_w, phys_h, safe_dpr);
-        true
+        Some(true)
     })
 }
 
@@ -1388,26 +1875,33 @@ fn web_agent_query_effective_safe_area() -> SafeAreaInsets {
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_sync_safe_area() -> bool {
     let measured: SafeAreaInsets = web_agent_query_effective_safe_area();
-    WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
-        let Ok(mut borrow) = slot.try_borrow_mut() else {
-            return false;
-        };
-        let Some((app, _)) = borrow.as_mut() else {
-            return false;
-        };
-        let effective: SafeAreaInsets = if app.is_immersive_fullscreen() {
-            SafeAreaInsets::default()
-        } else {
-            measured
-        };
-        let current: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
-        if current == effective {
-            return false;
-        }
-        let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective));
-        true
-    })
+    let mut contended: bool = false;
+    let changed: bool =
+        WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
+            let Ok(mut borrow) = slot.try_borrow_mut() else {
+                contended = true;
+                return false;
+            };
+            let Some((app, _)) = borrow.as_mut() else {
+                return false;
+            };
+            let effective: SafeAreaInsets = if app.is_immersive_fullscreen() {
+                SafeAreaInsets::default()
+            } else {
+                measured
+            };
+            let current: SafeAreaInsets = app.get_context().get_safe_area().get_untracked();
+            if current == effective {
+                return false;
+            }
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, effective));
+            true
+        });
+    if contended {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::SafeAreaSync);
+    }
+    changed
 }
 
 /// Returns whether the active WebAssembly `App` should pump `requestAnimationFrame` frames.
@@ -1539,20 +2033,27 @@ fn web_agent_dispatch_system_event(event: SystemEvent) {
     let mut should_pump: bool = false;
     let mut has_work: bool = false;
     let mut handled: bool = false;
+    let mut pending_event: Option<SystemEvent> = Some(event);
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, state)) = borrow.as_mut()
+            && let Some(ev) = pending_event.take()
         {
-            if matches!(event, SystemEvent::Foreground) {
+            let _: bool = web_agent_drain_deferred_events(app, state);
+            if matches!(ev, SystemEvent::Foreground) {
+                WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
                 let _: bool = state.on_foreground_resume();
             }
-            app.dispatch_system_event(event);
+            app.dispatch_system_event(ev);
             should_pump = app.should_pump_frames();
             has_work = app.has_pending_work() || state.has_pending_mobile_runtime_work();
             handled = true;
         }
     });
     if !handled {
+        if let Some(ev) = pending_event {
+            web_agent_push_deferred_event(WebAgentDeferredEvent::System(ev));
+        }
         return;
     }
     WEB_AGENT_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(should_pump));
@@ -1740,12 +2241,14 @@ fn web_agent_queue_pointer_move(ptr: PointerEvent) {
 /// - `PointerEvent` - Normalized pointer press event.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_pointer_down(ptr: PointerEvent) {
+    WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
     web_agent_ensure_visible_foreground();
     let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
+            let _: bool = web_agent_drain_deferred_events(app, state);
             let _: bool = web_agent_flush_pending_inputs(app);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
@@ -1754,6 +2257,8 @@ fn web_agent_queue_pointer_down(ptr: PointerEvent) {
     });
     if queued {
         web_agent_mark_needs_frame();
+    } else {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::PointerDown(ptr));
     }
 }
 
@@ -1764,11 +2269,13 @@ fn web_agent_queue_pointer_down(ptr: PointerEvent) {
 /// - `PointerEvent` - Normalized pointer release event.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_pointer_up(ptr: PointerEvent) {
+    WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
     let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
+            let _: bool = web_agent_drain_deferred_events(app, state);
             let _: bool = web_agent_flush_pending_inputs(app);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
@@ -1777,6 +2284,8 @@ fn web_agent_queue_pointer_up(ptr: PointerEvent) {
     });
     if queued {
         web_agent_mark_needs_frame();
+    } else {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::PointerUp(ptr));
     }
 }
 
@@ -1790,8 +2299,9 @@ fn web_agent_queue_pointer_cancel(pointer_id: u64) {
     let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
+            let _: bool = web_agent_drain_deferred_events(app, state);
             let _: bool = web_agent_flush_pending_inputs(app);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerCancel(wid, pointer_id));
@@ -1800,6 +2310,8 @@ fn web_agent_queue_pointer_cancel(pointer_id: u64) {
     });
     if queued {
         web_agent_mark_needs_frame();
+    } else {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::PointerCancel(pointer_id));
     }
 }
 
@@ -1813,6 +2325,7 @@ fn web_agent_queue_pointer_cancel(pointer_id: u64) {
 /// - `f32` - Normalized vertical scroll delta.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_scroll(pos_x: f32, pos_y: f32, dx: f32, dy: f32) {
+    WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
     web_agent_ensure_visible_foreground();
     WEB_AGENT_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
         let next: (f32, f32, f32, f32) = match cell.get() {
@@ -1837,13 +2350,15 @@ fn web_agent_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: 
     if WEB_AGENT_IME_COMPOSING.with(Cell::get) {
         return;
     }
+    WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
     web_agent_ensure_visible_foreground();
     let ime_active: bool = WEB_AGENT_IME_ACTIVE.with(Cell::get);
     let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
+            let _: bool = web_agent_drain_deferred_events(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             let code: KeyCode = map_web_dom_key(key, code_str);
             let key_ev: WindowEvent = WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, repeat));
@@ -1856,6 +2371,14 @@ fn web_agent_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: 
     });
     if queued {
         web_agent_mark_needs_frame();
+    } else {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::KeyDown {
+            key: key.to_string(),
+            code: code_str.to_string(),
+            mods,
+            repeat,
+            ime_active,
+        });
     }
 }
 
@@ -1868,15 +2391,25 @@ fn web_agent_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: 
 /// - `Modifiers` - Active Shift/Ctrl/Alt/Meta modifiers.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_key_up(key: &str, code_str: &str, mods: Modifiers) {
+    let mut queued: bool = false;
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
+            let _: bool = web_agent_drain_deferred_events(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             let code: KeyCode = map_web_dom_key(key, code_str);
             app.dispatch_window_event(WindowEvent::KeyUp(wid, KeyEvent::new(code, mods, false)));
+            queued = true;
         }
     });
+    if !queued {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::KeyUp {
+            key: key.to_string(),
+            code: code_str.to_string(),
+            mods,
+        });
+    }
 }
 
 /// Dispatches committed IME, virtual keyboard, or clipboard paste text into the active WebAssembly runtime.
@@ -1889,18 +2422,24 @@ fn web_agent_queue_text_input(text: String) {
     if text.is_empty() {
         return;
     }
+    WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
     let mut queued: bool = false;
+    let mut pending_text: Option<String> = Some(text);
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
+            && let Some(payload) = pending_text.take()
         {
+            let _: bool = web_agent_drain_deferred_events(app, state);
             let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::TextInput(wid, text));
+            app.dispatch_window_event(WindowEvent::TextInput(wid, payload));
             queued = true;
         }
     });
     if queued {
         web_agent_mark_needs_frame();
+    } else if let Some(payload) = pending_text {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::TextInput(payload));
     }
 }
 
@@ -1937,17 +2476,22 @@ fn web_agent_extract_paste_text(ev: &JsValue) -> Option<String> {
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_agent_queue_ime_event(event: ImeEvent) {
     let mut queued: bool = false;
+    let mut pending_ev: Option<ImeEvent> = Some(event);
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
+            && let Some(ev) = pending_ev.take()
         {
+            let _: bool = web_agent_drain_deferred_events(app, state);
             let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::Ime(wid, event));
+            app.dispatch_window_event(WindowEvent::Ime(wid, ev));
             queued = true;
         }
     });
     if queued {
         web_agent_mark_needs_frame();
+    } else if let Some(ev) = pending_ev {
+        web_agent_push_deferred_event(WebAgentDeferredEvent::Ime(ev));
     }
 }
 
@@ -2247,18 +2791,18 @@ fn web_agent_native_action_bridge(kind: &str, arg1: &str, rect_csv: &str) -> boo
 ///
 /// - `&Window` - Active browser window object.
 /// - `&Document` - Active browser DOM document.
-/// - `&HtmlCanvasElement` - Active full-viewport canvas element.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-fn web_agent_attach_system_listeners(win: &Window, doc: &Document, canvas: &HtmlCanvasElement) {
+fn web_agent_attach_system_listeners(win: &Window, doc: &Document) {
     let doc_vis: Document = doc.clone();
     let win_vis: Window = win.clone();
-    let canvas_vis: HtmlCanvasElement = canvas.clone();
     let on_vis: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
         if doc_vis.hidden() {
             web_agent_queue_pointer_cancel(0);
             web_agent_dispatch_system_event(SystemEvent::Background);
         } else {
-            let _: bool = web_agent_refresh_cached_viewport(&win_vis, &canvas_vis);
+            if let Some(active_canvas) = web_agent_sync_active_canvas(&win_vis, &doc_vis) {
+                let _: bool = web_agent_refresh_cached_viewport(&win_vis, &active_canvas);
+            }
             let _: bool = web_agent_sync_safe_area();
             web_agent_dispatch_system_event(SystemEvent::Foreground);
         }
@@ -2269,9 +2813,11 @@ fn web_agent_attach_system_listeners(win: &Window, doc: &Document, canvas: &Html
     ));
     on_vis.forget();
     let win_focus: Window = win.clone();
-    let canvas_focus: HtmlCanvasElement = canvas.clone();
+    let doc_focus: Document = doc.clone();
     let on_focus: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
-        let _: bool = web_agent_refresh_cached_viewport(&win_focus, &canvas_focus);
+        if let Some(active_canvas) = web_agent_sync_active_canvas(&win_focus, &doc_focus) {
+            let _: bool = web_agent_refresh_cached_viewport(&win_focus, &active_canvas);
+        }
         let _: bool = web_agent_sync_safe_area();
         web_agent_dispatch_system_event(SystemEvent::Foreground);
         web_agent_dispatch_system_event(SystemEvent::FocusChanged(true));
@@ -2279,9 +2825,11 @@ fn web_agent_attach_system_listeners(win: &Window, doc: &Document, canvas: &Html
     drop(win.add_event_listener_with_callback(WEB_EVENT_FOCUS, on_focus.as_ref().unchecked_ref()));
     on_focus.forget();
     let win_ps: Window = win.clone();
-    let canvas_ps: HtmlCanvasElement = canvas.clone();
+    let doc_ps: Document = doc.clone();
     let on_pageshow: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
-        let _: bool = web_agent_refresh_cached_viewport(&win_ps, &canvas_ps);
+        if let Some(active_canvas) = web_agent_sync_active_canvas(&win_ps, &doc_ps) {
+            let _: bool = web_agent_refresh_cached_viewport(&win_ps, &active_canvas);
+        }
         let _: bool = web_agent_sync_safe_area();
         web_agent_dispatch_system_event(SystemEvent::Foreground);
     }) as Box<dyn FnMut(JsValue)>);
@@ -2413,12 +2961,49 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
         let mut borrow: RefMut<'_, Option<(App, AgentClientState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
-            Err(_) => return false,
+            Err(_) => {
+                WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+                return true;
+            }
         };
         let Some((app, state)) = borrow.as_mut() else {
             return false;
         };
+        let deferred_drained: bool = web_agent_drain_deferred_events(app, state);
         let runtime_changed: bool = state.poll_mobile_runtime();
+        let guest_updater_pushed: bool = if app.is_guest_hot_swap_active() {
+            let sync_now: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
+            let should_push: bool = WEB_AGENT_LAST_GUEST_UPDATER_SYNC.with(
+                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if guard.as_ref() != Some(&sync_now) {
+                            *guard = Some(sync_now.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                },
+            );
+            if should_push {
+                app.push_guest_updater_sync(&sync_now)
+            } else {
+                false
+            }
+        } else {
+            WEB_AGENT_LAST_GUEST_UPDATER_SYNC.with(
+                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                    if let Ok(mut guard) = cell.try_borrow_mut()
+                        && guard.is_some()
+                    {
+                        *guard = None;
+                    }
+                },
+            );
+            false
+        };
         let voice_call_active: bool = state.get_voice_call_open().get_untracked()
             && !state.get_voice_call_minimized().get_untracked();
         let orb_ticked: bool = if voice_call_active {
@@ -2432,21 +3017,53 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
             || app.get_idle_badge_paint_pending();
         let dirty: bool = WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
             || Context::is_frame_needed();
-        let needs_step: bool =
-            (force_present || runtime_changed) || (has_render_work || dirty) || orb_ticked;
+        let needs_step: bool = force_present
+            || deferred_drained
+            || runtime_changed
+            || guest_updater_pushed
+            || has_render_work
+            || dirty
+            || orb_ticked;
+        let mut render_backoff_tripped: bool = false;
         if needs_step {
-            let _: Result<FrameStats, PlatformError> = app.step_game_frame(dt_secs);
+            match app.step_game_frame(dt_secs) {
+                Ok(_) => {
+                    WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
+                }
+                Err(err) => {
+                    let count: u32 = WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| {
+                        let next: u32 = cell.get().saturating_add(1);
+                        cell.set(next);
+                        next
+                    });
+                    let diag: String = format!(
+                        "Web frame render error ({count}/{WEB_AGENT_MAX_CONSECUTIVE_RENDER_ERRORS}): {err}"
+                    );
+                    web_agent_log_console_error(&diag);
+                    state.push_log(LogLevel::Error, WEB_LOG_SOURCE, diag);
+                    if count < WEB_AGENT_MAX_CONSECUTIVE_RENDER_ERRORS {
+                        WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+                    } else {
+                        render_backoff_tripped = true;
+                    }
+                }
+            }
         }
         let pump: bool = app.should_pump_frames();
         WEB_AGENT_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(pump));
+        if render_backoff_tripped {
+            return false;
+        }
         pump && (app.has_active_animations()
             || app.has_active_scroll_motion()
             || app.has_dirty_scene()
             || app.get_idle_badge_paint_pending()
             || voice_call_active
             || state.has_pending_mobile_runtime_work()
+            || web_agent_has_deferred_events()
             || WEB_AGENT_NEEDS_FRAME.with(Cell::get)
             || WEB_AGENT_PENDING_RESIZE.with(Cell::get)
+            || WEB_AGENT_VIEWPORT_DIRTY.with(Cell::get)
             || WEB_AGENT_PENDING_POINTER_MOVE
                 .with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some())
             || WEB_AGENT_PENDING_SCROLL
@@ -2458,21 +3075,25 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
 /// Mounts the interactive `euv-agent` WebAssembly UI onto a full-viewport HTML5 `<canvas>`, paints Frame 1, wires all browser events, and starts the demand-driven `requestAnimationFrame` loop.
 ///
 /// Safe to invoke multiple times: an idempotent mount guard ensures the `<canvas>` and listeners are initialized at most once.
+///
+/// # Returns
+///
+/// - `Result<(), JsValue>` - `Ok(())` once mounted, or an error string describing why browser startup failed.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[wasm_bindgen]
-pub fn mount_euv_agent_web() {
+pub fn mount_euv_agent_web() -> Result<(), JsValue> {
     PanicForensicsRecord::install_hook();
     VerifyProtocolReportV1::install_wasm_ai_protocol_bridge();
     if WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.replace(true)) {
-        return;
+        return Ok(());
     }
     let Some(win): Option<Window> = window() else {
         WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.set(false));
-        return;
+        return Err(JsValue::from_str(WEB_ERR_NO_WINDOW));
     };
     let Some(doc): Option<Document> = win.document() else {
         WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.set(false));
-        return;
+        return Err(JsValue::from_str(WEB_ERR_NO_DOCUMENT));
     };
     ReactiveRuntime::reset();
     Context::register_frame_wakeup(web_agent_mark_needs_frame);
@@ -2482,9 +3103,10 @@ pub fn mount_euv_agent_web() {
         cell.set((left, top, css_w, css_h, dpr));
     });
     WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
+    WEB_AGENT_CONSECUTIVE_RENDER_ERRORS.with(|cell: &Cell<u32>| cell.set(0));
     let (logical_w, logical_h, phys_w, phys_h, safe_dpr): (u32, u32, u32, u32, f32) =
         resolve_web_viewport_dims(css_w, css_h, f64::from(dpr));
-    let Ok((mut app, state)) = create_agent_app_with_viewport(
+    let (mut app, state): (App, AgentClientState) = match create_agent_app_with_viewport(
         false,
         RenderMode::Auto,
         logical_w,
@@ -2492,15 +3114,24 @@ pub fn mount_euv_agent_web() {
         safe_dpr,
         PathBuf::from(FALLBACK_WORKSPACE_DIR),
         PermissionMode::AutoSafe,
-    ) else {
-        WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.set(false));
-        return;
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.set(false));
+            let diag: String = format!("{WEB_ERR_APP_INIT_FAILED}: {err}");
+            web_agent_log_console_error(&diag);
+            return Err(JsValue::from_str(&diag));
+        }
     };
     app.set_exact_physical_viewport(phys_w, phys_h, safe_dpr);
     let safe_area: SafeAreaInsets = web_agent_query_effective_safe_area();
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_area));
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    if let Err(err) = app.step_frame() {
+        let diag: String = format!("Web Frame 1 render error: {err}");
+        web_agent_log_console_error(&diag);
+        state.push_log(LogLevel::Error, WEB_LOG_SOURCE, diag);
+    }
     let initial_pump: bool = app.should_pump_frames();
     WEB_AGENT_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(initial_pump));
     WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
@@ -2508,26 +3139,115 @@ pub fn mount_euv_agent_web() {
             *borrow = Some((app, state));
         }
     });
+    let Some(canvas): Option<HtmlCanvasElement> = web_agent_active_canvas(&doc) else {
+        WEB_AGENT_MOUNTED.with(|flag: &Cell<bool>| flag.set(false));
+        web_agent_log_console_error(WEB_ERR_NO_CANVAS);
+        return Err(JsValue::from_str(WEB_ERR_NO_CANVAS));
+    };
     if let Some(loader) = doc.get_element_by_id(WEB_LOADER_ELEMENT_ID) {
         loader.remove();
     }
-    let Ok(Some(canvas_el)) = doc.query_selector(WEB_SELECTOR_CANVAS) else {
-        return;
-    };
-    let Ok(canvas) = canvas_el.dyn_into::<HtmlCanvasElement>() else {
-        return;
-    };
     web_agent_attach_ime_proxy(&doc);
     web_audio_install_gesture_unlock();
     SystemCapabilities::register_native_action_bridge(web_agent_native_action_bridge);
     let refreshed_boot: bool = web_agent_refresh_cached_viewport(&win, &canvas);
     let safe_boot: bool = web_agent_sync_safe_area();
-    let applied_boot: bool = web_agent_apply_cached_viewport(&canvas);
+    let applied_boot: bool = web_agent_apply_cached_viewport(&canvas).unwrap_or(false);
     if (refreshed_boot || safe_boot) || applied_boot {
         WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
     }
+    let win_raf: Window = win.clone();
+    let doc_raf: Document = doc.clone();
+    WEB_AGENT_RAF_CALLBACK.with(|slot: &RefCell<Option<WebRafCallback>>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Some(Closure::wrap(Box::new(move |timestamp_val: f64| {
+                WEB_AGENT_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
+                if !web_agent_should_pump_frames() {
+                    WEB_AGENT_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
+                    return;
+                }
+                let prev_ts: f64 = WEB_AGENT_RAF_LAST_TS
+                    .with(|ts_cell: &Cell<f64>| ts_cell.replace(timestamp_val));
+                let dt: f32 = if prev_ts > 0.0 {
+                    let raw_dt: f64 = (timestamp_val - prev_ts) * 0.001;
+                    if raw_dt.is_finite() && raw_dt > 0.0 {
+                        (raw_dt as f32).clamp(WEB_RAF_MIN_DT_SECS, WEB_RAF_MAX_STEP_SECS)
+                    } else {
+                        1.0 / 60.0
+                    }
+                } else {
+                    1.0 / 60.0
+                };
+                let active_canvas: Option<HtmlCanvasElement> =
+                    web_agent_sync_active_canvas(&win_raf, &doc_raf);
+                let (_, _, _, _, live_dpr): (u32, u32, u32, u32, f32) = resolve_web_viewport_dims(
+                    f64::from(APP_DEFAULT_WIDTH),
+                    f64::from(APP_DEFAULT_HEIGHT),
+                    win_raf.device_pixel_ratio(),
+                );
+                let cached_dpr: f32 = WEB_AGENT_CACHED_VIEWPORT.with(Cell::get).4;
+                let resize_pending: bool = WEB_AGENT_PENDING_RESIZE.with(Cell::get)
+                    || (live_dpr - cached_dpr).abs() > 0.001;
+                let mut resized_or_scaled: bool = false;
+                if resize_pending {
+                    let refreshed: bool = if WEB_AGENT_OBSERVER_HAS_RECT.with(Cell::get) {
+                        let (left_c, top_c, cur_w, cur_h, prev_dpr): (f64, f64, f64, f64, f32) =
+                            WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
+                        if (live_dpr - prev_dpr).abs() > 0.001 {
+                            WEB_AGENT_OBSERVED_PHYS_SIZE
+                                .with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
+                            WEB_AGENT_CACHED_VIEWPORT.with(
+                                |cell: &Cell<(f64, f64, f64, f64, f32)>| {
+                                    cell.set((left_c, top_c, cur_w, cur_h, live_dpr));
+                                },
+                            );
+                            true
+                        } else {
+                            false
+                        }
+                    } else if let Some(ref c) = active_canvas {
+                        web_agent_refresh_cached_viewport(&win_raf, c)
+                    } else {
+                        false
+                    };
+                    let safe_changed: bool = web_agent_sync_safe_area();
+                    if let Some(ref c) = active_canvas {
+                        if let Some(applied) = web_agent_apply_cached_viewport(c) {
+                            WEB_AGENT_PENDING_RESIZE.with(|flag: &Cell<bool>| flag.set(false));
+                            WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
+                            resized_or_scaled = (refreshed || safe_changed) || applied;
+                        }
+                    } else {
+                        WEB_AGENT_PENDING_RESIZE.with(|flag: &Cell<bool>| flag.set(false));
+                        resized_or_scaled = refreshed || safe_changed;
+                    }
+                } else if WEB_AGENT_VIEWPORT_DIRTY.with(Cell::get)
+                    && let Some(ref c) = active_canvas
+                    && let Some(applied) = web_agent_apply_cached_viewport(c)
+                {
+                    WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
+                    resized_or_scaled = applied;
+                }
+                let input_changed: bool = web_agent_drain_pending_inputs_for_raf();
+                let still_active: bool =
+                    web_agent_tick_and_present(dt, resized_or_scaled || input_changed);
+                if still_active && web_agent_should_pump_frames() {
+                    web_agent_start_raf_pump(&win_raf);
+                } else {
+                    WEB_AGENT_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
+                }
+            }) as Box<dyn FnMut(f64)>));
+        }
+    });
     let on_move: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            let is_canvas: bool = ev
+                .target()
+                .and_then(|t: EventTarget| t.dyn_into::<HtmlCanvasElement>().ok())
+                .is_some();
+            if !is_canvas {
+                return;
+            }
             let ptype: String = ev.pointer_type();
             if ptype == WEB_PTR_TYPE_TOUCH {
                 WEB_AGENT_LAST_TOUCH_TS_MS.with(|cell: &Cell<f64>| cell.set(ev.time_stamp()));
@@ -2539,42 +3259,58 @@ pub fn mount_euv_agent_web() {
             let ptr: PointerEvent = web_agent_pointer_from_dom(&ev, None);
             web_agent_queue_pointer_move(ptr);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
-    drop(canvas.add_event_listener_with_callback(
+    drop(doc.add_event_listener_with_callback(
         WEB_EVENT_POINTER_MOVE,
         on_move.as_ref().unchecked_ref(),
     ));
     on_move.forget();
-    let canvas_down: HtmlCanvasElement = canvas.clone();
     let on_down: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            let Some(target_canvas) = ev
+                .target()
+                .and_then(|t: EventTarget| t.dyn_into::<HtmlCanvasElement>().ok())
+            else {
+                return;
+            };
             web_tts_unlock_audio();
             if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
                 WEB_AGENT_LAST_TOUCH_TS_MS.with(|cell: &Cell<f64>| cell.set(ev.time_stamp()));
             }
-            drop(canvas_down.set_pointer_capture(ev.pointer_id()));
+            drop(target_canvas.set_pointer_capture(ev.pointer_id()));
             let ptr: PointerEvent = web_agent_pointer_from_dom(&ev, Some(true));
             web_agent_queue_pointer_down(ptr);
             if !WEB_AGENT_IME_ACTIVE.with(Cell::get) {
-                drop(canvas_down.focus());
+                drop(target_canvas.focus());
             }
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
-    drop(canvas.add_event_listener_with_callback(
+    drop(doc.add_event_listener_with_callback(
         WEB_EVENT_POINTER_DOWN,
         on_down.as_ref().unchecked_ref(),
     ));
     on_down.forget();
     let on_context_menu: Closure<dyn FnMut(MouseEvent)> =
         Closure::wrap(Box::new(move |ev: MouseEvent| {
-            ev.prevent_default();
+            if ev
+                .target()
+                .and_then(|t: EventTarget| t.dyn_into::<HtmlCanvasElement>().ok())
+                .is_some()
+            {
+                ev.prevent_default();
+            }
         }) as Box<dyn FnMut(MouseEvent)>);
-    drop(canvas.add_event_listener_with_callback(
+    drop(doc.add_event_listener_with_callback(
         WEB_EVENT_CONTEXT_MENU,
         on_context_menu.as_ref().unchecked_ref(),
     ));
     on_context_menu.forget();
-    let canvas_up: HtmlCanvasElement = canvas.clone();
     let on_up: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            let Some(target_canvas) = ev
+                .target()
+                .and_then(|t: EventTarget| t.dyn_into::<HtmlCanvasElement>().ok())
+            else {
+                return;
+            };
             web_tts_unlock_audio();
             ev.stop_propagation();
             if ev.pointer_type() == WEB_PTR_TYPE_TOUCH {
@@ -2582,23 +3318,29 @@ pub fn mount_euv_agent_web() {
             }
             let ptr: PointerEvent = web_agent_pointer_from_dom(&ev, Some(false));
             web_agent_queue_pointer_up(ptr);
-            drop(canvas_up.release_pointer_capture(ev.pointer_id()));
+            drop(target_canvas.release_pointer_capture(ev.pointer_id()));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
     drop(
-        canvas
-            .add_event_listener_with_callback(WEB_EVENT_POINTER_UP, on_up.as_ref().unchecked_ref()),
+        doc.add_event_listener_with_callback(WEB_EVENT_POINTER_UP, on_up.as_ref().unchecked_ref()),
     );
     on_up.forget();
     let on_cancel: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            if ev
+                .target()
+                .and_then(|t: EventTarget| t.dyn_into::<HtmlCanvasElement>().ok())
+                .is_none()
+            {
+                return;
+            }
             ev.stop_propagation();
             web_agent_queue_pointer_cancel(web_agent_pointer_id_from_dom(&ev));
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
-    drop(canvas.add_event_listener_with_callback(
+    drop(doc.add_event_listener_with_callback(
         WEB_EVENT_POINTER_CANCEL,
         on_cancel.as_ref().unchecked_ref(),
     ));
-    drop(canvas.add_event_listener_with_callback(
+    drop(doc.add_event_listener_with_callback(
         WEB_EVENT_LOST_POINTER_CAPTURE,
         on_cancel.as_ref().unchecked_ref(),
     ));
@@ -2642,10 +3384,6 @@ pub fn mount_euv_agent_web() {
         web_agent_queue_pointer_cancel(0);
     })
         as Box<dyn FnMut(JsValue)>);
-    drop(canvas.add_event_listener_with_callback(
-        WEB_EVENT_TOUCH_CANCEL,
-        on_touch_cancel.as_ref().unchecked_ref(),
-    ));
     drop(win.add_event_listener_with_callback(
         WEB_EVENT_TOUCH_CANCEL,
         on_touch_cancel.as_ref().unchecked_ref(),
@@ -2657,8 +3395,15 @@ pub fn mount_euv_agent_web() {
     }) as Box<dyn FnMut(JsValue)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_blur.as_ref().unchecked_ref()));
     on_blur.forget();
-    web_agent_attach_system_listeners(&win, &doc, &canvas);
+    web_agent_attach_system_listeners(&win, &doc);
     let on_wheel: Closure<dyn FnMut(WheelEvent)> = Closure::wrap(Box::new(move |ev: WheelEvent| {
+        if ev
+            .target()
+            .and_then(|t: EventTarget| t.dyn_into::<HtmlCanvasElement>().ok())
+            .is_none()
+        {
+            return;
+        }
         ev.prevent_default();
         let (left, top, _, _, _): (f64, f64, f64, f64, f32) =
             WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
@@ -2671,7 +3416,7 @@ pub fn mount_euv_agent_web() {
     })
         as Box<dyn FnMut(WheelEvent)>);
     web_agent_add_non_passive_listener(
-        canvas.as_ref(),
+        doc.as_ref(),
         WEB_EVENT_WHEEL,
         on_wheel.as_ref().unchecked_ref(),
     );
@@ -2762,175 +3507,28 @@ pub fn mount_euv_agent_web() {
         ));
     }
     on_resize.forget();
-    let win_ro: Window = win.clone();
-    let on_ro: Closure<dyn FnMut(f64, f64, f64, f64)> = Closure::wrap(Box::new(
-        move |phys_width_raw: f64, phys_height_raw: f64, css_width: f64, css_height: f64| {
-            let mut metrics_changed: bool = false;
-            if phys_width_raw.is_finite()
-                && phys_height_raw.is_finite()
-                && phys_width_raw >= WEB_AGENT_MIN_CSS_DIM
-                && phys_height_raw >= WEB_AGENT_MIN_CSS_DIM
-            {
-                let observed_w: u32 = phys_width_raw.round().max(1.0) as u32;
-                let observed_h: u32 = phys_height_raw.round().max(1.0) as u32;
-                let prev_phys: (u32, u32) = WEB_AGENT_OBSERVED_PHYS_SIZE.with(Cell::get);
-                if prev_phys != (observed_w, observed_h) {
-                    WEB_AGENT_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| {
-                        cell.set((observed_w, observed_h));
-                    });
-                    metrics_changed = true;
-                }
-            }
-            if css_width.is_finite()
-                && css_height.is_finite()
-                && css_width >= WEB_AGENT_MIN_CSS_DIM
-                && css_height >= WEB_AGENT_MIN_CSS_DIM
-            {
-                let (_, _, _, _, next_dpr): (u32, u32, u32, u32, f32) =
-                    resolve_web_viewport_dims(css_width, css_height, win_ro.device_pixel_ratio());
-                let (left_c, top_c, prev_css_w, prev_css_h, prev_dpr): (f64, f64, f64, f64, f32) =
-                    WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
-                if (prev_css_w - css_width).abs() > 0.25
-                    || (prev_css_h - css_height).abs() > 0.25
-                    || (prev_dpr - next_dpr).abs() > 0.005
-                {
-                    WEB_AGENT_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
-                        cell.set((left_c, top_c, css_width, css_height, next_dpr));
-                    });
-                    metrics_changed = true;
-                }
-                WEB_AGENT_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(true));
-            }
-            if metrics_changed {
-                web_agent_schedule_viewport_resize(&win_ro);
-            }
-        },
-    )
-        as Box<dyn FnMut(f64, f64, f64, f64)>);
-    let attach_ro_fn: Function =
-        Function::new_with_args(WEB_JS_ATTACH_RESIZE_ARGS, WEB_JS_ATTACH_RESIZE_OBSERVER);
-    drop(attach_ro_fn.call2(
-        &JsValue::NULL,
-        canvas.as_ref(),
-        on_ro.as_ref().unchecked_ref(),
-    ));
-    on_ro.forget();
-    let win_dpr: Window = win.clone();
-    let on_dpr: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
-        WEB_AGENT_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
-        web_agent_schedule_viewport_resize(&win_dpr);
-    }) as Box<dyn FnMut()>);
-    let attach_dpr_fn: Function =
-        Function::new_with_args(WEB_JS_WATCH_CALLBACK_ARG, WEB_JS_WATCH_DPR_BODY);
-    drop(attach_dpr_fn.call1(&JsValue::NULL, on_dpr.as_ref().unchecked_ref()));
-    on_dpr.forget();
-    let win_fonts: Window = win.clone();
-    let on_fonts_ready: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
-        WEB_AGENT_RUNTIME.with(|slot: &RefCell<Option<(App, AgentClientState)>>| {
-            if let Ok(mut borrow) = slot.try_borrow_mut()
-                && let Some((app, _)) = borrow.as_mut()
-            {
-                app.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        let root_id: NodeId = tree.get_root();
-                        let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(root_id, dirty_layout | DIRTY_PAINT);
-                    },
-                    (),
-                );
-            }
-        });
-        WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
-        if web_agent_should_pump_frames() {
-            web_agent_start_raf_pump(&win_fonts);
-        }
-    }) as Box<dyn FnMut()>);
-    let attach_fonts_fn: Function =
-        Function::new_with_args(WEB_JS_WATCH_CALLBACK_ARG, WEB_JS_WATCH_FONTS_READY_BODY);
-    drop(attach_fonts_fn.call1(&JsValue::NULL, on_fonts_ready.as_ref().unchecked_ref()));
-    on_fonts_ready.forget();
-    let win_raf: Window = win.clone();
-    let canvas_raf: HtmlCanvasElement = canvas.clone();
-    WEB_AGENT_RAF_CALLBACK.with(|slot: &RefCell<Option<WebRafCallback>>| {
-        if let Ok(mut guard) = slot.try_borrow_mut() {
-            *guard = Some(Closure::wrap(Box::new(move |timestamp_val: f64| {
-                WEB_AGENT_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
-                if !web_agent_should_pump_frames() {
-                    WEB_AGENT_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
-                    return;
-                }
-                let prev_ts: f64 = WEB_AGENT_RAF_LAST_TS
-                    .with(|ts_cell: &Cell<f64>| ts_cell.replace(timestamp_val));
-                let dt: f32 = if prev_ts > 0.0 {
-                    let raw_dt: f64 = (timestamp_val - prev_ts) * 0.001;
-                    if raw_dt.is_finite() && raw_dt > 0.0 {
-                        (raw_dt as f32).clamp(WEB_RAF_MIN_DT_SECS, WEB_RAF_MAX_STEP_SECS)
-                    } else {
-                        1.0 / 60.0
-                    }
-                } else {
-                    1.0 / 60.0
-                };
-                let (_, _, _, _, live_dpr): (u32, u32, u32, u32, f32) = resolve_web_viewport_dims(
-                    f64::from(APP_DEFAULT_WIDTH),
-                    f64::from(APP_DEFAULT_HEIGHT),
-                    win_raf.device_pixel_ratio(),
-                );
-                let cached_dpr: f32 = WEB_AGENT_CACHED_VIEWPORT.with(Cell::get).4;
-                let resize_pending: bool = WEB_AGENT_PENDING_RESIZE
-                    .with(|flag: &Cell<bool>| flag.replace(false))
-                    || (live_dpr - cached_dpr).abs() > 0.001;
-                let mut resized_or_scaled: bool = false;
-                if resize_pending {
-                    let refreshed: bool = if WEB_AGENT_OBSERVER_HAS_RECT.with(Cell::get) {
-                        let (left_c, top_c, cur_w, cur_h, prev_dpr): (f64, f64, f64, f64, f32) =
-                            WEB_AGENT_CACHED_VIEWPORT.with(Cell::get);
-                        if (live_dpr - prev_dpr).abs() > 0.001 {
-                            WEB_AGENT_OBSERVED_PHYS_SIZE
-                                .with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
-                            WEB_AGENT_CACHED_VIEWPORT.with(
-                                |cell: &Cell<(f64, f64, f64, f64, f32)>| {
-                                    cell.set((left_c, top_c, cur_w, cur_h, live_dpr));
-                                },
-                            );
-                            true
-                        } else {
-                            false
-                        }
-                    } else {
-                        web_agent_refresh_cached_viewport(&win_raf, &canvas_raf)
-                    };
-                    let safe_changed: bool = web_agent_sync_safe_area();
-                    let applied: bool = web_agent_apply_cached_viewport(&canvas_raf);
-                    WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.set(false));
-                    resized_or_scaled = (refreshed || safe_changed) || applied;
-                } else if WEB_AGENT_VIEWPORT_DIRTY.with(|flag: &Cell<bool>| flag.replace(false)) {
-                    resized_or_scaled = web_agent_apply_cached_viewport(&canvas_raf);
-                }
-                let input_changed: bool = web_agent_drain_pending_inputs_for_raf();
-                let still_active: bool =
-                    web_agent_tick_and_present(dt, resized_or_scaled || input_changed);
-                if still_active && web_agent_should_pump_frames() {
-                    web_agent_start_raf_pump(&win_raf);
-                } else {
-                    WEB_AGENT_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
-                }
-            }) as Box<dyn FnMut(f64)>));
-        }
-    });
+    web_agent_attach_canvas_resize_observer(&win, &canvas);
+    web_agent_attach_webgl_context_listeners(&win, &canvas);
+    web_agent_arm_dpr_media_watcher(&win);
+    web_agent_attach_fonts_ready_listener(&win, &doc);
     if doc.hidden() {
         web_agent_dispatch_system_event(SystemEvent::Background);
     } else {
         WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
         web_agent_start_raf_pump(&win);
     }
+    Ok(())
 }
 
 /// Initializes WebAssembly panic forensics, AI verification hooks, and mounts the interactive `euv-agent` `<canvas>` runtime on browser targets.
+///
+/// # Returns
+///
+/// - `Result<(), JsValue>` - `Ok(())` once booted, or an explicit startup error surfaced to the host page.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[wasm_bindgen(start)]
-pub fn euv_agent_web_boot() {
+pub fn euv_agent_web_boot() -> Result<(), JsValue> {
     PanicForensicsRecord::install_hook();
     VerifyProtocolReportV1::install_wasm_ai_protocol_bridge();
-    mount_euv_agent_web();
+    mount_euv_agent_web()
 }

@@ -91,3 +91,28 @@ pub const HARNESS_TODO_STATUS_IN_PROGRESS: &str = "in_progress";
 
 /// Status wire string for a completed todo item.
 pub const HARNESS_TODO_STATUS_COMPLETED: &str = "completed";
+
+/// Soft background compaction watermark ratio (`0.60E`) maximizing KV-cache reuse with verbatim archive retrieval.
+pub const HARNESS_COMPACT_SOFT_RATIO: f32 = 0.60;
+
+/// Hard overflow compaction watermark ratio (`0.95E`) triggering immediate overflow protection.
+pub const HARNESS_COMPACT_HARD_RATIO: f32 = 0.95;
+
+/// Maximum UTF-8 character budget for pyramid-structured L2 user interruption summaries.
+pub const HARNESS_PYRAMID_MAX_CHARS: usize = 450;
+
+/// Minimum remaining quota ratio (`20%`) below which background proactive patrols hard-trip to zero tokens.
+pub const HARNESS_LOW_QUOTA_CIRCUIT_BREAKER_RATIO: f32 = 0.20;
+
+/// Reserved share (`70%`) of the working-state ledger prompt budget allocated to hard user constraints.
+pub const HARNESS_LEDGER_RULES_BUDGET_RATIO: f32 = 0.70;
+
+/// Reserved share (`30%`) of the working-state ledger prompt budget allocated to unresolved user questions.
+pub const HARNESS_LEDGER_QUESTIONS_BUDGET_RATIO: f32 = 0.30;
+
+/// Default batching window in milliseconds (`2_000ms`) coalescing rapid parallel worker completions into one turn.
+pub const HARNESS_COALESCE_WINDOW_MS: u64 = 2_000;
+
+/// Error returned when a subagent at depth >= 1 attempts nested delegation.
+pub const HARNESS_ERR_NESTED_DELEGATION_FORBIDDEN: &str =
+    "nested subagent delegation is forbidden; only the root coordinator (depth 0) may delegate";

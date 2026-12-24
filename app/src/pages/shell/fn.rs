@@ -3558,6 +3558,7 @@ fn mount_new_chat_target_picker_overlay(state: &AgentClientState, tokens: ThemeT
             Height::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Column)
             Layout::Overflow(Overflow::Scroll)
+            Interact::StopScroll(Toggle::On)
         };
         let mut options_col: NodeId = NodeId::default();
         let options_scroll: NodeId = view! {
@@ -4452,6 +4453,7 @@ fn mount_header_overflow_popover(
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(geo.get_radius_lg()))
         Layout::Overflow(Overflow::Scroll)
+        Interact::StopScroll(Toggle::On)
     };
     let portal_style: Style = style! {
         Layout::Position(Position::Fixed)
@@ -4970,67 +4972,6 @@ pub(crate) fn mount_workspace_header(
         Flex::Shrink(FlexFactor::None)
     }
     .disable_auto_interactive_tint(true);
-    let update_snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
-    let update_loc_sig: Signal<AppLocale> = state.get_active_locale();
-    let st_open_upd: AgentClientState = state.clone();
-    let on_open_upd = move |_: &Event| {
-        let _: bool = overflow_open_sig.set_if_changed(false);
-        st_open_upd.open_settings_tab(0);
-    };
-    let update_pill_style = move || -> Style {
-        let snap: ReleaseUpdateSnapshot = update_snap_sig.get();
-        let active: bool = matches!(
-            snap.get_phase(),
-            ReleaseUpdatePhase::Downloading | ReleaseUpdatePhase::Verifying
-        );
-        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let live_pal: ThemePalette = live_tok.get_palette();
-        style! {
-            Layout::Display(if active { Display::Flex } else { Display::None })
-            Width::Size(Length::FitContent)
-            Height::Size(Length::Number(28.0))
-            Flex::Shrink(FlexFactor::None)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::Center)
-            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(live_pal.get_primary())
-            Interact::Cursor(CursorIcon::Pointer)
-        }
-        .disable_auto_interactive_tint(!allow_topbar_hover_bg)
-    };
-    let update_pill_text_style = move || -> Style {
-        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        style! {
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(live_tok.get_palette().get_primary_foreground())
-            Text::Overflow(TextOverflow::Ellipsis)
-        }
-    };
-    let update_pill_text = move || -> String {
-        let snap: ReleaseUpdateSnapshot = update_snap_sig.get();
-        let loc: AppLocale = update_loc_sig.get();
-        if snap.get_phase() == ReleaseUpdatePhase::Verifying {
-            t(loc, I18N_KEY_SHELL_UPD_VERIFYING).to_string()
-        } else if let Some(pct) = snap.progress_percent() {
-            format!("{pct}%")
-        } else {
-            t(loc, I18N_KEY_SHELL_UPD_DOWNLOADING).to_string()
-        }
-    };
-    let update_pill: NodeId = view! {
-        row {
-            bind_style: update_pill_style
-            role: A11yRole::Button
-            a11y_label: t(hdr_loc, I18N_KEY_SHELL_A11Y_UPDATE_PROGRESS).to_string()
-            on_click: on_open_upd
-            text {
-                bind_style: update_pill_text_style
-                { update_pill_text }
-            }
-        }
-    };
     let route_stack_hdr_sig: Signal<Vec<RouteEntry>> = state.get_route_stack();
     let st_back_hdr: AgentClientState = state.clone();
     let build_back_chevron = move || -> Vec<NodeId> {
@@ -5077,7 +5018,6 @@ pub(crate) fn mount_workspace_header(
             }
             row {
                 style: right_group_style
-                { update_pill }
                 { yolo_slot }
                 { new_chat_btn }
                 { files_hdr_slot }
@@ -6172,17 +6112,18 @@ fn dispatch_unified_system_back(
                 tree.cancel_subtree_transitions(tid);
                 tree.mark_dirty(tid, DIRTY_LAYOUT | DIRTY_PAINT);
                 if !reduced {
-                    tree.start_transition(
-                        NodeTransition::fade(
+                    tree.start_transition({
+                        let mut item_val: NodeTransition = NodeTransition::fade(
                             tid,
                             1.0,
                             0.0,
                             ThemeTokens::motion_duration(MOTION_STANDARD_SECS),
                             true,
                         )
-                        .with_delay(APP_DOUBLE_BACK_TOAST_HOLD_SECS)
-                        .with_easing(MOTION_EASE_EXIT),
-                    );
+                        .with_delay(APP_DOUBLE_BACK_TOAST_HOLD_SECS);
+                        let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
+                        item_val
+                    });
                 }
             },
             (),

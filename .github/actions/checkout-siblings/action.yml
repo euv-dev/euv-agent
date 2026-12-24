@@ -21,6 +21,8 @@ runs:
         "$interpreter" -B .githooks/staged_snapshot.py >> "$GITHUB_OUTPUT"
 
     - name: Checkout sibling euv repository
+      id: checkout_euv
+      continue-on-error: true
       uses: actions/checkout@v4
       with:
         repository: euv-dev/euv
@@ -29,13 +31,47 @@ runs:
         path: euv
         token: ${{ inputs.token || github.token }}
 
+    - name: Retry sibling euv checkout after transient failure
+      if: steps.checkout_euv.outcome == 'failure'
+      shell: bash
+      run: sleep 15
+
+    - name: Checkout sibling euv repository (retry)
+      if: steps.checkout_euv.outcome == 'failure'
+      uses: actions/checkout@v4
+      with:
+        repository: euv-dev/euv
+        ref: ${{ steps.pins.outputs.euv }}
+        persist-credentials: false
+        path: euv
+        clean: true
+        token: ${{ inputs.token || github.token }}
+
     - name: Checkout sibling hyperlane repository
+      id: checkout_hyperlane
+      continue-on-error: true
       uses: actions/checkout@v4
       with:
         repository: hyperlane-dev/hyperlane
         ref: ${{ steps.pins.outputs.hyperlane }}
         persist-credentials: false
         path: hyperlane
+        token: ${{ inputs.token || github.token }}
+
+    - name: Retry sibling hyperlane checkout after transient failure
+      if: steps.checkout_hyperlane.outcome == 'failure'
+      shell: bash
+      run: sleep 15
+
+    - name: Checkout sibling hyperlane repository (retry)
+      if: steps.checkout_hyperlane.outcome == 'failure'
+      uses: actions/checkout@v4
+      with:
+        repository: hyperlane-dev/hyperlane
+        ref: ${{ steps.pins.outputs.hyperlane }}
+        persist-credentials: false
+        path: hyperlane
+        clean: true
         token: ${{ inputs.token || github.token }}
 
     - name: Verify sibling workspace layout

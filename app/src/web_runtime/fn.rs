@@ -1821,22 +1821,26 @@ fn stop_browser_media_stream(stream: &MediaStream) {
 pub(crate) fn web_stop_live_vision_stream(source: VisionCaptureSource) {
     match source {
         VisionCaptureSource::Camera => {
+            WEB_CAMERA_STOP_PENDING.with(|flag: &Cell<bool>| flag.set(true));
             WEB_CAMERA_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                if let Ok(mut guard) = slot.try_borrow_mut()
-                    && let Some(handle) = guard.take()
-                {
-                    stop_browser_media_stream(&handle.stream);
-                    handle.video.remove();
+                if let Ok(mut guard) = slot.try_borrow_mut() {
+                    if let Some(handle) = guard.take() {
+                        stop_browser_media_stream(&handle.stream);
+                        handle.video.remove();
+                    }
+                    WEB_CAMERA_STOP_PENDING.with(|flag: &Cell<bool>| flag.set(false));
                 }
             });
         }
         VisionCaptureSource::Screen => {
+            WEB_SCREEN_STOP_PENDING.with(|flag: &Cell<bool>| flag.set(true));
             WEB_SCREEN_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
-                if let Ok(mut guard) = slot.try_borrow_mut()
-                    && let Some(handle) = guard.take()
-                {
-                    stop_browser_media_stream(&handle.stream);
-                    handle.video.remove();
+                if let Ok(mut guard) = slot.try_borrow_mut() {
+                    if let Some(handle) = guard.take() {
+                        stop_browser_media_stream(&handle.stream);
+                        handle.video.remove();
+                    }
+                    WEB_SCREEN_STOP_PENDING.with(|flag: &Cell<bool>| flag.set(false));
                 }
             });
         }
@@ -2018,6 +2022,14 @@ pub(crate) fn web_capture_live_vision_frame(
     let _: bool = state.get_vision_capture_busy().set_if_changed(true);
     spawn_local(async move {
         web_stop_live_vision_stream(source);
+        match source {
+            VisionCaptureSource::Camera => {
+                WEB_CAMERA_STOP_PENDING.with(|flag: &Cell<bool>| flag.set(false));
+            }
+            VisionCaptureSource::Screen => {
+                WEB_SCREEN_STOP_PENDING.with(|flag: &Cell<bool>| flag.set(false));
+            }
+        }
         let Some(win) = window() else {
             let _: bool = state.get_vision_capture_busy().set_if_changed(false);
             return;
@@ -2147,11 +2159,24 @@ pub(crate) fn web_capture_live_vision_frame(
             facing: facing_opt,
             last_frame_ms: current_epoch_ms(),
         };
+        let stopped_while_opening: bool = match source {
+            VisionCaptureSource::Camera => WEB_CAMERA_STOP_PENDING.with(Cell::get),
+            VisionCaptureSource::Screen => WEB_SCREEN_STOP_PENDING.with(Cell::get),
+        };
+        if stopped_while_opening {
+            stop_browser_media_stream(&handle.stream);
+            handle.video.remove();
+            let _: bool = state.get_vision_capture_busy().set_if_changed(false);
+            return;
+        }
         match source {
             VisionCaptureSource::Camera => {
                 WEB_CAMERA_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
                     if let Ok(mut borrow) = slot.try_borrow_mut() {
                         *borrow = Some(handle);
+                    } else {
+                        stop_browser_media_stream(&handle.stream);
+                        handle.video.remove();
                     }
                 });
             }
@@ -2159,6 +2184,9 @@ pub(crate) fn web_capture_live_vision_frame(
                 WEB_SCREEN_HANDLE.with(|slot: &RefCell<Option<WebLiveMediaHandle>>| {
                     if let Ok(mut borrow) = slot.try_borrow_mut() {
                         *borrow = Some(handle);
+                    } else {
+                        stop_browser_media_stream(&handle.stream);
+                        handle.video.remove();
                     }
                 });
             }
@@ -2186,6 +2214,12 @@ pub(crate) fn web_capture_live_vision_frame(
 /// - `bool` - `true` when at least one live vision frame preview was refreshed.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_poll_live_vision_refresh(state: &AgentClientState) -> bool {
+    if WEB_CAMERA_STOP_PENDING.with(Cell::get) {
+        web_stop_live_vision_stream(VisionCaptureSource::Camera);
+    }
+    if WEB_SCREEN_STOP_PENDING.with(Cell::get) {
+        web_stop_live_vision_stream(VisionCaptureSource::Screen);
+    }
     let now_ms: u64 = current_epoch_ms();
     let mut changed: bool = false;
     if state.get_camera_active().get_untracked() {
@@ -3166,7 +3200,23 @@ where
             return;
         };
         let constraints: MediaStreamConstraints = MediaStreamConstraints::new();
-        constraints.set_audio(&JsValue::TRUE);
+        let audio_opts: Object = Object::new();
+        let _: Result<bool, JsValue> = Reflect::set(
+            audio_opts.as_ref(),
+            &JsValue::from_str(WEB_AUDIO_CONSTRAINT_AEC),
+            &JsValue::TRUE,
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            audio_opts.as_ref(),
+            &JsValue::from_str(WEB_AUDIO_CONSTRAINT_NS),
+            &JsValue::TRUE,
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            audio_opts.as_ref(),
+            &JsValue::from_str(WEB_AUDIO_CONSTRAINT_AGC),
+            &JsValue::TRUE,
+        );
+        constraints.set_audio(audio_opts.as_ref());
         constraints.set_video(&JsValue::FALSE);
         let promise: Promise = match devices.get_user_media_with_constraints(&constraints) {
             Ok(p) => p,
@@ -3318,30 +3368,6 @@ pub(crate) fn web_audio_poll_meter() -> WebAudioMeterSample {
     })
 }
 
-/// Starts continuous browser Web Speech `SpeechRecognition` (`webkitSpeechRecognition` fallback) for WebAssembly Voice Call STT, automatically interrupting active browser TTS on user speech.
-///
-/// # Arguments
-///
-/// - `&str` - Preferred BCP-47 language tag (e.g. `"zh-CN"`, `"en-US"`, or empty/auto for browser default).
-/// - `FInterim` - Callback invoked with live interim transcript previews.
-/// - `FFinal` - Callback invoked with committed final utterance transcripts.
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) fn web_speech_start_continuous_stt<FInterim, FFinal>(
-    language_hint: &str,
-    on_interim: FInterim,
-    on_final: FFinal,
-) where
-    FInterim: Fn(String) + 'static,
-    FFinal: Fn(String) + 'static,
-{
-    web_speech_start_continuous_stt_with_error(
-        language_hint,
-        on_interim,
-        on_final,
-        |_err: String| {},
-    );
-}
-
 /// Starts continuous browser Web Speech `SpeechRecognition` (`webkitSpeechRecognition` fallback) with explicit error diagnostics and instant TTS barge-in.
 ///
 /// # Arguments
@@ -3404,12 +3430,23 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
         if let Ok(mut guard) = slot.try_borrow_mut() {
             guard.generation = guard.generation.saturating_add(1);
             guard.active = true;
+            guard.consecutive_errors = 0;
             guard.generation
         } else {
             0
         }
     });
+    let on_error_rc: Rc<FError> = Rc::new(on_error);
+    let on_error_cb_ref: Rc<FError> = Rc::clone(&on_error_rc);
+    let on_error_end_ref: Rc<FError> = Rc::clone(&on_error_rc);
     let on_result_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |ev: JsValue| {
+        WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.consecutive_errors = 0;
+            }
+        });
         let Ok(results): Result<JsValue, JsValue> =
             Reflect::get(&ev, &JsValue::from_str("results"))
         else {
@@ -3460,9 +3497,6 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
                 interim_buf.push_str(trimmed);
             }
         }
-        if (!interim_buf.is_empty() || !final_buf.is_empty()) && web_tts_is_speaking() {
-            web_tts_stop();
-        }
         if !interim_buf.is_empty() {
             on_interim(interim_buf);
         }
@@ -3484,27 +3518,34 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
         {
             return;
         }
-        if trimmed.starts_with("not") || trimmed.starts_with("ser") || trimmed.starts_with("aud") {
-            WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
-                if let Ok(mut guard) = slot.try_borrow_mut()
-                    && guard.generation == gen_id
-                {
+        let is_fatal: bool = trimmed.starts_with("not")
+            || trimmed.starts_with("ser")
+            || trimmed.starts_with("aud")
+            || trimmed == WEB_SR_ERR_LANG_UNSUPPORTED;
+        WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.consecutive_errors = guard.consecutive_errors.saturating_add(1);
+                if is_fatal || guard.consecutive_errors >= WEB_STT_MAX_CONSECUTIVE_ERRORS {
                     guard.active = false;
                 }
-            });
-        }
+            }
+        });
         let diag: String = format!(
             "{} ({trimmed})",
             t(current_ui_locale(), I18N_KEY_WEB_ERR_MIC_UNAVAILABLE)
         );
-        on_error(diag);
+        (on_error_cb_ref)(diag);
     });
     let rec_restart: JsValue = rec.clone();
     let on_end_cb: Closure<dyn FnMut(JsValue)> = Closure::new(move |_ev: JsValue| {
         let should_restart: bool = WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
             slot.try_borrow()
                 .map(|guard: Ref<'_, WebSttRuntimeState>| {
-                    guard.active && guard.generation == gen_id
+                    guard.active
+                        && guard.generation == gen_id
+                        && guard.consecutive_errors < WEB_STT_MAX_CONSECUTIVE_ERRORS
                 })
                 .unwrap_or(false)
         });
@@ -3512,8 +3553,24 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
             && let Ok(start_val) =
                 Reflect::get(&rec_restart, &JsValue::from_str(WEB_SR_METHOD_START))
             && let Ok(start_fn) = start_val.dyn_into::<Function>()
+            && let Err(err) = start_fn.call0(&rec_restart)
         {
-            let _: Result<JsValue, JsValue> = start_fn.call0(&rec_restart);
+            WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+                if let Ok(mut guard) = slot.try_borrow_mut()
+                    && guard.generation == gen_id
+                {
+                    guard.consecutive_errors = guard.consecutive_errors.saturating_add(1);
+                    if guard.consecutive_errors >= WEB_STT_MAX_CONSECUTIVE_ERRORS {
+                        guard.active = false;
+                    }
+                }
+            });
+            let diag: String = format!(
+                "{} ({})",
+                t(current_ui_locale(), I18N_KEY_WEB_ERR_MIC_UNAVAILABLE),
+                js_error_to_string(&err)
+            );
+            (on_error_end_ref)(diag);
         }
     });
     let _: Result<bool, JsValue> = Reflect::set(
@@ -3533,8 +3590,22 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
     );
     if let Ok(start_val) = Reflect::get(&rec, &JsValue::from_str(WEB_SR_METHOD_START))
         && let Ok(start_fn) = start_val.dyn_into::<Function>()
+        && let Err(err) = start_fn.call0(&rec)
     {
-        let _: Result<JsValue, JsValue> = start_fn.call0(&rec);
+        WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && guard.generation == gen_id
+            {
+                guard.active = false;
+            }
+        });
+        let diag: String = format!(
+            "{} ({})",
+            t(current_ui_locale(), I18N_KEY_WEB_ERR_MIC_UNAVAILABLE),
+            js_error_to_string(&err)
+        );
+        (on_error_rc)(diag);
+        return;
     }
     WEB_STT_STATE.with(|slot: &RefCell<WebSttRuntimeState>| {
         if let Ok(mut guard) = slot.try_borrow_mut()
@@ -3545,6 +3616,64 @@ pub(crate) fn web_speech_start_continuous_stt_with_error<FInterim, FFinal, FErro
             guard.on_error_cb = Some(on_error_cb);
             guard.on_end_cb = Some(on_end_cb);
         }
+    });
+}
+
+/// Executes an asynchronous browser HTTP GET request for dynamic UI `http_fetch` effects and delivers the bounded response body on the UI loop.
+///
+/// # Arguments
+///
+/// - `String` - Validated `http://` or `https://` endpoint URL.
+/// - `F` - Completion callback receiving `Ok(body_text)` or `Err(diagnostic)`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn web_fetch_dynamic_ui_http_get<F>(url: String, on_done: F)
+where
+    F: FnOnce(Result<String, String>) + 'static,
+{
+    spawn_local(async move {
+        let abort_ctrl: Option<AbortController> = AbortController::new().ok();
+        let resp: Response = match web_fetch_response(
+            WEB_DYNAMIC_FETCH_METHOD_GET,
+            &url,
+            &[],
+            None,
+            abort_ctrl.as_ref(),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                on_done(Err(err));
+                Context::notify_frame_needed();
+                return;
+            }
+        };
+        let status: u16 = resp.status();
+        let body: String = match web_response_text(&resp).await {
+            Ok(text) => text,
+            Err(err) => {
+                on_done(Err(err));
+                Context::notify_frame_needed();
+                return;
+            }
+        };
+        if !(200..300).contains(&status) {
+            let preview: String = body.chars().take(160).collect();
+            on_done(Err(format!("HTTP {status}: {preview}")));
+            Context::notify_frame_needed();
+            return;
+        }
+        let bounded: String = if body.len() > WEB_DYNAMIC_FETCH_MAX_BYTES {
+            let mut cut: usize = WEB_DYNAMIC_FETCH_MAX_BYTES;
+            while cut > 0 && !body.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            body[..cut].to_string()
+        } else {
+            body
+        };
+        on_done(Ok(bounded));
+        Context::notify_frame_needed();
     });
 }
 

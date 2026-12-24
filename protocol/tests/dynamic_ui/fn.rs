@@ -561,4 +561,70 @@ fn executes_complex_dynamic_logic_pipeline_with_loops_transforms_handlers_and_ev
         "demo-app",
     );
     assert!(err_report.try_get_error().is_some());
+    assert_eq!(err_report.get_state(), &state);
+}
+
+#[test]
+fn dynamic_logic_pipeline_rolls_back_state_and_side_effects_on_error() {
+    let mut state: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = state.insert("count".to_string(), Value::from(10));
+    let failing_ops: Vec<DynamicLogicOp> = vec![
+        DynamicLogicOp::Increment {
+            key: "count".to_string(),
+            delta: 5.0,
+        },
+        DynamicLogicOp::CopyText {
+            text_expr: "'should-not-emit'".to_string(),
+        },
+        DynamicLogicOp::EmitEvent {
+            event_type: "custom".to_string(),
+            target_id: "card-1".to_string(),
+            payload_expr: "state.count".to_string(),
+        },
+        DynamicLogicOp::RunScript {
+            code: "let broken = ;".to_string(),
+        },
+        DynamicLogicOp::Increment {
+            key: "count".to_string(),
+            delta: 99.0,
+        },
+    ];
+    let empty_handlers: BTreeMap<String, Vec<DynamicLogicOp>> = BTreeMap::new();
+    let empty_map: BTreeMap<String, Value> = BTreeMap::new();
+    let mut committed_effects: Vec<DynamicLogicSideEffect> = Vec::new();
+    let report: DynamicLogicExecutionReport = execute_dynamic_logic_pipeline_with_effects(
+        &failing_ops,
+        &state,
+        (&empty_handlers, &empty_map, &empty_map, "tx-app"),
+        0,
+        &mut |effect: DynamicLogicSideEffect| {
+            committed_effects.push(effect);
+        },
+    );
+    assert!(report.try_get_error().is_some());
+    assert_eq!(report.get_state().get("count"), Some(&Value::from(10)));
+    assert!(report.get_toasts().is_empty());
+    assert!(report.get_emitted_events().is_empty());
+    assert!(committed_effects.is_empty());
+    let ok_ops: Vec<DynamicLogicOp> = vec![
+        DynamicLogicOp::Increment {
+            key: "count".to_string(),
+            delta: 2.0,
+        },
+        DynamicLogicOp::CopyText {
+            text_expr: "'ok-copied'".to_string(),
+        },
+    ];
+    let ok_report: DynamicLogicExecutionReport = execute_dynamic_logic_pipeline_with_effects(
+        &ok_ops,
+        &state,
+        (&empty_handlers, &empty_map, &empty_map, "tx-app"),
+        0,
+        &mut |effect: DynamicLogicSideEffect| {
+            committed_effects.push(effect);
+        },
+    );
+    assert!(ok_report.try_get_error().is_none());
+    assert_eq!(ok_report.get_state().get("count"), Some(&Value::from(12)));
+    assert_eq!(committed_effects.len(), 1);
 }

@@ -206,7 +206,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      RUST_MIN_STACK: "16777216"
+      RUST_MIN_STACK: '16777216'
     steps:
       - name: checkout euv-agent
         uses: actions/checkout@v4
@@ -538,7 +538,12 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
             set -o pipefail
             if [ ! -f "${SDK_ROOT}/platforms/android-${API_LEVEL}/android.jar" ] || [ ! -x "${SDK_ROOT}/build-tools/${BUILD_TOOLS}/aapt2" ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-${API_LEVEL}" "build-tools;${BUILD_TOOLS}"
+              for attempt in 1 2 3; do
+                if "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-${API_LEVEL}" "build-tools;${BUILD_TOOLS}"; then
+                  break
+                fi
+                [ "$attempt" -lt 3 ] && sleep "$((attempt * 5))"
+              done
             fi
           fi
           NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
@@ -595,6 +600,7 @@ jobs:
         with:
           name: release-asset-android-${{ matrix.asset_suffix }}
           path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-android-${{ matrix.asset_suffix }}.apk
+          overwrite: true
           if-no-files-found: error
 
   package-native:
@@ -730,6 +736,7 @@ jobs:
         with:
           name: release-asset-${{ matrix.platform }}-${{ matrix.arch }}
           path: euv-agent/dist/release-assets/
+          overwrite: true
           if-no-files-found: error
 
   package-web-wasm:
@@ -784,7 +791,16 @@ jobs:
           key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
 
       - name: Install binaryen (wasm-opt)
-        run: sudo apt-get update && sudo apt-get install -y binaryen && wasm-opt --version
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends binaryen; then
+              wasm-opt --version
+              exit 0
+            fi
+            [ "$i" -lt 3 ] && sleep "$((i * 5))"
+          done
+          exit 1
 
       - name: Archive release Web WASM package
         run: |
@@ -831,13 +847,14 @@ jobs:
         with:
           name: release-asset-web-wasm
           path: euv-agent/dist/release-assets/*
+          overwrite: true
           if-no-files-found: error
 
-  package-macos:
+  package-apple:
     needs: [setup, check, clippy, tests, coverage, build, wasm-check]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
-    runs-on: macos-latest
-    timeout-minutes: 90
+    runs-on: macos-15-intel
+    timeout-minutes: 150
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
@@ -853,16 +870,21 @@ jobs:
         with:
           token: ${{ secrets.SIBLING_REPO_TOKEN }}
 
-      - name: Install Rust macOS targets
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install Rust Apple targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
 
       - name: Cache Rust dependencies
         uses: ./euv-agent/.github/actions/cache-cargo
         with:
-          lane: clients-macos-darwin-release
+          lane: clients-macos-ios-apple-macos15-intel-release
 
       - name: Cache euv-cli binary
         uses: actions/cache@v4
@@ -870,7 +892,7 @@ jobs:
           path: euv/target/cli-fast/euv
           key: euv-cli-fast-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('euv-agent/.github/actions/checkout-siblings/revisions.lock') }}
 
-      - name: Build and archive release macOS binaries
+      - name: Build and archive release macOS and iOS binaries
         shell: bash
         run: |
           set -euo pipefail
@@ -879,9 +901,19 @@ jobs:
           if [ ! -x "../euv/target/cli-fast/euv" ]; then
             cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
           fi
-          for entry in \
-            "arm64:aarch64-apple-darwin:true:true" \
-            "x86_64:x86_64-apple-darwin:false:false"; do
+          HOST_ARCH="$(uname -m)"
+          if [ "${HOST_ARCH}" = "arm64" ] || [ "${HOST_ARCH}" = "aarch64" ]; then
+            MACOS_ENTRIES=(
+              "arm64:aarch64-apple-darwin:true:true"
+              "x86_64:x86_64-apple-darwin:false:true"
+            )
+          else
+            MACOS_ENTRIES=(
+              "x86_64:x86_64-apple-darwin:true:true"
+              "arm64:aarch64-apple-darwin:false:true"
+            )
+          fi
+          for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r ARCH TARGET SMOKE CLEAN <<< "${entry}"
             ASSET_NAME="euv-agent-${VERSION}-macos-${ARCH}.tar.gz"
             INSTALLER_NAME="EuvAgent-${VERSION}-macos-${ARCH}.dmg"
@@ -908,66 +940,11 @@ jobs:
             test -s "${ASSET_DIR}/${ASSET_NAME}"
             test -s "${ASSET_DIR}/${INSTALLER_NAME}"
             ls -lh "${ASSET_DIR}"
+            rm -rf "${STAGE_DIR}"
             if [ "${CLEAN}" = "true" ]; then
               rm -rf "target/${TARGET}"
             fi
           done
-
-      - name: Upload macos-arm64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-macos-arm64
-          path: euv-agent/dist/release-assets-macos-arm64/
-          if-no-files-found: error
-
-      - name: Upload macos-x86_64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-macos-x86_64
-          path: euv-agent/dist/release-assets-macos-x86_64/
-          if-no-files-found: error
-
-  package-ios:
-    needs: [setup, check, clippy, tests, coverage, build, wasm-check, package-macos]
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
-    runs-on: macos-latest
-    timeout-minutes: 90
-    env:
-      CARGO_PROFILE_RELEASE_LTO: thin
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
-    steps:
-      - name: Checkout euv-agent
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: euv-agent
-
-      - name: Checkout sibling workspace dependencies
-        uses: ./euv-agent/.github/actions/checkout-siblings
-        with:
-          token: ${{ secrets.SIBLING_REPO_TOKEN }}
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-
-      - name: Install Rust iOS targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          targets: aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
-
-      - name: Cache Rust dependencies
-        uses: ./euv-agent/.github/actions/cache-cargo
-        with:
-          lane: clients-ios-apple-release
-
-      - name: Build and archive release iOS bundles and libraries
-        run: |
-          set -euo pipefail
-          VERSION="${{ needs.setup.outputs.version }}"
-          export EUV_BUILD_VERSION="$VERSION"
           python3 scripts/build-ios-sim-app.py \
             --render hardware \
             --release \
@@ -995,11 +972,28 @@ jobs:
             fi
           done
 
+      - name: Upload macos-arm64 release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-macos-arm64
+          path: euv-agent/dist/release-assets-macos-arm64/
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload macos-x86_64 release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-macos-x86_64
+          path: euv-agent/dist/release-assets-macos-x86_64/
+          overwrite: true
+          if-no-files-found: error
+
       - name: Upload iOS Simulator release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-ios-sim
           path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-ios-sim.tar.gz
+          overwrite: true
           if-no-files-found: error
 
       - name: Upload ios-arm64 release asset
@@ -1007,6 +1001,7 @@ jobs:
         with:
           name: release-asset-ios-arm64
           path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-ios-arm64.tar.gz
+          overwrite: true
           if-no-files-found: error
 
       - name: Upload ios-sim-x86_64 release asset
@@ -1014,6 +1009,7 @@ jobs:
         with:
           name: release-asset-ios-sim-x86_64
           path: euv-agent/dist/release-assets/EuvAgent-${{ needs.setup.outputs.version }}-ios-sim-x86_64.tar.gz
+          overwrite: true
           if-no-files-found: error
 
   release:
@@ -1029,12 +1025,11 @@ jobs:
         package-android,
         package-native,
         package-web-wasm,
-        package-macos,
-        package-ios,
+        package-apple,
       ]
     permissions:
       contents: write
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-macos.result == 'success' && needs.package-ios.result == 'success'
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.wasm-check.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-apple.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout euv-agent

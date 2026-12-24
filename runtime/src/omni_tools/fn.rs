@@ -3654,7 +3654,34 @@ pub(crate) fn execute_apply_patch_with_sandbox(
             hunks,
             added_lines,
         } = op;
-        let clean_rel: String = rel_path.trim().trim_start_matches("./").to_string();
+        let trimmed_rel: &str = rel_path.trim();
+        let clean_rel: String = if Path::new(trimmed_rel).is_absolute() {
+            let abs_candidate: &Path = Path::new(trimmed_rel);
+            let stripped: Option<PathBuf> = abs_candidate
+                .strip_prefix(workspace_root)
+                .ok()
+                .map(|p: &Path| p.to_path_buf())
+                .or_else(|| {
+                    let canon_root: PathBuf = workspace_root.canonicalize().ok()?;
+                    abs_candidate
+                        .strip_prefix(&canon_root)
+                        .ok()
+                        .map(|p: &Path| p.to_path_buf())
+                        .or_else(|| {
+                            let canon_abs: PathBuf = abs_candidate.canonicalize().ok()?;
+                            canon_abs
+                                .strip_prefix(&canon_root)
+                                .ok()
+                                .map(|p: &Path| p.to_path_buf())
+                        })
+                });
+            match stripped {
+                Some(rel_buf) => rel_buf.to_string_lossy().replace('\\', "/"),
+                None => trimmed_rel.to_string(),
+            }
+        } else {
+            trimmed_rel.trim_start_matches("./").to_string()
+        };
         let resolved: PathBuf = resolve_strict_mutable_workspace_file(workspace_root, &clean_rel)?;
         let dec: SandboxDecision = sandbox.check_path(&resolved, SandboxAccessKind::Write);
         if !dec.is_allowed() {

@@ -1288,6 +1288,197 @@ impl OpenUiCompileCtx {
                     children,
                 })
             }
+            "tabs" | "tabgroup" => {
+                let state_key: String = opts
+                    .get("state_key")
+                    .or_else(|| opts.get("key"))
+                    .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth))
+                    .unwrap_or_default();
+                let mut tabs: Vec<DynamicTabPane> = Vec::new();
+                if let Some(arg0) = args.first()
+                    && let Some(OpenUiExpr::Array(items)) = self.resolve_expr(arg0, depth)
+                {
+                    for item in items.iter() {
+                        match self.resolve_expr(item, depth + 1) {
+                            Some(OpenUiExpr::Call {
+                                name: tab_name,
+                                args: tab_args,
+                            }) if tab_name.eq_ignore_ascii_case("tab")
+                                || tab_name.eq_ignore_ascii_case("tabpane") =>
+                            {
+                                let label: String = tab_args
+                                    .first()
+                                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth + 2))
+                                    .unwrap_or_default();
+                                let children: Vec<EuvDynamicNode> = tab_args
+                                    .get(1)
+                                    .map(|a: &OpenUiExpr| self.compile_children(a, depth + 2))
+                                    .unwrap_or_default();
+                                tabs.push(DynamicTabPane::new(label, children));
+                            }
+                            Some(OpenUiExpr::Object(map)) => {
+                                let label: String = map
+                                    .get("label")
+                                    .or_else(|| map.get("title"))
+                                    .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth + 2))
+                                    .unwrap_or_default();
+                                let children: Vec<EuvDynamicNode> = map
+                                    .get("children")
+                                    .map(|v: &OpenUiExpr| self.compile_children(v, depth + 2))
+                                    .unwrap_or_default();
+                                tabs.push(DynamicTabPane::new(label, children));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some(EuvDynamicNode::Tabs { state_key, tabs })
+            }
+            "collapsible" | "accordion" | "disclosure" => {
+                let title: String = args
+                    .first()
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth))
+                    .unwrap_or_default();
+                let children: Vec<EuvDynamicNode> = args
+                    .get(1)
+                    .map(|a: &OpenUiExpr| self.compile_children(a, depth))
+                    .unwrap_or_default();
+                let default_open: bool = args
+                    .get(2)
+                    .and_then(|a: &OpenUiExpr| self.resolve_bool(a, depth))
+                    .or_else(|| {
+                        opts.get("default_open")
+                            .or_else(|| opts.get("open"))
+                            .and_then(|v: &OpenUiExpr| self.resolve_bool(v, depth))
+                    })
+                    .unwrap_or(false);
+                Some(EuvDynamicNode::Collapsible {
+                    title,
+                    default_open,
+                    children,
+                })
+            }
+            "if" | "when" | "cond" | "conditional" => {
+                let when_expr: String = args
+                    .first()
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth))
+                    .unwrap_or_default();
+                let then_nodes: Vec<EuvDynamicNode> = args
+                    .get(1)
+                    .map(|a: &OpenUiExpr| self.compile_children(a, depth))
+                    .unwrap_or_default();
+                let else_nodes: Vec<EuvDynamicNode> = args
+                    .get(2)
+                    .map(|a: &OpenUiExpr| self.compile_children(a, depth))
+                    .unwrap_or_default();
+                Some(EuvDynamicNode::Conditional {
+                    when_expr,
+                    then_nodes,
+                    else_nodes,
+                })
+            }
+            "repeat" | "each" | "list" | "foreach" => {
+                let items_key: String = args
+                    .first()
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth))
+                    .unwrap_or_default();
+                let template: EuvDynamicNode = args
+                    .get(1)
+                    .and_then(|a: &OpenUiExpr| self.compile_node(a, depth + 1))
+                    .unwrap_or_else(|| EuvDynamicNode::Text {
+                        id: String::new(),
+                        text: "{{item}}".to_string(),
+                        muted: false,
+                        monospace: false,
+                        on_click_action: String::new(),
+                    });
+                let item_var: String = opts
+                    .get("item_var")
+                    .or_else(|| opts.get("as"))
+                    .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth))
+                    .unwrap_or_else(|| DEFAULT_REPEAT_ITEM_VAR.to_string());
+                let index_var: String = opts
+                    .get("index_var")
+                    .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth))
+                    .unwrap_or_else(|| DEFAULT_REPEAT_INDEX_VAR.to_string());
+                let empty_text: String = opts
+                    .get("empty_text")
+                    .or_else(|| opts.get("empty"))
+                    .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth))
+                    .unwrap_or_default();
+                Some(EuvDynamicNode::Repeat {
+                    items_key,
+                    item_var,
+                    index_var,
+                    template: Box::new(template),
+                    empty_text,
+                })
+            }
+            "steps" | "stepper" => {
+                let items: Vec<String> = args
+                    .first()
+                    .and_then(|a: &OpenUiExpr| self.resolve_expr(a, depth))
+                    .and_then(|e: OpenUiExpr| match e {
+                        OpenUiExpr::Array(vals) => Some(
+                            vals.iter()
+                                .filter_map(|v: &OpenUiExpr| self.resolve_string(v, depth + 1))
+                                .collect(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let active_expr: String = args
+                    .get(1)
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth))
+                    .or_else(|| {
+                        opts.get("active")
+                            .or_else(|| opts.get("active_expr"))
+                            .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth))
+                    })
+                    .unwrap_or_else(|| "0".to_string());
+                Some(EuvDynamicNode::Steps { items, active_expr })
+            }
+            "viewport3d" | "scene3d" | "model3d" => {
+                let title: String = args
+                    .first()
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth))
+                    .unwrap_or_default();
+                let shape_str: String = args
+                    .get(1)
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth))
+                    .or_else(|| {
+                        opts.get("shape")
+                            .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth))
+                    })
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let shape: Dynamic3dShape = match shape_str.as_str() {
+                    "octahedron" => Dynamic3dShape::Octahedron,
+                    "sphere" => Dynamic3dShape::Sphere,
+                    "torus" => Dynamic3dShape::Torus,
+                    "pyramid" => Dynamic3dShape::Pyramid,
+                    _ => Dynamic3dShape::Cube,
+                };
+                let accent_hex: String = args
+                    .get(2)
+                    .and_then(|a: &OpenUiExpr| self.resolve_string(a, depth))
+                    .or_else(|| {
+                        opts.get("accent")
+                            .or_else(|| opts.get("color"))
+                            .and_then(|v: &OpenUiExpr| self.resolve_string(v, depth))
+                    })
+                    .unwrap_or_default();
+                let auto_rotate: bool = opts
+                    .get("auto_rotate")
+                    .and_then(|v: &OpenUiExpr| self.resolve_bool(v, depth))
+                    .unwrap_or(true);
+                Some(EuvDynamicNode::Viewport3d {
+                    title,
+                    shape,
+                    accent_hex,
+                    auto_rotate,
+                })
+            }
             _ => {
                 let fallback_text: String = args
                     .first()
@@ -1300,6 +1491,256 @@ impl OpenUiCompileCtx {
                     monospace: false,
                     on_click_action: String::new(),
                 })
+            }
+        }
+    }
+}
+
+/// Incremental O(delta) streaming OpenUI-Lang parser retaining hoisted bindings and the last valid compiled UI block across transient streaming tokens.
+impl OpenUiStreamParser {
+    /// Creates an empty incremental [`OpenUiStreamParser`].
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Fresh parser state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resets all accumulated bytes, bindings, and cached blocks.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Returns the total accumulated UTF-8 bytes already ingested.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Consumed byte offset.
+    #[must_use]
+    pub fn consumed_bytes(&self) -> usize {
+        let Self { consumed_bytes, .. } = self;
+        *consumed_bytes
+    }
+
+    /// Returns the most recent valid compiled [`DynamicUiBlock`] preserved across transient mid-stream errors.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DynamicUiBlock>` - Cached valid block if at least one compiled cleanly.
+    #[must_use]
+    pub fn last_valid_block(&self) -> Option<&DynamicUiBlock> {
+        let Self {
+            last_valid_block, ..
+        } = self;
+        last_valid_block.as_ref()
+    }
+
+    /// Ingests one complete logical line into the incremental delimiter tracker and commits any balanced statement directly into `self.program`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single `\n`-free line of OpenUI-Lang source.
+    fn ingest_line(&mut self, raw_line: &str) {
+        let line: &str = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed: &str = line.trim();
+        let Self {
+            cur_stmt,
+            delim_stack,
+            in_triple_quote,
+            in_quote,
+            escaped,
+            program,
+            ..
+        } = self;
+        if !*in_triple_quote
+            && cur_stmt.is_empty()
+            && (trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#'))
+        {
+            return;
+        }
+        if !cur_stmt.is_empty() {
+            if *in_triple_quote {
+                cur_stmt.push('\n');
+            } else {
+                cur_stmt.push(' ');
+            }
+        }
+        let line_slice: &str = if *in_triple_quote { line } else { trimmed };
+        cur_stmt.push_str(line_slice);
+        let bytes: &[u8] = line_slice.as_bytes();
+        let mut idx: usize = 0;
+        while idx < bytes.len() {
+            let b: u8 = bytes[idx];
+            if *in_triple_quote {
+                if bytes[idx..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+                    *in_triple_quote = false;
+                    idx += 3;
+                    continue;
+                }
+                idx += 1;
+                continue;
+            }
+            if let Some(q) = *in_quote {
+                if *escaped {
+                    *escaped = false;
+                } else if b == b'\\' {
+                    *escaped = true;
+                } else if b == q as u8 {
+                    *in_quote = None;
+                }
+                idx += 1;
+                continue;
+            }
+            if b == b'/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'/' {
+                break;
+            }
+            if bytes[idx..].starts_with(OPENUI_TRIPLE_QUOTE_BYTES) {
+                *in_triple_quote = true;
+                idx += 3;
+                continue;
+            }
+            match b {
+                b'"' | b'\'' => *in_quote = Some(b as char),
+                b'(' => delim_stack.push(')'),
+                b'[' => delim_stack.push(']'),
+                b'{' => delim_stack.push('}'),
+                b')' | b']' | b'}' => {
+                    let _: Option<char> = delim_stack.pop();
+                }
+                _ => {}
+            }
+            idx += 1;
+        }
+        if !*in_triple_quote && in_quote.is_none() && delim_stack.is_empty() {
+            let stmt: String = cur_stmt.trim().to_string();
+            cur_stmt.clear();
+            if !stmt.is_empty() {
+                ingest_openui_statement(&stmt, true, program);
+            }
+        }
+    }
+
+    /// Appends a newly streamed text delta in O(delta) time without re-scanning earlier completed lines.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Newly appended OpenUI-Lang source fragment.
+    pub fn push_chunk(&mut self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        let completed_lines: Vec<String> = {
+            let Self {
+                consumed_bytes,
+                pending_line,
+                ..
+            } = self;
+            *consumed_bytes = consumed_bytes.saturating_add(chunk.len());
+            let mut lines: Vec<String> = Vec::new();
+            let mut start: usize = 0;
+            for (pos, ch) in chunk.char_indices() {
+                if ch == '\n' {
+                    pending_line.push_str(&chunk[start..pos]);
+                    lines.push(take(pending_line));
+                    start = pos + 1;
+                }
+            }
+            pending_line.push_str(&chunk[start..]);
+            lines
+        };
+        for line in completed_lines {
+            self.ingest_line(&line);
+        }
+    }
+
+    /// Feeds an accumulated OpenUI-Lang buffer, scanning only the newly appended suffix when `full_raw` extends the previous length.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full accumulated OpenUI-Lang buffer.
+    pub fn feed_accumulated(&mut self, full_raw: &str) {
+        let already: usize = self.consumed_bytes();
+        if full_raw.len() < already || !full_raw.is_char_boundary(already) {
+            self.reset();
+            self.push_chunk(full_raw);
+            return;
+        }
+        if full_raw.len() > already {
+            self.push_chunk(&full_raw[already..]);
+        }
+    }
+
+    /// Compiles the incrementally accumulated program into a live [`DynamicUiBlock`], salvaging any incomplete trailing statement mid-stream and falling back to `last_valid_block` on transient stream errors.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` when the stream has finalized (no further chunks will arrive).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<DynamicUiBlock, String>` - Valid compiled UI block or compile error if no valid block has ever compiled.
+    pub fn compile_live(&mut self, is_final: bool) -> Result<DynamicUiBlock, String> {
+        if is_final {
+            let tail_line: String = {
+                let Self { pending_line, .. } = self;
+                take(pending_line)
+            };
+            if !tail_line.is_empty() {
+                self.ingest_line(&tail_line);
+            }
+        }
+        let mut effective: OpenUiProgram = {
+            let Self { program, .. } = self;
+            program.clone()
+        };
+        let mut tail_buf: String = {
+            let Self { cur_stmt, .. } = self;
+            cur_stmt.clone()
+        };
+        if !is_final {
+            let Self {
+                pending_line,
+                in_triple_quote,
+                ..
+            } = self;
+            let p: &str = pending_line.strip_suffix('\r').unwrap_or(pending_line);
+            if !p.trim().is_empty() {
+                if !tail_buf.is_empty() {
+                    if *in_triple_quote {
+                        tail_buf.push('\n');
+                    } else {
+                        tail_buf.push(' ');
+                    }
+                }
+                tail_buf.push_str(if *in_triple_quote { p } else { p.trim() });
+            }
+        }
+        if !tail_buf.trim().is_empty() {
+            if let Some(salvaged) = salvage_streaming_openui_statement(&tail_buf) {
+                ingest_openui_statement(&salvaged, !is_final, &mut effective);
+            } else {
+                ingest_openui_statement(tail_buf.trim(), !is_final, &mut effective);
+            }
+        }
+        match compile_openui_program_to_block(&effective, !is_final) {
+            Ok(block) => {
+                let Self {
+                    last_valid_block, ..
+                } = self;
+                *last_valid_block = Some(block.clone());
+                Ok(block)
+            }
+            Err(err) => {
+                let Self {
+                    last_valid_block, ..
+                } = self;
+                if let Some(prev) = last_valid_block.as_ref() {
+                    Ok(prev.clone())
+                } else {
+                    Err(err)
+                }
             }
         }
     }

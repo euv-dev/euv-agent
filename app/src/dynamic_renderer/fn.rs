@@ -1976,7 +1976,41 @@ pub(crate) fn execute_dynamic_logic_ops_full(
                             });
                         state.register_dynamic_fetch(rx, cb);
                     }
-                    #[cfg(target_arch = "wasm32")]
+                    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+                    {
+                        let target_owned: String = target_key;
+                        let app_sig_cb: Signal<BTreeMap<String, Value>> = app_state_sig;
+                        let toast_cb: Signal<String> = toast_sig;
+                        let st_cb: AgentClientState = state.clone();
+                        let app_id_cb: String = app_id.to_string();
+                        let app_title_cb: String = app_title.to_string();
+                        web_fetch_dynamic_ui_http_get(url, move |res: Result<String, String>| {
+                            match res {
+                                Ok(body_text) => {
+                                    let parsed_val: Value = from_str::<Value>(body_text.trim())
+                                        .unwrap_or(Value::String(body_text));
+                                    let mut latest: BTreeMap<String, Value> =
+                                        app_sig_cb.get_untracked();
+                                    let _: Option<Value> =
+                                        latest.insert(target_owned.clone(), parsed_val);
+                                    if !app_id_cb.trim().is_empty() {
+                                        st_cb.sync_dynamic_app_state(
+                                            &app_id_cb,
+                                            &app_title_cb,
+                                            latest.clone(),
+                                        );
+                                    }
+                                    let _: bool = app_sig_cb.set(latest);
+                                }
+                                Err(err_msg) => {
+                                    let err_prefix: &str =
+                                        t(exec_loc, I18N_KEY_DYN_ERR_LOGIC_PREFIX);
+                                    let _: bool = toast_cb.set(format!("{err_prefix}: {err_msg}"));
+                                }
+                            }
+                        });
+                    }
+                    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
                     {
                         let _: String = target_key;
                         let _: bool = toast_sig
@@ -2006,6 +2040,7 @@ pub(crate) fn execute_dynamic_logic_ops_full(
     if let Some(err_msg) = report.try_get_error() {
         let err_prefix: &str = t(exec_loc, I18N_KEY_DYN_ERR_LOGIC_PREFIX);
         let _: bool = toast_sig.set(format!("{err_prefix}: {err_msg}"));
+        return;
     }
     let next_map: BTreeMap<String, Value> = report.get_state().clone();
     if reset_triggered || next_map != start_map {
@@ -2286,7 +2321,13 @@ pub(crate) fn render_live_euv_app(
     let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
-    let app_state_sig: Signal<BTreeMap<String, Value>> = Signal::new(initial_state.clone());
+    let clean_app_id: String = if app_id.trim().is_empty() {
+        DEFAULT_LIVE_APP_ID.to_string()
+    } else {
+        app_id.trim().to_string()
+    };
+    let app_state_sig: Signal<BTreeMap<String, Value>> =
+        state.dynamic_app_state_signal(&clean_app_id, initial_state);
     let init_state_rc: Rc<BTreeMap<String, Value>> = Rc::new(initial_state.clone());
     let empty_locals: Rc<BTreeMap<String, Value>> = Rc::new(BTreeMap::new());
     let toast_sig: Signal<String> = Signal::new(String::new());
@@ -2296,11 +2337,6 @@ pub(crate) fn render_live_euv_app(
         t(app_loc, I18N_KEY_DYN_BADGE_LIVE_EUV_APP).to_string()
     } else {
         title.trim().to_string()
-    };
-    let clean_app_id: String = if app_id.trim().is_empty() {
-        DEFAULT_LIVE_APP_ID.to_string()
-    } else {
-        app_id.trim().to_string()
     };
     state.register_dynamic_app(&clean_app_id, &display_title, initial_state, handlers);
     let app_meta_rc: Rc<(String, String)> = Rc::new((clean_app_id.clone(), display_title.clone()));
@@ -4038,8 +4074,9 @@ fn mount_euv_dynamic_node(
                         }
                     }];
                 }
-                let mut rows: Vec<NodeId> = Vec::with_capacity(items_slice.len());
-                for (idx, item_val) in items_slice.into_iter().enumerate() {
+                let capped_len: usize = items_slice.len().min(MAX_DYNAMIC_REPEAT_ITEMS);
+                let mut rows: Vec<NodeId> = Vec::with_capacity(capped_len);
+                for (idx, item_val) in items_slice.into_iter().take(capped_len).enumerate() {
                     let mut row_locals: BTreeMap<String, Value> = (*parent_locals).clone();
                     let _: Option<Value> = row_locals.insert(item_v.clone(), item_val);
                     let _: Option<Value> =
@@ -4349,6 +4386,12 @@ fn mount_euv_dynamic_node(
                 Layout::Overflow(Overflow::Hidden)
                 Flex::Shrink(FlexFactor::One)
             };
+            let compiled_draw_script: Option<CompiledScript> =
+                if draw_script_owned.trim().is_empty() {
+                    None
+                } else {
+                    DynamicScriptVm::compile(&draw_script_owned).ok()
+                };
             let painter = move |bounds: Rect, dl: &mut DisplayList| {
                 let lp: ThemePalette = UiThemeState::live_tokens_untracked(live_tok).get_palette();
                 let merged: BTreeMap<String, Value> =
@@ -4359,9 +4402,9 @@ fn mount_euv_dynamic_node(
                 let bh: f32 = bounds.get_height().max(1.0);
                 dl.push(DrawCommand::PushClip(bounds));
                 let mut frame_cmds: Vec<DynamicCanvas2dCommand> = cmds_owned.clone();
-                if !draw_script_owned.trim().is_empty()
+                if let Some(compiled) = compiled_draw_script.as_ref()
                     && let Ok(script_cmds) =
-                        DynamicScriptVm::render_canvas(&draw_script_owned, &merged, (bw, bh))
+                        DynamicScriptVm::render_canvas_compiled(compiled, &merged, (bw, bh))
                 {
                     frame_cmds.extend(script_cmds);
                 }

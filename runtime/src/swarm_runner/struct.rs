@@ -27,6 +27,10 @@ pub(crate) struct AsyncSubAgentSchedulerInner {
     pub(crate) active_handoff_keys: HashSet<String>,
     /// Reference count of active foreground reviews preventing premature task closure.
     pub(crate) active_foreground_reviews: usize,
+    /// `true` while the human user is actively typing in the composer; defers background flushes to avoid stealing focus.
+    pub(crate) user_typing: bool,
+    /// `true` while context compaction is running; parks arriving background events until idle.
+    pub(crate) compacting: bool,
 }
 
 /// Lock-free-reader asynchronous sub-agent scheduler backed by `tokio::sync::RwLock`, `Notify`, and `Semaphore` (zero `std::sync::Mutex`).

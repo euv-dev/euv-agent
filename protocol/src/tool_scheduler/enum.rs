@@ -1,7 +1,7 @@
 use super::*;
 
 /// High-level scheduling posture of a single agent or MCP tool invocation.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolConcurrencyMode {
     /// Side-effect-free read eligible to run concurrently with other reads and disjoint writes.
@@ -14,7 +14,7 @@ pub enum ToolConcurrencyMode {
 }
 
 /// Access mode requested by a tool call against a specific [`ToolResourceKey`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceAccessKind {
     /// Shared non-mutating access (compatible with other `SharedRead` locks on the same key).
@@ -24,7 +24,7 @@ pub enum ResourceAccessKind {
 }
 
 /// Canonical resource domain used for deterministic hazard detection (RAW / WAR / WAW) across built-in and MCP tools.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "kind", content = "key", rename_all = "snake_case")]
 pub enum ToolResourceKey {
     /// Canonical normalized workspace file path (e.g. `src/main.rs`).

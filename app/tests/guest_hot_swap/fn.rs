@@ -652,3 +652,44 @@ fn agent_guest_app_and_boot_platform_edge_branches_full_coverage() {
     assert_eq!(unmounted.restore_state(unmounted_env), Ok(()));
     ThemeTokens::set_reduced_motion(false);
 }
+
+#[test]
+fn guest_updater_sync_channel_propagates_live_progress_to_agent_state() {
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(960.0)
+        .set_viewport_height(640.0)
+        .set_scale_factor(1.0);
+    let mut guest: AgentGuestApp = AgentGuestApp::init(init);
+    let mut snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap
+        .set_current_version("0.10.0".to_string())
+        .set_phase(ReleaseUpdatePhase::Downloading)
+        .set_asset_name("euv-agent-web-wasm.tar.gz".to_string())
+        .set_downloaded_bytes(512_000)
+        .set_total_bytes(1_024_000);
+    let sync_state: GuestUpdaterSyncState =
+        GuestUpdaterSyncState::new(snap.clone(), HotUpdateLiveStatus::default());
+    let payload: Vec<u8> = sync_state.encode_json().expect("encode guest updater sync");
+    let _: &mut AgentGuestApp = guest.set_dirty(false);
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_UPDATER_SYNC.to_string(),
+        payload,
+    });
+    assert!(guest.get_dirty());
+    let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+    let synced: ReleaseUpdateSnapshot = st.get_release_update_snapshot().get_untracked();
+    assert_eq!(synced.get_phase(), ReleaseUpdatePhase::Downloading);
+    assert_eq!(synced.get_downloaded_bytes(), 512_000);
+    assert_eq!(synced.get_total_bytes(), 1_024_000);
+    assert_eq!(
+        synced.get_asset_name().as_str(),
+        "euv-agent-web-wasm.tar.gz"
+    );
+    let rebuilt: GuestUpdaterSyncState = st.build_guest_updater_sync_state();
+    assert_eq!(
+        rebuilt.get_release_snapshot().get_downloaded_bytes(),
+        512_000
+    );
+    assert_eq!(rebuilt.get_release_snapshot().get_total_bytes(), 1_024_000);
+}

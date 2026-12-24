@@ -31,15 +31,21 @@ fn orchestrator_validation_cycles_missing_deps_duplicates_and_guardrails() {
         Err(WorkflowValidationError::DuplicateNode("a".to_string()))
     );
     let mut self_dep: WorkflowGraph = WorkflowGraph::new("wf-self".to_string(), "Self".to_string());
-    let _: &mut WorkflowGraph =
-        self_dep.add_node(text_node("a").with_dependencies(vec!["a".to_string()]));
+    let _: &mut WorkflowGraph = self_dep.add_node({
+        let mut item_val: WorkflowNode = text_node("a");
+        let _: &mut WorkflowNode = item_val.set_dependencies(vec!["a".to_string()]);
+        item_val
+    });
     assert_eq!(
         self_dep.validate(&limits),
         Err(WorkflowValidationError::SelfDependency("a".to_string()))
     );
     let mut missing: WorkflowGraph = WorkflowGraph::new("wf-miss".to_string(), "Miss".to_string());
-    let _: &mut WorkflowGraph =
-        missing.add_node(text_node("b").with_dependencies(vec!["ghost".to_string()]));
+    let _: &mut WorkflowGraph = missing.add_node({
+        let mut item_val: WorkflowNode = text_node("b");
+        let _: &mut WorkflowNode = item_val.set_dependencies(vec!["ghost".to_string()]);
+        item_val
+    });
     assert_eq!(
         missing.validate(&limits),
         Err(WorkflowValidationError::MissingDependency {
@@ -48,8 +54,11 @@ fn orchestrator_validation_cycles_missing_deps_duplicates_and_guardrails() {
         })
     );
     let mut missing_fb: WorkflowGraph = WorkflowGraph::new("wf-fb".to_string(), "Fb".to_string());
-    let _: &mut WorkflowGraph =
-        missing_fb.add_node(text_node("a").with_fallback("nope".to_string()));
+    let _: &mut WorkflowGraph = missing_fb.add_node({
+        let mut item_val: WorkflowNode = text_node("a");
+        let _: &mut WorkflowNode = item_val.set_fallback_node_id(Some("nope".to_string()));
+        item_val
+    });
     assert_eq!(
         missing_fb.validate(&limits),
         Err(WorkflowValidationError::MissingFallback {
@@ -59,9 +68,21 @@ fn orchestrator_validation_cycles_missing_deps_duplicates_and_guardrails() {
     );
     let mut cyc: WorkflowGraph = WorkflowGraph::new("wf-cyc".to_string(), "Cycle".to_string());
     let _: &mut WorkflowGraph = cyc
-        .add_node(text_node("a").with_dependencies(vec!["c".to_string()]))
-        .add_node(text_node("b").with_dependencies(vec!["a".to_string()]))
-        .add_node(text_node("c").with_dependencies(vec!["b".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("a");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["c".to_string()]);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("b");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["a".to_string()]);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("c");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["b".to_string()]);
+            item_val
+        });
     let cyc_err: WorkflowValidationError = cyc.validate(&limits).unwrap_err();
     match cyc_err {
         WorkflowValidationError::CycleDetected(ref path) => {
@@ -80,8 +101,16 @@ fn orchestrator_validation_cycles_missing_deps_duplicates_and_guardrails() {
     let mut deep: WorkflowGraph = WorkflowGraph::new("wf-deep".to_string(), "Deep".to_string());
     let _: &mut WorkflowGraph = deep
         .add_node(text_node("n1"))
-        .add_node(text_node("n2").with_dependencies(vec!["n1".to_string()]))
-        .add_node(text_node("n3").with_dependencies(vec!["n2".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("n2");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["n1".to_string()]);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("n3");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["n2".to_string()]);
+            item_val
+        });
     let mut tight_depth: WorkflowLimits = WorkflowLimits::default();
     let _: &mut WorkflowLimits = tight_depth.set_max_depth(2);
     assert_eq!(
@@ -91,8 +120,16 @@ fn orchestrator_validation_cycles_missing_deps_duplicates_and_guardrails() {
     let mut wide: WorkflowGraph = WorkflowGraph::new("wf-wide".to_string(), "Wide".to_string());
     let _: &mut WorkflowGraph = wide
         .add_node(text_node("root"))
-        .add_node(text_node("c1").with_dependencies(vec!["root".to_string()]))
-        .add_node(text_node("c2").with_dependencies(vec!["root".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("c1");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["root".to_string()]);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("c2");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["root".to_string()]);
+            item_val
+        });
     let mut tight_fan: WorkflowLimits = WorkflowLimits::default();
     let _: &mut WorkflowLimits = tight_fan.set_max_fan_out(1);
     assert_eq!(
@@ -110,26 +147,33 @@ fn orchestrator_parallel_fan_out_fan_in_priority_and_lane_cap() {
     let mut graph: WorkflowGraph = WorkflowGraph::new("wf-dag".to_string(), "DAG".to_string());
     let _: &mut WorkflowGraph = graph
         .add_node(text_node("root"))
-        .add_node(
-            text_node("low")
-                .with_dependencies(vec!["root".to_string()])
-                .with_priority(1),
-        )
-        .add_node(
-            text_node("high")
-                .with_dependencies(vec!["root".to_string()])
-                .with_priority(10),
-        )
-        .add_node(
-            text_node("mid")
-                .with_dependencies(vec!["root".to_string()])
-                .with_priority(5),
-        )
-        .add_node(text_node("join").with_dependencies(vec![
-            "low".to_string(),
-            "high".to_string(),
-            "mid".to_string(),
-        ]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("low");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["root".to_string()]);
+            let _: &mut WorkflowNode = item_val.set_priority(1);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("high");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["root".to_string()]);
+            let _: &mut WorkflowNode = item_val.set_priority(10);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("mid");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["root".to_string()]);
+            let _: &mut WorkflowNode = item_val.set_priority(5);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("join");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec![
+                "low".to_string(),
+                "high".to_string(),
+                "mid".to_string(),
+            ]);
+            item_val
+        });
     let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let order_cb: Arc<Mutex<Vec<String>>> = Arc::clone(&order);
     let exec: SharedWorkflowExecutor =
@@ -176,11 +220,17 @@ fn orchestrator_parallel_fan_out_fan_in_priority_and_lane_cap() {
     let mut lane_graph: WorkflowGraph =
         WorkflowGraph::new("wf-lane".to_string(), "Lane".to_string());
     for idx in 0..4usize {
-        let _: &mut WorkflowGraph =
-            lane_graph.add_node(text_node(&format!("gpu-{idx}")).with_lane("gpu".to_string()));
+        let _: &mut WorkflowGraph = lane_graph.add_node({
+            let mut item_val: WorkflowNode = text_node(&format!("gpu-{idx}"));
+            let _: &mut WorkflowNode = item_val.set_lane("gpu".to_string());
+            item_val
+        });
     }
-    let _: &mut WorkflowGraph =
-        lane_graph.add_node(text_node("cpu-0").with_lane("cpu".to_string()));
+    let _: &mut WorkflowGraph = lane_graph.add_node({
+        let mut item_val: WorkflowNode = text_node("cpu-0");
+        let _: &mut WorkflowNode = item_val.set_lane("cpu".to_string());
+        item_val
+    });
     let gpu_active: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let gpu_peak: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let total_active: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
@@ -243,26 +293,46 @@ fn orchestrator_retry_backoff_conditions_and_fallback() {
     assert!(WorkflowCondition::parse_expr("bogus:expr").is_err());
     let mut graph: WorkflowGraph = WorkflowGraph::new("wf-retry".to_string(), "Retry".to_string());
     let _: &mut WorkflowGraph = graph
-        .add_node(text_node("flaky").with_retry(WorkflowRetryPolicy::exponential(2, 10, 20, 0)))
-        .add_node(
-            text_node("skipped_cond")
-                .with_dependencies(vec!["flaky".to_string()])
-                .with_condition(WorkflowCondition::DepOutputContains {
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("flaky");
+            let _: &mut WorkflowNode =
+                item_val.set_retry(WorkflowRetryPolicy::exponential(2, 10, 20, 0));
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("skipped_cond");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["flaky".to_string()]);
+            let _: &mut WorkflowNode =
+                item_val.set_condition(WorkflowCondition::DepOutputContains {
                     node_id: "flaky".to_string(),
                     needle: "NEVER_PRESENT".to_string(),
-                }),
-        )
-        .add_node(
-            text_node("flag_ran")
-                .with_dependencies(vec!["flaky".to_string()])
-                .with_condition(WorkflowCondition::ContextFlag("ready".to_string())),
-        )
-        .add_node(text_node("primary").with_fallback("fallback".to_string()))
+                });
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("flag_ran");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["flaky".to_string()]);
+            let _: &mut WorkflowNode =
+                item_val.set_condition(WorkflowCondition::ContextFlag("ready".to_string()));
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("primary");
+            let _: &mut WorkflowNode = item_val.set_fallback_node_id(Some("fallback".to_string()));
+            item_val
+        })
         .add_node(text_node("fallback"))
-        .add_node(
-            text_node("soft_fail").with_failure_policy(WorkflowFailurePolicy::ContinueOnError),
-        )
-        .add_node(text_node("after_soft").with_dependencies(vec!["soft_fail".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("soft_fail");
+            let _: &mut WorkflowNode =
+                item_val.set_failure_policy(WorkflowFailurePolicy::ContinueOnError);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("after_soft");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["soft_fail".to_string()]);
+            item_val
+        });
     let flaky_hits: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
     let fh: Arc<AtomicU64> = Arc::clone(&flaky_hits);
     let exec: SharedWorkflowExecutor =
@@ -333,22 +403,39 @@ fn orchestrator_retry_backoff_conditions_and_fallback() {
 #[test]
 fn orchestrator_dynamic_expansion_and_cycle_rejection() {
     let mut graph: WorkflowGraph = WorkflowGraph::new("wf-exp".to_string(), "Expand".to_string());
-    let _: &mut WorkflowGraph = graph
-        .add_node(text_node("plan"))
-        .add_node(text_node("summarize").with_dependencies(vec!["plan".to_string()]));
+    let _: &mut WorkflowGraph = graph.add_node(text_node("plan")).add_node({
+        let mut item_val: WorkflowNode = text_node("summarize");
+        let _: &mut WorkflowNode = item_val.set_dependencies(vec!["plan".to_string()]);
+        item_val
+    });
     let exec: SharedWorkflowExecutor =
         WorkflowSyncFnExecutor::shared(|ctx: WorkflowExecutionContext| {
             if ctx.get_node().get_id() == "plan" {
                 let mut exp: WorkflowExpansion = WorkflowExpansion::default();
                 let _: &mut WorkflowExpansion = exp.set_nodes(vec![
-                    text_node("sub-1").with_dependencies(vec!["plan".to_string()]),
-                    text_node("sub-2").with_dependencies(vec!["plan".to_string()]),
+                    {
+                        let mut item_val: WorkflowNode = text_node("sub-1");
+                        let _: &mut WorkflowNode =
+                            item_val.set_dependencies(vec!["plan".to_string()]);
+                        item_val
+                    },
+                    {
+                        let mut item_val: WorkflowNode = text_node("sub-2");
+                        let _: &mut WorkflowNode =
+                            item_val.set_dependencies(vec!["plan".to_string()]);
+                        item_val
+                    },
                 ]);
                 let _: &mut WorkflowExpansion = exp.set_edges(vec![
                     WorkflowEdge::new("sub-1".to_string(), "summarize".to_string()),
                     WorkflowEdge::new("sub-2".to_string(), "summarize".to_string()),
                 ]);
-                return Ok(WorkflowNodeOutput::text("planned".to_string()).with_expansion(exp));
+                return Ok({
+                    let mut item_val: WorkflowNodeOutput =
+                        WorkflowNodeOutput::text("planned".to_string());
+                    let _: &mut WorkflowNodeOutput = item_val.set_expansion(exp);
+                    item_val
+                });
             }
             if ctx.get_node().get_id() == "summarize" {
                 let s1: String = ctx
@@ -387,10 +474,22 @@ fn orchestrator_dynamic_expansion_and_cycle_rejection() {
         WorkflowSyncFnExecutor::shared(|_: WorkflowExecutionContext| {
             let mut exp: WorkflowExpansion = WorkflowExpansion::default();
             let _: &mut WorkflowExpansion = exp.set_nodes(vec![
-                text_node("x").with_dependencies(vec!["y".to_string()]),
-                text_node("y").with_dependencies(vec!["x".to_string()]),
+                {
+                    let mut item_val: WorkflowNode = text_node("x");
+                    let _: &mut WorkflowNode = item_val.set_dependencies(vec!["y".to_string()]);
+                    item_val
+                },
+                {
+                    let mut item_val: WorkflowNode = text_node("y");
+                    let _: &mut WorkflowNode = item_val.set_dependencies(vec!["x".to_string()]);
+                    item_val
+                },
             ]);
-            Ok(WorkflowNodeOutput::text("ok".to_string()).with_expansion(exp))
+            Ok({
+                let mut item_val: WorkflowNodeOutput = WorkflowNodeOutput::text("ok".to_string());
+                let _: &mut WorkflowNodeOutput = item_val.set_expansion(exp);
+                item_val
+            })
         });
     let bad_engine: WorkflowEngine =
         WorkflowEngine::new(bad_graph, WorkflowSchedulerConfig::default()).unwrap();
@@ -407,8 +506,16 @@ fn orchestrator_dynamic_expansion_and_cycle_rejection() {
 fn orchestrator_timeout_cancellation_and_pause_resume() {
     let mut t_graph: WorkflowGraph = WorkflowGraph::new("wf-to".to_string(), "Timeout".to_string());
     let _: &mut WorkflowGraph = t_graph
-        .add_node(text_node("slow").with_timeout_ms(80))
-        .add_node(text_node("after").with_dependencies(vec!["slow".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("slow");
+            let _: &mut WorkflowNode = item_val.set_timeout_ms(Some(80));
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("after");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["slow".to_string()]);
+            item_val
+        });
     let async_exec: SharedWorkflowExecutor =
         WorkflowAsyncFnExecutor::shared(|ctx: WorkflowExecutionContext| {
             Box::pin(async move {
@@ -443,8 +550,16 @@ fn orchestrator_timeout_cancellation_and_pause_resume() {
         WorkflowGraph::new("wf-cancel".to_string(), "Cancel".to_string());
     let _: &mut WorkflowGraph = c_graph
         .add_node(text_node("a"))
-        .add_node(text_node("b").with_dependencies(vec!["a".to_string()]))
-        .add_node(text_node("c").with_dependencies(vec!["b".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("b");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["a".to_string()]);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("c");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["b".to_string()]);
+            item_val
+        });
     let c_engine: WorkflowEngine =
         WorkflowEngine::new(c_graph, WorkflowSchedulerConfig::default()).unwrap();
     assert!(c_engine.cancel_node("b"));
@@ -458,9 +573,11 @@ fn orchestrator_timeout_cancellation_and_pause_resume() {
     );
     let mut p_graph: WorkflowGraph =
         WorkflowGraph::new("wf-pause".to_string(), "Pause".to_string());
-    let _: &mut WorkflowGraph = p_graph
-        .add_node(text_node("step1"))
-        .add_node(text_node("step2").with_dependencies(vec!["step1".to_string()]));
+    let _: &mut WorkflowGraph = p_graph.add_node(text_node("step1")).add_node({
+        let mut item_val: WorkflowNode = text_node("step2");
+        let _: &mut WorkflowNode = item_val.set_dependencies(vec!["step1".to_string()]);
+        item_val
+    });
     let p_engine: WorkflowEngine = WorkflowEngine::new(
         p_graph,
         WorkflowSchedulerConfig::default().with_global_concurrency(1),
@@ -514,8 +631,16 @@ fn orchestrator_checkpoint_and_restore_round_trip() {
         WorkflowGraph::new("wf-ckpt".to_string(), "Checkpoint".to_string());
     let _: &mut WorkflowGraph = graph
         .add_node(text_node("s1"))
-        .add_node(text_node("s2").with_dependencies(vec!["s1".to_string()]))
-        .add_node(text_node("s3").with_dependencies(vec!["s2".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("s2");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["s1".to_string()]);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("s3");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["s2".to_string()]);
+            item_val
+        });
     let engine: WorkflowEngine = WorkflowEngine::new(
         graph,
         WorkflowSchedulerConfig::default().with_global_concurrency(1),
@@ -620,24 +745,36 @@ fn orchestrator_conditions_abort_panics_edges_and_labels() {
     }
     let mut g: WorkflowGraph = WorkflowGraph::new("wf-conds".to_string(), "Conds".to_string());
     let _: &mut WorkflowGraph = g
-        .add_node(text_node("a").with_fallback("unused_fb".to_string()))
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("a");
+            let _: &mut WorkflowNode = item_val.set_fallback_node_id(Some("unused_fb".to_string()));
+            item_val
+        })
         .add_node(text_node("unused_fb"))
-        .add_node(text_node("never_n").with_condition(WorkflowCondition::Never))
-        .add_node(text_node("b").with_condition(WorkflowCondition::All(vec![
-            WorkflowCondition::AllDepsSucceeded,
-            WorkflowCondition::AnyDepSucceeded,
-            WorkflowCondition::DepSucceeded("a".to_string()),
-            WorkflowCondition::DepOutputEquals {
-                node_id: "a".to_string(),
-                expected: "ok".to_string(),
-            },
-            WorkflowCondition::DepJsonEquals {
-                node_id: "a".to_string(),
-                key: "code".to_string(),
-                expected: json!(200),
-            },
-            WorkflowCondition::Any(vec![WorkflowCondition::DepSucceeded("a".to_string())]),
-        ])))
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("never_n");
+            let _: &mut WorkflowNode = item_val.set_condition(WorkflowCondition::Never);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("b");
+            let _: &mut WorkflowNode = item_val.set_condition(WorkflowCondition::All(vec![
+                WorkflowCondition::AllDepsSucceeded,
+                WorkflowCondition::AnyDepSucceeded,
+                WorkflowCondition::DepSucceeded("a".to_string()),
+                WorkflowCondition::DepOutputEquals {
+                    node_id: "a".to_string(),
+                    expected: "ok".to_string(),
+                },
+                WorkflowCondition::DepJsonEquals {
+                    node_id: "a".to_string(),
+                    key: "code".to_string(),
+                    expected: json!(200),
+                },
+                WorkflowCondition::Any(vec![WorkflowCondition::DepSucceeded("a".to_string())]),
+            ]));
+            item_val
+        })
         .add_node(text_node("panic_n"));
     g.add_edge("a".to_string(), "b".to_string()).unwrap();
     assert!(g.add_edge("a".to_string(), "a".to_string()).is_err());
@@ -653,10 +790,11 @@ fn orchestrator_conditions_abort_panics_edges_and_labels() {
                 other => Ok(WorkflowNodeOutput::text(other.to_string())),
             }
         });
-    let engine: WorkflowEngine = WorkflowEngine::new(
-        g,
-        WorkflowSchedulerConfig::default().with_limits(WorkflowLimits::default()),
-    )
+    let engine: WorkflowEngine = WorkflowEngine::new(g, {
+        let mut item_val: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default();
+        let _: &mut WorkflowSchedulerConfig = item_val.set_limits(WorkflowLimits::default());
+        item_val
+    })
     .unwrap();
     let snap: WorkflowSnapshot = engine.run_blocking(exec);
     assert_eq!(snap.get_status(), WorkflowStatus::Failed);
@@ -688,8 +826,17 @@ fn orchestrator_conditions_abort_panics_edges_and_labels() {
     let mut abort_g: WorkflowGraph =
         WorkflowGraph::new("wf-abort".to_string(), "Abort".to_string());
     let _: &mut WorkflowGraph = abort_g
-        .add_node(text_node("fail_fast").with_failure_policy(WorkflowFailurePolicy::AbortWorkflow))
-        .add_node(text_node("later").with_dependencies(vec!["fail_fast".to_string()]));
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("fail_fast");
+            let _: &mut WorkflowNode =
+                item_val.set_failure_policy(WorkflowFailurePolicy::AbortWorkflow);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("later");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["fail_fast".to_string()]);
+            item_val
+        });
     let abort_eng: WorkflowEngine =
         WorkflowEngine::new(abort_g, WorkflowSchedulerConfig::default()).unwrap();
     let abort_snap: WorkflowSnapshot = abort_eng.run_blocking(WorkflowSyncFnExecutor::shared(
@@ -831,28 +978,45 @@ fn orchestrator_coverage_trait_defaults_conditions_checkpoints_and_runtime() {
     );
     assert_eq!(branch_cycle, vec!["n2".to_string(), "n2".to_string()]);
     let mut self_fb: WorkflowGraph = WorkflowGraph::new("wf-sfb".to_string(), "Sfb".to_string());
-    let _: &mut WorkflowGraph = self_fb.add_node(text_node("a").with_fallback("a".to_string()));
+    let _: &mut WorkflowGraph = self_fb.add_node({
+        let mut item_val: WorkflowNode = text_node("a");
+        let _: &mut WorkflowNode = item_val.set_fallback_node_id(Some("a".to_string()));
+        item_val
+    });
     assert_eq!(
         self_fb.validate(&WorkflowLimits::default()),
         Err(WorkflowValidationError::SelfDependency("a".to_string()))
     );
     let mut cond_g: WorkflowGraph = WorkflowGraph::new("wf-df".to_string(), "Df".to_string());
     let _: &mut WorkflowGraph = cond_g
-        .add_node(text_node("root_any").with_condition(WorkflowCondition::AnyDepSucceeded))
-        .add_node(
-            text_node("fail_p")
-                .with_failure_policy(WorkflowFailurePolicy::ContinueOnError)
-                .with_fallback("fb_dup".to_string()),
-        )
-        .add_node(text_node("fb_dup").with_dependencies(vec!["fail_p".to_string()]))
-        .add_node(
-            text_node("recover")
-                .with_dependencies(vec!["fail_p".to_string(), "fail_p".to_string()])
-                .with_allow_failed_deps(true)
-                .with_condition(WorkflowCondition::Not(Box::new(WorkflowCondition::Not(
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("root_any");
+            let _: &mut WorkflowNode = item_val.set_condition(WorkflowCondition::AnyDepSucceeded);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("fail_p");
+            let _: &mut WorkflowNode =
+                item_val.set_failure_policy(WorkflowFailurePolicy::ContinueOnError);
+            let _: &mut WorkflowNode = item_val.set_fallback_node_id(Some("fb_dup".to_string()));
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("fb_dup");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["fail_p".to_string()]);
+            item_val
+        })
+        .add_node({
+            let mut item_val: WorkflowNode = text_node("recover");
+            let _: &mut WorkflowNode =
+                item_val.set_dependencies(vec!["fail_p".to_string(), "fail_p".to_string()]);
+            let _: &mut WorkflowNode = item_val.set_allow_failed_deps(true);
+            let _: &mut WorkflowNode =
+                item_val.set_condition(WorkflowCondition::Not(Box::new(WorkflowCondition::Not(
                     Box::new(WorkflowCondition::DepFailed("fail_p".to_string())),
-                )))),
-        );
+                ))));
+            item_val
+        });
     cond_g
         .add_edge("fail_p".to_string(), "recover".to_string())
         .unwrap();
@@ -952,18 +1116,34 @@ fn orchestrator_coverage_trait_defaults_conditions_checkpoints_and_runtime() {
     );
     let mut abort_exp_g: WorkflowGraph =
         WorkflowGraph::new("wf-aexp".to_string(), "Aexp".to_string());
-    let _: &mut WorkflowGraph = abort_exp_g
-        .add_node(text_node("a").with_failure_policy(WorkflowFailurePolicy::AbortWorkflow));
+    let _: &mut WorkflowGraph = abort_exp_g.add_node({
+        let mut item_val: WorkflowNode = text_node("a");
+        let _: &mut WorkflowNode =
+            item_val.set_failure_policy(WorkflowFailurePolicy::AbortWorkflow);
+        item_val
+    });
     let abort_exp_eng: WorkflowEngine =
         WorkflowEngine::new(abort_exp_g, WorkflowSchedulerConfig::default()).unwrap();
     let abort_exp_snap: WorkflowSnapshot = abort_exp_eng.run_blocking(
         WorkflowSyncFnExecutor::shared(|_: WorkflowExecutionContext| {
             let mut exp: WorkflowExpansion = WorkflowExpansion::default();
             let _: &mut WorkflowExpansion = exp.set_nodes(vec![
-                text_node("c1").with_dependencies(vec!["c2".to_string()]),
-                text_node("c2").with_dependencies(vec!["c1".to_string()]),
+                {
+                    let mut item_val: WorkflowNode = text_node("c1");
+                    let _: &mut WorkflowNode = item_val.set_dependencies(vec!["c2".to_string()]);
+                    item_val
+                },
+                {
+                    let mut item_val: WorkflowNode = text_node("c2");
+                    let _: &mut WorkflowNode = item_val.set_dependencies(vec!["c1".to_string()]);
+                    item_val
+                },
             ]);
-            Ok(WorkflowNodeOutput::text("ok".to_string()).with_expansion(exp))
+            Ok({
+                let mut item_val: WorkflowNodeOutput = WorkflowNodeOutput::text("ok".to_string());
+                let _: &mut WorkflowNodeOutput = item_val.set_expansion(exp);
+                item_val
+            })
         }),
     );
     assert_eq!(abort_exp_snap.get_status(), WorkflowStatus::Cancelled);
@@ -971,18 +1151,23 @@ fn orchestrator_coverage_trait_defaults_conditions_checkpoints_and_runtime() {
     let _: &mut WorkflowLimits = ev_lim.set_max_events(0);
     let mut ev_g: WorkflowGraph = WorkflowGraph::new("wf-ev0".to_string(), "Ev0".to_string());
     let _: &mut WorkflowGraph = ev_g.add_node(text_node("a"));
-    let ev0_eng: WorkflowEngine = WorkflowEngine::new(
-        ev_g.clone(),
-        WorkflowSchedulerConfig::default().with_limits(ev_lim),
-    )
+    let ev0_eng: WorkflowEngine = WorkflowEngine::new(ev_g.clone(), {
+        let mut item_val: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default();
+        let _: &mut WorkflowSchedulerConfig = item_val.set_limits(ev_lim);
+        item_val
+    })
     .unwrap();
     let _: WorkflowSnapshot = ev0_eng.run_blocking(WorkflowSyncFnExecutor::shared(
         |_: WorkflowExecutionContext| Ok(WorkflowNodeOutput::text("ok".to_string())),
     ));
     assert!(ev0_eng.events(0).is_empty());
     let _: &mut WorkflowLimits = ev_lim.set_max_events(2);
-    let ev2_eng: WorkflowEngine =
-        WorkflowEngine::new(ev_g, WorkflowSchedulerConfig::default().with_limits(ev_lim)).unwrap();
+    let ev2_eng: WorkflowEngine = WorkflowEngine::new(ev_g, {
+        let mut item_val: WorkflowSchedulerConfig = WorkflowSchedulerConfig::default();
+        let _: &mut WorkflowSchedulerConfig = item_val.set_limits(ev_lim);
+        item_val
+    })
+    .unwrap();
     let _: WorkflowSnapshot = ev2_eng.run_blocking(WorkflowSyncFnExecutor::shared(
         |_: WorkflowExecutionContext| Ok(WorkflowNodeOutput::text("ok".to_string())),
     ));
@@ -1098,9 +1283,11 @@ fn orchestrator_coverage_trait_defaults_conditions_checkpoints_and_runtime() {
         });
         assert!(pre_done);
         let mut rc_g: WorkflowGraph = WorkflowGraph::new("wf-rc".to_string(), "Rc".to_string());
-        let _: &mut WorkflowGraph = rc_g
-            .add_node(text_node("slow"))
-            .add_node(text_node("after").with_dependencies(vec!["slow".to_string()]));
+        let _: &mut WorkflowGraph = rc_g.add_node(text_node("slow")).add_node({
+            let mut item_val: WorkflowNode = text_node("after");
+            let _: &mut WorkflowNode = item_val.set_dependencies(vec!["slow".to_string()]);
+            item_val
+        });
         let rc_eng: WorkflowEngine =
             WorkflowEngine::new(rc_g, WorkflowSchedulerConfig::default()).unwrap();
         let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
@@ -1136,8 +1323,12 @@ fn orchestrator_coverage_trait_defaults_conditions_checkpoints_and_runtime() {
             WorkflowNodeState::Cancelled
         );
         let mut ret_g: WorkflowGraph = WorkflowGraph::new("wf-ret".to_string(), "Ret".to_string());
-        let _: &mut WorkflowGraph = ret_g
-            .add_node(text_node("r").with_retry(WorkflowRetryPolicy::exponential(1, 250, 250, 0)));
+        let _: &mut WorkflowGraph = ret_g.add_node({
+            let mut item_val: WorkflowNode = text_node("r");
+            let _: &mut WorkflowNode =
+                item_val.set_retry(WorkflowRetryPolicy::exponential(1, 250, 250, 0));
+            item_val
+        });
         let ret_eng: WorkflowEngine =
             WorkflowEngine::new(ret_g, WorkflowSchedulerConfig::default()).unwrap();
         let ret_bg: WorkflowEngine = ret_eng.clone();

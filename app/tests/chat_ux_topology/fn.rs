@@ -4157,9 +4157,14 @@ fn round4_cold_start_first_frame_produces_non_blank_pixels_under_budget() {
         non_blank_pixels > 20_000,
         "agent cold-start Frame 1 must paint real non-blank UI pixels, got {non_blank_pixels}"
     );
+    let cold_limit_ms: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        10_000.0
+    } else {
+        2_500.0
+    };
     assert!(
-        cold_start_ms < 2_500.0,
-        "agent cold-start Frame 1 exceeded debug white-screen ceiling: {cold_start_ms:.1}ms"
+        cold_start_ms < cold_limit_ms,
+        "agent cold-start Frame 1 exceeded debug white-screen ceiling: {cold_start_ms:.1}ms (limit={cold_limit_ms:.0}ms)"
     );
     let audit: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
@@ -5211,6 +5216,161 @@ fn chat_messages_code_blocks_tool_calls_and_explorer_preview_enable_text_selecti
         None,
     );
     assert_eq!(diff_code_mode, Some(TextSelectMode::SelectAndCopy));
+    drop(app);
+    drop(state);
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn agent_dropdown_and_popover_lists_scroll_only_within_component_bounds() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("agent-dropdown-scroll-bounds");
+    seed_sample_workspace(&ws);
+    let (mut app, state): (App, AgentClientState) = create_isolated_topology_app(&ws, 960);
+    state.set_ui_locale(AppLocale::En);
+    let mut store: ModelConfigStore = state.get_model_store().get_untracked();
+    for idx in 1..=14usize {
+        let mut prof: ModelProviderProfile = ModelProviderProfile::default();
+        let _: &mut ModelProviderProfile = prof
+            .set_id(format!("probe-model-{idx}"))
+            .set_name(format!("Probe Model {idx}"))
+            .set_model_id(format!("probe-model-{idx}"));
+        store.get_mut_profiles().push(prof);
+    }
+    let _: bool = state.get_model_store().set(store);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let wid: WindowId = app.get_window_state().get_id();
+    fn find_menu_scroll(app_ref: &App, a11y_label: &str) -> Option<(NodeId, Rect)> {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == a11y_label)
+                    {
+                        for child_id in tree.children_iter(nid) {
+                            if let Some(cnode) = tree.get_node(child_id)
+                                && cnode.layout_ref().get_overflow() == Overflow::Scroll
+                                && let Some(rect) = tree.node_screen_bounds(child_id)
+                                && rect.get_height() > 20.0
+                            {
+                                return Some((child_id, rect));
+                            }
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+    }
+    fn read_sy(app_ref: &App, nid: NodeId) -> f32 {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(nid)
+                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        )
+    }
+    let _: bool = state.get_composer_draft().set("/".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let slash_lbl: &str = t(AppLocale::En, I18N_KEY_CHAT_A11Y_SLASH_SUGGESTIONS);
+    let (slash_scroll, slash_rect): (NodeId, Rect) =
+        find_menu_scroll(&app, slash_lbl).expect("visible slash suggestions scroll list");
+    let slash_out_x: f32 = if slash_rect.get_x() > 60.0 {
+        slash_rect.get_x() - 40.0
+    } else {
+        slash_rect.right() + 40.0
+    };
+    let slash_out_y: f32 = (slash_rect.get_y() - 40.0).max(20.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(slash_out_x, slash_out_y),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_sy(&app, slash_scroll).abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            slash_rect.get_x() + slash_rect.get_width() * 0.5,
+            slash_rect.get_y() + slash_rect.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let slash_inside_y: f32 = read_sy(&app, slash_scroll);
+    assert!(slash_inside_y > 20.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(slash_out_x, slash_out_y),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!((read_sy(&app, slash_scroll) - slash_inside_y).abs() <= 0.01);
+    let _: bool = state.get_composer_draft().set(String::new());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_composer_model_picker_open().set(true);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let picker_lbl: &str = t(AppLocale::En, I18N_KEY_MODELS_TITLE);
+    let (picker_scroll, picker_rect): (NodeId, Rect) =
+        find_menu_scroll(&app, picker_lbl).expect("visible model picker scroll list");
+    let picker_out_x: f32 = if picker_rect.get_x() > 80.0 {
+        picker_rect.get_x() - 60.0
+    } else {
+        picker_rect.right() + 60.0
+    };
+    let picker_out_y: f32 = (picker_rect.get_y() - 40.0).max(20.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(picker_out_x, picker_out_y),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_sy(&app, picker_scroll).abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            picker_rect.get_x() + picker_rect.get_width() * 0.5,
+            picker_rect.get_y() + picker_rect.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let picker_inside_y: f32 = read_sy(&app, picker_scroll);
+    assert!(picker_inside_y > 20.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(picker_out_x, picker_out_y),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!((read_sy(&app, picker_scroll) - picker_inside_y).abs() <= 0.01);
+    let _: bool = state.get_composer_model_picker_open().set(false);
+    let _: FrameStats = settle_app_animations(&mut app);
     drop(app);
     drop(state);
     ReactiveRuntime::reset();

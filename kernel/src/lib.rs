@@ -21,6 +21,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
     mem,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::Arc,
 };

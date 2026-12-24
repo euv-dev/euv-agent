@@ -268,4 +268,83 @@ fn todo_write_engine_and_subagent_spawn_fork_report_isolation_work() {
         )
         .is_err()
     );
+    let mut ledger: WorkingStateLedger = WorkingStateLedger::default();
+    let _: Option<u64> = ledger.record_constraint("matter-1", "Keep API backward compatible.", 10);
+    let _: Option<u64> = ledger.record_question("matter-1", "Target release tag?", 11);
+    assert!(
+        SubagentIsolationEngine::prepare_verbatim_delegation_history(
+            1,
+            SubagentMode::Spawn,
+            &parent_log,
+            "Original user prompt",
+            Some(&ledger),
+            "matter-1",
+            "Implement module",
+        )
+        .is_err()
+    );
+    let delegated: Vec<LlmChatMessage> =
+        SubagentIsolationEngine::prepare_verbatim_delegation_history(
+            0,
+            SubagentMode::Spawn,
+            &parent_log,
+            "Fix scroll bounds strictly inside dropdown rect",
+            Some(&ledger),
+            "matter-1",
+            "Update scroll chain target",
+        )
+        .expect("root depth-0 delegation succeeds");
+    assert_eq!(delegated.len(), 1);
+    let del_text: &str = delegated[0].get_content().as_str();
+    assert!(del_text.contains("[Verbatim User Request]"));
+    assert!(del_text.contains("Fix scroll bounds strictly inside dropdown rect"));
+    assert!(del_text.contains("Keep API backward compatible."));
+    assert!(del_text.contains("[Delegated Objective]"));
+    let pre_dir: PathBuf = env::temp_dir().join("euv_bunny_precheck_test");
+    let _: Result<(), io::Error> = fs::remove_dir_all(&pre_dir);
+    fs::create_dir_all(&pre_dir).expect("create precheck temp dir");
+    let good_art: PathBuf = pre_dir.join("out.txt");
+    let empty_art: PathBuf = pre_dir.join("empty.txt");
+    fs::write(&good_art, "verified content").expect("write good artifact");
+    fs::write(&empty_art, "").expect("write empty artifact");
+    let ok_check: DeliveryPreCheckOutcome = DeliveryPreCheck::verify_deliverable(
+        "Implemented scroll containment cleanly.",
+        &["out.txt".to_string()],
+        Some(&pre_dir),
+    );
+    assert!(ok_check.get_passed());
+    assert!(!ok_check.get_needs_hot_cache_continuation());
+    assert_eq!(
+        ok_check.get_recommended_level(),
+        OutboxDeliveryLevel::L2Interrupt
+    );
+    let bad_check: DeliveryPreCheckOutcome = DeliveryPreCheck::verify_deliverable(
+        "TODO: finish wiring\n```rust\nfn half_written()",
+        &["empty.txt".to_string(), "missing.rs".to_string()],
+        Some(&pre_dir),
+    );
+    assert!(!bad_check.get_passed());
+    assert!(bad_check.get_needs_hot_cache_continuation());
+    assert_eq!(
+        bad_check.get_recommended_level(),
+        OutboxDeliveryLevel::L0Silent
+    );
+    assert!(bad_check.get_issues().len() >= 4);
+    let empty_check: DeliveryPreCheckOutcome =
+        DeliveryPreCheck::verify_deliverable("  ", &[], None);
+    assert!(!empty_check.get_passed());
+    assert!(!AttentionGatePolicy::should_run_background_patrol(
+        false, 0.85
+    ));
+    assert!(!AttentionGatePolicy::should_run_background_patrol(
+        true, 0.19
+    ));
+    assert!(!AttentionGatePolicy::should_run_background_patrol(
+        true,
+        f32::NAN
+    ));
+    assert!(AttentionGatePolicy::should_run_background_patrol(
+        true, 0.20
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&pre_dir);
 }

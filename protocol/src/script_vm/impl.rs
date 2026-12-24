@@ -2,6 +2,137 @@ use super::*;
 
 /// Public static sandboxed micro-VM entrypoints for executing dynamic logic and 2D canvas draw scripts.
 impl DynamicScriptVm {
+    /// Lexes and parses `code` once into a reusable [`CompiledScript`] AST within sandbox byte and nesting limits.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<CompiledScript, String>` - Compiled script AST or syntax/limit diagnostic.
+    pub fn compile(code: &str) -> Result<CompiledScript, String> {
+        let tokens: Vec<ScriptToken> = lex_script_source(code)?;
+        let mut parser: ScriptParser<'_> = ScriptParser {
+            tokens: tokens.as_slice(),
+            pos: 0,
+            depth: 0,
+        };
+        let stmts: Vec<ScriptStmt> = parser.parse_program()?;
+        Ok(CompiledScript { stmts })
+    }
+
+    /// Executes a pre-compiled [`CompiledScript`] against `state` and `event`, returning mutated state, return value, toast, and canvas draw commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CompiledScript` - Pre-parsed sandboxed script AST.
+    /// - `&BTreeMap<String, serde_json::Value>` - Initial reactive state map (`state.*`).
+    /// - `&BTreeMap<String, serde_json::Value>` - Event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical canvas dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<DynamicScriptExecResult, String>` - Execution outcome or safety diagnostic.
+    pub fn execute_compiled(
+        script: &CompiledScript,
+        state: &BTreeMap<String, serde_json::Value>,
+        event: &BTreeMap<String, serde_json::Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<DynamicScriptExecResult, String> {
+        let seed: u64 = state
+            .get(SCRIPT_STATE_RNG_KEY)
+            .and_then(|v: &serde_json::Value| v.as_u64())
+            .filter(|n: &u64| *n != 0)
+            .unwrap_or(SCRIPT_DEFAULT_RNG_SEED);
+        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
+            canvas_size.0
+        } else {
+            SCRIPT_VM_DEFAULT_CANVAS_W
+        };
+        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
+            canvas_size.1
+        } else {
+            SCRIPT_VM_DEFAULT_CANVAS_H
+        };
+        let mut env: ScriptExecEnv<'_> = ScriptExecEnv {
+            state: Cow::Borrowed(state),
+            event,
+            scopes: vec![BTreeMap::new()],
+            canvas_size: (safe_w, safe_h),
+            draw_commands: Vec::new(),
+            toast_message: None,
+            rng_state: seed,
+            steps: 0,
+            depth: 0,
+        };
+        let flow: ScriptFlow = env.exec_block(&script.stmts)?;
+        if env.rng_state != seed {
+            let _: Option<serde_json::Value> = env.state.to_mut().insert(
+                SCRIPT_STATE_RNG_KEY.to_string(),
+                serde_json::Value::from(env.rng_state),
+            );
+        }
+        let return_value: Option<serde_json::Value> = match flow {
+            ScriptFlow::Return(val) => Some(val),
+            _ => None,
+        };
+        Ok(DynamicScriptExecResult {
+            next_state: env.state.into_owned(),
+            return_value,
+            toast_message: env.toast_message,
+            draw_commands: env.draw_commands,
+            steps_used: env.steps,
+        })
+    }
+
+    /// Evaluates a pre-compiled read-only draw script against live reactive `state` without cloning `state` unless mutated.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CompiledScript` - Pre-parsed sandboxed draw script AST.
+    /// - `&BTreeMap<String, serde_json::Value>` - Current live reactive application state.
+    /// - `(f32, f32)` - Logical canvas dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<DynamicCanvas2dCommand>, String>` - Bounded draw command list or diagnostic.
+    pub fn render_canvas_compiled(
+        script: &CompiledScript,
+        state: &BTreeMap<String, serde_json::Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<Vec<DynamicCanvas2dCommand>, String> {
+        let empty_event: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        let seed: u64 = state
+            .get(SCRIPT_STATE_RNG_KEY)
+            .and_then(|v: &serde_json::Value| v.as_u64())
+            .filter(|n: &u64| *n != 0)
+            .unwrap_or(SCRIPT_DEFAULT_RNG_SEED);
+        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
+            canvas_size.0
+        } else {
+            SCRIPT_VM_DEFAULT_CANVAS_W
+        };
+        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
+            canvas_size.1
+        } else {
+            SCRIPT_VM_DEFAULT_CANVAS_H
+        };
+        let mut env: ScriptExecEnv<'_> = ScriptExecEnv {
+            state: Cow::Borrowed(state),
+            event: &empty_event,
+            scopes: vec![BTreeMap::new()],
+            canvas_size: (safe_w, safe_h),
+            draw_commands: Vec::new(),
+            toast_message: None,
+            rng_state: seed,
+            steps: 0,
+            depth: 0,
+        };
+        let _: ScriptFlow = env.exec_block(&script.stmts)?;
+        Ok(env.draw_commands)
+    }
+
     /// Parses and executes a fuel-bounded sandboxed script against `state` and `event`, returning the updated state, optional return value, optional toast, and any emitted canvas draw commands.
     ///
     /// # Arguments
@@ -20,57 +151,8 @@ impl DynamicScriptVm {
         event: &BTreeMap<String, serde_json::Value>,
         canvas_size: (f32, f32),
     ) -> Result<DynamicScriptExecResult, String> {
-        let tokens: Vec<ScriptToken> = lex_script_source(code)?;
-        let mut parser: ScriptParser<'_> = ScriptParser {
-            tokens: tokens.as_slice(),
-            pos: 0,
-            depth: 0,
-        };
-        let stmts: Vec<ScriptStmt> = parser.parse_program()?;
-        let seed: u64 = state
-            .get(SCRIPT_STATE_RNG_KEY)
-            .and_then(|v: &serde_json::Value| v.as_u64())
-            .filter(|n: &u64| *n != 0)
-            .unwrap_or(SCRIPT_DEFAULT_RNG_SEED);
-        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
-            canvas_size.0
-        } else {
-            SCRIPT_VM_DEFAULT_CANVAS_W
-        };
-        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
-            canvas_size.1
-        } else {
-            SCRIPT_VM_DEFAULT_CANVAS_H
-        };
-        let mut env: ScriptExecEnv = ScriptExecEnv {
-            state: state.clone(),
-            event: event.clone(),
-            scopes: vec![BTreeMap::new()],
-            canvas_size: (safe_w, safe_h),
-            draw_commands: Vec::new(),
-            toast_message: None,
-            rng_state: seed,
-            steps: 0,
-            depth: 0,
-        };
-        let flow: ScriptFlow = env.exec_block(&stmts)?;
-        if env.rng_state != seed {
-            let _: Option<serde_json::Value> = env.state.insert(
-                SCRIPT_STATE_RNG_KEY.to_string(),
-                serde_json::Value::from(env.rng_state),
-            );
-        }
-        let return_value: Option<serde_json::Value> = match flow {
-            ScriptFlow::Return(val) => Some(val),
-            _ => None,
-        };
-        Ok(DynamicScriptExecResult {
-            next_state: env.state,
-            return_value,
-            toast_message: env.toast_message,
-            draw_commands: env.draw_commands,
-            steps_used: env.steps,
-        })
+        let compiled: CompiledScript = Self::compile(code)?;
+        Self::execute_compiled(&compiled, state, event, canvas_size)
     }
 
     /// Evaluates a read-only sandboxed draw script against live reactive `state`, returning bounded GPU 2D vector draw commands.
@@ -89,10 +171,8 @@ impl DynamicScriptVm {
         state: &BTreeMap<String, serde_json::Value>,
         canvas_size: (f32, f32),
     ) -> Result<Vec<DynamicCanvas2dCommand>, String> {
-        let empty_event: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-        let res: DynamicScriptExecResult =
-            Self::execute(draw_script, state, &empty_event, canvas_size)?;
-        Ok(res.draw_commands)
+        let compiled: CompiledScript = Self::compile(draw_script)?;
+        Self::render_canvas_compiled(&compiled, state, canvas_size)
     }
 
     /// Validates that a sandboxed script parses cleanly within byte and nesting limits without executing side effects.
@@ -105,13 +185,7 @@ impl DynamicScriptVm {
     ///
     /// - `Result<(), String>` - `Ok(())` when syntactically valid and within sandbox limits.
     pub fn validate_syntax(code: &str) -> Result<(), String> {
-        let tokens: Vec<ScriptToken> = lex_script_source(code)?;
-        let mut parser: ScriptParser<'_> = ScriptParser {
-            tokens: tokens.as_slice(),
-            pos: 0,
-            depth: 0,
-        };
-        let _: Vec<ScriptStmt> = parser.parse_program()?;
+        let _: CompiledScript = Self::compile(code)?;
         Ok(())
     }
 }
@@ -765,7 +839,7 @@ impl<'a> ScriptParser<'a> {
 }
 
 /// Fuel-bounded sandboxed interpreter methods for [`ScriptExecEnv`].
-impl ScriptExecEnv {
+impl ScriptExecEnv<'_> {
     /// Charges one fuel unit and aborts with `ERR_SCRIPT_STEP_LIMIT` when exceeded.
     ///
     /// # Returns
@@ -1010,10 +1084,12 @@ impl ScriptExecEnv {
             };
             let key: String = script_val_to_string(first);
             let Self { state, .. } = self;
-            if !state.contains_key(&key) && state.len() >= SCRIPT_VM_MAX_COLLECTION_LEN {
+            let state_map: &mut BTreeMap<String, serde_json::Value> = state.to_mut();
+            if !state_map.contains_key(&key) && state_map.len() >= SCRIPT_VM_MAX_COLLECTION_LEN {
                 return Err(ERR_SCRIPT_COLLECTION_LIMIT.to_string());
             }
-            let entry: &mut serde_json::Value = state.entry(key).or_insert(serde_json::Value::Null);
+            let entry: &mut serde_json::Value =
+                state_map.entry(key).or_insert(serde_json::Value::Null);
             return mutate_script_nested_value(entry, rest, op, rhs);
         }
         let Self { scopes, .. } = self;
@@ -1101,6 +1177,26 @@ impl ScriptExecEnv {
                 Ok(serde_json::Value::Object(map))
             }
             ScriptExpr::Field { target, field } => {
+                if let ScriptExpr::Ident(root_ident) = target.as_ref() {
+                    let Self {
+                        scopes,
+                        state,
+                        event,
+                        ..
+                    } = self;
+                    let shadowed: bool =
+                        scopes
+                            .iter()
+                            .any(|frame: &BTreeMap<String, serde_json::Value>| {
+                                frame.contains_key(root_ident)
+                            });
+                    if !shadowed && root_ident == SCRIPT_IDENT_STATE {
+                        return Ok(state.get(field).cloned().unwrap_or(serde_json::Value::Null));
+                    }
+                    if !shadowed && root_ident == SCRIPT_IDENT_EVENT {
+                        return Ok(event.get(field).cloned().unwrap_or(serde_json::Value::Null));
+                    }
+                }
                 let base: serde_json::Value = self.eval_expr(target)?;
                 match base {
                     serde_json::Value::Object(map) => {
@@ -1116,6 +1212,30 @@ impl ScriptExecEnv {
                 }
             }
             ScriptExpr::Index { target, index } => {
+                if let ScriptExpr::Ident(root_ident) = target.as_ref() {
+                    let shadowed: bool = {
+                        let Self { scopes, .. } = self;
+                        scopes
+                            .iter()
+                            .any(|frame: &BTreeMap<String, serde_json::Value>| {
+                                frame.contains_key(root_ident)
+                            })
+                    };
+                    if !shadowed
+                        && (root_ident == SCRIPT_IDENT_STATE || root_ident == SCRIPT_IDENT_EVENT)
+                    {
+                        let idx_val: serde_json::Value = self.eval_expr(index)?;
+                        let key: String = script_val_to_string(&idx_val);
+                        let Self { state, event, .. } = self;
+                        let looked: Option<&serde_json::Value> = if root_ident == SCRIPT_IDENT_STATE
+                        {
+                            state.get(&key)
+                        } else {
+                            event.get(&key)
+                        };
+                        return Ok(looked.cloned().unwrap_or(serde_json::Value::Null));
+                    }
+                }
                 let base: serde_json::Value = self.eval_expr(target)?;
                 let idx_val: serde_json::Value = self.eval_expr(index)?;
                 match (base, idx_val) {
@@ -1204,32 +1324,32 @@ impl ScriptExecEnv {
                 Ok(serde_json::Value::from(count as u64))
             }
             FN_PUSH => {
-                let mut arr: Vec<serde_json::Value> = match vals.first() {
-                    Some(serde_json::Value::Array(a)) => a.clone(),
+                let mut iter: vec::IntoIter<serde_json::Value> = vals.into_iter();
+                let mut arr: Vec<serde_json::Value> = match iter.next() {
+                    Some(serde_json::Value::Array(a)) => a,
                     _ => Vec::new(),
                 };
                 if arr.len() >= SCRIPT_VM_MAX_COLLECTION_LEN {
                     return Err(ERR_SCRIPT_COLLECTION_LIMIT.to_string());
                 }
-                let item: serde_json::Value =
-                    vals.get(1).cloned().unwrap_or(serde_json::Value::Null);
+                let item: serde_json::Value = iter.next().unwrap_or(serde_json::Value::Null);
                 arr.push(item);
                 Ok(serde_json::Value::Array(arr))
             }
             FN_POP => {
-                let mut arr: Vec<serde_json::Value> = match vals.first() {
-                    Some(serde_json::Value::Array(a)) => a.clone(),
+                let mut arr: Vec<serde_json::Value> = match vals.into_iter().next() {
+                    Some(serde_json::Value::Array(a)) => a,
                     _ => Vec::new(),
                 };
                 let _: Option<serde_json::Value> = arr.pop();
                 Ok(serde_json::Value::Array(arr))
             }
             FN_REMOVE => {
-                let mut arr: Vec<serde_json::Value> = match vals.first() {
-                    Some(serde_json::Value::Array(a)) => a.clone(),
+                let idx: i64 = num_at(1, -1.0) as i64;
+                let mut arr: Vec<serde_json::Value> = match vals.into_iter().next() {
+                    Some(serde_json::Value::Array(a)) => a,
                     _ => Vec::new(),
                 };
-                let idx: i64 = num_at(1, -1.0) as i64;
                 if idx >= 0 && (idx as usize) < arr.len() {
                     let _: serde_json::Value = arr.remove(idx as usize);
                 }

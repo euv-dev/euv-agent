@@ -4,7 +4,7 @@ use super::*;
 pub struct WorkspaceTools;
 
 /// Scoped text search options strictly confined inside the active workspace root.
-#[derive(Clone, Debug, Data)]
+#[derive(Clone, Data, Debug)]
 pub struct WorkspaceSearchOptions {
     /// Non-empty literal text query to locate.
     pub(crate) query: String,
@@ -29,7 +29,7 @@ pub struct WorkspaceSearchOptions {
 }
 
 /// Bounded structured result returned by scoped workspace text search.
-#[derive(Clone, Debug, Data)]
+#[derive(Clone, Data, Debug)]
 pub struct WorkspaceSearchOutcome {
     /// Formatted matching lines (`rel_path:line: content`) or relative file paths when `files_only` is set.
     pub(crate) matches: Vec<String>,
@@ -53,7 +53,7 @@ pub struct WorkspaceSearchOutcome {
 }
 
 /// Single structural symbol or heading entry extracted by `file_outline`.
-#[derive(Clone, Debug, Serialize, Deserialize, Data)]
+#[derive(Clone, Data, Debug, Deserialize, Serialize)]
 pub struct WorkspaceOutlineEntry {
     /// Structural kind label (`fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `const`, `class`, `heading`, etc.).
     pub(crate) kind: String,
@@ -65,7 +65,7 @@ pub struct WorkspaceOutlineEntry {
 }
 
 /// Structured filesystem metadata snapshot for a workspace-relative path.
-#[derive(Clone, Debug, Serialize, Deserialize, Data)]
+#[derive(Clone, Data, Debug, Deserialize, Serialize)]
 pub struct WorkspaceFileStat {
     /// Normalized workspace-relative path.
     pub(crate) path: String,

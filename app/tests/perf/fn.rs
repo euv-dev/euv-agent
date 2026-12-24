@@ -117,7 +117,12 @@ fn benchmark_dynamic_ui_parser_progressive_economy_and_peer_rpc_rtt() {
     let parse_us_per_doc: f64 = parse_start.elapsed().as_secs_f64() * 1_000_000.0 / 100.0;
     println!("PERF dynamic_ui_parse_us={parse_us_per_doc:.2}");
     assert_eq!(parsed_blocks, 200);
-    assert!(parse_us_per_doc < 5000.0);
+    let parse_limit_us: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        25_000.0
+    } else {
+        5_000.0
+    };
+    assert!(parse_us_per_doc < parse_limit_us);
     let ws: PathBuf = make_app_temp_dir("perf-rpc");
     seed_sample_workspace(&ws);
     let scan_start: Instant = Instant::now();
@@ -161,8 +166,18 @@ fn benchmark_dynamic_ui_parser_progressive_economy_and_peer_rpc_rtt() {
         "PERF tier0_scan_ms={scan_ms:.3} tier0_tok={tier0_tokens} tier1_tok={} peer_rpc_rtt_ms={avg_rtt_ms:.3}",
         prog_t1.get_total_loaded_tokens()
     );
-    assert!(scan_ms < 500.0);
-    assert!(avg_rtt_ms < 5.0);
+    let scan_limit_ms: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        2_500.0
+    } else {
+        500.0
+    };
+    let rtt_limit_ms: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        25.0
+    } else {
+        5.0
+    };
+    assert!(scan_ms < scan_limit_ms);
+    assert!(avg_rtt_ms < rtt_limit_ms);
     pc.stop_local_peer_host();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

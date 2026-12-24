@@ -405,6 +405,65 @@ pub(crate) fn salvage_streaming_openui_statement(raw: &str) -> Option<String> {
     None
 }
 
+/// Parses one logical OpenUI-Lang statement (`ident = expr`) and merges its binding into `prog`.
+///
+/// # Arguments
+///
+/// - `&str` - Single logical OpenUI-Lang statement string.
+/// - `bool` - When `true`, suppresses non-fatal streaming parse diagnostics.
+/// - `&mut OpenUiProgram` - Target program receiving the parsed binding.
+pub(crate) fn ingest_openui_statement(stmt: &str, streaming: bool, prog: &mut OpenUiProgram) {
+    let tokens: Vec<OpenUiToken> = match tokenize_openui_statement(stmt) {
+        Ok(toks) => toks,
+        Err(err) => {
+            if !streaming {
+                prog.problems.push(err);
+            }
+            return;
+        }
+    };
+    if tokens.len() < 3 {
+        return;
+    }
+    let OpenUiToken::Ident(lhs_name) = &tokens[0] else {
+        return;
+    };
+    if tokens[1] != OpenUiToken::Equals {
+        return;
+    }
+    let mut cursor: OpenUiTokenCursor<'_> = OpenUiTokenCursor {
+        tokens: &tokens[2..],
+        pos: 0,
+    };
+    match cursor.parse_expr() {
+        Ok(expr) => {
+            let name_owned: String = lhs_name.clone();
+            let is_script_decl: bool = matches!(
+                &expr,
+                OpenUiExpr::Call { name, .. } if name.eq_ignore_ascii_case(OPENUI_KW_SCRIPT)
+            );
+            let is_ui_call: bool = matches!(&expr, OpenUiExpr::Call { .. }) && !is_script_decl;
+            if prog.entry_ident.is_empty()
+                && name_owned != OPENUI_STATE_IDENT
+                && name_owned != OPENUI_TITLE_IDENT
+                && name_owned != OPENUI_APP_ID_IDENT
+                && is_ui_call
+            {
+                prog.entry_ident = name_owned.clone();
+            }
+            if name_owned == OPENUI_ROOT_IDENT {
+                prog.entry_ident = OPENUI_ROOT_IDENT.to_string();
+            }
+            let _: Option<OpenUiExpr> = prog.bindings.insert(name_owned, expr);
+        }
+        Err(err) => {
+            if !streaming {
+                prog.problems.push(format!("{lhs_name}: {err}"));
+            }
+        }
+    }
+}
+
 /// Parses an OpenUI-Lang program string into a hoisted [`OpenUiProgram`], tolerating incomplete trailing lines when `streaming` is `true`.
 ///
 /// # Arguments
@@ -420,57 +479,68 @@ pub(crate) fn parse_openui_program(raw: &str, streaming: bool) -> OpenUiProgram 
     let mut prog: OpenUiProgram = OpenUiProgram::default();
     let statements: Vec<String> = split_openui_logical_statements(raw, streaming);
     for stmt in statements {
-        let tokens: Vec<OpenUiToken> = match tokenize_openui_statement(&stmt) {
-            Ok(toks) => toks,
-            Err(err) => {
-                if !streaming {
-                    prog.problems.push(err);
-                }
-                continue;
-            }
-        };
-        if tokens.len() < 3 {
-            continue;
-        }
-        let OpenUiToken::Ident(lhs_name) = &tokens[0] else {
-            continue;
-        };
-        if tokens[1] != OpenUiToken::Equals {
-            continue;
-        }
-        let mut cursor: OpenUiTokenCursor<'_> = OpenUiTokenCursor {
-            tokens: &tokens[2..],
-            pos: 0,
-        };
-        match cursor.parse_expr() {
-            Ok(expr) => {
-                let name_owned: String = lhs_name.clone();
-                let is_script_decl: bool = matches!(
-                    &expr,
-                    OpenUiExpr::Call { name, .. } if name.eq_ignore_ascii_case(OPENUI_KW_SCRIPT)
-                );
-                let is_ui_call: bool = matches!(&expr, OpenUiExpr::Call { .. }) && !is_script_decl;
-                if prog.entry_ident.is_empty()
-                    && name_owned != OPENUI_STATE_IDENT
-                    && name_owned != OPENUI_TITLE_IDENT
-                    && name_owned != OPENUI_APP_ID_IDENT
-                    && is_ui_call
-                {
-                    prog.entry_ident = name_owned.clone();
-                }
-                if name_owned == OPENUI_ROOT_IDENT {
-                    prog.entry_ident = OPENUI_ROOT_IDENT.to_string();
-                }
-                let _: Option<OpenUiExpr> = prog.bindings.insert(name_owned, expr);
-            }
-            Err(err) => {
-                if !streaming {
-                    prog.problems.push(format!("{lhs_name}: {err}"));
-                }
-            }
-        }
+        ingest_openui_statement(&stmt, streaming, &mut prog);
     }
     prog
+}
+
+/// Compiles a pre-parsed [`OpenUiProgram`] into a validated [`DynamicUiBlock::LiveEuvApp`].
+///
+/// # Arguments
+///
+/// - `&OpenUiProgram` - Parsed OpenUI-Lang program bindings.
+/// - `bool` - Enables progressive mid-stream forward-reference tolerance when `true`.
+///
+/// # Returns
+///
+/// - `Result<DynamicUiBlock, String>` - Validated native [`DynamicUiBlock`] or compile error.
+pub(crate) fn compile_openui_program_to_block(
+    program: &OpenUiProgram,
+    streaming: bool,
+) -> Result<DynamicUiBlock, String> {
+    if program.entry_ident.is_empty() {
+        return Err("OpenUI-Lang program has no root statement".to_string());
+    }
+    let Some(root_expr) = program.bindings.get(&program.entry_ident).cloned() else {
+        return Err("OpenUI-Lang entry binding missing".to_string());
+    };
+    let mut ctx: OpenUiCompileCtx = OpenUiCompileCtx {
+        bindings: program.bindings.clone(),
+        initial_state: BTreeMap::new(),
+        handlers: BTreeMap::new(),
+        next_action_id: 0,
+        streaming,
+    };
+    if let Some(OpenUiExpr::Object(state_map)) = ctx.bindings.get(OPENUI_STATE_IDENT).cloned() {
+        for (k, v) in state_map {
+            let _: Option<serde_json::Value> = ctx.initial_state.insert(k, ctx.expr_to_json(&v, 0));
+        }
+    }
+    ctx.register_named_script_handlers();
+    let explicit_app_id: String = ctx
+        .bindings
+        .get(OPENUI_APP_ID_IDENT)
+        .and_then(|expr: &OpenUiExpr| ctx.resolve_string(expr, 0))
+        .filter(|s: &String| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_OPENUI_APP_ID.to_string());
+    let explicit_title: String = ctx
+        .bindings
+        .get(OPENUI_TITLE_IDENT)
+        .and_then(|expr: &OpenUiExpr| ctx.resolve_string(expr, 0))
+        .filter(|s: &String| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_OPENUI_TITLE.to_string());
+    let root_node: EuvDynamicNode = ctx
+        .compile_node(&root_expr, 0)
+        .ok_or_else(|| "OpenUI-Lang root expression did not compile to a UI node".to_string())?;
+    let block: DynamicUiBlock = DynamicUiBlock::LiveEuvApp {
+        app_id: explicit_app_id,
+        title: explicit_title,
+        initial_state: ctx.initial_state,
+        root: Box::new(root_node),
+        handlers: ctx.handlers,
+    };
+    validate_dynamic_ui_block(&block)?;
+    Ok(block)
 }
 
 /// Maps a semantic tone keyword string into [`DynamicTone`].
@@ -546,47 +616,5 @@ pub(crate) fn compile_openui_to_block(
     streaming: bool,
 ) -> Result<DynamicUiBlock, String> {
     let program: OpenUiProgram = parse_openui_program(raw, streaming);
-    if program.entry_ident.is_empty() {
-        return Err("OpenUI-Lang program has no root statement".to_string());
-    }
-    let Some(root_expr) = program.bindings.get(&program.entry_ident).cloned() else {
-        return Err("OpenUI-Lang entry binding missing".to_string());
-    };
-    let mut ctx: OpenUiCompileCtx = OpenUiCompileCtx {
-        bindings: program.bindings.clone(),
-        initial_state: BTreeMap::new(),
-        handlers: BTreeMap::new(),
-        next_action_id: 0,
-        streaming,
-    };
-    if let Some(OpenUiExpr::Object(state_map)) = ctx.bindings.get(OPENUI_STATE_IDENT).cloned() {
-        for (k, v) in state_map {
-            let _: Option<serde_json::Value> = ctx.initial_state.insert(k, ctx.expr_to_json(&v, 0));
-        }
-    }
-    ctx.register_named_script_handlers();
-    let explicit_app_id: String = ctx
-        .bindings
-        .get(OPENUI_APP_ID_IDENT)
-        .and_then(|expr: &OpenUiExpr| ctx.resolve_string(expr, 0))
-        .filter(|s: &String| !s.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_OPENUI_APP_ID.to_string());
-    let explicit_title: String = ctx
-        .bindings
-        .get(OPENUI_TITLE_IDENT)
-        .and_then(|expr: &OpenUiExpr| ctx.resolve_string(expr, 0))
-        .filter(|s: &String| !s.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_OPENUI_TITLE.to_string());
-    let root_node: EuvDynamicNode = ctx
-        .compile_node(&root_expr, 0)
-        .ok_or_else(|| "OpenUI-Lang root expression did not compile to a UI node".to_string())?;
-    let block: DynamicUiBlock = DynamicUiBlock::LiveEuvApp {
-        app_id: explicit_app_id,
-        title: explicit_title,
-        initial_state: ctx.initial_state,
-        root: Box::new(root_node),
-        handlers: ctx.handlers,
-    };
-    validate_dynamic_ui_block(&block)?;
-    Ok(block)
+    compile_openui_program_to_block(&program, streaming)
 }

@@ -109,6 +109,27 @@ pub const TOOL_CLIENT_SET_CHAT_MODE: &str = "client_set_chat_mode";
 /// Tool name updating the active task charter goal, constraints, or acceptance criteria.
 pub const TOOL_CLIENT_UPDATE_CHARTER: &str = "client_update_charter";
 
+/// Tool name controlling live real-time voice calls (start, end, mute, speaker, minimize, restore, audio route, endpointing, interrupt, flush, status).
+pub const TOOL_CLIENT_VOICE_CALL: &str = "client_voice_call";
+
+/// Tool name controlling dynamic WASM and installer application updates (status, check, download, cancel, install, rollback, restore_builtin, set_auto_install).
+pub const TOOL_CLIENT_UPDATE: &str = "client_update";
+
+/// Tool name inspecting or configuring the local execution sandbox (status, set_mode, read/write/denied paths, network policy, clear_audit).
+pub const TOOL_CLIENT_SANDBOX: &str = "client_sandbox";
+
+/// Tool name controlling PC-mobile Peer Host and A2A server/peer registry (status, start/stop peer host, disconnect/probe peer, start/stop A2A server, add/remove/refresh A2A peers).
+pub const TOOL_CLIENT_PEER_A2A: &str = "client_peer_a2a";
+
+/// Tool name controlling active session turns, logs, and sub-agent concurrency (status, cancel_turn, clear_logs, list_subagents, set_max_subagents).
+pub const TOOL_CLIENT_SESSION_CONTROL: &str = "client_session_control";
+
+/// Tool name controlling loaded skills, MCP servers, and plugin snapshots (list_skills, load_skill, unload_skill, list_mcp, probe_mcp, probe_all_mcp, refresh_plugins).
+pub const TOOL_CLIENT_EXTENSIONS: &str = "client_extensions";
+
+/// Tool name controlling client overlays, modals, and Settings tabs (status, open_settings, close_settings, open_overlay, close_overlay, toggle_overlay, pop_overlay).
+pub const TOOL_CLIENT_UI: &str = "client_ui";
+
 /// Canonical export format keyword for Markdown.
 pub const CLIENT_EXPORT_FORMAT_MD: &str = "md";
 
@@ -193,6 +214,21 @@ pub(crate) const CC_KEY_DESIGN_SCHEME: &str = "design_scheme";
 pub(crate) const CC_KEY_THEME_MODE: &str = "theme_mode";
 pub(crate) const CC_KEY_UI_LOCALE: &str = "ui_locale";
 pub(crate) const CC_KEY_OUTPUT_LEVEL: &str = "output_level";
+pub(crate) const CC_KEY_OP: &str = "op";
+pub(crate) const CC_KEY_AUDIO_ROUTE: &str = "audio_route";
+pub(crate) const CC_KEY_ENDPOINTING_MODE: &str = "endpointing_mode";
+pub(crate) const CC_KEY_KIND: &str = "kind";
+pub(crate) const CC_KEY_AUTO_INSTALL: &str = "auto_install";
+pub(crate) const CC_KEY_NETWORK_POLICY: &str = "network_policy";
+pub(crate) const CC_KEY_CONFIRMED: &str = "confirmed";
+pub(crate) const CC_KEY_BIND_ADDR: &str = "bind_addr";
+pub(crate) const CC_KEY_TOKEN: &str = "token";
+pub(crate) const CC_KEY_PEER_ID: &str = "peer_id";
+pub(crate) const CC_KEY_PEER_NAME: &str = "peer_name";
+pub(crate) const CC_KEY_PEER_URL: &str = "peer_url";
+pub(crate) const CC_KEY_MAX_SUBAGENTS: &str = "max_subagents";
+pub(crate) const CC_KEY_OVERLAY: &str = "overlay";
+pub(crate) const CC_KEY_SETTINGS_TAB: &str = "settings_tab";
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY: &str = "ai_only";
 pub(crate) const CC_OUTPUT_LEVEL_AI_ONLY_DASH: &str = "ai-only";
 pub(crate) const CC_OUTPUT_LEVEL_TOOL_CALLS: &str = "tool_calls";

@@ -563,26 +563,94 @@ pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
 
-/// JavaScript argument list for attaching a `ResizeObserver` to the canvas.
+/// JavaScript global constructor name for `ResizeObserver`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) const WEB_JS_ATTACH_RESIZE_ARGS: &str = "canvas,cb";
+pub(crate) const WEB_CTOR_RESIZE_OBSERVER: &str = "ResizeObserver";
 
-/// JavaScript snippet observing canvas physical and CSS pixel box resizes.
+/// JavaScript method name for `ResizeObserver.observe`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) const WEB_JS_ATTACH_RESIZE_OBSERVER: &str = "if(typeof ResizeObserver==='undefined')return;const ro=new ResizeObserver((entries)=>{const e=entries&&entries[0];if(!e)return;let pw=0,ph=0;const dp=e.devicePixelContentBoxSize;if(dp&&dp[0]){pw=dp[0].inlineSize||0;ph=dp[0].blockSize||0;}const cr=e.contentRect;cb(pw,ph,cr?cr.width:0,cr?cr.height:0);});try{ro.observe(canvas,{box:'device-pixel-content-box'});}catch(_){try{ro.observe(canvas);}catch(__){}}";
+pub(crate) const WEB_METHOD_OBSERVE: &str = "observe";
 
-/// JavaScript argument list for registering a single-callback browser observer.
+/// JavaScript method name for `ResizeObserver.disconnect`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) const WEB_JS_WATCH_CALLBACK_ARG: &str = "cb";
+pub(crate) const WEB_METHOD_DISCONNECT: &str = "disconnect";
 
-/// JavaScript snippet watching `devicePixelRatio` media-query transitions across displays and browser zoom.
+/// JavaScript option key selecting the observed CSS/device pixel box on `ResizeObserver.observe`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) const WEB_JS_WATCH_DPR_BODY: &str = "if(typeof matchMedia!=='function')return;let mq=null;const arm=()=>{if(mq&&mq.removeEventListener)mq.removeEventListener('change',onCh);mq=matchMedia('(resolution:'+window.devicePixelRatio+'dppx)');if(mq&&mq.addEventListener)mq.addEventListener('change',onCh,{once:true});};const onCh=()=>{cb();arm();};arm();";
+pub(crate) const WEB_PROP_BOX: &str = "box";
 
-/// JavaScript snippet triggering a relayout once web fonts finish loading.
+/// `ResizeObserver` box option requesting exact integer physical canvas pixel dimensions.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) const WEB_JS_WATCH_FONTS_READY_BODY: &str =
-    "if(document.fonts&&document.fonts.ready){document.fonts.ready.then(()=>{cb();});}";
+pub(crate) const WEB_BOX_DEVICE_PIXEL_CONTENT: &str = "device-pixel-content-box";
+
+/// JavaScript property name for `ResizeObserverEntry.devicePixelContentBoxSize`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_DEVICE_PIXEL_CONTENT_BOX: &str = "devicePixelContentBoxSize";
+
+/// JavaScript property name for `ResizeObserverSize.inlineSize`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_INLINE_SIZE: &str = "inlineSize";
+
+/// JavaScript property name for `ResizeObserverSize.blockSize`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_BLOCK_SIZE: &str = "blockSize";
+
+/// JavaScript property name for `ResizeObserverEntry.contentRect`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_CONTENT_RECT: &str = "contentRect";
+
+/// JavaScript property name for `document.fonts`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_FONTS: &str = "fonts";
+
+/// JavaScript property name for `document.fonts.ready`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_READY: &str = "ready";
+
+/// JavaScript global property name for `console`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_CONSOLE: &str = "console";
+
+/// JavaScript method name for `console.error`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_METHOD_ERROR: &str = "error";
+
+/// DOM event name emitted when the browser WebGL context is lost.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_EVENT_WEBGL_CONTEXT_LOST: &str = "webglcontextlost";
+
+/// DOM event name emitted when the browser WebGL context is restored.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_EVENT_WEBGL_CONTEXT_RESTORED: &str = "webglcontextrestored";
+
+/// Maximum buffered browser events retained in `WEB_AGENT_DEFERRED_EVENTS` during runtime borrow contention.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_AGENT_MAX_DEFERRED_EVENTS: usize = 256;
+
+/// Maximum consecutive Web render errors tolerated before pausing the rAF spin loop until the next input/resize/restore.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_AGENT_MAX_CONSECUTIVE_RENDER_ERRORS: u32 = 8;
+
+/// Boot diagnostic returned when `window()` is unavailable on WebAssembly.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ERR_NO_WINDOW: &str = "browser window unavailable";
+
+/// Boot diagnostic returned when `window.document()` is unavailable on WebAssembly.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ERR_NO_DOCUMENT: &str = "browser document unavailable";
+
+/// Boot diagnostic returned when `create_agent_app_with_viewport` fails during Web mount.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ERR_APP_INIT_FAILED: &str =
+    "failed to initialize euv-agent WebAssembly runtime";
+
+/// Boot diagnostic returned when no mounted `<canvas>` element is found after Frame 1.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ERR_NO_CANVAS: &str = "mounted WebAssembly <canvas> element not found";
+
+/// Log source tag for WebAssembly boot and frame-render diagnostics.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_LOG_SOURCE: &str = "web_boot";
 
 /// Browser DOM Event method name preventing default browser action.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]

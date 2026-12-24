@@ -255,3 +255,17 @@ pub(crate) type AsyncCompactionChannel = (
 
 /// Thread-safe shared slot mirroring the active thread's committed [`FrozenPromptSnapshot`] for sub-agent prefix sharing.
 pub(crate) type SharedPromptSnapshotSlot = Arc<RwLock<Option<FrozenPromptSnapshot>>>;
+
+/// Borrowed handles passed into `process_voice_call_pcm_frame` for VAD, speculative STT, and transcript delivery.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type VoiceCallPcmHandles<'a> = (
+    &'a VoiceCallController,
+    &'a VoiceEngineHandle,
+    &'a Sender<Result<String, String>>,
+);
+
+/// Per-`app_id` dynamic `LiveEuvApp` key-value state map.
+pub(crate) type DynamicUiStateMap = BTreeMap<String, Value>;
+
+/// Shared UI-thread map of per-`app_id` reactive state signals for dynamic `LiveEuvApp` blocks.
+pub(crate) type DynamicUiStateSignals = Rc<RefCell<BTreeMap<String, Signal<DynamicUiStateMap>>>>;

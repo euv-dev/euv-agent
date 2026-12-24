@@ -1128,7 +1128,20 @@ impl PluginRegistry {
         }
         let Self { slots, host, .. } = self;
         let slot: &mut RegisteredPluginSlot = slots.get_mut(idx)?;
-        slot.get_mut_plugin().handle_command(request, host)
+        match catch_unwind(AssertUnwindSafe(|| {
+            slot.get_mut_plugin().handle_command(request, host)
+        })) {
+            Ok(res) => res,
+            Err(_) => {
+                let err_msg: String = format!(
+                    "plugin `{}` panicked while handling command `{}`",
+                    slot.get_plugin().manifest().get_id(),
+                    request.get_trigger()
+                );
+                let _: &mut RegisteredPluginSlot = slot.set_last_error(Some(err_msg.clone()));
+                Some(PluginCommandResult::new(false, err_msg))
+            }
+        }
     }
 
     /// Dispatches an LLM tool call in O(1) to its owning enabled plugin with `PreToolUse` and `PostToolUse` hook evaluation.
@@ -1156,7 +1169,20 @@ impl PluginRegistry {
         let result: Option<PluginToolCallResult> = {
             let Self { slots, host, .. } = self;
             let slot: &mut RegisteredPluginSlot = slots.get_mut(idx)?;
-            slot.get_mut_plugin().handle_tool_call(request, host)
+            match catch_unwind(AssertUnwindSafe(|| {
+                slot.get_mut_plugin().handle_tool_call(request, host)
+            })) {
+                Ok(res) => res,
+                Err(_) => {
+                    let err_msg: String = format!(
+                        "plugin `{}` panicked while executing tool `{}`",
+                        slot.get_plugin().manifest().get_id(),
+                        request.get_tool_name()
+                    );
+                    let _: &mut RegisteredPluginSlot = slot.set_last_error(Some(err_msg.clone()));
+                    Some(PluginToolCallResult::new(false, err_msg))
+                }
+            }
         };
         if let Some(ref outcome) = result {
             let post_event: PluginHookEvent = PluginHookEvent::new(
@@ -1306,7 +1332,20 @@ impl PluginRegistry {
         let mut final_decision: PluginHookDecision = PluginHookDecision::Allow;
         for &idx in hook_slots.iter() {
             if let Some(slot) = slots.get_mut(idx) {
-                let decision: PluginHookDecision = slot.get_mut_plugin().on_hook(event, host);
+                let decision: PluginHookDecision = match catch_unwind(AssertUnwindSafe(|| {
+                    slot.get_mut_plugin().on_hook(event, host)
+                })) {
+                    Ok(dec) => dec,
+                    Err(_) => {
+                        let err_msg: String = format!(
+                            "plugin `{}` panicked in hook `{:?}`",
+                            slot.get_plugin().manifest().get_id(),
+                            event.get_kind()
+                        );
+                        let _: &mut RegisteredPluginSlot = slot.set_last_error(Some(err_msg));
+                        PluginHookDecision::Allow
+                    }
+                };
                 match decision {
                     PluginHookDecision::Deny { .. } => return decision,
                     PluginHookDecision::Annotate { .. } => {
@@ -1337,10 +1376,22 @@ impl PluginRegistry {
         } = self;
         let mut any_updated: bool = false;
         for &idx in tick_slots.iter() {
-            if let Some(slot) = slots.get_mut(idx)
-                && slot.get_mut_plugin().background_tick(now_ms, host) == PluginTickOutcome::Updated
-            {
-                any_updated = true;
+            if let Some(slot) = slots.get_mut(idx) {
+                match catch_unwind(AssertUnwindSafe(|| {
+                    slot.get_mut_plugin().background_tick(now_ms, host)
+                })) {
+                    Ok(PluginTickOutcome::Updated) => {
+                        any_updated = true;
+                    }
+                    Ok(PluginTickOutcome::Idle) => {}
+                    Err(_) => {
+                        let err_msg: String = format!(
+                            "plugin `{}` panicked in background_tick",
+                            slot.get_plugin().manifest().get_id()
+                        );
+                        let _: &mut RegisteredPluginSlot = slot.set_last_error(Some(err_msg));
+                    }
+                }
             }
         }
         any_updated

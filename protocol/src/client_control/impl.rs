@@ -497,6 +497,13 @@ impl ClientControlAction {
                 | TOOL_CLIENT_SET_WORKSPACE
                 | TOOL_CLIENT_SET_CHAT_MODE
                 | TOOL_CLIENT_UPDATE_CHARTER
+                | TOOL_CLIENT_VOICE_CALL
+                | TOOL_CLIENT_UPDATE
+                | TOOL_CLIENT_SANDBOX
+                | TOOL_CLIENT_PEER_A2A
+                | TOOL_CLIENT_SESSION_CONTROL
+                | TOOL_CLIENT_EXTENSIONS
+                | TOOL_CLIENT_UI
         )
     }
 
@@ -545,6 +552,13 @@ impl ClientControlAction {
             Self::SetWorkspace { .. } => TOOL_CLIENT_SET_WORKSPACE,
             Self::SetChatMode { .. } => TOOL_CLIENT_SET_CHAT_MODE,
             Self::UpdateCharter { .. } => TOOL_CLIENT_UPDATE_CHARTER,
+            Self::VoiceCallControl { .. } => TOOL_CLIENT_VOICE_CALL,
+            Self::UpdateControl { .. } => TOOL_CLIENT_UPDATE,
+            Self::SandboxControl { .. } => TOOL_CLIENT_SANDBOX,
+            Self::PeerA2aControl { .. } => TOOL_CLIENT_PEER_A2A,
+            Self::SessionControl { .. } => TOOL_CLIENT_SESSION_CONTROL,
+            Self::ExtensionsControl { .. } => TOOL_CLIENT_EXTENSIONS,
+            Self::UiControl { .. } => TOOL_CLIENT_UI,
         }
     }
 
@@ -792,6 +806,85 @@ impl ClientControlAction {
                     goal,
                     constraints,
                     acceptance_criteria,
+                })
+            }
+            TOOL_CLIENT_VOICE_CALL => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let thread_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_THREAD_ID);
+                let audio_route: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_AUDIO_ROUTE);
+                let endpointing_mode: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_ENDPOINTING_MODE);
+                Ok(Self::VoiceCallControl {
+                    op,
+                    thread_id,
+                    audio_route,
+                    endpointing_mode,
+                })
+            }
+            TOOL_CLIENT_UPDATE => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let kind: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_KIND);
+                let auto_install: Option<bool> = Self::opt_bool(&obj, CC_KEY_AUTO_INSTALL)?;
+                Ok(Self::UpdateControl {
+                    op,
+                    kind,
+                    auto_install,
+                })
+            }
+            TOOL_CLIENT_SANDBOX => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let mode: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_MODE);
+                let path: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PATH);
+                let network_policy: Option<String> =
+                    Self::opt_non_empty_str(&obj, CC_KEY_NETWORK_POLICY);
+                let confirmed: Option<bool> = Self::opt_bool(&obj, CC_KEY_CONFIRMED)?;
+                Ok(Self::SandboxControl {
+                    op,
+                    mode,
+                    path,
+                    network_policy,
+                    confirmed,
+                })
+            }
+            TOOL_CLIENT_PEER_A2A => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let bind_addr: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_BIND_ADDR);
+                let token: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_TOKEN);
+                let peer_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PEER_ID);
+                let peer_name: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PEER_NAME);
+                let peer_url: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_PEER_URL);
+                Ok(Self::PeerA2aControl {
+                    op,
+                    bind_addr,
+                    token,
+                    peer_id,
+                    peer_name,
+                    peer_url,
+                })
+            }
+            TOOL_CLIENT_SESSION_CONTROL => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let thread_id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_THREAD_ID);
+                let max_subagents: Option<usize> = Self::opt_usize(&obj, CC_KEY_MAX_SUBAGENTS)?;
+                Ok(Self::SessionControl {
+                    op,
+                    thread_id,
+                    max_subagents,
+                })
+            }
+            TOOL_CLIENT_EXTENSIONS => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let id: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_ID);
+                Ok(Self::ExtensionsControl { op, id })
+            }
+            TOOL_CLIENT_UI => {
+                let op: String = Self::require_non_empty_str(&obj, CC_KEY_OP)?;
+                let overlay: Option<String> = Self::opt_non_empty_str(&obj, CC_KEY_OVERLAY);
+                let settings_tab: Option<usize> = Self::opt_usize(&obj, CC_KEY_SETTINGS_TAB)?;
+                Ok(Self::UiControl {
+                    op,
+                    overlay,
+                    settings_tab,
                 })
             }
             other => Err(format!("unknown client control tool `{other}`")),

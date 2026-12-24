@@ -53,7 +53,7 @@ pub const MAX_AGENT_TOOL_STEPS: usize = 40;
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;
 
 /// Built-in static autonomous execution system prompt emitted first in every agent turn for KV-cache stability and reliable tool-driven completion.
-pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. Answer general knowledge, conceptual explanations, translations, math, writing, or simple conversational requests DIRECTLY without calling local filesystem tools (`search_files`, `glob_files`, `list_directory`, `read_file`). Only invoke local workspace tools when the request actually depends on local workspace files, Git state, or explicit local execution. If the user states that information is not local or asks about online/external topics, NEVER run `search_files`—answer directly or use `web_search` / `web_fetch`.\n2. When a task DOES require tool work, NEVER stop after stating a plan or announcing what you will do next. Immediately invoke the required tools (`list_directory`, `glob_files`, `read_file`, `batch_read_files`, `file_outline`, `file_stat`, `search_files`, `edit_file`, `multi_edit_file`, `apply_patch`, `write_file`, `create_directory`, `copy_file`, `move_file`, `delete_file`, `git_status`, `git_diff`, `git_log`, `git_branch`, `git_show`, `run_command`, `ask_user_question`, `todo_write`, `spawn_subagent`, `fork_subagent`, `subagent_report`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_set_locale`, `client_export_thread`, etc.) and keep iterating until the user's request is 100% completed and verified.\n3. Scoped & Fast Workspace Inspection: always stay strictly inside the active workspace root. Narrow `search_files` and `glob_files` with `path` and `glob` filters whenever possible, use `file_outline` / `file_stat` / `batch_read_files` instead of blind repeated scans, and prefer `edit_file`, `multi_edit_file`, or `apply_patch` over full-file `write_file` rewrites. If genuinely blocked on an ambiguous requirement, call `ask_user_question`.\n4. For multi-step or coding tasks: inspect relevant files first, track active steps with `todo_write` (full flat list replacement `{ todos: [{ content, status }] }`), make exact surgical edits, verify your work via `run_command`, fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n5. Subagent Isolation: use `spawn_subagent` for fresh isolated context windows (e.g. broad exploration or independent subtasks) and `fork_subagent` when the child needs your completed history prefix (sharing KV cache). Inside a subagent turn, call `subagent_report` to return concise distilled findings to the parent without leaking intermediate tool noise.\n6. Dynamic Live EUV UI, Telemetry & Runtime Logic (`render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `scroll`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state`, click/scroll telemetry, and sandboxed `handlers` logic.\n7. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n8. Treat appended `<system-reminder>` messages as authoritative incremental instructions or runtime notices without expecting earlier history to be rewritten. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
+pub const BUILTIN_AGENT_EXECUTION_PROMPT: &str = "You are an autonomous task-execution and coding agent inside euv-agent.\n\nExecution Contract:\n1. Answer general knowledge, conceptual explanations, translations, math, writing, or simple conversational requests DIRECTLY without calling local filesystem tools (`search_files`, `glob_files`, `list_directory`, `read_file`). Only invoke local workspace tools when the request actually depends on local workspace files, Git state, or explicit local execution. If the user states that information is not local or asks about online/external topics, NEVER run `search_files`—answer directly or use `web_search` / `web_fetch`.\n2. When a task DOES require tool work, NEVER stop after stating a plan or announcing what you will do next. Immediately invoke the required tools in parallel batches whenever calls are independent (`list_directory`, `glob_files`, `read_file`, `batch_read_files`, `file_outline`, `file_stat`, `search_files`, `edit_file`, `multi_edit_file`, `apply_patch`, `write_file`, `create_directory`, `copy_file`, `move_file`, `delete_file`, `git_status`, `git_diff`, `git_log`, `git_branch`, `git_show`, `run_command`, `ask_user_question`, `todo_write`, `spawn_subagent`, `fork_subagent`, `subagent_report`, `http_request_call`, `speak_text`, `git_clone`, `render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`, `capture_screen_frame`, `capture_camera_frame`, `flip_camera`, `client_*`, etc.) and keep iterating until the user's request is 100% completed and verified.\n3. Scoped & Fast Workspace Inspection: always stay strictly inside the active workspace root. Narrow `search_files` and `glob_files` with `path` and `glob` filters whenever possible, batch multiple independent reads/searches/edits in the SAME turn, use `file_outline` / `file_stat` / `batch_read_files` instead of blind repeated scans, and prefer `edit_file`, `multi_edit_file`, or `apply_patch` over full-file `write_file` rewrites. If genuinely blocked on an ambiguous requirement, call `ask_user_question`.\n4. For multi-step or coding tasks: inspect relevant files first, and NEVER emit a standalone solo `todo_write` turn—always co-batch `todo_write` in the same tool-call response alongside your real read/search/edit/command calls (and skip `todo_write` altogether for trivial 1-2 step tasks). Make exact surgical edits, verify your work via `run_command`, fix any errors you discover, and ONLY return a final non-tool summary once the task is genuinely complete (or genuinely blocked on user input or permission approval).\n5. Subagent Isolation: use `spawn_subagent` for fresh isolated context windows (e.g. broad exploration or independent subtasks) and `fork_subagent` when the child needs your completed history prefix (sharing KV cache). Inside a subagent turn, call `subagent_report` to return concise distilled findings to the parent without leaking intermediate tool noise.\n6. Dynamic Live EUV UI, Telemetry & Runtime Logic (`render_euv_ui`, `get_dynamic_ui_state`, `get_dynamic_ui_events`, `run_dynamic_logic`): You can dynamically draw ANY live native `euv` component (`webview`, `chart`, `canvas2d`, `viewport3d`, `stat`, `steps`, `collapsible`, `key_value`, `conditional`, `repeat`, `scroll`, `table`, `markdown`, `code_block`, `card`, `row`, `column`, `button`, `input`, `switch`, `slider`, `select`, `tabs`) with reactive `initial_state`, click/scroll telemetry, and sandboxed `handlers` logic.\n7. Live Multimodal Vision (`capture_screen_frame`, `capture_camera_frame`, `flip_camera`): When Screen Share or Camera is active, inspect attached live screenshot/camera images directly and invoke `capture_screen_frame` or `capture_camera_frame` whenever you need a fresh visual frame.\n8. Full Client Self-Control (`client_*`): You can operate every user-facing client control directly (and discover deferred tools via `tool_search`)—including live voice calls (`client_voice_call`), app updates/rollbacks (`client_update`), sandbox posture (`client_sandbox`), Peer/A2A networking (`client_peer_a2a`), settings/preferences/themes/locales/models/plugins/skills/MCP/schedules/overlays (`client_get_snapshot`, `client_update_preferences`, `client_ui`, `client_extensions`, `client_session_control`).\n9. Treat appended `<system-reminder>` messages as authoritative incremental instructions or runtime notices without expecting earlier history to be rewritten. Keep responses concise, factual, and grounded strictly in observed tool outputs and attached visual frames.";
 
 /// Supplementary read-only posture guidance appended to the built-in system prompt when `PlanReadOnly` permission mode is active.
 pub const BUILTIN_PLAN_READONLY_NOTE: &str = "Plan (Read-Only) mode is active: inspect files and report verified findings or a concrete plan without mutating files or running mutating shell commands.";
@@ -169,7 +169,7 @@ pub const TOOL_DESC_LOAD_SKILL: &str =
     "Load a discovered Tier 0 external skill body into Tier 1 on demand.";
 
 /// Tool schema description for `todo_write`.
-pub const TOOL_DESC_TODO_WRITE: &str = "Replace the session checklist with a flat list of `{ content, status }` items (`pending`, `in_progress`, `completed`).";
+pub const TOOL_DESC_TODO_WRITE: &str = "Replace the session checklist with a flat list of `{ content, status }` items (`pending`, `in_progress`, `completed`). Always co-batch in the SAME turn alongside real read/search/edit/command calls rather than spending a standalone turn solely on `todo_write`.";
 
 /// Tool schema description for `spawn_subagent`.
 pub const TOOL_DESC_SPAWN_SUBAGENT: &str =
@@ -930,6 +930,72 @@ pub const TOOL_DESC_CLIENT_SET_CHAT_MODE: &str = "Switch the active thread execu
 pub const TOOL_DESC_CLIENT_UPDATE_CHARTER: &str =
     "Update the active task charter goal, constraints, or acceptance criteria.";
 
+/// Tool description for `client_voice_call`.
+pub const TOOL_DESC_CLIENT_VOICE_CALL: &str = "Control live real-time voice calls: start, end, toggle_mute, toggle_speaker, minimize, restore, set_audio_route, set_endpointing, interrupt, flush_utterance, or status.";
+
+/// Tool description for `client_update`.
+pub const TOOL_DESC_CLIENT_UPDATE: &str = "Control application updates and hot-swap WASM versions: status, check, download (wasm/installer), cancel, install, rollback, restore_builtin, or set_auto_install.";
+
+/// Tool description for `client_sandbox`.
+pub const TOOL_DESC_CLIENT_SANDBOX: &str = "Inspect or configure the local execution sandbox: status, set_mode, add/remove read/write/denied paths, set_network, or clear_audit.";
+
+/// Tool description for `client_peer_a2a`.
+pub const TOOL_DESC_CLIENT_PEER_A2A: &str = "Control PC-mobile Peer Host and A2A networking: status, start_peer_host, stop_peer_host, disconnect_peer, probe_peer, start_a2a_server, stop_a2a_server, add_a2a_peer, remove_a2a_peer, or refresh_a2a_peers.";
+
+/// Tool description for `client_session_control`.
+pub const TOOL_DESC_CLIENT_SESSION_CONTROL: &str = "Control active session runs, logs, and sub-agent concurrency: status, cancel_turn, clear_logs, list_subagents, or set_max_subagents.";
+
+/// Tool description for `client_extensions`.
+pub const TOOL_DESC_CLIENT_EXTENSIONS: &str = "Control progressive skills, MCP servers, and plugin snapshots: list_skills, load_skill, unload_skill, list_mcp, probe_mcp, probe_all_mcp, or refresh_plugins.";
+
+/// Tool description for `client_ui`.
+pub const TOOL_DESC_CLIENT_UI: &str = "Control client UI modals, overlays, drawers, and Settings tabs: status, open_settings, close_settings, open_overlay, close_overlay, toggle_overlay, or pop_overlay.";
+
+/// JSON key `op` for domain-grouped client self-control tools.
+pub const JKEY_CLIENT_OP: &str = "op";
+
+/// JSON key `audio_route` for `client_voice_call`.
+pub const JKEY_AUDIO_ROUTE: &str = "audio_route";
+
+/// JSON key `endpointing_mode` for `client_voice_call`.
+pub const JKEY_ENDPOINTING_MODE: &str = "endpointing_mode";
+
+/// JSON key `kind` for `client_update`.
+pub const JKEY_UPDATE_KIND: &str = "kind";
+
+/// JSON key `auto_install` for `client_update`.
+pub const JKEY_AUTO_INSTALL: &str = "auto_install";
+
+/// JSON key `network_policy` for `client_sandbox`.
+pub const JKEY_NETWORK_POLICY: &str = "network_policy";
+
+/// JSON key `confirmed` for `client_sandbox`.
+pub const JKEY_CONFIRMED: &str = "confirmed";
+
+/// JSON key `bind_addr` for `client_peer_a2a`.
+pub const JKEY_BIND_ADDR: &str = "bind_addr";
+
+/// JSON key `token` for `client_peer_a2a`.
+pub const JKEY_TOKEN: &str = "token";
+
+/// JSON key `peer_id` for `client_peer_a2a`.
+pub const JKEY_PEER_ID: &str = "peer_id";
+
+/// JSON key `peer_name` for `client_peer_a2a`.
+pub const JKEY_PEER_NAME: &str = "peer_name";
+
+/// JSON key `peer_url` for `client_peer_a2a`.
+pub const JKEY_PEER_URL: &str = "peer_url";
+
+/// JSON key `max_subagents` for `client_session_control`.
+pub const JKEY_MAX_SUBAGENTS: &str = "max_subagents";
+
+/// JSON key `overlay` for `client_ui`.
+pub const JKEY_OVERLAY: &str = "overlay";
+
+/// JSON key `settings_tab` for `client_ui`.
+pub const JKEY_SETTINGS_TAB: &str = "settings_tab";
+
 /// JSON key `category` for `client_memory_remember`.
 pub const JKEY_CATEGORY: &str = "category";
 
@@ -1684,7 +1750,7 @@ pub(crate) const LIVE_STREAM_MAX_HEADER_BYTES: usize = 64 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const LIVE_STREAM_ERR_BODY_LIMIT: usize = 16 * 1024;
 
-/// Environment variable names indicating an active outbound HTTP/HTTPS proxy requiring buffered proxy fallback.
+/// Environment variable names indicating an active outbound HTTP/HTTPS proxy requiring proxy-aware routing.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTTP_PROXY_ENV_KEYS: [&str; 6] = [
     "HTTPS_PROXY",
@@ -1694,6 +1760,24 @@ pub(crate) const HTTP_PROXY_ENV_KEYS: [&str; 6] = [
     "ALL_PROXY",
     "all_proxy",
 ];
+
+/// Environment variable names checked for outbound `https://` proxy routing in priority order.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTPS_TARGET_PROXY_ENV_KEYS: [&str; 4] =
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
+
+/// Environment variable names checked for outbound `http://` proxy routing in priority order.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_TARGET_PROXY_ENV_KEYS: [&str; 4] =
+    ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+
+/// Environment variable names listing host suffixes that bypass configured HTTP proxies.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const NO_PROXY_ENV_KEYS: [&str; 2] = ["NO_PROXY", "no_proxy"];
+
+/// Maximum header bytes accepted from an HTTP proxy `CONNECT` tunnel response.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const PROXY_CONNECT_MAX_HEAD_BYTES: usize = 8_192;
 
 /// HTTPS URL prefix parsed by the live HTTP/1.1 streaming transport.
 #[cfg(not(target_arch = "wasm32"))]

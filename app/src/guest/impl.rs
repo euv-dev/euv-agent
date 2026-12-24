@@ -574,6 +574,7 @@ impl GuestApp for AgentGuestApp {
             frame_count: 0,
             reattached_llm_chunks: 0,
             reattached_voice_events: 0,
+            pending_dt_secs: 0.0,
         };
         guest.sync_effective_version_to_agent();
         guest.sync_state_from_agent();
@@ -819,6 +820,14 @@ impl GuestApp for AgentGuestApp {
                             .set_active_llm_stream_id(llm_id)
                             .set_active_voice_call_stream_id(voice_id);
                         force_dirty = true;
+                    } else if channel == GUEST_CHANNEL_UPDATER_SYNC
+                        && let Ok(sync_state) = GuestUpdaterSyncState::decode_json(payload)
+                        && let Some(st) = agent_state.as_ref()
+                    {
+                        let _: bool = st
+                            .get_release_update_snapshot()
+                            .set_if_changed(sync_state.get_release_snapshot().clone());
+                        force_dirty = true;
                     }
                 }
             }
@@ -849,7 +858,10 @@ impl GuestApp for AgentGuestApp {
     fn tick(&mut self, dt_secs: f32, now_ms: f64) -> GuestTickOutcome {
         if dt_secs.is_finite() && dt_secs > 0.0 {
             let next_elapsed: f32 = self.get_elapsed_secs() + dt_secs;
-            let _: &mut Self = self.set_elapsed_secs(next_elapsed);
+            let next_pending: f32 = (self.get_pending_dt_secs() + dt_secs).clamp(0.0, 0.05);
+            let _: &mut Self = self
+                .set_elapsed_secs(next_elapsed)
+                .set_pending_dt_secs(next_pending);
         }
         if now_ms.is_finite() {
             let _: &mut Self = self.set_now_ms(now_ms);
@@ -875,13 +887,18 @@ impl GuestApp for AgentGuestApp {
                 false
             }
         };
-        let app_needs_render: bool = {
+        let (app_animating, app_needs_render): (bool, bool) = {
             let Self { app, .. } = self;
-            app.as_deref().is_some_and(|real_app: &App| {
-                real_app.has_active_animations() || real_app.has_pending_work()
-            })
+            app.as_deref()
+                .map(|real_app: &App| {
+                    let anim: bool = real_app.has_active_guest_animation();
+                    (anim, anim || real_app.has_pending_work())
+                })
+                .unwrap_or((false, false))
         };
-        if self.get_dirty() || app_needs_render {
+        if app_animating {
+            GuestTickOutcome::new(16, GUEST_TICK_FLAG_NEEDS_RENDER | GUEST_TICK_FLAG_ANIMATING)
+        } else if self.get_dirty() || app_needs_render {
             GuestTickOutcome::new(0, GUEST_TICK_FLAG_NEEDS_RENDER)
         } else if has_active_bg_work {
             GuestTickOutcome::new(LLM_STREAM_POLL_INTERVAL_MS, 0)
@@ -931,16 +948,18 @@ impl GuestApp for AgentGuestApp {
         let app_pending: bool = {
             let Self { app, .. } = self;
             app.as_deref().is_some_and(|real_app: &App| {
-                real_app.has_active_animations() || real_app.has_pending_work()
+                real_app.has_active_guest_animation() || real_app.has_pending_work()
             })
         };
         if !self.get_dirty() && !resized && !app_pending {
             return false;
         }
+        let step_dt: f32 = self.get_pending_dt_secs();
         let _: &mut Self = self
             .set_viewport_width(safe_w)
             .set_viewport_height(safe_h)
             .set_scale_factor(safe_scale)
+            .set_pending_dt_secs(0.0)
             .set_dirty(false);
         let next_frames: u64 = self.get_frame_count().saturating_add(1);
         let _: &mut Self = self.set_frame_count(next_frames);
@@ -948,7 +967,11 @@ impl GuestApp for AgentGuestApp {
             let Self { app, .. } = self;
             app.as_mut().map(|real_app: &mut Box<App>| {
                 real_app
-                    .render_guest_display_list(Size::new(safe_w, safe_h), safe_scale)
+                    .render_guest_display_list_with_dt(
+                        Size::new(safe_w, safe_h),
+                        safe_scale,
+                        step_dt,
+                    )
                     .clone()
             })
         };

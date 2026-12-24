@@ -552,6 +552,27 @@ pub const VOICE_CALL_SPECULATIVE_MIN_SAMPLES: usize = 19_200;
 #[cfg(not(target_arch = "wasm32"))]
 pub const VOICE_CALL_SPECULATIVE_STEP_SAMPLES: usize = 12_800;
 
+/// Maximum automatic capture stream reconnect attempts after unexpected PCM read error or pipe EOF.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_MAX_CAPTURE_RECONNECTS: u8 = 3;
+
+/// Maximum automatic capture-thread restarts in `poll_voice_call` when the utterance channel disconnects unexpectedly.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_MAX_SESSION_RESTARTS: u8 = 3;
+
+/// Backoff schedule in milliseconds between voice-call microphone reconnect attempts.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_RECONNECT_BACKOFF_MS: [u64; 3] = [250, 750, 1_500];
+
+/// Diagnostic emitted when a live voice-call PCM capture stream fails or disconnects after exhausting retries.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_ERR_CAPTURE_INTERRUPTED: &str =
+    "Microphone audio capture disconnected unexpectedly; tap to retry.";
+
+/// Diagnostic emitted when persisting a captured voice utterance WAV fails.
+#[cfg(not(target_arch = "wasm32"))]
+pub const VOICE_CALL_ERR_WAV_WRITE_FAILED: &str = "Failed to stage captured voice utterance audio";
+
 /// Polling interval in milliseconds while at least one long-running scheduled task is executing.
 pub const SCHEDULE_ACTIVE_POLL_INTERVAL_MS: u64 = 120;
 
@@ -1567,6 +1588,33 @@ pub(crate) const CC_SNAP_KEY_SWARM: &str = "swarm";
 pub(crate) const CC_SNAP_KEY_WORKER_COUNT: &str = "worker_count";
 pub(crate) const CC_SNAP_KEY_TASK_CHARTER: &str = "task_charter";
 pub(crate) const CC_SNAP_KEY_RECENT_LOGS: &str = "recent_logs";
+pub(crate) const CC_SNAP_KEY_VOICE_CALL: &str = "voice_call";
+pub(crate) const CC_SNAP_KEY_RELEASE_UPDATE: &str = "release_update";
+pub(crate) const CC_SNAP_KEY_SANDBOX: &str = "sandbox";
+pub(crate) const CC_SNAP_KEY_A2A: &str = "a2a";
+pub(crate) const CC_SNAP_KEY_SUBAGENTS: &str = "subagents";
+pub(crate) const CC_SNAP_KEY_OP: &str = "op";
+pub(crate) const CC_SNAP_KEY_VERSION: &str = "version";
+pub(crate) const CC_SNAP_KEY_STATE: &str = "state";
+pub(crate) const CC_SNAP_KEY_RUNNING: &str = "running";
+pub(crate) const CC_SNAP_KEY_URL: &str = "url";
+pub(crate) const CC_SNAP_KEY_PEERS: &str = "peers";
+pub(crate) const CC_SNAP_KEY_COUNT: &str = "count";
+pub(crate) const CC_SNAP_KEY_CANCELLED: &str = "cancelled";
+pub(crate) const CC_SNAP_KEY_MAX_SUBAGENTS: &str = "max_subagents";
+pub(crate) const CC_SNAP_KEY_OVERLAY: &str = "overlay";
+pub(crate) const CC_SNAP_KEY_AUDIO_ROUTE: &str = "audio_route";
+pub(crate) const CC_SNAP_KEY_MUTED: &str = "muted";
+pub(crate) const CC_SNAP_KEY_SPEAKER_ENABLED: &str = "speaker_enabled";
+pub(crate) const CC_SNAP_KEY_SESSIONS: &str = "sessions";
+pub(crate) const CC_OP_STATUS: &str = "status";
+pub(crate) const CC_OP_START: &str = "start";
+pub(crate) const CC_OP_CYCLE: &str = "cycle";
+pub(crate) const CC_OP_WASM: &str = "wasm";
+pub(crate) const CC_OVERLAY_VOICE: &str = "voice";
+pub(crate) const CC_ERR_MISSING_PATH: &str = "missing `path`";
+pub(crate) const CC_ERR_MISSING_ID: &str = "missing `id`";
+pub(crate) const CC_ERR_MISSING_OVERLAY: &str = "missing `overlay`";
 pub(crate) const CC_SNAP_KEY_ENTRY: &str = "entry";
 pub(crate) const CC_SNAP_KEY_ENTRIES: &str = "entries";
 pub(crate) const CC_SNAP_KEY_RESULT: &str = "result";

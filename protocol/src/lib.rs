@@ -46,9 +46,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Debug, Formatter},
     io::{self, Read, Write},
+    mem::take,
     num::ParseFloatError,
     str::{Chars, Split, SplitWhitespace},
     sync::Arc,
+    vec,
 };
 
 use {

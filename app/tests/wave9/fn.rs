@@ -252,6 +252,8 @@ fn wave9_voice_call_open_close_slide_animations_stable_60hz_clicks_and_unified_m
     let ws: PathBuf = make_app_temp_dir("wave9-voice-call-anim");
     seed_sample_workspace(&ws);
     ReactiveRuntime::reset();
+    VoiceEngineHandle::register_platform_audio_output_route_hooks(None, None);
+    let _: AudioOutputRoute = VoiceEngineHandle::set_audio_output_route(AudioOutputRoute::Speaker);
     let spec: AgentBootSpec = AgentBootSpec::new(
         PlatformKind::MacOs,
         RenderMode::Software,

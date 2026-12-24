@@ -1810,6 +1810,7 @@ pub(crate) fn execute_dynamic_logic_pipeline_with_effects(
     let mut report: DynamicLogicExecutionReport = DynamicLogicExecutionReport::default();
     let mut steps: usize = 0;
     let mut returned: bool = false;
+    let mut staged_effects: Vec<DynamicLogicSideEffect> = Vec::new();
     let err: Option<String> = execute_dynamic_logic_slice(
         ops,
         &mut state,
@@ -1817,18 +1818,42 @@ pub(crate) fn execute_dynamic_logic_pipeline_with_effects(
         start_depth,
         (&mut steps, &mut returned),
         &mut report,
-        on_effect,
+        &mut |eff: DynamicLogicSideEffect| {
+            staged_effects.push(eff);
+        },
     )
     .err();
-    report.set_state(state);
     report.set_steps_executed(steps);
     if let Some(exec_err) = err {
+        report.set_state(start_state.clone());
+        report.get_mut_toasts().clear();
+        report.get_mut_emitted_events().clear();
+        report.set_result(serde_json::Value::Null);
         report.set_error(Some(exec_err));
+    } else {
+        report.set_state(state);
+        for eff in staged_effects {
+            on_effect(eff);
+        }
     }
     report
 }
 
 /// Internal recursive bounded executor for [`execute_dynamic_logic_pipeline_with_effects`].
+///
+/// # Arguments
+///
+/// - `&[DynamicLogicOp]` - Shared reference to a `[DynamicLogicOp]`.
+/// - `&mut BTreeMap<String, serde_json::Value>` - Mutable reference to a `BTreeMap<String, serde_json::Value>` (mutated in place).
+/// - `DynamicLogicExecutionContext<'_>` - A `DynamicLogicExecutionContext<'_>` parameter.
+/// - `usize` - A non-negative integer (`usize`).
+/// - `(&mut usize, &mut bool)` - A `(&mut usize, &mut bool)` parameter.
+/// - `&mut DynamicLogicExecutionReport` - Mutable reference to a `DynamicLogicExecutionReport` (mutated in place).
+/// - `&mut dyn FnMut(DynamicLogicSideEffect)` - Mutable reference to a `dyn FnMut(DynamicLogicSideEffect)` (mutated in place).
+///
+/// # Returns
+///
+/// - `Result<(), String>` - Result of the operation; an `Err` variant on failure.
 fn execute_dynamic_logic_slice(
     ops: &[DynamicLogicOp],
     state: &mut BTreeMap<String, serde_json::Value>,
@@ -2239,7 +2264,7 @@ fn execute_dynamic_logic_slice(
                         }
                     }
                     Err(err) => {
-                        report.set_error(Some(err));
+                        return Err(err);
                     }
                 }
             }

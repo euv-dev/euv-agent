@@ -317,3 +317,31 @@ pub(crate) const WEB_AUDIO_UNLOCK_SAMPLE_RATE: f32 = 22_050.0;
 /// DOM gesture event names that unlock browser Web Audio and Web Speech on first interaction.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_UNLOCK_EVENTS: [&str; 3] = ["pointerdown", "touchstart", "keydown"];
+
+/// Maximum consecutive transient `SpeechRecognition` errors before stopping automatic restart loops.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_STT_MAX_CONSECUTIVE_ERRORS: u32 = 4;
+
+/// Browser audio track constraint enabling hardware/browser acoustic echo cancellation.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_AUDIO_CONSTRAINT_AEC: &str = "echoCancellation";
+
+/// Browser audio track constraint enabling background noise suppression.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_AUDIO_CONSTRAINT_NS: &str = "noiseSuppression";
+
+/// Browser audio track constraint enabling automatic microphone gain control.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_AUDIO_CONSTRAINT_AGC: &str = "autoGainControl";
+
+/// `SpeechRecognitionErrorEvent.error` value indicating the selected locale is unsupported.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_SR_ERR_LANG_UNSUPPORTED: &str = "language-not-supported";
+
+/// Maximum response body size in bytes accepted by WebAssembly dynamic UI `http_fetch`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_DYNAMIC_FETCH_MAX_BYTES: usize = 131_072;
+
+/// HTTP GET method verb used by WebAssembly dynamic UI `http_fetch`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_DYNAMIC_FETCH_METHOD_GET: &str = "GET";

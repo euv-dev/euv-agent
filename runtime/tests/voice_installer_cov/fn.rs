@@ -2190,7 +2190,7 @@ fn voice_call_controller_state_transitions_and_submit_utterance() {
         ctrl.interrupt_ai_speech().get_state(),
         VoiceCallState::Inactive
     );
-    ctrl.worker_running.store(true, Ordering::Release);
+    ctrl.worker_running.store(1, Ordering::Release);
     ctrl.playback_worker_running.store(true, Ordering::Release);
     let _: VoiceCallSnapshot = ctrl.toggle_earcon();
     {
@@ -2429,7 +2429,7 @@ fn voice_call_controller_tts_and_playback_worker_streaming_pipeline() {
     sleep(Duration::from_millis(60));
     let _: VoiceCallSnapshot = ctrl.end_call();
     assert!(poll_until(2000, || {
-        !ctrl.worker_running.load(Ordering::Acquire)
+        ctrl.worker_running.load(Ordering::Acquire) == 0
             && !ctrl.playback_worker_running.load(Ordering::Acquire)
     }));
     sleep(Duration::from_millis(40));

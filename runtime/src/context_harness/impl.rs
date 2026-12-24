@@ -797,4 +797,155 @@ impl SubagentIsolationEngine {
         );
         Ok(payload)
     }
+
+    /// Enforces strict one-hop delegation (`depth == 0`) and deterministically splices the verbatim user request, active scoped constraints, and task objective into the child subagent's initial history.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Caller delegation depth (`0` = root coordinator; `>= 1` is deterministically rejected).
+    /// - `SubagentMode` - Isolation mode (`Spawn` or `Fork`).
+    /// - `&SessionEventLog` - Parent session event log.
+    /// - `&str` - Exact unmodified user prompt words.
+    /// - `Option<&WorkingStateLedger>` - Optional durable working-state ledger for hard constraint injection.
+    /// - `&str` - Active matter identifier for strict cross-matter rule isolation.
+    /// - `&str` - Delegated objective for the worker.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<LlmChatMessage>, String>` - Initial worker history or nested-delegation rejection error.
+    pub fn prepare_verbatim_delegation_history(
+        caller_depth: u8,
+        mode: SubagentMode,
+        parent_log: &SessionEventLog,
+        verbatim_user_prompt: &str,
+        ledger: Option<&WorkingStateLedger>,
+        matter_id: &str,
+        task_objective: &str,
+    ) -> Result<Vec<LlmChatMessage>, String> {
+        if caller_depth >= 1 {
+            return Err(HARNESS_ERR_NESTED_DELEGATION_FORBIDDEN.to_string());
+        }
+        let mut sections: Vec<String> = Vec::new();
+        let trimmed_user: &str = verbatim_user_prompt.trim();
+        if !trimmed_user.is_empty() {
+            sections.push(format!("[Verbatim User Request]\n{trimmed_user}"));
+        }
+        if let Some(active_ledger) = ledger
+            && let Some(block) = active_ledger.format_budgeted_block(matter_id, 1_600)
+        {
+            sections.push(format!("[Working State Ledger]\n{block}"));
+        }
+        let trimmed_obj: &str = task_objective.trim();
+        if !trimmed_obj.is_empty() {
+            sections.push(format!("[Delegated Objective]\n{trimmed_obj}"));
+        }
+        let combined_prompt: String = sections.join("\n\n");
+        Ok(Self::prepare_initial_history(
+            mode,
+            parent_log,
+            &combined_prompt,
+        ))
+    }
+}
+
+/// Step-1 zero-token mechanical verification before waking the coordinator or human user.
+impl DeliveryPreCheck {
+    /// Verifies a worker deliverable deterministically (non-empty summary, no unclosed code fences or truncation, no unfinished placeholders, and disk existence/non-emptiness for declared artifacts).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Worker completion summary text.
+    /// - `&[String]` - Declared output artifact paths (relative to `workspace_root` or absolute).
+    /// - `Option<&Path>` - Optional workspace root for real filesystem existence checks.
+    ///
+    /// # Returns
+    ///
+    /// - `DeliveryPreCheckOutcome` - Machine verification verdict and recommended Outbox delivery tier.
+    #[must_use]
+    pub fn verify_deliverable(
+        summary: &str,
+        artifacts: &[String],
+        workspace_root: Option<&Path>,
+    ) -> DeliveryPreCheckOutcome {
+        let mut issues: Vec<String> = Vec::new();
+        let mut needs_continuation: bool = false;
+        let trimmed: &str = summary.trim();
+        if trimmed.is_empty() {
+            issues.push("empty deliverable summary".to_string());
+        }
+        let fence_count: usize = trimmed.matches("```").count();
+        if !fence_count.is_multiple_of(2) {
+            needs_continuation = true;
+            issues.push("unclosed markdown code fence (possible output truncation)".to_string());
+        }
+        let upper: String = trimmed.to_ascii_uppercase();
+        for marker in [
+            "TODO:",
+            "FIXME:",
+            "UNIMPLEMENTED!()",
+            "TODO!()",
+            "PLACEHOLDER",
+            "[TBD]",
+        ] {
+            if upper.contains(marker) {
+                issues.push(format!("unfinished placeholder marker detected: {marker}"));
+            }
+        }
+        if let Some(root) = workspace_root {
+            for rel in artifacts.iter() {
+                let clean: &str = rel.trim();
+                if clean.is_empty() {
+                    continue;
+                }
+                let candidate: PathBuf = {
+                    let p: &Path = Path::new(clean);
+                    if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        root.join(p)
+                    }
+                };
+                match fs::metadata(&candidate) {
+                    Ok(meta) => {
+                        if meta.is_file() && meta.len() == 0 {
+                            issues.push(format!("declared artifact is empty: {clean}"));
+                        }
+                    }
+                    Err(_) => {
+                        issues.push(format!("declared artifact missing on disk: {clean}"));
+                    }
+                }
+            }
+        }
+        let passed: bool = issues.is_empty();
+        let recommended: OutboxDeliveryLevel = if passed {
+            OutboxDeliveryLevel::L2Interrupt
+        } else {
+            OutboxDeliveryLevel::L0Silent
+        };
+        DeliveryPreCheckOutcome::new(passed, needs_continuation, issues, recommended)
+    }
+}
+
+/// Deterministic zero-token attention and quota circuit-breaker helpers for proactive background patrols.
+impl AttentionGatePolicy {
+    /// Returns `true` only when a material state delta exists AND remaining quota is at or above the `20%` low-quota circuit-breaker floor.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether deterministic state diff detected a material change since last brief.
+    /// - `f32` - Remaining quota ratio in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when background patrol may run at `L1FeedOnly`; `false` to skip at zero tokens.
+    #[must_use]
+    pub fn should_run_background_patrol(
+        has_material_delta: bool,
+        remaining_quota_ratio: f32,
+    ) -> bool {
+        has_material_delta
+            && remaining_quota_ratio.is_finite()
+            && remaining_quota_ratio >= HARNESS_LOW_QUOTA_CIRCUIT_BREAKER_RATIO
+    }
 }

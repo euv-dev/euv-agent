@@ -262,4 +262,77 @@ pub enum ClientControlAction {
         /// Optional replacement acceptance criteria list.
         acceptance_criteria: Option<Vec<String>>,
     },
+    /// Controls live real-time voice call lifecycle, audio routing, mute/speaker, and endpointing.
+    VoiceCallControl {
+        /// Operation (`status`, `start`, `end`, `toggle_mute`, `toggle_speaker`, `minimize`, `restore`, `set_audio_route`, `set_endpointing`, `interrupt`, `flush_utterance`).
+        op: String,
+        /// Optional target conversation thread identifier.
+        thread_id: Option<String>,
+        /// Optional audio output route (`speaker`, `earpiece`, `bluetooth`, `headphones`, `cycle`).
+        audio_route: Option<String>,
+        /// Optional endpointing profile (`turbo`, `balanced`, `relaxed`).
+        endpointing_mode: Option<String>,
+    },
+    /// Controls release update checks, downloads, installation, rollback, and auto-install preference.
+    UpdateControl {
+        /// Operation (`status`, `check`, `download`, `cancel`, `install`, `rollback`, `restore_builtin`, `set_auto_install`).
+        op: String,
+        /// Optional artifact kind for `download` (`wasm` or `installer`).
+        kind: Option<String>,
+        /// Optional auto-install toggle for `set_auto_install`.
+        auto_install: Option<bool>,
+    },
+    /// Inspects or configures local execution sandbox mode, paths, network policy, and audit log.
+    SandboxControl {
+        /// Operation (`status`, `set_mode`, `add_read_path`, `remove_read_path`, `add_write_path`, `remove_write_path`, `add_denied_path`, `remove_denied_path`, `set_network`, `clear_audit`).
+        op: String,
+        /// Optional sandbox mode (`read_only`, `workspace_write`, `restricted`, `full_access`, `disabled`).
+        mode: Option<String>,
+        /// Optional filesystem path for read/write/denied rules.
+        path: Option<String>,
+        /// Optional outbound network policy (`deny_all`, `loopback_only`, `allow_all`).
+        network_policy: Option<String>,
+        /// Explicit confirmation flag required for elevated modes (`full_access` / `disabled`).
+        confirmed: Option<bool>,
+    },
+    /// Controls PC-mobile Peer Host and A2A local server or remote peer entries.
+    PeerA2aControl {
+        /// Operation (`status`, `start_peer_host`, `stop_peer_host`, `disconnect_peer`, `probe_peer`, `start_a2a_server`, `stop_a2a_server`, `add_a2a_peer`, `remove_a2a_peer`, `refresh_a2a_peers`).
+        op: String,
+        /// Optional bind address (`host:port`) when starting Peer Host or A2A server.
+        bind_addr: Option<String>,
+        /// Optional shared bearer token.
+        token: Option<String>,
+        /// Optional peer identifier for probe or removal.
+        peer_id: Option<String>,
+        /// Optional display name for adding an A2A peer.
+        peer_name: Option<String>,
+        /// Optional endpoint URL for adding an A2A peer.
+        peer_url: Option<String>,
+    },
+    /// Controls active session turns, logs, and sub-agent concurrency (never self-approves pending approvals).
+    SessionControl {
+        /// Operation (`status`, `cancel_turn`, `clear_logs`, `list_subagents`, `set_max_subagents`).
+        op: String,
+        /// Optional target conversation thread identifier.
+        thread_id: Option<String>,
+        /// Optional maximum concurrent sub-agent limit.
+        max_subagents: Option<usize>,
+    },
+    /// Controls progressive skills, MCP server probing, and plugin status refreshes.
+    ExtensionsControl {
+        /// Operation (`list_skills`, `load_skill`, `unload_skill`, `list_mcp`, `probe_mcp`, `probe_all_mcp`, `refresh_plugins`).
+        op: String,
+        /// Optional skill identifier or MCP server name.
+        id: Option<String>,
+    },
+    /// Controls modal overlays, drawers, and Settings tabs.
+    UiControl {
+        /// Operation (`status`, `open_settings`, `close_settings`, `open_overlay`, `close_overlay`, `toggle_overlay`, `pop_overlay`).
+        op: String,
+        /// Optional overlay name (`settings`, `command_palette`, `voice_call`, `code_viewer`, `export`, `attach`, `topology`, `chart`, `history_drawer`, `files_drawer`).
+        overlay: Option<String>,
+        /// Optional 0-based Settings tab index for `open_settings`.
+        settings_tab: Option<usize>,
+    },
 }

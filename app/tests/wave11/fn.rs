@@ -1594,6 +1594,7 @@ fn voice_call_background_barge_in_cancels_turn_and_idle_poll_avoids_churn() {
             controller: bg_ctrl,
             capture_stop: None,
             utterance_rx: None,
+            capture_restarts: 0,
             elapsed_secs: bg_snap.get_elapsed_secs(),
             snapshot: bg_snap,
         },
@@ -1664,8 +1665,8 @@ fn chat_bubble_shrink_wraps_and_sidebar_footer_stays_pinned_outside_scroll() {
         .set_size(1440, 860)
         .set_render(RenderConfig::default());
     let mut app_cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = app_cfg.set_window(window_cfg);
-    let mut app: App = App::headless(app_cfg).unwrap();
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let state: AgentClientState = AgentClientState::initialize(
         ws.clone(),
         Some(ws.clone()),

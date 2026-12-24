@@ -1139,7 +1139,7 @@ pub(crate) fn build_frozen_prompt_snapshot(
         let expanded: Vec<ToolDomain> = default_expanded_tool_domains();
         let (emitted, deferred, full_catalog, _): (Vec<Value>, Vec<Value>, Vec<Value>, u64) =
             select_canonical_tool_schemas(plugin_tools, role, &expanded);
-        if should_defer_extended_tools(&deferred, context_window_tokens) {
+        if !deferred.is_empty() {
             let catalog_block: String =
                 build_frozen_tool_catalog(&deferred, plugin_tools, DEFERRED_CATALOG_MAX_TOKENS);
             if !catalog_block.trim().is_empty() {
@@ -2169,6 +2169,173 @@ pub(crate) fn build_client_control_tool_schemas() -> Vec<Value> {
                 ),
             ],
             &[],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_VOICE_CALL,
+            TOOL_DESC_CLIENT_VOICE_CALL,
+            vec![
+                (
+                    JKEY_CLIENT_OP,
+                    JVAL_STRING,
+                    "Operation: status, start, end, toggle_mute, toggle_speaker, minimize, restore, set_audio_route, set_endpointing, interrupt, or flush_utterance.",
+                ),
+                (
+                    JKEY_THREAD_ID,
+                    JVAL_STRING,
+                    "Optional conversation thread identifier.",
+                ),
+                (
+                    JKEY_AUDIO_ROUTE,
+                    JVAL_STRING,
+                    "Optional audio output route: speaker, earpiece, bluetooth, headphones, or cycle.",
+                ),
+                (
+                    JKEY_ENDPOINTING_MODE,
+                    JVAL_STRING,
+                    "Optional VAD endpointing profile: turbo, balanced, or relaxed.",
+                ),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_UPDATE,
+            TOOL_DESC_CLIENT_UPDATE,
+            vec![
+                (
+                    JKEY_CLIENT_OP,
+                    JVAL_STRING,
+                    "Operation: status, check, download, cancel, install, rollback, restore_builtin, or set_auto_install.",
+                ),
+                (
+                    JKEY_UPDATE_KIND,
+                    JVAL_STRING,
+                    "Optional download artifact kind: wasm or installer.",
+                ),
+                (
+                    JKEY_AUTO_INSTALL,
+                    JVAL_BOOLEAN,
+                    "Optional auto-install flag for set_auto_install.",
+                ),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SANDBOX,
+            TOOL_DESC_CLIENT_SANDBOX,
+            vec![
+                (
+                    JKEY_CLIENT_OP,
+                    JVAL_STRING,
+                    "Operation: status, set_mode, add_read_path, remove_read_path, add_write_path, remove_write_path, add_denied_path, remove_denied_path, set_network, or clear_audit.",
+                ),
+                (
+                    JKEY_MODE,
+                    JVAL_STRING,
+                    "Optional sandbox mode: read_only, workspace_write, restricted, full_access, or disabled.",
+                ),
+                (JKEY_PATH, JVAL_STRING, "Optional filesystem path rule."),
+                (
+                    JKEY_NETWORK_POLICY,
+                    JVAL_STRING,
+                    "Optional network policy: deny_all, loopback_only, or allow_all.",
+                ),
+                (
+                    JKEY_CONFIRMED,
+                    JVAL_BOOLEAN,
+                    "Explicit user confirmation required for full_access or disabled.",
+                ),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_PEER_A2A,
+            TOOL_DESC_CLIENT_PEER_A2A,
+            vec![
+                (
+                    JKEY_CLIENT_OP,
+                    JVAL_STRING,
+                    "Operation: status, start_peer_host, stop_peer_host, disconnect_peer, probe_peer, start_a2a_server, stop_a2a_server, add_a2a_peer, remove_a2a_peer, or refresh_a2a_peers.",
+                ),
+                (
+                    JKEY_BIND_ADDR,
+                    JVAL_STRING,
+                    "Optional host:port bind address.",
+                ),
+                (JKEY_TOKEN, JVAL_STRING, "Optional shared bearer token."),
+                (JKEY_PEER_ID, JVAL_STRING, "Optional peer identifier."),
+                (
+                    JKEY_PEER_NAME,
+                    JVAL_STRING,
+                    "Optional A2A peer display name.",
+                ),
+                (
+                    JKEY_PEER_URL,
+                    JVAL_STRING,
+                    "Optional A2A peer endpoint URL.",
+                ),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_SESSION_CONTROL,
+            TOOL_DESC_CLIENT_SESSION_CONTROL,
+            vec![
+                (
+                    JKEY_CLIENT_OP,
+                    JVAL_STRING,
+                    "Operation: status, cancel_turn, clear_logs, list_subagents, or set_max_subagents.",
+                ),
+                (
+                    JKEY_THREAD_ID,
+                    JVAL_STRING,
+                    "Optional target thread identifier.",
+                ),
+                (
+                    JKEY_MAX_SUBAGENTS,
+                    JVAL_INTEGER,
+                    "Optional maximum concurrent sub-agent count.",
+                ),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_EXTENSIONS,
+            TOOL_DESC_CLIENT_EXTENSIONS,
+            vec![
+                (
+                    JKEY_CLIENT_OP,
+                    JVAL_STRING,
+                    "Operation: list_skills, load_skill, unload_skill, list_mcp, probe_mcp, probe_all_mcp, or refresh_plugins.",
+                ),
+                (
+                    JKEY_ID,
+                    JVAL_STRING,
+                    "Optional skill identifier or MCP server name.",
+                ),
+            ],
+            &[JKEY_CLIENT_OP],
+        ),
+        build_tool_schema(
+            TOOL_CLIENT_UI,
+            TOOL_DESC_CLIENT_UI,
+            vec![
+                (
+                    JKEY_CLIENT_OP,
+                    JVAL_STRING,
+                    "Operation: status, open_settings, close_settings, open_overlay, close_overlay, toggle_overlay, or pop_overlay.",
+                ),
+                (
+                    JKEY_OVERLAY,
+                    JVAL_STRING,
+                    "Optional overlay target: settings, command_palette, voice_call, code_viewer, export, attach, topology, chart, history_drawer, or files_drawer.",
+                ),
+                (
+                    JKEY_SETTINGS_TAB,
+                    JVAL_INTEGER,
+                    "Optional 0-based Settings tab index.",
+                ),
+            ],
+            &[JKEY_CLIENT_OP],
         ),
     ]
 }
@@ -6416,35 +6583,105 @@ fn shared_llm_tls_config() -> Arc<ClientConfig> {
     }))
 }
 
-/// Connects a plain TCP or rustls TLS stream to `parsed` with bounded connect/read/write timeouts.
+/// Returns `true` when `host` matches an entry in `NO_PROXY` / `no_proxy`.
 ///
 /// # Arguments
 ///
-/// - `&ParsedStreamUrl` - Parsed endpoint target.
-/// - `Duration` - TCP connection timeout.
+/// - `&str` - Target hostname to check against proxy bypass rules.
 ///
 /// # Returns
 ///
-/// - `Result<LiveHttpStream, String>` - Connected bidirectional stream ready for HTTP/1.1 I/O.
+/// - `bool` - `true` when outbound requests to `host` should connect directly.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn connect_live_http_stream(
-    parsed: &ParsedStreamUrl,
+#[must_use]
+fn host_matches_no_proxy(host: &str) -> bool {
+    let host_lower: String = host.trim().to_ascii_lowercase();
+    if host_lower.is_empty() {
+        return false;
+    }
+    for key in NO_PROXY_ENV_KEYS.iter() {
+        let Ok(raw) = env::var(key) else {
+            continue;
+        };
+        for entry in raw.split(',') {
+            let token: &str = entry.trim();
+            if token.is_empty() {
+                continue;
+            }
+            if token == "*" {
+                return true;
+            }
+            let rule_host: String = token
+                .split(':')
+                .next()
+                .unwrap_or(token)
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            if rule_host.is_empty() {
+                continue;
+            }
+            if host_lower == rule_host || host_lower.ends_with(&format!(".{rule_host}")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Resolves the configured outbound proxy URL for `parsed` while honoring `NO_PROXY` / `no_proxy`.
+///
+/// # Arguments
+///
+/// - `&ParsedStreamUrl` - Target HTTP or HTTPS endpoint.
+///
+/// # Returns
+///
+/// - `Option<String>` - Trimmed proxy URL when proxy routing applies, or `None` for direct connection.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn resolve_http_proxy_url_for_target(parsed: &ParsedStreamUrl) -> Option<String> {
+    if host_matches_no_proxy(&parsed.host) {
+        return None;
+    }
+    let keys: &[&str; 4] = if parsed.is_https {
+        &HTTPS_TARGET_PROXY_ENV_KEYS
+    } else {
+        &HTTP_TARGET_PROXY_ENV_KEYS
+    };
+    for key in keys.iter() {
+        if let Ok(raw) = env::var(key) {
+            let trimmed: &str = raw.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Opens a connected plain `TcpStream` to `(host, port)` with bounded connect, read, and write timeouts.
+///
+/// # Arguments
+///
+/// - `&str` - Remote hostname or IP literal.
+/// - `u16` - Remote TCP port.
+/// - `Duration` - TCP connect timeout.
+///
+/// # Returns
+///
+/// - `Result<TcpStream, String>` - Configured TCP stream or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+fn connect_live_tcp_socket(
+    host: &str,
+    port: u16,
     connect_timeout: Duration,
-) -> Result<LiveHttpStream, String> {
-    let addrs: Vec<SocketAddr> = (parsed.host.as_str(), parsed.port)
+) -> Result<TcpStream, String> {
+    let addrs: Vec<SocketAddr> = (host, port)
         .to_socket_addrs()
-        .map_err(|err: io::Error| {
-            format!(
-                "DNS resolve failed for `{}:{}`: {err}",
-                parsed.host, parsed.port
-            )
-        })?
+        .map_err(|err: io::Error| format!("DNS resolve failed for `{host}:{port}`: {err}"))?
         .collect();
     if addrs.is_empty() {
-        return Err(format!(
-            "no socket addresses resolved for `{}:{}`",
-            parsed.host, parsed.port
-        ));
+        return Err(format!("no socket addresses resolved for `{host}:{port}`"));
     }
     let mut last_err: String = String::new();
     let mut connected: Option<TcpStream> = None;
@@ -6465,12 +6702,24 @@ pub(crate) fn connect_live_http_stream(
         tcp.set_read_timeout(Some(Duration::from_millis(LIVE_STREAM_READ_POLL_MS)));
     let _: io::Result<()> =
         tcp.set_write_timeout(Some(Duration::from_millis(LIVE_STREAM_WRITE_POLL_MS)));
-    if !parsed.is_https {
-        return Ok(LiveHttpStream::Plain(tcp));
-    }
-    let server_name: ServerName<'static> = match ServerName::try_from(parsed.host.clone()) {
+    Ok(tcp)
+}
+
+/// Wraps an established `TcpStream` in a `rustls` TLS client stream targeting `host`.
+///
+/// # Arguments
+///
+/// - `TcpStream` - Connected plain TCP socket or HTTP `CONNECT` tunnel socket.
+/// - `&str` - Target TLS SNI hostname.
+///
+/// # Returns
+///
+/// - `Result<LiveHttpStream, String>` - TLS-wrapped live stream or diagnostic error.
+#[cfg(not(target_arch = "wasm32"))]
+fn wrap_tcp_in_tls_stream(tcp: TcpStream, host: &str) -> Result<LiveHttpStream, String> {
+    let server_name: ServerName<'static> = match ServerName::try_from(host.to_string()) {
         Ok(name) => name,
-        Err(err) => return Err(format!("invalid TLS server name `{}`: {err}", parsed.host)),
+        Err(err) => return Err(format!("invalid TLS server name `{host}`: {err}")),
     };
     let tls_conn: ClientConnection =
         match ClientConnection::new(shared_llm_tls_config(), server_name) {
@@ -6480,6 +6729,114 @@ pub(crate) fn connect_live_http_stream(
     Ok(LiveHttpStream::Tls(Box::new(StreamOwned::new(
         tls_conn, tcp,
     ))))
+}
+
+/// Connects a plain TCP or rustls TLS stream to `parsed` with bounded connect/read/write timeouts.
+///
+/// # Arguments
+///
+/// - `&ParsedStreamUrl` - Parsed endpoint target.
+/// - `Duration` - TCP connection timeout.
+///
+/// # Returns
+///
+/// - `Result<LiveHttpStream, String>` - Connected bidirectional stream ready for HTTP/1.1 I/O.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn connect_live_http_stream(
+    parsed: &ParsedStreamUrl,
+    connect_timeout: Duration,
+) -> Result<LiveHttpStream, String> {
+    let tcp: TcpStream = connect_live_tcp_socket(&parsed.host, parsed.port, connect_timeout)?;
+    if !parsed.is_https {
+        return Ok(LiveHttpStream::Plain(tcp));
+    }
+    wrap_tcp_in_tls_stream(tcp, &parsed.host)
+}
+
+/// Connects a live streaming HTTP/HTTPS transport through an unauthenticated `http://` proxy, establishing an HTTP `CONNECT` tunnel for HTTPS targets.
+///
+/// # Arguments
+///
+/// - `&ParsedStreamUrl` - Target origin endpoint.
+/// - `&ParsedStreamUrl` - Parsed `http://` proxy endpoint.
+/// - `Duration` - Connect and tunnel-handshake timeout.
+/// - `&AtomicBool` - Cooperative cancellation flag polled during tunnel establishment.
+///
+/// # Returns
+///
+/// - `Result<LiveHttpStream, String>` - Tunneled TLS stream (for HTTPS) or plain proxy TCP stream (for HTTP).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn connect_live_http_stream_via_http_proxy(
+    parsed: &ParsedStreamUrl,
+    proxy: &ParsedStreamUrl,
+    connect_timeout: Duration,
+    cancel_flag: &AtomicBool,
+) -> Result<LiveHttpStream, String> {
+    let mut tcp: TcpStream = connect_live_tcp_socket(&proxy.host, proxy.port, connect_timeout)?;
+    if !parsed.is_https {
+        return Ok(LiveHttpStream::Plain(tcp));
+    }
+    let authority: String = if parsed.host.contains(':') {
+        format!("[{}]:{}", parsed.host, parsed.port)
+    } else {
+        format!("{}:{}", parsed.host, parsed.port)
+    };
+    let connect_req: String = format!(
+        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nProxy-Connection: Keep-Alive\r\n\r\n"
+    );
+    write_all_with_cancel(
+        &mut tcp,
+        connect_req.as_bytes(),
+        cancel_flag,
+        connect_timeout,
+    )
+    .map_err(|err: io::Error| format!("write HTTP proxy CONNECT failed: {err}"))?;
+    flush_with_cancel(&mut tcp, cancel_flag, connect_timeout)
+        .map_err(|err: io::Error| format!("flush HTTP proxy CONNECT failed: {err}"))?;
+    let mut head_buf: Vec<u8> = Vec::with_capacity(256);
+    let mut one_byte: [u8; 1] = [0u8; 1];
+    let started: Instant = Instant::now();
+    loop {
+        if cancel_flag.load(Ordering::Acquire) {
+            return Err(HTTP_ERR_CANCELLED.to_string());
+        }
+        match tcp.read(&mut one_byte) {
+            Ok(0) => return Err("HTTP proxy closed connection during CONNECT".to_string()),
+            Ok(_) => {
+                head_buf.push(one_byte[0]);
+                if head_buf.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+                if head_buf.len() >= PROXY_CONNECT_MAX_HEAD_BYTES {
+                    return Err("HTTP proxy CONNECT response header too large".to_string());
+                }
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
+                ) =>
+            {
+                if started.elapsed() >= connect_timeout {
+                    return Err("HTTP proxy CONNECT timed out".to_string());
+                }
+            }
+            Err(err) => return Err(format!("read HTTP proxy CONNECT response failed: {err}")),
+        }
+    }
+    let head_str: Cow<'_, str> = String::from_utf8_lossy(&head_buf);
+    let status_line: &str = head_str.lines().next().unwrap_or("");
+    let status_code: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|tok: &str| tok.parse::<u16>().ok())
+        .unwrap_or(0);
+    if !(200..300).contains(&status_code) {
+        return Err(format!(
+            "HTTP proxy CONNECT to `{authority}` failed with status {status_code}"
+        ));
+    }
+    wrap_tcp_in_tls_stream(tcp, &parsed.host)
 }
 
 /// Writes `payload` completely to `writer` in bounded chunks while retrying `Interrupted`, `WouldBlock`, and `TimedOut` up to `idle_timeout` and polling `cancel_flag`.

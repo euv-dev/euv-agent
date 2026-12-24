@@ -312,6 +312,61 @@ fn locale_to_atomic_code(locale: AppLocale) -> u8 {
     }
 }
 
+/// Builds the localized `euv-ui` chrome string table for `locale`.
+///
+/// # Arguments
+///
+/// - `AppLocale` - Target UI locale (`Auto` resolves to host OS language).
+///
+/// # Returns
+///
+/// - `UiI18nStrings` - Localized `euv-ui` string table synchronized with the active locale.
+#[must_use]
+pub(crate) fn build_euv_ui_i18n(locale: AppLocale) -> UiI18nStrings {
+    let resolved: AppLocale = resolve_effective_locale(locale);
+    let mut strings: UiI18nStrings = UiI18nStrings::default();
+    let _: &mut UiI18nStrings = strings.set_copy(t(resolved, I18N_KEY_CHAT_BTN_COPY).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_copied(t(resolved, I18N_KEY_CHAT_BTN_COPIED).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_regenerate(t(resolved, I18N_KEY_CHAT_BTN_REGENERATE).to_string());
+    let _: &mut UiI18nStrings = strings.set_send(t(resolved, I18N_KEY_CHAT_BTN_SEND).to_string());
+    let _: &mut UiI18nStrings = strings.set_stop(t(resolved, I18N_KEY_CHAT_BTN_STOP).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_attach(t(resolved, I18N_KEY_CHAT_BTN_ATTACH).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_jump_to_latest(t(resolved, I18N_KEY_CHAT_JUMP_TO_LATEST).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_status_running(t(resolved, I18N_KEY_SIDEBAR_STATUS_RUNNING).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_status_done(t(resolved, I18N_KEY_SIDEBAR_STATUS_DONE).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_status_failed(t(resolved, I18N_KEY_SIDEBAR_STATUS_FAILED).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_preview(t(resolved, I18N_KEY_INSPECTOR_BTN_PREVIEW).to_string());
+    let _: &mut UiI18nStrings = strings.set_code(t(resolved, I18N_KEY_EXPLORER_CODE).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_fullscreen(t(resolved, I18N_KEY_TOPOLOGY_FULLSCREEN).to_string());
+    let _: &mut UiI18nStrings = strings.set_close(t(resolved, I18N_KEY_EXPLORER_CLOSE).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_diff_identical(t(resolved, I18N_KEY_UI_NO_CHANGES).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_log_filter(t(resolved, I18N_KEY_UI_SEARCH_LOGS).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_log_clear(t(resolved, I18N_KEY_CHAT_BTN_CLEAR).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_error_title(t(resolved, I18N_KEY_UI_ERROR_TITLE).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_error_retry(t(resolved, I18N_KEY_UI_ERROR_RETRY).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_error_details(t(resolved, I18N_KEY_SCHEDULES_BTN_DETAILS).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_show_password(t(resolved, I18N_KEY_UI_SHOW_PASSWORD).to_string());
+    let _: &mut UiI18nStrings =
+        strings.set_hide_password(t(resolved, I18N_KEY_UI_HIDE_PASSWORD).to_string());
+    strings
+}
+
 /// Updates the lock-free process-wide active UI locale used by stateless sub-components.
 ///
 /// # Arguments
@@ -319,6 +374,7 @@ fn locale_to_atomic_code(locale: AppLocale) -> u8 {
 /// - `AppLocale` - Newly active locale (`Auto` resolves to host OS language).
 pub(crate) fn set_current_ui_locale(locale: AppLocale) {
     CURRENT_UI_LOCALE_CODE.store(locale_to_atomic_code(locale), Ordering::Release);
+    UiI18nStrings::set_global(build_euv_ui_i18n(locale));
 }
 
 /// Reads the lock-free process-wide active UI locale, falling back to host OS detection if unset.

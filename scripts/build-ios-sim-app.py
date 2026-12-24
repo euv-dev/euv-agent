@@ -829,6 +829,11 @@ def generate_ios_host_project(
             "            if (err) {\n"
             '                NSLog(@"euv-ios AVAudioSession setCategory warning: %@", err);\n'
             "            }\n"
+            "            NSError *modeErr = nil;\n"
+            "            [session setMode:AVAudioSessionModeVoiceChat error:&modeErr];\n"
+            "            if (modeErr) {\n"
+            '                NSLog(@"euv-ios AVAudioSession setMode warning: %@", modeErr);\n'
+            "            }\n"
             "            NSError *actErr = nil;\n"
             "            [session setActive:YES error:&actErr];\n"
             "            [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification\n"
@@ -1229,6 +1234,12 @@ def generate_ios_host_project(
             "        euv_agent_ios_mic_pcm_stop();\n"
             "        AVAudioEngine *eng = [[AVAudioEngine alloc] init];\n"
             "        AVAudioInputNode *inputNode = [eng inputNode];\n"
+            "        if (@available(iOS 13.0, *)) {\n"
+            "            NSError *vpErr = nil;\n"
+            "            if (![inputNode setVoiceProcessingEnabled:YES error:&vpErr] && vpErr) {\n"
+            '                NSLog(@"euv-ios setVoiceProcessingEnabled warning: %@", vpErr);\n'
+            "            }\n"
+            "        }\n"
             "        AVAudioFormat *hwFmt = [inputNode outputFormatForBus:0];\n"
             "        AVAudioFormat *targetFmt = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:16000.0 channels:1 interleaved:YES];\n"
             "        AVAudioConverter *conv = (hwFmt && targetFmt) ? [[AVAudioConverter alloc] initFromFormat:hwFmt toFormat:targetFmt] : nil;\n"

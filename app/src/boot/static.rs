@@ -41,4 +41,16 @@ thread_local! {
     pub(crate) static WEB_AGENT_SHOULD_PUMP: Cell<bool> = const { Cell::new(true) };
     /// DOM timestamp in milliseconds of the latest touch contact used to suppress synthetic mouse hovers.
     pub(crate) static WEB_AGENT_LAST_TOUCH_TS_MS: Cell<f64> = const { Cell::new(-10_000.0) };
+    /// FIFO queue preserving browser events that arrived while `WEB_AGENT_RUNTIME` was mutably borrowed.
+    pub(crate) static WEB_AGENT_DEFERRED_EVENTS: RefCell<VecDeque<WebAgentDeferredEvent>> = const { RefCell::new(VecDeque::new()) };
+    /// Latest connected `<canvas>` element tracked across `WebPlatform` WebGL2-to-Canvas2D handoffs.
+    pub(crate) static WEB_AGENT_ACTIVE_CANVAS: RefCell<Option<HtmlCanvasElement>> = const { RefCell::new(None) };
+    /// Retained browser `ResizeObserver` instance attached to the active `<canvas>` element.
+    pub(crate) static WEB_AGENT_RESIZE_OBSERVER: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    /// Retained browser `matchMedia` DPR change listener pair.
+    pub(crate) static WEB_AGENT_DPR_WATCHER: WebDprWatcher = const { RefCell::new(None) };
+    /// Consecutive `step_game_frame` render errors used for bounded backoff and recovery.
+    pub(crate) static WEB_AGENT_CONSECUTIVE_RENDER_ERRORS: Cell<u32> = const { Cell::new(0) };
+    /// Last `GuestUpdaterSyncState` pushed from the Web host shell into the active dynamic guest WASM module.
+    pub(crate) static WEB_AGENT_LAST_GUEST_UPDATER_SYNC: RefCell<Option<GuestUpdaterSyncState>> = const { RefCell::new(None) };
 }
