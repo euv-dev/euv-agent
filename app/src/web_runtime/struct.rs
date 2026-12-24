@@ -95,6 +95,7 @@ pub(crate) struct WebMicMeterState {
 pub(crate) struct WebSttRuntimeState {
     pub(crate) generation: u64,
     pub(crate) active: bool,
+    pub(crate) consecutive_errors: u32,
     pub(crate) recognition: Option<JsValue>,
     pub(crate) on_result_cb: Option<Closure<dyn FnMut(JsValue)>>,
     pub(crate) on_error_cb: Option<Closure<dyn FnMut(JsValue)>>,

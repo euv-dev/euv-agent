@@ -4,6 +4,13 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DynamicScriptVm;
 
+/// Pre-parsed sandboxed script AST reusable across 60fps canvas draws and repeated event ticks without re-lexing or re-parsing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CompiledScript {
+    /// Parsed top-level statement sequence.
+    pub(crate) stmts: Vec<ScriptStmt>,
+}
+
 /// Structured outcome produced by executing one sandboxed script against a reactive state map.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct DynamicScriptExecResult {
@@ -30,12 +37,12 @@ pub(crate) struct ScriptParser<'a> {
     pub(crate) depth: usize,
 }
 
-/// Mutable runtime execution frame holding bounded fuel, scoped locals, reactive state, event context, and canvas draw output.
-pub(crate) struct ScriptExecEnv {
-    /// Mutable reactive state map (`state.*`).
-    pub(crate) state: BTreeMap<String, serde_json::Value>,
-    /// Immutable interaction event map (`event.*`).
-    pub(crate) event: BTreeMap<String, serde_json::Value>,
+/// Mutable runtime execution frame holding bounded fuel, scoped locals, copy-on-write reactive state, borrowed event context, and canvas draw output.
+pub(crate) struct ScriptExecEnv<'a> {
+    /// Copy-on-write reactive state map (`state.*`), borrowed with zero cloning during read-only canvas draws.
+    pub(crate) state: Cow<'a, BTreeMap<String, serde_json::Value>>,
+    /// Immutable borrowed interaction event map (`event.*`).
+    pub(crate) event: &'a BTreeMap<String, serde_json::Value>,
     /// Scoped local variable frames (`let x = ...`).
     pub(crate) scopes: Vec<BTreeMap<String, serde_json::Value>>,
     /// Logical canvas dimensions `(width, height)`.

@@ -2963,9 +2963,14 @@ fn explorer_large_2000_line_file_mounts_virtualized_code_block_fast_with_zero_bl
     let mount_start: MonotonicInstant = MonotonicInstant::now();
     assert!(ux_invoke_click_by_exact_text(&app, "large_2000.rs"));
     let mount_ms: f64 = mount_start.elapsed_ms();
+    let mount_limit_ms: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        1_200.0
+    } else {
+        250.0
+    };
     assert!(
-        mount_ms < 250.0,
-        "2000-line virtualized EuvCodeBlock mount must finish in <250ms, took {mount_ms:.2}ms"
+        mount_ms < mount_limit_ms,
+        "2000-line virtualized EuvCodeBlock mount must finish in <{mount_limit_ms:.0}ms, took {mount_ms:.2}ms"
     );
     let _: FrameStats = app.step_frame().unwrap();
     let preview: FilePreviewPayload = state

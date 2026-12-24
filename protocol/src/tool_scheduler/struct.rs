@@ -1,7 +1,7 @@
 use super::*;
 
 /// Single resource access claim declared by a scheduled tool invocation.
-#[derive(Clone, Debug, Data, New, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ToolResourceAccess {
     /// Target resource key.
     #[get(pub)]
@@ -14,7 +14,7 @@ pub struct ToolResourceAccess {
 }
 
 /// Classification descriptor produced before scheduling a single tool call in an LLM step batch.
-#[derive(Clone, Debug, Data, New, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ToolCallDescriptor {
     /// Original 0-based position inside the LLM assistant turn's `tool_calls` array.
     #[get(pub, type(copy))]
@@ -54,7 +54,7 @@ pub struct ToolCallDescriptor {
 }
 
 /// Single node inside a compiled [`ToolExecutionPlan`] DAG.
-#[derive(Clone, Debug, Data, New, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ToolPlanNode {
     /// Original tool call classification descriptor.
     #[get(pub)]
@@ -75,7 +75,7 @@ pub struct ToolPlanNode {
 }
 
 /// Topological execution wave grouping independent nodes for observability and inspection.
-#[derive(Clone, Debug, Data, New, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ToolExecutionWave {
     /// 0-based topological wave number.
     #[get(pub, type(copy))]
@@ -92,7 +92,7 @@ pub struct ToolExecutionWave {
 }
 
 /// Complete compiled dependency DAG and topological wave plan for a batch of tool/MCP calls.
-#[derive(Clone, Debug, Data, New, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ToolExecutionPlan {
     /// Ordered plan nodes aligned `0..N` with the original LLM tool call array.
     #[get(pub)]
@@ -113,7 +113,7 @@ pub struct ToolExecutionPlan {
 }
 
 /// Runtime concurrency configuration governing the dynamic ready-queue DAG executor.
-#[derive(Clone, Copy, Debug, Data, New, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Data, Debug, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ToolScheduleConfig {
     /// Maximum number of concurrent worker threads executing tools simultaneously.
     #[get(pub, type(copy))]
@@ -130,7 +130,7 @@ pub struct ToolScheduleConfig {
 }
 
 /// Wall-clock and parallelism telemetry produced after executing a [`ToolExecutionPlan`].
-#[derive(Clone, Copy, Debug, Default, Data, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ToolScheduleStats {
     /// Total tool calls present in the batch.
     #[get(pub, type(copy))]

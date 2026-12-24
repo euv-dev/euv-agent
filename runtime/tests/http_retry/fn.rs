@@ -541,3 +541,309 @@ fn stream_http_get_sends_updater_headers_updates_accept_across_redirects_and_han
             .any(|(p, a): &(String, String)| p == "/blob" && a == HTTP_ACCEPT_ANY)
     );
 }
+
+#[test]
+fn stream_http_get_emits_initial_intermediate_and_final_progress_and_proxy_tunnel_validates() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..4 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let req: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if req.starts_with("CONNECT ") {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
+                );
+                let _: io::Result<()> = stream.flush();
+                continue;
+            }
+            let path: &str = req
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/");
+            if path == "/quit" {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            let chunk_a: Vec<u8> = vec![b'A'; 20_000];
+            let chunk_b: Vec<u8> = vec![b'B'; 20_000];
+            let total: usize = chunk_a.len() + chunk_b.len();
+            let head: String =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
+            let _: io::Result<()> = stream.write_all(head.as_bytes());
+            let _: io::Result<()> = stream.write_all(&chunk_a);
+            let _: io::Result<()> = stream.flush();
+            sleep(Duration::from_millis(15));
+            let _: io::Result<()> = stream.write_all(&chunk_b);
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let progress_log: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+    let log_cb: Arc<Mutex<Vec<(u64, u64)>>> = Arc::clone(&progress_log);
+    let on_prog = move |done: u64, total: u64| {
+        if let Ok(mut guard) = log_cb.lock() {
+            guard.push((done, total));
+        }
+    };
+    let dir: PathBuf = make_temp_dir("http-stream-prog");
+    let dest: PathBuf = dir.join("guest.wasm");
+    HttpRetryPolicy::stream_get(
+        &format!("http://{addr}/guest.wasm"),
+        Some(&dest),
+        &on_prog,
+        &cancel,
+    )
+    .expect("streamed download succeeds");
+    let events: Vec<(u64, u64)> = progress_log
+        .lock()
+        .map(|g: MutexGuard<'_, Vec<(u64, u64)>>| g.clone())
+        .unwrap_or_default();
+    assert!(events.len() >= 3);
+    assert_eq!(events[0], (0, 40_000));
+    assert!(
+        events
+            .iter()
+            .any(|(d, t): &(u64, u64)| *d > 0 && *d < 40_000 && *t == 40_000)
+    );
+    assert_eq!(events.last().copied(), Some((40_000, 40_000)));
+    let proxy_spec: ParsedStreamUrl =
+        parse_stream_http_url(&format!("http://{addr}")).expect("parse proxy");
+    let https_target: ParsedStreamUrl = parse_stream_http_url(
+        "https://github.com/euv-dev/euv-agent/releases/download/v0.10.0/a.wasm",
+    )
+    .expect("parse target");
+    let connect_err: String = connect_live_http_stream_via_http_proxy(
+        &https_target,
+        &proxy_spec,
+        Duration::from_secs(2),
+        &cancel,
+    )
+    .err()
+    .expect("non-2xx CONNECT must error");
+    assert!(connect_err.contains("407"));
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
+    let _: bool = srv.join().is_ok();
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn proxy_tunnel_no_proxy_and_buffered_fallback_coverage() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind proxy test srv");
+    let addr: SocketAddr = listener.local_addr().expect("addr");
+    let srv: JoinHandle<()> = spawn(move || {
+        for _ in 0..20 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _: io::Result<()> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let req: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if req.starts_with("CONNECT eof.example:443") {
+                continue;
+            }
+            if req.starts_with("CONNECT big.example:443") {
+                let junk: String = "X".repeat(PROXY_CONNECT_MAX_HEAD_BYTES + 16);
+                let _: io::Result<()> = stream.write_all(junk.as_bytes());
+                let _: io::Result<()> = stream.flush();
+                continue;
+            }
+            if req.starts_with("CONNECT slow.example:443") {
+                sleep(Duration::from_millis(260));
+                continue;
+            }
+            if req.starts_with("CONNECT [::1]:443")
+                || req.starts_with("CONNECT [[::1]]:443")
+                || req.starts_with("CONNECT tunnel-ok.example:443")
+            {
+                let _: io::Result<()> =
+                    stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
+                let _: io::Result<()> = stream.flush();
+                continue;
+            }
+            let path: &str = req
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/");
+            if path.ends_with("/quit") {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                break;
+            }
+            if path.ends_with("/err404") {
+                let _: io::Result<()> = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail",
+                );
+                let _: io::Result<()> = stream.flush();
+                continue;
+            }
+            let _: io::Result<()> = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+            );
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let cancel: AtomicBool = AtomicBool::new(false);
+    let noop: fn(u64, u64) = |_: u64, _: u64| {};
+    let dir: PathBuf = make_temp_dir("http-proxy-cov");
+    let mem_bytes: Vec<u8> =
+        buffered_proxy_http_get(&format!("http://{addr}/mem"), None, &noop, &cancel)
+            .expect("buffered mem get");
+    assert_eq!(mem_bytes, b"hello");
+    let dest: PathBuf = dir.join("buffered.bin");
+    let file_bytes: Vec<u8> =
+        buffered_proxy_http_get(&format!("http://{addr}/file"), Some(&dest), &noop, &cancel)
+            .expect("buffered file get");
+    assert!(file_bytes.is_empty());
+    assert_eq!(fs::read(&dest).unwrap(), b"hello");
+    assert!(
+        buffered_proxy_http_get(&format!("http://{addr}/err404"), None, &noop, &cancel).is_err()
+    );
+    let proxy_spec: ParsedStreamUrl =
+        parse_stream_http_url(&format!("http://{addr}")).expect("proxy spec");
+    let plain_target: ParsedStreamUrl =
+        parse_stream_http_url("http://example.invalid/item").expect("plain target");
+    assert!(
+        connect_live_http_stream_via_http_proxy(
+            &plain_target,
+            &proxy_spec,
+            Duration::from_secs(2),
+            &cancel
+        )
+        .is_ok()
+    );
+    let eof_target: ParsedStreamUrl =
+        parse_stream_http_url("https://eof.example/a").expect("eof target");
+    assert!(
+        connect_live_http_stream_via_http_proxy(
+            &eof_target,
+            &proxy_spec,
+            Duration::from_secs(2),
+            &cancel
+        )
+        .is_err()
+    );
+    let big_target: ParsedStreamUrl =
+        parse_stream_http_url("https://big.example/a").expect("big target");
+    assert!(
+        connect_live_http_stream_via_http_proxy(
+            &big_target,
+            &proxy_spec,
+            Duration::from_secs(2),
+            &cancel
+        )
+        .is_err()
+    );
+    let slow_target: ParsedStreamUrl =
+        parse_stream_http_url("https://slow.example/a").expect("slow target");
+    assert!(
+        connect_live_http_stream_via_http_proxy(
+            &slow_target,
+            &proxy_spec,
+            Duration::from_millis(80),
+            &cancel
+        )
+        .is_err()
+    );
+    let v6_target: ParsedStreamUrl = parse_stream_http_url("https://[::1]/a").expect("ipv6 target");
+    let _: Result<LiveHttpStream, String> = connect_live_http_stream_via_http_proxy(
+        &v6_target,
+        &proxy_spec,
+        Duration::from_secs(2),
+        &cancel,
+    );
+    let ok_tls_target: ParsedStreamUrl =
+        parse_stream_http_url("https://tunnel-ok.example/a").expect("tls target");
+    assert!(
+        connect_live_http_stream_via_http_proxy(
+            &ok_tls_target,
+            &proxy_spec,
+            Duration::from_secs(2),
+            &cancel
+        )
+        .is_ok()
+    );
+    let pre_cancel: AtomicBool = AtomicBool::new(true);
+    assert!(
+        connect_live_http_stream_via_http_proxy(
+            &eof_target,
+            &proxy_spec,
+            Duration::from_secs(2),
+            &pre_cancel
+        )
+        .is_err()
+    );
+    let saved_http: Option<String> = env::var("HTTP_PROXY").ok();
+    let saved_https: Option<String> = env::var("HTTPS_PROXY").ok();
+    let saved_no: Option<String> = env::var("NO_PROXY").ok();
+    unsafe {
+        env::set_var("HTTP_PROXY", format!("http://{addr}"));
+        env::set_var("HTTPS_PROXY", format!("http://{addr}"));
+        env::set_var("NO_PROXY", " , :8080, .bypass.local:443, exact.local ");
+    }
+    let bypass_sub: ParsedStreamUrl =
+        parse_stream_http_url("https://api.bypass.local/x").expect("sub");
+    let bypass_exact: ParsedStreamUrl =
+        parse_stream_http_url("http://exact.local/x").expect("exact");
+    let proxied_http: ParsedStreamUrl =
+        parse_stream_http_url("http://remote.invalid/x").expect("remote http");
+    let proxied_https: ParsedStreamUrl =
+        parse_stream_http_url("https://remote.invalid/x").expect("remote https");
+    assert_eq!(resolve_http_proxy_url_for_target(&bypass_sub), None);
+    assert_eq!(resolve_http_proxy_url_for_target(&bypass_exact), None);
+    assert!(resolve_http_proxy_url_for_target(&proxied_http).is_some());
+    assert!(resolve_http_proxy_url_for_target(&proxied_https).is_some());
+    let proxied_out: Vec<u8> =
+        stream_http_get("http://remote.invalid/via-proxy", None, &noop, &cancel)
+            .expect("stream through http proxy with absolute uri");
+    assert_eq!(proxied_out, b"hello");
+    unsafe {
+        env::set_var("NO_PROXY", "*");
+    }
+    assert_eq!(resolve_http_proxy_url_for_target(&proxied_http), None);
+    unsafe {
+        env::remove_var("NO_PROXY");
+        env::set_var("HTTP_PROXY", format!("http://user:pass@{addr}"));
+    }
+    let _: Result<Vec<u8>, String> = stream_http_get(
+        &format!("http://{addr}/auth-fallback"),
+        None,
+        &noop,
+        &cancel,
+    );
+    unsafe {
+        match saved_http {
+            Some(v) => env::set_var("HTTP_PROXY", v),
+            None => env::remove_var("HTTP_PROXY"),
+        }
+        match saved_https {
+            Some(v) => env::set_var("HTTPS_PROXY", v),
+            None => env::remove_var("HTTPS_PROXY"),
+        }
+        match saved_no {
+            Some(v) => env::set_var("NO_PROXY", v),
+            None => env::remove_var("NO_PROXY"),
+        }
+    }
+    let _: Result<Vec<u8>, String> =
+        HttpRetryPolicy::stream_get(&format!("http://{addr}/quit"), None, &noop, &cancel);
+    let _: bool = srv.join().is_ok();
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}

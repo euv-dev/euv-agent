@@ -239,3 +239,108 @@ fn compaction_policy_summary_validator_todo_rules_and_token_estimates_work() {
     );
     assert_eq!(HarnessTodoStatus::parse_wire("unknown"), None);
 }
+
+#[test]
+fn dual_watermark_verbatim_archive_working_ledger_and_pyramid_brief() {
+    let policy: CompactionPolicy = CompactionPolicy::default();
+    assert_eq!(
+        policy.evaluate_watermark("gpt-5", 100_000, 50_000),
+        CompactionWatermark::Normal
+    );
+    assert_eq!(
+        policy.evaluate_watermark("gpt-5", 100_000, 60_000),
+        CompactionWatermark::SoftBackground
+    );
+    assert_eq!(
+        policy.evaluate_watermark("gpt-5", 100_000, 95_000),
+        CompactionWatermark::HardOverflow
+    );
+    let mut log: SessionEventLog = SessionEventLog::new("bunny-archive".to_string());
+    let s1: u64 = log.append(
+        10,
+        SessionEventKind::UserMessage {
+            content: "Let us use SQLiteWAL for offline thread storage.".to_string(),
+        },
+    );
+    let s2: u64 = log.append(
+        20,
+        SessionEventKind::UserMessage {
+            content: "Wait, cancel SQLiteWAL and use append-only JSONL snapshots instead."
+                .to_string(),
+        },
+    );
+    let _: u64 = log.append(
+        30,
+        SessionEventKind::AssistantMessage {
+            content: "Confirmed: switched to JSONL snapshots.".to_string(),
+            reasoning_content: String::new(),
+            tool_calls: Vec::new(),
+        },
+    );
+    let _: u64 = log.append_surface_replace(
+        40,
+        (s1, s2),
+        vec![s1, s2],
+        (
+            LlmMessageRole::User,
+            "<compacted-summary>short</compacted-summary>".to_string(),
+            String::new(),
+            String::new(),
+        ),
+    );
+    let hits: Vec<VerbatimArchiveHit> = log.scan_verbatim_archive("SQLiteWAL", 2, 1);
+    assert!(!hits.is_empty());
+    let has_override_in_window: bool = hits[0]
+        .get_window_snippets()
+        .iter()
+        .any(|(_, _, text): &(u64, String, String)| text.contains("JSONL snapshots"));
+    assert!(has_override_in_window);
+    assert!(log.scan_verbatim_archive("the and", 2, 1).is_empty());
+    let reminder: String = log
+        .format_verbatim_clues_reminder("SQLiteWAL", 2, 1)
+        .expect("verbatim reminder");
+    assert!(reminder.contains("<system-reminder>"));
+    assert!(reminder.contains("JSONL snapshots"));
+    assert!(
+        log.format_verbatim_clues_reminder("zzz_missing", 2, 1)
+            .is_none()
+    );
+    let mut ledger: WorkingStateLedger = WorkingStateLedger::default();
+    assert!(ledger.record_constraint("", "   ", 1).is_none());
+    let g_rule: u64 = ledger
+        .record_constraint("", "Never force-push master.", 10)
+        .expect("global rule");
+    let a_rule: u64 = ledger
+        .record_constraint("matter-a", "Use strict Rust 2024 formatting.", 20)
+        .expect("matter-a rule");
+    let _: Option<u64> = ledger.record_constraint("matter-b", "Matter B isolated rule.", 25);
+    let q_id: u64 = ledger
+        .record_question("matter-a", "Should v0.10.0 enable desktop autoupdate?", 30)
+        .expect("question");
+    for idx in 0..8usize {
+        let _: Option<u64> = ledger.record_constraint(
+            "matter-a",
+            &format!("Additional long hard rule constraint number {idx} for matter-a."),
+            40 + idx as u64,
+        );
+    }
+    let block: String = ledger
+        .format_budgeted_block("matter-a", 420)
+        .expect("budgeted ledger block");
+    assert!(block.contains("Hard Constraints (70% Reserved)"));
+    assert!(block.contains("Pending Questions (30% Reserved)"));
+    assert!(block.contains("autoupdate"));
+    assert!(!block.contains("Matter B isolated rule"));
+    assert!(ledger.resolve_entry(q_id));
+    assert!(!ledger.resolve_entry(999_999));
+    assert!(ledger.resolve_entry(g_rule));
+    assert!(ledger.resolve_entry(a_rule));
+    let long_body: String = format!("{}\n\nSecond paragraph details.", "a".repeat(600));
+    let brief: String = SubagentReportPayload::format_pyramid_brief("Build Passed", &long_body, 0);
+    assert!(brief.chars().count() <= HARNESS_PYRAMID_MAX_CHARS);
+    assert!(brief.starts_with("Build Passed"));
+    assert!(brief.ends_with("..."));
+    let short_brief: String =
+        SubagentReportPayload::format_pyramid_brief("", "Single concise line.", 120);
+    assert_eq!(short_brief, "Single concise line.");
+}

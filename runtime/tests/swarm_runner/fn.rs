@@ -1721,3 +1721,75 @@ fn prompt_refresh_ignores_transient_voice_directive_and_runtime_skill_toggles() 
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn attention_gated_scheduler_defers_while_typing_or_compacting_and_requeues_interrupted() {
+    let scheduler: AsyncSubAgentScheduler = AsyncSubAgentScheduler::default();
+    let req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "bunny-worker".to_string(),
+        "Implementer".to_string(),
+        "run verification".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    scheduler.set_user_typing(true);
+    let rec: AsyncSubAgentTaskRecord =
+        scheduler.spawn_resumable_async(req, |_: &SubAgentDispatchRequest, _: &Arc<AtomicBool>| {
+            SubAgentStepOutcome::Done("All checks passed.".to_string())
+        });
+    let _: AsyncSubAgentWaitResult = scheduler.wait_tasks(
+        slice::from_ref(rec.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    assert!(
+        scheduler
+            .try_flush_coalesced_reports(50_000, false)
+            .is_empty()
+    );
+    scheduler.set_user_typing(false);
+    scheduler.set_compacting(true);
+    assert!(
+        scheduler
+            .try_flush_coalesced_reports(50_000, false)
+            .is_empty()
+    );
+    scheduler.set_compacting(false);
+    let flushed: Vec<AsyncSubAgentTaskRecord> =
+        scheduler.try_flush_coalesced_reports(50_000, false);
+    assert_eq!(flushed.len(), 1);
+    scheduler.requeue_interrupted_reports(flushed);
+    scheduler.requeue_interrupted_reports(Vec::new());
+    let re_flushed: Vec<AsyncSubAgentTaskRecord> =
+        scheduler.try_flush_coalesced_reports(120_000, false);
+    assert_eq!(re_flushed.len(), 1);
+    let pass_check: DeliveryPreCheckOutcome =
+        DeliveryPreCheck::verify_deliverable(re_flushed[0].get_output(), &[], None);
+    let fail_check: DeliveryPreCheckOutcome =
+        DeliveryPreCheck::verify_deliverable("TODO: pending", &[], None);
+    assert_eq!(
+        AsyncSubAgentScheduler::classify_outbox_level(&re_flushed[0], Some(&pass_check)),
+        OutboxDeliveryLevel::L2Interrupt
+    );
+    assert_eq!(
+        AsyncSubAgentScheduler::classify_outbox_level(&re_flushed[0], Some(&fail_check)),
+        OutboxDeliveryLevel::L0Silent
+    );
+    let mut running_rec: AsyncSubAgentTaskRecord = re_flushed[0].clone();
+    let _: &mut AsyncSubAgentTaskRecord = running_rec.set_state(AsyncSubAgentTaskState::Running);
+    assert_eq!(
+        AsyncSubAgentScheduler::classify_outbox_level(&running_rec, None),
+        OutboxDeliveryLevel::L0Silent
+    );
+    let _: &mut AsyncSubAgentTaskRecord = running_rec.set_state(AsyncSubAgentTaskState::Cancelled);
+    assert_eq!(
+        AsyncSubAgentScheduler::classify_outbox_level(&running_rec, None),
+        OutboxDeliveryLevel::L1FeedOnly
+    );
+    let _: &mut AsyncSubAgentTaskRecord = running_rec.set_state(AsyncSubAgentTaskState::Failed);
+    assert_eq!(
+        AsyncSubAgentScheduler::classify_outbox_level(&running_rec, None),
+        OutboxDeliveryLevel::L2Interrupt
+    );
+}

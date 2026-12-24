@@ -528,9 +528,57 @@ pub(crate) fn select_stream_get_accept(url: &str, is_file_download: bool) -> &'s
     HTTP_ACCEPT_ANY
 }
 
-/// Streams an HTTP/HTTPS `GET` request directly to `dest_path` (atomically via a sibling `.part` file) or into memory, reusing the crate's TLS/socket stack and following redirects.
+/// Executes a buffered fallback HTTP GET via [`HttpClient`] for proxy schemes unsupported by direct HTTP tunneling (for example SOCKS or authenticated proxies).
 ///
-/// Falls back cleanly to [`HttpClient`] when outbound proxy environment variables are configured.
+/// # Arguments
+///
+/// - `&str` - Absolute `http://` or `https://` target URL.
+/// - `Option<&Path>` - Optional destination file path.
+/// - `&dyn Fn(u64, u64)` - Progress callback invoked with final byte counts.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Empty vector when written to `dest_path`, or response bytes when `None`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn buffered_proxy_http_get(
+    url: &str,
+    dest_path: Option<&Path>,
+    on_progress: &dyn Fn(u64, u64),
+    cancel_flag: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let accept_val: &str = select_stream_get_accept(url, dest_path.is_some());
+    let client: HttpClient = HttpClient::builder()
+        .timeout(STREAM_GET_PROXY_TIMEOUT_SECS.saturating_mul(1_000))
+        .connect_timeout(STREAM_GET_CONNECT_TIMEOUT_SECS.saturating_mul(1_000))
+        .redirect(STREAM_GET_MAX_REDIRECTS)
+        .decode(false)
+        .build();
+    let policy: HttpRetryPolicy = HttpRetryPolicy::default_download();
+    let resp: HttpResponse = send_http_with_retry(&policy, cancel_flag, url, || {
+        let mut req: RequestBuilder = client.get(url);
+        let _: &mut RequestBuilder = req.header(HTTP_HEADER_USER_AGENT, STREAM_GET_USER_AGENT);
+        let _: &mut RequestBuilder = req.header(HTTP_HEADER_ACCEPT, accept_val);
+        req.send()
+    })?;
+    let status: u16 = u16::try_from(resp.get_status_code()).unwrap_or(500);
+    if !(200..300).contains(&status) {
+        return Err(format_http_status_error(url, status, &resp.text()));
+    }
+    let body: &[u8] = resp.bytes();
+    let total: u64 = body.len() as u64;
+    if let Some(target) = dest_path {
+        AgentConfigStore::write_file_atomically(target, body, None, false)?;
+        on_progress(total, total);
+        return Ok(Vec::new());
+    }
+    on_progress(total, total);
+    Ok(body.to_vec())
+}
+
+/// Streams an HTTP/HTTPS `GET` request directly to `dest_path` (atomically via a sibling `.part` file) or into memory, reusing the crate's TLS/socket stack, streaming through `http://` proxies (via HTTP `CONNECT` for HTTPS), and following redirects.
+///
+/// Falls back cleanly to [`HttpClient`] only for non-HTTP proxy schemes (such as `socks5://`) or proxies with embedded credentials.
 ///
 /// # Arguments
 ///
@@ -552,35 +600,6 @@ pub(crate) fn stream_http_get(
     if cancel_flag.load(Ordering::Acquire) {
         return Err(HTTP_ERR_CANCELLED.to_string());
     }
-    if has_http_proxy_env() {
-        let accept_val: &str = select_stream_get_accept(url, dest_path.is_some());
-        let client: HttpClient = HttpClient::builder()
-            .timeout(STREAM_GET_PROXY_TIMEOUT_SECS.saturating_mul(1_000))
-            .connect_timeout(STREAM_GET_CONNECT_TIMEOUT_SECS.saturating_mul(1_000))
-            .redirect(STREAM_GET_MAX_REDIRECTS)
-            .decode(false)
-            .build();
-        let policy: HttpRetryPolicy = HttpRetryPolicy::default_download();
-        let resp: HttpResponse = send_http_with_retry(&policy, cancel_flag, url, || {
-            let mut req: RequestBuilder = client.get(url);
-            let _: &mut RequestBuilder = req.header(HTTP_HEADER_USER_AGENT, STREAM_GET_USER_AGENT);
-            let _: &mut RequestBuilder = req.header(HTTP_HEADER_ACCEPT, accept_val);
-            req.send()
-        })?;
-        let status: u16 = u16::try_from(resp.get_status_code()).unwrap_or(500);
-        if !(200..300).contains(&status) {
-            return Err(format_http_status_error(url, status, &resp.text()));
-        }
-        let body: &[u8] = resp.bytes();
-        let total: u64 = body.len() as u64;
-        if let Some(target) = dest_path {
-            AgentConfigStore::write_file_atomically(target, body, None, false)?;
-            on_progress(total, total);
-            return Ok(Vec::new());
-        }
-        on_progress(total, total);
-        return Ok(body.to_vec());
-    }
     let mut current_url: String = url.trim().to_string();
     for _ in 0..=STREAM_GET_MAX_REDIRECTS {
         if cancel_flag.load(Ordering::Acquire) {
@@ -588,14 +607,47 @@ pub(crate) fn stream_http_get(
         }
         let parsed: ParsedStreamUrl = parse_stream_http_url(&current_url)?;
         let accept_val: &str = select_stream_get_accept(&current_url, dest_path.is_some());
-        let mut stream: LiveHttpStream = connect_live_http_stream(
-            &parsed,
-            Duration::from_secs(STREAM_GET_CONNECT_TIMEOUT_SECS),
-        )?;
-        let req_head: String = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {STREAM_GET_USER_AGENT}\r\nAccept: {accept_val}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-            parsed.path_and_query, parsed.host_header
-        );
+        let connect_timeout: Duration = Duration::from_secs(STREAM_GET_CONNECT_TIMEOUT_SECS);
+        let (mut stream, use_absolute_uri): (LiveHttpStream, bool) = if let Some(proxy_raw) =
+            resolve_http_proxy_url_for_target(&parsed)
+        {
+            let parsed_proxy: Option<ParsedStreamUrl> = if proxy_raw.contains('@') {
+                None
+            } else {
+                parse_stream_http_url(&proxy_raw)
+                    .ok()
+                    .filter(|p: &ParsedStreamUrl| !p.is_https)
+            };
+            if let Some(proxy_spec) = parsed_proxy {
+                let proxied: LiveHttpStream = connect_live_http_stream_via_http_proxy(
+                    &parsed,
+                    &proxy_spec,
+                    connect_timeout,
+                    cancel_flag,
+                )?;
+                (proxied, !parsed.is_https)
+            } else {
+                return buffered_proxy_http_get(&current_url, dest_path, on_progress, cancel_flag);
+            }
+        } else {
+            (connect_live_http_stream(&parsed, connect_timeout)?, false)
+        };
+        let req_target: &str = if use_absolute_uri {
+            current_url.as_str()
+        } else {
+            parsed.path_and_query.as_str()
+        };
+        let req_head: String = if use_absolute_uri {
+            format!(
+                "GET {req_target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {STREAM_GET_USER_AGENT}\r\nAccept: {accept_val}\r\nAccept-Encoding: identity\r\nProxy-Connection: close\r\nConnection: close\r\n\r\n",
+                parsed.host_header
+            )
+        } else {
+            format!(
+                "GET {req_target} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {STREAM_GET_USER_AGENT}\r\nAccept: {accept_val}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+                parsed.host_header
+            )
+        };
         let write_timeout: Duration = Duration::from_secs(STREAM_GET_CONNECT_TIMEOUT_SECS);
         write_all_with_cancel(&mut stream, req_head.as_bytes(), cancel_flag, write_timeout)
             .map_err(|err: io::Error| {
@@ -670,6 +722,11 @@ pub(crate) fn stream_http_get(
             let err_text: String = String::from_utf8_lossy(&err_buf[..read_n]).into_owned();
             return Err(format_http_status_error(&current_url, status, &err_text));
         }
+        if let Some(total_len) = expected_len
+            && total_len > 0
+        {
+            on_progress(0, total_len);
+        }
         if let Some(target) = dest_path {
             if let Some(parent) = target.parent()
                 && !parent.as_os_str().is_empty()
@@ -735,16 +792,23 @@ pub(crate) fn stream_http_get(
                 let _: io::Result<()> = fs::remove_file(&part_path);
                 format!("commit streamed download failed: {err}")
             })?;
+            let final_len: u64 = fs::metadata(target)
+                .map(|meta: Metadata| meta.len())
+                .unwrap_or_else(|_| expected_len.unwrap_or(0));
+            on_progress(final_len, final_len);
             return Ok(Vec::new());
         }
-        return if is_chunked {
+        let body_bytes: Vec<u8> = if is_chunked {
             let mut chunked: HttpChunkedReader<
                 BufReader<CancelAwareStreamReader<'_, LiveHttpStream>>,
             > = HttpChunkedReader::new(reader);
-            copy_stream_body(&mut chunked, None, None, on_progress, cancel_flag)
+            copy_stream_body(&mut chunked, None, None, on_progress, cancel_flag)?
         } else {
-            copy_stream_body(&mut reader, expected_len, None, on_progress, cancel_flag)
+            copy_stream_body(&mut reader, expected_len, None, on_progress, cancel_flag)?
         };
+        let final_len: u64 = body_bytes.len() as u64;
+        on_progress(final_len, final_len);
+        return Ok(body_bytes);
     }
     Err(HTTP_ERR_TOO_MANY_REDIRECTS.to_string())
 }

@@ -84,4 +84,7 @@ pub struct AgentGuestApp {
     /// Total host audio events received on the reattached `active_voice_call_stream_id` handle.
     #[get(type(copy))]
     pub(crate) reattached_voice_events: u64,
+    /// Accumulated host tick delta in seconds forwarded into the next guest `render_guest_display_list_with_dt` call.
+    #[get(type(copy))]
+    pub(crate) pending_dt_secs: f32,
 }

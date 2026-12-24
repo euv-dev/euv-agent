@@ -1017,6 +1017,10 @@ pub struct AgentClientState {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) voice_calls: Rc<RefCell<BTreeMap<String, ThreadVoiceCallSession>>>,
+    /// Shared per-`app_id` reactive state signals preserving dynamic `LiveEuvApp` state across streaming updates and linked views.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) dynamic_app_signals: DynamicUiStateSignals,
     /// Thread ID whose Voice Call is currently expanded full-screen (`None` when minimized or idle).
     #[get(type(copy))]
     pub(crate) expanded_voice_call_thread_id: Signal<Option<String>>,
@@ -1384,6 +1388,9 @@ pub(crate) struct ThreadVoiceCallSession {
     /// Non-blocking receiver delivering finalized user utterances for this thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) utterance_rx: Option<Receiver<Result<String, String>>>,
+    /// Bounded automatic restart counter for unexpected capture channel disconnects.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) capture_restarts: u8,
     /// Latest elapsed duration in whole seconds.
     pub(crate) elapsed_secs: u64,
     /// Latest telemetry snapshot for this session.

@@ -6331,6 +6331,9 @@ fn mount_streaming_openui_host(
             let _: bool = blocks_sig.set_if_changed(next_blocks);
         })
     });
+    let mounted_cache: Rc<RefCell<Vec<(DynamicUiBlock, NodeId)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let mounted_cache_bind: Rc<RefCell<Vec<(DynamicUiBlock, NodeId)>>> = Rc::clone(&mounted_cache);
     ctx.bind_children(host_node, move || -> Vec<NodeId> {
         let cur_blocks: Vec<DynamicUiBlock> = blocks_sig.get();
         let next_disp: Display = if cur_blocks.is_empty() {
@@ -6351,21 +6354,40 @@ fn mount_streaming_openui_host(
             (),
         );
         if cur_blocks.is_empty() {
+            if let Ok(mut cache) = mounted_cache_bind.try_borrow_mut() {
+                cache.clear();
+            }
             return Vec::new();
         }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        cur_blocks
-            .into_iter()
-            .map(|blk: DynamicUiBlock| {
-                view! {
+        let prev_entries: Vec<(DynamicUiBlock, NodeId)> = mounted_cache_bind
+            .try_borrow_mut()
+            .map(|mut cache: RefMut<'_, Vec<(DynamicUiBlock, NodeId)>>| take(&mut *cache))
+            .unwrap_or_default();
+        let mut next_entries: Vec<(DynamicUiBlock, NodeId)> = Vec::with_capacity(cur_blocks.len());
+        let mut nodes: Vec<NodeId> = Vec::with_capacity(cur_blocks.len());
+        for (idx, blk) in cur_blocks.into_iter().enumerate() {
+            let reused: Option<NodeId> = match prev_entries.get(idx) {
+                Some((prev_blk, prev_node)) if *prev_blk == blk => Some(*prev_node),
+                _ => None,
+            };
+            let node_id: NodeId = match reused {
+                Some(existing) => existing,
+                None => view! {
                     DynamicUiBlockView {
-                        block: blk
+                        block: blk.clone()
                         state: st_dyn.clone()
                         tokens: live_tok
                     }
-                }
-            })
-            .collect()
+                },
+            };
+            next_entries.push((blk, node_id));
+            nodes.push(node_id);
+        }
+        if let Ok(mut cache) = mounted_cache_bind.try_borrow_mut() {
+            *cache = next_entries;
+        }
+        nodes
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -13619,7 +13641,10 @@ pub(crate) fn render_chat_panel(
                     let slash_open: bool = trimmed.starts_with('/')
                         && !trimmed.contains('\n')
                         && !slash_dismissed_sig.get_untracked();
-                    let count: usize = items_for_key.borrow().len();
+                    let count: usize = items_for_key
+                        .try_borrow()
+                        .map(|list: Ref<'_, Vec<(String, bool)>>| list.len())
+                        .unwrap_or(0);
                     if slash_open && count > 0 {
                         match code {
                             KeyCode::ArrowDown => {
@@ -13657,7 +13682,9 @@ pub(crate) fn render_chat_panel(
                             {
                                 let idx: usize = slash_selected_idx.get_untracked().min(count - 1);
                                 let picked: Option<(String, bool)> =
-                                    items_for_key.borrow().get(idx).cloned();
+                                    items_for_key.try_borrow().ok().and_then(
+                                        |list: Ref<'_, Vec<(String, bool)>>| list.get(idx).cloned(),
+                                    );
                                 if let Some((cmd_action, instant_exec)) = picked {
                                     if instant_exec {
                                         let _: bool = draft_key_sig.set(String::new());
@@ -13673,8 +13700,10 @@ pub(crate) fn render_chat_panel(
                         }
                     }
                 }
-                if let Some(prev_handler) = &prev_key_opt {
-                    (prev_handler.borrow_mut())(ev);
+                if let Some(prev_handler) = &prev_key_opt
+                    && let Ok(mut cb) = prev_handler.try_borrow_mut()
+                {
+                    (cb)(ev);
                 }
             });
         }
@@ -14659,7 +14688,10 @@ pub(crate) fn render_chat_panel(
             let sel_idx: usize = slash_selected_idx.get();
             let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let accent_col: Color = live_tok.get_palette().get_accent();
-            let rows_snapshot: Vec<NodeId> = slash_rows_sel.borrow().clone();
+            let rows_snapshot: Vec<NodeId> = slash_rows_sel
+                .try_borrow()
+                .map(|rows: Ref<'_, Vec<NodeId>>| rows.clone())
+                .unwrap_or_default();
             if rows_snapshot.is_empty() {
                 return;
             }
@@ -15869,12 +15901,15 @@ fn animate_top_inspector_popover(
                 ));
             tree.mark_dirty(inspector_popover_host, dirty_all);
         }
-        let pop_in: NodeTransition = NodeTransition::for_node(inspector_popover_host)
-            .with_duration(MOTION_POPOVER_SECS)
-            .with_easing(MOTION_EASE_ENTER)
-            .with_opacity(start_op, 1.0)
-            .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
-            .with_scale(start_sc, 1.0);
+        let pop_in: NodeTransition = {
+            let mut item_val: NodeTransition =
+                NodeTransition::for_node(inspector_popover_host).with_duration(MOTION_POPOVER_SECS);
+            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_ENTER);
+            item_val
+        }
+        .with_opacity(start_op, 1.0)
+        .with_offset(Point::new(start_tx, start_ty), Point::new(0.0, 0.0))
+        .with_scale(start_sc, 1.0);
         tree.start_transition(pop_in);
     } else {
         let was_open: bool = tree
@@ -15926,16 +15961,19 @@ fn animate_top_inspector_popover(
                 .set_pointer_events(PointerEvents::None);
             tree.mark_dirty(inspector_popover_host, DIRTY_PAINT);
         }
-        let pop_out: NodeTransition = NodeTransition::for_node(inspector_popover_host)
-            .with_duration(MOTION_POPOVER_SECS)
-            .with_easing(MOTION_EASE_EXIT)
-            .with_opacity(cur_op, 0.0)
-            .with_offset(
+        let pop_out: NodeTransition = {
+            let mut item_val: NodeTransition =
+                NodeTransition::for_node(inspector_popover_host).with_duration(MOTION_POPOVER_SECS);
+            let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
+            item_val = item_val.with_opacity(cur_op, 0.0);
+            item_val = item_val.with_offset(
                 Point::new(cur_tx, cur_ty),
                 Point::new(0.0, MOTION_POPOVER_OFFSET_Y_PX),
-            )
-            .with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE)
-            .with_hide_on_complete(true);
+            );
+            item_val = item_val.with_scale(cur_sc, MOTION_POPOVER_FROM_SCALE);
+            let _: &mut NodeTransition = item_val.set_hide_on_complete(true);
+            item_val
+        };
         tree.start_transition(pop_out);
         if !has_remote_bar {
             if let Some(node) = tree.get_node_mut(inspector_host) {
@@ -15947,9 +15985,12 @@ fn animate_top_inspector_popover(
                     .set_transform(Transform2D::default());
                 tree.mark_dirty(inspector_host, DIRTY_PAINT);
             }
-            let host_hold: NodeTransition =
-                NodeTransition::fade(inspector_host, 1.0, 1.0, MOTION_POPOVER_SECS, true)
-                    .with_easing(MOTION_EASE_EXIT);
+            let host_hold: NodeTransition = {
+                let mut item_val: NodeTransition =
+                    NodeTransition::fade(inspector_host, 1.0, 1.0, MOTION_POPOVER_SECS, true);
+                let _: &mut NodeTransition = item_val.set_easing(MOTION_EASE_EXIT);
+                item_val
+            };
             tree.start_transition(host_hold);
         }
     }

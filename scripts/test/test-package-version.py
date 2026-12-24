@@ -99,7 +99,7 @@ class PackageVersionTests(unittest.TestCase):
                     self.fail(f"{name} must pin a Python minor version")
                 self.assertGreaterEqual(int(interpreter.group(1)), 11)
                 observed.add(name)
-        self.assertEqual(observed, {"build-native", "build-web-wasm", "build-macos", "build-ios"})
+        self.assertEqual(observed, {"build-native", "build-web-wasm", "build-apple"})
 
     def test_setup_uses_the_version_script_and_token_only_sibling_checkout(self):
         setup = self.setup_job()

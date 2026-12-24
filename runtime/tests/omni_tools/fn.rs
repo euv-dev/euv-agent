@@ -1062,6 +1062,35 @@ fn omni_tools_parity_error_branches_sandbox_denials_and_edge_cases() {
     assert!(uad_ok.contains("\"ok\":true"));
     assert!(repo.join("src/u_new.txt").is_file());
     assert!(!repo.join("src/del.txt").exists());
+    let abs_inside_patch: String = format!(
+        "*** Begin Patch\n*** Update File: {}\n@@\n-line1\n+line1_abs\n*** End Patch\n",
+        repo.join("src/u_new.txt").display()
+    );
+    let (abs_ok, abs_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": abs_inside_patch}),
+    )
+    .unwrap();
+    assert!(abs_mut);
+    assert!(abs_ok.contains("\"ok\":true"));
+    assert!(
+        fs::read_to_string(repo.join("src/u_new.txt"))
+            .unwrap()
+            .contains("line1_abs")
+    );
+    let abs_outside_patch: &str =
+        "*** Begin Patch\n*** Add File: /etc/euv_agent_forbidden.txt\n+nope\n*** End Patch\n";
+    let (abs_out_err, abs_out_mut): (String, bool) = try_execute_omni_tool(
+        &engine,
+        &mem_store,
+        TOOL_APPLY_PATCH,
+        &json!({"patch": abs_outside_patch}),
+    )
+    .unwrap();
+    assert!(!abs_out_mut);
+    assert!(abs_out_err.contains("\"ok\":false"));
     let (br_empty, _): (String, bool) = try_execute_omni_tool(
         &engine,
         &mem_store,

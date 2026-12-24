@@ -555,3 +555,112 @@ cv = GameCanvas("Lab", 300, 180, Script("""clear("#000"); rect(1,1,10,10,"#fff")
         assert!(DynamicScriptVm::execute(bad, &empty_state, &empty_ev, (320.0, 240.0)).is_err());
     }
 }
+
+#[test]
+fn openui_stream_parser_compiled_script_and_extended_components() {
+    let full_src: &str = r##"
+state = { active_tab: 0, show_more: true, step: 1, items: ["alpha", "beta"] }
+tabs_node = Tabs([Tab("Overview", [Text("Hi")]), { label: "Details", children: [Text("More")] }], { state_key: "active_tab" })
+coll_node = Collapsible("Advanced", [Text("Inside")], true)
+cond_node = Conditional("state.show_more", [Text("Visible")], [Text("Hidden")])
+rep_node = Repeat("items", Text("{{item}}"), { item_var: "item", index_var: "idx", empty_text: "None" })
+steps_node = Steps(["Plan", "Build", "Verify"], "state.step")
+vp_node = Viewport3d("Model", "torus", "#38bdf8", { auto_rotate: true })
+root = Column([tabs_node, coll_node, cond_node, rep_node, steps_node, vp_node])
+"##;
+    let mut parser: OpenUiStreamParser = OpenUiStreamParser::new();
+    let split_mid: usize = full_src.len() / 2;
+    parser.push_chunk(&full_src[..split_mid]);
+    assert_eq!(parser.consumed_bytes(), split_mid);
+    parser.feed_accumulated(full_src);
+    assert_eq!(parser.consumed_bytes(), full_src.len());
+    let compiled_block: DynamicUiBlock = parser.compile_live(true).expect("compile full stream");
+    assert!(parser.last_valid_block().is_some());
+    let DynamicUiBlock::LiveEuvApp { root, .. } = compiled_block else {
+        panic!("expected LiveEuvApp");
+    };
+    let EuvDynamicNode::Column { children, .. } = root.as_ref() else {
+        panic!("expected Column");
+    };
+    assert_eq!(children.len(), 6);
+    assert!(matches!(children[0], EuvDynamicNode::Tabs { .. }));
+    assert!(matches!(children[1], EuvDynamicNode::Collapsible { .. }));
+    assert!(matches!(children[2], EuvDynamicNode::Conditional { .. }));
+    assert!(matches!(children[3], EuvDynamicNode::Repeat { .. }));
+    assert!(matches!(children[4], EuvDynamicNode::Steps { .. }));
+    assert!(matches!(
+        children[5],
+        EuvDynamicNode::Viewport3d {
+            shape: Dynamic3dShape::Torus,
+            ..
+        }
+    ));
+    parser.feed_accumulated("broken = ");
+    assert!(parser.compile_live(false).is_err());
+    let compiled_vm: CompiledScript = DynamicScriptVm::compile(
+        "let cur = state.score + state[\"bonus\"] + event.delta + event[\"extra\"]; clear(\"#000000\"); rect(cur, 0, 10, 10, \"#ffffff\", 0); return cur;",
+    )
+    .expect("compile script");
+    let mut st: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = st.insert("score".to_string(), json!(10));
+    let _: Option<Value> = st.insert("bonus".to_string(), json!(5));
+    let mut ev: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = ev.insert("delta".to_string(), json!(3));
+    let _: Option<Value> = ev.insert("extra".to_string(), json!(2));
+    let exec_res: DynamicScriptExecResult =
+        DynamicScriptVm::execute_compiled(&compiled_vm, &st, &ev, (200.0, 100.0))
+            .expect("exec compiled");
+    assert_eq!(exec_res.try_get_return_value().as_ref(), Some(&json!(20)));
+    let cmds: Vec<DynamicCanvas2dCommand> =
+        DynamicScriptVm::render_canvas_compiled(&compiled_vm, &st, (200.0, 100.0))
+            .expect("render compiled");
+    assert_eq!(cmds.len(), 2);
+}
+
+#[test]
+fn openui_stream_parser_edge_cases_and_node_aliases_coverage() {
+    let mut parser: OpenUiStreamParser = OpenUiStreamParser::new();
+    parser.push_chunk("");
+    assert_eq!(parser.consumed_bytes(), 0);
+    let multi_src: &str = concat!(
+        "// leading line comment\n",
+        "# hash comment\n",
+        "state = { tab: 0, step: 2, items: [\"x\"] }\n",
+        "tabs_a = Tabs([TabPane(\"One\", [Text(\"a \\\"escaped\\\"\")]), { title: \"Two\", children: [Text('b')] }, 99], { key: \"tab\" }) // trailing\n",
+        "coll_a = Accordion(\"FAQ\", [Text(\"ans\")], { open: true })\n",
+        "rep_default = Repeat(\"items\")\n",
+        "rep_alias = Repeat(\"items\", Text(\"{{row}}\"), { as: \"row\", empty: \"none\" })\n",
+        "steps_bad = Steps(123, { active_expr: \"state.step\" })\n",
+        "vp_oct = Viewport3d(\"Oct\", { shape: \"octahedron\", color: \"#111\" })\n",
+        "vp_sph = Viewport3d(\"Sph\", { shape: \"sphere\", accent: \"#222\" })\n",
+        "vp_pyr = Viewport3d(\"Pyr\", { shape: \"pyramid\" })\n",
+        "vp_cub = Viewport3d(\"Cub\", { shape: \"unknown\" })\n",
+        "multiline_txt = Text(\"\"\"line1\n",
+        "line2\"\"\")\n",
+        "root = Column(\n",
+        "  [tabs_a, coll_a, rep_default, rep_alias, steps_bad, vp_oct, vp_sph, vp_pyr, vp_cub, multiline_txt]\n",
+        ")\n",
+    );
+    parser.push_chunk(multi_src);
+    parser.feed_accumulated(multi_src);
+    let ok_block: DynamicUiBlock = parser.compile_live(false).expect("compile full live");
+    assert!(matches!(ok_block, DynamicUiBlock::LiveEuvApp { .. }));
+    parser.push_chunk("extra = Text(\"\"\"part1\npart2");
+    let salvaged: DynamicUiBlock = parser.compile_live(false).expect("salvage triple quote");
+    assert!(matches!(salvaged, DynamicUiBlock::LiveEuvApp { .. }));
+    let mut tail_parser: OpenUiStreamParser = OpenUiStreamParser::new();
+    tail_parser.push_chunk("root = Column(\n  [Text(\"hi\")]");
+    let live_mid: DynamicUiBlock = tail_parser.compile_live(false).expect("mid compile");
+    assert!(matches!(live_mid, DynamicUiBlock::LiveEuvApp { .. }));
+    tail_parser.push_chunk("\n)\ntail_txt = Text(\"end\")");
+    let final_block: DynamicUiBlock = tail_parser.compile_live(true).expect("final tail compile");
+    assert!(matches!(final_block, DynamicUiBlock::LiveEuvApp { .. }));
+    let mut fallback_parser: OpenUiStreamParser = OpenUiStreamParser::new();
+    fallback_parser.push_chunk("root = Text(\"ok\")\n");
+    let _: DynamicUiBlock = fallback_parser.compile_live(false).expect("seed valid");
+    fallback_parser.push_chunk("root = BrokenUnknown\n");
+    let kept: DynamicUiBlock = fallback_parser
+        .compile_live(false)
+        .expect("fallback to last_valid_block");
+    assert!(matches!(kept, DynamicUiBlock::LiveEuvApp { .. }));
+}

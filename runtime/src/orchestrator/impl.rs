@@ -420,141 +420,6 @@ impl WorkflowNode {
         }
     }
 
-    /// Replaces the node's upstream dependency list.
-    ///
-    /// # Arguments
-    ///
-    /// - `Vec<String>` - Upstream node identifiers.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_dependencies(mut self, dependencies: Vec<String>) -> Self {
-        let _: &mut Self = self.set_dependencies(dependencies);
-        self
-    }
-
-    /// Sets the node's scheduling priority (higher executes first).
-    ///
-    /// # Arguments
-    ///
-    /// - `i32` - Priority score.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_priority(mut self, priority: i32) -> Self {
-        let _: &mut Self = self.set_priority(priority);
-        self
-    }
-
-    /// Sets a per-attempt wall-clock timeout in milliseconds.
-    ///
-    /// # Arguments
-    ///
-    /// - `u64` - Timeout in milliseconds.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
-        let _: &mut Self = self.set_timeout_ms(Some(timeout_ms));
-        self
-    }
-
-    /// Sets the node's retry policy.
-    ///
-    /// # Arguments
-    ///
-    /// - `WorkflowRetryPolicy` - Retry policy.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_retry(mut self, retry: WorkflowRetryPolicy) -> Self {
-        let _: &mut Self = self.set_retry(retry);
-        self
-    }
-
-    /// Assigns the node to a named concurrency lane.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Lane identifier.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_lane(mut self, lane: String) -> Self {
-        let _: &mut Self = self.set_lane(lane);
-        self
-    }
-
-    /// Sets the execution condition predicate.
-    ///
-    /// # Arguments
-    ///
-    /// - `WorkflowCondition` - Predicate evaluated after dependencies settle.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_condition(mut self, condition: WorkflowCondition) -> Self {
-        let _: &mut Self = self.set_condition(condition);
-        self
-    }
-
-    /// Sets the downstream failure propagation policy.
-    ///
-    /// # Arguments
-    ///
-    /// - `WorkflowFailurePolicy` - Failure policy.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_failure_policy(mut self, policy: WorkflowFailurePolicy) -> Self {
-        let _: &mut Self = self.set_failure_policy(policy);
-        self
-    }
-
-    /// Registers a fallback node identifier executed only if this node ends in failure.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Fallback node identifier.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_fallback(mut self, fallback_node_id: String) -> Self {
-        let _: &mut Self = self.set_fallback_node_id(Some(fallback_node_id));
-        self
-    }
-
-    /// Controls whether failed or skipped upstream dependencies still permit this node to run.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - `true` to bypass automatic skip on failed dependencies.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated node.
-    #[must_use]
-    pub fn with_allow_failed_deps(mut self, allow: bool) -> Self {
-        let _: &mut Self = self.set_allow_failed_deps(allow);
-        self
-    }
-
     /// Returns the optional per-attempt timeout in milliseconds.
     ///
     /// # Returns
@@ -854,21 +719,6 @@ impl WorkflowNodeOutput {
         }
     }
 
-    /// Attaches a dynamic [`WorkflowExpansion`] to splice into the DAG upon success.
-    ///
-    /// # Arguments
-    ///
-    /// - `WorkflowExpansion` - Follow-up nodes and edges.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated output.
-    #[must_use]
-    pub fn with_expansion(mut self, expansion: WorkflowExpansion) -> Self {
-        let _: &mut Self = self.set_expansion(expansion);
-        self
-    }
-
     /// Sets a boolean workflow context flag upon success.
     ///
     /// # Arguments
@@ -1089,21 +939,6 @@ impl WorkflowSchedulerConfig {
     #[must_use]
     pub fn with_lane_limit(mut self, lane: String, limit: usize) -> Self {
         let _: Option<usize> = self.get_mut_lane_limits().insert(lane, limit.max(1));
-        self
-    }
-
-    /// Replaces the full [`WorkflowLimits`] structure.
-    ///
-    /// # Arguments
-    ///
-    /// - `WorkflowLimits` - Replacement limits.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_limits(mut self, limits: WorkflowLimits) -> Self {
-        let _: &mut Self = self.set_limits(limits);
         self
     }
 }

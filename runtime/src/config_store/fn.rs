@@ -353,13 +353,15 @@ pub(crate) fn write_file_atomically(
             .map_err(|err: io::Error| format!("create dir '{}' failed: {err}", parent.display()))?;
     }
     let tmp_path: PathBuf = unique_temp_path_for(path);
-    let mut file: File = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .map_err(|err: io::Error| {
-            format!("create temp file '{}' failed: {err}", tmp_path.display())
-        })?;
+    let mut open_opts: OpenOptions = OpenOptions::new();
+    let _: &mut OpenOptions = open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(mode) = unix_mode {
+        let _: &mut OpenOptions = open_opts.mode(mode);
+    }
+    let mut file: File = open_opts.open(&tmp_path).map_err(|err: io::Error| {
+        format!("create temp file '{}' failed: {err}", tmp_path.display())
+    })?;
     #[cfg(target_os = "android")]
     if let Some(mode) = unix_mode {
         let perms: Permissions = Permissions::from_mode(mode);

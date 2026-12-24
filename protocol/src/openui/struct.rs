@@ -37,3 +37,26 @@ pub(crate) struct OpenUiCompileCtx {
     /// Whether compilation is running mid-stream (unresolved forward refs gracefully skip).
     pub(crate) streaming: bool,
 }
+
+/// Stateful O(delta) incremental OpenUI-Lang stream parser that consumes only newly appended bytes, accumulates hoisted bindings, and preserves the last valid compiled UI block across transient mid-stream errors.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpenUiStreamParser {
+    /// Total accumulated UTF-8 byte length already ingested into `program` or `pending_line`.
+    pub(crate) consumed_bytes: usize,
+    /// Trailing partial line awaiting `\n` or final flush.
+    pub(crate) pending_line: String,
+    /// Current multi-line logical statement accumulator.
+    pub(crate) cur_stmt: String,
+    /// Active unclosed delimiter stack (`')'`, `']'`, `'}'`).
+    pub(crate) delim_stack: Vec<char>,
+    /// `true` while inside a triple-quoted `"""..."""` script literal.
+    pub(crate) in_triple_quote: bool,
+    /// Active single/double string quote delimiter.
+    pub(crate) in_quote: Option<char>,
+    /// `true` when the previous byte inside a quoted string was `\`.
+    pub(crate) escaped: bool,
+    /// Incrementally accumulated hoisted bindings and entry identifier.
+    pub(crate) program: OpenUiProgram,
+    /// Most recent valid compiled block preserved on transient mid-stream syntax errors.
+    pub(crate) last_valid_block: Option<DynamicUiBlock>,
+}

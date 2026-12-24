@@ -325,3 +325,44 @@ fn parses_client_set_locale_export_thread_and_auto_hide_chrome_preference() {
     let patched: UserPreferences = patch.apply_to_preferences(&prefs_default);
     assert!(!patched.get_auto_hide_chrome_on_scroll());
 }
+
+#[test]
+fn parses_all_seven_domain_grouped_self_control_tools() {
+    let tools: [(&str, &str); 7] = [
+        (
+            TOOL_CLIENT_VOICE_CALL,
+            r#"{"op":"set_audio_route","thread_id":"t1","audio_route":"bluetooth","endpointing_mode":"balanced"}"#,
+        ),
+        (
+            TOOL_CLIENT_UPDATE,
+            r#"{"op":"set_auto_install","kind":"wasm","auto_install":true}"#,
+        ),
+        (
+            TOOL_CLIENT_SANDBOX,
+            r#"{"op":"set_mode","mode":"workspace_write","path":"/tmp","network_policy":"deny_all","confirmed":false}"#,
+        ),
+        (
+            TOOL_CLIENT_PEER_A2A,
+            concat!(
+                r#"{"op":"add_a2a_peer","bind_addr":"127.0.0.1:8080","token":"tok","peer_id":"p1","peer_name":"Peer","peer_url":"http:/"#,
+                r#"/127.0.0.1:9000"}"#
+            ),
+        ),
+        (
+            TOOL_CLIENT_SESSION_CONTROL,
+            r#"{"op":"set_max_subagents","thread_id":"t1","max_subagents":4}"#,
+        ),
+        (TOOL_CLIENT_EXTENSIONS, r#"{"op":"load_skill","id":"rust"}"#),
+        (
+            TOOL_CLIENT_UI,
+            r#"{"op":"open_settings","overlay":"settings","settings_tab":2}"#,
+        ),
+    ];
+    for (tool_name, args_json) in tools {
+        assert!(ClientControlAction::is_client_control_tool(tool_name));
+        let parsed: ClientControlAction =
+            ClientControlAction::from_tool_call(tool_name, args_json).expect("valid action");
+        assert_eq!(parsed.tool_name(), tool_name);
+        assert!(ClientControlAction::from_tool_call(tool_name, "{}").is_err());
+    }
+}

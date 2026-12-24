@@ -1096,6 +1096,7 @@ impl AgentClientState {
             voice_call_controller,
             voice_call_snapshot: Signal::new(initial_voice_call_snapshot),
             voice_calls: Rc::new(RefCell::new(BTreeMap::new())),
+            dynamic_app_signals: Rc::new(RefCell::new(BTreeMap::new())),
             expanded_voice_call_thread_id: Signal::new(None),
             voice_call_sessions: Signal::new(Vec::new()),
             a2a_registry,
@@ -7119,6 +7120,23 @@ impl AgentClientState {
     ///
     /// - `bool` - `true` when older turns were compacted or oversized bodies were trimmed; `false` when nothing could be compacted.
     pub fn compact_active_conversation(&self, trigger_label: &str) -> bool {
+        self.subagent_scheduler().set_compacting(true);
+        let outcome: bool = self.compact_active_conversation_inner(trigger_label);
+        self.subagent_scheduler().set_compacting(false);
+        outcome
+    }
+
+    /// Executes the inner conversation compaction pass while background sub-agent wakeups are parked.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active client state.
+    /// - `&str` - Trigger label (`"auto-threshold"`, `"overflow-protection"`, or `"manual"`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when older turns were compacted or oversized bodies were trimmed.
+    fn compact_active_conversation_inner(&self, trigger_label: &str) -> bool {
         let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
         let keep_recent: usize = prefs.get_auto_compact_keep_recent_turns();
         let keep_ratio_pct: u8 = prefs.get_auto_compact_keep_ratio_pct();
@@ -16543,6 +16561,7 @@ impl AgentClientState {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn poll_voice_events(&self) -> bool {
         let mut drained: Vec<VoiceAsyncEvent> = Vec::new();
+        let mut unexpected_disconnects: usize = 0;
         let remaining_channels: usize = {
             let Self {
                 pending_voice_rxs, ..
@@ -16552,12 +16571,19 @@ impl AgentClientState {
             let mut keep: Vec<Receiver<VoiceAsyncEvent>> = Vec::with_capacity(list.len());
             for rx in list.drain(..) {
                 let mut channel_open: bool = true;
+                let mut received_any: bool = false;
                 loop {
                     match rx.try_recv() {
-                        Ok(ev) => drained.push(ev),
+                        Ok(ev) => {
+                            received_any = true;
+                            drained.push(ev);
+                        }
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => {
                             channel_open = false;
+                            if !received_any {
+                                unexpected_disconnects = unexpected_disconnects.saturating_add(1);
+                            }
                             break;
                         }
                     }
@@ -16569,6 +16595,17 @@ impl AgentClientState {
             *list = keep;
             list.len()
         };
+        if unexpected_disconnects > 0 && remaining_channels == 0 {
+            let Self {
+                active_voice_downloads,
+                ..
+            } = self;
+            if let Ok(mut dl_guard) = active_voice_downloads.try_borrow_mut() {
+                dl_guard.clear();
+            }
+            let _: bool = self.get_voice_downloading_model_id().set_if_changed(None);
+            let _: bool = self.get_voice_is_speaking().set_if_changed(false);
+        }
         let pinned_id: Option<String> = self.get_voice_downloading_model_id().get_untracked();
         let mut structural_changed: bool = false;
         let mut pinned_progress: Option<String> = None;
@@ -19172,13 +19209,23 @@ impl AgentClientState {
         }
         for rec in completed.into_iter() {
             let body: String = if rec.get_state() == AsyncSubAgentTaskState::Completed {
+                let raw_out: &str = rec.get_output().as_str();
+                let rendered_out: String = if raw_out.chars().count() > HARNESS_PYRAMID_MAX_CHARS {
+                    SubagentReportPayload::format_pyramid_brief(
+                        "",
+                        raw_out,
+                        HARNESS_PYRAMID_MAX_CHARS,
+                    )
+                } else {
+                    raw_out.to_string()
+                };
                 format!(
                     "**Sub-agent `@{}`** ({} · `{}` · {}ms)\n\n{}",
                     rec.get_agent_name(),
                     rec.get_role(),
                     rec.get_task_id(),
                     rec.get_duration_ms(),
-                    rec.get_output()
+                    rendered_out
                 )
             } else {
                 format!(
@@ -20223,6 +20270,83 @@ impl AgentClientState {
                     (CC_SNAP_KEY_SWARM, swarm_obj),
                     (CC_SNAP_KEY_TASK_CHARTER, json!(charter)),
                     (CC_SNAP_KEY_RECENT_LOGS, json!(recent_logs)),
+                    (
+                        CC_SNAP_KEY_VOICE_CALL,
+                        Self::cc_json_obj([
+                            (
+                                CC_SNAP_KEY_STATE,
+                                json!(format!(
+                                    "{:?}",
+                                    self.get_voice_call_snapshot().get_untracked().get_state()
+                                )),
+                            ),
+                            (
+                                CC_SNAP_KEY_MUTED,
+                                json!(self.get_voice_call_snapshot().get_untracked().get_muted()),
+                            ),
+                            (
+                                CC_SNAP_KEY_SPEAKER_ENABLED,
+                                json!(self.get_voice_call_speaker_enabled().get_untracked()),
+                            ),
+                            (
+                                CC_SNAP_KEY_AUDIO_ROUTE,
+                                json!(format!(
+                                    "{:?}",
+                                    self.get_voice_call_audio_route().get_untracked()
+                                )),
+                            ),
+                            (
+                                CC_SNAP_KEY_SESSIONS,
+                                json!(self.get_voice_call_sessions().get_untracked().len()),
+                            ),
+                        ]),
+                    ),
+                    (
+                        CC_SNAP_KEY_RELEASE_UPDATE,
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_VERSION, json!(self.effective_app_version())),
+                            (
+                                CC_SNAP_KEY_STATE,
+                                json!(format!(
+                                    "{:?}",
+                                    self.get_release_update_snapshot()
+                                        .get_untracked()
+                                        .get_phase()
+                                )),
+                            ),
+                        ]),
+                    ),
+                    (CC_SNAP_KEY_SANDBOX, json!(self.sandbox_status_snapshot(10))),
+                    (
+                        CC_SNAP_KEY_A2A,
+                        Self::cc_json_obj([
+                            (
+                                CC_SNAP_KEY_RUNNING,
+                                json!(self.get_a2a_server_running().get_untracked()),
+                            ),
+                            (
+                                CC_SNAP_KEY_URL,
+                                json!(self.get_a2a_server_url().get_untracked()),
+                            ),
+                            (
+                                CC_SNAP_KEY_PEERS,
+                                json!(self.get_a2a_peers().get_untracked().len()),
+                            ),
+                        ]),
+                    ),
+                    (
+                        CC_SNAP_KEY_SUBAGENTS,
+                        Self::cc_json_obj([
+                            (CC_SNAP_KEY_COUNT, json!(self.list_subagent_tasks().len())),
+                            (
+                                CC_SNAP_KEY_MAX_SUBAGENTS,
+                                json!(
+                                    self.subagent_config_store_snapshot()
+                                        .get_max_concurrent_agents()
+                                ),
+                            ),
+                        ]),
+                    ),
                 ]))
             }
             ClientControlAction::MemoryRemember { content, category } => {
@@ -20453,6 +20577,455 @@ impl AgentClientState {
                 Ok(Self::cc_json_obj([
                     (CC_SNAP_KEY_OK, json!(true)),
                     (CC_SNAP_KEY_TASK_CHARTER, json!(charter)),
+                ]))
+            }
+            ClientControlAction::VoiceCallControl {
+                op,
+                thread_id,
+                audio_route,
+                endpointing_mode,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                match op_lc.as_str() {
+                    CC_OP_STATUS => {}
+                    CC_OP_START => self.start_voice_call(),
+                    "end" | "hangup" | "stop" => {
+                        if let Some(tid) = thread_id.as_deref() {
+                            self.end_voice_call_for_thread(tid);
+                        } else {
+                            self.end_voice_call();
+                        }
+                    }
+                    "toggle_mute" | "mute" => {
+                        if let Some(tid) = thread_id.as_deref() {
+                            self.toggle_voice_call_mute_for_thread(tid);
+                        } else {
+                            self.toggle_voice_call_mute();
+                        }
+                    }
+                    "toggle_speaker" | "speaker" => self.toggle_voice_call_speaker(),
+                    "minimize" => self.minimize_voice_call(),
+                    "restore" => {
+                        if let Some(tid) = thread_id.as_deref() {
+                            self.restore_voice_call_for_thread(tid);
+                        } else {
+                            self.restore_voice_call();
+                        }
+                    }
+                    "set_audio_route" => {
+                        let route_lc: String = audio_route
+                            .unwrap_or_else(|| CC_OP_CYCLE.to_string())
+                            .trim()
+                            .to_ascii_lowercase();
+                        match route_lc.as_str() {
+                            CC_OP_CYCLE => {
+                                let _: AudioOutputRoute = self.cycle_voice_call_audio_route();
+                            }
+                            "speaker" => {
+                                let _: AudioOutputRoute =
+                                    self.set_voice_call_audio_route(AudioOutputRoute::Speaker);
+                            }
+                            "earpiece" => {
+                                let _: AudioOutputRoute =
+                                    self.set_voice_call_audio_route(AudioOutputRoute::Earpiece);
+                            }
+                            "headphones" => {
+                                let _: AudioOutputRoute =
+                                    self.set_voice_call_audio_route(AudioOutputRoute::Headphones);
+                            }
+                            "bluetooth" => {
+                                let _: AudioOutputRoute =
+                                    self.set_voice_call_audio_route(AudioOutputRoute::Bluetooth);
+                            }
+                            other => {
+                                return Err(format!(
+                                    "invalid audio_route `{other}`; expected speaker, earpiece, headphones, bluetooth, or cycle"
+                                ));
+                            }
+                        }
+                    }
+                    "set_endpointing" => {
+                        let ep_lc: String = endpointing_mode
+                            .unwrap_or_default()
+                            .trim()
+                            .to_ascii_lowercase();
+                        let parsed: VoiceEndpointingMode = match ep_lc.as_str() {
+                            "turbo" | "fast" => VoiceEndpointingMode::Turbo,
+                            "balanced" => VoiceEndpointingMode::Balanced,
+                            "relaxed" | "patient" => VoiceEndpointingMode::Relaxed,
+                            other => {
+                                return Err(format!(
+                                    "invalid endpointing_mode `{other}`; expected turbo, balanced, or relaxed"
+                                ));
+                            }
+                        };
+                        self.set_voice_call_endpointing_mode(parsed);
+                    }
+                    "interrupt" => self.interrupt_voice_call_speech(),
+                    "flush_utterance" => self.flush_voice_call_utterance(),
+                    other => {
+                        return Err(format!("unsupported client_voice_call op `{other}`"));
+                    }
+                }
+                let snap: VoiceCallSnapshot = self.get_voice_call_snapshot().get_untracked();
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_STATE, json!(format!("{:?}", snap.get_state()))),
+                    (CC_SNAP_KEY_MUTED, json!(snap.get_muted())),
+                    (
+                        CC_SNAP_KEY_SPEAKER_ENABLED,
+                        json!(self.get_voice_call_speaker_enabled().get_untracked()),
+                    ),
+                    (
+                        CC_SNAP_KEY_AUDIO_ROUTE,
+                        json!(format!(
+                            "{:?}",
+                            self.get_voice_call_audio_route().get_untracked()
+                        )),
+                    ),
+                    (
+                        CC_SNAP_KEY_SESSIONS,
+                        json!(self.get_voice_call_sessions().get_untracked().len()),
+                    ),
+                ]))
+            }
+            ClientControlAction::UpdateControl {
+                op,
+                kind,
+                auto_install,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                match op_lc.as_str() {
+                    CC_OP_STATUS => {}
+                    "check" => self.start_release_update_check(),
+                    "download" => {
+                        let kind_lc: String = kind
+                            .unwrap_or_else(|| CC_OP_WASM.to_string())
+                            .trim()
+                            .to_ascii_lowercase();
+                        let parsed_kind: ReleaseUpdateKind = match kind_lc.as_str() {
+                            CC_OP_WASM | "dynamic" | "hot" => ReleaseUpdateKind::WasmDynamic,
+                            "installer" | "native" | "package" => ReleaseUpdateKind::Installer,
+                            other => {
+                                return Err(format!(
+                                    "invalid update kind `{other}`; expected wasm or installer"
+                                ));
+                            }
+                        };
+                        self.start_release_download(parsed_kind);
+                    }
+                    "cancel" => self.cancel_release_download(),
+                    "install" => self.install_ready_release(),
+                    "rollback" => self.rollback_release_app_wasm(),
+                    "restore_builtin" => self.restore_release_wasm(),
+                    "set_auto_install" => {
+                        let enabled: bool = auto_install.ok_or_else(|| {
+                            "client_update set_auto_install requires boolean `auto_install`"
+                                .to_string()
+                        })?;
+                        self.set_release_update_auto_install(enabled);
+                    }
+                    other => {
+                        return Err(format!("unsupported client_update op `{other}`"));
+                    }
+                }
+                let snap: ReleaseUpdateSnapshot =
+                    self.get_release_update_snapshot().get_untracked();
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_VERSION, json!(self.effective_app_version())),
+                    (CC_SNAP_KEY_STATE, json!(format!("{:?}", snap.get_phase()))),
+                ]))
+            }
+            ClientControlAction::SandboxControl {
+                op,
+                mode,
+                path,
+                network_policy,
+                confirmed,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                match op_lc.as_str() {
+                    CC_OP_STATUS => {}
+                    "set_mode" => {
+                        let mode_lc: String = mode.unwrap_or_default().trim().to_ascii_lowercase();
+                        let parsed_mode: SandboxMode = match mode_lc.as_str() {
+                            "read_only" | "readonly" => SandboxMode::ReadOnly,
+                            "workspace_write" | "workspace" => SandboxMode::WorkspaceWrite,
+                            "restricted" => SandboxMode::Restricted,
+                            "full_access" | "full" => SandboxMode::FullAccess,
+                            "disabled" => SandboxMode::Disabled,
+                            other => {
+                                return Err(format!(
+                                    "invalid sandbox mode `{other}`; expected read_only, workspace_write, restricted, full_access, or disabled"
+                                ));
+                            }
+                        };
+                        self.set_sandbox_mode(parsed_mode, confirmed.unwrap_or(false))?;
+                    }
+                    "add_read_path" => {
+                        let p: String = path.ok_or_else(|| CC_ERR_MISSING_PATH.to_string())?;
+                        let _: String = self.add_sandbox_read_path(&p)?;
+                    }
+                    "remove_read_path" => {
+                        let p: String = path.ok_or_else(|| CC_ERR_MISSING_PATH.to_string())?;
+                        let _: bool = self.remove_sandbox_read_path(&p);
+                    }
+                    "add_write_path" => {
+                        let p: String = path.ok_or_else(|| CC_ERR_MISSING_PATH.to_string())?;
+                        let _: String = self.add_sandbox_write_path(&p)?;
+                    }
+                    "remove_write_path" => {
+                        let p: String = path.ok_or_else(|| CC_ERR_MISSING_PATH.to_string())?;
+                        let _: bool = self.remove_sandbox_write_path(&p);
+                    }
+                    "add_denied_path" => {
+                        let p: String = path.ok_or_else(|| CC_ERR_MISSING_PATH.to_string())?;
+                        let _: String = self.add_sandbox_denied_path(&p)?;
+                    }
+                    "remove_denied_path" => {
+                        let p: String = path.ok_or_else(|| CC_ERR_MISSING_PATH.to_string())?;
+                        let _: bool = self.remove_sandbox_denied_path(&p);
+                    }
+                    "set_network" => {
+                        let net_lc: String = network_policy
+                            .unwrap_or_default()
+                            .trim()
+                            .to_ascii_lowercase();
+                        let policy: SandboxNetworkPolicy = match net_lc.as_str() {
+                            "deny_all" | "deny" => SandboxNetworkPolicy::DenyAll,
+                            "loopback_only" | "loopback" => SandboxNetworkPolicy::LoopbackOnly,
+                            "allow_all" | "allow" => SandboxNetworkPolicy::AllowAll,
+                            other => {
+                                return Err(format!(
+                                    "invalid network_policy `{other}`; expected deny_all, loopback_only, or allow_all"
+                                ));
+                            }
+                        };
+                        self.set_sandbox_network_policy(policy);
+                    }
+                    "clear_audit" => self.clear_sandbox_audit(),
+                    other => {
+                        return Err(format!("unsupported client_sandbox op `{other}`"));
+                    }
+                }
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_SANDBOX, json!(self.sandbox_status_snapshot(20))),
+                ]))
+            }
+            ClientControlAction::PeerA2aControl {
+                op,
+                bind_addr,
+                token,
+                peer_id,
+                peer_name,
+                peer_url,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                let mut detail: Value = Value::Null;
+                match op_lc.as_str() {
+                    CC_OP_STATUS => {}
+                    "start_peer_host" => {
+                        let addr: String = bind_addr.unwrap_or_else(|| "127.0.0.1:0".to_string());
+                        let url: String =
+                            self.start_local_peer_host(&addr, token.unwrap_or_default())?;
+                        detail = json!(url);
+                    }
+                    "stop_peer_host" => self.stop_local_peer_host(),
+                    "disconnect_peer" => self.disconnect_remote_peer(),
+                    "probe_peer" => {
+                        let id: String = peer_id.ok_or_else(|| "missing `peer_id`".to_string())?;
+                        self.probe_remote_peer_health(&id);
+                    }
+                    "start_a2a_server" => {
+                        let addr: String = bind_addr.unwrap_or_default();
+                        let url: String = self.start_local_a2a_server(&addr, token)?;
+                        detail = json!(url);
+                    }
+                    "stop_a2a_server" => self.stop_local_a2a_server(),
+                    "add_a2a_peer" => {
+                        let url: String =
+                            peer_url.ok_or_else(|| "missing `peer_url`".to_string())?;
+                        let name: String = peer_name.unwrap_or_else(|| url.clone());
+                        let saved: A2aPeerProfile =
+                            self.add_or_update_a2a_peer(&name, &url, &token.unwrap_or_default())?;
+                        detail = json!(saved);
+                    }
+                    "remove_a2a_peer" => {
+                        let id: String = peer_id
+                            .or(peer_name)
+                            .ok_or_else(|| "missing `peer_id`".to_string())?;
+                        let removed: bool = self.remove_a2a_peer(&id);
+                        detail = json!(removed);
+                    }
+                    "refresh_a2a_peers" => self.refresh_a2a_peers(),
+                    other => {
+                        return Err(format!("unsupported client_peer_a2a op `{other}`"));
+                    }
+                }
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_RESULT, detail),
+                    (
+                        CC_SNAP_KEY_RUNNING,
+                        json!(self.get_a2a_server_running().get_untracked()),
+                    ),
+                    (
+                        CC_SNAP_KEY_URL,
+                        json!(self.get_a2a_server_url().get_untracked()),
+                    ),
+                    (
+                        CC_SNAP_KEY_PEERS,
+                        json!(self.get_a2a_peers().get_untracked().len()),
+                    ),
+                ]))
+            }
+            ClientControlAction::SessionControl {
+                op,
+                thread_id,
+                max_subagents,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                let mut detail: Value = Value::Null;
+                match op_lc.as_str() {
+                    CC_OP_STATUS => {}
+                    "cancel_turn" => {
+                        let tid: String = thread_id
+                            .unwrap_or_else(|| self.get_active_thread_id().get_untracked());
+                        let cancelled: bool = self.cancel_llm_turn_for_thread(&tid);
+                        detail = Self::cc_json_obj([(CC_SNAP_KEY_CANCELLED, json!(cancelled))]);
+                    }
+                    "clear_logs" => {
+                        let _: bool = self.get_log_entries().set(Vec::new());
+                    }
+                    "list_subagents" => {
+                        detail = json!(self.list_subagent_tasks());
+                    }
+                    "set_max_subagents" => {
+                        let limit: usize = max_subagents.ok_or_else(|| {
+                            "client_session_control set_max_subagents requires `max_subagents`"
+                                .to_string()
+                        })?;
+                        self.set_max_subagents(limit);
+                    }
+                    other => {
+                        return Err(format!("unsupported client_session_control op `{other}`"));
+                    }
+                }
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_RESULT, detail),
+                    (
+                        CC_SNAP_KEY_MAX_SUBAGENTS,
+                        json!(
+                            self.subagent_config_store_snapshot()
+                                .get_max_concurrent_agents()
+                        ),
+                    ),
+                ]))
+            }
+            ClientControlAction::ExtensionsControl { op, id } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                let mut detail: Value = Value::Null;
+                match op_lc.as_str() {
+                    "list_skills" => {
+                        detail = json!(self.loaded_skill_summaries());
+                    }
+                    "load_skill" => {
+                        let sid: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
+                        self.load_progressive_skill(&sid);
+                    }
+                    "unload_skill" => {
+                        let sid: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
+                        self.unload_progressive_skill(&sid);
+                    }
+                    "list_mcp" => {
+                        detail = json!(self.loaded_mcp_summaries());
+                    }
+                    "probe_mcp" => {
+                        let name: String = id.ok_or_else(|| CC_ERR_MISSING_ID.to_string())?;
+                        self.probe_mcp_server_by_name(&name);
+                    }
+                    "probe_all_mcp" => self.probe_loaded_mcp_servers_async(),
+                    "refresh_plugins" => self.refresh_plugin_snapshots(),
+                    other => {
+                        return Err(format!("unsupported client_extensions op `{other}`"));
+                    }
+                }
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (CC_SNAP_KEY_RESULT, detail),
+                ]))
+            }
+            ClientControlAction::UiControl {
+                op,
+                overlay,
+                settings_tab,
+            } => {
+                let op_lc: String = op.trim().to_ascii_lowercase();
+                let resolve_layer: fn(&str) -> Result<OverlayLayer, String> =
+                    |raw: &str| -> Result<OverlayLayer, String> {
+                        match raw.trim().to_ascii_lowercase().as_str() {
+                            "settings" => Ok(OverlayLayer::SettingsModal),
+                            "command_palette" | "palette" => Ok(OverlayLayer::CommandPalette),
+                            "voice_call" | CC_OVERLAY_VOICE => Ok(OverlayLayer::VoiceCallOverlay),
+                            "code_viewer" | "code" => Ok(OverlayLayer::CodeViewer),
+                            "export" => Ok(OverlayLayer::ExportModal),
+                            "attach" => Ok(OverlayLayer::AttachModal),
+                            "topology" => Ok(OverlayLayer::TopologyFullscreenModal),
+                            "chart" => Ok(OverlayLayer::ChartFullscreenModal),
+                            "history_drawer" | "history" => Ok(OverlayLayer::TabletHistoryDrawer),
+                            "files_drawer" | "files" => Ok(OverlayLayer::MobileFilesDrawer),
+                            other => Err(format!("unknown overlay `{other}`")),
+                        }
+                    };
+                match op_lc.as_str() {
+                    CC_OP_STATUS => {}
+                    "open_settings" => {
+                        self.open_settings_tab(settings_tab.unwrap_or(0));
+                    }
+                    "close_settings" => {
+                        self.close_overlay(OverlayLayer::SettingsModal);
+                    }
+                    "open_overlay" => {
+                        let name: String =
+                            overlay.ok_or_else(|| CC_ERR_MISSING_OVERLAY.to_string())?;
+                        let layer: OverlayLayer = resolve_layer(&name)?;
+                        self.push_overlay(layer);
+                    }
+                    "close_overlay" => {
+                        let name: String =
+                            overlay.ok_or_else(|| CC_ERR_MISSING_OVERLAY.to_string())?;
+                        let layer: OverlayLayer = resolve_layer(&name)?;
+                        self.close_overlay(layer);
+                    }
+                    "toggle_overlay" => {
+                        let name: String =
+                            overlay.ok_or_else(|| CC_ERR_MISSING_OVERLAY.to_string())?;
+                        let layer: OverlayLayer = resolve_layer(&name)?;
+                        self.toggle_overlay(layer);
+                    }
+                    "pop_overlay" => {
+                        let _: bool = self.pop_top_overlay();
+                    }
+                    other => {
+                        return Err(format!("unsupported client_ui op `{other}`"));
+                    }
+                }
+                Ok(Self::cc_json_obj([
+                    (CC_SNAP_KEY_OK, json!(true)),
+                    (CC_SNAP_KEY_OP, json!(op_lc)),
+                    (
+                        CC_SNAP_KEY_OVERLAY,
+                        json!(self.get_settings_modal_open().get_untracked()),
+                    ),
                 ]))
             }
         }
@@ -20843,6 +21416,8 @@ impl AgentClientState {
                     capture_stop: None,
                     #[cfg(not(target_arch = "wasm32"))]
                     utterance_rx: None,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    capture_restarts: 0,
                     elapsed_secs: 0,
                     snapshot: snap.clone(),
                 },
@@ -21327,6 +21902,8 @@ impl AgentClientState {
         let mut changed: bool = false;
         let mut barge_in_tids: Vec<String> = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
+        let mut capture_restarts_needed: Vec<(String, VoiceCallController)> = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
         let mut pending_utterances: Vec<(
             String,
             VoiceCallController,
@@ -21368,6 +21945,27 @@ impl AgentClientState {
                     }
                     if disconnected {
                         sess.utterance_rx = None;
+                        let intentionally_stopped: bool = sess
+                            .capture_stop
+                            .as_ref()
+                            .is_some_and(|flag: &Arc<AtomicBool>| flag.load(Ordering::Acquire));
+                        let call_state: VoiceCallState = sess.controller.snapshot().get_state();
+                        let still_live: bool = !intentionally_stopped
+                            && call_state != VoiceCallState::Inactive
+                            && call_state != VoiceCallState::Error;
+                        if still_live {
+                            if sess.capture_restarts < VOICE_CALL_MAX_SESSION_RESTARTS {
+                                sess.capture_restarts = sess.capture_restarts.saturating_add(1);
+                                capture_restarts_needed
+                                    .push((tid.clone(), sess.controller.clone()));
+                            } else {
+                                pending_utterances.push((
+                                    tid.clone(),
+                                    sess.controller.clone(),
+                                    Err(VOICE_CALL_ERR_CAPTURE_INTERRUPTED.to_string()),
+                                ));
+                            }
+                        }
                     }
                 }
                 let Some(next_snap) = sess.controller.try_snapshot() else {
@@ -21441,6 +22039,16 @@ impl AgentClientState {
         for tid in barge_in_tids.into_iter() {
             changed = true;
             let _: bool = self.cancel_llm_turn_for_thread(&tid);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        for (tid, ctrl) in capture_restarts_needed.into_iter() {
+            changed = true;
+            self.push_log(
+                LogLevel::Warn,
+                LOG_SRC_VOICE,
+                VOICE_CALL_ERR_CAPTURE_INTERRUPTED.to_string(),
+            );
+            self.start_voice_call_capture_thread_for(&tid, ctrl);
         }
         for (tid, ctrl, item) in pending_utterances.into_iter() {
             changed = true;
@@ -21642,24 +22250,60 @@ impl AgentClientState {
                 Context::notify_frame_needed();
             }
         });
-        web_speech_start_continuous_stt(
+        let ctrl_stt_err: VoiceCallController = ctrl_final.clone();
+        let st_stt_err: Self = self.clone();
+        let st_interim: Self = self.clone();
+        let tid_interim: String = tid_owned.clone();
+        web_speech_start_continuous_stt_with_error(
             &lang_hint,
             move |preview: String| {
                 let snap: VoiceCallSnapshot = ctrl_interim.snapshot();
-                if !snap.get_muted() && snap.get_state() != VoiceCallState::Speaking {
-                    ctrl_interim.set_interim_transcript(&preview);
-                    Context::notify_frame_needed();
+                if snap.get_muted() {
+                    return;
                 }
+                if snap.get_state() == VoiceCallState::Speaking {
+                    if snap.get_auto_barge_in() {
+                        web_tts_stop();
+                        ctrl_interim.interrupt_ai_speech();
+                        st_interim.cancel_llm_turn_for_thread(&tid_interim);
+                        ctrl_interim.set_interim_transcript(&preview);
+                        st_interim.sync_voice_call_snapshot();
+                        Context::notify_frame_needed();
+                    }
+                    return;
+                }
+                ctrl_interim.set_interim_transcript(&preview);
+                Context::notify_frame_needed();
             },
             move |final_text: String| {
                 let snap: VoiceCallSnapshot = ctrl_final.snapshot();
                 let clean: String = final_text.trim().to_string();
-                if !clean.is_empty() && !snap.get_muted() {
-                    ctrl_final.set_thinking(&clean);
-                    st_stt.dispatch_user_prompt_for_thread(&tid_owned, &clean, Vec::new());
-                    st_stt.sync_voice_call_snapshot();
-                    Context::notify_frame_needed();
+                if clean.is_empty() || snap.get_muted() {
+                    return;
                 }
+                if snap.get_state() == VoiceCallState::Speaking {
+                    if !snap.get_auto_barge_in() {
+                        return;
+                    }
+                    web_tts_stop();
+                    ctrl_final.interrupt_ai_speech();
+                    st_stt.cancel_llm_turn_for_thread(&tid_owned);
+                }
+                ctrl_final.set_thinking(&clean);
+                st_stt.dispatch_user_prompt_for_thread(&tid_owned, &clean, Vec::new());
+                st_stt.sync_voice_call_snapshot();
+                Context::notify_frame_needed();
+            },
+            move |err: String| {
+                let diag: String = st_stt_err.t_state_replace(
+                    I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR,
+                    &[(I18N_PH_ERR, err.as_str())],
+                );
+                ctrl_stt_err.set_error(&diag);
+                st_stt_err.set_voice_notice_unified_with_severity(diag.clone(), true);
+                st_stt_err.sync_voice_call_snapshot();
+                st_stt_err.push_log(LogLevel::Warn, LOG_SRC_VOICE, diag);
+                Context::notify_frame_needed();
             },
         );
     }
@@ -21703,143 +22347,214 @@ impl AgentClientState {
             }
         }
         let spec_engine: VoiceEngineHandle = self.voice_engine();
+        let thread_tag: u64 = hash_voice_call_thread_tag(thread_id);
         let _: JoinHandle<()> = spawn(move || {
-            let mut child: Child = match VoiceEngineHandle::spawn_low_latency_pcm_stream() {
-                Ok(proc_child) => proc_child,
-                Err(err) => {
-                    if spec_engine.has_native_stt_hook() {
-                        let mut consecutive_errs: u32 = 0;
-                        while !stop_flag.load(Ordering::Acquire) {
-                            let snap: VoiceCallSnapshot = controller.snapshot();
-                            if snap.get_muted() {
-                                sleep(Duration::from_millis(120));
-                                continue;
+            let mut utterance_pcm: Vec<i16> = Vec::new();
+            let mut counters: (u64, usize) = (0, 0);
+            let spec_in_flight: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            if VoiceEngineHandle::has_native_mic_pcm_hook() {
+                let mut reconnects: u8 = 0;
+                while !stop_flag.load(Ordering::Acquire) {
+                    if let Err(start_err) = VoiceEngineHandle::start_native_mic_pcm() {
+                        if reconnects < VOICE_CALL_MAX_CAPTURE_RECONNECTS {
+                            let delay_ms: u64 =
+                                VOICE_CALL_RECONNECT_BACKOFF_MS[usize::from(reconnects)
+                                    .min(VOICE_CALL_RECONNECT_BACKOFF_MS.len() - 1)];
+                            reconnects = reconnects.saturating_add(1);
+                            sleep(Duration::from_millis(delay_ms));
+                            continue;
+                        }
+                        let diag: String = t_replace(
+                            current_ui_locale(),
+                            I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR,
+                            &[(I18N_PH_ERR, start_err.as_str())],
+                        );
+                        let _: Result<(), SendError<Result<String, String>>> = tx.send(Err(diag));
+                        return;
+                    }
+                    let mut read_failed: Option<String> = None;
+                    while !stop_flag.load(Ordering::Acquire) {
+                        match VoiceEngineHandle::read_native_mic_pcm_frame(
+                            VOICE_CALL_PCM_FRAME_SAMPLES,
+                        ) {
+                            Ok(frame) if frame.is_empty() => {
+                                sleep(Duration::from_millis(8));
                             }
-                            match spec_engine.listen_native_stt_turn() {
-                                Ok(text) => {
-                                    consecutive_errs = 0;
-                                    let clean: String = text.trim().to_string();
-                                    if !clean.is_empty() {
-                                        let _: Result<(), SendError<Result<String, String>>> =
-                                            tx.send(Ok(clean));
-                                    } else {
-                                        sleep(Duration::from_millis(120));
-                                    }
+                            Ok(frame) => {
+                                reconnects = 0;
+                                if !process_voice_call_pcm_frame(
+                                    &frame,
+                                    thread_tag,
+                                    (&controller, &spec_engine, &tx),
+                                    &mut utterance_pcm,
+                                    &mut counters,
+                                    &spec_in_flight,
+                                ) {
+                                    VoiceEngineHandle::stop_native_mic_pcm();
+                                    return;
                                 }
-                                Err(stt_err) => {
-                                    consecutive_errs = consecutive_errs.saturating_add(1);
-                                    if consecutive_errs == 1 || consecutive_errs.is_multiple_of(8) {
-                                        let _: Result<(), SendError<Result<String, String>>> =
-                                            tx.send(Err(stt_err));
-                                    }
-                                    sleep(Duration::from_millis(350));
-                                }
+                            }
+                            Err(read_err) => {
+                                read_failed = Some(read_err);
+                                break;
                             }
                         }
+                    }
+                    VoiceEngineHandle::stop_native_mic_pcm();
+                    if stop_flag.load(Ordering::Acquire) {
                         return;
+                    }
+                    let err_detail: String = read_failed
+                        .unwrap_or_else(|| VOICE_CALL_ERR_CAPTURE_INTERRUPTED.to_string());
+                    if reconnects < VOICE_CALL_MAX_CAPTURE_RECONNECTS {
+                        let delay_ms: u64 =
+                            VOICE_CALL_RECONNECT_BACKOFF_MS[usize::from(reconnects)
+                                .min(VOICE_CALL_RECONNECT_BACKOFF_MS.len() - 1)];
+                        reconnects = reconnects.saturating_add(1);
+                        sleep(Duration::from_millis(delay_ms));
+                        continue;
                     }
                     let diag: String = t_replace(
                         current_ui_locale(),
                         I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR,
-                        &[(I18N_PH_ERR, err.as_str())],
+                        &[(I18N_PH_ERR, err_detail.as_str())],
                     );
                     let _: Result<(), SendError<Result<String, String>>> = tx.send(Err(diag));
                     return;
                 }
-            };
-            let Some(stdout): Option<ChildStdout> = child.stdout.take() else {
-                let _: Result<(), io::Error> = child.kill();
-                let _: Result<ExitStatus, io::Error> = child.wait();
                 return;
-            };
-            let mut reader: BufReader<ChildStdout> = BufReader::new(stdout);
-            let mut utterance_pcm: Vec<i16> = Vec::new();
-            let mut utter_seq: u64 = 0;
-            let mut last_spec_samples: usize = 0;
-            let spec_in_flight: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            }
+            let mut reconnects: u8 = 0;
             while !stop_flag.load(Ordering::Acquire) {
-                let Ok(frame) = VoiceEngineHandle::read_pcm_frame_from_stdout_cancellable(
-                    &mut reader,
-                    VOICE_CALL_PCM_FRAME_SAMPLES,
-                    &stop_flag,
-                ) else {
-                    break;
-                };
-                if frame.is_empty() {
-                    break;
-                }
-                let vad: VadFrameOutcome = controller.push_audio_frame(&frame);
-                if vad.get_barge_in_triggered() {
-                    utterance_pcm.clear();
-                    last_spec_samples = 0;
-                    utterance_pcm.extend_from_slice(&frame);
-                    continue;
-                }
-                if vad.get_speech_onset() && utterance_pcm.is_empty() {
-                    let pre_roll: Vec<i16> = controller.take_vad_pre_roll();
-                    utterance_pcm.extend_from_slice(&pre_roll);
-                }
-                if vad.get_is_speech() || !utterance_pcm.is_empty() {
-                    utterance_pcm.extend_from_slice(&frame);
-                }
-                let ready_for_spec: bool = vad.get_is_speech()
-                    && !vad.get_utterance_ended()
-                    && utterance_pcm.len() >= VOICE_CALL_SPECULATIVE_MIN_SAMPLES
-                    && utterance_pcm.len().saturating_sub(last_spec_samples)
-                        >= VOICE_CALL_SPECULATIVE_STEP_SAMPLES;
-                if ready_for_spec
-                    && spec_in_flight
-                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                {
-                    last_spec_samples = utterance_pcm.len();
-                    let pcm_snap: Vec<i16> = utterance_pcm.clone();
-                    let bg_ctrl: VoiceCallController = controller.clone();
-                    let bg_eng: VoiceEngineHandle = spec_engine.clone();
-                    let bg_flag: Arc<AtomicBool> = Arc::clone(&spec_in_flight);
-                    let spec_id: u64 = utter_seq.saturating_add(1);
-                    let _: JoinHandle<()> = spawn(move || {
-                        let spec_wav: PathBuf =
-                            env::temp_dir().join(format!("euv-voice-spec-{spec_id}.wav"));
-                        if write_pcm16_mono_16k_wav(&spec_wav, &pcm_snap).is_ok() {
-                            if let Ok(partial) = bg_eng.transcribe_audio_file(&spec_wav) {
-                                let preview: &str = partial.get_text().trim();
-                                if !preview.is_empty() {
-                                    bg_ctrl.set_interim_transcript(preview);
+                let mut child: Child = match VoiceEngineHandle::spawn_low_latency_pcm_stream() {
+                    Ok(proc_child) => proc_child,
+                    Err(err) => {
+                        if reconnects == 0 && spec_engine.has_native_stt_hook() {
+                            let mut consecutive_errs: u32 = 0;
+                            while !stop_flag.load(Ordering::Acquire) {
+                                let snap: VoiceCallSnapshot = controller.snapshot();
+                                if snap.get_muted()
+                                    || snap.get_state() == VoiceCallState::Speaking
+                                    || snap.get_state() == VoiceCallState::Thinking
+                                {
+                                    sleep(Duration::from_millis(120));
+                                    continue;
+                                }
+                                match spec_engine.listen_native_stt_turn() {
+                                    Ok(text) => {
+                                        consecutive_errs = 0;
+                                        let clean: String = text.trim().to_string();
+                                        if !clean.is_empty() {
+                                            if tx.send(Ok(clean)).is_err() {
+                                                return;
+                                            }
+                                        } else {
+                                            sleep(Duration::from_millis(120));
+                                        }
+                                    }
+                                    Err(stt_err) => {
+                                        consecutive_errs = consecutive_errs.saturating_add(1);
+                                        if (consecutive_errs == 1
+                                            || consecutive_errs.is_multiple_of(8))
+                                            && tx.send(Err(stt_err)).is_err()
+                                        {
+                                            return;
+                                        }
+                                        sleep(Duration::from_millis(350));
+                                    }
                                 }
                             }
-                            let _: Result<(), io::Error> = fs::remove_file(&spec_wav);
+                            return;
                         }
-                        bg_flag.store(false, Ordering::Release);
-                    });
-                }
-                if vad.get_utterance_ended()
-                    && utterance_pcm.len() >= VOICE_CALL_MIN_UTTERANCE_SAMPLES
-                {
-                    utter_seq = utter_seq.saturating_add(1);
-                    last_spec_samples = 0;
-                    let wav_path: PathBuf =
-                        env::temp_dir().join(format!("euv-voice-call-{utter_seq}.wav"));
-                    let write_ok: bool =
-                        write_pcm16_mono_16k_wav(&wav_path, &utterance_pcm).is_ok();
-                    utterance_pcm.clear();
-                    if write_ok {
-                        match controller.submit_utterance_wav(&wav_path) {
-                            Ok(res) => {
-                                let _: Result<(), SendError<Result<String, String>>> =
-                                    tx.send(Ok(res.get_text().clone()));
+                        if reconnects < VOICE_CALL_MAX_CAPTURE_RECONNECTS {
+                            let delay_ms: u64 =
+                                VOICE_CALL_RECONNECT_BACKOFF_MS[usize::from(reconnects)
+                                    .min(VOICE_CALL_RECONNECT_BACKOFF_MS.len() - 1)];
+                            reconnects = reconnects.saturating_add(1);
+                            sleep(Duration::from_millis(delay_ms));
+                            continue;
+                        }
+                        let diag: String = t_replace(
+                            current_ui_locale(),
+                            I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR,
+                            &[(I18N_PH_ERR, err.as_str())],
+                        );
+                        let _: Result<(), SendError<Result<String, String>>> = tx.send(Err(diag));
+                        return;
+                    }
+                };
+                let Some(stdout): Option<ChildStdout> = child.stdout.take() else {
+                    let _: Result<(), io::Error> = child.kill();
+                    let _: Result<ExitStatus, io::Error> = child.wait();
+                    if reconnects < VOICE_CALL_MAX_CAPTURE_RECONNECTS {
+                        let delay_ms: u64 =
+                            VOICE_CALL_RECONNECT_BACKOFF_MS[usize::from(reconnects)
+                                .min(VOICE_CALL_RECONNECT_BACKOFF_MS.len() - 1)];
+                        reconnects = reconnects.saturating_add(1);
+                        sleep(Duration::from_millis(delay_ms));
+                        continue;
+                    }
+                    let _: Result<(), SendError<Result<String, String>>> =
+                        tx.send(Err(VOICE_CALL_ERR_CAPTURE_INTERRUPTED.to_string()));
+                    return;
+                };
+                let mut reader: BufReader<ChildStdout> = BufReader::new(stdout);
+                let mut stream_err: Option<String> = None;
+                while !stop_flag.load(Ordering::Acquire) {
+                    match VoiceEngineHandle::read_pcm_frame_from_stdout_cancellable(
+                        &mut reader,
+                        VOICE_CALL_PCM_FRAME_SAMPLES,
+                        &stop_flag,
+                    ) {
+                        Ok(frame) if frame.is_empty() => {
+                            if !stop_flag.load(Ordering::Acquire) {
+                                stream_err = Some(VOICE_CALL_ERR_CAPTURE_INTERRUPTED.to_string());
                             }
-                            Err(err) => {
-                                let _: Result<(), SendError<Result<String, String>>> =
-                                    tx.send(Err(err));
+                            break;
+                        }
+                        Ok(frame) => {
+                            reconnects = 0;
+                            if !process_voice_call_pcm_frame(
+                                &frame,
+                                thread_tag,
+                                (&controller, &spec_engine, &tx),
+                                &mut utterance_pcm,
+                                &mut counters,
+                                &spec_in_flight,
+                            ) {
+                                let _: Result<(), io::Error> = child.kill();
+                                let _: Result<ExitStatus, io::Error> = child.wait();
+                                return;
                             }
                         }
-                        let _: Result<(), io::Error> = fs::remove_file(&wav_path);
+                        Err(read_err) => {
+                            stream_err = Some(read_err.to_string());
+                            break;
+                        }
                     }
                 }
+                let _: Result<(), io::Error> = child.kill();
+                let _: Result<ExitStatus, io::Error> = child.wait();
+                if stop_flag.load(Ordering::Acquire) {
+                    return;
+                }
+                let detail: String =
+                    stream_err.unwrap_or_else(|| VOICE_CALL_ERR_CAPTURE_INTERRUPTED.to_string());
+                if reconnects < VOICE_CALL_MAX_CAPTURE_RECONNECTS {
+                    let delay_ms: u64 = VOICE_CALL_RECONNECT_BACKOFF_MS
+                        [usize::from(reconnects).min(VOICE_CALL_RECONNECT_BACKOFF_MS.len() - 1)];
+                    reconnects = reconnects.saturating_add(1);
+                    sleep(Duration::from_millis(delay_ms));
+                    continue;
+                }
+                let diag: String = t_replace(
+                    current_ui_locale(),
+                    I18N_KEY_STATE_MSG_VOICE_CALL_MIC_ERR,
+                    &[(I18N_PH_ERR, detail.as_str())],
+                );
+                let _: Result<(), SendError<Result<String, String>>> = tx.send(Err(diag));
+                return;
             }
-            let _: Result<(), io::Error> = child.kill();
-            let _: Result<ExitStatus, io::Error> = child.wait();
         });
     }
 
@@ -22285,6 +23000,19 @@ impl AgentClientState {
         } else {
             eff.to_string()
         }
+    }
+
+    /// Builds a synchronized `GuestUpdaterSyncState` snapshot carrying host release updater progress and version history for the active guest runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `GuestUpdaterSyncState` - Combined updater snapshot ready to push to the active guest.
+    #[must_use]
+    pub fn build_guest_updater_sync_state(&self) -> GuestUpdaterSyncState {
+        GuestUpdaterSyncState::new(
+            self.get_release_update_snapshot().get_untracked(),
+            HotUpdateLiveStatus::default(),
+        )
     }
 
     /// Returns `true` when an ABI v2 Full-App Dynamic WASM hot update is staged or actively driving the host shell.
@@ -27257,6 +27985,10 @@ impl AgentClientState {
                     | ClientControlAction::UpsertModel { .. }
                     | ClientControlAction::DeleteModel { .. }
                     | ClientControlAction::SetWorkspace { .. }
+                    | ClientControlAction::UpdateControl { .. }
+                    | ClientControlAction::SandboxControl { .. }
+                    | ClientControlAction::PeerA2aControl { .. }
+                    | ClientControlAction::ExtensionsControl { .. }
             );
             if mutates_local {
                 return Err(self.t_state(I18N_KEY_STATE_ERR_REMOTE_LOCAL_CFG_BLOCKED));
@@ -28220,6 +28952,51 @@ impl AgentClientState {
     ) {
         self.get_engine()
             .register_dynamic_app(app_id, title, initial_state, handlers);
+    }
+
+    /// Returns the shared reactive state signal for `app_id`, creating it with `initial_state` or merging any newly introduced initial keys without overwriting live user edits.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable dynamic app identifier.
+    /// - `&BTreeMap<String, Value>` - Initial state keys declared by the compiled dynamic block.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<BTreeMap<String, Value>>` - Shared reactive state signal bound across streaming remounts and sibling views.
+    #[must_use]
+    pub fn dynamic_app_state_signal(
+        &self,
+        app_id: &str,
+        initial_state: &BTreeMap<String, Value>,
+    ) -> Signal<BTreeMap<String, Value>> {
+        let key: String = app_id.trim().to_string();
+        let Self {
+            dynamic_app_signals,
+            ..
+        } = self;
+        if let Ok(mut map) = dynamic_app_signals.try_borrow_mut() {
+            if let Some(existing) = map.get(&key).copied() {
+                if !initial_state.is_empty() {
+                    let mut cur: BTreeMap<String, Value> = existing.get_untracked();
+                    let mut merged_any: bool = false;
+                    for (k, v) in initial_state.iter() {
+                        if !cur.contains_key(k) {
+                            let _: Option<Value> = cur.insert(k.clone(), v.clone());
+                            merged_any = true;
+                        }
+                    }
+                    if merged_any {
+                        let _: bool = existing.set(cur);
+                    }
+                }
+                return existing;
+            }
+            let sig: Signal<BTreeMap<String, Value>> = Signal::new(initial_state.clone());
+            let _: Option<Signal<BTreeMap<String, Value>>> = map.insert(key, sig);
+            return sig;
+        }
+        Signal::new(initial_state.clone())
     }
 
     /// Syncs the latest reactive state snapshot of a mounted `LiveEuvApp` into the runtime engine.

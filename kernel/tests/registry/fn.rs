@@ -14,6 +14,7 @@ struct MockPlugin {
     tick_delay_ms: Option<u64>,
     tick_count: u64,
     deny_tool: Option<String>,
+    panic_on_call: bool,
 }
 
 impl MockPlugin {
@@ -72,6 +73,7 @@ impl MockPlugin {
             tick_delay_ms,
             tick_count: 0,
             deny_tool: None,
+            panic_on_call: false,
         }
     }
 }
@@ -86,6 +88,9 @@ impl AgentPlugin for MockPlugin {
         request: &PluginCommandRequest,
         _host: &mut PluginHostContext,
     ) -> Option<PluginCommandResult> {
+        if self.panic_on_call {
+            panic!("mock command panic");
+        }
         Some(PluginCommandResult::new(
             true,
             format!("handled:{}:{}", self.manifest.get_id(), request.get_args()),
@@ -97,6 +102,9 @@ impl AgentPlugin for MockPlugin {
         request: &PluginToolCallRequest,
         _host: &mut PluginHostContext,
     ) -> Option<PluginToolCallResult> {
+        if self.panic_on_call {
+            panic!("mock tool panic");
+        }
         Some(PluginToolCallResult::new(
             true,
             format!(
@@ -112,6 +120,9 @@ impl AgentPlugin for MockPlugin {
         _now_ms: u64,
         _host: &mut PluginHostContext,
     ) -> PluginTickOutcome {
+        if self.panic_on_call {
+            panic!("mock tick panic");
+        }
         self.tick_count = self.tick_count.saturating_add(1);
         PluginTickOutcome::Updated
     }
@@ -125,6 +136,9 @@ impl AgentPlugin for MockPlugin {
         event: &PluginHookEvent,
         _host: &mut PluginHostContext,
     ) -> PluginHookDecision {
+        if self.panic_on_call {
+            panic!("mock hook panic");
+        }
         if event.get_kind() == PluginHookKind::PreToolUse
             && self
                 .deny_tool
@@ -326,5 +340,45 @@ fn registry_prepare_and_finish_parallel_external_tool_runs_lock_free() {
             .unwrap()
             .is_none()
     );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn registry_isolates_panicking_plugin_across_commands_tools_hooks_and_ticks() {
+    let tmp: PathBuf = make_temp_dir("euv-kernel-panic-iso");
+    let mut reg: PluginRegistry = create_test_registry(&tmp);
+    let mut faulty: MockPlugin = MockPlugin::create(
+        "ext.faulty.panic",
+        "Faulty",
+        PluginLockPolicy::Optional,
+        true,
+        "/boom",
+        "boom_tool",
+        Some(1_000),
+    );
+    faulty
+        .manifest
+        .get_mut_capabilities()
+        .push(PluginCapability::LifecycleHooks);
+    faulty.panic_on_call = true;
+    reg.register_plugin(Box::new(faulty)).unwrap();
+    let cmd_err: PluginCommandResult = reg
+        .dispatch_command(&PluginCommandRequest::new(
+            "/boom".to_string(),
+            "".to_string(),
+            "/boom".to_string(),
+        ))
+        .unwrap();
+    assert!(!cmd_err.get_ok());
+    assert!(cmd_err.get_markdown().contains("panicked"));
+    let tool_err: PluginToolCallResult = reg
+        .dispatch_tool_call(&PluginToolCallRequest::new(
+            "boom_tool".to_string(),
+            "{}".to_string(),
+        ))
+        .unwrap();
+    assert!(!tool_err.get_ok());
+    assert!(tool_err.get_output().contains("panicked"));
+    assert!(!reg.poll_background_ticks(2_000));
     let _: Result<(), io::Error> = fs::remove_dir_all(&tmp);
 }

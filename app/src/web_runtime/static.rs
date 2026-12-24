@@ -5,6 +5,10 @@ thread_local! {
     pub(crate) static WEB_CAMERA_HANDLE: RefCell<Option<WebLiveMediaHandle>> = const { RefCell::new(None) };
     /// Active browser screen-share `MediaStream` and offscreen `<video>` capture handle.
     pub(crate) static WEB_SCREEN_HANDLE: RefCell<Option<WebLiveMediaHandle>> = const { RefCell::new(None) };
+    /// Deferred stop flag ensuring camera streams are always released even across borrow contention or async start races.
+    pub(crate) static WEB_CAMERA_STOP_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Deferred stop flag ensuring screen-share streams are always released even across borrow contention or async start races.
+    pub(crate) static WEB_SCREEN_STOP_PENDING: Cell<bool> = const { Cell::new(false) };
     /// Shared browser Web Audio `AudioContext` unlocked on user gesture for cloud TTS playback and mic metering.
     pub(crate) static WEB_AUDIO_CONTEXT: RefCell<Option<AudioContext>> = const { RefCell::new(None) };
     /// Active browser TTS playback and Web Speech synthesis callback state.

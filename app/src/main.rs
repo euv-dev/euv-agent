@@ -9,7 +9,10 @@ use std::{
 };
 
 use {
-    euv::{App, Context, FrameStats, PanicForensicsRecord, PlatformError, RenderMode},
+    euv::{
+        App, Context, FrameStats, GuestUpdaterSyncState, PanicForensicsRecord, PlatformError,
+        RenderMode,
+    },
     euv_agent_app::{
         AGENT_DEFAULT_INTERACTIVE_FPS_CAP, AGENT_MIN_FRAME_DT_SECS, APP_DEFAULT_HEIGHT,
         APP_DEFAULT_WIDTH, AgentClientState, BACKGROUND_ACTIVE_POLL_INTERVAL_MS, CLI_FLAG_CONNECT,
@@ -92,6 +95,7 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
     let mut window_focused: bool = app.should_pump_frames() && app.get_window_state().get_focused();
     let mut force_resume_frame: bool = false;
     let mut pending_foreground_sync: bool = false;
+    let mut last_guest_sync: Option<GuestUpdaterSyncState> = None;
     while app.get_running() {
         let cur_pumping: bool = app.should_pump_frames();
         let cur_focused: bool = cur_pumping && app.get_window_state().get_focused();
@@ -105,6 +109,15 @@ fn run_interactive_agent(app: &mut App, state: &AgentClientState) -> FrameStats 
         }
         if rendered_initial {
             state.poll_runtime_background_ticks();
+        }
+        if app.is_guest_hot_swap_active() {
+            let sync_now: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
+            if last_guest_sync.as_ref() != Some(&sync_now) {
+                let _: bool = app.push_guest_updater_sync(&sync_now);
+                last_guest_sync = Some(sync_now);
+            }
+        } else if last_guest_sync.is_some() {
+            last_guest_sync = None;
         }
         let any_thread_running: bool = state.has_any_running_thread();
         let vision_active: bool = state.get_camera_active().get_untracked()

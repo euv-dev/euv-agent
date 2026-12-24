@@ -3190,3 +3190,125 @@ pub(crate) fn validate_workspace_root_candidate(
     }
     Ok(canonical)
 }
+
+/// Computes a deterministic compact hex tag from `thread_id` so concurrent voice calls never collide on temp WAV files.
+///
+/// # Arguments
+///
+/// - `&str` - Conversation thread identifier.
+///
+/// # Returns
+///
+/// - `u64` - Stable 64-bit hash tag for temp filenames.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn hash_voice_call_thread_tag(thread_id: &str) -> u64 {
+    let mut hasher: DefaultHasher = DefaultHasher::new();
+    thread_id.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Processes one 16 kHz mono PCM frame through VAD, panic-safe speculative interim STT, and finalized utterance WAV dispatch.
+///
+/// # Arguments
+///
+/// - `&[i16]` - Captured 16 kHz signed-16-bit PCM frame.
+/// - `u64` - Per-thread temp filename tag preventing concurrent voice call WAV collisions.
+/// - `VoiceCallPcmHandles<'_>` - Call controller, voice engine, and transcript sender.
+/// - `&mut Vec<i16>` - Accumulated utterance PCM sample buffer.
+/// - `&mut (u64, usize)` - `(utter_seq, last_spec_samples)` mutable counters.
+/// - `&Arc<AtomicBool>` - Reentrancy guard ensuring at most one speculative STT worker runs at a time.
+///
+/// # Returns
+///
+/// - `bool` - `true` to continue capture, or `false` if the UI receiver disconnected cleanly.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn process_voice_call_pcm_frame(
+    frame: &[i16],
+    thread_tag: u64,
+    handles: VoiceCallPcmHandles<'_>,
+    utterance_pcm: &mut Vec<i16>,
+    counters: &mut (u64, usize),
+    spec_in_flight: &Arc<AtomicBool>,
+) -> bool {
+    let (controller, spec_engine, tx): (
+        &VoiceCallController,
+        &VoiceEngineHandle,
+        &Sender<Result<String, String>>,
+    ) = handles;
+    let vad: VadFrameOutcome = controller.push_audio_frame(frame);
+    if vad.get_barge_in_triggered() {
+        utterance_pcm.clear();
+        counters.1 = 0;
+        utterance_pcm.extend_from_slice(frame);
+        return true;
+    }
+    if vad.get_speech_onset() && utterance_pcm.is_empty() {
+        let pre_roll: Vec<i16> = controller.take_vad_pre_roll();
+        utterance_pcm.extend_from_slice(&pre_roll);
+    }
+    if vad.get_is_speech() || !utterance_pcm.is_empty() {
+        utterance_pcm.extend_from_slice(frame);
+    }
+    let ready_for_spec: bool = vad.get_is_speech()
+        && !vad.get_utterance_ended()
+        && utterance_pcm.len() >= VOICE_CALL_SPECULATIVE_MIN_SAMPLES
+        && utterance_pcm.len().saturating_sub(counters.1) >= VOICE_CALL_SPECULATIVE_STEP_SAMPLES;
+    if ready_for_spec
+        && spec_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    {
+        counters.1 = utterance_pcm.len();
+        let pcm_snap: Vec<i16> = utterance_pcm.clone();
+        let bg_ctrl: VoiceCallController = controller.clone();
+        let bg_eng: VoiceEngineHandle = spec_engine.clone();
+        let bg_flag: Arc<AtomicBool> = Arc::clone(spec_in_flight);
+        let spec_id: u64 = counters.0.saturating_add(1);
+        let _: JoinHandle<()> = spawn(move || {
+            let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+                let spec_wav: PathBuf =
+                    env::temp_dir().join(format!("euv-voice-spec-{thread_tag:x}-{spec_id}.wav"));
+                if write_pcm16_mono_16k_wav(&spec_wav, &pcm_snap).is_ok() {
+                    if let Ok(partial) = bg_eng.transcribe_audio_file(&spec_wav) {
+                        let preview: &str = partial.get_text().trim();
+                        if !preview.is_empty() {
+                            bg_ctrl.set_interim_transcript(preview);
+                        }
+                    }
+                    let _: Result<(), io::Error> = fs::remove_file(&spec_wav);
+                }
+            }));
+            bg_flag.store(false, Ordering::Release);
+        });
+    }
+    if vad.get_utterance_ended() && utterance_pcm.len() >= VOICE_CALL_MIN_UTTERANCE_SAMPLES {
+        counters.0 = counters.0.saturating_add(1);
+        counters.1 = 0;
+        let seq: u64 = counters.0;
+        let wav_path: PathBuf =
+            env::temp_dir().join(format!("euv-voice-call-{thread_tag:x}-{seq}.wav"));
+        let write_res: Result<(), io::Error> = write_pcm16_mono_16k_wav(&wav_path, utterance_pcm);
+        utterance_pcm.clear();
+        match write_res {
+            Ok(()) => {
+                let send_res: Result<(), SendError<Result<String, String>>> =
+                    match controller.submit_utterance_wav(&wav_path) {
+                        Ok(res) => tx.send(Ok(res.get_text().clone())),
+                        Err(err) => tx.send(Err(err)),
+                    };
+                let _: Result<(), io::Error> = fs::remove_file(&wav_path);
+                if send_res.is_err() {
+                    return false;
+                }
+            }
+            Err(err) => {
+                let diag: String = format!("{VOICE_CALL_ERR_WAV_WRITE_FAILED}: {err}");
+                if tx.send(Err(diag)).is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}

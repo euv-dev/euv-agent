@@ -545,11 +545,22 @@ impl VoiceEngineInner {
         let Self {
             record_child,
             record_started_at,
+            last_error,
             ..
         } = self;
         let finished: bool = match record_child.as_mut() {
             Some(child) => match child.try_wait() {
-                Ok(Some(_)) | Err(_) => true,
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        *last_error =
+                            Some(format!("microphone recorder exited prematurely ({status})"));
+                    }
+                    true
+                }
+                Err(err) => {
+                    *last_error = Some(format!("microphone recorder status check failed: {err}"));
+                    true
+                }
                 Ok(None) => false,
             },
             None => false,
@@ -605,6 +616,7 @@ impl VoiceEngineInner {
 
 /// Runs detached playback cleanup (`kill`, `wait`, temp unlink, JNI stop, persistent sink reset) outside [`VoiceEngineInner`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`VoicePlaybackCleanup`].
 impl VoicePlaybackCleanup {
     /// Executes all detached playback teardown steps without holding the engine lock.
     ///
@@ -3119,7 +3131,7 @@ impl VoiceCallController {
             playback_notify: Arc::new(Notify::new()),
             barge_in_pending: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
-            worker_running: Arc::new(AtomicBool::new(false)),
+            worker_running: Arc::new(AtomicUsize::new(0)),
             #[cfg(not(target_arch = "wasm32"))]
             playback_worker_running: Arc::new(AtomicBool::new(false)),
         }
@@ -4025,20 +4037,22 @@ impl VoiceCallController {
             ..
         } = self;
         if worker_running
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(
+                0,
+                VOICE_PARALLEL_SYNTH_WORKERS,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
             .is_ok()
         {
-            for worker_idx in 0..VOICE_PARALLEL_SYNTH_WORKERS {
+            for _worker_idx in 0..VOICE_PARALLEL_SYNTH_WORKERS {
                 let controller: Self = self.clone();
-                let running_flag: Arc<AtomicBool> = Arc::clone(worker_running);
-                let is_primary: bool = worker_idx == 0;
+                let running_count: Arc<AtomicUsize> = Arc::clone(worker_running);
                 let _: JoinHandle<()> = spawn(move || {
                     let rt_res: Result<Runtime, io::Error> =
                         Builder::new_current_thread().enable_time().build();
                     let Ok(rt) = rt_res else {
-                        if is_primary {
-                            running_flag.store(false, Ordering::Release);
-                        }
+                        let _: usize = running_count.fetch_sub(1, Ordering::AcqRel);
                         return;
                     };
                     let _: Result<(), Box<dyn Any + Send>> =
@@ -4201,9 +4215,7 @@ impl VoiceCallController {
                                 }
                             });
                         }));
-                    if is_primary {
-                        running_flag.store(false, Ordering::Release);
-                    }
+                    let _: usize = running_count.fetch_sub(1, Ordering::AcqRel);
                 });
             }
         }

@@ -2115,8 +2115,8 @@ fn ui_coverage_newly_fixed_mobile_scroll_settings_topbar_modal_and_i18n_regressi
     let _: FrameStats = settle_app_animations(&mut mob_app);
     let upd_a11y: &str = t(AppLocale::En, I18N_KEY_SHELL_A11Y_UPDATE_PROGRESS);
     assert!(
-        find_visible_a11y_node(&mob_app, upd_a11y).is_some(),
-        "topbar update pill must show during Downloading"
+        find_visible_a11y_node(&mob_app, upd_a11y).is_none(),
+        "topbar must not render an update progress pill during Downloading"
     );
     let mut done_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
     let _: &mut ReleaseUpdateSnapshot = done_snap
@@ -2426,4 +2426,44 @@ fn zero_false_positive_prompt_refresh_across_modes_skills_voice_and_workspaces()
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws_a);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws_b);
+}
+
+#[test]
+fn ui_i18n_strings_sync_with_app_locale() {
+    let _ui_guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let en_strings: UiI18nStrings = build_euv_ui_i18n(AppLocale::En);
+    assert_eq!(
+        en_strings.get_copy().as_str(),
+        t(AppLocale::En, I18N_KEY_CHAT_BTN_COPY)
+    );
+    assert_eq!(
+        en_strings.get_close().as_str(),
+        t(AppLocale::En, I18N_KEY_EXPLORER_CLOSE)
+    );
+    assert_eq!(
+        en_strings.get_fullscreen().as_str(),
+        t(AppLocale::En, I18N_KEY_TOPOLOGY_FULLSCREEN)
+    );
+    set_current_ui_locale(AppLocale::ZhCn);
+    let zh_active: UiI18nStrings = UiI18nStrings::current();
+    assert_eq!(
+        zh_active.get_copy().as_str(),
+        t(AppLocale::ZhCn, I18N_KEY_CHAT_BTN_COPY)
+    );
+    assert_eq!(
+        zh_active.get_send().as_str(),
+        t(AppLocale::ZhCn, I18N_KEY_CHAT_BTN_SEND)
+    );
+    assert_eq!(
+        zh_active.get_show_password().as_str(),
+        t(AppLocale::ZhCn, I18N_KEY_UI_SHOW_PASSWORD)
+    );
+    set_current_ui_locale(AppLocale::En);
+    let en_restored: UiI18nStrings = UiI18nStrings::current();
+    assert_eq!(
+        en_restored.get_copy().as_str(),
+        t(AppLocale::En, I18N_KEY_CHAT_BTN_COPY)
+    );
+    ReactiveRuntime::reset();
 }

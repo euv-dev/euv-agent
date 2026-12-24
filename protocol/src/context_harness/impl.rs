@@ -155,6 +155,39 @@ impl CompactionPolicy {
     pub fn validate_summary(candidate: &str) -> Result<String, String> {
         validate_compacted_summary(candidate)
     }
+
+    /// Evaluates the dual soft/hard compaction watermark (`0.60E` soft background, `0.95E` hard overflow) for `current_tokens`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Compaction policy.
+    /// - `&str` - Upstream model identifier string.
+    /// - `u64` - Effective context window size in tokens.
+    /// - `u64` - Current projected context occupancy in tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `CompactionWatermark` - Active compaction tier (`Normal`, `SoftBackground`, or `HardOverflow`).
+    #[must_use]
+    pub fn evaluate_watermark(
+        &self,
+        model_id: &str,
+        context_window_tokens: u64,
+        current_tokens: u64,
+    ) -> CompactionWatermark {
+        let (thresh_r, _): (f32, f32) = self.resolve_for_model(model_id);
+        let win_f: f64 = context_window_tokens.max(1) as f64;
+        let soft_r: f32 = thresh_r.min(HARNESS_COMPACT_SOFT_RATIO);
+        let soft_tok: u64 = ((win_f * (soft_r as f64)).round() as u64).max(1);
+        let hard_tok: u64 = ((win_f * (HARNESS_COMPACT_HARD_RATIO as f64)).round() as u64).max(1);
+        if current_tokens >= hard_tok {
+            CompactionWatermark::HardOverflow
+        } else if current_tokens >= soft_tok {
+            CompactionWatermark::SoftBackground
+        } else {
+            CompactionWatermark::Normal
+        }
+    }
 }
 
 /// Append-only event recording, JSONL persistence, and non-destructive model-surface projection for [`SessionEventLog`].
@@ -548,5 +581,338 @@ impl SessionEventLog {
             next_seq: max_seq.saturating_add(1).max(1),
             events,
         })
+    }
+
+    /// Scans the complete raw append-only event log (including compacted history) for verbatim matches and returns `±context_radius` surrounding turns.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Lossless session event log.
+    /// - `&str` - Search query or incoming turn text.
+    /// - `usize` - Maximum number of top-ranked hits to return.
+    /// - `usize` - Surrounding conversational event radius included before and after each hit.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<VerbatimArchiveHit>` - Ranked verbatim archive hits with surrounding turn windows.
+    #[must_use]
+    pub fn scan_verbatim_archive(
+        &self,
+        query: &str,
+        max_hits: usize,
+        context_radius: usize,
+    ) -> Vec<VerbatimArchiveHit> {
+        let terms: Vec<String> = extract_archive_query_terms(query);
+        if terms.is_empty() || max_hits == 0 {
+            return Vec::new();
+        }
+        let Self { events, .. } = self;
+        let conv_events: Vec<(u64, &'static str, &str)> = events
+            .iter()
+            .filter_map(|ev: &SessionEvent| {
+                extract_verbatim_event_text(ev.get_kind())
+                    .map(|(role, txt): (&'static str, &str)| (ev.get_seq(), role, txt))
+            })
+            .collect();
+        let mut scored: Vec<(usize, usize, Vec<String>)> = Vec::new();
+        for (pos, (_, _, text)) in conv_events.iter().enumerate() {
+            let lower: String = text.to_ascii_lowercase();
+            let mut matched: Vec<String> = Vec::new();
+            for term in terms.iter() {
+                if lower.contains(term.as_str()) {
+                    matched.push(term.clone());
+                }
+            }
+            if !matched.is_empty() {
+                scored.push((matched.len(), pos, matched));
+            }
+        }
+        scored.sort_by(
+            |a: &(usize, usize, Vec<String>), b: &(usize, usize, Vec<String>)| {
+                b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1))
+            },
+        );
+        let mut out: Vec<VerbatimArchiveHit> = Vec::new();
+        for (_, pos, matched) in scored.into_iter().take(max_hits) {
+            let (seq, role, _): (u64, &'static str, &str) = conv_events[pos];
+            let lo: usize = pos.saturating_sub(context_radius);
+            let hi: usize = (pos + context_radius + 1).min(conv_events.len());
+            let mut snippets: Vec<(u64, String, String)> =
+                Vec::with_capacity(hi.saturating_sub(lo));
+            for &(w_seq, w_role, w_txt) in conv_events[lo..hi].iter() {
+                snippets.push((w_seq, w_role.to_string(), clip_chars(w_txt, 240)));
+            }
+            out.push(VerbatimArchiveHit::new(
+                seq,
+                role.to_string(),
+                matched,
+                snippets,
+            ));
+        }
+        out
+    }
+
+    /// Formats zero-token verbatim archive clues as an append-only `<system-reminder>` block when matches exist.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Lossless session event log.
+    /// - `&str` - Incoming turn or recall query.
+    /// - `usize` - Maximum hits to surface.
+    /// - `usize` - Surrounding turn radius per hit.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Wrapped `<system-reminder>` block or `None` when no terms matched.
+    #[must_use]
+    pub fn format_verbatim_clues_reminder(
+        &self,
+        query: &str,
+        max_hits: usize,
+        context_radius: usize,
+    ) -> Option<String> {
+        let hits: Vec<VerbatimArchiveHit> =
+            self.scan_verbatim_archive(query, max_hits, context_radius);
+        if hits.is_empty() {
+            return None;
+        }
+        let mut lines: Vec<String> = vec!["Verbatim archive clues (raw history):".to_string()];
+        for hit in hits.iter() {
+            lines.push(format!(
+                "- match seq #{} [{}]:",
+                hit.get_seq(),
+                hit.get_matched_terms().join(", ")
+            ));
+            for (s_seq, s_role, s_txt) in hit.get_window_snippets().iter() {
+                lines.push(format!("  #{s_seq} {s_role}: {s_txt}"));
+            }
+        }
+        Some(Self::wrap_reminder(&lines.join("\n")))
+    }
+}
+
+/// Durable off-window constraint and pending-question ledger operations for [`WorkingStateLedger`].
+impl WorkingStateLedger {
+    /// Records a hard user constraint or correction scoped to `matter_id` (empty = global).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable working-state ledger.
+    /// - `&str` - Matter identifier (`""` for global rule).
+    /// - `&str` - Hard constraint text.
+    /// - `u64` - Unix epoch timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Assigned entry id, or `None` when `content` is blank.
+    pub fn record_constraint(
+        &mut self,
+        matter_id: &str,
+        content: &str,
+        timestamp_ms: u64,
+    ) -> Option<u64> {
+        self.record_entry(
+            matter_id,
+            WorkingStateLedgerEntryKind::HardConstraint,
+            content,
+            timestamp_ms,
+        )
+    }
+
+    /// Records an unresolved user decision or open question scoped to `matter_id` (empty = global).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable working-state ledger.
+    /// - `&str` - Matter identifier (`""` for global question).
+    /// - `&str` - Pending question text.
+    /// - `u64` - Unix epoch timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Assigned entry id, or `None` when `content` is blank.
+    pub fn record_question(
+        &mut self,
+        matter_id: &str,
+        content: &str,
+        timestamp_ms: u64,
+    ) -> Option<u64> {
+        self.record_entry(
+            matter_id,
+            WorkingStateLedgerEntryKind::PendingQuestion,
+            content,
+            timestamp_ms,
+        )
+    }
+
+    /// Appends a typed entry into the ledger with deterministic id assignment.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable ledger.
+    /// - `&str` - Matter scope id.
+    /// - `WorkingStateLedgerEntryKind` - Constraint or question classification.
+    /// - `&str` - Entry content text.
+    /// - `u64` - Timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Assigned entry id, or `None` when `content` is empty.
+    fn record_entry(
+        &mut self,
+        matter_id: &str,
+        kind: WorkingStateLedgerEntryKind,
+        content: &str,
+        timestamp_ms: u64,
+    ) -> Option<u64> {
+        let trimmed: &str = content.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let Self {
+            next_id, entries, ..
+        } = self;
+        let id: u64 = (*next_id).max(1);
+        *next_id = id.saturating_add(1);
+        entries.push(WorkingStateEntry::new(
+            id,
+            matter_id.trim().to_string(),
+            kind,
+            trimmed.to_string(),
+            false,
+            timestamp_ms,
+        ));
+        Some(id)
+    }
+
+    /// Marks an existing ledger entry as resolved by `entry_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable ledger.
+    /// - `u64` - Entry identifier to resolve.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when found and marked resolved.
+    pub fn resolve_entry(&mut self, entry_id: u64) -> bool {
+        let Self { entries, .. } = self;
+        for entry in entries.iter_mut() {
+            if entry.get_id() == entry_id {
+                let _: &mut WorkingStateEntry = entry.set_resolved(true);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns unresolved entries visible to `matter_id` (global entries + exact `matter_id` entries only).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Working-state ledger.
+    /// - `&str` - Active matter identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<&WorkingStateEntry>` - Active scoped entries isolated from unrelated matters.
+    #[must_use]
+    pub fn active_entries_for_matter(&self, matter_id: &str) -> Vec<&WorkingStateEntry> {
+        let target: &str = matter_id.trim();
+        let Self { entries, .. } = self;
+        entries
+            .iter()
+            .filter(|entry: &&WorkingStateEntry| {
+                !entry.get_resolved()
+                    && (entry.get_matter_id().is_empty()
+                        || (!target.is_empty() && entry.get_matter_id() == target))
+            })
+            .collect()
+    }
+
+    /// Formats active constraints and pending questions for `matter_id` using a strict 70%/30% reserved budget split so accumulated rules never crowd out open questions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Working-state ledger.
+    /// - `&str` - Active matter identifier.
+    /// - `usize` - Total character budget for the injected block.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Formatted ledger block, or `None` when no active entries exist.
+    #[must_use]
+    pub fn format_budgeted_block(&self, matter_id: &str, max_chars: usize) -> Option<String> {
+        let active: Vec<&WorkingStateEntry> = self.active_entries_for_matter(matter_id);
+        if active.is_empty() || max_chars < 32 {
+            return None;
+        }
+        let rules_budget: usize = ((max_chars as f32) * HARNESS_LEDGER_RULES_BUDGET_RATIO)
+            .round()
+            .max(16.0) as usize;
+        let questions_budget: usize = ((max_chars as f32) * HARNESS_LEDGER_QUESTIONS_BUDGET_RATIO)
+            .round()
+            .max(16.0) as usize;
+        let mut rules_lines: Vec<String> = Vec::new();
+        let mut rules_used: usize = 0;
+        let mut q_lines: Vec<String> = Vec::new();
+        let mut q_used: usize = 0;
+        for entry in active.into_iter().rev() {
+            let line: String = format!("- [#{}] {}", entry.get_id(), entry.get_content());
+            let line_len: usize = line.chars().count() + 1;
+            match entry.get_kind() {
+                WorkingStateLedgerEntryKind::HardConstraint => {
+                    if rules_used + line_len <= rules_budget {
+                        rules_used += line_len;
+                        rules_lines.push(line);
+                    }
+                }
+                WorkingStateLedgerEntryKind::PendingQuestion => {
+                    if q_used + line_len <= questions_budget {
+                        q_used += line_len;
+                        q_lines.push(line);
+                    }
+                }
+            }
+        }
+        rules_lines.reverse();
+        q_lines.reverse();
+        let mut sections: Vec<String> = Vec::new();
+        if !rules_lines.is_empty() {
+            sections.push(format!(
+                "### Hard Constraints (70% Reserved)\n{}",
+                rules_lines.join("\n")
+            ));
+        }
+        if !q_lines.is_empty() {
+            sections.push(format!(
+                "### Pending Questions (30% Reserved)\n{}",
+                q_lines.join("\n")
+            ));
+        }
+        if sections.is_empty() {
+            None
+        } else {
+            Some(sections.join("\n\n"))
+        }
+    }
+}
+
+/// Concise pyramid-brief presentation helpers for [`SubagentReportPayload`].
+impl SubagentReportPayload {
+    /// Formats a scannable pyramid brief (`<= max_chars` UTF-8 codepoints, headline + first paragraph first) for L2 user delivery.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Conclusion headline.
+    /// - `&str` - Full worker report body.
+    /// - `usize` - Maximum UTF-8 character budget (`0` uses [`HARNESS_PYRAMID_MAX_CHARS`]).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Bounded pyramid brief string.
+    #[must_use]
+    pub fn format_pyramid_brief(headline: &str, body: &str, max_chars: usize) -> String {
+        format_pyramid_brief(headline, body, max_chars)
     }
 }

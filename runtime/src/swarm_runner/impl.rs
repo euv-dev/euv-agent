@@ -1382,6 +1382,115 @@ impl AsyncSubAgentScheduler {
         }
     }
 
+    /// Updates whether the human user is actively typing in the composer so background reports defer until Enter/idle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scheduler handle.
+    /// - `bool` - `true` while the user is actively typing; `false` when idle or submitted.
+    pub fn set_user_typing(&self, typing: bool) {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.user_typing = typing;
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = inner.try_write() {
+                guard.user_typing = typing;
+            }
+        }
+    }
+
+    /// Updates whether context compaction is currently running so background events stay parked in the inbox until compaction finishes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scheduler handle.
+    /// - `bool` - `true` while compacting; `false` when compaction completes.
+    pub fn set_compacting(&self, compacting: bool) {
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                guard.compacting = compacting;
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = inner.try_write() {
+                guard.compacting = compacting;
+            }
+        }
+    }
+
+    /// Re-queues unclosed subagent reports back into the coalesced inbox when a coordinator review turn is interrupted by a new user message.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scheduler handle.
+    /// - `Vec<AsyncSubAgentTaskRecord>` - Unclosed reports to preserve for the next verification turn.
+    pub fn requeue_interrupted_reports(&self, reports: Vec<AsyncSubAgentTaskRecord>) {
+        if reports.is_empty() {
+            return;
+        }
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: Option<()> = self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                for rec in reports.into_iter().rev() {
+                    guard.coalesced_buffer.push_front(rec);
+                }
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Ok(mut guard) = inner.try_write() {
+                for rec in reports.into_iter().rev() {
+                    guard.coalesced_buffer.push_front(rec);
+                }
+            }
+        }
+    }
+
+    /// Classifies a sub-agent task record and optional Step-1 mechanical pre-check into the L0/L1/L2 Outbox interruption tier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AsyncSubAgentTaskRecord` - Sub-agent task record.
+    /// - `Option<&DeliveryPreCheckOutcome>` - Optional Step-1 mechanical pre-check verdict.
+    ///
+    /// # Returns
+    ///
+    /// - `OutboxDeliveryLevel` - `L0Silent` (rework/running), `L1FeedOnly` (cancelled/routine), or `L2Interrupt` (blocking/verified deliverable).
+    #[must_use]
+    pub fn classify_outbox_level(
+        record: &AsyncSubAgentTaskRecord,
+        precheck: Option<&DeliveryPreCheckOutcome>,
+    ) -> OutboxDeliveryLevel {
+        match record.get_state() {
+            AsyncSubAgentTaskState::Queued | AsyncSubAgentTaskState::Running => {
+                OutboxDeliveryLevel::L0Silent
+            }
+            AsyncSubAgentTaskState::Cancelled => OutboxDeliveryLevel::L1FeedOnly,
+            AsyncSubAgentTaskState::Waiting
+            | AsyncSubAgentTaskState::Failed
+            | AsyncSubAgentTaskState::TimedOut => OutboxDeliveryLevel::L2Interrupt,
+            AsyncSubAgentTaskState::Completed => match precheck {
+                Some(outcome) if !outcome.get_passed() => OutboxDeliveryLevel::L0Silent,
+                _ => OutboxDeliveryLevel::L2Interrupt,
+            },
+        }
+    }
+
     /// Marks the end of a parent coordinator turn and flushes coalesced reports if outside the 60-second rate-limit window.
     ///
     /// # Arguments

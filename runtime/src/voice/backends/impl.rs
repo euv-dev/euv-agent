@@ -411,6 +411,10 @@ impl PersistentPiperDaemon {
         let already_hot: bool = guard.rate_bucket == bucket
             && guard.model_path.as_deref() == Some(model_path)
             && guard.stdin.is_some()
+            && !guard
+                .pump_stop
+                .as_ref()
+                .is_some_and(|flag: &Arc<AtomicBool>| flag.load(Ordering::Acquire))
             && guard
                 .child
                 .as_mut()
@@ -445,7 +449,10 @@ impl PersistentPiperDaemon {
                 let mut buf: Vec<u8> = vec![0u8; VOICE_PIPER_PUMP_BUF_BYTES];
                 while !pump_stop.load(Ordering::Acquire) {
                     match stdout_reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
+                        Ok(0) | Err(_) => {
+                            pump_stop.store(true, Ordering::Release);
+                            break;
+                        }
                         Ok(n) => {
                             if pump_stop.load(Ordering::Acquire) {
                                 break;

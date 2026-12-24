@@ -139,3 +139,40 @@ pub enum SessionEventKind {
         tool_name: String,
     },
 }
+
+/// Dual-watermark context occupancy tier driving background soft compaction vs. hard overflow compaction.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactionWatermark {
+    /// Below soft watermark; continue appending on the hot KV prefix.
+    #[default]
+    Normal,
+    /// Crossed soft watermark (`0.60E`); schedule asynchronous background checkpoint on hot prefix cache.
+    SoftBackground,
+    /// Crossed hard watermark (`0.95E`); trigger immediate overflow protection or deterministic fallback.
+    HardOverflow,
+}
+
+/// Three-tier Outbox interruption level controlling how background results surface to the human user.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxDeliveryLevel {
+    /// Internal wait, coalescing batch, or silent worker rework; zero badge and zero user interruption.
+    #[default]
+    L0Silent,
+    /// Routine progress or digest retained in desktop feed only without pushing external alerts.
+    L1FeedOnly,
+    /// Blocking decision, high-risk approval, or verified deliverable delivered as a concise pyramid brief.
+    L2Interrupt,
+}
+
+/// Entry classification inside the off-window [`WorkingStateLedger`].
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkingStateLedgerEntryKind {
+    /// Explicit user correction, taboo, or non-negotiable rule (`70%` reserved window share).
+    #[default]
+    HardConstraint,
+    /// Open decision or question awaiting human input (`30%` reserved window share).
+    PendingQuestion,
+}

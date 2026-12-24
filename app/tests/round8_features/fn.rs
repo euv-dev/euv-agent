@@ -321,11 +321,8 @@ fn single_entry_point_gutter_error_boundary_and_updater_ui() {
         .set_total_bytes(100);
     let _: bool = state.get_release_update_snapshot().set(dl_snap);
     let _: FrameStats = settle_app_animations(&mut app);
-    assert_eq!(
-        r8_find_visible_nodes_by_a11y(&app, SHELL_BTN_UPDATE_PROGRESS_A11Y).len(),
-        1
-    );
-    assert!(r8_scene_contains_text(&app, "50%"));
+    assert!(r8_find_visible_nodes_by_a11y(&app, SHELL_BTN_UPDATE_PROGRESS_A11Y).is_empty());
+    assert!(!r8_scene_contains_text(&app, "50%"));
     assert!(state.has_active_background_work());
     assert!(state.is_download_frame_pump_due());
     assert!(!state.is_download_frame_pump_due());
@@ -719,6 +716,7 @@ fn round8_commands_updater_and_snapshot_drawer_full_coverage() {
                 &app,
                 t(AppLocale::En, I18N_KEY_SHELL_UPD_VERIFYING)
             ));
+            assert!(r8_find_visible_nodes_by_a11y(&app, SHELL_BTN_UPDATE_PROGRESS_A11Y).is_empty());
         }
     }
     let mut dl_prog: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
@@ -731,7 +729,7 @@ fn round8_commands_updater_and_snapshot_drawer_full_coverage() {
     let _: FrameStats = settle_app_animations(&mut app);
     state.close_overlay(OverlayLayer::SettingsModal);
     let _: FrameStats = settle_app_animations(&mut app);
-    r8_click_first_a11y(&mut app, SHELL_BTN_UPDATE_PROGRESS_A11Y);
+    assert!(r8_find_visible_nodes_by_a11y(&app, SHELL_BTN_UPDATE_PROGRESS_A11Y).is_empty());
     state.close_overlay(OverlayLayer::SettingsModal);
     let _: io::Result<()> = fs::remove_dir_all(&ws);
     let _: io::Result<()> = fs::remove_dir_all(&ws2);

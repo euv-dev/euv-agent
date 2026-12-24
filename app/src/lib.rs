@@ -37,9 +37,11 @@ use chrono::{DateTime, Utc};
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use euv_automation::VerifyProtocolReportV1;
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array};
+use js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array, global};
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use serde_json::{Error, to_string};
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+use std::collections::VecDeque;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use std::fs::Metadata;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

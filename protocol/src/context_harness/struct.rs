@@ -162,3 +162,71 @@ pub struct SubagentReportPayload {
     #[serde(default)]
     pub(crate) artifacts: Vec<String>,
 }
+
+/// Verbatim archive hit paired with surrounding turn context recovered from raw append-only session events.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct VerbatimArchiveHit {
+    /// Exact sequence number of the matched raw session event.
+    #[get(type(copy))]
+    pub(crate) seq: u64,
+    /// Speaker role tag (`user`, `assistant`, or `subagent`).
+    pub(crate) role: String,
+    /// Distinct query terms matched in this raw event.
+    #[serde(default)]
+    pub(crate) matched_terms: Vec<String>,
+    /// Ordered `(seq, role, verbatim_text)` snippets spanning `[seq - radius, seq + radius]`.
+    #[serde(default)]
+    pub(crate) window_snippets: Vec<(u64, String, String)>,
+}
+
+/// Durable off-window constraint or pending question isolated by optional `matter_id`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct WorkingStateEntry {
+    /// Stable monotonic entry identifier.
+    #[get(type(copy))]
+    pub(crate) id: u64,
+    /// Matter scope identifier (`""` applies globally across matters).
+    #[serde(default)]
+    pub(crate) matter_id: String,
+    /// Entry classification (`HardConstraint` or `PendingQuestion`).
+    #[get(type(copy))]
+    pub(crate) kind: WorkingStateLedgerEntryKind,
+    /// Exact constraint or open question text.
+    pub(crate) content: String,
+    /// Whether this entry has been resolved or superseded.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) resolved: bool,
+    /// Unix epoch timestamp in milliseconds when recorded.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) timestamp_ms: u64,
+}
+
+/// Off-window durable ledger separating hard rules (`70%`) from pending questions (`30%`) with per-matter isolation.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WorkingStateLedger {
+    /// Next 1-based entry identifier.
+    #[get(type(copy))]
+    pub(crate) next_id: u64,
+    /// Ordered ledger entries across global and per-matter scopes.
+    #[serde(default)]
+    pub(crate) entries: Vec<WorkingStateEntry>,
+}
+
+/// Result of Step-1 zero-token mechanical delivery verification before coordinator acceptance.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct DeliveryPreCheckOutcome {
+    /// `true` when all mechanical checks passed and the deliverable may proceed to Step-2 acceptance.
+    #[get(type(copy))]
+    pub(crate) passed: bool,
+    /// `true` when truncated output was detected and should continue on hot KV cache in the same turn.
+    #[get(type(copy))]
+    pub(crate) needs_hot_cache_continuation: bool,
+    /// Human-readable machine-check failure reasons (empty when `passed` is `true`).
+    #[serde(default)]
+    pub(crate) issues: Vec<String>,
+    /// Recommended Outbox delivery tier (`L0Silent` on rework bounce, `L2Interrupt` on verified pass).
+    #[get(type(copy))]
+    pub(crate) recommended_level: OutboxDeliveryLevel,
+}

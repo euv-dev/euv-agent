@@ -154,3 +154,6 @@ pub(crate) const EB_NAME_DYNAMIC_BLOCK: &str = "dynamic-ui-block";
 
 /// Error boundary identifier isolating sandboxed [`LiveEuvAppView`] subtrees and canvas painting.
 pub(crate) const EB_NAME_LIVE_EUV_APP: &str = "live-euv-app";
+
+/// Maximum number of runtime items materialized by a single `EuvDynamicNode::Repeat` loop.
+pub(crate) const MAX_DYNAMIC_REPEAT_ITEMS: usize = 128;

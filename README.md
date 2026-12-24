@@ -65,13 +65,13 @@ python3 -B ../euv/scripts/test/ui_verify.py agent --agent-root . --suite quick
 
 All five crates inherit their version and Rust 2024 edition from the [workspace manifest](./Cargo.toml).
 
-| Crate                                        | Path        | Responsibility                                                                                             |
-| -------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
-| [`euv-agent-protocol`](./protocol/README.md) | `protocol/` | Zero-OS domain schemas, session snapshots, slash-command batching, permissions, dynamic UI, Swarm and RPC types |
-| [`euv-agent-kernel`](./kernel/README.md)     | `kernel/`   | Microkernel plugin registry, capability indexing, lifecycle hooks, command dispatch and external plugin IO      |
-| [`euv-agent-runtime`](./runtime/README.md)   | `runtime/`  | Workspace tools, sandbox, DAG orchestrator, `sparse-engram` indexing, snapshot store, LLM HTTP, voice, Swarm and peer RPC |
+| Crate                                        | Path        | Responsibility                                                                                                                                   |
+| -------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`euv-agent-protocol`](./protocol/README.md) | `protocol/` | Zero-OS domain schemas, session snapshots, slash-command batching, permissions, dynamic UI, Swarm and RPC types                                  |
+| [`euv-agent-kernel`](./kernel/README.md)     | `kernel/`   | Microkernel plugin registry, capability indexing, lifecycle hooks, command dispatch and external plugin IO                                       |
+| [`euv-agent-runtime`](./runtime/README.md)   | `runtime/`  | Workspace tools, sandbox, DAG orchestrator, `sparse-engram` indexing, snapshot store, LLM HTTP, voice, Swarm and peer RPC                        |
 | [`euv-agent-plugins`](./plugins/README.md)   | `plugins/`  | 18 first-party plugins (7 mandatory core + 11 optional including Computer Use, `sparse-engram` Memory, DeepSearch, Replay and bilingual Palette) |
-| [`euv-agent-app`](./app/README.md)           | `app/`      | Native `euv` + `euv-ui` adaptive workbench, release updater, snapshot inspector, error boundary and UI tests    |
+| [`euv-agent-app`](./app/README.md)           | `app/`      | Native `euv` + `euv-ui` adaptive workbench, release updater, snapshot inspector, error boundary and UI tests                                     |
 
 ---
 

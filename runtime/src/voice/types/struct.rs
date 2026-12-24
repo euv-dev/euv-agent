@@ -319,7 +319,7 @@ pub struct VoiceCallController {
     pub(crate) playback_notify: Arc<Notify>,
     pub(crate) barge_in_pending: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) worker_running: Arc<AtomicBool>,
+    pub(crate) worker_running: Arc<AtomicUsize>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) playback_worker_running: Arc<AtomicBool>,
 }

@@ -1209,21 +1209,12 @@ fn mount_managed_skill_card(
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _: (
-                    &Context,
-                    &String,
-                    SkillInstallScope,
-                    &AgentClientState,
-                    &Rc<Cell<bool>>,
-                    &Rc<Cell<u64>>,
-                ) = (
-                    &ctx_refetch,
-                    &refetch_name,
-                    refetch_scope,
-                    &st_refetch,
-                    &refetch_alive,
-                    &refetch_timer,
-                );
+                let _: &Context = &ctx_refetch;
+                let _: &String = &refetch_name;
+                let _: SkillInstallScope = refetch_scope;
+                let _: &AgentClientState = &st_refetch;
+                let _: &Rc<Cell<bool>> = &refetch_alive;
+                let _: &Rc<Cell<u64>> = &refetch_timer;
                 let _: bool = notice_sig.set((
                     true,
                     t(card_loc, I18N_KEY_SKILLS_ERR_WASM_FETCH).to_string(),
@@ -1440,19 +1431,11 @@ pub(crate) fn render_skills_manager_section(
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let _: (
-                    &Context,
-                    SkillInstallScope,
-                    &AgentClientState,
-                    &Rc<Cell<bool>>,
-                    &Rc<Cell<u64>>,
-                ) = (
-                    &ctx_fetch,
-                    target_scope,
-                    &st_fetch,
-                    &fetch_alive,
-                    &fetch_timer,
-                );
+                let _: &Context = &ctx_fetch;
+                let _: SkillInstallScope = target_scope;
+                let _: &AgentClientState = &st_fetch;
+                let _: &Rc<Cell<bool>> = &fetch_alive;
+                let _: &Rc<Cell<u64>> = &fetch_timer;
                 let _: bool = notice_sig.set((
                     true,
                     t(card_loc, I18N_KEY_SKILLS_ERR_WASM_FETCH).to_string(),
