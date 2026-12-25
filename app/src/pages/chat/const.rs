@@ -929,8 +929,8 @@ pub(crate) const CHAT_MSG_ACTION_HEIGHT_DESKTOP_PX: f32 = 26.0;
 /// Logical height in pixels for the per-message Read Aloud action pill on compact mobile viewports (`28px`).
 pub(crate) const CHAT_MSG_ACTION_HEIGHT_MOBILE_PX: f32 = 28.0;
 
-/// Horizontal inset in logical pixels matching `EuvChatMessage` header padding (`2px`) + avatar diameter (`26px`) + header gap (`8px`) so message bubbles, max-width bounds, and actions align with left and right author name boundaries.
-pub(crate) const CHAT_MSG_AVATAR_GUTTER_PX: f32 = 36.0;
+/// Horizontal message inset in logical pixels (`0.0` so chat bubbles, code blocks, and actions span the full available message area width without side indentation).
+pub(crate) const CHAT_MSG_AVATAR_GUTTER_PX: f32 = 0.0;
 
 /// Viewport width threshold in logical pixels below which chat bubbles tighten inner padding.
 pub(crate) const CHAT_MSG_ULTRA_NARROW_VIEWPORT_PX: f32 = 360.0;

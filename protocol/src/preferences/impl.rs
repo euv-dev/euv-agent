@@ -47,7 +47,7 @@ impl Default for UserPreferences {
             sidebar_width_px: DEFAULT_SIDEBAR_WIDTH_PX,
             default_left_pane_open: true,
             default_right_pane_open: false,
-            reading_lane_width: ReadingLaneWidth::Standard,
+            reading_lane_width: ReadingLaneWidth::Full,
             custom_system_persona: String::new(),
             telemetry: TelemetryVisibility::default(),
             reduced_motion: false,

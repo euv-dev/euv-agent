@@ -31,6 +31,7 @@ fn user_preferences_defaults_sanitizes_and_deserializes_partial_json() {
         Some(READING_LANE_NARROW_PX)
     );
     assert_eq!(ReadingLaneWidth::Full.max_width_px(), None);
+    assert_eq!(defaults.get_reading_lane_width(), ReadingLaneWidth::Full);
     let mut dirty: UserPreferences = defaults.clone();
     dirty
         .set_design_scheme("  LINEAR ".to_string())

@@ -54,11 +54,11 @@ pub enum ReadingLaneWidth {
     /// Focused narrow reading column (`720px`).
     Narrow,
     /// Balanced standard reading column (`840px`).
-    #[default]
     Standard,
     /// Wide reading column (`1040px`) suited for ultrawide monitors.
     Wide,
     /// Full available center stage width (`100%`).
+    #[default]
     Full,
 }
 
