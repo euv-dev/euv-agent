@@ -828,6 +828,35 @@ impl GuestApp for AgentGuestApp {
                             .get_release_update_snapshot()
                             .set_if_changed(sync_state.get_release_snapshot().clone());
                         force_dirty = true;
+                    } else if channel == AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED
+                        && let Ok(raw_qr) = from_utf8(payload)
+                        && let Some(st) = agent_state.as_ref()
+                    {
+                        let _: bool = AgentClientState::on_mobile_qr_code_scanned(st, raw_qr);
+                        force_dirty = true;
+                    } else if channel == AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED
+                        && let Ok(raw_path) = from_utf8(payload)
+                        && let Some(st) = agent_state.as_ref()
+                    {
+                        let _: bool = st.on_mobile_attachment_picked(raw_path);
+                        force_dirty = true;
+                    } else if channel == AGENT_GUEST_CHANNEL_MOBILE_WORKSPACE_PICKED
+                        && let Ok(raw_dir) = from_utf8(payload)
+                        && let Some(st) = agent_state.as_ref()
+                    {
+                        let _: bool =
+                            AgentClientState::on_mobile_workspace_directory_picked(st, raw_dir);
+                        force_dirty = true;
+                    } else if channel == AGENT_GUEST_CHANNEL_MOBILE_VISION_FRAME
+                        && let Ok(raw_frame) = from_utf8(payload)
+                        && let Some(st) = agent_state.as_ref()
+                    {
+                        let mut parts: SplitN<'_, char> = raw_frame.splitn(3, '\n');
+                        let src: &str = parts.next().unwrap_or_default();
+                        let facing: &str = parts.next().unwrap_or_default();
+                        let b64: &str = parts.next().unwrap_or_default();
+                        let _: bool = st.on_mobile_vision_frame_captured(src, facing, b64);
+                        force_dirty = true;
                     }
                 }
             }

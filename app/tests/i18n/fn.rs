@@ -787,7 +787,7 @@ fn i18n_labels_and_plugin_view_titles_cover_all_eleven_locales() {
             assert!(!base.trim().is_empty());
             let default_fmt: String = I18nLabels::budget_tier_for_threshold(locale, tier, 0);
             let custom_fmt: String = I18nLabels::budget_tier_for_threshold(locale, tier, 75);
-            assert!(default_fmt.contains("80") && !default_fmt.contains('{'));
+            assert!(default_fmt.contains("90") && !default_fmt.contains('{'));
             assert!(custom_fmt.contains("75") && !custom_fmt.contains('{'));
         }
         for trigger in [

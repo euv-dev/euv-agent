@@ -23,6 +23,7 @@ guest-wasm = []
 euv-agent-kernel = { workspace = true }
 euv-agent-protocol = { workspace = true }
 
+rqrr = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }
 chrono = { workspace = true }

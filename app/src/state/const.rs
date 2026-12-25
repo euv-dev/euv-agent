@@ -1252,7 +1252,7 @@ pub(crate) const OS_ARG_END_OPTS: &str = "--";
 
 /// macOS JXA `NSOpenPanel` script allowing selection of either files or directories for chat attachments.
 #[cfg(target_os = "macos")]
-pub(crate) const OS_SCRIPT_MACOS_JXA_ATTACH: &str = "ObjC.import('AppKit'); function run(argv) { var app = $.NSApplication.sharedApplication; app.activateIgnoringOtherApps(true); var panel = $.NSOpenPanel.openPanel; panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = $('Attach'); if (argv.length > 0 && argv[0].length > 0) { panel.directoryURL = $.NSURL.fileURLWithPath($(argv[0])); } if (panel.runModal == $.NSModalResponseOK) { return panel.URL.path.js; } return ''; }";
+pub(crate) const OS_SCRIPT_MACOS_JXA_ATTACH: &str = "ObjC.import('AppKit'); function run(argv) { var app = $.NSApplication.sharedApplication; app.setActivationPolicy($.NSApplicationActivationPolicyAccessory); app.activateIgnoringOtherApps(true); var panel = $.NSOpenPanel.openPanel; panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false; panel.prompt = $('Attach'); if (argv.length > 0 && argv[0].length > 0) { panel.directoryURL = $.NSURL.fileURLWithPath($(argv[0])); } if (panel.runModal == $.NSModalResponseOK) { return panel.URL.path.js; } return ''; }";
 
 /// macOS AppleScript fallback when JXA `NSOpenPanel` is unavailable.
 #[cfg(target_os = "macos")]

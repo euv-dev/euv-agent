@@ -47,6 +47,30 @@ fn enable_selectable_text_in_bubble_subtree(tree: &mut SceneTree, root: NodeId) 
     }
     let mut stack: Vec<NodeId> = vec![root];
     while let Some(cur) = stack.pop() {
+        let cur_skip_subtree: bool = if cur == root {
+            false
+        } else {
+            tree.get_node(cur).is_some_and(|node: &SceneNode| {
+                node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    matches!(
+                        a.get_role(),
+                        A11yRole::Button | A11yRole::Switch | A11yRole::Checkbox | A11yRole::Link
+                    )
+                }) || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer
+            })
+        };
+        if cur_skip_subtree {
+            continue;
+        }
+        if let Some(node) = tree.get_node_mut(cur)
+            && matches!(node.get_kind(), NodeKind::Text(_))
+            && node.style_ref().text_ref().text_select_mode() != Some(TextSelectMode::None)
+        {
+            let _: &mut TextStyle = node
+                .get_mut_style()
+                .get_mut_text()
+                .set_text_select(Some(TextSelectMode::SelectAndCopy));
+        }
         let children: Vec<NodeId> = tree.children_iter(cur).collect();
         let is_code_h_scroll: bool = tree.get_node(cur).is_some_and(|node: &SceneNode| {
             matches!(node.get_kind(), NodeKind::ScrollView)
@@ -73,8 +97,9 @@ fn enable_selectable_text_in_bubble_subtree(tree: &mut SceneTree, root: NodeId) 
                 let grand_children: Vec<NodeId> = tree.children_iter(*child_id).collect();
                 for gc_id in grand_children {
                     if let Some(gc_node) = tree.get_node_mut(gc_id)
-                        && gc_node.style_ref().text_ref().text_select_mode()
+                        && (gc_node.style_ref().text_ref().text_select_mode()
                             == Some(TextSelectMode::None)
+                            || matches!(gc_node.get_kind(), NodeKind::Text(_)))
                     {
                         let _: &mut TextStyle = gc_node
                             .get_mut_style()
@@ -367,13 +392,16 @@ pub(crate) fn update_chat_auto_scroll_stickiness(
         return true;
     }
     let distance_from_bottom: f32 = (max_scroll_y - scroll_y).max(0.0);
-    if event_dy < -0.5 || distance_from_bottom > 48.0 {
+    if event_dy < -0.5 {
         return false;
     }
-    if distance_from_bottom <= 32.0 && event_dy >= 0.0 {
+    if distance_from_bottom <= 48.0 && event_dy >= 0.0 {
         return true;
     }
-    was_sticky
+    if was_sticky && event_dy >= 0.0 {
+        return true;
+    }
+    false
 }
 
 /// Resolves whether the chat viewport should follow the bottom anchor, hold at the active turn's start, or remain paused because the user scrolled away.
@@ -6119,7 +6147,8 @@ fn mount_primary_chat_message_bubble(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let content_sig: Signal<String> = Signal::new(markdown.to_string());
+    let clean_markdown: String = SwarmBoardEngine::strip_sentinel_markers(markdown);
+    let content_sig: Signal<String> = Signal::new(clean_markdown.clone());
     let is_streaming_sig: Signal<bool> = Signal::new(msg.get_is_streaming());
     let usage_str: String = if show_msg_tokens {
         msg.get_token_usage().clone()
@@ -6186,13 +6215,13 @@ fn mount_primary_chat_message_bubble(
     };
     align_chat_message_bubble_with_author(mounted_msg, msg.get_role());
     let has_message_text: bool =
-        !markdown.trim().is_empty() || !msg.get_content().trim().is_empty();
-    let token_label: String = resolve_message_token_usage_label(msg, markdown);
+        !clean_markdown.trim().is_empty() || !msg.get_content().trim().is_empty();
+    let token_label: String = resolve_message_token_usage_label(msg, clean_markdown.as_str());
     let action_bar_opt: Option<NodeId> = if has_message_text || !token_label.is_empty() {
-        let spoken_payload: String = if msg.get_content().trim().is_empty() {
-            markdown.to_string()
+        let raw_spoken_payload: String = if msg.get_content().trim().is_empty() {
+            clean_markdown.clone()
         } else {
-            msg.get_content().clone()
+            SwarmBoardEngine::strip_sentinel_markers(msg.get_content().as_str())
         };
         let allow_regenerate: bool =
             msg.get_role() == ChatRole::Assistant && !is_subagent_dispatched_message(msg);
@@ -6200,7 +6229,7 @@ fn mount_primary_chat_message_bubble(
             mounted_msg,
             msg.get_role(),
             msg.get_id().clone(),
-            spoken_payload,
+            raw_spoken_payload,
             token_label,
             (is_compact, allow_regenerate),
             (state, tokens),
@@ -6245,12 +6274,13 @@ fn mount_primary_chat_message_bubble(
 /// - `(String, Vec<DynamicUiBlock>)` - Clean prose Markdown and compiled progressive dynamic UI blocks.
 #[must_use]
 pub(crate) fn split_streaming_markdown_and_openui(raw: &str) -> (String, Vec<DynamicUiBlock>) {
-    if !raw.contains("```") {
-        return (raw.to_string(), Vec::new());
+    let clean_raw: String = SwarmBoardEngine::strip_sentinel_markers_streaming(raw);
+    if !clean_raw.contains("```") {
+        return (clean_raw, Vec::new());
     }
-    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(raw);
+    let parsed: ParsedAiResponse = DynamicUiBlock::parse_ai_response_segments(clean_raw.as_str());
     if parsed.get_ui_block_count() == 0 && !parsed.get_has_pending_ui_stream() {
-        return (raw.to_string(), Vec::new());
+        return (clean_raw, Vec::new());
     }
     let mut prose_parts: Vec<String> = Vec::new();
     let mut blocks: Vec<DynamicUiBlock> = Vec::new();
@@ -6536,7 +6566,8 @@ fn mount_timeline_continuation_bubble(
     state: &AgentClientState,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let content_sig: Signal<String> = Signal::new(markdown.to_string());
+    let clean_md: String = SwarmBoardEngine::strip_sentinel_markers(markdown);
+    let content_sig: Signal<String> = Signal::new(clean_md);
     let streaming_sig: Signal<bool> = Signal::new(is_streaming);
     mount_timeline_continuation_bubble_reactive(content_sig, streaming_sig, state, tokens)
 }
@@ -7712,6 +7743,7 @@ pub(crate) fn compute_topology_dag_canvas_size(
         + (max_cols as f32) * CHAT_TOPOLOGY_CARD_W_PX
         + ((max_cols.saturating_sub(1)) as f32) * CHAT_TOPOLOGY_H_GAP_PX;
     let req_h: f32 = CHAT_TOPOLOGY_CANVAS_PAD_Y_PX * 2.0
+        + 14.0
         + (active_layers as f32) * CHAT_TOPOLOGY_NODE_H_PX
         + ((active_layers.saturating_sub(1)) as f32) * CHAT_TOPOLOGY_V_GAP_PX;
     Size::new(req_w.max(min_w), req_h.max(min_h))
@@ -7744,11 +7776,7 @@ pub(crate) fn compute_topology_dag_layout(
         .into_iter()
         .filter(|b: &Vec<&AgentTopologyNode>| !b.is_empty())
         .collect();
-    let layer_count: usize = active_bands.len().max(1);
-    let total_h: f32 = (layer_count as f32) * CHAT_TOPOLOGY_NODE_H_PX
-        + ((layer_count.saturating_sub(1)) as f32) * CHAT_TOPOLOGY_V_GAP_PX;
-    let start_y: f32 =
-        bounds.get_y() + ((bounds.get_height() - total_h) * 0.5).max(CHAT_TOPOLOGY_CANVAS_PAD_Y_PX);
+    let start_y: f32 = bounds.get_y() + CHAT_TOPOLOGY_CANVAS_PAD_Y_PX + 14.0;
     let mut out: BTreeMap<String, Rect> = BTreeMap::new();
     for (row_idx, band) in active_bands.into_iter().enumerate() {
         let count: usize = band.len().max(1);
@@ -12331,8 +12359,24 @@ pub(crate) fn render_chat_panel(
             }
         }
         let rendered_any_calls: bool = show_calls && !live_calls.is_empty();
-        let has_stream_text: bool = !stream_content_sig.get_untracked().trim().is_empty();
+        let has_stream_text: bool = !SwarmBoardEngine::strip_sentinel_markers_streaming(
+            stream_content_sig.get_untracked().as_str(),
+        )
+        .trim()
+        .is_empty();
         if has_stream_text {
+            let clean_stream_sig: Signal<String> =
+                Signal::new(SwarmBoardEngine::strip_sentinel_markers_streaming(
+                    stream_content_sig.get_untracked().as_str(),
+                ));
+            let (clean_stream_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let next_clean: String = stream_content_sig.with_ref(|raw: &String| {
+                        SwarmBoardEngine::strip_sentinel_markers_streaming(raw.as_str())
+                    });
+                    let _: bool = clean_stream_sig.set_if_changed(next_clean);
+                })
+            });
             let st_copy: AgentClientState = st_live_copy.clone();
             let live_item_style: Style = style! {
                 Flex::Shrink(FlexFactor::None)
@@ -12340,7 +12384,7 @@ pub(crate) fn render_chat_panel(
             let live_msg: NodeId = view! {
                 EuvChatMessage {
                     role: ChatRole::Assistant
-                    content: stream_content_sig
+                    content: clean_stream_sig
                     is_streaming: streaming_sig
                     tokens: live_tok
                     message_id: CHAT_STREAMING_MSG_ID
@@ -12360,7 +12404,13 @@ pub(crate) fn render_chat_panel(
                 }
             };
             align_chat_message_bubble_with_author(live_msg, ChatRole::Assistant);
-            attach_live_bubble_selection_sync(live_msg, stream_content_sig);
+            attach_live_bubble_selection_sync(live_msg, clean_stream_sig);
+            Context::current().get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(live_msg, clean_stream_scope);
+                },
+                (),
+            );
             nodes.push(live_msg);
         } else if !has_reasoning && !rendered_any_calls && streaming_dyn_blocks.is_empty() {
             nodes.push(mount_streaming_working_indicator(live_loc, live_tok));
@@ -13628,6 +13678,8 @@ pub(crate) fn render_chat_panel(
             let st_slash_key: AgentClientState = st_composer.clone();
             let draft_key_sig: Signal<String> = st_composer.get_composer_draft();
             let items_for_key: Rc<RefCell<Vec<(String, bool)>>> = Rc::clone(&slash_items_key);
+            let stick_key_send: Rc<Cell<bool>> = Rc::clone(&stick_on_send);
+            let hold_key_send: Rc<Cell<bool>> = Rc::clone(&hold_rel_on_send);
             ctx_comp.on_key(input_id, move |ev: &Event| {
                 if let EventKind::KeyDown(code, mods) = ev.get_kind() {
                     if matches!(code, KeyCode::Escape | KeyCode::Back)
@@ -13638,6 +13690,22 @@ pub(crate) fn render_chat_panel(
                     }
                     let raw_draft: String = draft_key_sig.get_untracked();
                     let trimmed: &str = raw_draft.trim_start();
+                    if matches!(code, KeyCode::Enter)
+                        && !mods.get_shift()
+                        && trimmed.trim().is_empty()
+                        && !st_slash_key
+                            .get_pending_attachments()
+                            .try_with_ref_untracked(Vec::is_empty)
+                            .unwrap_or(true)
+                    {
+                        stick_key_send.set(true);
+                        hold_key_send.set(false);
+                        let _: bool = plus_menu_open_sig.set_if_changed(false);
+                        let _: bool = model_picker_open_sig.set_if_changed(false);
+                        let _: bool = has_unread_below_sig.set_if_changed(false);
+                        st_slash_key.submit_user_input("");
+                        return;
+                    }
                     let slash_open: bool = trimmed.starts_with('/')
                         && !trimmed.contains('\n')
                         && !slash_dismissed_sig.get_untracked();
@@ -13750,13 +13818,20 @@ pub(crate) fn render_chat_panel(
             (),
         );
         let draft_sig_btn: Signal<String> = st_composer.get_composer_draft();
+        let attach_sig_btn: Signal<Vec<LlmMediaAttachment>> = st_composer.get_pending_attachments();
         let stream_sig_btn: Signal<bool> = st_composer.get_composer_streaming();
         let scene_send_btn: SceneHandle = ctx_comp.get_scene().clone();
+        let st_btn_attach_send: AgentClientState = st_composer.clone();
+        let stick_btn_send: Rc<Cell<bool>> = Rc::clone(&stick_on_send);
+        let hold_btn_send: Rc<Cell<bool>> = Rc::clone(&hold_rel_on_send);
+        let wired_send_btn_id: Cell<Option<NodeId>> = Cell::new(None);
         let (send_btn_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let is_streaming_now: bool = stream_sig_btn.get();
                 let has_text: bool = !draft_sig_btn.get().trim().is_empty();
+                let has_attachments: bool = !attach_sig_btn.with_ref(Vec::is_empty);
+                let can_send: bool = has_text || has_attachments;
                 let cur_pal: ThemePalette = cur_tok.get_palette();
                 let cur_geo: ThemeGeometry = cur_tok.get_geometry();
                 let primary_surf: SurfaceColors = cur_pal.surface(SurfaceRole::Primary);
@@ -13767,7 +13842,10 @@ pub(crate) fn render_chat_panel(
                 let disabled_border: Border =
                     Border::new(cur_geo.get_border_width().max(1.0), cur_pal.get_border());
                 let no_border: Border = Border::new(0.0, COLOR_TRANSPARENT);
-                let icon_fg: Color = if has_text { enabled_fg } else { disabled_fg };
+                let icon_fg: Color = if can_send { enabled_fg } else { disabled_fg };
+                let st_click_send: AgentClientState = st_btn_attach_send.clone();
+                let stick_click: Rc<Cell<bool>> = Rc::clone(&stick_btn_send);
+                let hold_click: Rc<Cell<bool>> = Rc::clone(&hold_btn_send);
                 scene_send_btn.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(btn_id) =
@@ -13777,7 +13855,7 @@ pub(crate) fn render_chat_panel(
                             if let Some(btn_node) = tree.get_node_mut(btn_id) {
                                 let paint: &mut PaintStyle =
                                     btn_node.get_mut_style().get_mut_paint();
-                                if has_text {
+                                if can_send {
                                     let _: &mut PaintStyle = paint
                                         .set_background(Some(enabled_bg))
                                         .set_border(no_border)
@@ -13789,11 +13867,43 @@ pub(crate) fn render_chat_panel(
                                         .set_background(Some(disabled_bg))
                                         .set_border(disabled_border)
                                         .set_opacity(1.0)
-                                        .set_cursor(CursorIcon::Default)
-                                        .set_pointer_events(PointerEvents::None);
+                                        .set_cursor(CursorIcon::NotAllowed)
+                                        .set_pointer_events(PointerEvents::Auto);
                                 }
                                 if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
-                                    let _: &mut A11yProps = a11y.set_disabled(!has_text);
+                                    let _: &mut A11yProps = a11y.set_disabled(!can_send);
+                                }
+                                if wired_send_btn_id.get() != Some(btn_id) {
+                                    wired_send_btn_id.set(Some(btn_id));
+                                    let prev_click: Option<EventHandler> = btn_node
+                                        .get_handlers()
+                                        .handler_for(&EventKind::Click(Point::default()));
+                                    let wrapped: EventHandler =
+                                        Rc::new(RefCell::new(move |ev: &Event| {
+                                            let cur_draft: String =
+                                                st_click_send.get_composer_draft().get_untracked();
+                                            let cur_has_att: bool = !st_click_send
+                                                .get_pending_attachments()
+                                                .try_with_ref_untracked(Vec::is_empty)
+                                                .unwrap_or(true);
+                                            if cur_draft.trim().is_empty() && cur_has_att {
+                                                stick_click.set(true);
+                                                hold_click.set(false);
+                                                let _: bool =
+                                                    plus_menu_open_sig.set_if_changed(false);
+                                                let _: bool =
+                                                    model_picker_open_sig.set_if_changed(false);
+                                                let _: bool =
+                                                    has_unread_below_sig.set_if_changed(false);
+                                                st_click_send.submit_user_input("");
+                                            } else if let Some(prev_h) = &prev_click
+                                                && let Ok(mut cb) = prev_h.try_borrow_mut()
+                                            {
+                                                (cb)(ev);
+                                            }
+                                        }));
+                                    let _: &mut EventHandlers =
+                                        btn_node.get_mut_handlers().set_on_click(Some(wrapped));
                                 }
                                 tree.mark_dirty(btn_id, DIRTY_PAINT);
                             }
@@ -14529,7 +14639,7 @@ pub(crate) fn render_chat_panel(
     let metrics_scroll: Rc<Cell<(f32, f32, f32, f32)>> = Rc::clone(&applied_metrics);
     let prev_scroll_resync: Cell<u64> = Cell::new(0);
     let prev_scroll_content_key: Cell<ChatScrollContentKey> =
-        Cell::new((0, 0, 0, false, 0, 0, 0, 0));
+        Cell::new((0, 0, 0, false, 0, 0, 0, 0, 0, 0));
     let scroll_content_initialized: Cell<bool> = Cell::new(false);
     let (panel_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         ReactiveRuntime::on_cleanup(move || {
@@ -15531,7 +15641,26 @@ pub(crate) fn render_chat_panel(
             let is_streaming_now: bool = streaming_sig.get();
             let stream_len: usize = stream_content_sig.with_ref(String::len);
             let reasoning_len: usize = stream_reasoning_sig.with_ref(String::len);
-            let live_calls_len: usize = stream_calls_sig.with_ref(Vec::len);
+            let live_calls_len: usize =
+                stream_calls_sig.with_ref(|calls: &Vec<AgentCallRecord>| {
+                    calls
+                        .iter()
+                        .map(|c: &AgentCallRecord| {
+                            1 + c.get_output_text().len() + c.get_name().len()
+                        })
+                        .sum()
+                });
+            let live_timeline_weight: usize =
+                stream_timeline_sig.with_ref(|segs: &Vec<ChatTimelineSegment>| {
+                    segs.iter()
+                        .map(|seg: &ChatTimelineSegment| match seg {
+                            ChatTimelineSegment::Text { markdown } => 1 + markdown.len(),
+                            ChatTimelineSegment::Reasoning { text } => 1 + text.len(),
+                            ChatTimelineSegment::Call { call_id } => 1 + call_id.len(),
+                            ChatTimelineSegment::DynamicBlock { .. } => 2,
+                        })
+                        .sum()
+                });
             let live_dyn_len: usize = stream_dyn_blocks_sig.with_ref(Vec::len);
             let _vp_scroll: Size = vp_sig_chat.get();
             let _safe_scroll: SafeAreaInsets = safe_sig.get();
@@ -15552,6 +15681,8 @@ pub(crate) fn render_chat_panel(
                 reasoning_len,
                 live_calls_len,
                 live_dyn_len,
+                live_timeline_weight,
+                usize::from(kb_scroll_open),
             );
             let was_initialized: bool = scroll_content_initialized.replace(true);
             let content_changed: bool =
@@ -15563,7 +15694,8 @@ pub(crate) fn render_chat_panel(
                 || stream_len > 0
                 || reasoning_len > 0
                 || live_calls_len > 0
-                || live_dyn_len > 0;
+                || live_dyn_len > 0
+                || live_timeline_weight > 0;
             if !has_content {
                 let _: bool = has_unread_below_sig.set_if_changed(false);
                 if content_changed {
@@ -15645,14 +15777,16 @@ pub(crate) fn render_chat_panel(
                         }
                         _ => trimmed_content_h,
                     };
-                    let (pb, pi, pd, _): (f32, f32, f32, f32) = metrics_scroll.get();
+                    let (pb, pi, pd, prev_ch): (f32, f32, f32, f32) = metrics_scroll.get();
+                    let content_h_grew: bool = content_h > prev_ch + 0.5;
                     metrics_scroll.set((pb, pi, pd, content_h.max(0.0)));
                     let dyn_input_focused_scroll: bool =
                         kb_scroll_open && is_dynamic_stream_input_focused(tree, stream_scroll_node);
                     let scroll_unread_thresh: f32 =
                         resolve_chat_unread_threshold_px(has_unread_below_sig.get_untracked());
                     if hold_rel_for_auto_scroll.get() && stick_for_auto_scroll.get() {
-                        if content_changed && !dyn_input_focused_scroll {
+                        let follow_trigger: bool = content_changed || content_h_grew;
+                        if (follow_trigger || from_scroll_resync) && !dyn_input_focused_scroll {
                             tree.request_scroll_into_view(stream_anchor);
                         }
                         next_unread = false;
@@ -15689,7 +15823,11 @@ pub(crate) fn render_chat_panel(
                     );
                     match action {
                         SmartScrollAction::FollowBottom => {
-                            if content_changed && !dyn_input_focused_scroll && !streaming_unmounted
+                            if (content_changed
+                                || content_h_grew
+                                || (is_streaming_now && from_scroll_resync))
+                                && !dyn_input_focused_scroll
+                                && !streaming_unmounted
                             {
                                 tree.request_scroll_into_view(stream_anchor);
                             }

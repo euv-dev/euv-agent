@@ -1217,7 +1217,7 @@ fn round10_async_compaction_staging_stale_discard_swap_and_retrieval_gate() {
     assert!(!state.trigger_background_compaction_if_due());
     let _: &mut UserPreferences = prefs
         .set_auto_compact_enabled(true)
-        .set_auto_compact_keep_recent_turns(2);
+        .set_auto_compact_keep_ratio_pct(10);
     state.update_preferences(prefs);
     assert!(!state.trigger_background_compaction_if_due());
     let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1247,9 +1247,9 @@ fn round10_async_compaction_staging_stale_discard_swap_and_retrieval_gate() {
     let mut store: ModelConfigStore = state.get_model_store().get_untracked();
     store.upsert_profile(prof, true).unwrap();
     let _: bool = state.get_model_store().set(store);
-    state.get_last_context_tokens().set(6_000);
-    assert!(!state.trigger_background_compaction_if_due());
     state.get_last_context_tokens().set(6_800);
+    assert!(!state.trigger_background_compaction_if_due());
+    state.get_last_context_tokens().set(7_300);
     assert!(state.trigger_background_compaction_if_due());
     assert!(!state.trigger_background_compaction_if_due());
     srv.join().unwrap();
@@ -2221,15 +2221,15 @@ fn round10_desktop_topbar_hover_bg_disabled_and_charter_threshold_dynamic() {
         }
     }
     let defaults: UserPreferences = state.get_user_preferences().get_untracked();
-    assert_eq!(defaults.get_auto_compact_threshold_pct(), 80);
-    assert_eq!(defaults.get_auto_compact_keep_ratio_pct(), 20);
+    assert_eq!(defaults.get_auto_compact_threshold_pct(), 90);
+    assert_eq!(defaults.get_auto_compact_keep_ratio_pct(), 10);
     let _: bool = state
         .get_chat_inspector_tab()
         .set(Some(ChatInspectorTab::Charter));
     let _: FrameStats = settle_app_animations(&mut app);
     assert!(r8_scene_contains_text(
         &app,
-        "Normal (<80%) · Compactions 0"
+        "Normal (<90%) · Compactions 0"
     ));
     assert!(!r8_scene_contains_text(&app, "Normal (<60%)"));
     state.submit_user_input("/compact threshold 65");
@@ -2242,11 +2242,11 @@ fn round10_desktop_topbar_hover_bg_disabled_and_charter_threshold_dynamic() {
     state.set_ui_locale(AppLocale::En);
     let _: FrameStats = settle_app_animations(&mut app);
     let reset_prefs: UserPreferences = state.get_user_preferences().get_untracked();
-    assert_eq!(reset_prefs.get_auto_compact_threshold_pct(), 80);
-    assert_eq!(reset_prefs.get_auto_compact_keep_ratio_pct(), 20);
+    assert_eq!(reset_prefs.get_auto_compact_threshold_pct(), 90);
+    assert_eq!(reset_prefs.get_auto_compact_keep_ratio_pct(), 10);
     assert!(r8_scene_contains_text(
         &app,
-        "Normal (<80%) · Compactions 0"
+        "Normal (<90%) · Compactions 0"
     ));
     let _: io::Result<()> = fs::remove_dir_all(&ws);
     let _: io::Result<()> = fs::remove_dir_all(&home);
@@ -3605,7 +3605,7 @@ fn round10_state_impl_mcp_probes_compaction_and_persist_coverage() {
     let _: &mut UserPreferences = prefs
         .set_auto_compact_enabled(true)
         .set_auto_compact_threshold_pct(DEFAULT_AUTO_COMPACT_THRESHOLD_PCT)
-        .set_auto_compact_keep_recent_turns(2);
+        .set_auto_compact_keep_ratio_pct(10);
     state.update_preferences(prefs);
     let _: bool = state.get_model_store().set(ModelConfigStore::default());
     let long_sys: String = "context_token_word ".repeat(40);

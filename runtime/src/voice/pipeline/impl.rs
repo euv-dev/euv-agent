@@ -2100,7 +2100,15 @@ impl VoiceEngineHandle {
     pub fn refresh_runners(&self) {
         let models_dir: PathBuf = self.models_dir();
         #[cfg(not(target_arch = "wasm32"))]
-        let found: Vec<String> = list_open_source_voice_runners();
+        let mut found: Vec<String> = list_open_source_voice_runners();
+        #[cfg(not(target_arch = "wasm32"))]
+        if has_sherpa_capi_available()
+            && !found
+                .iter()
+                .any(|runner: &String| runner.as_str() == VOICE_CMD_SHERPA_TTS)
+        {
+            found.push(VOICE_CMD_SHERPA_TTS.to_string());
+        }
         let installed: Vec<String> = list_installed_voice_models(&models_dir);
         let mut guard: RwLockWriteGuard<'_, VoiceEngineInner> = self.write_inner();
         #[cfg(not(target_arch = "wasm32"))]
@@ -2161,6 +2169,9 @@ impl VoiceEngineHandle {
                     s == VOICE_CMD_SHERPA_TTS || s == VOICE_CMD_PIPER || s == VOICE_CMD_KOKORO_TTS
                 });
             }
+            if has_sherpa_capi_available() {
+                return true;
+            }
             resolve_voice_runner_binary(&[
                 VOICE_CMD_SHERPA_TTS,
                 VOICE_CMD_PIPER,
@@ -2173,6 +2184,76 @@ impl VoiceEngineHandle {
             let _: Option<Vec<String>> = runners_opt;
             false
         }
+    }
+
+    /// Returns `true` when in-process Sherpa C-API dynamic libraries are loadable on the current host for local PCM speech recognition.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared voice engine handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when local Sherpa C-API libraries can be opened.
+    #[must_use]
+    pub fn has_local_stt_capi_ready(&self) -> bool {
+        let _: &Self = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            has_sherpa_capi_available()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Evaluates whether real-time voice calls should prefer the native OS live speech recognizer for the supplied platform and backend capabilities.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether the current host is Android.
+    /// - `bool` - Whether a native OS speech recognizer bridge hook is registered.
+    /// - `&str` - Active STT model identifier from voice configuration.
+    /// - `bool` - Whether in-process Sherpa C-API libraries are ready locally.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when direct native live STT turn recognition should be used.
+    #[must_use]
+    pub fn should_prefer_native_live_stt_for_platform(
+        is_android: bool,
+        has_native_hook: bool,
+        active_stt_model_id: &str,
+        has_capi: bool,
+    ) -> bool {
+        if !is_android || !has_native_hook {
+            return false;
+        }
+        if active_stt_model_id == VOICE_MODEL_ID_API_STT {
+            return false;
+        }
+        !has_capi
+    }
+
+    /// Returns `true` when real-time voice calls should prefer the native OS live speech recognizer instead of capturing raw PCM into local CLI runners (e.g. Android without Sherpa C-API and without remote API STT).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared voice engine handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when direct native live STT turn recognition should be used.
+    #[must_use]
+    pub fn prefers_native_live_stt(&self) -> bool {
+        let active_stt: String = self.read_inner().config.get_active_stt_model_id().clone();
+        Self::should_prefer_native_live_stt_for_platform(
+            cfg!(target_os = "android"),
+            self.has_native_stt_hook(),
+            active_stt.as_str(),
+            self.has_local_stt_capi_ready(),
+        )
     }
 
     /// Ensures the portable open-source `sherpa-onnx` voice runner binary is installed in `~/.euv-agent/bin/voice/`, streaming live progress updates.
@@ -4132,7 +4213,7 @@ impl VoiceCallController {
                                                 };
                                                 let native_start: Instant = Instant::now();
                                                 let voice_label: String =
-                                                    cfg.get_tts_voice_name().clone();
+                                                    resolve_effective_mobile_tts_voice(&cfg);
                                                 let rate_val: f32 = cfg.get_tts_rate();
                                                 let native_spoke: bool = speaker_on
                                                     && matches!(

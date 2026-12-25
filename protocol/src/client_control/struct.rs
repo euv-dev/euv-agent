@@ -25,9 +25,15 @@ pub struct ClientPreferencesPatch {
     /// Optional automatic context compaction occupancy threshold percentage.
     #[get(skip)]
     pub(crate) auto_compact_threshold_pct: Option<u8>,
-    /// Optional count of recent turns kept verbatim during compaction.
+    /// Optional percentage of context window retained verbatim during compaction.
     #[get(skip)]
-    pub(crate) auto_compact_keep_recent_turns: Option<usize>,
+    pub(crate) auto_compact_keep_ratio_pct: Option<u8>,
+    /// Optional maximum iterative tool-calling rounds per agent turn.
+    #[get(skip)]
+    pub(crate) max_tool_calls: Option<usize>,
+    /// Optional maximum concurrent sub-agent count.
+    #[get(skip)]
+    pub(crate) max_subagents: Option<usize>,
     /// Optional user-authored custom system persona override.
     #[get(skip)]
     pub(crate) custom_system_persona: Option<String>,

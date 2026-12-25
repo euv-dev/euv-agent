@@ -1455,7 +1455,7 @@ fn classify_and_stream_agent_calls_emit_live_mcp_tool_client_and_skill_records()
 
 #[test]
 fn step_limit_premature_narration_detector_and_auto_continuation_guard_recover_stalled_turns() {
-    assert_eq!(MAX_AGENT_TOOL_STEPS, 40);
+    assert_eq!(MAX_AGENT_TOOL_STEPS, 1_024_000);
     let empty_charter: TaskCharter = TaskCharter::default();
     assert!(looks_like_premature_plan_narration(
         "好的，我先来查看一下文件…",
@@ -4977,8 +4977,9 @@ fn round9_coverage_wrapup_mcp_invoke_pending_freeze_and_edge_helpers() {
     let gem_recorded: Vec<String> = gem_reqs.blocking_read().clone();
     assert_eq!(gem_recorded.len(), 2);
     assert!(gem_recorded[1].contains(TOOL_ERR_UNAVAILABLE_PENDING_COMPACT));
-    let mut wrap_responses: Vec<(u16, String)> = Vec::with_capacity(MAX_AGENT_TOOL_STEPS + 1);
-    for idx in 0..MAX_AGENT_TOOL_STEPS {
+    let wrap_step_limit: usize = 6;
+    let mut wrap_responses: Vec<(u16, String)> = Vec::with_capacity(wrap_step_limit + 1);
+    for idx in 0..wrap_step_limit {
         let content_str: &str = if idx == 0 { "step0" } else { "" };
         let reasoning_str: &str = if idx == 0 { "think0" } else { "" };
         let body: String = json!({
@@ -5040,36 +5041,37 @@ fn round9_coverage_wrapup_mcp_invoke_pending_freeze_and_edge_helpers() {
         );
     let _: &mut FrozenPromptSnapshot = frozen_empty_cat.set_frozen_catalog_schemas(Vec::new());
     let mut wrap_charter: TaskCharter = TaskCharter::default();
-    let wrap_turn: LlmAgentTurnResult =
-        ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
-            &engine,
-            &wrap_profile,
-            &[LlmChatMessage::new(
-                LlmMessageRole::User,
-                "run until wrapup".to_string(),
-            )],
-            (&[], None, None),
-            (
-                &mut wrap_charter,
-                &bb,
-                AgentCoordinationRole::Builder,
-                0,
-                95,
-            ),
-            Some(&frozen_empty_cat),
-            (
-                &cancel,
-                |_: LlmStreamEvent| {},
-                |_: &PluginToolCallRequest| None,
-            ),
-        )
-        .expect("wrapup turn");
+    let mut wrap_limits: SubAgentTurnLimits = SubAgentTurnLimits::default();
+    let _: &mut SubAgentTurnLimits = wrap_limits.set_max_tool_rounds(wrap_step_limit);
+    let wrap_turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_with_limits(
+        &engine,
+        &wrap_profile,
+        &[LlmChatMessage::new(
+            LlmMessageRole::User,
+            "run until wrapup".to_string(),
+        )],
+        (&[], None, None),
+        (
+            &mut wrap_charter,
+            &bb,
+            AgentCoordinationRole::Builder,
+            0,
+            95,
+        ),
+        (Some(&frozen_empty_cat), Some(&wrap_limits)),
+        (
+            &cancel,
+            |_: LlmStreamEvent| {},
+            |_: &PluginToolCallRequest| None,
+        ),
+    )
+    .expect("wrapup turn");
     wrap_srv.join().unwrap();
     assert!(wrap_turn.get_assistant_markdown().contains("final wrapup"));
     assert!(wrap_turn.get_reasoning_content().contains("final thought"));
     assert_eq!(
         wrap_turn.get_model_request_count(),
-        (MAX_AGENT_TOOL_STEPS + 1) as u32
+        (wrap_step_limit + 1) as u32
     );
     assert!(wrap_turn.get_coordination_metrics().get_cache_read_tokens() >= 150);
     let _: Result<(), io::Error> = fs::remove_dir_all(&root);
@@ -6614,4 +6616,34 @@ fn write_all_and_flush_with_cancel_cover_zero_timeout_wouldblock_cancel_and_fata
     )
     .expect_err("flush wouldblock followed by cancel must return Interrupted");
     assert_eq!(wb_flush_err.kind(), ErrorKind::Interrupted);
+}
+
+#[test]
+fn non_image_attachments_preserve_empty_and_binary_file_placeholders() {
+    let empty_att: LlmMediaAttachment = LlmMediaAttachment::new(
+        "text/plain".to_string(),
+        "empty.txt".to_string(),
+        String::new(),
+        String::new(),
+    );
+    let binary_att: LlmMediaAttachment = LlmMediaAttachment::new(
+        "application/octet-stream".to_string(),
+        "archive.bin".to_string(),
+        String::new(),
+        String::new(),
+    );
+    let text_att: LlmMediaAttachment = LlmMediaAttachment::new(
+        "text/markdown".to_string(),
+        "notes.md".to_string(),
+        String::new(),
+        "hello notes".to_string(),
+    );
+    let formatted: String =
+        format_user_text_with_non_image_attachments("", &[empty_att, binary_att, text_att]);
+    assert!(formatted.contains("[Attachment: empty.txt (text/plain; empty or binary file)]"));
+    assert!(
+        formatted
+            .contains("[Attachment: archive.bin (application/octet-stream; empty or binary file)]")
+    );
+    assert!(formatted.contains("[Attachment: notes.md]\nhello notes"));
 }

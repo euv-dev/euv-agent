@@ -120,6 +120,34 @@ impl SwarmBoardEngine {
         clean_title
     }
 
+    /// Strips internal Swarm/Goal HTML comment sentinel tags outside Markdown code fences and inline code spans.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw assistant response Markdown text.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Clean user-facing text free of internal control sentinel comments.
+    #[must_use]
+    pub fn strip_sentinel_markers(text: &str) -> String {
+        strip_chat_mode_sentinel_markers(text)
+    }
+
+    /// Strips complete and partially streamed Swarm/Goal control sentinel tags outside Markdown code spans.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Live streaming assistant response Markdown text.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Clean streaming text free of complete or incomplete sentinel tags.
+    #[must_use]
+    pub fn strip_sentinel_markers_streaming(text: &str) -> String {
+        strip_chat_mode_sentinel_markers_streaming(text)
+    }
+
     /// Adds or re-briefs a Swarm worker on the roster and posts its public `@name <brief>` message on the board.
     ///
     /// # Arguments

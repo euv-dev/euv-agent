@@ -439,8 +439,33 @@ impl PeerBridgeClient {
     pub fn call(&self, request: &AgentRpcRequest) -> Result<AgentRpcResponse, String> {
         let authority: String = parse_peer_authority(self.get_endpoint_url())?;
         let body: Vec<u8> = to_vec(request).map_err(|err: Error| format!("encode error: {err}"))?;
-        let mut stream: TcpStream = TcpStream::connect(&authority)
-            .map_err(|err: io::Error| format!("connect `{authority}` failed: {err}"))?;
+        let connect_timeout: Duration = Duration::from_secs(BRIDGE_CONNECT_TIMEOUT_SECS);
+        let addrs: Vec<SocketAddr> = authority
+            .to_socket_addrs()
+            .map_err(|err: io::Error| format!("resolve `{authority}` failed: {err}"))?
+            .collect();
+        let mut stream_opt: Option<TcpStream> = None;
+        let mut last_err: Option<io::Error> = None;
+        for addr in addrs.iter() {
+            match TcpStream::connect_timeout(addr, connect_timeout) {
+                Ok(connected) => {
+                    stream_opt = Some(connected);
+                    break;
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                }
+            }
+        }
+        let mut stream: TcpStream = match stream_opt {
+            Some(connected) => connected,
+            None => {
+                let detail: String = last_err
+                    .map(|err: io::Error| err.to_string())
+                    .unwrap_or_else(|| "no resolved socket address".to_string());
+                return Err(format!("connect `{authority}` failed: {detail}"));
+            }
+        };
         let _: Result<(), io::Error> = stream.set_nodelay(true);
         let timeout: Duration = Duration::from_secs(BRIDGE_IO_TIMEOUT_SECS);
         let _: Result<(), io::Error> = stream.set_read_timeout(Some(timeout));

@@ -701,7 +701,7 @@ def generate_host_project(
     host_lib_rs = replace_exact(
         host_lib_rs,
         "use euv_example::ShowcaseState;",
-        "use euv_agent_app::{AgentClientState, VoiceEngineHandle};",
+        "use euv_agent_app::{\n    AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED, AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED,\n    AGENT_GUEST_CHANNEL_MOBILE_VISION_FRAME, AGENT_GUEST_CHANNEL_MOBILE_WORKSPACE_PICKED,\n    AgentClientState, QrCodeMatrix, VoiceEngineHandle,\n};",
         "host_lib import",
     )
     host_lib_rs = replace_exact(
@@ -1329,6 +1329,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnWorkspace
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let picked: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+        if h.app.is_guest_hot_swap_active() {
+            let _: bool = h.app.push_guest_custom_event(
+                AGENT_GUEST_CHANNEL_MOBILE_WORKSPACE_PICKED,
+                picked.as_bytes().to_vec(),
+            );
+        }
         if AgentClientState::on_mobile_workspace_directory_picked(&h.state, &picked) {
             1
         } else {
@@ -1352,6 +1358,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnQrCodeSca
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let payload: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+        if h.app.is_guest_hot_swap_active() {
+            let _: bool = h.app.push_guest_custom_event(
+                AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED,
+                payload.as_bytes().to_vec(),
+            );
+        }
         if AgentClientState::on_mobile_qr_code_scanned(&h.state, &payload) {
             1
         } else {
@@ -1402,6 +1414,13 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnVisionFra
         let source: String = read_jni_utf8(env, source_bytes).unwrap_or_default();
         let facing: String = read_jni_utf8(env, facing_bytes).unwrap_or_default();
         let base64_jpeg: String = read_jni_utf8(env, base64_jpeg_bytes).unwrap_or_default();
+        if h.app.is_guest_hot_swap_active() {
+            let combined: String = format!("{source}\n{facing}\n{base64_jpeg}");
+            let _: bool = h.app.push_guest_custom_event(
+                AGENT_GUEST_CHANNEL_MOBILE_VISION_FRAME,
+                combined.into_bytes(),
+            );
+        }
         if AgentClientState::on_mobile_vision_frame_captured(&h.state, &source, &facing, &base64_jpeg) {
             1
         } else {
@@ -1425,6 +1444,12 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
         let path: String = read_jni_utf8(env, path_bytes).unwrap_or_default();
+        if h.app.is_guest_hot_swap_active() {
+            let _: bool = h.app.push_guest_custom_event(
+                AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED,
+                path.as_bytes().to_vec(),
+            );
+        }
         if AgentClientState::on_mobile_attachment_picked(&h.state, &path) {
             1
         } else {
@@ -1432,6 +1457,40 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
         }
     }))
     .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLumaFrame(
+    env: JniEnv,
+    _cls: JObject,
+    width: i32,
+    height: i32,
+    y_bytes: JByteArray,
+) -> JObject {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if env.is_null() || y_bytes.is_null() || width <= 0 || height <= 0 {
+            return std::ptr::null_mut();
+        }
+        let table: &JniNativeInterface = unsafe { &*(*env) };
+        let len: i32 = unsafe { (table.get_array_length)(env, y_bytes) };
+        let need: usize = (width as usize).saturating_mul(height as usize);
+        if len <= 0 || (len as usize) < need {
+            return std::ptr::null_mut();
+        }
+        let mut buf: Vec<u8> = vec![0u8; need];
+        unsafe {
+            (table.get_byte_array_region)(env, y_bytes, 0, need as i32, buf.as_mut_ptr().cast::<i8>());
+            let _: bool = jni_clear_pending_exception(env);
+        }
+        let Some(decoded) = QrCodeMatrix::decode_luma_u8(width as usize, height as usize, &buf) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(c_str) = CString::new(decoded) else {
+            return std::ptr::null_mut();
+        };
+        unsafe { (table.new_string_utf)(env, c_str.as_ptr()) }
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 """
     jni_pkg_prefix = f"Java_{PACKAGE_ID.replace('.', '_')}_EuvNativeBridge_"
@@ -1690,6 +1749,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "    public static native int nativeOnPersistentStorageReady(long handle, byte[] utf8Bytes);\n"
             "    public static native int nativeOnVisionFrameCaptured(long handle, byte[] sourceUtf8, byte[] facingUtf8, byte[] base64JpegUtf8);\n"
             "    public static native int nativeOnAttachmentPicked(long handle, byte[] pathUtf8);\n"
+            "    public static native String nativeDecodeQrLumaFrame(int width, int height, byte[] yBytes);\n"
             "}"
         ),
         "bridge background/resume/picker native declarations",
@@ -1936,6 +1996,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "    private final Object wavPlayerLock = new Object();\n"
             "    private MediaPlayer activeWavPlayer = null;\n"
             "    private final Object androidTtsLock = new Object();\n"
+            "    private final Object speechRecognizerLock = new Object();\n"
             "    private TextToSpeech androidTts = null;\n"
             "    private volatile boolean androidTtsReady = false;\n"
             "    private volatile CountDownLatch androidTtsInitLatch = null;\n"
@@ -2416,15 +2477,75 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            Handler qrCamHandler = new Handler(qrCamThread.getLooper());\n"
             "            final CameraDevice[] openDev = new CameraDevice[1];\n"
             "            final CameraCaptureSession[] openSess = new CameraCaptureSession[1];\n"
+            "            final ImageReader[] openQrReader = new ImageReader[1];\n"
+            "            final AlertDialog[] openDlg = new AlertDialog[1];\n"
             "            final AtomicBoolean closed = new AtomicBoolean(false);\n"
+            "            final AtomicBoolean decodedOnce = new AtomicBoolean(false);\n"
+            "            final long[] lastDecodeMs = new long[]{0L};\n"
             "            Runnable closeCam = () -> {\n"
             "                if (!closed.compareAndSet(false, true)) {\n"
             "                    return;\n"
             "                }\n"
             "                try { if (openSess[0] != null) openSess[0].close(); } catch (Throwable ignored) {}\n"
             "                try { if (openDev[0] != null) openDev[0].close(); } catch (Throwable ignored) {}\n"
+            "                try { if (openQrReader[0] != null) openQrReader[0].close(); } catch (Throwable ignored) {}\n"
             "                try { qrCamThread.quitSafely(); } catch (Throwable ignored) {}\n"
             "            };\n"
+            "            ImageReader qrReader = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2);\n"
+            "            openQrReader[0] = qrReader;\n"
+            "            qrReader.setOnImageAvailableListener(reader -> {\n"
+            "                Image img = null;\n"
+            "                try {\n"
+            "                    img = reader.acquireLatestImage();\n"
+            "                    if (img == null || closed.get() || decodedOnce.get()) {\n"
+            "                        return;\n"
+            "                    }\n"
+            "                    long now = System.currentTimeMillis();\n"
+            "                    if (now - lastDecodeMs[0] < 160L) {\n"
+            "                        return;\n"
+            "                    }\n"
+            "                    lastDecodeMs[0] = now;\n"
+            "                    int w = img.getWidth();\n"
+            "                    int h = img.getHeight();\n"
+            "                    Image.Plane yPlane = img.getPlanes()[0];\n"
+            "                    ByteBuffer yBuf = yPlane.getBuffer();\n"
+            "                    int rowStride = yPlane.getRowStride();\n"
+            "                    int pixelStride = yPlane.getPixelStride();\n"
+            "                    byte[] luma = new byte[w * h];\n"
+            "                    if (pixelStride == 1 && rowStride == w) {\n"
+            "                        yBuf.get(luma, 0, w * h);\n"
+            "                    } else {\n"
+            "                        byte[] row = new byte[rowStride];\n"
+            "                        for (int r = 0; r < h; r++) {\n"
+            "                            int avail = Math.min(rowStride, yBuf.remaining());\n"
+            "                            yBuf.get(row, 0, avail);\n"
+            "                            if (pixelStride == 1) {\n"
+            "                                System.arraycopy(row, 0, luma, r * w, Math.min(w, avail));\n"
+            "                            } else {\n"
+            "                                for (int c = 0; c < w && c * pixelStride < avail; c++) {\n"
+            "                                    luma[r * w + c] = row[c * pixelStride];\n"
+            "                                }\n"
+            "                            }\n"
+            "                        }\n"
+            "                    }\n"
+            "                    String decoded = EuvNativeBridge.nativeDecodeQrLumaFrame(w, h, luma);\n"
+            "                    if (decoded != null && !decoded.trim().isEmpty() && decodedOnce.compareAndSet(false, true)) {\n"
+            "                        final String payload = decoded.trim();\n"
+            "                        closeCam.run();\n"
+            "                        runOnUiThread(() -> {\n"
+            "                            try { if (openDlg[0] != null) openDlg[0].dismiss(); } catch (Throwable ignored) {}\n"
+            "                            if (canvasView != null) {\n"
+            "                                canvasView.dispatchQrCodeScanned(payload);\n"
+            "                            }\n"
+            "                        });\n"
+            "                    }\n"
+            "                } catch (Throwable ignored) {\n"
+            "                } finally {\n"
+            "                    if (img != null) {\n"
+            "                        try { img.close(); } catch (Throwable ignored) {}\n"
+            "                    }\n"
+            "                }\n"
+            "            }, qrCamHandler);\n"
             "            previewView.getHolder().addCallback(new SurfaceHolder.Callback() {\n"
             "                @Override\n"
             "                public void surfaceCreated(SurfaceHolder holder) {\n"
@@ -2442,11 +2563,16 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                                openDev[0] = camera;\n"
             "                                try {\n"
             "                                    android.view.Surface surf = holder.getSurface();\n"
+            "                                    android.view.Surface qrSurf = qrReader.getSurface();\n"
             "                                    CaptureRequest.Builder req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);\n"
             "                                    req.addTarget(surf);\n"
+            "                                    req.addTarget(qrSurf);\n"
             "                                    req.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);\n"
+            "                                    List<android.view.Surface> targets = new ArrayList<>();\n"
+            "                                    targets.add(surf);\n"
+            "                                    targets.add(qrSurf);\n"
             "                                    camera.createCaptureSession(\n"
-            "                                        Collections.singletonList(surf),\n"
+            "                                        targets,\n"
             "                                        new CameraCaptureSession.StateCallback() {\n"
             "                                            @Override\n"
             "                                            public void onConfigured(CameraCaptureSession session) {\n"
@@ -2485,8 +2611,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                public void surfaceDestroyed(SurfaceHolder holder) { closeCam.run(); }\n"
             "            });\n"
             "            AlertDialog dlg = new AlertDialog.Builder(this)\n"
-            '                .setTitle("Scan QR / Pair With PC")\n'
-            '                .setMessage("Point camera at PC QR code or paste euv-pair:// URI below.")\n'
+            '                .setTitle("Scan QR / Pair With Device")\n'
+            '                .setMessage("Point camera at device QR code or paste euv-pair:// URI below.")\n'
             "                .setView(container)\n"
             '                .setPositiveButton("Pair", (dialog, which) -> {\n'
             "                    closeCam.run();\n"
@@ -2510,6 +2636,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "                })\n"
             "                .setOnDismissListener(dialog -> closeCam.run())\n"
             "                .create();\n"
+            "            openDlg[0] = dlg;\n"
             "            dlg.show();\n"
             "            return true;\n"
             "        } catch (Throwable t) {\n"
@@ -2526,8 +2653,8 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);\n"
             '            input.setHint("euv-pair://v1?...");\n'
             "            new AlertDialog.Builder(this)\n"
-            '                .setTitle("Pair With PC")\n'
-            '                .setMessage("Paste the euv-pair:// URI from your PC Settings > Peer tab.")\n'
+            '                .setTitle("Pair With Device")\n'
+            '                .setMessage("Paste the euv-pair:// URI from your device Settings > Peer tab.")\n'
             "                .setView(input)\n"
             '                .setPositiveButton("Pair", (dialog, which) -> {\n'
             "                    CharSequence text = input.getText();\n"
@@ -3534,173 +3661,182 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeOnAttachmen
             "        }\n"
             "    }\n\n"
             "    private String runAndroidSpeechRecognizerOnce(final byte[] pcmBytes, final String langTag, final boolean preferOnDevice) {\n"
-            "        final AtomicReference<String> outcome = new AtomicReference<>(\"ERR:Android SpeechRecognizer timed out\");\n"
-            "        final CountDownLatch doneLatch = new CountDownLatch(1);\n"
-            "        runOnUiThread(() -> {\n"
-            "            SpeechRecognizer recognizer = null;\n"
-            "            ParcelFileDescriptor readPfd = null;\n"
-            "            ParcelFileDescriptor writePfd = null;\n"
-            "            try {\n"
-            "                if (preferOnDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
-            "                    recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
-            "                } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
-            "                    recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
-            "                }\n"
-            "                if (recognizer == null) {\n"
-            '                    outcome.set("ERR:Android SpeechRecognizer unavailable on device");\n'
-            "                    doneLatch.countDown();\n"
-            "                    return;\n"
-            "                }\n"
-            "                ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();\n"
-            "                readPfd = pipe[0];\n"
-            "                writePfd = pipe[1];\n"
-            "                final SpeechRecognizer activeRec = recognizer;\n"
-            "                final ParcelFileDescriptor activeReadPfd = readPfd;\n"
-            "                final ParcelFileDescriptor activeWritePfd = writePfd;\n"
-            "                final AtomicReference<String> bestPartial = new AtomicReference<>(\"\");\n"
-            "                activeRec.setRecognitionListener(new RecognitionListener() {\n"
-            "                    private void finishWith(String msg) {\n"
-            "                        outcome.set(msg);\n"
-            "                        try { activeRec.destroy(); } catch (Throwable ignored) {}\n"
-            "                        try { activeReadPfd.close(); } catch (Throwable ignored) {}\n"
-            "                        try { activeWritePfd.close(); } catch (Throwable ignored) {}\n"
+            "        synchronized (speechRecognizerLock) {\n"
+            "            final AtomicReference<String> outcome = new AtomicReference<>(\"ERR:Android SpeechRecognizer timed out\");\n"
+            "            final CountDownLatch doneLatch = new CountDownLatch(1);\n"
+            "            final CountDownLatch readyLatch = new CountDownLatch(1);\n"
+            "            runOnUiThread(() -> {\n"
+            "                SpeechRecognizer recognizer = null;\n"
+            "                ParcelFileDescriptor readPfd = null;\n"
+            "                ParcelFileDescriptor writePfd = null;\n"
+            "                try {\n"
+            "                    if (preferOnDevice && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
+            "                        recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
+            "                    } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
+            "                        recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
+            "                    }\n"
+            "                    if (recognizer == null) {\n"
+            '                        outcome.set("ERR:Android SpeechRecognizer unavailable on device");\n'
+            "                        readyLatch.countDown();\n"
             "                        doneLatch.countDown();\n"
+            "                        return;\n"
             "                    }\n"
-            "                    @Override public void onReadyForSpeech(Bundle params) {}\n"
-            "                    @Override public void onBeginningOfSpeech() {}\n"
-            "                    @Override public void onRmsChanged(float rmsdB) {}\n"
-            "                    @Override public void onBufferReceived(byte[] buffer) {}\n"
-            "                    @Override public void onEndOfSpeech() {}\n"
-            "                    @Override public void onError(int error) {\n"
-            "                        String partial = bestPartial.get();\n"
-            "                        if (partial != null && !partial.trim().isEmpty()) {\n"
-            '                            finishWith("OK:" + partial.trim());\n'
-            "                        } else {\n"
-            '                            finishWith("ERR:Android SpeechRecognizer error code " + error);\n'
+            "                    ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();\n"
+            "                    readPfd = pipe[0];\n"
+            "                    writePfd = pipe[1];\n"
+            "                    final SpeechRecognizer activeRec = recognizer;\n"
+            "                    final ParcelFileDescriptor activeReadPfd = readPfd;\n"
+            "                    final ParcelFileDescriptor activeWritePfd = writePfd;\n"
+            "                    final AtomicReference<String> bestPartial = new AtomicReference<>(\"\");\n"
+            "                    activeRec.setRecognitionListener(new RecognitionListener() {\n"
+            "                        private void finishWith(String msg) {\n"
+            "                            outcome.set(msg);\n"
+            "                            readyLatch.countDown();\n"
+            "                            try { activeRec.destroy(); } catch (Throwable ignored) {}\n"
+            "                            try { activeReadPfd.close(); } catch (Throwable ignored) {}\n"
+            "                            try { activeWritePfd.close(); } catch (Throwable ignored) {}\n"
+            "                            doneLatch.countDown();\n"
             "                        }\n"
-            "                    }\n"
-            "                    @Override public void onResults(Bundle results) {\n"
-            "                        ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
-            "                        String text = (matches != null && !matches.isEmpty()) ? matches.get(0) : bestPartial.get();\n"
-            "                        if (text != null && !text.trim().isEmpty()) {\n"
-            '                            finishWith("OK:" + text.trim());\n'
-            "                        } else {\n"
-            '                            finishWith("ERR:Android SpeechRecognizer produced empty transcript");\n'
+            "                        @Override public void onReadyForSpeech(Bundle params) { readyLatch.countDown(); }\n"
+            "                        @Override public void onBeginningOfSpeech() {}\n"
+            "                        @Override public void onRmsChanged(float rmsdB) {}\n"
+            "                        @Override public void onBufferReceived(byte[] buffer) {}\n"
+            "                        @Override public void onEndOfSpeech() {}\n"
+            "                        @Override public void onError(int error) {\n"
+            "                            String partial = bestPartial.get();\n"
+            "                            if (partial != null && !partial.trim().isEmpty()) {\n"
+            '                                finishWith("OK:" + partial.trim());\n'
+            "                            } else {\n"
+            '                                finishWith("ERR:Android SpeechRecognizer error code " + error);\n'
+            "                            }\n"
             "                        }\n"
-            "                    }\n"
-            "                    @Override public void onPartialResults(Bundle partialResults) {\n"
-            "                        ArrayList<String> matches = partialResults != null ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
-            "                        if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {\n"
-            "                            bestPartial.set(matches.get(0).trim());\n"
+            "                        @Override public void onResults(Bundle results) {\n"
+            "                            ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                            String text = (matches != null && !matches.isEmpty()) ? matches.get(0) : bestPartial.get();\n"
+            "                            if (text != null && !text.trim().isEmpty()) {\n"
+            '                                finishWith("OK:" + text.trim());\n'
+            "                            } else {\n"
+            '                                finishWith("ERR:Android SpeechRecognizer produced empty transcript");\n'
+            "                            }\n"
             "                        }\n"
-            "                    }\n"
-            "                    @Override public void onEvent(int eventType, Bundle params) {}\n"
-            "                });\n"
-            "                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, activeReadPfd);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);\n"
-            "                activeRec.startListening(intent);\n"
-            "                Thread feedThread = new Thread(() -> {\n"
-            "                    try (ParcelFileDescriptor.AutoCloseOutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(activeWritePfd)) {\n"
-            "                        int offset = 0;\n"
-            "                        int chunk = 3200;\n"
-            "                        while (offset < pcmBytes.length) {\n"
-            "                            int len = Math.min(chunk, pcmBytes.length - offset);\n"
-            "                            out.write(pcmBytes, offset, len);\n"
-            "                            out.flush();\n"
-            "                            offset += len;\n"
+            "                        @Override public void onPartialResults(Bundle partialResults) {\n"
+            "                            ArrayList<String> matches = partialResults != null ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                            if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {\n"
+            "                                bestPartial.set(matches.get(0).trim());\n"
+            "                            }\n"
             "                        }\n"
-            "                    } catch (Throwable ignored) {}\n"
-            '                }, "euv-stt-pipe");\n'
-            "                feedThread.setDaemon(true);\n"
-            "                feedThread.start();\n"
-            "            } catch (Throwable t) {\n"
-            '                outcome.set("ERR:Android SpeechRecognizer launch failed: " + t.getMessage());\n'
-            "                if (recognizer != null) { try { recognizer.destroy(); } catch (Throwable ignored) {} }\n"
-            "                if (readPfd != null) { try { readPfd.close(); } catch (Throwable ignored) {} }\n"
-            "                if (writePfd != null) { try { writePfd.close(); } catch (Throwable ignored) {} }\n"
-            "                doneLatch.countDown();\n"
-            "            }\n"
-            "        });\n"
-            "        try { doneLatch.await(15000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
-            "        return outcome.get();\n"
+            "                        @Override public void onEvent(int eventType, Bundle params) {}\n"
+            "                    });\n"
+            "                    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, activeReadPfd);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);\n"
+            "                    activeRec.startListening(intent);\n"
+            "                    Thread feedThread = new Thread(() -> {\n"
+            "                        try { readyLatch.await(800L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
+            "                        try (ParcelFileDescriptor.AutoCloseOutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(activeWritePfd)) {\n"
+            "                            int offset = 0;\n"
+            "                            int chunk = 3200;\n"
+            "                            while (offset < pcmBytes.length) {\n"
+            "                                int len = Math.min(chunk, pcmBytes.length - offset);\n"
+            "                                out.write(pcmBytes, offset, len);\n"
+            "                                out.flush();\n"
+            "                                offset += len;\n"
+            "                            }\n"
+            "                        } catch (Throwable ignored) {}\n"
+            '                    }, "euv-stt-pipe");\n'
+            "                    feedThread.setDaemon(true);\n"
+            "                    feedThread.start();\n"
+            "                } catch (Throwable t) {\n"
+            '                    outcome.set("ERR:Android SpeechRecognizer launch failed: " + t.getMessage());\n'
+            "                    readyLatch.countDown();\n"
+            "                    if (recognizer != null) { try { recognizer.destroy(); } catch (Throwable ignored) {} }\n"
+            "                    if (readPfd != null) { try { readPfd.close(); } catch (Throwable ignored) {} }\n"
+            "                    if (writePfd != null) { try { writePfd.close(); } catch (Throwable ignored) {} }\n"
+            "                    doneLatch.countDown();\n"
+            "                }\n"
+            "            });\n"
+            "            try { doneLatch.await(15000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
+            "            return outcome.get();\n"
+            "        }\n"
             "    }\n\n"
             "    private String runAndroidLiveMicSpeechRecognizerOnce(final String langTag, final boolean preferOnDevice) {\n"
             "        if (!hasRecordAudioPermission()) {\n"
             "            runOnUiThread(this::ensureRecordAudioPermission);\n"
             '            return "ERR:Android RECORD_AUDIO permission not granted";\n'
             "        }\n"
-            "        final AtomicReference<String> outcome = new AtomicReference<>(\"ERR:Android live SpeechRecognizer timed out\");\n"
-            "        final CountDownLatch doneLatch = new CountDownLatch(1);\n"
-            "        runOnUiThread(() -> {\n"
-            "            SpeechRecognizer recognizer = null;\n"
-            "            try {\n"
-            "                if (preferOnDevice && Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
-            "                    recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
-            "                } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
-            "                    recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
-            "                }\n"
-            "                if (recognizer == null) {\n"
-            '                    outcome.set("ERR:Android SpeechRecognizer unavailable on device");\n'
-            "                    doneLatch.countDown();\n"
-            "                    return;\n"
-            "                }\n"
-            "                final SpeechRecognizer activeRec = recognizer;\n"
-            "                final AtomicReference<String> bestPartial = new AtomicReference<>(\"\");\n"
-            "                activeRec.setRecognitionListener(new RecognitionListener() {\n"
-            "                    private void finishWith(String msg) {\n"
-            "                        outcome.set(msg);\n"
-            "                        try { activeRec.destroy(); } catch (Throwable ignored) {}\n"
+            "        synchronized (speechRecognizerLock) {\n"
+            "            final AtomicReference<String> outcome = new AtomicReference<>(\"ERR:Android live SpeechRecognizer timed out\");\n"
+            "            final CountDownLatch doneLatch = new CountDownLatch(1);\n"
+            "            runOnUiThread(() -> {\n"
+            "                SpeechRecognizer recognizer = null;\n"
+            "                try {\n"
+            "                    if (preferOnDevice && Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {\n"
+            "                        recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);\n"
+            "                    } else if (SpeechRecognizer.isRecognitionAvailable(this)) {\n"
+            "                        recognizer = SpeechRecognizer.createSpeechRecognizer(this);\n"
+            "                    }\n"
+            "                    if (recognizer == null) {\n"
+            '                        outcome.set("ERR:Android SpeechRecognizer unavailable on device");\n'
             "                        doneLatch.countDown();\n"
+            "                        return;\n"
             "                    }\n"
-            "                    @Override public void onReadyForSpeech(Bundle params) {}\n"
-            "                    @Override public void onBeginningOfSpeech() {}\n"
-            "                    @Override public void onRmsChanged(float rmsdB) {}\n"
-            "                    @Override public void onBufferReceived(byte[] buffer) {}\n"
-            "                    @Override public void onEndOfSpeech() {}\n"
-            "                    @Override public void onError(int error) {\n"
-            "                        String partial = bestPartial.get();\n"
-            "                        if (partial != null && !partial.trim().isEmpty()) {\n"
-            '                            finishWith("OK:" + partial.trim());\n'
-            "                        } else {\n"
-            '                            finishWith("ERR:Android live SpeechRecognizer error code " + error);\n'
+            "                    final SpeechRecognizer activeRec = recognizer;\n"
+            "                    final AtomicReference<String> bestPartial = new AtomicReference<>(\"\");\n"
+            "                    activeRec.setRecognitionListener(new RecognitionListener() {\n"
+            "                        private void finishWith(String msg) {\n"
+            "                            outcome.set(msg);\n"
+            "                            try { activeRec.destroy(); } catch (Throwable ignored) {}\n"
+            "                            doneLatch.countDown();\n"
             "                        }\n"
-            "                    }\n"
-            "                    @Override public void onResults(Bundle results) {\n"
-            "                        ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
-            "                        String text = (matches != null && !matches.isEmpty()) ? matches.get(0) : bestPartial.get();\n"
-            "                        if (text != null && !text.trim().isEmpty()) {\n"
-            '                            finishWith("OK:" + text.trim());\n'
-            "                        } else {\n"
-            '                            finishWith("OK:");\n'
+            "                        @Override public void onReadyForSpeech(Bundle params) {}\n"
+            "                        @Override public void onBeginningOfSpeech() {}\n"
+            "                        @Override public void onRmsChanged(float rmsdB) {}\n"
+            "                        @Override public void onBufferReceived(byte[] buffer) {}\n"
+            "                        @Override public void onEndOfSpeech() {}\n"
+            "                        @Override public void onError(int error) {\n"
+            "                            String partial = bestPartial.get();\n"
+            "                            if (partial != null && !partial.trim().isEmpty()) {\n"
+            '                                finishWith("OK:" + partial.trim());\n'
+            "                            } else {\n"
+            '                                finishWith("ERR:Android live SpeechRecognizer error code " + error);\n'
+            "                            }\n"
             "                        }\n"
-            "                    }\n"
-            "                    @Override public void onPartialResults(Bundle partialResults) {\n"
-            "                        ArrayList<String> matches = partialResults != null ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
-            "                        if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {\n"
-            "                            bestPartial.set(matches.get(0).trim());\n"
+            "                        @Override public void onResults(Bundle results) {\n"
+            "                            ArrayList<String> matches = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                            String text = (matches != null && !matches.isEmpty()) ? matches.get(0) : bestPartial.get();\n"
+            "                            if (text != null && !text.trim().isEmpty()) {\n"
+            '                                finishWith("OK:" + text.trim());\n'
+            "                            } else {\n"
+            '                                finishWith("OK:");\n'
+            "                            }\n"
             "                        }\n"
-            "                    }\n"
-            "                    @Override public void onEvent(int eventType, Bundle params) {}\n"
-            "                });\n"
-            "                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);\n"
-            "                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);\n"
-            "                activeRec.startListening(intent);\n"
-            "            } catch (Throwable t) {\n"
-            '                outcome.set("ERR:Android live SpeechRecognizer launch failed: " + t.getMessage());\n'
-            "                if (recognizer != null) { try { recognizer.destroy(); } catch (Throwable ignored) {} }\n"
-            "                doneLatch.countDown();\n"
-            "            }\n"
-            "        });\n"
-            "        try { doneLatch.await(10000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
-            "        return outcome.get();\n"
+            "                        @Override public void onPartialResults(Bundle partialResults) {\n"
+            "                            ArrayList<String> matches = partialResults != null ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;\n"
+            "                            if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {\n"
+            "                                bestPartial.set(matches.get(0).trim());\n"
+            "                            }\n"
+            "                        }\n"
+            "                        @Override public void onEvent(int eventType, Bundle params) {}\n"
+            "                    });\n"
+            "                    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag);\n"
+            "                    intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);\n"
+            "                    activeRec.startListening(intent);\n"
+            "                } catch (Throwable t) {\n"
+            '                    outcome.set("ERR:Android live SpeechRecognizer launch failed: " + t.getMessage());\n'
+            "                    if (recognizer != null) { try { recognizer.destroy(); } catch (Throwable ignored) {} }\n"
+            "                    doneLatch.countDown();\n"
+            "                }\n"
+            "            });\n"
+            "            try { doneLatch.await(10000L, TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}\n"
+            "            return outcome.get();\n"
+            "        }\n"
             "    }\n\n"
             "    public byte[] transcribeAndroidAudioFile(String wavPath, String lang) {\n"
             "        if (activityDestroyed || isDestroyed()) {\n"

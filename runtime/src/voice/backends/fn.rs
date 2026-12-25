@@ -462,6 +462,10 @@ fn fallback_stt_after_local_error(
     fallback_api_key: Option<&str>,
     local_err: String,
 ) -> Result<VoiceTranscriptionResult, String> {
+    #[cfg(target_os = "android")]
+    let is_selinux_err: bool = local_err == ERR_VOICE_ANDROID_SELINUX_WX;
+    #[cfg(not(target_os = "android"))]
+    let is_selinux_err: bool = false;
     let mut last_err: String = local_err;
     if let Some(native_res) =
         invoke_native_stt_transcribe_hook(audio_path, config.get_stt_language().as_str())
@@ -477,7 +481,11 @@ fn fallback_stt_after_local_error(
                 ));
             }
             Err(native_err) => {
-                last_err = format!("{last_err}; native STT fallback failed: {native_err}");
+                last_err = if is_selinux_err {
+                    format!("native STT fallback failed: {native_err}")
+                } else {
+                    format!("{last_err}; native STT fallback failed: {native_err}")
+                };
             }
         }
     }
@@ -491,7 +499,11 @@ fn fallback_stt_after_local_error(
             fallback_api_key,
         )
         .map_err(|remote_err: String| {
-            format!("{last_err}; remote STT fallback failed: {remote_err}")
+            if is_selinux_err {
+                format!("remote STT fallback failed: {remote_err}")
+            } else {
+                format!("{last_err}; remote STT fallback failed: {remote_err}")
+            }
         });
     }
     Err(last_err)
@@ -534,7 +546,15 @@ pub(crate) fn transcribe_audio_file_with_fallback(
     };
     match backend {
         SttBackendKind::BuiltInAppleSpeech | SttBackendKind::LocalOnnxModel => {
-            match transcribe_local_onnx(audio_path, &clean, spec.as_ref(), models_dir, started) {
+            match transcribe_local_onnx(
+                audio_path,
+                &clean,
+                spec.as_ref(),
+                models_dir,
+                started,
+                fallback_base_url,
+                fallback_api_key,
+            ) {
                 Ok(res) => Ok(res),
                 Err(onnx_err) => fallback_stt_after_local_error(
                     audio_path,
@@ -547,7 +567,15 @@ pub(crate) fn transcribe_audio_file_with_fallback(
             }
         }
         SttBackendKind::LocalWhisperModel => {
-            match transcribe_local_whisper(audio_path, &clean, spec.as_ref(), models_dir, started) {
+            match transcribe_local_whisper(
+                audio_path,
+                &clean,
+                spec.as_ref(),
+                models_dir,
+                started,
+                fallback_base_url,
+                fallback_api_key,
+            ) {
                 Ok(res) => Ok(res),
                 Err(whisper_err) => fallback_stt_after_local_error(
                     audio_path,
@@ -2297,6 +2325,8 @@ pub(crate) fn resolve_provider_stt_model_fallback(
 /// - `Option<&BuiltInVoiceModelSpec>` - Matched catalog descriptor.
 /// - `&Path` - Root voice models directory.
 /// - `Instant` - Start timestamp for latency reporting.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API base URL.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API key.
 ///
 /// # Returns
 ///
@@ -2308,7 +2338,10 @@ fn transcribe_local_onnx(
     spec: Option<&BuiltInVoiceModelSpec>,
     models_dir: &Path,
     started: Instant,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
 ) -> Result<VoiceTranscriptionResult, String> {
+    let _: (Option<&str>, Option<&str>) = (fallback_base_url, fallback_api_key);
     let model_id: &str = config.get_active_stt_model_id().as_str();
     let model_path: PathBuf = spec
         .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
@@ -2319,8 +2352,14 @@ fn transcribe_local_onnx(
         });
     if !model_path.is_file() {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
-            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
+        if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
+            return transcribe_openai_audio_with_fallback(
+                audio_path,
+                config,
+                started,
+                fallback_base_url,
+                fallback_api_key,
+            );
         }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
@@ -2342,8 +2381,14 @@ fn transcribe_local_onnx(
     }
     let Some(sherpa_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_STT]) else {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
-            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
+        if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
+            return transcribe_openai_audio_with_fallback(
+                audio_path,
+                config,
+                started,
+                fallback_base_url,
+                fallback_api_key,
+            );
         }
         #[cfg(target_os = "android")]
         {
@@ -2374,10 +2419,14 @@ fn transcribe_local_onnx(
         Err(err) => {
             #[cfg(target_os = "android")]
             if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                && !resolve_voice_api_key_with_fallback(config, None).is_empty()
+                && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
             {
                 return transcribe_openai_audio_with_fallback(
-                    audio_path, config, started, None, None,
+                    audio_path,
+                    config,
+                    started,
+                    fallback_base_url,
+                    fallback_api_key,
                 );
             }
             return Err(format_runner_spawn_error(VOICE_CMD_SHERPA_STT, &err));
@@ -2410,6 +2459,8 @@ fn transcribe_local_onnx(
 /// - `Option<&BuiltInVoiceModelSpec>` - Matched catalog entry when available.
 /// - `&Path` - Directory storing downloaded Whisper GGML weights.
 /// - `Instant` - Start timestamp for latency reporting.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API base URL.
+/// - `Option<&str>` - Optional fallback OpenAI-compatible API key.
 ///
 /// # Returns
 ///
@@ -2421,7 +2472,10 @@ fn transcribe_local_whisper(
     spec: Option<&BuiltInVoiceModelSpec>,
     models_dir: &Path,
     started: Instant,
+    fallback_base_url: Option<&str>,
+    fallback_api_key: Option<&str>,
 ) -> Result<VoiceTranscriptionResult, String> {
+    let _: (Option<&str>, Option<&str>) = (fallback_base_url, fallback_api_key);
     let model_id: &str = config.get_active_stt_model_id().as_str();
     let model_path: PathBuf = spec
         .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
@@ -2432,8 +2486,14 @@ fn transcribe_local_whisper(
         });
     if !model_path.is_file() {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
-            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
+        if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
+            return transcribe_openai_audio_with_fallback(
+                audio_path,
+                config,
+                started,
+                fallback_base_url,
+                fallback_api_key,
+            );
         }
         let dl_hint: &str = spec
             .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
@@ -2447,8 +2507,14 @@ fn transcribe_local_whisper(
         resolve_voice_runner_binary(&[VOICE_CMD_WHISPER_CLI, VOICE_CMD_WHISPER_CPP])
     else {
         #[cfg(target_os = "android")]
-        if !resolve_voice_api_key_with_fallback(config, None).is_empty() {
-            return transcribe_openai_audio_with_fallback(audio_path, config, started, None, None);
+        if !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty() {
+            return transcribe_openai_audio_with_fallback(
+                audio_path,
+                config,
+                started,
+                fallback_base_url,
+                fallback_api_key,
+            );
         }
         #[cfg(target_os = "android")]
         {
@@ -2485,10 +2551,14 @@ fn transcribe_local_whisper(
         Err(err) => {
             #[cfg(target_os = "android")]
             if (err.kind() == io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(13))
-                && !resolve_voice_api_key_with_fallback(config, None).is_empty()
+                && !resolve_voice_api_key_with_fallback(config, fallback_api_key).is_empty()
             {
                 return transcribe_openai_audio_with_fallback(
-                    audio_path, config, started, None, None,
+                    audio_path,
+                    config,
+                    started,
+                    fallback_base_url,
+                    fallback_api_key,
                 );
             }
             return Err(format_runner_spawn_error(VOICE_CMD_WHISPER_CLI, &err));

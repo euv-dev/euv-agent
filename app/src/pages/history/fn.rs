@@ -1721,22 +1721,14 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
     let active_id_sig: Signal<String> = state.get_active_thread_id();
     let run_states_sig: Signal<BTreeMap<String, ThreadSidebarRuntime>> =
         state.get_thread_run_states();
-    let run_struct_memo: Memo<BTreeMap<String, (ThreadRunStatus, usize, String)>> =
-        Memo::new(move || {
-            let map: BTreeMap<String, ThreadSidebarRuntime> = run_states_sig.get();
-            map.into_iter()
-                .map(|(tid, rt): (String, ThreadSidebarRuntime)| {
-                    (
-                        tid,
-                        (
-                            rt.get_status(),
-                            rt.get_pending_approval_count(),
-                            rt.get_active_tool_hint().clone(),
-                        ),
-                    )
-                })
-                .collect()
-        });
+    let run_struct_memo: Memo<BTreeMap<String, (ThreadRunStatus, usize)>> = Memo::new(move || {
+        let map: BTreeMap<String, ThreadSidebarRuntime> = run_states_sig.get();
+        map.into_iter()
+            .map(|(tid, rt): (String, ThreadSidebarRuntime)| {
+                (tid, (rt.get_status(), rt.get_pending_approval_count()))
+            })
+            .collect()
+    });
     let thread_meta_memo: Memo<Vec<ThreadSidebarRowMeta>> = Memo::new(move || {
         threads_sig.with_ref(|items: &Vec<AgentConversationThread>| {
             items
@@ -1770,7 +1762,7 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
         let threads: Vec<ThreadSidebarRowMeta> = thread_meta_memo.get();
         let active_id: String = active_id_sig.get();
         let expanded_subtrees: BTreeSet<String> = expanded_subtrees_sig.get();
-        let run_struct: BTreeMap<String, (ThreadRunStatus, usize, String)> = run_struct_memo.get();
+        let run_struct: BTreeMap<String, (ThreadRunStatus, usize)> = run_struct_memo.get();
         let run_states_snap: BTreeMap<String, ThreadSidebarRuntime> =
             run_states_sig.get_untracked();
         let is_multi_select: bool = multi_select_sig.get();
@@ -1891,20 +1883,21 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 let thread_id: String = entry.get_id().clone();
                 let is_selected: bool =
                     is_multi_select && selected_ids.contains(thread_id.as_str());
-                let struct_opt: Option<&(ThreadRunStatus, usize, String)> =
+                let struct_opt: Option<&(ThreadRunStatus, usize)> =
                     run_struct.get(thread_id.as_str());
                 let status: ThreadRunStatus = struct_opt
-                    .map(|(st, _, _): &(ThreadRunStatus, usize, String)| *st)
+                    .map(|(st, _): &(ThreadRunStatus, usize)| *st)
                     .unwrap_or_else(|| entry.get_last_run_status());
                 let elapsed_secs: u64 = run_states_snap
                     .get(thread_id.as_str())
                     .map(|rt: &ThreadSidebarRuntime| rt.get_elapsed_secs())
                     .unwrap_or_else(|| entry.get_last_run_duration_secs());
                 let pending_approvals: usize = struct_opt
-                    .map(|(_, pending, _): &(ThreadRunStatus, usize, String)| *pending)
+                    .map(|(_, pending): &(ThreadRunStatus, usize)| *pending)
                     .unwrap_or(0);
-                let active_hint: &str = struct_opt
-                    .map(|(_, _, hint): &(ThreadRunStatus, usize, String)| hint.as_str())
+                let active_hint: &str = run_states_snap
+                    .get(thread_id.as_str())
+                    .map(|rt: &ThreadSidebarRuntime| rt.get_active_tool_hint().as_str())
                     .unwrap_or("");
                 let is_approval: bool = status == ThreadRunStatus::AwaitingApproval;
                 let (row_bg, row_border, hover_bg, row_eff_bg): (Color, Border, Color, Color) =
@@ -2238,34 +2231,28 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                     let msg_count_tick: usize = entry.get_message_count();
                     let updated_at_tick: String = entry.get_updated_at().clone();
                     let tid_tick: String = thread_id.clone();
-                    let last_elapsed_seen: Cell<u64> = Cell::new(elapsed_secs);
+                    let last_seen: RefCell<(u64, String)> =
+                        RefCell::new((elapsed_secs, active_hint.to_string()));
                     let ctx_tick: Context = Context::current();
                     let sc_tick: SceneHandle = ctx_tick.get_scene().clone();
                     let run_tick_scope = move |_: Scope| -> Effect {
                         let tick_eff = move || {
-                            let next_secs_opt: Option<u64> = run_states_sig
+                            let next_pair_opt: Option<(u64, String)> = run_states_sig
                                 .with(|map: &BTreeMap<String, ThreadSidebarRuntime>| {
-                                    map.get(tid_tick.as_str())
-                                        .map(|rt: &ThreadSidebarRuntime| rt.get_elapsed_secs())
+                                    map.get(tid_tick.as_str()).map(|rt: &ThreadSidebarRuntime| {
+                                        (rt.get_elapsed_secs(), rt.get_active_tool_hint().clone())
+                                    })
                                 })
                                 .flatten();
-                            let Some(next_secs) = next_secs_opt else {
+                            let Some((next_secs, next_hint)) = next_pair_opt else {
                                 return;
                             };
-                            if last_elapsed_seen.replace(next_secs) == next_secs {
-                                return;
+                            if let Ok(mut prev_slot) = last_seen.try_borrow_mut() {
+                                if prev_slot.0 == next_secs && prev_slot.1 == next_hint {
+                                    return;
+                                }
+                                *prev_slot = (next_secs, next_hint.clone());
                             }
-                            let next_hint: String = run_states_sig
-                                .try_with_ref_untracked(
-                                    |map: &BTreeMap<String, ThreadSidebarRuntime>| {
-                                        map.get(tid_tick.as_str())
-                                            .map(|rt: &ThreadSidebarRuntime| {
-                                                rt.get_active_tool_hint().clone()
-                                            })
-                                            .unwrap_or_default()
-                                    },
-                                )
-                                .unwrap_or_default();
                             let (_, next_meta, _): (Option<NodeId>, String, String) =
                                 build_thread_status_decoration(
                                     msg_count_tick,

@@ -30,17 +30,27 @@ pub(crate) fn default_code_viewer_width_px() -> f32 {
     DEFAULT_CODE_VIEWER_WIDTH_PX
 }
 
-/// Returns the default maximum concurrent sub-agent count for serde deserialization.
+/// Returns the default maximum concurrent sub-agent count (`8`) for serde deserialization.
 ///
 /// # Returns
 ///
-/// - `usize` - Default maximum concurrent sub-agent count (`6`).
+/// - `usize` - Default maximum concurrent sub-agent count (`8`).
 #[must_use]
 pub(crate) fn default_max_subagents() -> usize {
     DEFAULT_MAX_SUBAGENTS
 }
 
-/// Returns the default compaction keep-ratio percentage (`20%`) for serde deserialization.
+/// Returns the default maximum iterative tool call count (`1_024_000`) for serde deserialization.
+///
+/// # Returns
+///
+/// - `usize` - Default maximum tool calls per turn.
+#[must_use]
+pub(crate) fn default_max_tool_calls() -> usize {
+    DEFAULT_MAX_TOOL_CALLS
+}
+
+/// Returns the default compaction keep-ratio percentage (`10%`) for serde deserialization.
 ///
 /// # Returns
 ///

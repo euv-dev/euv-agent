@@ -431,7 +431,7 @@ fn wave9_pre_turn_and_three_message_overflow_compaction() {
     let _: &mut UserPreferences = prefs
         .set_auto_compact_enabled(true)
         .set_auto_compact_threshold_pct(70)
-        .set_auto_compact_keep_recent_turns(6);
+        .set_auto_compact_keep_ratio_pct(10);
     state.update_preferences(prefs);
     let huge_body: String = "overflow diagnostics message body token load ".repeat(220);
     let three_msgs: Vec<ChatMessageData> = vec![

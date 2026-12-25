@@ -193,6 +193,7 @@ pub(crate) fn wire_agent_guest_hot_swap(app: &mut App, state: &AgentClientState)
     app.enable_guest_hot_swap(Rc::clone(state.get_guest_hot_swap()));
     let state_snap: AgentClientState = state.clone();
     let state_restore: AgentClientState = state.clone();
+    let state_upd: AgentClientState = state.clone();
     app.set_native_state_hooks(
         Rc::new(move || -> GuestSwapEnvelope { state_snap.snapshot_hot_swap_envelope() }),
         Rc::new(
@@ -201,6 +202,24 @@ pub(crate) fn wire_agent_guest_hot_swap(app: &mut App, state: &AgentClientState)
             },
         ),
     );
+    app.set_guest_updater_command_handler(Some(Rc::new(
+        move |cmd: GuestUpdaterCommand| match cmd {
+            GuestUpdaterCommand::CheckRelease => state_upd.start_release_update_check(),
+            GuestUpdaterCommand::DownloadRelease { kind } => {
+                state_upd.start_release_download(kind);
+            }
+            GuestUpdaterCommand::CancelReleaseDownload => state_upd.cancel_release_download(),
+            GuestUpdaterCommand::InstallReadyRelease => state_upd.install_ready_release(),
+            GuestUpdaterCommand::RollbackWasm => state_upd.rollback_release_app_wasm(),
+            GuestUpdaterCommand::RestoreBuiltin => state_upd.restore_release_app_wasm(),
+            GuestUpdaterCommand::SwitchVersion { .. }
+            | GuestUpdaterCommand::ConnectProxy { .. }
+            | GuestUpdaterCommand::DisconnectProxy
+            | GuestUpdaterCommand::PullProxy => {}
+        },
+    )));
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    app.set_guest_http_handler(Some(Arc::new(HttpRetryPolicy::stream_get)));
 }
 
 /// Builds an `euv` [`App`] and [`AgentClientState`] emulating an explicit Desktop or Mobile [`PlatformKind`] from `spec`.
@@ -3014,6 +3033,7 @@ fn web_agent_tick_and_present(dt_secs: f32, force_present: bool) -> bool {
         let has_render_work: bool = app.has_active_animations()
             || app.has_active_scroll_motion()
             || app.has_dirty_scene()
+            || app.has_pending_work()
             || app.get_idle_badge_paint_pending();
         let dirty: bool = WEB_AGENT_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
             || Context::is_frame_needed();

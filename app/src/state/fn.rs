@@ -774,13 +774,22 @@ pub(crate) fn build_llm_history_from_messages(
     let mut llm_history: Vec<LlmChatMessage> = Vec::with_capacity(messages.len().saturating_add(1));
     for msg in messages.iter() {
         let trimmed: &str = msg.get_content().trim();
-        if trimmed.is_empty() {
+        let has_attachments: bool = !msg.get_attachments().is_empty();
+        if trimmed.is_empty() && !has_attachments {
             continue;
         }
         let next_pair: Option<(LlmMessageRole, String)> = match msg.get_role() {
             ChatRole::User => {
                 if trimmed.starts_with('/') {
                     None
+                } else if trimmed.is_empty() && has_attachments {
+                    let names: String = msg
+                        .get_attachments()
+                        .iter()
+                        .map(|a: &ChatAttachment| a.get_name().as_str())
+                        .collect::<Vec<&str>>()
+                        .join(", ");
+                    Some((LlmMessageRole::User, format!("[Attached files: {names}]")))
                 } else {
                     Some((LlmMessageRole::User, msg.get_content().clone()))
                 }
@@ -2079,15 +2088,22 @@ pub(crate) fn read_attachment_from_path(path: &Path) -> Result<LlmMediaAttachmen
                 String::new(),
             ));
         }
-        if raw_bytes.len() > MAX_ATTACHMENT_TEXT_BYTES {
-            let base: &str = t(loc, I18N_KEY_STATE_ERR_ATTACH_TOO_LARGE);
-            return Err(format!(
-                "{base} ({} / {})",
+        let text_extract: String = if raw_bytes.len() > MAX_ATTACHMENT_TEXT_BYTES {
+            let mut end: usize = MAX_ATTACHMENT_TEXT_BYTES;
+            while end > 0 && (raw_bytes[end] & 0b1100_0000) == 0b1000_0000 {
+                end -= 1;
+            }
+            let head: String = String::from_utf8_lossy(&raw_bytes[..end]).into_owned();
+            format!(
+                "[File: {} ({} bytes; showing first {} bytes — use read_file for remaining lines)]\n{}",
+                path.display(),
                 raw_bytes.len(),
-                MAX_ATTACHMENT_TEXT_BYTES
-            ));
-        }
-        let text_extract: String = String::from_utf8_lossy(&raw_bytes).into_owned();
+                end,
+                head
+            )
+        } else {
+            String::from_utf8_lossy(&raw_bytes).into_owned()
+        };
         Ok(LlmMediaAttachment::new(
             mime_type.to_string(),
             filename,
@@ -3250,7 +3266,12 @@ pub(crate) fn process_voice_call_pcm_frame(
     if vad.get_is_speech() || !utterance_pcm.is_empty() {
         utterance_pcm.extend_from_slice(frame);
     }
-    let ready_for_spec: bool = vad.get_is_speech()
+    #[cfg(target_os = "android")]
+    let allow_speculative_stt: bool = false;
+    #[cfg(not(target_os = "android"))]
+    let allow_speculative_stt: bool = true;
+    let ready_for_spec: bool = allow_speculative_stt
+        && vad.get_is_speech()
         && !vad.get_utterance_ended()
         && utterance_pcm.len() >= VOICE_CALL_SPECULATIVE_MIN_SAMPLES
         && utterance_pcm.len().saturating_sub(counters.1) >= VOICE_CALL_SPECULATIVE_STEP_SAMPLES;

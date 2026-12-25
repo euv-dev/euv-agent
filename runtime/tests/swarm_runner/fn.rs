@@ -484,7 +484,7 @@ fn async_subagent_scheduler_drops_with_weak_lookup_and_shares_runtime() {
 
 #[test]
 fn subagent_pairing_preset_inversion_regime_snapshot_guard_and_telemetry() {
-    assert_eq!(SUBAGENT_MAX_CONCURRENT, 20);
+    assert_eq!(SUBAGENT_MAX_CONCURRENT, 32);
     let mut store: SubAgentConfigStore = SubAgentConfigStore::default();
     let _: &mut SubAgentConfigStore = store
         .set_max_concurrent_agents(99)

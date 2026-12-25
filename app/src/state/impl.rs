@@ -2490,9 +2490,7 @@ impl AgentClientState {
             } else {
                 false
             };
-        if target.is_remote() {
-            self.refresh_workspace_tree();
-        } else if prev_target != target || ws_changed {
+        if target.is_remote() || prev_target != target || ws_changed {
             self.refresh_workspace_tree_async();
         }
         self.persist_threads_store_debounced();
@@ -5254,13 +5252,23 @@ impl AgentClientState {
         text_parts: (String, String, String),
         rich_parts: CancelledRunRichParts,
     ) {
-        let (streaming_author, streaming_text, streaming_reasoning): (String, String, String) =
+        let (streaming_author, raw_streaming_text, streaming_reasoning): (String, String, String) =
             text_parts;
-        let (live_call_records, streaming_dynamic_blocks, live_timeline): (
+        let streaming_text: String = SwarmBoardEngine::strip_sentinel_markers(&raw_streaming_text);
+        let (live_call_records, streaming_dynamic_blocks, raw_live_timeline): (
             Vec<AgentCallRecord>,
             Vec<DynamicUiBlock>,
             Vec<ChatTimelineSegment>,
         ) = rich_parts;
+        let live_timeline: Vec<ChatTimelineSegment> = raw_live_timeline
+            .into_iter()
+            .map(|seg: ChatTimelineSegment| match seg {
+                ChatTimelineSegment::Text { markdown } => ChatTimelineSegment::Text {
+                    markdown: SwarmBoardEngine::strip_sentinel_markers(markdown.as_str()),
+                },
+                other => other,
+            })
+            .collect();
         let has_text: bool =
             !streaming_text.trim().is_empty() || !streaming_reasoning.trim().is_empty();
         let has_calls_or_blocks: bool =
@@ -6630,6 +6638,8 @@ impl AgentClientState {
                 if !is_remote_turn && turn.get_tool_calls_executed() > 0 {
                     let _: bool = self.poll_live_config_hot_reload();
                 }
+                let directive_source: String = body.clone();
+                let clean_body: String = SwarmBoardEngine::strip_sentinel_markers(&body);
                 if voice_call_bound
                     && let Some(ctrl) = self.voice_call_controller_for_thread(&thread_id)
                 {
@@ -6638,7 +6648,7 @@ impl AgentClientState {
                     #[cfg(target_arch = "wasm32")]
                     if self.get_voice_call_speaker_enabled().get_untracked() {
                         let spoken_reply: String =
-                            VoiceEngineHandle::prepare_spoken_response_text(&body);
+                            VoiceEngineHandle::prepare_spoken_response_text(&clean_body);
                         if !spoken_reply.is_empty() {
                             self.speak_text_now(&spoken_reply);
                         }
@@ -6654,7 +6664,7 @@ impl AgentClientState {
                         .get_auto_speak_replies()
                 {
                     let cleaned_auto: String =
-                        VoiceEngineHandle::prepare_spoken_response_text(&body);
+                        VoiceEngineHandle::prepare_spoken_response_text(&clean_body);
                     if cleaned_auto.is_empty() {
                         None
                     } else {
@@ -6663,10 +6673,9 @@ impl AgentClientState {
                 } else {
                     None
                 };
-                let directive_source: String = body.clone();
                 if is_foreground {
                     let parsed_fenced: ParsedAiResponse =
-                        DynamicUiBlock::parse_ai_response_segments(&body);
+                        DynamicUiBlock::parse_ai_response_segments(&clean_body);
                     for seg in parsed_fenced.get_segments().iter() {
                         if let ParsedResponseSegment::UiBlock(blk) = seg
                             && !extra_blocks.contains(blk)
@@ -6680,7 +6689,7 @@ impl AgentClientState {
                     &thread_id,
                     ChatRole::Assistant,
                     &author,
-                    (body.clone(), final_reasoning.clone()),
+                    (clean_body.clone(), final_reasoning.clone()),
                     extra_blocks,
                     Some(usage_label),
                 );
@@ -6691,9 +6700,18 @@ impl AgentClientState {
                 );
                 let persisted_blocks: Vec<DynamicUiBlock> =
                     self.message_blocks_for_thread(&thread_id, &turn_msg_id);
+                let clean_live_timeline: Vec<ChatTimelineSegment> = live_timeline
+                    .into_iter()
+                    .map(|seg: ChatTimelineSegment| match seg {
+                        ChatTimelineSegment::Text { markdown } => ChatTimelineSegment::Text {
+                            markdown: SwarmBoardEngine::strip_sentinel_markers(markdown.as_str()),
+                        },
+                        other => other,
+                    })
+                    .collect();
                 let final_timeline: Vec<ChatTimelineSegment> = reconcile_final_timeline(
-                    live_timeline,
-                    (&body, &final_reasoning),
+                    clean_live_timeline,
+                    (&clean_body, &final_reasoning),
                     turn.get_call_records(),
                     &mounted_dynamic_blocks,
                     &persisted_blocks,
@@ -7279,7 +7297,6 @@ impl AgentClientState {
     /// - `bool` - `true` when older turns were compacted or oversized bodies were trimmed.
     fn compact_active_conversation_inner(&self, trigger_label: &str) -> bool {
         let prefs: UserPreferences = self.get_user_preferences().get_untracked().sanitized();
-        let keep_recent: usize = prefs.get_auto_compact_keep_recent_turns();
         let keep_ratio_pct: u8 = prefs.get_auto_compact_keep_ratio_pct();
         let threshold: u8 = prefs.get_auto_compact_threshold_pct();
         let has_pending_refresh: bool = self
@@ -7299,11 +7316,21 @@ impl AgentClientState {
         let cur_occ: u8 = self.context_occupancy_pct();
         let is_overflowing: bool = cur_occ >= threshold || cur_occ >= COMPACT_OVERFLOW_PROTECT_PCT;
         let ctx_limit: u64 = self.active_context_window_tokens().max(1);
-        let keep_token_budget: u64 = ctx_limit
+        let before_tokens: u64 = msgs
+            .iter()
+            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+            .sum::<u64>();
+        let window_keep_budget: u64 = ctx_limit
             .saturating_mul(u64::from(keep_ratio_pct))
             .checked_div(100)
-            .unwrap_or(ctx_limit / 5)
+            .unwrap_or(ctx_limit / 10)
             .max(1);
+        let history_keep_budget: u64 = before_tokens
+            .saturating_mul(u64::from(keep_ratio_pct))
+            .checked_div(100)
+            .unwrap_or(before_tokens / 10)
+            .max(1);
+        let keep_token_budget: u64 = window_keep_budget.min(history_keep_budget).max(1);
         let per_msg_char_budget: usize = ((ctx_limit.saturating_mul(2))
             .checked_div((msgs.len() as u64).max(2))
             .unwrap_or(2_048))
@@ -7320,16 +7347,16 @@ impl AgentClientState {
             ratio_acc_tokens = ratio_acc_tokens.saturating_add(tok);
             ratio_fit_turns += 1;
         }
-        let mut effective_keep: usize =
-            keep_recent.min(ratio_fit_turns.max(COMPACT_MIN_KEEP_TURNS));
+        let mut effective_keep: usize = ratio_fit_turns.max(COMPACT_MIN_KEEP_TURNS);
         if msgs.len() <= effective_keep && is_overflowing {
             effective_keep = COMPACT_MIN_KEEP_TURNS.min(msgs.len().saturating_sub(1));
         }
-        let before_tokens: u64 = msgs
-            .iter()
-            .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
-            .sum::<u64>();
-        if msgs.len() <= effective_keep || effective_keep == 0 {
+        let only_existing_summary: bool = msgs.len().saturating_sub(effective_keep) == 1
+            && msgs
+                .first()
+                .is_some_and(|m: &ChatMessageData| m.get_content().contains(COMPACT_HEADER_MARKER));
+        let no_older_turns: bool = msgs.len() <= effective_keep || effective_keep == 0;
+        if no_older_turns || only_existing_summary {
             if !is_overflowing && trigger_label != COMPACT_TRIGGER_MANUAL && !is_refresh_trigger {
                 if has_pending_refresh {
                     let _: u64 = self.flush_active_thread_prompt_epoch(trigger_label);
@@ -7826,6 +7853,35 @@ impl AgentClientState {
         let _: &mut ChatMessageData = msg.set_token_usage(usage_text);
         let has_reasoning: bool = !reasoning_content.trim().is_empty();
         let active_id: String = self.get_active_thread_id().get_untracked();
+        if role == ChatRole::User && thread_id == active_id.as_str() {
+            let staged_chips: Vec<ChatAttachment> = self
+                .get_pending_attachments()
+                .try_with_ref_untracked(|atts: &Vec<LlmMediaAttachment>| {
+                    atts.iter()
+                        .map(|att: &LlmMediaAttachment| {
+                            let approx_bytes: usize = if att.is_image() {
+                                (att.get_base64_data().len() * 3) / 4
+                            } else {
+                                att.get_text_extract().len()
+                            };
+                            let size_label: String = if approx_bytes >= 1024 {
+                                format!("{} KB", approx_bytes.div_ceil(1024))
+                            } else {
+                                format!("{approx_bytes} B")
+                            };
+                            ChatAttachment::new(
+                                att.get_filename().clone(),
+                                att.get_mime_type().clone(),
+                                size_label,
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !staged_chips.is_empty() {
+                let _: &mut ChatMessageData = msg.set_attachments(staged_chips);
+            }
+        }
         if thread_id == active_id.as_str() {
             if !turn_blocks.is_empty() {
                 let mut blocks: Vec<DynamicUiBlock> = self.get_dynamic_blocks().get_untracked();
@@ -9548,10 +9604,14 @@ impl AgentClientState {
             }
             _ => {}
         }
-        let ws_root: PathBuf = self.get_engine().workspace_root();
-        let statuses: BTreeMap<String, VscodeGitStatus> =
-            Self::read_workspace_git_statuses(&ws_root);
-        let _: bool = self.get_git_statuses().set(statuses);
+        if self.get_active_thread_target().get_untracked().is_remote() {
+            let _: bool = self.get_git_statuses().set(BTreeMap::new());
+        } else {
+            let ws_root: PathBuf = self.get_engine().workspace_root();
+            let statuses: BTreeMap<String, VscodeGitStatus> =
+                Self::read_workspace_git_statuses(&ws_root);
+            let _: bool = self.get_git_statuses().set(statuses);
+        }
     }
 
     /// Launches a non-blocking background refresh of the workspace directory tree and Git statuses so switching between Remote Control and Local sessions never stalls the UI thread.
@@ -9671,6 +9731,10 @@ impl AgentClientState {
                     && self.get_engine().workspace_root() != payload.workspace_root)
             {
                 return false;
+            }
+            if let ThreadExecutionTarget::RemotePc { ref pc_id, .. } = payload.execution_target {
+                let reachable: bool = payload.tree.is_some() && payload.error_message.is_none();
+                self.set_remote_peer_online(pc_id.as_str(), reachable);
             }
             if let Some(tree) = payload.tree {
                 let expanded: BTreeSet<String> = collect_default_expanded_dirs(&tree);
@@ -11288,10 +11352,18 @@ impl AgentClientState {
     /// - `&str` - Raw input string from the chat composer or command palette.
     pub fn submit_user_input(&self, raw: &str) {
         let trimmed: &str = raw.trim();
-        if trimmed.is_empty() {
+        let has_pending_attachments: bool = !self
+            .get_pending_attachments()
+            .try_with_ref_untracked(Vec::is_empty)
+            .unwrap_or(true);
+        if trimmed.is_empty() && !has_pending_attachments {
             return;
         }
         let _: bool = self.get_composer_draft().set(String::new());
+        if trimmed.is_empty() {
+            self.dispatch_plain_or_queued_prompt("");
+            return;
+        }
         let batch: Vec<String> = AgentCommand::split_batch(trimmed);
         for item in batch {
             self.submit_single_input_item(item.as_str());
@@ -11516,11 +11588,26 @@ impl AgentClientState {
                             self.active_locale_untracked(),
                             I18N_KEY_STATE_INTERRUPTED_SUFFIX,
                         );
-                        let interrupted_body: String = if partial_stream.trim().is_empty() {
+                        let clean_partial_stream: String =
+                            SwarmBoardEngine::strip_sentinel_markers(&partial_stream);
+                        let interrupted_body: String = if clean_partial_stream.trim().is_empty() {
                             String::new()
                         } else {
-                            format!("{partial_stream}{interrupted_suffix}")
+                            format!("{clean_partial_stream}{interrupted_suffix}")
                         };
+                        partial_timeline = partial_timeline
+                            .into_iter()
+                            .map(|seg: ChatTimelineSegment| match seg {
+                                ChatTimelineSegment::Text { markdown } => {
+                                    ChatTimelineSegment::Text {
+                                        markdown: SwarmBoardEngine::strip_sentinel_markers(
+                                            markdown.as_str(),
+                                        ),
+                                    }
+                                }
+                                other => other,
+                            })
+                            .collect();
                         if !interrupted_body.is_empty() {
                             push_timeline_text_delta(&mut partial_timeline, interrupted_suffix);
                         }
@@ -12810,6 +12897,9 @@ impl AgentClientState {
             );
             let bg_occupancy: u8 = self.context_occupancy_pct();
             let bg_threshold: u8 = prefs_snap.sanitized().get_auto_compact_threshold_pct();
+            let bg_max_tool_calls: usize = prefs_snap.sanitized().get_max_tool_calls();
+            let mut bg_turn_limits: SubAgentTurnLimits = SubAgentTurnLimits::default();
+            let _: &mut SubAgentTurnLimits = bg_turn_limits.set_max_tool_rounds(bg_max_tool_calls);
             let bg_prompt_snapshot: Option<FrozenPromptSnapshot> =
                 match self.thread_prompt_snapshot(thread_id) {
                     Some(mut snap) => {
@@ -12833,7 +12923,7 @@ impl AgentClientState {
             let _: JoinHandle<()> = spawn(move || {
                 let tx_stream: Sender<LlmStreamEvent> = tx.clone();
                 let res: LlmTurnOutcome = run_guarded_llm_worker(move || {
-                    ProviderStepResponse::run_agent_turn_streaming_with_snapshot(
+                    ProviderStepResponse::run_agent_turn_streaming_with_limits(
                         &bg_engine,
                         &profile,
                         &llm_history,
@@ -12849,7 +12939,7 @@ impl AgentClientState {
                             bg_occupancy,
                             bg_threshold,
                         ),
-                        bg_prompt_snapshot.as_ref(),
+                        (bg_prompt_snapshot.as_ref(), Some(&bg_turn_limits)),
                         (
                             &cancel_flag,
                             move |ev: LlmStreamEvent| {
@@ -18670,7 +18760,7 @@ impl AgentClientState {
             return;
         }
         if subcmd.eq_ignore_ascii_case(COMPACT_SUBCMD_KEEP) {
-            let Some(parsed) = value_arg.and_then(|v: &str| v.parse::<usize>().ok()) else {
+            let Some(parsed) = value_arg.and_then(|v: &str| v.parse::<u8>().ok()) else {
                 self.push_chat_turn(
                     ChatRole::Assistant,
                     CHAT_AUTHOR_CLIENT,
@@ -18680,17 +18770,17 @@ impl AgentClientState {
                 return;
             };
             let mut prefs: UserPreferences = self.get_user_preferences().get_untracked();
-            let _: &mut UserPreferences = prefs.set_auto_compact_keep_recent_turns(parsed);
+            let _: &mut UserPreferences = prefs.set_auto_compact_keep_ratio_pct(parsed);
             self.update_preferences(prefs);
-            let effective: usize = self
+            let effective: u8 = self
                 .get_user_preferences()
                 .get_untracked()
-                .get_auto_compact_keep_recent_turns();
+                .get_auto_compact_keep_ratio_pct();
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
                 format!(
-                    "Compaction recent-turn retention set to **{effective}** turn(s) (saved to `config.json`)."
+                    "Compaction verbatim keep ratio set to **{effective}%** (saved to `config.json`)."
                 ),
                 Vec::new(),
             );
@@ -18779,7 +18869,7 @@ impl AgentClientState {
             let occ_str: String = occ.to_string();
             let win_str: String = Self::format_compact_tokens(win);
             let thresh_str: String = prefs.get_auto_compact_threshold_pct().to_string();
-            let keep_str: String = prefs.get_auto_compact_keep_recent_turns().to_string();
+            let keep_str: String = format!("{}%", prefs.get_auto_compact_keep_ratio_pct());
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
@@ -18809,12 +18899,12 @@ impl AgentClientState {
                 .get_status_banner()
                 .set_if_changed(format!("{done_msg} ({occ}%)"));
         } else {
-            let keep: usize = self
+            let keep_ratio: u8 = self
                 .get_user_preferences()
                 .get_untracked()
                 .sanitized()
-                .get_auto_compact_keep_recent_turns();
-            let keep_str: String = keep.to_string();
+                .get_auto_compact_keep_ratio_pct();
+            let keep_str: String = format!("{keep_ratio}%");
             self.push_chat_turn(
                 ChatRole::Assistant,
                 CHAT_AUTHOR_CLIENT,
@@ -22543,6 +22633,60 @@ impl AgentClientState {
         let _: (&str, VoiceCallController) = (thread_id, controller);
     }
 
+    /// Runs the native OS live speech-recognition capture loop for platforms where raw PCM capture into local CLI runners is unavailable.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VoiceEngineHandle` - Shared voice engine handle invoking the native live STT hook.
+    /// - `&VoiceCallController` - Active voice call state controller used to pause listening while muted, thinking, or speaking.
+    /// - `&Arc<AtomicBool>` - Cooperative cancellation flag stopping the capture loop.
+    /// - `&Sender<Result<String, String>>` - Utterance channel receiving recognized transcripts or surfaced recognizer errors.
+    /// - `u64` - Base polling backoff duration in milliseconds while paused or idle.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn run_native_live_stt_capture_loop(
+        spec_engine: &VoiceEngineHandle,
+        controller: &VoiceCallController,
+        stop_flag: &Arc<AtomicBool>,
+        tx: &Sender<Result<String, String>>,
+        poll_delay_ms: u64,
+    ) {
+        let mut consecutive_errs: u32 = 0;
+        let pause_ms: u64 = poll_delay_ms.max(1);
+        let err_ms: u64 = pause_ms.saturating_mul(3);
+        while !stop_flag.load(Ordering::Acquire) {
+            let snap: VoiceCallSnapshot = controller.snapshot();
+            let call_paused: bool = snap.get_muted()
+                || snap.get_state() == VoiceCallState::Speaking
+                || snap.get_state() == VoiceCallState::Thinking;
+            if call_paused {
+                sleep(Duration::from_millis(pause_ms));
+                continue;
+            }
+            match spec_engine.listen_native_stt_turn() {
+                Ok(text) => {
+                    consecutive_errs = 0;
+                    let clean: String = text.trim().to_string();
+                    if !clean.is_empty() {
+                        if tx.send(Ok(clean)).is_err() {
+                            return;
+                        }
+                    } else {
+                        sleep(Duration::from_millis(pause_ms));
+                    }
+                }
+                Err(stt_err) => {
+                    consecutive_errs = consecutive_errs.saturating_add(1);
+                    let emit_err: bool =
+                        consecutive_errs == 1 || consecutive_errs.is_multiple_of(8);
+                    if emit_err && tx.send(Err(stt_err)).is_err() {
+                        return;
+                    }
+                    sleep(Duration::from_millis(err_ms));
+                }
+            }
+        }
+    }
+
     /// Spawns a zero-buffering cross-platform open-source `ffmpeg` 16 kHz mono PCM capture thread bound strictly to `thread_id`.
     ///
     /// # Arguments
@@ -22572,6 +22716,16 @@ impl AgentClientState {
             let mut utterance_pcm: Vec<i16> = Vec::new();
             let mut counters: (u64, usize) = (0, 0);
             let spec_in_flight: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            if spec_engine.prefers_native_live_stt() {
+                Self::run_native_live_stt_capture_loop(
+                    &spec_engine,
+                    &controller,
+                    &stop_flag,
+                    &tx,
+                    120,
+                );
+                return;
+            }
             if VoiceEngineHandle::has_native_mic_pcm_hook() {
                 let mut reconnects: u8 = 0;
                 while !stop_flag.load(Ordering::Acquire) {
@@ -22799,6 +22953,7 @@ impl AgentClientState {
         let call_changed: bool = self.poll_voice_call();
         let subagent_changed: bool = self.poll_async_subagents();
         let vision_changed: bool = self.poll_live_vision_capture();
+        let tree_changed: bool = self.poll_async_workspace_tree_refresh();
         let updater_changed: bool = self.poll_release_updater();
         deferred_changed
             || control_changed
@@ -22810,6 +22965,7 @@ impl AgentClientState {
             || call_changed
             || subagent_changed
             || vision_changed
+            || tree_changed
             || updater_changed
     }
 
@@ -23103,19 +23259,30 @@ impl AgentClientState {
 
     /// Starts an asynchronous GitHub Releases check for a newer application version.
     pub fn start_release_update_check(&self) {
-        Self::install_release_update_http_handler();
-        let Self {
-            release_updater, ..
-        } = self;
-        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
-            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                let _: bool = ctrl.start_check();
-                ctrl.snapshot()
-            },
-        );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::CheckRelease);
             Context::notify_frame_needed();
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            Self::install_release_update_http_handler();
+            let Self {
+                release_updater, ..
+            } = self;
+            let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
+                .try_borrow_mut()
+                .ok()
+                .map(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.start_check();
+                    ctrl.snapshot()
+                });
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+                Context::notify_frame_needed();
+            }
         }
     }
 
@@ -23125,53 +23292,89 @@ impl AgentClientState {
     ///
     /// - `ReleaseUpdateKind` - Artifact kind to download.
     pub fn start_release_download(&self, kind: ReleaseUpdateKind) {
-        Self::install_release_update_http_handler();
-        let Self {
-            release_updater, ..
-        } = self;
-        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
-            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                let _: bool = ctrl.start_download(kind);
-                ctrl.snapshot()
-            },
-        );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::DownloadRelease {
+                    kind,
+                });
             Context::notify_frame_needed();
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            Self::install_release_update_http_handler();
+            let Self {
+                release_updater, ..
+            } = self;
+            let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
+                .try_borrow_mut()
+                .ok()
+                .map(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.start_download(kind);
+                    ctrl.snapshot()
+                });
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+                Context::notify_frame_needed();
+            }
         }
     }
 
     /// Cancels any active release check or download and clears its OS progress notification.
     pub fn cancel_release_download(&self) {
-        let Self {
-            release_updater, ..
-        } = self;
-        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
-            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                let _: bool = ctrl.cancel();
-                ctrl.snapshot()
-            },
-        );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool = GuestSdkHost::host_send_updater_command(
+                &GuestUpdaterCommand::CancelReleaseDownload,
+            );
             Context::notify_frame_needed();
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let Self {
+                release_updater, ..
+            } = self;
+            let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
+                .try_borrow_mut()
+                .ok()
+                .map(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.cancel();
+                    ctrl.snapshot()
+                });
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+                Context::notify_frame_needed();
+            }
         }
     }
 
     /// Launches the OS installer for a downloaded and verified `ReadyToInstall` package.
     pub fn install_ready_release(&self) {
-        let Self {
-            release_updater, ..
-        } = self;
-        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
-            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                let _: bool = ctrl.install_ready_package();
-                ctrl.snapshot()
-            },
-        );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::InstallReadyRelease);
             Context::notify_frame_needed();
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let Self {
+                release_updater, ..
+            } = self;
+            let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
+                .try_borrow_mut()
+                .ok()
+                .map(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.install_ready_package();
+                    ctrl.snapshot()
+                });
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+                Context::notify_frame_needed();
+            }
         }
     }
 
@@ -23269,43 +23472,65 @@ impl AgentClientState {
 
     /// Rolls back an active Full-App Dynamic WASM release to the previous warm last-known-good module (or built-in native when no LKG remains).
     pub fn rollback_release_app_wasm(&self) {
-        let Self {
-            release_updater, ..
-        } = self;
-        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
-            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                let _: Option<ReleaseUpdateSnapshot> = ctrl.rollback_app_wasm();
-                ctrl.snapshot()
-            },
-        );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RollbackWasm);
             Context::notify_frame_needed();
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let Self {
+                release_updater, ..
+            } = self;
+            let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
+                .try_borrow_mut()
+                .ok()
+                .map(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: Option<ReleaseUpdateSnapshot> = ctrl.rollback_app_wasm();
+                    ctrl.snapshot()
+                });
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+                Context::notify_frame_needed();
+            }
         }
     }
 
     /// Shuts down any active or staged Full-App `.wasm` and partial dynamic `.wasm` updates, clearing persisted hot-app files and restoring the built-in shell.
     pub fn restore_release_app_wasm(&self) {
-        let Self {
-            release_updater,
-            wasm_dynamic_manager,
-            ..
-        } = self;
-        if let Ok(slot) = wasm_dynamic_manager.try_borrow()
-            && let Some(mgr) = slot.as_ref()
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            mgr.unmount_partial(RELEASE_HOT_UPDATE_SLOT);
-        }
-        let next_snap: Option<ReleaseUpdateSnapshot> = release_updater.try_borrow_mut().ok().map(
-            |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                ctrl.clear_app_wasm();
-                ctrl.clear_wasm_update();
-                ctrl.snapshot()
-            },
-        );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RestoreBuiltin);
             Context::notify_frame_needed();
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let Self {
+                release_updater,
+                wasm_dynamic_manager,
+                ..
+            } = self;
+            if let Ok(slot) = wasm_dynamic_manager.try_borrow()
+                && let Some(mgr) = slot.as_ref()
+            {
+                mgr.unmount_partial(RELEASE_HOT_UPDATE_SLOT);
+            }
+            let next_snap: Option<ReleaseUpdateSnapshot> = release_updater
+                .try_borrow_mut()
+                .ok()
+                .map(|mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    ctrl.clear_app_wasm();
+                    ctrl.clear_wasm_update();
+                    ctrl.snapshot()
+                });
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+                Context::notify_frame_needed();
+            }
         }
     }
 
@@ -26436,6 +26661,7 @@ impl AgentClientState {
                 let outcome: Result<Option<String>, String> =
                     pick_native_attachment_file_dialog(&initial_dir);
                 let _: Result<(), _> = tx.send(VoiceAsyncEvent::AttachmentPicked(outcome));
+                Context::notify_frame_needed();
             });
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
@@ -26447,9 +26673,13 @@ impl AgentClientState {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: bool = self
-                .get_status_banner()
-                .set_if_changed(self.t_state(I18N_KEY_STATE_ERR_ATTACH_WASM));
+            if SystemCapabilities::dispatch_native_action(NATIVE_ACTION_PICK_ATTACHMENT, "", "") {
+                let _: bool = self
+                    .get_status_banner()
+                    .set_if_changed(self.t_state(I18N_KEY_STATE_MSG_ATTACH_PICKER_OPEN));
+            } else {
+                self.open_attach_file_sheet();
+            }
         }
     }
 
@@ -30353,10 +30583,41 @@ impl AgentClientState {
                 return false;
             }
             let msgs: Vec<ChatMessageData> = self.get_chat_messages().get_untracked();
-            let keep_recent: usize = prefs
-                .get_auto_compact_keep_recent_turns()
-                .max(COMPACT_MIN_KEEP_TURNS);
-            if msgs.len() <= keep_recent {
+            let ctx_limit: u64 = self.active_context_window_tokens().max(1);
+            let keep_ratio_pct: u8 = prefs.get_auto_compact_keep_ratio_pct();
+            let before_tokens: u64 = msgs
+                .iter()
+                .map(|m: &ChatMessageData| Self::estimate_text_tokens(m.get_content().as_str()))
+                .sum::<u64>();
+            let window_keep_budget: u64 = ctx_limit
+                .saturating_mul(u64::from(keep_ratio_pct))
+                .checked_div(100)
+                .unwrap_or(ctx_limit / 10)
+                .max(1);
+            let history_keep_budget: u64 = before_tokens
+                .saturating_mul(u64::from(keep_ratio_pct))
+                .checked_div(100)
+                .unwrap_or(before_tokens / 10)
+                .max(1);
+            let keep_token_budget: u64 = window_keep_budget.min(history_keep_budget).max(1);
+            let mut ratio_fit_turns: usize = 0;
+            let mut ratio_acc_tokens: u64 = 0;
+            for item in msgs.iter().rev() {
+                let tok: u64 = Self::estimate_text_tokens(item.get_content().as_str());
+                if ratio_fit_turns >= COMPACT_MIN_KEEP_TURNS
+                    && ratio_acc_tokens.saturating_add(tok) > keep_token_budget
+                {
+                    break;
+                }
+                ratio_acc_tokens = ratio_acc_tokens.saturating_add(tok);
+                ratio_fit_turns += 1;
+            }
+            let keep_recent: usize = ratio_fit_turns.max(COMPACT_MIN_KEEP_TURNS);
+            let only_existing_summary: bool = msgs.len().saturating_sub(keep_recent) == 1
+                && msgs.first().is_some_and(|m: &ChatMessageData| {
+                    m.get_content().contains(COMPACT_HEADER_MARKER)
+                });
+            if msgs.len() <= keep_recent || only_existing_summary {
                 return false;
             }
             let est_ctx: u64 = msgs

@@ -28,7 +28,11 @@ pub use {
     state::*,
 };
 
-pub use {euv_agent_kernel::*, euv_agent_plugins::*, euv_agent_runtime::VoiceEngineHandle};
+pub use {
+    euv_agent_kernel::*,
+    euv_agent_plugins::*,
+    euv_agent_runtime::{QrCodeMatrix, VoiceEngineHandle},
+};
 
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use chrono::Local;
@@ -80,7 +84,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     slice,
-    str::{SplitWhitespace, Utf8Error, from_utf8},
+    str::{SplitN, SplitWhitespace, Utf8Error, from_utf8},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},

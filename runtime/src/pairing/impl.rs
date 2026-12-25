@@ -132,6 +132,58 @@ impl QrCodeMatrix {
         encode_qr_matrix(data)
     }
 
+    /// Decodes the first valid ISO/IEC 18004 QR code payload from a row-major 8-bit greyscale luma frame (such as Android Camera2 YUV Plane-0 bytes or rendered RGBA luminance).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Image width in pixels.
+    /// - `usize` - Image height in pixels.
+    /// - `&[u8]` - Row-major 8-bit luma pixels (at least `width * height` bytes).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Decoded non-empty UTF-8 QR payload when recognized.
+    #[must_use]
+    pub fn decode_luma_u8(width: usize, height: usize, luma: &[u8]) -> Option<String> {
+        let too_small: bool = width < 21 || height < 21;
+        if too_small || luma.len() < width.saturating_mul(height) {
+            return None;
+        }
+        for grid in PreparedImage::prepare_from_greyscale(width, height, |x: usize, y: usize| {
+            luma[y * width + x]
+        })
+        .detect_grids()
+        {
+            if let Ok((_, text)) = grid.decode()
+                && !text.trim().is_empty()
+            {
+                return Some(text);
+            }
+        }
+        if width >= 480 && height >= 480 {
+            let dw: usize = width / 2;
+            let dh: usize = height / 2;
+            for grid in PreparedImage::prepare_from_greyscale(dw, dh, |x: usize, y: usize| {
+                let sx: usize = x * 2;
+                let sy: usize = y * 2;
+                let sum: u16 = u16::from(luma[sy * width + sx])
+                    + u16::from(luma[sy * width + sx + 1])
+                    + u16::from(luma[(sy + 1) * width + sx])
+                    + u16::from(luma[(sy + 1) * width + sx + 1]);
+                (sum / 4) as u8
+            })
+            .detect_grids()
+            {
+                if let Ok((_, text)) = grid.decode()
+                    && !text.trim().is_empty()
+                {
+                    return Some(text);
+                }
+            }
+        }
+        None
+    }
+
     /// Loads persisted paired PC profiles from `path`, returning an empty store when absent or unreadable.
     ///
     /// # Arguments

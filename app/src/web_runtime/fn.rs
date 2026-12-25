@@ -1175,7 +1175,13 @@ pub(crate) fn web_spawn_direct_llm_turn(
         let mut accumulated_reasoning: String = String::new();
         let mut final_markdown: String = String::new();
         let mut step_error: Option<String> = None;
-        for step_idx in 0..WEB_MAX_DIRECT_TOOL_STEPS {
+        let web_max_steps: usize = state
+            .get_user_preferences()
+            .get_untracked()
+            .sanitized()
+            .get_max_tool_calls()
+            .clamp(MIN_MAX_TOOL_CALLS, MAX_MAX_TOOL_CALLS);
+        for step_idx in 0..web_max_steps {
             if cancel_flag.get() {
                 return;
             }
@@ -1389,7 +1395,7 @@ pub(crate) fn web_spawn_direct_llm_turn(
                     .set_tool_name(call.get_name().clone());
                 convo.push(tool_msg);
             }
-            if step_idx + 1 == WEB_MAX_DIRECT_TOOL_STEPS {
+            if step_idx + 1 == web_max_steps {
                 final_markdown = step.get_text().clone();
             }
         }

@@ -168,7 +168,7 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
     }
     let prefs_action: ClientControlAction = ClientControlAction::from_tool_call(
         TOOL_CLIENT_UPDATE_PREFERENCES,
-        r#"{"density":"compact","corner_radius":"rounded","font_scale":"110","reading_lane_width":"wide","sidebar_width_px":280.0,"auto_compact_enabled":true,"auto_compact_threshold_pct":80,"auto_compact_keep_recent_turns":12,"custom_system_persona":"Be concise."}"#,
+        r#"{"density":"compact","corner_radius":"rounded","font_scale":"110","reading_lane_width":"wide","sidebar_width_px":280.0,"auto_compact_enabled":true,"auto_compact_threshold_pct":90,"auto_compact_keep_ratio_pct":15,"max_tool_calls":4096,"max_subagents":8,"custom_system_persona":"Be concise."}"#,
     )
     .unwrap();
     let ClientControlAction::UpdatePreferences(patch) = prefs_action else {
@@ -186,12 +186,17 @@ fn parses_all_client_control_tool_calls_and_executes_bridge() {
     );
     assert_eq!(patch.try_get_sidebar_width_px(), Some(280.0));
     assert_eq!(patch.try_get_auto_compact_enabled(), Some(true));
-    assert_eq!(patch.try_get_auto_compact_threshold_pct(), Some(80));
-    assert_eq!(patch.try_get_auto_compact_keep_recent_turns(), Some(12));
+    assert_eq!(patch.try_get_auto_compact_threshold_pct(), Some(90));
+    assert_eq!(patch.try_get_auto_compact_keep_ratio_pct(), Some(15));
+    assert_eq!(patch.try_get_max_tool_calls(), Some(4096));
+    assert_eq!(patch.try_get_max_subagents(), Some(8));
     assert_eq!(patch.try_get_custom_system_persona(), Some("Be concise."));
     let applied_prefs: UserPreferences = patch.apply_to_preferences(&UserPreferences::default());
     assert_eq!(applied_prefs.get_density(), UiDensity::Compact);
     assert_eq!(applied_prefs.get_sidebar_width_px(), 280.0);
+    assert_eq!(applied_prefs.get_auto_compact_keep_ratio_pct(), 15);
+    assert_eq!(applied_prefs.get_max_tool_calls(), 4096);
+    assert_eq!(applied_prefs.get_max_subagents(), 8);
     let voice_action: ClientControlAction = ClientControlAction::from_tool_call(
         TOOL_CLIENT_VOICE_CONFIG,
         r#"{"active_tts_model_id":"builtin-os-tts-zh","active_stt_model_id":"local-whisper-tiny","tts_rate":1.25,"stt_language":"zh-CN","auto_speak_replies":true,"auto_submit_dictation":false}"#,

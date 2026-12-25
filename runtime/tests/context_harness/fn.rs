@@ -149,7 +149,7 @@ fn pressure_pruner_recovers_without_llm_and_compactor_replays_prefix_with_atomic
         &mut log,
         &sys,
         &policy,
-        ("deepseek-chat", 1_500, 13, false),
+        ("deepseek-chat", 1_300, 13, false),
         |req_msgs: &[LlmChatMessage]| {
             attempts += 1;
             if req_msgs.first().map(LlmChatMessage::get_content)

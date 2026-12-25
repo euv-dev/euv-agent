@@ -116,10 +116,6 @@ pub(crate) const WEB_MAX_TEXT_ATTACHMENT_CHARS: usize = 65_536;
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) const WEB_MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
 
-/// Maximum tool-execution steps allowed per direct WebAssembly browser LLM turn (`render_euv_ui`).
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-pub(crate) const WEB_MAX_DIRECT_TOOL_STEPS: usize = 4;
-
 /// HTTP method string for GET browser `fetch()` requests.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_HTTP_GET: &str = "GET";

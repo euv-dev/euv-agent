@@ -141,7 +141,7 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
     let _: &mut UserPreferences = prefs
         .set_auto_compact_enabled(true)
         .set_auto_compact_threshold_pct(50)
-        .set_auto_compact_keep_recent_turns(3);
+        .set_auto_compact_keep_ratio_pct(15);
     state.update_preferences(prefs);
     assert_eq!(state.active_context_window_tokens(), 4_096);
     state.push_chat_turn(
@@ -208,7 +208,7 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
     assert!(state.context_occupancy_pct() >= 50);
     assert!(state.maybe_auto_compact_context());
     let after: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
-    assert_eq!(after.len(), 4);
+    assert_eq!(after.len(), 3);
     assert!(after[0].get_content().contains(COMPACT_HEADER_MARKER));
     assert!(
         after[0]
@@ -220,9 +220,8 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
             .get_content()
             .contains("runtime/src/config_store/fn.rs")
     );
-    assert_eq!(after[1].get_content(), "Recent user turn 1");
-    assert_eq!(after[2].get_content(), "Recent assistant turn 2");
-    assert_eq!(after[3].get_content(), "Recent user turn 3");
+    assert_eq!(after[1].get_content(), "Recent assistant turn 2");
+    assert_eq!(after[2].get_content(), "Recent user turn 3");
     assert!(
         state
             .get_message_blocks()
@@ -244,13 +243,13 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
             .get_auto_compact_threshold_pct(),
         65
     );
-    state.submit_user_input("/compact keep 6");
+    state.submit_user_input("/compact keep 15");
     assert_eq!(
         state
             .get_user_preferences()
             .get_untracked()
-            .get_auto_compact_keep_recent_turns(),
-        6
+            .get_auto_compact_keep_ratio_pct(),
+        15
     );
     state.submit_user_input("/compact auto off");
     assert!(
@@ -269,8 +268,8 @@ fn auto_compact_triggers_at_configured_threshold_preserves_recent_and_supports_s
     assert_eq!(
         persisted
             .get_preferences()
-            .get_auto_compact_keep_recent_turns(),
-        6
+            .get_auto_compact_keep_ratio_pct(),
+        15
     );
     assert!(!persisted.get_preferences().get_auto_compact_enabled());
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
@@ -952,6 +951,24 @@ fn settings_modal_five_categories_voice_audio_models_and_agent_safety_work_end_t
         &app,
         t(loc, I18N_KEY_SETTINGS_FIELD_PERSONA)
     ));
+    cfg_type_into_label(&mut app, SET_FIELD_MAX_TOOL_CALLS_PLACEHOLDER, "bad");
+    cfg_type_into_label(&mut app, SET_FIELD_MAX_TOOL_CALLS_PLACEHOLDER, "0");
+    cfg_type_into_label(&mut app, SET_FIELD_MAX_TOOL_CALLS_PLACEHOLDER, "2048");
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_max_tool_calls(),
+        2048
+    );
+    cfg_type_into_label(&mut app, SET_FIELD_MAX_SUBAGENTS_PLACEHOLDER, "12");
+    assert_eq!(
+        state
+            .get_user_preferences()
+            .get_untracked()
+            .get_max_subagents(),
+        12
+    );
     cfg_click_label(&mut app, SET_TAB_GENERAL);
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));

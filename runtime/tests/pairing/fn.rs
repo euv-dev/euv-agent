@@ -190,3 +190,73 @@ fn paired_pcs_store_atomic_persistence_and_local_helpers_work() {
     verify_iso_qr_invariants(&qr, 2);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn qr_matrix_encode_and_rqrr_luma_decode_roundtrip_versions_1_through_12() {
+    let payloads: Vec<String> = vec![
+        "euv-pair://v1?id=1".to_string(),
+        "euv-pair://v1?id=dev-a&ep=http://192.168.1.50:47890&tok=abc12345".to_string(),
+        format!(
+            "euv-pair://v1?id=dev-v7&ep=http://192.168.100.200:47890&tok={}&ws={}",
+            "k".repeat(48),
+            "workspace/project/alpha/".repeat(4)
+        ),
+        format!(
+            "euv-pair://v1?id=dev-v11&ep=http://10.0.0.99:47890&tok={}&cfg={}",
+            "t".repeat(64),
+            "segment_payload_".repeat(12)
+        ),
+    ];
+    for payload in payloads.iter() {
+        let qr: QrCodeMatrix = QrCodeMatrix::encode(payload).expect("encode qr payload");
+        let n: usize = qr.get_size();
+        let quiet: usize = 4;
+        let scale: usize = 4;
+        let img_side: usize = (n + quiet * 2) * scale;
+        let mut luma: Vec<u8> = vec![255u8; img_side * img_side];
+        for r in 0..n {
+            for c in 0..n {
+                if qr.module(r, c) {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let py: usize = (r + quiet) * scale + dy;
+                            let px: usize = (c + quiet) * scale + dx;
+                            luma[py * img_side + px] = 0u8;
+                        }
+                    }
+                }
+            }
+        }
+        let decoded: String = QrCodeMatrix::decode_luma_u8(img_side, img_side, &luma)
+            .expect("decode encoded QR matrix");
+        assert_eq!(&decoded, payload);
+    }
+    let big_qr: QrCodeMatrix =
+        QrCodeMatrix::encode("euv-pair://v1?id=cam-downscale&ep=http://192.168.1.2:47890&tok=xyz")
+            .unwrap();
+    let bn: usize = big_qr.get_size();
+    let bq: usize = 6;
+    let bs: usize = 12;
+    let bside: usize = (bn + bq * 2) * bs;
+    assert!(bside >= 480);
+    let mut big_luma: Vec<u8> = vec![240u8; bside * bside];
+    for r in 0..bn {
+        for c in 0..bn {
+            if big_qr.module(r, c) {
+                for dy in 0..bs {
+                    for dx in 0..bs {
+                        let py: usize = (r + bq) * bs + dy;
+                        let px: usize = (c + bq) * bs + dx;
+                        big_luma[py * bside + px] = 16u8;
+                    }
+                }
+            }
+        }
+    }
+    let big_decoded: String = QrCodeMatrix::decode_luma_u8(bside, bside, &big_luma).unwrap();
+    assert_eq!(
+        big_decoded,
+        "euv-pair://v1?id=cam-downscale&ep=http://192.168.1.2:47890&tok=xyz"
+    );
+    assert!(QrCodeMatrix::decode_luma_u8(10, 10, &[255u8; 100]).is_none());
+}

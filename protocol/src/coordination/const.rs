@@ -163,11 +163,11 @@ pub const COORD_ELLIPSIS: &str = "...";
 /// Default maximum token budget for the compact [`TaskCharter`] summary forwarded to sub-agent workers (`500` tokens).
 pub const DEFAULT_WORKER_CHARTER_MAX_TOKENS: usize = 500;
 
-/// Default soft context occupancy threshold percentage (`80%`) when archived transcript retrieval is enabled.
-pub const COMPACT_SOFT_THRESHOLD_PCT: u8 = 80;
+/// Default soft context occupancy threshold percentage (`90%`) when archived transcript retrieval is enabled.
+pub const COMPACT_SOFT_THRESHOLD_PCT: u8 = 90;
 
-/// Default fallback auto-compaction occupancy threshold percentage (`80%`) when archived transcript retrieval is disabled.
-pub const COMPACT_FALLBACK_THRESHOLD_PCT: u8 = 80;
+/// Default fallback auto-compaction occupancy threshold percentage (`90%`) when archived transcript retrieval is disabled.
+pub const COMPACT_FALLBACK_THRESHOLD_PCT: u8 = 90;
 
 /// Divisor capping reserved output tokens at `window / 4` when computing `L_max`.
 pub const COMPACT_OUTPUT_RESERVE_DIVISOR: u64 = 4;

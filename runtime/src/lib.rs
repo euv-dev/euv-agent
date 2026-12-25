@@ -122,6 +122,7 @@ use {
     },
     euv_agent_protocol::*,
     lombok_macros::{Data, Getter, GetterMut, New},
+    rqrr::PreparedImage,
     serde::{Deserialize, Serialize},
     serde_json::{Error, Map, Value, from_str, to_string, to_string_pretty, to_value},
     tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard},
