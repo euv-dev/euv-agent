@@ -176,9 +176,47 @@ fn paired_pc_store_upsert_find_remove_and_remote_stream_event_roundtrip() {
             LlmChatMessage::new(LlmMessageRole::User, "Run cargo check".to_string()),
             LlmChatMessage::new(LlmMessageRole::Tool, "Finished check cleanly".to_string()),
         ]),
+        LlmStreamEvent::SubagentStarted({
+            let mut ev: SubagentLifecycleEvent = SubagentLifecycleEvent::new(
+                "subagent-1-1".to_string(),
+                "subagent-1-1".to_string(),
+                "Spawn Subagent".to_string(),
+                "Audit parser".to_string(),
+                1,
+            );
+            let _: &mut SubagentLifecycleEvent = ev.set_parent_agent_id(None);
+            assert_eq!(ev.try_get_parent_agent_id(), None);
+            ev
+        }),
+        LlmStreamEvent::SubagentFinished({
+            let mut ev: SubagentLifecycleEvent = SubagentLifecycleEvent::new(
+                "subagent-1-1/s1-1".to_string(),
+                "subagent-1-1/s1-1".to_string(),
+                "Fork Subagent".to_string(),
+                "Verify leaf".to_string(),
+                2,
+            );
+            let _: &mut SubagentLifecycleEvent = ev
+                .set_parent_agent_id(Some("subagent-1-1".to_string()))
+                .set_succeeded(true)
+                .set_output_markdown("Verified cleanly".to_string())
+                .set_elapsed_ms(1250);
+            assert_eq!(ev.try_get_parent_agent_id(), Some("subagent-1-1"));
+            ev
+        }),
         LlmStreamEvent::Completed(Box::new(Ok(turn_result))),
         LlmStreamEvent::Completed(Box::new(Err("network failed".to_string()))),
     ];
+    let mut tool_req: PluginToolCallRequest =
+        PluginToolCallRequest::new("subagent_spawn_async".to_string(), "{}".to_string());
+    assert_eq!(tool_req.try_get_caller_thread_id(), None);
+    let _: &mut PluginToolCallRequest = tool_req.set_caller_thread_id(Some("thread-9".to_string()));
+    assert_eq!(tool_req.try_get_caller_thread_id(), Some("thread-9"));
+    let mut turn_limits: SubAgentTurnLimits = SubAgentTurnLimits::new(Vec::new(), 4, 0, 1);
+    assert_eq!(turn_limits.try_get_parent_agent_id(), None);
+    let _: &mut SubAgentTurnLimits =
+        turn_limits.set_parent_agent_id(Some("subagent-1-1".to_string()));
+    assert_eq!(turn_limits.try_get_parent_agent_id(), Some("subagent-1-1"));
     for event in events {
         let wire: RemoteStreamEvent = RemoteStreamEvent::from_llm_event(event.clone());
         let json: String = to_string(&wire).unwrap();

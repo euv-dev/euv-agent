@@ -206,6 +206,11 @@ pub struct PluginToolCallRequest {
     pub(crate) tool_name: String,
     /// Raw JSON object string of tool arguments.
     pub(crate) arguments_json: String,
+    /// Optional calling conversation thread identifier propagated so spawned subagents attach under the invoking thread.
+    #[new(skip)]
+    #[get(skip)]
+    #[serde(default)]
+    pub(crate) caller_thread_id: Option<String>,
 }
 
 /// Structured result returned by a plugin after executing an LLM tool call.

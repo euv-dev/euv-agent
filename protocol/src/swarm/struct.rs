@@ -396,6 +396,10 @@ pub struct SubAgentTurnLimits {
     /// Sub-agent delegation depth passed to `filter_tools_for_turn_at_depth` (`0` = root, `>= 1` denies `SubAgent`).
     #[get(type(copy))]
     pub(crate) depth: u8,
+    /// Optional hierarchical parent subagent identifier carried into recursive harness subagent turns.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) parent_agent_id: Option<String>,
 }
 
 /// Recommended 90/10 Coordinator/Worker model pairing preset derived from available provider profiles.

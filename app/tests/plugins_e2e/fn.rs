@@ -123,6 +123,47 @@ fn plugins_center_core_lock_mobile_no_bottom_nav_and_ui_anomalies() {
         }
         state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
         assert_zero_anomalies(&mut app, &format!("Plugins Center Light {platform:?}"));
+        state.set_ui_locale(AppLocale::ZhCn);
+        assert_zero_anomalies(&mut app, &format!("Plugins Center Light ZhCn {platform:?}"));
+        let explorer_layout: Option<(Rect, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut title_rect: Option<Rect> = None;
+                let mut switch_rect: Option<Rect> = None;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt == "工作区浏览器"
+                        && let Some(rect) = tree.node_screen_bounds(nid)
+                    {
+                        title_rect = Some(rect);
+                    }
+                    if let Some(a11y) = node.a11y_props_ref()
+                        && a11y.get_role() == A11yRole::Switch
+                        && a11y.get_label().contains("工作区浏览器")
+                        && let Some(rect) = tree.node_screen_bounds(nid)
+                    {
+                        switch_rect = Some(rect);
+                    }
+                }
+                title_rect.zip(switch_rect)
+            },
+            None,
+        );
+        let (title_rect, switch_rect): (Rect, Rect) = explorer_layout
+            .unwrap_or_else(|| panic!("Missing explorer plugin card title/switch in {platform:?}"));
+        assert!(
+            switch_rect.get_x() > title_rect.get_x(),
+            "{platform:?}: plugin toggle switch wrapped below title instead of staying on the same row: title={title_rect:?} switch={switch_rect:?}"
+        );
+        assert!(
+            (switch_rect.get_y() - title_rect.get_y()).abs() < 24.0,
+            "{platform:?}: plugin toggle switch Y drifted onto another line: title={title_rect:?} switch={switch_rect:?}"
+        );
+        state.set_ui_locale(AppLocale::En);
+        assert_zero_anomalies(&mut app, &format!("Plugins Center Light En {platform:?}"));
         if is_mobile {
             assert_mobile_navigation(&app);
         }

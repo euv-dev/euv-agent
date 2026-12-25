@@ -108,6 +108,10 @@ pub enum LlmStreamEvent {
     PromptEpochRefreshed(Box<FrozenPromptSnapshot>),
     /// Incremental system-free conversation checkpoint emitted after completed tool rounds or before a mid-turn error so retry resumes without redoing completed work.
     TurnCheckpoint(Vec<LlmChatMessage>),
+    /// Live notification emitted immediately when a harness subagent (`spawn_subagent` or `fork_subagent`) starts running.
+    SubagentStarted(SubagentLifecycleEvent),
+    /// Live notification emitted when a harness subagent completes or fails with its transcript summary.
+    SubagentFinished(SubagentLifecycleEvent),
     /// Terminal completion payload containing the finalized turn result or error string.
     Completed(Box<Result<LlmAgentTurnResult, String>>),
 }

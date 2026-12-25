@@ -83,6 +83,8 @@ impl RemoteStreamEvent {
             LlmStreamEvent::DynamicUiMounted(block) => Self::DynamicUiMounted(block),
             LlmStreamEvent::PromptEpochRefreshed(snapshot) => Self::PromptEpochRefreshed(snapshot),
             LlmStreamEvent::TurnCheckpoint(convo) => Self::TurnCheckpoint(convo),
+            LlmStreamEvent::SubagentStarted(ev) => Self::SubagentStarted(ev),
+            LlmStreamEvent::SubagentFinished(ev) => Self::SubagentFinished(ev),
             LlmStreamEvent::Completed(result) => Self::Completed(result),
         }
     }
@@ -105,6 +107,8 @@ impl RemoteStreamEvent {
             Self::DynamicUiMounted(block) => LlmStreamEvent::DynamicUiMounted(block),
             Self::PromptEpochRefreshed(snapshot) => LlmStreamEvent::PromptEpochRefreshed(snapshot),
             Self::TurnCheckpoint(convo) => LlmStreamEvent::TurnCheckpoint(convo),
+            Self::SubagentStarted(ev) => LlmStreamEvent::SubagentStarted(ev),
+            Self::SubagentFinished(ev) => LlmStreamEvent::SubagentFinished(ev),
             Self::Completed(result) => LlmStreamEvent::Completed(result),
         }
     }

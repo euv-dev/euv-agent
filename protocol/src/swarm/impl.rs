@@ -1213,3 +1213,23 @@ impl AsyncSubAgentTaskRecord {
         child_thread_id.as_deref()
     }
 }
+
+/// Optional parent-lineage accessors for [`SubAgentTurnLimits`].
+impl SubAgentTurnLimits {
+    /// Returns the optional hierarchical parent subagent identifier carried into recursive turns.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Subagent turn limits reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Parent subagent identifier when executing inside a child subagent.
+    #[must_use]
+    pub fn try_get_parent_agent_id(&self) -> Option<&str> {
+        let Self {
+            parent_agent_id, ..
+        } = self;
+        parent_agent_id.as_deref()
+    }
+}

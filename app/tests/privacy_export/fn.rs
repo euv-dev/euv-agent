@@ -409,3 +409,192 @@ fn export_modal_renders_code_block_preview_and_keeps_modal_open_on_share() {
     );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn export_modal_fullscreen_persists_across_frame0_resize_messages_copy_and_escape() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("app-export-fullscreen-persist");
+    seed_sample_workspace(&ws);
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, AgentClientState) = AgentClientState::create_app_with_viewport(
+        true,
+        RenderMode::Software,
+        1360,
+        840,
+        2.0,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    )
+    .unwrap();
+    state.set_ui_locale(AppLocale::En);
+    state.push_chat_turn(
+        ChatRole::User,
+        CHAT_AUTHOR_USER,
+        "Export fullscreen regression check".to_string(),
+        Vec::new(),
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    state.push_overlay(OverlayLayer::ExportModal);
+    let _: FrameStats = app.step_frame().unwrap();
+    let find_a11y_center: fn(&App, &str) -> Option<(f32, f32)> =
+        |app_ref: &App, target_label: &str| -> Option<(f32, f32)> {
+            app_ref.get_scene().with_read(
+                |tree: &SceneTree| {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let matched: bool = node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_label() == target_label);
+                        if matched {
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            if let Some(bounds) = tree.node_screen_bounds(nid)
+                                && bounds.get_width() > 0.5
+                                && bounds.get_height() > 0.5
+                            {
+                                return Some((
+                                    bounds.get_x() + bounds.get_width() * 0.5,
+                                    bounds.get_y() + bounds.get_height() * 0.5,
+                                ));
+                            }
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+        };
+    let wid: WindowId = app.get_window_state().get_id();
+    let click_at: fn(&mut App, WindowId, f32, f32) =
+        |app_ref: &mut App, target_wid: WindowId, x: f32, y: f32| {
+            let ev: PointerEvent = PointerEvent::mouse(x, y);
+            app_ref.dispatch_window_event(WindowEvent::PointerMove(target_wid, ev));
+            app_ref.dispatch_window_event(WindowEvent::PointerDown(target_wid, ev));
+            app_ref.dispatch_window_event(WindowEvent::PointerUp(target_wid, ev));
+        };
+    let (fs_x, fs_y): (f32, f32) = find_a11y_center(&app, "Fullscreen")
+        .expect("Export preview EuvCodeBlock must expose Fullscreen button on frame 0");
+    click_at(&mut app, wid, fs_x, fs_y);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "Export preview Fullscreen must open cleanly even during modal entrance animation"
+    );
+    assert!(
+        state.get_export_modal_open().get_untracked(),
+        "ExportModal must stay open beneath fullscreen preview"
+    );
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, SafeAreaInsets::default()));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1520, 960, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "Export preview fullscreen must survive macOS/Web borderless fullscreen resize"
+    );
+    assert!(state.get_export_modal_open().get_untracked());
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Background update arriving while export preview is fullscreen".to_string(),
+        Vec::new(),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        EuvOverlayStack::has_fullscreen(),
+        "New chat messages must not auto-close Export preview fullscreen"
+    );
+    assert!(state.get_export_modal_open().get_untracked());
+    click_at(&mut app, wid, 6.0, 6.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        state.get_export_modal_open().get_untracked(),
+        "Clicking viewport edge while fullscreen is active must not close ExportModal"
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        !EuvOverlayStack::has_fullscreen(),
+        "Single Escape press must close Export preview fullscreen"
+    );
+    assert!(
+        state.get_export_modal_open().get_untracked(),
+        "Single Escape press from fullscreen must keep ExportModal open"
+    );
+    let copy_lbl: &str = t(state.active_locale_untracked(), I18N_KEY_EXPORT_BTN_COPY);
+    let copy_pos: (f32, f32) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate().rev() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let matched: bool =
+                        matches!(node.get_kind(), NodeKind::Text(txt) if txt == copy_lbl);
+                    if matched {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if let Some(bounds) = tree.node_screen_bounds(nid)
+                            && bounds.get_width() > 0.5
+                            && bounds.get_height() > 0.5
+                        {
+                            let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+                            let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+                            let mut cur: Option<NodeId> = Some(nid);
+                            let mut in_dialog: bool = false;
+                            while let Some(anc) = cur {
+                                if tree
+                                    .get_node(anc)
+                                    .and_then(SceneNode::a11y_props_ref)
+                                    .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::Dialog)
+                                {
+                                    in_dialog = true;
+                                    break;
+                                }
+                                cur = tree.get_node(anc).and_then(SceneNode::parent_id);
+                            }
+                            if in_dialog {
+                                return Some((cx, cy));
+                            }
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("Copy button must be visible and hit-testable in ExportModal");
+    click_at(&mut app, wid, copy_pos.0, copy_pos.1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(state.get_export_modal_open().get_untracked());
+    assert!(!state.get_export_notice().get_untracked().is_empty());
+    let (fs2_x, fs2_y): (f32, f32) = find_a11y_center(&app, "Fullscreen")
+        .expect("Fullscreen button must remain mounted after clicking Copy");
+    click_at(&mut app, wid, fs2_x, fs2_y);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(EuvOverlayStack::has_fullscreen());
+    assert!(state.pop_top_overlay());
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(!EuvOverlayStack::has_fullscreen());
+    assert!(state.get_export_modal_open().get_untracked());
+    app.set_immersive_fullscreen(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        state.get_export_modal_open().get_untracked(),
+        "ExportModal must stay open while host app is in immersive fullscreen"
+    );
+    app.set_immersive_fullscreen(false);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "Export modal fullscreen audit failed: {:?}",
+        report.get_findings()
+    );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

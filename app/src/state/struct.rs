@@ -274,6 +274,8 @@ pub(crate) struct LiveThreadTick {
     pub(crate) voice_call_bound: bool,
     /// Latest frozen prompt snapshot committed or refreshed during this poll cycle, if any.
     pub(crate) live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
+    /// Ordered `(finished, event)` inline subagent lifecycle events emitted during this poll cycle.
+    pub(crate) subagent_events: Vec<(bool, SubagentLifecycleEvent)>,
 }
 
 /// Completed or disconnected per-thread background LLM run detached from `active_thread_runs` for finalization.
@@ -318,6 +320,8 @@ pub(crate) struct FinishedThreadTurn {
     pub(crate) live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
     /// Latest system-free conversation checkpoint captured before completion or failure.
     pub(crate) last_checkpoint_convo: Vec<LlmChatMessage>,
+    /// Ordered `(finished, event)` inline subagent lifecycle events drained immediately before completion.
+    pub(crate) subagent_events: Vec<(bool, SubagentLifecycleEvent)>,
 }
 
 /// Reusable mid-turn checkpoint preserved when an LLM turn fails so `/retry` resumes from existing tool results and partial output instead of restarting from scratch.

@@ -390,13 +390,20 @@ fn swarm_plugin_agent_commands_dynamic_tools_and_async_wait_work_cleanly() {
     let def_prof: SubAgentProfile = from_str(def_res.get_output()).unwrap();
     assert_eq!(def_prof.get_name(), "auditor");
     assert!(def_prof.get_read_only());
-    let spawn_async_tool: PluginToolCallRequest = PluginToolCallRequest::new(
+    let mut spawn_async_tool: PluginToolCallRequest = PluginToolCallRequest::new(
         "subagent_spawn_async".to_string(),
         r#"{"name":"auditor","brief":"Verify sub-agent isolation"}"#.to_string(),
     );
+    let _: &mut PluginToolCallRequest =
+        spawn_async_tool.set_caller_thread_id(Some("thread-parent-42".to_string()));
     let spawn_async_res: PluginToolCallResult = reg.dispatch_tool_call(&spawn_async_tool).unwrap();
     assert!(spawn_async_res.get_ok());
     let task_rec: AsyncSubAgentTaskRecord = from_str(spawn_async_res.get_output()).unwrap();
+    assert_eq!(
+        task_rec.try_get_parent_thread_id(),
+        Some("thread-parent-42")
+    );
+    assert_eq!(task_rec.get_thread_id(), "thread-parent-42");
     let wait_tool: PluginToolCallRequest = PluginToolCallRequest::new(
         "subagent_wait".to_string(),
         format!(

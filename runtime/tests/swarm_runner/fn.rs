@@ -914,6 +914,18 @@ fn async_subagent_scheduler_slot_release_coalescing_handoff_supersede_and_review
         req_new,
         |_: SubAgentDispatchRequest, _: Arc<AtomicBool>| Ok("replaced".to_string()),
     );
+    assert!(!scheduler.bind_task_child_thread_id("", "thread-child-99"));
+    assert!(!scheduler.bind_task_child_thread_id("missing-task", "thread-child-99"));
+    assert!(scheduler.bind_task_child_thread_id(t_new.get_task_id(), "thread-child-99"));
+    assert!(
+        scheduler
+            .list_tasks()
+            .iter()
+            .any(|t: &AsyncSubAgentTaskRecord| {
+                t.get_task_id() == t_new.get_task_id()
+                    && t.try_get_child_thread_id() == Some("thread-child-99")
+            })
+    );
     let wait_sup: AsyncSubAgentWaitResult = scheduler.wait_tasks(
         &[t_old.get_task_id().clone(), t_new.get_task_id().clone()],
         AsyncSubAgentWaitMode::All,

@@ -517,6 +517,16 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
             let mut req_buf: Vec<u8> = vec![0u8; 65536];
             let n: usize = stream.read(&mut req_buf).unwrap_or(0);
             let req_text: String = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+            if req_text.contains("fail gamma") && !req_text.contains("Spawn child finished") {
+                let err_body: &str = "{\"error\":{\"message\":\"child_bad_request\"}}";
+                let err_reply: String = format!(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    err_body.len(),
+                    err_body
+                );
+                let _: Result<(), io::Error> = stream.write_all(err_reply.as_bytes());
+                continue;
+            }
             let body: String = if req_text.contains("Spawn child finished") {
                 parent_step2_done = true;
                 json!({
@@ -574,7 +584,8 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
                                 {"id": "s3", "type": "function", "function": {"name": HARNESS_TOOL_FORK_SUBAGENT, "arguments": "{\"task\":\"report summary\",\"max_rounds\":2}"}},
                                 {"id": "s4", "type": "function", "function": {"name": HARNESS_TOOL_TODO_WRITE, "arguments": "{\"todos\":\"invalid\"}"}},
                                 {"id": "s5", "type": "function", "function": {"name": TOOL_MCP_INVOKE, "arguments": "{\"tool\":\"mcp__docs__get_page\",\"arguments\":{}}"}},
-                                {"id": "s6", "type": "function", "function": {"name": TOOL_MCP_INVOKE, "arguments": "{\"tool\":\"missing_mcp_tool\",\"arguments\":{}}"}}
+                                {"id": "s6", "type": "function", "function": {"name": TOOL_MCP_INVOKE, "arguments": "{\"tool\":\"missing_mcp_tool\",\"arguments\":{}}"}},
+                                {"id": "s7", "type": "function", "function": {"name": HARNESS_TOOL_SPAWN_SUBAGENT, "arguments": "{\"task\":\"fail gamma\",\"max_rounds\":1}"}}
                             ]
                         }
                     }]
@@ -606,6 +617,8 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
         "{}".to_string(),
         0,
     );
+    let mut started_subagents: Vec<SubagentLifecycleEvent> = Vec::new();
+    let mut finished_subagents: Vec<SubagentLifecycleEvent> = Vec::new();
     let turn: LlmAgentTurnResult = ProviderStepResponse::run_agent_turn_streaming_coordinated(
         &engine,
         &profile,
@@ -623,14 +636,44 @@ fn harness_subagent_spawn_fork_report_and_mcp_invoke_e2e() {
         ),
         (
             &cancel,
-            |_: LlmStreamEvent| {},
+            |ev: LlmStreamEvent| match ev {
+                LlmStreamEvent::SubagentStarted(sub) => started_subagents.push(sub),
+                LlmStreamEvent::SubagentFinished(sub) => finished_subagents.push(sub),
+                _ => {}
+            },
             |_: &PluginToolCallRequest| None,
         ),
     )
     .unwrap();
     srv_handle.join().unwrap();
     assert_eq!(par_hits.load(Ordering::Acquire), 1);
-    assert_eq!(turn.get_tool_calls_executed(), 6);
+    assert_eq!(turn.get_tool_calls_executed(), 7);
+    assert_eq!(started_subagents.len(), 3);
+    assert_eq!(finished_subagents.len(), 3);
+    assert!(
+        finished_subagents
+            .iter()
+            .any(|ev: &SubagentLifecycleEvent| {
+                ev.get_brief() == "fail gamma" && !ev.get_succeeded()
+            })
+    );
+    assert!(
+        started_subagents
+            .iter()
+            .any(
+                |ev: &SubagentLifecycleEvent| ev.get_brief() == "inspect alpha"
+                    && ev.get_depth() == 1
+            )
+    );
+    assert!(
+        finished_subagents
+            .iter()
+            .any(|ev: &SubagentLifecycleEvent| {
+                ev.get_brief() == "inspect alpha"
+                    && ev.get_succeeded()
+                    && ev.get_output_markdown().contains("Spawn child finished.")
+            })
+    );
     assert!(
         turn.get_assistant_markdown()
             .contains("All harness subagent and mcp_invoke paths verified.")
