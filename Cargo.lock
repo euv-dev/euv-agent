@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-app"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-kernel"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "euv-agent-protocol",
  "lombok-macros 12.3.0",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-plugins"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "euv-agent-kernel",
  "euv-agent-protocol",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-protocol"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "flate2",
  "lombok-macros 12.3.0",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "euv-agent-runtime"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "chrono",
  "euv-agent-kernel",
