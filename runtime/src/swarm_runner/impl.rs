@@ -761,6 +761,67 @@ impl AsyncSubAgentScheduler {
         }
     }
 
+    /// Associates a created child conversation thread identifier with an existing scheduled sub-agent task record.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared scheduler reference.
+    /// - `&str` - Scheduled sub-agent task identifier.
+    /// - `&str` - Child conversation thread identifier created in the sidebar tree.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the matching task record was found and updated.
+    pub fn bind_task_child_thread_id(&self, task_id: &str, child_thread_id: &str) -> bool {
+        let clean_tid: &str = task_id.trim();
+        let clean_child: &str = child_thread_id.trim();
+        if clean_tid.is_empty() || clean_child.is_empty() {
+            return false;
+        }
+        let Self { inner, .. } = self;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.run_blocking(async {
+                let mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner> =
+                    inner.write().await;
+                if let Some(task) = guard
+                    .tasks
+                    .iter_mut()
+                    .find(|t: &&mut AsyncSubAgentTaskRecord| t.get_task_id().as_str() == clean_tid)
+                {
+                    let _: &mut AsyncSubAgentTaskRecord =
+                        task.set_child_thread_id(Some(clean_child.to_string()));
+                    return true;
+                }
+                false
+            })
+            .unwrap_or(false)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            inner
+                .try_write()
+                .map(
+                    |mut guard: RwLockWriteGuard<'_, AsyncSubAgentSchedulerInner>| {
+                        if let Some(task) =
+                            guard
+                                .tasks
+                                .iter_mut()
+                                .find(|t: &&mut AsyncSubAgentTaskRecord| {
+                                    t.get_task_id().as_str() == clean_tid
+                                })
+                        {
+                            let _: &mut AsyncSubAgentTaskRecord =
+                                task.set_child_thread_id(Some(clean_child.to_string()));
+                            return true;
+                        }
+                        false
+                    },
+                )
+                .unwrap_or(false)
+        }
+    }
+
     /// Spawns a sub-agent task using the registered real LLM + tool [`SubAgentWorkExecutor`] when configured, falling back gracefully only in isolated unit tests without an attached runtime executor.
     ///
     /// # Arguments

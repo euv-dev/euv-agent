@@ -716,11 +716,27 @@ impl AgentPlugin for SwarmPlugin {
                         clean
                     }
                 };
-                let dispatch_req: SubAgentDispatchRequest = SubAgentDispatchRequest::from_profile(
-                    &profile,
-                    brief,
-                    SWARM_COORDINATOR_NAME.to_string(),
-                );
+                let mut dispatch_req: SubAgentDispatchRequest =
+                    SubAgentDispatchRequest::from_profile(
+                        &profile,
+                        brief,
+                        SWARM_COORDINATOR_NAME.to_string(),
+                    );
+                let parent_tid_opt: Option<String> =
+                    extract_json_string(args, JSON_KEY_PARENT_THREAD_ID)
+                        .filter(|tid: &String| !tid.trim().is_empty())
+                        .or_else(|| {
+                            request
+                                .try_get_caller_thread_id()
+                                .map(str::trim)
+                                .filter(|tid: &&str| !tid.is_empty())
+                                .map(str::to_string)
+                        });
+                if let Some(parent_tid) = parent_tid_opt {
+                    let _: &mut SubAgentDispatchRequest = dispatch_req
+                        .set_thread_id(parent_tid.clone())
+                        .set_parent_thread_id(Some(parent_tid));
+                }
                 let rec: AsyncSubAgentTaskRecord =
                     self.get_scheduler().spawn_configured_async(dispatch_req);
                 let payload: String = to_string(&rec).unwrap_or_default();

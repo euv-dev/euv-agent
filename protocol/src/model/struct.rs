@@ -343,3 +343,35 @@ pub struct LlmAgentTurnResult {
     #[serde(default)]
     pub(crate) committed_prompt_snapshot: Option<Box<FrozenPromptSnapshot>>,
 }
+
+/// Live lifecycle payload streamed whenever an inline harness subagent (`spawn_subagent` or `fork_subagent`) starts or completes, including recursive nesting.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SubagentLifecycleEvent {
+    /// Deterministic hierarchical subagent identifier (unique across recursive levels).
+    pub(crate) agent_id: String,
+    /// Optional parent subagent identifier when spawned recursively beneath another subagent.
+    #[new(skip)]
+    #[get(skip)]
+    pub(crate) parent_agent_id: Option<String>,
+    /// Display roster name shown in the sidebar tree row (without leading `@`).
+    pub(crate) agent_name: String,
+    /// Descriptive role label displayed beside the subagent name.
+    pub(crate) role: String,
+    /// Original delegated task brief recorded in the child conversation thread.
+    pub(crate) brief: String,
+    /// Zero-based recursion depth of this subagent (`1` for direct child of root thread).
+    #[get(type(copy))]
+    pub(crate) depth: u8,
+    /// Whether the subagent execution succeeded (`true` on completion, `false` on failure).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) succeeded: bool,
+    /// Final assistant Markdown summary or error diagnostic emitted on completion.
+    #[new(skip)]
+    pub(crate) output_markdown: String,
+    /// Total execution duration in milliseconds reported on completion.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) elapsed_ms: u64,
+}

@@ -256,3 +256,23 @@ impl PluginManifest {
         validate_plugin_manifest(manifest)
     }
 }
+
+/// Optional thread-context accessors for [`PluginToolCallRequest`].
+impl PluginToolCallRequest {
+    /// Returns the optional calling conversation thread identifier for recursive subagent lineage propagation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tool call request reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Calling thread identifier when available.
+    #[must_use]
+    pub fn try_get_caller_thread_id(&self) -> Option<&str> {
+        let Self {
+            caller_thread_id, ..
+        } = self;
+        caller_thread_id.as_deref()
+    }
+}

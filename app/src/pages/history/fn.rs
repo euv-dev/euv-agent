@@ -1209,6 +1209,16 @@ fn build_subtree_toggle_button(
             }
         }
     };
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(btn)
+                && let Some(props) = node.get_mut_a11y().as_mut()
+            {
+                let _: &mut A11yProps = props.set_expanded(Some(is_expanded));
+            }
+        },
+        (),
+    );
     let hover_bg: Color =
         ThemeTokens::blend_over(lp.get_foreground().with_alpha(20), lp.get_card());
     let press_bg: Color =
@@ -2162,54 +2172,65 @@ pub(crate) fn render_history_pane(state: &AgentClientState, tokens: ThemeTokens)
                 } else {
                     None
                 };
-                let item_node: NodeId = if is_multi_select {
-                    let checkbox_node: NodeId = build_history_checkbox(is_selected, lp, lg);
-                    if let Some(toggle_node) = toggle_opt {
-                        view! {
-                            row {
-                                style: item_style
-                                role: A11yRole::Button
-                                a11y_label: item_a11y
-                                on_click: on_select
-                                { checkbox_node }
-                                { toggle_node }
-                                { content_col }
-                            }
+                let tree_guide_opt: Option<NodeId> = if depth > 0 {
+                    let guide_color: Color = ThemeTokens::blend_over(
+                        lp.get_muted_foreground()
+                            .with_alpha(HIST_SUBTREE_GUIDE_ALPHA),
+                        row_eff_bg,
+                    );
+                    let guide_style: Style = style! {
+                        Width::Size(Length::Number(HIST_SUBTREE_GUIDE_W_PX))
+                        Height::Size(Length::Number(HIST_SUBTREE_GUIDE_H_PX))
+                        Paint::Background(guide_color)
+                        Paint::Radius(Length::Number(1.0))
+                        Flex::Shrink(FlexFactor::None)
+                        Interact::PointerEvents(PointerEvents::None)
+                    };
+                    Some(view! {
+                        view {
+                            style: guide_style
                         }
-                    } else {
-                        view! {
-                            row {
-                                style: item_style
-                                role: A11yRole::Button
-                                a11y_label: item_a11y
-                                on_click: on_select
-                                { checkbox_node }
-                                { content_col }
-                            }
-                        }
-                    }
-                } else if let Some(toggle_node) = toggle_opt {
-                    view! {
-                        row {
-                            style: item_style
-                            role: A11yRole::Button
-                            a11y_label: item_a11y
-                            on_click: on_select
-                            { toggle_node }
-                            { content_col }
-                        }
-                    }
+                    })
                 } else {
-                    view! {
-                        row {
-                            style: item_style
-                            role: A11yRole::Button
-                            a11y_label: item_a11y
-                            on_click: on_select
-                            { content_col }
-                        }
+                    None
+                };
+                let item_node: NodeId = view! {
+                    row {
+                        style: item_style
+                        role: A11yRole::Button
+                        a11y_label: item_a11y
+                        on_click: on_select
                     }
                 };
+                let mut leading_children: Vec<NodeId> = Vec::with_capacity(4);
+                if is_multi_select {
+                    leading_children.push(build_history_checkbox(is_selected, lp, lg));
+                }
+                if let Some(guide_node) = tree_guide_opt {
+                    leading_children.push(guide_node);
+                }
+                if let Some(toggle_node) = toggle_opt {
+                    leading_children.push(toggle_node);
+                } else if depth > 0 {
+                    let leaf_spacer_style: Style = style! {
+                        Width::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
+                        Height::Size(Length::Number(HIST_SUBTREE_TOGGLE_SIZE_PX))
+                        Flex::Shrink(FlexFactor::None)
+                        Interact::PointerEvents(PointerEvents::None)
+                    };
+                    leading_children.push(view! {
+                        view {
+                            style: leaf_spacer_style
+                        }
+                    });
+                }
+                leading_children.push(content_col);
+                Context::current().get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.append_children(item_node, &leading_children);
+                    },
+                    (),
+                );
                 if matches!(
                     status,
                     ThreadRunStatus::Running | ThreadRunStatus::AwaitingApproval

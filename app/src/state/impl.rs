@@ -2995,6 +2995,7 @@ impl AgentClientState {
                 self.get_active_thread_target().get_untracked();
             let next_target: ThreadExecutionTarget = target.get_execution_target().clone();
             let _: bool = self.get_new_chat_target_picker_open().set_if_changed(false);
+            self.expand_thread_ancestors(&target_id);
             let _: bool = self
                 .get_active_thread_id()
                 .set_if_changed(target_id.clone());
@@ -3204,6 +3205,127 @@ impl AgentClientState {
         let _: bool = self.get_expanded_thread_subtrees().set(expanded);
     }
 
+    /// Expands every ancestor thread along the recursive parent chain of `thread_id` so nested subagents remain visible in the sidebar tree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared client state reference.
+    /// - `&str` - Descendant conversation thread identifier whose ancestors should be expanded.
+    pub fn expand_thread_ancestors(&self, thread_id: &str) {
+        let trimmed: &str = thread_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let mut expanded: BTreeSet<String> = self.get_expanded_thread_subtrees().get_untracked();
+        let mut changed: bool = false;
+        let mut cursor: String = trimmed.to_string();
+        let mut visited: BTreeSet<String> = BTreeSet::new();
+        while visited.insert(cursor.clone()) {
+            let parent_opt: Option<String> = threads
+                .iter()
+                .find(|t: &&AgentConversationThread| t.get_id().as_str() == cursor.as_str())
+                .and_then(|t: &AgentConversationThread| t.try_get_parent_thread_id().clone());
+            let Some(pid) = parent_opt else {
+                break;
+            };
+            if pid.trim().is_empty() || pid == cursor {
+                break;
+            }
+            if expanded.insert(pid.clone()) {
+                changed = true;
+            }
+            cursor = pid;
+        }
+        if changed {
+            let _: bool = self.get_expanded_thread_subtrees().set(expanded);
+        }
+    }
+
+    /// Applies a live inline harness subagent lifecycle event (`SubagentStarted` or `SubagentFinished`), creating or updating the nested child thread recursively under its parent thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared client state reference.
+    /// - `&str` - Root conversation thread identifier executing the streaming turn.
+    /// - `bool` - `false` for [`LlmStreamEvent::SubagentStarted`], `true` for [`LlmStreamEvent::SubagentFinished`].
+    /// - `&SubagentLifecycleEvent` - Structured subagent lineage and result payload.
+    pub fn handle_subagent_lifecycle_event(
+        &self,
+        root_thread_id: &str,
+        finished: bool,
+        ev: &SubagentLifecycleEvent,
+    ) {
+        let agent_id: &str = ev.get_agent_id().trim();
+        if agent_id.is_empty() {
+            return;
+        }
+        let threads_snap: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        let resolved_parent_id: String = ev
+            .try_get_parent_agent_id()
+            .and_then(|parent_aid: &str| {
+                threads_snap
+                    .iter()
+                    .find(|t: &&AgentConversationThread| {
+                        t.try_get_subagent_task_id().as_deref() == Some(parent_aid)
+                    })
+                    .map(|t: &AgentConversationThread| t.get_id().clone())
+            })
+            .unwrap_or_else(|| root_thread_id.to_string());
+        let existing_child_id: Option<String> = threads_snap
+            .iter()
+            .find(|t: &&AgentConversationThread| {
+                t.try_get_subagent_task_id().as_deref() == Some(agent_id)
+            })
+            .map(|t: &AgentConversationThread| t.get_id().clone());
+        let child_tid: String = existing_child_id.unwrap_or_else(|| {
+            self.create_child_subagent_thread(
+                &resolved_parent_id,
+                ev.get_agent_name(),
+                ev.get_role(),
+                agent_id,
+                ev.get_brief(),
+            )
+        });
+        if !finished {
+            return;
+        }
+        let out_md: &str = ev.get_output_markdown().trim();
+        if !out_md.is_empty() {
+            let author_lbl: String = format!("@{}", ev.get_agent_name().trim_start_matches('@'));
+            let _: String = self.append_message_to_thread_returning_id(
+                &child_tid,
+                ChatRole::Assistant,
+                &author_lbl,
+                (out_md.to_string(), String::new()),
+                Vec::new(),
+                None,
+            );
+        }
+        let final_status: ThreadRunStatus = if ev.get_succeeded() {
+            ThreadRunStatus::Completed
+        } else {
+            ThreadRunStatus::Failed
+        };
+        let elapsed_secs: u64 = ev.get_elapsed_ms() / 1000;
+        self.set_thread_run_state(
+            &child_tid,
+            ThreadSidebarRuntime::new(final_status, elapsed_secs, 0, String::new()),
+        );
+        let mut threads: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+        if let Some(child_entry) = threads
+            .iter_mut()
+            .find(|t: &&mut AgentConversationThread| t.get_id().as_str() == child_tid.as_str())
+        {
+            let _: &mut AgentConversationThread = child_entry
+                .set_last_run_status(final_status)
+                .set_last_run_duration_secs(elapsed_secs);
+        }
+        let _: bool = self.get_threads().set(threads);
+        self.bump_subagent_tasks_rev();
+        self.persist_threads_store_debounced();
+    }
+
     /// Bumps the reactive async sub-agent task revision counter so Swarm and Call Topology views refresh immediately.
     pub fn bump_subagent_tasks_rev(&self) {
         let next: u64 = self
@@ -3321,12 +3443,8 @@ impl AgentClientState {
             ThreadSidebarRuntime::new(ThreadRunStatus::Running, 0, 0, status_hint),
         );
         let _: bool = self.get_thread_run_states().set_if_changed(run_states);
-        if let Some(pid) = parent_opt {
-            let mut expanded: BTreeSet<String> =
-                self.get_expanded_thread_subtrees().get_untracked();
-            if expanded.insert(pid) {
-                let _: bool = self.get_expanded_thread_subtrees().set(expanded);
-            }
+        if parent_opt.is_some() {
+            self.expand_thread_ancestors(&next_id);
         }
         self.bump_subagent_tasks_rev();
         self.persist_threads_store_debounced();
@@ -5351,7 +5469,9 @@ impl AgentClientState {
                         Ok(LlmStreamEvent::ToolStarted(_))
                         | Ok(LlmStreamEvent::CharterUpdated(_))
                         | Ok(LlmStreamEvent::MetricsUpdated(_))
-                        | Ok(LlmStreamEvent::PromptEpochRefreshed(_)) => {}
+                        | Ok(LlmStreamEvent::PromptEpochRefreshed(_))
+                        | Ok(LlmStreamEvent::SubagentStarted(_))
+                        | Ok(LlmStreamEvent::SubagentFinished(_)) => {}
                         Ok(LlmStreamEvent::Completed(_))
                         | Err(TryRecvError::Empty)
                         | Err(TryRecvError::Disconnected) => break,
@@ -5690,6 +5810,7 @@ impl AgentClientState {
                     let mut live_metrics_update: Option<CoordinationMetrics> = None;
                     let mut live_prompt_snapshot: Option<Box<FrozenPromptSnapshot>> = None;
                     let mut newly_mounted_blocks: Vec<DynamicUiBlock> = Vec::new();
+                    let mut subagent_events: Vec<(bool, SubagentLifecycleEvent)> = Vec::new();
                     let mut completed_outcome: Option<LlmTurnOutcome> = None;
                     loop {
                         match run.get_rx().try_recv() {
@@ -5769,6 +5890,12 @@ impl AgentClientState {
                                 let _: &mut ActiveThreadRun =
                                     run.set_last_checkpoint_convo(cp_convo);
                             }
+                            Ok(LlmStreamEvent::SubagentStarted(sub_ev)) => {
+                                subagent_events.push((false, sub_ev));
+                            }
+                            Ok(LlmStreamEvent::SubagentFinished(sub_ev)) => {
+                                subagent_events.push((true, sub_ev));
+                            }
                             Ok(LlmStreamEvent::Completed(outcome)) => {
                                 completed_outcome = Some(*outcome);
                                 break;
@@ -5803,6 +5930,7 @@ impl AgentClientState {
                             voice_call_bound: run.get_voice_call_bound(),
                             live_prompt_snapshot,
                             last_checkpoint_convo: run.get_last_checkpoint_convo().clone(),
+                            subagent_events,
                         });
                         finished_ids.push(tid.clone());
                         continue;
@@ -5811,9 +5939,11 @@ impl AgentClientState {
                     let has_reasoning: bool = !reasoning_chunk.is_empty();
                     let has_calls: bool = !call_events.is_empty();
                     let has_blocks: bool = !newly_mounted_blocks.is_empty();
+                    let has_subagents: bool = !subagent_events.is_empty();
                     let timeline_changed: bool =
                         (has_delta || has_reasoning) || (has_calls || has_blocks);
                     let had_events: bool = timeline_changed
+                        || has_subagents
                         || live_charter_update.is_some()
                         || live_metrics_update.is_some()
                         || live_prompt_snapshot.is_some()
@@ -5886,6 +6016,7 @@ impl AgentClientState {
                         elapsed_secs,
                         voice_call_bound: run.get_voice_call_bound(),
                         live_prompt_snapshot,
+                        subagent_events,
                     });
                 }
                 for tid in finished_ids.into_iter() {
@@ -5911,15 +6042,21 @@ impl AgentClientState {
                     elapsed_secs,
                     voice_call_bound,
                     live_prompt_snapshot,
+                    subagent_events,
                 } = tick;
                 let is_foreground: bool = self
                     .get_active_thread_id()
                     .with_ref(|aid: &String| aid.as_str() == thread_id.as_str());
                 let has_new_dynamic_blocks: bool = !newly_mounted_blocks.is_empty();
+                let has_subagent_events: bool = !subagent_events.is_empty();
+                for (sub_finished, sub_ev) in subagent_events.iter() {
+                    self.handle_subagent_lifecycle_event(&thread_id, *sub_finished, sub_ev);
+                }
                 let had_events: bool = !delta_chunk.is_empty()
                     || !reasoning_chunk.is_empty()
                     || !call_events.is_empty()
                     || has_new_dynamic_blocks
+                    || has_subagent_events
                     || live_charter_update.is_some()
                     || live_metrics_update.is_some()
                     || live_prompt_snapshot.is_some()
@@ -6130,7 +6267,11 @@ impl AgentClientState {
             voice_call_bound,
             live_prompt_snapshot,
             last_checkpoint_convo,
+            subagent_events,
         } = finished;
+        for (sub_finished, sub_ev) in subagent_events.iter() {
+            self.handle_subagent_lifecycle_event(&thread_id, *sub_finished, sub_ev);
+        }
         if let ThreadExecutionTarget::RemotePc { pc_id, .. } =
             self.thread_execution_target(&thread_id)
         {
@@ -13221,6 +13362,7 @@ impl AgentClientState {
         let mut metrics_update: Option<CoordinationMetrics> = None;
         let mut mounted_block: Option<DynamicUiBlock> = None;
         let mut prompt_snapshot_update: Option<Box<FrozenPromptSnapshot>> = None;
+        let mut subagent_event: Option<(bool, SubagentLifecycleEvent)> = None;
         let snap: Option<WebStreamTickSnapshot> = {
             let Self {
                 web_active_thread_runs,
@@ -13296,6 +13438,12 @@ impl AgentClientState {
                 LlmStreamEvent::TurnCheckpoint(cp_convo) => {
                     let _: &mut WebActiveThreadRun = run.set_last_checkpoint_convo(cp_convo);
                 }
+                LlmStreamEvent::SubagentStarted(sub_ev) => {
+                    subagent_event = Some((false, sub_ev));
+                }
+                LlmStreamEvent::SubagentFinished(sub_ev) => {
+                    subagent_event = Some((true, sub_ev));
+                }
                 LlmStreamEvent::Completed(_) => return,
             }
             let elapsed_secs: u64 =
@@ -13322,6 +13470,9 @@ impl AgentClientState {
         else {
             return;
         };
+        if let Some((sub_finished, sub_ev)) = subagent_event {
+            self.handle_subagent_lifecycle_event(thread_id, sub_finished, &sub_ev);
+        }
         if let Some(prompt_snap) = prompt_snapshot_update {
             self.commit_thread_prompt_snapshot(thread_id, Some(*prompt_snap), false);
             self.recompute_pending_prompt_refresh_for_all_threads();
@@ -13434,6 +13585,7 @@ impl AgentClientState {
             voice_call_bound: run.get_voice_call_bound(),
             live_prompt_snapshot: None,
             last_checkpoint_convo: run.get_last_checkpoint_convo().clone(),
+            subagent_events: Vec::new(),
         };
         self.finalize_thread_llm_turn(finished);
     }
@@ -19196,16 +19348,80 @@ impl AgentClientState {
         total
     }
 
-    /// Non-blockingly drains completed asynchronous sub-agent tasks from the shared scheduler inbox into chat and logs.
+    /// Materializes sidebar child conversation threads immediately for any queued or running asynchronous sub-agent tasks that were spawned without a pre-bound child thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared client state reference.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when at least one completed sub-agent result was delivered.
+    /// - `bool` - `true` when at least one new live child thread was materialized in the sidebar tree.
+    pub fn sync_running_subagent_threads(&self) -> bool {
+        let scheduler: AsyncSubAgentScheduler = self.subagent_scheduler();
+        let tasks: Vec<AsyncSubAgentTaskRecord> = scheduler.list_tasks();
+        if tasks.is_empty() {
+            return false;
+        }
+        let mut materialized: bool = false;
+        for task in tasks.iter() {
+            if task.get_state().is_terminal() {
+                continue;
+            }
+            let threads_snap: Vec<AgentConversationThread> = self.get_threads().get_untracked();
+            let already_exists: bool =
+                task.try_get_child_thread_id().is_some_and(|cid: &str| {
+                    threads_snap
+                        .iter()
+                        .any(|t: &AgentConversationThread| t.get_id().as_str() == cid)
+                }) || threads_snap.iter().any(|t: &AgentConversationThread| {
+                    t.try_get_subagent_task_id().as_deref() == Some(task.get_task_id().as_str())
+                });
+            if already_exists {
+                continue;
+            }
+            let origin_tid: String = task
+                .try_get_parent_thread_id()
+                .map(str::trim)
+                .filter(|s: &&str| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    let tid: &str = task.get_thread_id().trim();
+                    if tid.is_empty() {
+                        None
+                    } else {
+                        Some(tid.to_string())
+                    }
+                })
+                .unwrap_or_else(|| self.get_active_thread_id().get_untracked());
+            let child_tid: String = self.create_child_subagent_thread(
+                &origin_tid,
+                task.get_agent_name(),
+                task.get_role(),
+                task.get_task_id(),
+                task.get_brief(),
+            );
+            let _: bool = scheduler.bind_task_child_thread_id(task.get_task_id(), &child_tid);
+            materialized = true;
+        }
+        materialized
+    }
+
+    /// Non-blockingly drains completed asynchronous sub-agent tasks from the shared scheduler inbox into chat and logs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared client state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one live child thread was materialized or completed sub-agent result was delivered.
     pub fn poll_async_subagents(&self) -> bool {
+        let synced_running: bool = self.sync_running_subagent_threads();
         let completed: Vec<AsyncSubAgentTaskRecord> =
             self.subagent_scheduler().drain_completed_inbox();
         if completed.is_empty() {
-            return false;
+            return synced_running;
         }
         for rec in completed.into_iter() {
             let body: String = if rec.get_state() == AsyncSubAgentTaskState::Completed {
@@ -19403,6 +19619,10 @@ impl AgentClientState {
                     .set_last_run_duration_secs(elapsed_secs);
             }
             let _: bool = self.get_threads().set(threads);
+            if succeeded && !rec.get_output().trim().is_empty() {
+                let _: usize = self
+                    .dispatch_ai_subagent_directives_for_thread(&child_thread_id, rec.get_output());
+            }
         }
         self.bump_subagent_tasks_rev();
         self.persist_threads_store_debounced();

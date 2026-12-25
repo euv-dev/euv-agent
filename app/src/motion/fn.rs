@@ -295,7 +295,8 @@ pub(crate) fn animate_modal_enter(
         read_node_opacity(tree, backdrop, MOTION_OVERLAY_FROM_OPACITY)
     } else {
         MOTION_OVERLAY_FROM_OPACITY
-    };
+    }
+    .max(0.02);
     let (dlg_tx, dlg_ty, dlg_sc): (f32, f32, f32) = if was_visible {
         read_node_transform_metrics(tree, dialog)
     } else {
@@ -305,7 +306,8 @@ pub(crate) fn animate_modal_enter(
         read_node_opacity(tree, dialog, MOTION_OVERLAY_FROM_OPACITY)
     } else {
         MOTION_OVERLAY_FROM_OPACITY
-    };
+    }
+    .max(0.02);
     tree.cancel_node_transitions(backdrop);
     tree.cancel_node_transitions(dialog);
     if let Some(node) = tree.get_node_mut(backdrop) {

@@ -486,3 +486,23 @@ impl ModelConfigStore {
         parse_env_secret_reference(raw_key)
     }
 }
+
+/// Optional parent-lineage accessors for [`SubagentLifecycleEvent`].
+impl SubagentLifecycleEvent {
+    /// Returns the optional parent subagent identifier when spawned recursively inside another subagent.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Lifecycle event reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Parent subagent identifier if nested recursively.
+    #[must_use]
+    pub fn try_get_parent_agent_id(&self) -> Option<&str> {
+        let Self {
+            parent_agent_id, ..
+        } = self;
+        parent_agent_id.as_deref()
+    }
+}

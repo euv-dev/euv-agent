@@ -2030,3 +2030,35 @@ pub(crate) const SYS_ENV_BROAD_HOME_WARNING: &str = "Workspace root is currently
 
 /// Recovery hint returned when `search_files` fails path scoping or receives an empty query.
 pub(crate) const HINT_SEARCH_SCOPE: &str = "Pass a non-empty `query` and ensure any optional `path` stays strictly inside the active workspace root.";
+
+/// Role label recorded for harness subagent threads launched via `fork_subagent`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_ROLE_FORK: &str = "Fork Subagent";
+
+/// Role label recorded for harness subagent threads launched via `spawn_subagent`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_ROLE_SPAWN: &str = "Spawn Subagent";
+
+/// Fallback summary text used when a harness subagent finishes without Markdown prose.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_EMPTY_SUMMARY: &str = "subagent completed without text summary";
+
+/// JSON key `agent_id` returned in harness subagent tool receipts.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_JKEY_AGENT_ID: &str = "agent_id";
+
+/// JSON key `mode` returned in harness subagent tool receipts.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_JKEY_MODE: &str = "mode";
+
+/// JSON value `fork` identifying forked harness subagent mode.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_MODE_FORK: &str = "fork";
+
+/// JSON value `spawn` identifying spawned harness subagent mode.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_MODE_SPAWN: &str = "spawn";
+
+/// JSON value `completed` identifying successful harness subagent completion.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HARNESS_SUBAGENT_STATUS_COMPLETED: &str = "completed";

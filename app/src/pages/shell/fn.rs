@@ -991,7 +991,9 @@ pub(crate) fn attach_overlay_escape_handlers(
             if matches!(
                 ev.get_kind(),
                 EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) && st_key.overlay_signal(layer).get_untracked()
+            ) && !EuvOverlayStack::has_fullscreen()
+                && st_key.overlay_signal(layer).get_untracked()
+                && st_key.is_top_overlay(layer)
             {
                 if layer == OverlayLayer::TabletHistoryDrawer
                     && st_key.get_history_multi_select().get_untracked()
@@ -1251,13 +1253,13 @@ pub(crate) fn mount_compact_config_modal(
     };
     let st_dismiss: AgentClientState = state.clone();
     ctx.on_click(dismiss_wrap, move |ui_event: &Event| {
-        if ui_event.get_target() == dismiss_wrap {
+        if ui_event.get_target() == dismiss_wrap && !EuvOverlayStack::has_fullscreen() {
             st_dismiss.close_overlay(layer);
         }
     });
     let st_backdrop_dismiss: AgentClientState = state.clone();
     ctx.on_pointer_down(backdrop, move |ui_event: &Event| {
-        if ui_event.get_target() == backdrop {
+        if ui_event.get_target() == backdrop && !EuvOverlayStack::has_fullscreen() {
             st_backdrop_dismiss.close_overlay(layer);
         }
     });
@@ -5537,6 +5539,74 @@ pub(crate) fn mount_center_stage(
     stage_node
 }
 
+/// Returns `true` when any node in `roots` contains a currently visible fullscreen `NodeKind::Portal` (`z_index >= Z_INDEX_FULLSCREEN`).
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Active retained scene tree.
+/// - `&[NodeId]` - Candidate ancestor subtree root handles.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one active visible fullscreen portal is nested beneath `roots`.
+#[must_use]
+fn shell_subtrees_have_visible_fullscreen_portal(tree: &SceneTree, roots: &[NodeId]) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
+    for &portal_id in tree.portal_nodes().iter() {
+        let Some(pnode) = tree.get_node(portal_id) else {
+            continue;
+        };
+        let pstyle: &Style = pnode.style_ref();
+        if pstyle.get_layout().get_display() == Display::None
+            || pstyle.get_paint().get_opacity() <= 0.0
+            || pstyle.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
+            || !tree.has_children(portal_id)
+        {
+            continue;
+        }
+        let mut cursor: Option<NodeId> = Some(portal_id);
+        while let Some(cur_id) = cursor {
+            if roots.contains(&cur_id) {
+                return true;
+            }
+            cursor = tree.get_node(cur_id).and_then(SceneNode::parent_id);
+        }
+    }
+    false
+}
+
+/// Reparents any outgoing child of `host` that currently owns an active visible fullscreen portal into `parking_host` so rebuilding the export preview never closes fullscreen.
+///
+/// # Arguments
+///
+/// - `&SceneHandle` - Active scene handle.
+/// - `NodeId` - Source container whose children are about to be replaced.
+/// - `NodeId` - Always-visible zero-size parking container retaining live fullscreen owners until dismissed.
+/// - `&[NodeId]` - Replacement children that will remain mounted under `host`.
+fn park_shell_fullscreen_subtrees_from_host(
+    scene: &SceneHandle,
+    host: NodeId,
+    parking_host: NodeId,
+    keep_children: &[NodeId],
+) {
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            let outgoing: Vec<NodeId> = tree
+                .children_iter(host)
+                .filter(|cid: &NodeId| !keep_children.contains(cid))
+                .collect();
+            for child_id in outgoing.into_iter() {
+                if shell_subtrees_have_visible_fullscreen_portal(tree, &[child_id]) {
+                    tree.append_child(parking_host, child_id);
+                }
+            }
+        },
+        (),
+    );
+}
+
 /// Mounts the responsive Export Conversation modal body with format selector (Markdown / JSON), live privacy redaction summary, scrollable redacted preview, Copy, Save to File, and Share actions.
 ///
 /// # Arguments
@@ -5581,7 +5651,6 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         let _msgs_len: usize = msgs_sig.get().len();
         let _tid: String = active_tid_sig.get();
         let cur_loc: AppLocale = st_preview.active_locale_untracked();
-        let is_copied: bool = copied_sig.get();
         let format: ExportFormat = if fmt_idx.get() == 1 {
             ExportFormat::Json
         } else {
@@ -5658,32 +5727,50 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         };
         let st_copy: AgentClientState = st_preview.clone();
         let copy_payload: String = full_content.clone();
-        let on_copy = move |_: &Event| {
-            let _: bool = Context::current().copy_to_clipboard(&copy_payload);
-            let _: bool = copied_sig.set_if_changed(true);
-            let msg: String = t(cur_loc, I18N_KEY_EXPORT_COPIED_NOTICE).to_string();
-            let _: bool = st_copy.get_export_notice().set(msg.clone());
-            let _: bool = st_copy.get_status_banner().set_if_changed(msg);
+        let build_copy_btn = move || -> Vec<NodeId> {
+            let is_copied: bool = copied_sig.get();
+            let copy_label: String = if is_copied {
+                t(cur_loc, I18N_KEY_EXPORT_BTN_COPIED).to_string()
+            } else {
+                t(cur_loc, I18N_KEY_EXPORT_BTN_COPY).to_string()
+            };
+            let st_copy_click: AgentClientState = st_copy.clone();
+            let payload_click: String = copy_payload.clone();
+            let on_copy = move |_: &Event| {
+                let _: bool = Context::current().copy_to_clipboard(&payload_click);
+                let _: bool = copied_sig.set_if_changed(true);
+                let msg: String = t(cur_loc, I18N_KEY_EXPORT_COPIED_NOTICE).to_string();
+                let _: bool = st_copy_click.get_export_notice().set(msg.clone());
+                let _: bool = st_copy_click.get_status_banner().set_if_changed(msg);
+            };
+            let btn: NodeId = view! {
+                EuvButton {
+                    label: copy_label
+                    tokens: live_tok
+                    outline()
+                    small()
+                    on_click: on_copy
+                }
+            };
+            vec![btn]
         };
-        let copy_label: String = if is_copied {
-            t(cur_loc, I18N_KEY_EXPORT_BTN_COPIED).to_string()
-        } else {
-            t(cur_loc, I18N_KEY_EXPORT_BTN_COPY).to_string()
+        let copy_slot_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::Shrink(FlexFactor::None)
         };
         let copy_btn: NodeId = view! {
-            EuvButton {
-                label: copy_label
-                tokens: live_tok
-                outline()
-                small()
-                on_click: on_copy
+            row {
+                style: copy_slot_style
+                bind_children: build_copy_btn
             }
         };
         let st_save: AgentClientState = st_preview.clone();
         let on_save = move |_: &Event| {
             let _: Result<(PathBuf, RedactionStats), String> =
                 st_save.export_active_thread_with_notice(format);
-            st_save.close_overlay(OverlayLayer::ExportModal);
+            if !EuvOverlayStack::has_fullscreen() {
+                st_save.close_overlay(OverlayLayer::ExportModal);
+            }
         };
         let save_btn: NodeId = view! {
             EuvButton {
@@ -5745,22 +5832,64 @@ fn mount_export_modal_body(state: &AgentClientState, tokens: ThemeTokens) -> Nod
         Flex::Direction(FlexDirection::Column)
         Flex::Shrink(FlexFactor::None)
     };
+    let fs_parking_style: Style = style! {
+        Layout::Position(Position::Absolute)
+        Width::Size(Length::Number(0.0))
+        Height::Size(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Interact::PointerEvents(PointerEvents::None)
+    };
     let root_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
         Space::Gap(Length::Number(SPACE_SM))
         Flex::Shrink(FlexFactor::None)
     };
-    view! {
+    let mut content_host: NodeId = NodeId::default();
+    let mut fs_parking_host: NodeId = NodeId::default();
+    let root_node: NodeId = view! {
         column {
             style: root_style
             { format_field }
             column {
+                node_ref: content_host
                 style: content_host_style
-                bind_children: build_export_content
+            }
+            column {
+                node_ref: fs_parking_host
+                style: fs_parking_style
             }
         }
-    }
+    };
+    let ctx_export: Context = Context::current();
+    let sc_export: SceneHandle = ctx_export.get_scene().clone();
+    let sc_park_cleanup: SceneHandle = sc_export.clone();
+    let fs_active_sig: Signal<bool> = EuvFullscreenContext::use_active();
+    let (export_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            if !fs_active_sig.get() {
+                sc_park_cleanup.replace_children_safe(fs_parking_host, Vec::new());
+            }
+        });
+        Effect::new(move || {
+            let next_children: Vec<NodeId> =
+                Context::with(ctx_export.clone(), &build_export_content);
+            park_shell_fullscreen_subtrees_from_host(
+                &sc_export,
+                content_host,
+                fs_parking_host,
+                &next_children,
+            );
+            sc_export.replace_children_safe(content_host, next_children);
+        })
+    });
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root_node, export_scope);
+        },
+        (),
+    );
+    root_node
 }
 
 /// Mounts the cross-platform Attach File sheet body offering a native OS picker trigger plus an interactive workspace file list fallback.

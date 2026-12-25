@@ -40,6 +40,10 @@ pub enum RemoteStreamEvent {
     PromptEpochRefreshed(Box<FrozenPromptSnapshot>),
     /// Incremental system-free conversation checkpoint emitted after completed tool rounds or before a mid-turn error.
     TurnCheckpoint(Vec<LlmChatMessage>),
+    /// Live notification emitted when a remote harness subagent starts executing.
+    SubagentStarted(SubagentLifecycleEvent),
+    /// Live notification emitted when a remote harness subagent finishes executing.
+    SubagentFinished(SubagentLifecycleEvent),
     /// Terminal completion payload carrying either the finalized [`LlmAgentTurnResult`] or an error string.
     Completed(Box<Result<LlmAgentTurnResult, String>>),
 }

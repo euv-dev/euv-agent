@@ -142,6 +142,15 @@ pub(crate) const HIST_SUBTREE_MAX_INDENT_LEVELS: usize = 6;
 /// Square logical size in pixels for the sidebar sub-agent expand/collapse chevron button.
 pub(crate) const HIST_SUBTREE_TOGGLE_SIZE_PX: f32 = 20.0;
 
+/// Vertical tree-branch guide stripe width in logical pixels rendered beside nested subagent rows.
+pub(crate) const HIST_SUBTREE_GUIDE_W_PX: f32 = 1.5;
+
+/// Vertical tree-branch guide stripe height in logical pixels rendered beside nested subagent rows.
+pub(crate) const HIST_SUBTREE_GUIDE_H_PX: f32 = 22.0;
+
+/// Subtle alpha tint applied to sidebar recursive subagent tree guide bars.
+pub(crate) const HIST_SUBTREE_GUIDE_ALPHA: u8 = 115;
+
 /// Accessibility label preserved for test-mode lookup of the workspace navigation scroll viewport.
 #[cfg(test)]
 pub(crate) const HIST_WORKSPACE_SCROLL_A11Y: &str = "Workspace navigation scroll viewport";

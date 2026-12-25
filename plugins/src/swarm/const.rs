@@ -85,6 +85,7 @@ pub(crate) const JSON_KEY_TO: &str = "to";
 pub(crate) const JSON_KEY_TEXT: &str = "text";
 pub(crate) const JSON_KEY_SINCE_SEQ: &str = "since_seq";
 pub(crate) const JSON_KEY_LIMIT: &str = "limit";
+pub(crate) const JSON_KEY_PARENT_THREAD_ID: &str = "parent_thread_id";
 pub(crate) const SWARM_PLUGIN_DEFAULT_MODEL: &str = "active";
 pub(crate) const SWARM_PLUGIN_DEFAULT_TS: &str = "now";
 pub(crate) const SWARM_DEFAULT_ROLE: &str = "Specialist";

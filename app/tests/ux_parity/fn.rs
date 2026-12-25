@@ -3958,3 +3958,230 @@ fn headless_e2e_narrow_mobile_and_iphone_duo_multilocale_wrapping_and_rail_divid
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[test]
+fn recursive_subagent_tree_all_paths_expand_collapse_and_a11y() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("ux-parity-recursive-subagent-tree");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1360,
+        840,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let root_id: String = state.get_active_thread_id().get_untracked();
+    let mut ev_l1: SubagentLifecycleEvent = SubagentLifecycleEvent::new(
+        "subagent-1-1".to_string(),
+        "architect".to_string(),
+        "Spawn Subagent".to_string(),
+        "Design core subsystem".to_string(),
+        1,
+    );
+    let _: &mut SubagentLifecycleEvent = ev_l1.set_parent_agent_id(None);
+    state.handle_subagent_lifecycle_event(&root_id, false, &ev_l1);
+    let mut ev_l2: SubagentLifecycleEvent = SubagentLifecycleEvent::new(
+        "subagent-1-1/s1-1".to_string(),
+        "implementer".to_string(),
+        "Fork Subagent".to_string(),
+        "Write parser logic".to_string(),
+        2,
+    );
+    let _: &mut SubagentLifecycleEvent =
+        ev_l2.set_parent_agent_id(Some("subagent-1-1".to_string()));
+    state.handle_subagent_lifecycle_event(&root_id, false, &ev_l2);
+    let mut ev_l3: SubagentLifecycleEvent = SubagentLifecycleEvent::new(
+        "subagent-1-1/s1-1/s1-1".to_string(),
+        "verifier".to_string(),
+        "Spawn Subagent".to_string(),
+        "Verify edge cases".to_string(),
+        3,
+    );
+    let _: &mut SubagentLifecycleEvent =
+        ev_l3.set_parent_agent_id(Some("subagent-1-1/s1-1".to_string()));
+    state.handle_subagent_lifecycle_event(&root_id, false, &ev_l3);
+    let mut ev_l3_done: SubagentLifecycleEvent = ev_l3.clone();
+    let _: &mut SubagentLifecycleEvent = ev_l3_done
+        .set_succeeded(true)
+        .set_output_markdown("All leaf checks passed.".to_string())
+        .set_elapsed_ms(2100);
+    state.handle_subagent_lifecycle_event(&root_id, true, &ev_l3_done);
+    let mut async_req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "scanner".to_string(),
+        "Auditor".to_string(),
+        "Scan workspace dependencies".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let _: &mut SubAgentDispatchRequest = async_req
+        .set_thread_id(root_id.clone())
+        .set_parent_thread_id(Some(root_id.clone()));
+    let async_rec: AsyncSubAgentTaskRecord = state.subagent_scheduler().spawn_async(
+        async_req,
+        |_job: SubAgentDispatchRequest, _cancel: Arc<AtomicBool>| {
+            sleep(Duration::from_millis(80));
+            Ok("Dependency scan clean.".to_string())
+        },
+    );
+    assert!(
+        state.poll_async_subagents(),
+        "Running async subagent must materialize immediately in left sidebar tree"
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_active_thread_id().get_untracked(), root_id);
+    let (_, arch_rect): (NodeId, Rect) = find_visible_text_bounds(&app, "@architect")
+        .expect("Level-1 harness subagent must appear in left sidebar");
+    let (_, impl_rect): (NodeId, Rect) = find_visible_text_bounds(&app, "@implementer")
+        .expect("Level-2 recursive subagent must appear in left sidebar");
+    let (_, ver_rect): (NodeId, Rect) = find_visible_text_bounds(&app, "@verifier")
+        .expect("Level-3 recursive subagent must appear in left sidebar");
+    let (_, scan_rect): (NodeId, Rect) = find_visible_text_bounds(&app, "@scanner")
+        .expect("Running async subagent must appear immediately in left sidebar");
+    assert!(
+        arch_rect.get_x() < impl_rect.get_x() && impl_rect.get_x() < ver_rect.get_x(),
+        "Recursive tree indentation must strictly increase by depth: l1={} l2={} l3={}",
+        arch_rect.get_x(),
+        impl_rect.get_x(),
+        ver_rect.get_x()
+    );
+    assert!(
+        (scan_rect.get_x() - arch_rect.get_x()).abs() <= 2.0,
+        "Sibling level-1 subagents must share indentation"
+    );
+    assert!(find_visible_exact_text_bounds(&app, "+4").is_some());
+    assert!(find_visible_exact_text_bounds(&app, "+2").is_some());
+    assert!(find_visible_exact_text_bounds(&app, "+1").is_some());
+    let collapse_l1_lbl: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_HISTORY_COLLAPSE_SUBAGENTS,
+        &[(I18N_PH_COUNT, "2")],
+    );
+    let (collapse_l1_id, collapse_l1_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, &collapse_l1_lbl)
+            .expect("Level-1 parent must expose collapse toggle");
+    let l1_expanded_before: Option<bool> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(collapse_l1_id)
+                .and_then(SceneNode::a11y_props_ref)
+                .and_then(A11yProps::expanded_state)
+        },
+        None,
+    );
+    assert_eq!(l1_expanded_before, Some(true));
+    click_rect_center(&mut app, collapse_l1_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_eq!(state.get_active_thread_id().get_untracked(), root_id);
+    assert!(find_visible_text_bounds(&app, "@architect").is_some());
+    assert!(find_visible_text_bounds(&app, "@implementer").is_none());
+    assert!(find_visible_text_bounds(&app, "@verifier").is_none());
+    let expand_l1_lbl: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_HISTORY_EXPAND_SUBAGENTS,
+        &[(I18N_PH_COUNT, "2")],
+    );
+    let (expand_l1_id, _): (NodeId, Rect) = find_node_id_and_bounds_by_a11y(&app, &expand_l1_lbl)
+        .expect("Collapsed level-1 parent must expose expand toggle");
+    let l1_expanded_after: Option<bool> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(expand_l1_id)
+                .and_then(SceneNode::a11y_props_ref)
+                .and_then(A11yProps::expanded_state)
+        },
+        None,
+    );
+    assert_eq!(l1_expanded_after, Some(false));
+    let collapse_root_lbl: String = t_replace(
+        AppLocale::En,
+        I18N_KEY_HISTORY_COLLAPSE_SUBAGENTS,
+        &[(I18N_PH_COUNT, "4")],
+    );
+    let (_, collapse_root_rect): (NodeId, Rect) =
+        find_node_id_and_bounds_by_a11y(&app, &collapse_root_lbl)
+            .expect("Root thread must expose collapse toggle for all 4 descendants");
+    click_rect_center(&mut app, collapse_root_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(find_visible_text_bounds(&app, "@architect").is_none());
+    assert!(find_visible_text_bounds(&app, "@scanner").is_none());
+    let ver_tid: String = state
+        .get_threads()
+        .get_untracked()
+        .iter()
+        .find(|t: &&AgentConversationThread| {
+            t.try_get_subagent_task_id().as_deref() == Some("subagent-1-1/s1-1/s1-1")
+        })
+        .map(|t: &AgentConversationThread| t.get_id().clone())
+        .expect("Level-3 verifier thread must exist");
+    state.select_thread(&ver_tid);
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        find_visible_text_bounds(&app, "@verifier").is_some(),
+        "Selecting a deeply nested subagent must auto-expand its entire ancestor chain"
+    );
+    assert!(
+        state
+            .get_chat_messages()
+            .get_untracked()
+            .iter()
+            .any(|m: &ChatMessageData| m.get_content().contains("All leaf checks passed.")),
+        "Finished harness subagent thread must contain its assistant output"
+    );
+    let _: AsyncSubAgentWaitResult = state.subagent_scheduler().wait_tasks(
+        slice::from_ref(async_rec.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    let _: bool = state.poll_async_subagents();
+    state.expand_thread_ancestors("");
+    let empty_id_ev: SubagentLifecycleEvent = SubagentLifecycleEvent::new(
+        "   ".to_string(),
+        "noop".to_string(),
+        "Worker".to_string(),
+        "noop".to_string(),
+        1,
+    );
+    state.handle_subagent_lifecycle_event(&root_id, false, &empty_id_ev);
+    let mut failed_ev: SubagentLifecycleEvent = SubagentLifecycleEvent::new(
+        "subagent-fail-1".to_string(),
+        "failed_worker".to_string(),
+        "Worker".to_string(),
+        "Attempt failing task".to_string(),
+        1,
+    );
+    let _: &mut SubagentLifecycleEvent = failed_ev
+        .set_succeeded(false)
+        .set_output_markdown("Upstream error".to_string())
+        .set_elapsed_ms(1200);
+    state.handle_subagent_lifecycle_event(&root_id, true, &failed_ev);
+    let mut fallback_req: SubAgentDispatchRequest = SubAgentDispatchRequest::new(
+        "fallback_worker".to_string(),
+        "Worker".to_string(),
+        "Fallback parent resolution".to_string(),
+        SwarmWorkspaceMode::Inherit,
+        true,
+        SWARM_COORDINATOR_NAME.to_string(),
+    );
+    let _: &mut SubAgentDispatchRequest = fallback_req.set_thread_id(root_id.clone());
+    let fallback_rec: AsyncSubAgentTaskRecord = state.subagent_scheduler().spawn_async(
+        fallback_req,
+        |_job: SubAgentDispatchRequest, _cancel: Arc<AtomicBool>| Ok("Fallback done.".to_string()),
+    );
+    let _: bool = state.poll_async_subagents();
+    let _: AsyncSubAgentWaitResult = state.subagent_scheduler().wait_tasks(
+        slice::from_ref(fallback_rec.get_task_id()),
+        AsyncSubAgentWaitMode::All,
+        Duration::from_secs(2),
+    );
+    let _: bool = state.poll_async_subagents();
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert_zero_anomalies_and_zero_blur(&app, "recursive-subagent-tree");
+    ReactiveRuntime::reset();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
