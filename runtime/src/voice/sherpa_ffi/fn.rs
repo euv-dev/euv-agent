@@ -356,6 +356,56 @@ fn preload_sibling_onnxruntime(capi_lib_path: &Path) -> Vec<*mut c_void> {
     handles
 }
 
+/// Opens `libsherpa-onnx-c-api` (and sibling `libonnxruntime`) from disk or, on Android where `extractNativeLibs="false"` keeps `.so` files uncompressed inside the APK, via Bionic bare-SONAME `dlopen`.
+///
+/// # Returns
+///
+/// - `Result<(Vec<*mut c_void>, *mut c_void), String>` - Keep-alive handles and primary `libsherpa-onnx-c-api` handle.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_sherpa_capi_handles() -> Result<(Vec<*mut c_void>, *mut c_void), String> {
+    if let Some(lib_path) = resolve_sherpa_capi_library() {
+        #[cfg(target_os = "macos")]
+        if let Some(lib_dir) = lib_path.parent() {
+            clear_macos_quarantine(lib_dir, true);
+        }
+        let mut handles: Vec<*mut c_void> = preload_sibling_onnxruntime(&lib_path);
+        let main_handle: *mut c_void = open_dynamic_library(&lib_path)?;
+        handles.push(main_handle);
+        return Ok((handles, main_handle));
+    }
+    #[cfg(target_os = "android")]
+    {
+        let mut handles: Vec<*mut c_void> = Vec::new();
+        if let Ok(ort_handle) = open_dynamic_library(Path::new(VOICE_ANDROID_ORT_SONAME)) {
+            handles.push(ort_handle);
+        }
+        if let Ok(main_handle) = open_dynamic_library(Path::new(VOICE_ANDROID_SHERPA_CAPI_SONAME)) {
+            handles.push(main_handle);
+            return Ok((handles, main_handle));
+        }
+    }
+    Err(ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())
+}
+
+/// Returns `true` when in-process `libsherpa-onnx-c-api` is loadable on disk or via the Android APK dynamic linker.
+///
+/// # Returns
+///
+/// - `bool` - Whether in-process Sherpa-ONNX C-API voice synthesis/recognition is available.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn has_sherpa_capi_available() -> bool {
+    let has_path: bool = resolve_sherpa_capi_library().is_some();
+    #[cfg(target_os = "android")]
+    {
+        has_path || open_dynamic_library(Path::new(VOICE_ANDROID_SHERPA_CAPI_SONAME)).is_ok()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        has_path
+    }
+}
+
 /// Dynamically loads `libsherpa-onnx-c-api` and resolves all four offline TTS C-ABI function pointers.
 ///
 /// # Returns
@@ -363,15 +413,7 @@ fn preload_sibling_onnxruntime(capi_lib_path: &Path) -> Vec<*mut c_void> {
 /// - `Result<SherpaCapiLibrary, String>` - Loaded C-API function table or descriptive diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
 fn load_sherpa_capi_library() -> Result<SherpaCapiLibrary, String> {
-    let lib_path: PathBuf = resolve_sherpa_capi_library()
-        .ok_or_else(|| ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())?;
-    #[cfg(target_os = "macos")]
-    if let Some(lib_dir) = lib_path.parent() {
-        clear_macos_quarantine(lib_dir, true);
-    }
-    let mut handles: Vec<*mut c_void> = preload_sibling_onnxruntime(&lib_path);
-    let main_handle: *mut c_void = open_dynamic_library(&lib_path)?;
-    handles.push(main_handle);
+    let (handles, main_handle): (Vec<*mut c_void>, *mut c_void) = open_sherpa_capi_handles()?;
     let create_sym: *mut c_void = load_dynamic_symbol(main_handle, VOICE_SYM_CREATE_OFFLINE_TTS)?;
     let destroy_sym: *mut c_void = load_dynamic_symbol(main_handle, VOICE_SYM_DESTROY_OFFLINE_TTS)?;
     let generate_sym: *mut c_void =
@@ -962,15 +1004,7 @@ where
 /// - `Result<SherpaCapiSttLibrary, String>` - Loaded STT C-API table or descriptive diagnostic.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn load_sherpa_capi_stt_library() -> Result<SherpaCapiSttLibrary, String> {
-    let lib_path: PathBuf = resolve_sherpa_capi_library()
-        .ok_or_else(|| ERR_VOICE_WARM_SHERPA_UNAVAILABLE.to_string())?;
-    #[cfg(target_os = "macos")]
-    if let Some(lib_dir) = lib_path.parent() {
-        clear_macos_quarantine(lib_dir, true);
-    }
-    let mut handles: Vec<*mut c_void> = preload_sibling_onnxruntime(&lib_path);
-    let main_handle: *mut c_void = open_dynamic_library(&lib_path)?;
-    handles.push(main_handle);
+    let (handles, main_handle): (Vec<*mut c_void>, *mut c_void) = open_sherpa_capi_handles()?;
     load_sherpa_capi_stt_with_resolver(handles, |sym: &[u8]| load_dynamic_symbol(main_handle, sym))
 }
 

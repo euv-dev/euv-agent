@@ -226,7 +226,7 @@ pub const SHELL_PICKER_LOCAL_TITLE: &str = "Local Device";
 pub const SHELL_PICKER_LOCAL_SUB: &str = "Run messages & tools on this device";
 
 /// Footer quick-action label opening Peer settings / triggering mobile QR pairing scan.
-pub const SHELL_PICKER_PAIR_NEW: &str = "Pair New PC (Scan QR)";
+pub const SHELL_PICKER_PAIR_NEW: &str = "Pair New Device (Scan QR)";
 
 /// Accessible label for closing the New Chat Target Picker popover.
 pub const SHELL_PICKER_CLOSE_A11Y: &str = "Close New Chat Target Picker";

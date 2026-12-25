@@ -387,7 +387,10 @@ fn draw_qr_function_patterns(
     let centers: &[usize] = QR_ALIGNMENT_CENTERS[version - 1];
     for cr in centers {
         for cc in centers {
-            if is_function[*cr * size + *cc] {
+            let overlaps_finder: bool = (*cr <= 8 && *cc <= 8)
+                || (*cr <= 8 && *cc >= size - 9)
+                || (*cr >= size - 9 && *cc <= 8);
+            if overlaps_finder {
                 continue;
             }
             for dr in -2_isize..=2_isize {

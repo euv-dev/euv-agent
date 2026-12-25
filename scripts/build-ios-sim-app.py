@@ -269,7 +269,10 @@ def generate_ios_host_project(
         host_lib_rs,
         "use euv_example::ShowcaseState;",
         (
-            "use euv_agent_app::{AgentClientState, VoiceEngineHandle};\n"
+            "use euv_agent_app::{\n"
+            "    AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED, AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED,\n"
+            "    AgentClientState, VoiceEngineHandle,\n"
+            "};\n"
             "unsafe extern \"C\" {\n"
             "    fn euv_agent_ios_take_picked_attachment_path(out_buf: *mut u8, out_cap: usize) -> i32;\n"
             "    fn euv_agent_ios_tts_speak(text_utf8: *const std::ffi::c_char, voice_utf8: *const std::ffi::c_char, rate: f32) -> i32;\n"
@@ -444,6 +447,9 @@ def generate_ios_host_project(
             "    let att_len: i32 = unsafe { euv_agent_ios_take_picked_attachment_path(att_buf.as_mut_ptr(), att_buf.len()) };\n"
             "    if att_len > 0 {\n"
             "        if let Ok(path_str) = std::str::from_utf8(&att_buf[..(att_len as usize).min(att_buf.len())]) {\n"
+            "            if h.app.is_guest_hot_swap_active() {\n"
+            "                let _: bool = h.app.push_guest_custom_event(AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED, path_str.as_bytes().to_vec());\n"
+            "            }\n"
             "            let _: bool = AgentClientState::on_mobile_attachment_picked(&h.state, path_str);\n"
             "        }\n"
             "    }\n"
@@ -451,6 +457,9 @@ def generate_ios_host_project(
             "    let qr_len: i32 = unsafe { euv_agent_ios_take_scanned_qr_uri(qr_buf.as_mut_ptr(), qr_buf.len()) };\n"
             "    if qr_len > 0 {\n"
             "        if let Ok(qr_str) = std::str::from_utf8(&qr_buf[..(qr_len as usize).min(qr_buf.len())]) {\n"
+            "            if h.app.is_guest_hot_swap_active() {\n"
+            "                let _: bool = h.app.push_guest_custom_event(AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED, qr_str.as_bytes().to_vec());\n"
+            "            }\n"
             "            let _: bool = h.state.on_qr_code_scanned(qr_str);\n"
             "        }\n"
             "    }\n"
@@ -623,8 +632,8 @@ def generate_ios_host_project(
             "}\n\n"
             "static void euv_ios_show_manual_qr_alert(UIViewController *presenter) {\n"
             "    if (!presenter) { return; }\n"
-            '    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Pair With PC"\n'
-            '                                                                   message:@"Paste euv-pair:// URI from PC Settings."\n'
+            '    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Pair With Device"\n'
+            '                                                                   message:@"Paste euv-pair:// URI from Device Settings."\n'
             "                                                            preferredStyle:UIAlertControllerStyleAlert];\n"
             '    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"euv-pair://v1?..."; }];\n'
             '    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];\n'
@@ -639,6 +648,7 @@ def generate_ios_host_project(
             "@interface EuvIosQrScannerVC : UIViewController <AVCaptureMetadataOutputObjectsDelegate>\n"
             "@property (nonatomic, strong) AVCaptureSession *captureSession;\n"
             "@property (nonatomic, strong) AVCaptureVideoPreviewLayer *previewLayer;\n"
+            "@property (nonatomic, assign) BOOL didScan;\n"
             "@end\n\n"
             "@implementation EuvIosQrScannerVC\n"
             "- (void)viewDidLoad {\n"
@@ -703,10 +713,12 @@ def generate_ios_host_project(
             "    }];\n"
             "}\n"
             "- (void)captureOutput:(AVCaptureOutput *)out didOutputMetadataObjects:(NSArray<__kindof AVMetadataObject *> *)objects fromConnection:(AVCaptureConnection *)conn {\n"
+            "    if (self.didScan) { return; }\n"
             "    for (AVMetadataObject *obj in objects) {\n"
             "        if ([obj isKindOfClass:[AVMetadataMachineReadableCodeObject class]]) {\n"
             "            NSString *val = ((AVMetadataMachineReadableCodeObject *)obj).stringValue;\n"
             "            if (val.length > 0) {\n"
+            "                self.didScan = YES;\n"
             "                [self stopSession];\n"
             "                euv_ios_store_scanned_qr(val);\n"
             "                [self dismissViewControllerAnimated:YES completion:nil];\n"

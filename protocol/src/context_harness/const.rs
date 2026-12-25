@@ -31,11 +31,11 @@ pub const HARNESS_PRUNE_TAIL_CHARS: usize = 1_024;
 /// Deterministic middle placeholder spliced between retained head and tail slices when pruning tool results.
 pub const HARNESS_PRUNE_MIDDLE_PLACEHOLDER: &str = "\n\n[... tool result middle pruned ...]\n\n";
 
-/// Default model context window occupancy ratio (`80%`) triggering pressure pruning and compaction.
-pub const HARNESS_COMPACT_THRESHOLD_RATIO: f32 = 0.80;
+/// Default model context window occupancy ratio (`90%`) triggering pressure pruning and compaction.
+pub const HARNESS_COMPACT_THRESHOLD_RATIO: f32 = 0.90;
 
-/// Default recent raw conversation ratio (`16%`) retained verbatim during compaction.
-pub const HARNESS_COMPACT_RETAIN_RATIO: f32 = 0.16;
+/// Default recent raw conversation ratio (`10%`) retained verbatim during compaction.
+pub const HARNESS_COMPACT_RETAIN_RATIO: f32 = 0.10;
 
 /// Default maximum retry attempts when LLM compaction summary fails shrinkage or schema checks.
 pub const HARNESS_COMPACT_DEFAULT_RETRIES: usize = 2;

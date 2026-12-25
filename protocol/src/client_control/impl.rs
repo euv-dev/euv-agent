@@ -188,18 +188,40 @@ impl ClientPreferencesPatch {
         *auto_compact_threshold_pct
     }
 
-    /// Returns the optional recent-turn retention count override during compaction.
+    /// Returns the optional verbatim retention percentage override during compaction.
     ///
     /// # Returns
     ///
-    /// - `Option<usize>` - Requested recent turns count when specified.
+    /// - `Option<u8>` - Requested compaction keep ratio percentage when specified.
     #[must_use]
-    pub fn try_get_auto_compact_keep_recent_turns(&self) -> Option<usize> {
+    pub fn try_get_auto_compact_keep_ratio_pct(&self) -> Option<u8> {
         let Self {
-            auto_compact_keep_recent_turns,
+            auto_compact_keep_ratio_pct,
             ..
         } = self;
-        *auto_compact_keep_recent_turns
+        *auto_compact_keep_ratio_pct
+    }
+
+    /// Returns the optional maximum iterative tool-calling rounds override per turn.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Requested tool call cap when specified.
+    #[must_use]
+    pub fn try_get_max_tool_calls(&self) -> Option<usize> {
+        let Self { max_tool_calls, .. } = self;
+        *max_tool_calls
+    }
+
+    /// Returns the optional maximum concurrent sub-agent count override.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Requested concurrent sub-agent cap when specified.
+    #[must_use]
+    pub fn try_get_max_subagents(&self) -> Option<usize> {
+        let Self { max_subagents, .. } = self;
+        *max_subagents
     }
 
     /// Returns the optional custom system persona string slice.
@@ -307,8 +329,14 @@ impl ClientPreferencesPatch {
         if let Some(pct) = self.try_get_auto_compact_threshold_pct() {
             let _: &mut UserPreferences = next.set_auto_compact_threshold_pct(pct);
         }
-        if let Some(keep) = self.try_get_auto_compact_keep_recent_turns() {
-            let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(keep);
+        if let Some(ratio) = self.try_get_auto_compact_keep_ratio_pct() {
+            let _: &mut UserPreferences = next.set_auto_compact_keep_ratio_pct(ratio);
+        }
+        if let Some(cap) = self.try_get_max_tool_calls() {
+            let _: &mut UserPreferences = next.set_max_tool_calls(cap);
+        }
+        if let Some(subagents) = self.try_get_max_subagents() {
+            let _: &mut UserPreferences = next.set_max_subagents(subagents);
         }
         if let Some(persona) = self.try_get_custom_system_persona() {
             let _: &mut UserPreferences = next.set_custom_system_persona(persona.to_string());
@@ -1247,9 +1275,22 @@ impl ClientControlAction {
             let _: &mut ClientPreferencesPatch =
                 patch.set_auto_compact_threshold_pct(Some(pct.min(u64::from(u8::MAX)) as u8));
         }
-        if let Some(keep) = Self::opt_usize(obj, CC_KEY_AUTO_COMPACT_KEEP_RECENT_TURNS)? {
+        if let Some(val) = obj.get(CC_KEY_AUTO_COMPACT_KEEP_RATIO_PCT)
+            && !val.is_null()
+        {
+            let Some(ratio) = val.as_u64() else {
+                return Err(format!(
+                    "field `{CC_KEY_AUTO_COMPACT_KEEP_RATIO_PCT}` must be an integer"
+                ));
+            };
             let _: &mut ClientPreferencesPatch =
-                patch.set_auto_compact_keep_recent_turns(Some(keep));
+                patch.set_auto_compact_keep_ratio_pct(Some(ratio.min(u64::from(u8::MAX)) as u8));
+        }
+        if let Some(cap) = Self::opt_usize(obj, CC_KEY_MAX_TOOL_CALLS)? {
+            let _: &mut ClientPreferencesPatch = patch.set_max_tool_calls(Some(cap));
+        }
+        if let Some(subagents) = Self::opt_usize(obj, CC_KEY_MAX_SUBAGENTS)? {
+            let _: &mut ClientPreferencesPatch = patch.set_max_subagents(Some(subagents));
         }
         if let Some(val) = obj.get(CC_KEY_CUSTOM_SYSTEM_PERSONA)
             && !val.is_null()

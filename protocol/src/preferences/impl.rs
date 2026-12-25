@@ -53,7 +53,6 @@ impl Default for UserPreferences {
             reduced_motion: false,
             auto_compact_enabled: DEFAULT_AUTO_COMPACT_ENABLED,
             auto_compact_threshold_pct: DEFAULT_AUTO_COMPACT_THRESHOLD_PCT,
-            auto_compact_keep_recent_turns: DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS,
             send_dispatch_mode: SendDispatchMode::Queue,
             ui_locale: AppLocale::Auto,
             auto_hide_chrome_on_scroll: DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL,
@@ -61,6 +60,7 @@ impl Default for UserPreferences {
             right_explorer_width_px: DEFAULT_RIGHT_EXPLORER_WIDTH_PX,
             code_viewer_width_px: DEFAULT_CODE_VIEWER_WIDTH_PX,
             max_subagents: DEFAULT_MAX_SUBAGENTS,
+            max_tool_calls: DEFAULT_MAX_TOOL_CALLS,
             auto_compact_keep_ratio_pct: DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT,
             new_session_defaults: NewSessionDefaults::default(),
             allowed_workspace_roots: Vec::new(),
@@ -362,11 +362,6 @@ impl UserPreferences {
             MAX_AUTO_COMPACT_THRESHOLD_PCT,
         );
         let _: &mut Self = out.set_auto_compact_threshold_pct(clean_threshold);
-        let clean_keep: usize = out.get_auto_compact_keep_recent_turns().clamp(
-            MIN_AUTO_COMPACT_KEEP_RECENT_TURNS,
-            MAX_AUTO_COMPACT_KEEP_RECENT_TURNS,
-        );
-        let _: &mut Self = out.set_auto_compact_keep_recent_turns(clean_keep);
         let raw_exp_w: f32 = out.get_right_explorer_width_px();
         let clean_exp_w: f32 = if raw_exp_w.is_finite() {
             raw_exp_w.clamp(MIN_RIGHT_EXPLORER_WIDTH_PX, MAX_RIGHT_EXPLORER_WIDTH_PX)
@@ -385,6 +380,10 @@ impl UserPreferences {
             .get_max_subagents()
             .clamp(MIN_MAX_SUBAGENTS, MAX_MAX_SUBAGENTS);
         let _: &mut Self = out.set_max_subagents(clean_subagents);
+        let clean_tool_calls: usize = out
+            .get_max_tool_calls()
+            .clamp(MIN_MAX_TOOL_CALLS, MAX_MAX_TOOL_CALLS);
+        let _: &mut Self = out.set_max_tool_calls(clean_tool_calls);
         let clean_keep_ratio: u8 = out.get_auto_compact_keep_ratio_pct().clamp(
             MIN_AUTO_COMPACT_KEEP_RATIO_PCT,
             MAX_AUTO_COMPACT_KEEP_RATIO_PCT,

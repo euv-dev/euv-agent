@@ -46,8 +46,8 @@ pub const LLM_MAX_REDIRECTS: usize = 5;
 /// Short HTTP timeout in seconds for model discovery and connection probes.
 pub const LLM_PROBE_TIMEOUT_SECS: u64 = 20;
 
-/// Maximum iterative tool-calling rounds per single agent turn preventing runaway loops.
-pub const MAX_AGENT_TOOL_STEPS: usize = 40;
+/// Default maximum iterative tool-calling rounds per single agent turn (`1_024_000`).
+pub const MAX_AGENT_TOOL_STEPS: usize = 1_024_000;
 
 /// Maximum automatic continuation retries per turn when a model stops prematurely with empty output, thinking-only output, `max_tokens` truncation, or plan-only narration.
 pub const MAX_PREMATURE_STOP_RETRIES: usize = 3;

@@ -1,3 +1,5 @@
+use super::*;
+
 /// Completion marker tag detected inside worker board posts to mark a worker as `Done`.
 pub const SWARM_BOARD_DONE_MARKER: &str = "[done]";
 
@@ -6,6 +8,14 @@ pub const SWARM_COMPLETE_MARKER: &str = "<!-- SWARM_COMPLETE -->";
 
 /// Sentinel emitted by the Swarm Coordinator when a Swarm run is explicitly aborted or unrecoverable.
 pub const SWARM_CANCELLED_MARKER: &str = "<!-- SWARM_CANCELLED -->";
+
+/// All internal HTML-comment control sentinels stripped from user-facing assistant text, persisted chat history, and TTS output.
+pub const CHAT_MODE_SENTINEL_MARKERS: [&str; 4] = [
+    SWARM_COMPLETE_MARKER,
+    SWARM_CANCELLED_MARKER,
+    GOAL_COMPLETE_MARKER,
+    GOAL_CANCELLED_MARKER,
+];
 
 /// Timestamp format string used for inline Swarm board posts.
 pub(crate) const CHAT_MODE_BOARD_TS_FMT: &str = "%H:%M:%S";

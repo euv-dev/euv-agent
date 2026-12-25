@@ -894,6 +894,13 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
                 pc_name: peer_a.get_name().clone(),
             });
         assert!(!remote_tid.is_empty());
+        let remote_deadline: Instant = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < remote_deadline {
+            if state.poll_async_workspace_tree_refresh() {
+                break;
+            }
+            sleep(Duration::from_millis(10));
+        }
         let tree: FileTreeNode = state.get_workspace_tree().get_untracked();
         assert!(
             tree.get_children()
@@ -952,7 +959,7 @@ fn wave11_all_viewports_pair_ui_light_dark_consistency_audit() {
             );
             assert!(
                 scene_visible_text_contains_w11(&app, t(loc, I18N_KEY_SHELL_PICKER_PAIR_NEW)),
-                "[{tag}] Pair New PC action must be visible in picker"
+                "[{tag}] Pair New Device action must be visible in picker"
             );
             all_violations.extend(collect_wave11_ui_violations(
                 &app,
@@ -3228,7 +3235,8 @@ fn euv_agent_all_pages_overlays_and_events_headless_suite() {
                     state.get_user_preferences().get_untracked();
                 let _: &mut UserPreferences = updated_prefs
                     .set_auto_compact_threshold_pct(72)
-                    .set_auto_compact_keep_recent_turns(9)
+                    .set_auto_compact_keep_ratio_pct(15)
+                    .set_max_tool_calls(2048)
                     .set_max_subagents(6);
                 state.update_preferences(updated_prefs);
                 let _: FrameStats = bot.app_mut().step_frame().unwrap();

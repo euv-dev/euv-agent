@@ -1062,7 +1062,7 @@ fn round10_transcript_archive_search_read_and_retrieval_gated_budget() {
         BudgetTier::AggressiveFold
     );
     assert_eq!(
-        evaluate_budget_tier_for_retrieval(80, 0, true),
+        evaluate_budget_tier_for_retrieval(90, 0, true),
         BudgetTier::CompactRequired
     );
     assert_eq!(

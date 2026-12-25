@@ -181,7 +181,7 @@ fn compaction_policy_summary_validator_todo_rules_and_token_estimates_work() {
         ModelCompactionPolicy::new(0.75, 0.20),
     );
     assert_eq!(policy.resolve_for_model("deepseek-chat"), (0.75, 0.20));
-    assert_eq!(policy.resolve_for_model("claude-sonnet"), (0.80, 0.16));
+    assert_eq!(policy.resolve_for_model("claude-sonnet"), (0.90, 0.10));
     assert_eq!(
         policy.token_budgets("deepseek-chat", 100_000),
         (75_000, 20_000)

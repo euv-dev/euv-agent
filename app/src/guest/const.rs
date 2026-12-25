@@ -31,6 +31,18 @@ pub const AGENT_GUEST_CHANNEL_TOGGLE_THEME: &str = "toggle_theme";
 /// Custom event channel rebinding live `(llm_stream_id, voice_call_stream_id)` little-endian `u64` handles.
 pub const AGENT_GUEST_CHANNEL_BIND_STREAMS: &str = "bind_streams";
 
+/// Custom event channel forwarding a mobile native scanned QR payload into the active guest WASM runtime.
+pub const AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED: &str = "mobile_qr_scanned";
+
+/// Custom event channel forwarding a mobile native picked attachment path into the active guest WASM runtime.
+pub const AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED: &str = "mobile_attachment_picked";
+
+/// Custom event channel forwarding a mobile native picked workspace directory into the active guest WASM runtime.
+pub const AGENT_GUEST_CHANNEL_MOBILE_WORKSPACE_PICKED: &str = "mobile_workspace_picked";
+
+/// Custom event channel forwarding a mobile native captured vision frame (`source\nfacing\nbase64_jpeg`) into the active guest WASM runtime.
+pub const AGENT_GUEST_CHANNEL_MOBILE_VISION_FRAME: &str = "mobile_vision_frame";
+
 /// Maximum UTF-8 string byte length accepted inside a decoded `AgentHotSwapStateV1` field.
 pub(crate) const AGENT_HOT_SWAP_MAX_STR_BYTES: usize = 65_536;
 

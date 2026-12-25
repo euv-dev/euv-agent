@@ -243,7 +243,7 @@ fn round10_task_charter_ledger_budget_and_bounded_handover_contracts() {
     assert_eq!(b_off.get_l_soft_tokens(), 60_000);
     let b_cap: CompactionWindowBudget =
         CompactionWindowBudget::compute(1_000_000, 100_000, true, 0);
-    assert_eq!(b_cap.get_soft_threshold_pct(), 80);
+    assert_eq!(b_cap.get_soft_threshold_pct(), 90);
     assert_eq!(b_cap.get_l_max_tokens(), 900_000);
     assert_eq!(b_cap.get_summary_budget_tokens(), 25_000);
     let b_override: CompactionWindowBudget =
@@ -256,7 +256,7 @@ fn round10_task_charter_ledger_budget_and_bounded_handover_contracts() {
     assert_eq!(BudgetTier::Normal.display_label(), "Normal (<80%)");
     assert_eq!(
         BudgetTier::Normal.display_label_for_threshold(0),
-        "Normal (<80%)"
+        "Normal (<90%)"
     );
     assert_eq!(
         BudgetTier::Normal.display_label_for_threshold(65),

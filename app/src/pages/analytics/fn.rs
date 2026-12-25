@@ -1831,14 +1831,17 @@ pub(crate) fn render_chart_fullscreen_modal(
     let chart_kind_sig: Signal<Option<AnalyticsFullscreenChartKind>> =
         state.get_analytics_fullscreen_chart();
     let snap_sig: Signal<AnalyticsDashboardSnapshot> = state.get_analytics_snapshot();
+    let gran_memo: Memo<AnalyticsGranularity> =
+        Memo::new(move || snap_sig.with_ref(AnalyticsDashboardSnapshot::get_granularity));
     let locale_sig: Signal<AppLocale> = state.get_active_locale();
+    let init_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+    let init_pal: ThemePalette = init_tok.get_palette();
     let st_fs: AgentClientState = state.clone();
-    let build_fs_body = move || -> Vec<NodeId> {
+    let build_fs_header = move || -> Vec<NodeId> {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live_tok.get_palette();
-        let lg: ThemeGeometry = live_tok.get_geometry();
         let loc: AppLocale = locale_sig.get();
-        let snap: AnalyticsDashboardSnapshot = snap_sig.get();
+        let gran: AnalyticsGranularity = gran_memo.get();
         let kind: AnalyticsFullscreenChartKind = chart_kind_sig
             .get()
             .unwrap_or(AnalyticsFullscreenChartKind::TokenTrend);
@@ -1871,7 +1874,7 @@ pub(crate) fn render_chart_fullscreen_modal(
         };
         let gran_badge: NodeId = view! {
             EuvBadge {
-                label: localized_granularity_label(loc, snap.get_granularity()).to_string()
+                label: localized_granularity_label(loc, gran).to_string()
                 tone: EuvTone::Neutral
                 tokens: live_tok
             }
@@ -1902,14 +1905,41 @@ pub(crate) fn render_chart_fullscreen_modal(
             Paint::Background(lp.get_card())
             Flex::Shrink(FlexFactor::None)
         };
+        let hdr_node: NodeId = view! {
+            row {
+                style: hdr_style
+                text {
+                    style: title_style
+                    { title_str }
+                }
+                row {
+                    style: hdr_right_style
+                    { gran_badge }
+                    { close_btn }
+                }
+            }
+        };
         let div_node: NodeId = view! {
             EuvDivider {
                 tokens: live_tok
             }
         };
+        vec![hdr_node, div_node]
+    };
+    let st_fs_content: AgentClientState = state.clone();
+    let build_fs_content = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let lp: ThemePalette = live_tok.get_palette();
+        let lg: ThemeGeometry = live_tok.get_geometry();
+        let loc: AppLocale = locale_sig.get();
+        let kind: AnalyticsFullscreenChartKind = chart_kind_sig
+            .get()
+            .unwrap_or(AnalyticsFullscreenChartKind::TokenTrend);
         let content_node: NodeId = match kind {
             AnalyticsFullscreenChartKind::TokenTrend => {
-                let option: EuvChartOption = build_token_line_chart_option(&snap, live_tok);
+                let init_snap: AnalyticsDashboardSnapshot = snap_sig.get_untracked();
+                let opt_sig: Signal<EuvChartOption> =
+                    Signal::new(build_token_line_chart_option(&init_snap, live_tok));
                 let chart_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Width::Min(Length::Number(0.0))
@@ -1918,24 +1948,41 @@ pub(crate) fn render_chart_fullscreen_modal(
                     Flex::Shrink(FlexFactor::One)
                     Layout::Overflow(Overflow::Hidden)
                 };
-                view! {
+                let chart_node: NodeId = view! {
                     EuvEChart {
-                        option: option
+                        option_signal: opt_sig
                         tokens: live_tok
                         style: chart_style
                     }
-                }
+                };
+                let (chart_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let cur_snap: AnalyticsDashboardSnapshot = snap_sig.get();
+                        let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
+                        let _: bool =
+                            opt_sig.set(build_token_line_chart_option(&cur_snap, cur_tok));
+                    })
+                });
+                let ctx_chart: Context = Context::current();
+                ctx_chart.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(chart_node, chart_scope);
+                    },
+                    (),
+                );
+                chart_node
             }
             AnalyticsFullscreenChartKind::ActivityHeatmap => {
-                let intensities: Vec<f32> = snap
-                    .get_heatmap_7x24()
-                    .iter()
-                    .map(|cell: &AnalyticsHeatmapCell| cell.get_intensity())
-                    .collect();
                 let paint_fs_heatmap = move |bounds: Rect, dl: &mut DisplayList| {
                     dl.push(DrawCommand::PushClip(bounds));
                     let cur_tok: ThemeTokens = UiThemeState::live_tokens_untracked(live_tok);
                     let cur_pal: ThemePalette = cur_tok.get_palette();
+                    let cur_snap: AnalyticsDashboardSnapshot = snap_sig.get_untracked();
+                    let intensities: Vec<f32> = cur_snap
+                        .get_heatmap_7x24()
+                        .iter()
+                        .map(|cell: &AnalyticsHeatmapCell| cell.get_intensity())
+                        .collect();
                     let label_left: f32 = 38.0;
                     let top_axis: f32 = 20.0;
                     let gap: f32 = 4.0;
@@ -2021,20 +2068,45 @@ pub(crate) fn render_chart_fullscreen_modal(
                     Flex::Shrink(FlexFactor::One)
                     Layout::Overflow(Overflow::Hidden)
                 };
-                view! {
+                let canvas_node: NodeId = view! {
                     canvas {
                         style: fs_canvas_style
                         role: A11yRole::Image
                         a11y_label: t(loc, I18N_KEY_ANALYTICS_A11Y_HEATMAP).to_string()
                         painter: paint_fs_heatmap
                     }
-                }
+                };
+                let ctx_hm: Context = Context::current();
+                let hm_scene: WeakSceneHandle = ctx_hm.get_scene().downgrade();
+                let (hm_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let _: usize = snap_sig
+                            .with_ref(|s: &AnalyticsDashboardSnapshot| s.get_heatmap_7x24().len());
+                        if let Some(scene) = hm_scene.upgrade() {
+                            scene.with_write(
+                                |tree: &mut SceneTree| {
+                                    tree.mark_dirty(canvas_node, DIRTY_PAINT);
+                                },
+                                (),
+                            );
+                        }
+                    })
+                });
+                ctx_hm.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(canvas_node, hm_scope);
+                    },
+                    (),
+                );
+                canvas_node
             }
             AnalyticsFullscreenChartKind::ModelDistribution => {
+                let snap: AnalyticsDashboardSnapshot = snap_sig.get();
                 mount_model_distribution_card(&snap, false, None, live_tok)
             }
             AnalyticsFullscreenChartKind::SessionsBreakdown => {
-                let st_jump: AgentClientState = st_fs.clone();
+                let snap: AnalyticsDashboardSnapshot = snap_sig.get();
+                let st_jump: AgentClientState = st_fs_content.clone();
                 let on_sel: Rc<dyn Fn(&str)> = Rc::new(move |tid: &str| {
                     st_jump.close_chart_fullscreen();
                     st_jump.select_thread(tid);
@@ -2042,21 +2114,6 @@ pub(crate) fn render_chart_fullscreen_modal(
                 });
                 mount_sessions_breakdown_card(&snap, on_sel, false, None, live_tok)
             }
-        };
-        let scroll_inner_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_MD))
-            Flex::Shrink(FlexFactor::None)
-        };
-        let scroll_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Grow(FlexFactor::One)
-            Height::Min(Length::Number(0.0))
-            Flex::Direction(FlexDirection::Column)
-            Layout::Overflow(Overflow::Scroll)
-            Paint::Background(lp.get_background())
         };
         let card_wrap_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -2070,51 +2127,54 @@ pub(crate) fn render_chart_fullscreen_modal(
             Flex::Shrink(FlexFactor::One)
             Layout::Overflow(Overflow::Hidden)
         };
-        let root_col_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Paint::Background(lp.get_background())
-        };
-        let page: NodeId = view! {
+        let card_wrap: NodeId = view! {
             column {
-                style: root_col_style
-                row {
-                    style: hdr_style
-                    text {
-                        style: title_style
-                        { title_str }
-                    }
-                    row {
-                        style: hdr_right_style
-                        { gran_badge }
-                        { close_btn }
-                    }
-                }
-                { div_node }
-                scroll {
-                    style: scroll_style
-                    column {
-                        style: scroll_inner_style
-                        column {
-                            style: card_wrap_style
-                            { content_node }
-                        }
-                    }
-                }
+                style: card_wrap_style
+                { content_node }
             }
         };
-        vec![page]
+        vec![card_wrap]
+    };
+    let hdr_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Flex::Shrink(FlexFactor::None)
+    };
+    let scroll_inner_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::all(SPACE_MD))
+        Space::Gap(Length::Number(SPACE_MD))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let scroll_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Scroll)
+        Paint::Background(init_pal.get_background())
     };
     let body_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
+        Paint::Background(init_pal.get_background())
     };
     let body: NodeId = view! {
         column {
             style: body_style
-            bind_children: build_fs_body
+            column {
+                style: hdr_host_style
+                bind_children: build_fs_header
+            }
+            scroll {
+                style: scroll_style
+                column {
+                    style: scroll_inner_style
+                    bind_children: build_fs_content
+                }
+            }
         }
     };
     let dialog_a11y: &'static str = t(

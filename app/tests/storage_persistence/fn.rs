@@ -1268,7 +1268,8 @@ fn state_fn_preview_decode_home_fallback_and_attachment_bounds() {
     let big_txt: PathBuf = root.join("too_big.txt");
     let big_txt_buf: Vec<u8> = vec![b'a'; MAX_ATTACHMENT_TEXT_BYTES.saturating_add(1)];
     fs::write(&big_txt, &big_txt_buf).unwrap();
-    assert!(read_attachment_from_path(&big_txt).is_err());
+    let big_txt_att: LlmMediaAttachment = read_attachment_from_path(&big_txt).unwrap();
+    assert!(big_txt_att.get_text_extract().contains("showing first"));
     let many_dir: PathBuf = root.join("many_entries");
     fs::create_dir_all(&many_dir).unwrap();
     let entry_count: usize = ATTACHMENT_DIR_MAX_ENTRIES.saturating_add(5);

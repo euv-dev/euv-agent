@@ -7,8 +7,26 @@ pub(crate) const VOICE_ORT_LIB_PREFIX: &str = "onnxruntime";
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 pub(crate) const VOICE_UNIX_RTLD_NOW_GLOBAL: i32 = 0x0002 | 0x0008;
 
-#[cfg(all(not(target_arch = "wasm32"), unix, not(target_os = "macos")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    target_os = "android",
+    target_pointer_width = "32"
+))]
+pub(crate) const VOICE_UNIX_RTLD_NOW_GLOBAL: i32 = 0x0000 | 0x0002;
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    unix,
+    not(target_os = "macos"),
+    not(all(target_os = "android", target_pointer_width = "32"))
+))]
 pub(crate) const VOICE_UNIX_RTLD_NOW_GLOBAL: i32 = 0x0002 | 0x0100;
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
+pub(crate) const VOICE_ANDROID_ORT_SONAME: &str = "libonnxruntime.so";
+
+#[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
+pub(crate) const VOICE_ANDROID_SHERPA_CAPI_SONAME: &str = "libsherpa-onnx-c-api.so";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_SYM_CREATE_OFFLINE_TTS: &[u8] = b"SherpaOnnxCreateOfflineTts\0";

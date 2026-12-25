@@ -5352,7 +5352,7 @@ pub(crate) fn derive_prompt_cache_key_for_epoch_and_thread(
 /// # Returns
 ///
 /// - `String` - Combined text preserving primary prompt followed by any non-image text extracts.
-fn format_user_text_with_non_image_attachments(
+pub(crate) fn format_user_text_with_non_image_attachments(
     content: &str,
     attachments: &[LlmMediaAttachment],
 ) -> String {
@@ -5361,19 +5361,23 @@ fn format_user_text_with_non_image_attachments(
         if att.is_image() {
             continue;
         }
-        let extract: &str = att.get_text_extract().trim();
-        if extract.is_empty() {
-            continue;
-        }
         let label: &str = if att.get_filename().trim().is_empty() {
             att.get_mime_type().trim()
         } else {
             att.get_filename().trim()
         };
+        let extract: &str = att.get_text_extract().trim();
         if !out.is_empty() {
             out.push_str("\n\n");
         }
-        out.push_str(&format!("[Attachment: {label}]\n{extract}"));
+        if extract.is_empty() {
+            let mime: &str = att.get_mime_type().trim();
+            out.push_str(&format!(
+                "[Attachment: {label} ({mime}; empty or binary file)]"
+            ));
+        } else {
+            out.push_str(&format!("[Attachment: {label}]\n{extract}"));
+        }
     }
     out
 }
@@ -8648,7 +8652,8 @@ where
     });
     let max_steps: usize = limits.map_or(MAX_AGENT_TOOL_STEPS, |l: &SubAgentTurnLimits| {
         if l.get_max_tool_rounds() > 0 {
-            l.get_max_tool_rounds().clamp(1, MAX_AGENT_TOOL_STEPS)
+            l.get_max_tool_rounds()
+                .clamp(MIN_MAX_TOOL_CALLS, MAX_MAX_TOOL_CALLS)
         } else {
             MAX_AGENT_TOOL_STEPS
         }
@@ -9101,7 +9106,7 @@ where
         if calls.is_empty() || cancel_flag.load(Ordering::Acquire) {
             if !cancel_flag.load(Ordering::Acquire)
                 && continuation_retries < MAX_PREMATURE_STOP_RETRIES
-                && step_idx + 1 < MAX_AGENT_TOOL_STEPS
+                && step_idx + 1 < max_steps
             {
                 let is_empty_reply: bool = text.trim().is_empty();
                 let is_thinking_only: bool = is_empty_reply
@@ -10093,7 +10098,7 @@ where
                 }
                 break;
             }
-            if step_idx + 1 == max_steps && limits.is_none() {
+            if step_idx + 1 == max_steps && depth == 0 {
                 hit_step_limit = true;
             }
         }

@@ -79,9 +79,6 @@ pub struct UserPreferences {
     /// Context occupancy percentage (`30..=95`) triggering automatic context compaction.
     #[get(type(copy))]
     pub(crate) auto_compact_threshold_pct: u8,
-    /// Number of latest conversation turns (`2..=40`) retained verbatim during context compaction.
-    #[get(type(copy))]
-    pub(crate) auto_compact_keep_recent_turns: usize,
     /// Scheduling policy controlling whether prompts submitted while streaming are queued FIFO or interrupt the active turn immediately.
     #[get(type(copy))]
     pub(crate) send_dispatch_mode: SendDispatchMode,
@@ -109,6 +106,10 @@ pub struct UserPreferences {
     #[serde(default = "default_max_subagents")]
     #[get(type(copy))]
     pub(crate) max_subagents: usize,
+    /// Maximum iterative tool-calling rounds permitted per agent turn (`1..=10_000_000`).
+    #[serde(default = "default_max_tool_calls")]
+    #[get(type(copy))]
+    pub(crate) max_tool_calls: usize,
     /// Percentage of context window retained verbatim during context compaction (`10..=80`).
     #[serde(default = "default_auto_compact_keep_ratio_pct")]
     #[get(type(copy))]

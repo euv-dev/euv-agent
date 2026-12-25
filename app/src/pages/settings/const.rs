@@ -275,11 +275,11 @@ pub const SET_FIELD_COMPACT_THRESHOLD_LABEL: &str = "Threshold (%)";
 /// Placeholder for numeric auto-compact context threshold input (`30..=95`).
 pub const SET_FIELD_COMPACT_THRESHOLD_PLACEHOLDER: &str = "30 - 95";
 
-/// Field label for the preserved recent turns numeric input (`2..=64`).
-pub const SET_FIELD_COMPACT_KEEP_LABEL: &str = "Keep Turns";
+/// Field label for configurable maximum iterative tool calls per agent turn (`1..=10_000_000`).
+pub const SET_FIELD_MAX_TOOL_CALLS_LABEL: &str = "Max Tool Calls";
 
-/// Placeholder for numeric keep-recent-turns input (`2..=64`).
-pub const SET_FIELD_COMPACT_KEEP_PLACEHOLDER: &str = "2 - 64";
+/// Placeholder for numeric maximum iterative tool calls input (`1 - 10000000`).
+pub const SET_FIELD_MAX_TOOL_CALLS_PLACEHOLDER: &str = "1 - 10000000";
 
 /// Field label for configurable maximum parallel sub-agents (`1..=32`).
 pub const SET_FIELD_MAX_SUBAGENTS_LABEL: &str = "Max Sub-Agents";
@@ -505,8 +505,8 @@ pub const SET_A2A_BTN_REMOVE: &str = "Remove";
 pub const SET_A2A_EMPTY_PEERS: &str =
     "No remote A2A peers registered yet. Enter an Agent URL above and click Discover or Add Peer.";
 
-/// Section title for hosting this PC's QR pairing bridge for mobile control.
-pub const SET_SEC_QR_HOST_TITLE: &str = "Host This PC";
+/// Section title for hosting this device's QR pairing bridge for remote control.
+pub const SET_SEC_QR_HOST_TITLE: &str = "Host This Device";
 
 /// Button label starting this PC's LAN QR pairing bridge.
 pub const SET_QR_BTN_START: &str = "Start Pair Bridge";
@@ -523,19 +523,19 @@ pub const SET_QR_STATUS_LIVE: &str = "Bridge Live";
 /// Status badge label shown when this PC's QR pairing bridge is stopped.
 pub const SET_QR_STATUS_STOPPED: &str = "Bridge Stopped";
 
-/// Guidance text shown when this PC's QR pairing bridge is live and displaying a QR code.
+/// Guidance text shown when this device's QR pairing bridge is live and displaying a QR code.
 pub const SET_QR_LIVE_HINT: &str =
-    "Scan this QR code from Euv Agent on your phone to pair and control this PC remotely.";
+    "Scan this QR code from Euv Agent on another device to pair and control remotely.";
 
-/// Guidance text shown when this PC's QR pairing bridge is stopped.
+/// Guidance text shown when this device's QR pairing bridge is stopped.
 pub const SET_QR_IDLE_HINT: &str =
-    "Start Pair Bridge to generate a scannable QR code so your phone can control this PC.";
+    "Start Pair Bridge to generate a scannable QR code so another device can connect.";
 
 /// Log message recorded after copying the active QR pairing URI to the clipboard.
-pub const SET_QR_LOG_URI_COPIED: &str = "Copied PC pairing URI to clipboard";
+pub const SET_QR_LOG_URI_COPIED: &str = "Copied device pairing URI to clipboard";
 
-/// Section title for pairing with a remote PC via QR scan or pasted pair URI.
-pub const SET_SEC_PAIR_PC_TITLE: &str = "Pair With a PC";
+/// Section title for pairing with a remote device via QR scan or pasted pair URI.
+pub const SET_SEC_PAIR_PC_TITLE: &str = "Pair With a Device";
 
 /// Placeholder for the PC pairing URI input field.
 pub const SET_PAIR_URI_PLACEHOLDER: &str = "Paste euv-pair://v1?... URI";
@@ -552,15 +552,15 @@ pub const SET_PAIR_BTN_NEW_CHAT: &str = "New Chat";
 /// Inline card button label removing a paired PC profile.
 pub const SET_PAIR_BTN_REMOVE: &str = "Remove";
 
-/// Empty state caption displayed when no remote PCs are paired yet.
+/// Empty state caption displayed when no remote devices are paired yet.
 pub const SET_PAIR_EMPTY_PCS: &str =
-    "No paired PCs yet. Scan a PC QR code or paste a pair URI above.";
+    "No paired devices yet. Scan a device QR code or paste a pair URI above.";
 
 /// Accessible label for the QR code scan box canvas.
-pub const SET_QR_CANVAS_A11Y: &str = "Scannable PC Pairing QR Code";
+pub const SET_QR_CANVAS_A11Y: &str = "Scannable Device Pairing QR Code";
 
 /// Accessible label for the Pair URI text input field.
-pub const SET_PAIR_URI_A11Y: &str = "PC Pair URI";
+pub const SET_PAIR_URI_A11Y: &str = "Device Pair URI";
 
 /// Collapsible title for the compact 17-scheme palette picker inside General settings.
 pub const SET_SCHEMES_COLLAPSE_TITLE: &str = "Color Palette (17 Schemes)";
@@ -721,8 +721,8 @@ pub(crate) const SET_A2A_PILL_FONT_PX: f32 = 12.0;
 /// Unified height in logical pixels for full-width evenly distributed A2A form action buttons.
 pub(crate) const SET_A2A_FORM_BTN_H: f32 = 30.0;
 
-/// Logical edge dimension in pixels (`180x180`) for the GPU-drawn scannable QR code canvas.
-pub(crate) const SET_QR_CANVAS_PX: f32 = 180.0;
+/// Logical edge dimension in pixels (`224x224`) for the GPU-drawn scannable QR code canvas.
+pub(crate) const SET_QR_CANVAS_PX: f32 = 224.0;
 
 /// Inner padding in logical pixels around the white QR quiet zone container.
 pub(crate) const SET_QR_FRAME_PAD_PX: f32 = 8.0;

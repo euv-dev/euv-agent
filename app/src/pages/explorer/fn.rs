@@ -1332,7 +1332,32 @@ pub(crate) fn render_code_editor_surface(
                                 usize,
                                 bool,
                             ) = bound_code_preview_for_render(preview.get_content());
-                            let mut header_actions: Vec<EuvCodeBlockAction> = Vec::with_capacity(2);
+                            let mut header_actions: Vec<EuvCodeBlockAction> = Vec::with_capacity(3);
+                            let st_attach_btn: AgentClientState = st_stage.clone();
+                            let attach_rel_path: String = preview.get_rel_path().clone();
+                            header_actions.push(EuvCodeBlockAction::text(
+                                t(stage_loc, I18N_KEY_CHAT_BTN_ATTACH).to_string(),
+                                move |_: &Event| {
+                                    match st_attach_btn.attach_file_from_path(&attach_rel_path) {
+                                        Ok(_) => {
+                                            st_attach_btn
+                                                .close_overlay(OverlayLayer::CodeViewer);
+                                            let _: bool = st_attach_btn
+                                                .get_active_plugin_view_id()
+                                                .set_if_changed(VIEW_ID_CORE_CHAT.to_string());
+                                            let _: bool = st_attach_btn
+                                                .get_mobile_pane()
+                                                .set_if_changed(MobileWorkspacePane::Chat);
+                                            st_attach_btn.request_composer_focus();
+                                        }
+                                        Err(err_msg) => {
+                                            let _: bool = st_attach_btn
+                                                .get_status_banner()
+                                                .set_if_changed(err_msg);
+                                        }
+                                    }
+                                },
+                            ));
                             if has_changes {
                                 let st_diff_btn: AgentClientState = st_stage.clone();
                                 header_actions.push(EuvCodeBlockAction::text(

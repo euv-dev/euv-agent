@@ -338,3 +338,36 @@ fn swarm_and_goal_sentinel_evaluation_ignores_code_quoted_cancel_and_prefers_fin
         GoalTurnDecision::ContinueWithAudit(_)
     ));
 }
+
+#[test]
+fn strip_sentinel_markers_and_streaming_preserve_code_spans_and_hide_partial_suffix() {
+    let raw: &str = concat!(
+        "Task complete.\n",
+        "Inline docs keep `<!-- SWARM_CANCELLED -->` intact.\n",
+        "```html\n",
+        "<!-- GOAL_COMPLETE -->\n",
+        "```\n",
+        "<!-- SWARM_CANCELLED -->\n",
+        "<!-- SWARM_COMPLETE -->\n",
+        "<!-- GOAL_COMPLETE -->\n",
+        "<!-- GOAL_CANCELLED -->"
+    );
+    let cleaned: String = SwarmBoardEngine::strip_sentinel_markers(raw);
+    assert!(cleaned.contains("Task complete."));
+    assert!(cleaned.contains("`<!-- SWARM_CANCELLED -->`"));
+    assert!(cleaned.contains("```html\n<!-- GOAL_COMPLETE -->\n```"));
+    assert!(!cleaned.ends_with("<!-- GOAL_CANCELLED -->"));
+    assert!(!cleaned.contains("\n<!-- SWARM_CANCELLED -->"));
+    assert!(!cleaned.contains("\n<!-- SWARM_COMPLETE -->"));
+    let partial_stream: &str = "Finished work.\n<!-- SWARM_CANC";
+    let streamed: String = SwarmBoardEngine::strip_sentinel_markers_streaming(partial_stream);
+    assert_eq!(streamed, "Finished work.");
+    let partial_goal: &str = "All done <!-- GOAL_COM";
+    let streamed_goal: String = SwarmBoardEngine::strip_sentinel_markers_streaming(partial_goal);
+    assert_eq!(streamed_goal, "All done");
+    let plain_comment: &str = "Hello world";
+    assert_eq!(
+        SwarmBoardEngine::strip_sentinel_markers_streaming(plain_comment),
+        "Hello world"
+    );
+}

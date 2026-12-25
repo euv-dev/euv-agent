@@ -217,6 +217,7 @@ fn mount_locked_core_toggle(plugin_name: &str, locale: AppLocale, tokens: ThemeT
         Paint::Background(pal.get_muted())
         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
         Paint::Radius(Length::Number(RADIUS_PILL))
+        Interact::Cursor(CursorIcon::NotAllowed)
         Flex::Shrink(FlexFactor::None)
     };
     let a11y_text: String = t_replace(

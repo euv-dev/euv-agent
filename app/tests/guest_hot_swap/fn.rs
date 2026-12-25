@@ -693,3 +693,46 @@ fn guest_updater_sync_channel_propagates_live_progress_to_agent_state() {
     );
     assert_eq!(rebuilt.get_release_snapshot().get_total_bytes(), 1_024_000);
 }
+
+#[test]
+fn guest_mobile_custom_event_channels_dispatch_attachments_qr_workspace_and_vision() {
+    let _ui_guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    ReactiveRuntime::reset();
+    let ws: PathBuf = make_app_temp_dir("guest-mobile-channels");
+    seed_sample_workspace(&ws);
+    let attach_file: PathBuf = ws.join("sample.txt");
+    fs::write(&attach_file, "guest attachment body").unwrap();
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(960.0)
+        .set_viewport_height(640.0)
+        .set_scale_factor(1.0);
+    let mut guest: AgentGuestApp = AgentGuestApp::init(init);
+    let _: &mut AgentGuestApp = guest.set_dirty(false);
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_MOBILE_ATTACHMENT_PICKED.to_string(),
+        payload: attach_file.to_string_lossy().as_bytes().to_vec(),
+    });
+    assert!(guest.get_dirty());
+    let st: &AgentClientState = guest.agent_state.as_ref().expect("mounted agent state");
+    assert_eq!(st.get_pending_attachments().get_untracked().len(), 1);
+    let _: &mut AgentGuestApp = guest.set_dirty(false);
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_MOBILE_WORKSPACE_PICKED.to_string(),
+        payload: ws.to_string_lossy().as_bytes().to_vec(),
+    });
+    assert!(guest.get_dirty());
+    let _: &mut AgentGuestApp = guest.set_dirty(false);
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_MOBILE_QR_SCANNED.to_string(),
+        payload: b"not-a-valid-qr".to_vec(),
+    });
+    assert!(guest.get_dirty());
+    let _: &mut AgentGuestApp = guest.set_dirty(false);
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: AGENT_GUEST_CHANNEL_MOBILE_VISION_FRAME.to_string(),
+        payload: b"camera\nfront\ninvalid-b64".to_vec(),
+    });
+    assert!(guest.get_dirty());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}

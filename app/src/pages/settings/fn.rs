@@ -1706,7 +1706,7 @@ fn mount_output_level_section(
 /// - `ThemeTokens` - Active design tokens.
 /// - `Signal<String>` - Reactive persona editor text signal.
 /// - `Signal<bool>` - Reactive auto-compact enabled switch signal.
-/// - `[Signal<String>; 4]` - `[compact_threshold_draft, compact_keep_draft, compact_keep_ratio_draft, max_subagents_draft]` numeric input signals.
+/// - `[Signal<String>; 4]` - `[compact_threshold_draft, compact_keep_ratio_draft, max_tool_calls_draft, max_subagents_draft]` numeric input signals.
 ///
 /// # Returns
 ///
@@ -1720,8 +1720,8 @@ fn mount_agent_safety_tab(
 ) -> NodeId {
     let [
         compact_threshold_draft,
-        compact_keep_draft,
         compact_keep_ratio_draft,
+        max_tool_calls_draft,
         max_subagents_draft,
     ]: [Signal<String>; 4] = numeric_drafts;
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
@@ -1787,16 +1787,16 @@ fn mount_agent_safety_tab(
         SET_FIELD_COMPACT_THRESHOLD_PLACEHOLDER,
         tokens,
     );
-    let keep_field: NodeId = mount_numeric_setting_field(
-        t(loc, I18N_KEY_SETTINGS_FIELD_KEEP_TURNS),
-        compact_keep_draft,
-        SET_FIELD_COMPACT_KEEP_PLACEHOLDER,
-        tokens,
-    );
     let keep_ratio_field: NodeId = mount_numeric_setting_field(
         t(loc, I18N_KEY_SETTINGS_FIELD_KEEP_RATIO),
         compact_keep_ratio_draft,
         SET_FIELD_COMPACT_KEEP_RATIO_PLACEHOLDER,
+        tokens,
+    );
+    let max_tools_field: NodeId = mount_numeric_setting_field(
+        t(loc, I18N_KEY_SETTINGS_FIELD_MAX_TOOL_CALLS),
+        max_tool_calls_draft,
+        SET_FIELD_MAX_TOOL_CALLS_PLACEHOLDER,
         tokens,
     );
     let subagents_field: NodeId = mount_numeric_setting_field(
@@ -1830,11 +1830,11 @@ fn mount_agent_safety_tab(
             }
             column {
                 style: num_cell_style
-                { keep_field }
+                { keep_ratio_field }
             }
             column {
                 style: num_cell_style
-                { keep_ratio_field }
+                { max_tools_field }
             }
             column {
                 style: num_cell_style
@@ -4934,9 +4934,15 @@ fn mount_host_pc_qr_section(state: &AgentClientState, tokens: ThemeTokens) -> No
             Space::Gap(Length::Number(SPACE_SM))
         };
         let content_row: NodeId = if let Some(matrix) = active_matrix_opt {
+            let cur_vp_w: f32 = Context::current().get_viewport_size().get().get_width();
+            let qr_canvas_px: f32 = if cur_vp_w > 0.0 {
+                SET_QR_CANVAS_PX.min((cur_vp_w - 136.0).max(160.0))
+            } else {
+                SET_QR_CANVAS_PX
+            };
             let canvas_style: Style = style! {
-                Width::Size(Length::Number(SET_QR_CANVAS_PX))
-                Height::Size(Length::Number(SET_QR_CANVAS_PX))
+                Width::Size(Length::Number(qr_canvas_px))
+                Height::Size(Length::Number(qr_canvas_px))
                 Flex::Shrink(FlexFactor::None)
             };
             let paint_qr = move |bounds: Rect, dl: &mut DisplayList| {
@@ -6872,18 +6878,17 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let auto_compact_checked: Signal<bool> = Signal::new(init_prefs.get_auto_compact_enabled());
     let compact_threshold_draft: Signal<String> =
         Signal::new(init_prefs.get_auto_compact_threshold_pct().to_string());
-    let compact_keep_draft: Signal<String> =
-        Signal::new(init_prefs.get_auto_compact_keep_recent_turns().to_string());
     let compact_keep_ratio_draft: Signal<String> =
         Signal::new(init_prefs.get_auto_compact_keep_ratio_pct().to_string());
+    let max_tool_calls_draft: Signal<String> =
+        Signal::new(init_prefs.get_max_tool_calls().to_string());
     let max_subagents_draft: Signal<String> =
         Signal::new(init_prefs.get_max_subagents().to_string());
     let last_synced_th: Rc<Cell<u8>> =
         Rc::new(Cell::new(init_prefs.get_auto_compact_threshold_pct()));
-    let last_synced_kp: Rc<Cell<usize>> =
-        Rc::new(Cell::new(init_prefs.get_auto_compact_keep_recent_turns()));
     let last_synced_kr: Rc<Cell<u8>> =
         Rc::new(Cell::new(init_prefs.get_auto_compact_keep_ratio_pct()));
+    let last_synced_tc: Rc<Cell<usize>> = Rc::new(Cell::new(init_prefs.get_max_tool_calls()));
     let last_synced_sub: Rc<Cell<usize>> = Rc::new(Cell::new(init_prefs.get_max_subagents()));
     let prefs_sig: Signal<UserPreferences> = state.get_user_preferences();
     let theme_pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
@@ -6897,16 +6902,16 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
     let st_persona: AgentClientState = state.clone();
     let st_compact_en: AgentClientState = state.clone();
     let st_compact_th: AgentClientState = state.clone();
-    let st_compact_kp: AgentClientState = state.clone();
     let st_compact_kr: AgentClientState = state.clone();
+    let st_max_tools: AgentClientState = state.clone();
     let st_max_sub: AgentClientState = state.clone();
     let sync_th_read: Rc<Cell<u8>> = Rc::clone(&last_synced_th);
-    let sync_kp_read: Rc<Cell<usize>> = Rc::clone(&last_synced_kp);
     let sync_kr_read: Rc<Cell<u8>> = Rc::clone(&last_synced_kr);
+    let sync_tc_read: Rc<Cell<usize>> = Rc::clone(&last_synced_tc);
     let sync_sub_read: Rc<Cell<usize>> = Rc::clone(&last_synced_sub);
     let sync_th_write: Rc<Cell<u8>> = Rc::clone(&last_synced_th);
-    let sync_kp_write: Rc<Cell<usize>> = Rc::clone(&last_synced_kp);
     let sync_kr_write: Rc<Cell<u8>> = Rc::clone(&last_synced_kr);
+    let sync_tc_write: Rc<Cell<usize>> = Rc::clone(&last_synced_tc);
     let sync_sub_write: Rc<Cell<usize>> = Rc::clone(&last_synced_sub);
     let (settings_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
@@ -6926,18 +6931,18 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                     let _: bool = compact_threshold_draft.set_if_changed(next_th.to_string());
                 }
             }
-            let next_kp: usize = prefs.get_auto_compact_keep_recent_turns();
-            if sync_kp_read.replace(next_kp) != next_kp {
-                let cur_kp: String = compact_keep_draft.get_untracked();
-                if cur_kp.trim().parse::<usize>().ok() != Some(next_kp) {
-                    let _: bool = compact_keep_draft.set_if_changed(next_kp.to_string());
-                }
-            }
             let next_kr: u8 = prefs.get_auto_compact_keep_ratio_pct();
             if sync_kr_read.replace(next_kr) != next_kr {
                 let cur_kr: String = compact_keep_ratio_draft.get_untracked();
                 if cur_kr.trim().parse::<u8>().ok() != Some(next_kr) {
                     let _: bool = compact_keep_ratio_draft.set_if_changed(next_kr.to_string());
+                }
+            }
+            let next_tc: usize = prefs.get_max_tool_calls();
+            if sync_tc_read.replace(next_tc) != next_tc {
+                let cur_tc: String = max_tool_calls_draft.get_untracked();
+                if cur_tc.trim().parse::<usize>().ok() != Some(next_tc) {
+                    let _: bool = max_tool_calls_draft.set_if_changed(next_tc.to_string());
                 }
             }
             let next_sub: usize = prefs.get_max_subagents();
@@ -7003,23 +7008,6 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             }
         });
         let _: Effect = Effect::new(move || {
-            let raw: String = compact_keep_draft.get();
-            let Ok(parsed) = raw.trim().parse::<usize>() else {
-                return;
-            };
-            if !(MIN_AUTO_COMPACT_KEEP_RECENT_TURNS..=MAX_AUTO_COMPACT_KEEP_RECENT_TURNS)
-                .contains(&parsed)
-            {
-                return;
-            }
-            let mut next: UserPreferences = st_compact_kp.get_user_preferences().get_untracked();
-            if next.get_auto_compact_keep_recent_turns() != parsed {
-                sync_kp_write.set(parsed);
-                let _: &mut UserPreferences = next.set_auto_compact_keep_recent_turns(parsed);
-                st_compact_kp.update_preferences(next);
-            }
-        });
-        let _: Effect = Effect::new(move || {
             let raw: String = compact_keep_ratio_draft.get();
             let Ok(parsed) = raw.trim().parse::<u8>() else {
                 return;
@@ -7036,6 +7024,21 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                 st_compact_kr.update_preferences(next);
             }
         });
+        let _: Effect = Effect::new(move || {
+            let raw: String = max_tool_calls_draft.get();
+            let Ok(parsed) = raw.trim().parse::<usize>() else {
+                return;
+            };
+            if !(MIN_MAX_TOOL_CALLS..=MAX_MAX_TOOL_CALLS).contains(&parsed) {
+                return;
+            }
+            let mut next: UserPreferences = st_max_tools.get_user_preferences().get_untracked();
+            if next.get_max_tool_calls() != parsed {
+                sync_tc_write.set(parsed);
+                let _: &mut UserPreferences = next.set_max_tool_calls(parsed);
+                st_max_tools.update_preferences(next);
+            }
+        });
         Effect::new(move || {
             let raw: String = max_subagents_draft.get();
             let Ok(parsed) = raw.trim().parse::<usize>() else {
@@ -7044,11 +7047,13 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
             if !(MIN_MAX_SUBAGENTS..=MAX_MAX_SUBAGENTS).contains(&parsed) {
                 return;
             }
-            let mut next: UserPreferences = st_max_sub.get_user_preferences().get_untracked();
-            if next.get_max_subagents() != parsed {
+            let cur_sub: usize = st_max_sub
+                .get_user_preferences()
+                .get_untracked()
+                .get_max_subagents();
+            if cur_sub != parsed {
                 sync_sub_write.set(parsed);
-                let _: &mut UserPreferences = next.set_max_subagents(parsed);
-                st_max_sub.update_preferences(next);
+                st_max_sub.set_max_subagents(parsed);
             }
         })
     });
@@ -7075,8 +7080,8 @@ pub(crate) fn render_settings_modal_body(state: &AgentClientState, tokens: Theme
                     auto_compact_checked,
                     [
                         compact_threshold_draft,
-                        compact_keep_draft,
                         compact_keep_ratio_draft,
+                        max_tool_calls_draft,
                         max_subagents_draft,
                     ],
                 ),

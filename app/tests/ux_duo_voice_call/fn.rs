@@ -1356,6 +1356,10 @@ fn chat_auto_scroll_stickiness_tracks_viewport_and_scroll_delta() {
         false, 480.0, 500.0, 12.0
     ));
     assert!(update_chat_auto_scroll_stickiness(true, 460.0, 500.0, 0.0));
+    assert!(update_chat_auto_scroll_stickiness(true, 200.0, 500.0, 0.0));
+    assert!(!update_chat_auto_scroll_stickiness(
+        true, 480.0, 500.0, -1.0
+    ));
 }
 
 #[test]
@@ -2249,5 +2253,450 @@ fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_at_zero() {
         "mobile web history button must not receive curved-bezel side inset, got x={}",
         hist_rect.get_x()
     );
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn v0102_chat_selection_attachment_send_disabled_cursor_locales_and_nonblocking_remote() {
+    fn collect_all_scene_nodes(tree: &SceneTree) -> Vec<NodeId> {
+        let mut out: Vec<NodeId> = Vec::new();
+        let mut stack: Vec<NodeId> = vec![tree.get_root()];
+        while let Some(nid) = stack.pop() {
+            out.push(nid);
+            stack.extend(tree.children_vec(nid));
+        }
+        out
+    }
+    let _guard: MutexGuard<'_, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("v0102-ux-fixes");
+    seed_sample_workspace(&ws);
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let big_file: PathBuf = ws.join("large_log.txt");
+    fs::write(&big_file, "A".repeat(200_000)).unwrap();
+    ReactiveRuntime::reset();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home)).unwrap();
+    let prefs: UserPreferences = state.get_user_preferences().get_untracked();
+    assert_eq!(prefs.get_auto_compact_threshold_pct(), 90);
+    assert_eq!(prefs.get_auto_compact_keep_ratio_pct(), 10);
+    assert_eq!(prefs.get_max_subagents(), 8);
+    assert_eq!(prefs.get_max_tool_calls(), 1_024_000);
+    assert!(t(AppLocale::ZhCn, I18N_KEY_SHELL_PICKER_PAIR_NEW).contains("设备"));
+    assert!(t(AppLocale::En, I18N_KEY_SHELL_PICKER_PAIR_NEW).contains("Device"));
+    assert!(!t(AppLocale::En, I18N_KEY_SETTINGS_FIELD_MAX_TOOL_CALLS).is_empty());
+    assert!(!t(AppLocale::ZhCn, I18N_KEY_SETTINGS_FIELD_MAX_TOOL_CALLS).is_empty());
+    state.push_chat_turn(
+        ChatRole::Assistant,
+        CHAT_AUTHOR_CLIENT,
+        "Selectable reply text\n<!-- SWARM_CANCELLED -->".to_string(),
+        Vec::new(),
+    );
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_selectable_leaf: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            collect_all_scene_nodes(tree)
+                .into_iter()
+                .any(|nid: NodeId| {
+                    tree.get_node(nid).is_some_and(|n: &SceneNode| {
+                        matches!(n.get_kind(), NodeKind::Text(txt) if txt.contains("Selectable reply text"))
+                            && n.style_ref().get_text().text_select_mode()
+                                == Some(TextSelectMode::SelectAndCopy)
+                    })
+                })
+        },
+        false,
+    );
+    assert!(
+        has_selectable_leaf,
+        "assistant chat leaf text node must explicitly set TextSelectMode::SelectAndCopy"
+    );
+    let sentinel_leaked: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            collect_all_scene_nodes(tree)
+                .into_iter()
+                .any(|nid: NodeId| {
+                    tree.get_node(nid).is_some_and(|n: &SceneNode| {
+                        matches!(n.get_kind(), NodeKind::Text(txt) if txt.contains("SWARM_CANCELLED"))
+                    })
+                })
+        },
+        false,
+    );
+    assert!(
+        !sentinel_leaked,
+        "SWARM_CANCELLED sentinel must never render in chat"
+    );
+    let (send_btn_id_idle, _): (NodeId, Rect) =
+        find_button_bounds_by_label(&app, "Send").expect("idle Send button must mount");
+    let idle_send_cursor: Option<CursorIcon> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(send_btn_id_idle)
+                .map(|n: &SceneNode| n.style_ref().get_paint().get_cursor())
+        },
+        None,
+    );
+    assert_eq!(
+        idle_send_cursor,
+        Some(CursorIcon::NotAllowed),
+        "disabled Send button must display CursorIcon::NotAllowed"
+    );
+    let attached_big: LlmMediaAttachment = state
+        .attach_file_from_path(&big_file.to_string_lossy())
+        .expect("large file should head-truncate cleanly instead of erroring");
+    assert!(!attached_big.get_text_extract().is_empty());
+    assert_eq!(state.get_pending_attachments().get_untracked().len(), 1);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (send_btn_id, send_btn_rect): (NodeId, Rect) =
+        find_button_bounds_by_label(&app, "Send").expect("enabled Send button must mount");
+    let active_send_cursor: Option<CursorIcon> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(send_btn_id)
+                .map(|n: &SceneNode| n.style_ref().get_paint().get_cursor())
+        },
+        None,
+    );
+    assert_eq!(active_send_cursor, Some(CursorIcon::Pointer));
+    let prev_msg_cnt: usize = state.get_chat_messages().get_untracked().len();
+    click_center(&mut app, send_btn_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let msgs_after: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(
+        msgs_after.len() > prev_msg_cnt,
+        "clicking Send with empty draft and pending attachment must append a user message"
+    );
+    let user_att_msg: Option<&ChatMessageData> = msgs_after
+        .iter()
+        .rev()
+        .find(|m: &&ChatMessageData| m.get_role() == ChatRole::User);
+    assert!(
+        user_att_msg.is_some_and(|m: &ChatMessageData| !m.get_attachments().is_empty()),
+        "user message created from attachment-only send must retain attachment chips"
+    );
+    let mut att_only_msg: ChatMessageData = ChatMessageData::new(
+        "att-hist-1".to_string(),
+        ChatRole::User,
+        CHAT_AUTHOR_USER.to_string(),
+        "12:00:00".to_string(),
+        String::new(),
+    );
+    let _: &mut ChatMessageData = att_only_msg.set_attachments(vec![ChatAttachment::new(
+        "large_log.txt".to_string(),
+        "text/plain".to_string(),
+        "200 KB".to_string(),
+    )]);
+    let llm_hist: Vec<LlmChatMessage> = build_llm_history_from_messages(&[att_only_msg], "");
+    assert_eq!(llm_hist.len(), 1);
+    assert!(llm_hist[0].get_content().contains("large_log.txt"));
+    let _: LlmMediaAttachment = state
+        .attach_file_from_path(&big_file.to_string_lossy())
+        .unwrap();
+    let _: FrameStats = settle_app_animations(&mut app);
+    let input_nid_opt: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            collect_all_scene_nodes(tree)
+                .into_iter()
+                .find(|nid: &NodeId| {
+                    tree.get_node(*nid).is_some_and(|n: &SceneNode| {
+                        n.a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::TextInput)
+                    }) && tree
+                        .node_screen_bounds(*nid)
+                        .is_some_and(|r: Rect| r.get_y() > 500.0)
+                })
+        },
+        None,
+    );
+    if let Some(input_nid) = input_nid_opt {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.update_focus(Some(input_nid));
+            },
+            (),
+        );
+        let wid: WindowId = app.get_window_state().get_id();
+        let before_enter_cnt: usize = state.get_chat_messages().get_untracked().len();
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+        ));
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(state.get_chat_messages().get_untracked().len() > before_enter_cnt);
+    }
+    let _: bool = state
+        .get_composer_draft()
+        .set("Normal send click probe".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    click_center(&mut app, send_btn_rect);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("Interrupted text\n<!-- SWARM_CANCELLED -->".to_string());
+    let _: bool = state.get_streaming_timeline().set(vec![
+        ChatTimelineSegment::Text {
+            markdown: "Timeline part\n<!-- SWARM_CANCELLED -->".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "call-cancel-1".to_string(),
+        },
+    ]);
+    state.cancel_active_llm_turn();
+    let msgs_cancelled: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(msgs_cancelled.last().is_some_and(|m: &ChatMessageData| {
+        m.get_content().contains("Interrupted text") && !m.get_content().contains("SWARM_CANCELLED")
+    }));
+    state.set_send_dispatch_mode(SendDispatchMode::Interrupt);
+    let _: bool = state.get_composer_streaming().set(true);
+    let _: bool = state
+        .get_streaming_msg_content()
+        .set("Interrupt mode text\n<!-- SWARM_CANCELLED -->".to_string());
+    let _: bool = state.get_streaming_timeline().set(vec![
+        ChatTimelineSegment::Text {
+            markdown: "Interrupt timeline\n<!-- SWARM_CANCELLED -->".to_string(),
+        },
+        ChatTimelineSegment::Call {
+            call_id: "call-interrupt-1".to_string(),
+        },
+    ]);
+    state.submit_user_input("Follow up after interrupt");
+    let msgs_interrupted: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    assert!(msgs_interrupted.iter().any(|m: &ChatMessageData| {
+        m.get_content().contains("Interrupt mode text")
+            && !m.get_content().contains("SWARM_CANCELLED")
+    }));
+    let valid_preview: FilePreviewPayload = FilePreviewPayload::new(
+        big_file.to_string_lossy().into_owned(),
+        "text".to_string(),
+        "preview body".to_string(),
+        1,
+        12,
+        false,
+    );
+    let _: bool = state.get_file_preview().set(Some(valid_preview));
+    let _: bool = state
+        .get_code_stage_mode()
+        .set_if_changed(CodeStageMode::Preview);
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let attach_btn_label: &str = t(state.active_locale_untracked(), I18N_KEY_CHAT_BTN_ATTACH);
+    if let Some((_, att_rect)) = find_button_bounds_by_label(&app, attach_btn_label) {
+        click_center(&mut app, att_rect);
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(!state.get_pending_attachments().get_untracked().is_empty());
+    }
+    let bad_preview: FilePreviewPayload = FilePreviewPayload::new(
+        ws.join("missing_v0102_probe.txt")
+            .to_string_lossy()
+            .into_owned(),
+        "text".to_string(),
+        "missing".to_string(),
+        1,
+        7,
+        false,
+    );
+    let _: bool = state.get_file_preview().set(Some(bad_preview));
+    state.push_overlay(OverlayLayer::CodeViewer);
+    let _: FrameStats = settle_app_animations(&mut app);
+    if let Some((_, att_rect)) = find_button_bounds_by_label(&app, attach_btn_label) {
+        click_center(&mut app, att_rect);
+        let _: FrameStats = settle_app_animations(&mut app);
+        assert!(!state.get_status_banner().get_untracked().is_empty());
+    }
+    state.close_overlay(OverlayLayer::CodeViewer);
+    state.clear_pending_attachments();
+    assert!(
+        ClientControlAction::from_tool_call(
+            "client_update_preferences",
+            r#"{"auto_compact_keep_ratio_pct":"bad"}"#,
+        )
+        .is_err()
+    );
+    assert!(
+        ClientControlAction::from_tool_call(
+            "client_update_preferences",
+            r#"{"max_tool_calls":4096,"max_subagents":8}"#,
+        )
+        .is_ok()
+    );
+    let fake_peer: PairedPcProfile = PairedPcProfile::new(
+        "peer-unreachable".to_string(),
+        "Offline Device".to_string(),
+        "http://192.0.2.1:47890".to_string(),
+        "tok-offline".to_string(),
+        "ws".to_string(),
+        "model".to_string(),
+    );
+    let mut pcs: Vec<PairedPcProfile> = state.get_paired_pcs().get_untracked();
+    pcs.push(fake_peer);
+    let _: bool = state.get_paired_pcs().set(pcs);
+    let t0: Instant = Instant::now();
+    let _: String = state.create_new_thread_with_target(ThreadExecutionTarget::RemotePc {
+        pc_id: "peer-unreachable".to_string(),
+        pc_name: "Offline Device".to_string(),
+    });
+    assert!(
+        t0.elapsed() < Duration::from_secs(1),
+        "selecting historical remote connection must not block UI thread"
+    );
+    state.select_plugin_view(VIEW_ID_CORE_PLUGINS);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let has_locked_not_allowed: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            collect_all_scene_nodes(tree)
+                .into_iter()
+                .any(|nid: NodeId| {
+                    tree.get_node(nid).is_some_and(|n: &SceneNode| {
+                        n.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                            a.get_disabled() && a.get_role() == A11yRole::Switch
+                        }) && n.style_ref().get_paint().get_cursor() == CursorIcon::NotAllowed
+                    })
+                })
+        },
+        false,
+    );
+    assert!(
+        has_locked_not_allowed,
+        "locked core plugin switch must display CursorIcon::NotAllowed"
+    );
+    state.open_chart_fullscreen(AnalyticsFullscreenChartKind::TokenTrend);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let scroll_ids_before: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            collect_all_scene_nodes(tree)
+                .into_iter()
+                .filter(|nid: &NodeId| {
+                    tree.get_node(*nid).is_some_and(|n: &SceneNode| {
+                        n.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                    })
+                })
+                .collect()
+        },
+        Vec::new(),
+    );
+    let mut next_snap: AnalyticsDashboardSnapshot = state.get_analytics_snapshot().get_untracked();
+    let _: &mut AnalyticsDashboardSnapshot = next_snap.set_total_tokens(999_123);
+    let _: bool = state.get_analytics_snapshot().set(next_snap);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let scroll_ids_after: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            collect_all_scene_nodes(tree)
+                .into_iter()
+                .filter(|nid: &NodeId| {
+                    tree.get_node(*nid).is_some_and(|n: &SceneNode| {
+                        n.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                    })
+                })
+                .collect()
+        },
+        Vec::new(),
+    );
+    assert_eq!(
+        scroll_ids_before, scroll_ids_after,
+        "live analytics snapshot refresh must preserve fullscreen scroll NodeId without remount"
+    );
+    state.close_chart_fullscreen();
+    let _: bool = state.voice_engine().prefers_native_live_stt();
+    let _: bool = state.voice_engine().has_local_stt_capi_ready();
+    assert!(
+        !VoiceEngineHandle::should_prefer_native_live_stt_for_platform(
+            false,
+            true,
+            "sherpa-sense-voice",
+            false,
+        )
+    );
+    assert!(
+        !VoiceEngineHandle::should_prefer_native_live_stt_for_platform(
+            true,
+            false,
+            "sherpa-sense-voice",
+            false,
+        )
+    );
+    assert!(
+        !VoiceEngineHandle::should_prefer_native_live_stt_for_platform(
+            true,
+            true,
+            VOICE_MODEL_ID_API_STT,
+            false,
+        )
+    );
+    assert!(
+        !VoiceEngineHandle::should_prefer_native_live_stt_for_platform(
+            true,
+            true,
+            "sherpa-sense-voice",
+            true,
+        )
+    );
+    assert!(
+        VoiceEngineHandle::should_prefer_native_live_stt_for_platform(
+            true,
+            true,
+            "sherpa-sense-voice",
+            false,
+        )
+    );
+    let stt_step: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let stt_step_cb: Arc<AtomicU64> = Arc::clone(&stt_step);
+    let loop_stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let loop_stop_cb: Arc<AtomicBool> = Arc::clone(&loop_stop);
+    let loop_ctrl: VoiceCallController = VoiceCallController::new(state.voice_engine());
+    let _: VoiceCallSnapshot = loop_ctrl.start_call();
+    let _: VoiceCallSnapshot = loop_ctrl.toggle_mute();
+    VoiceEngineHandle::register_native_extended_hooks(
+        None,
+        Some(Arc::new(
+            move |_: &Path, _: &str| -> Result<String, String> {
+                let n: u64 = stt_step_cb.fetch_add(1, Ordering::AcqRel);
+                if n == 0 {
+                    Ok("   ".to_string())
+                } else if n == 1 {
+                    Err("transient recognizer busy".to_string())
+                } else if n == 2 {
+                    Ok("native live utterance".to_string())
+                } else {
+                    loop_stop_cb.store(true, Ordering::Release);
+                    Ok("final drop".to_string())
+                }
+            },
+        )),
+    );
+    let (utt_tx, utt_rx): VoiceCallUtteranceChannel = channel();
+    let loop_eng: VoiceEngineHandle = state.voice_engine();
+    let loop_ctrl_bg: VoiceCallController = loop_ctrl.clone();
+    let loop_stop_bg: Arc<AtomicBool> = Arc::clone(&loop_stop);
+    let loop_jh: JoinHandle<()> = spawn(move || {
+        AgentClientState::run_native_live_stt_capture_loop(
+            &loop_eng,
+            &loop_ctrl_bg,
+            &loop_stop_bg,
+            &utt_tx,
+            2,
+        );
+    });
+    sleep(Duration::from_millis(12));
+    let _: VoiceCallSnapshot = loop_ctrl.toggle_mute();
+    let first_ev: Result<String, String> = utt_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("native stt loop must emit first error");
+    assert!(first_ev.is_err());
+    let second_ev: Result<String, String> = utt_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("native stt loop must emit recognized text");
+    assert_eq!(second_ev.as_deref(), Ok("native live utterance"));
+    drop(utt_rx);
+    loop_stop.store(true, Ordering::Release);
+    loop_jh.join().unwrap();
+    VoiceEngineHandle::register_native_extended_hooks(None, None);
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }

@@ -1,6 +1,9 @@
 /// Maximum HTTP request body accepted by the peer RPC bridge (4 MiB).
 pub const MAX_BRIDGE_BODY_BYTES: usize = 4 * 1024 * 1024;
 
+/// TCP connect timeout in seconds preventing unreachable peer links from stalling the client.
+pub const BRIDGE_CONNECT_TIMEOUT_SECS: u64 = 3;
+
 /// Socket read and write timeout in seconds preventing stalled peer connections.
 pub const BRIDGE_IO_TIMEOUT_SECS: u64 = 5;
 

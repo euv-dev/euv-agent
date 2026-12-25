@@ -73,17 +73,17 @@ pub const SUBAGENT_DEFAULT_MAX_TOOL_STEPS: usize = 12;
 /// Minimum clamped tool-calling steps per sub-agent turn.
 pub const SUBAGENT_MIN_TOOL_STEPS: usize = 1;
 
-/// Maximum clamped tool-calling steps per sub-agent turn.
-pub const SUBAGENT_MAX_TOOL_STEPS: usize = 64;
+/// Maximum clamped tool-calling steps per sub-agent turn (`10_000_000`).
+pub const SUBAGENT_MAX_TOOL_STEPS: usize = 10_000_000;
 
-/// Default maximum concurrent background sub-agents executed simultaneously.
-pub const SUBAGENT_DEFAULT_MAX_CONCURRENT: usize = 4;
+/// Default maximum concurrent background sub-agents executed simultaneously (`8`).
+pub const SUBAGENT_DEFAULT_MAX_CONCURRENT: usize = 8;
 
 /// Minimum clamped concurrent sub-agent capacity.
 pub const SUBAGENT_MIN_CONCURRENT: usize = 1;
 
-/// Maximum clamped concurrent sub-agent capacity (`20` FIFO slots).
-pub const SUBAGENT_MAX_CONCURRENT: usize = 20;
+/// Maximum clamped concurrent sub-agent capacity (`32` FIFO slots).
+pub const SUBAGENT_MAX_CONCURRENT: usize = 32;
 
 /// Default maximum peer-to-peer `@mention` collaboration handoff hops per round.
 pub const SUBAGENT_DEFAULT_MAX_HANDOFF_HOPS: usize = 6;

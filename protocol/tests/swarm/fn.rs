@@ -90,7 +90,7 @@ fn subagent_config_store_defaults_empty_clamps_limits_and_roundtrips_json() {
         .set_description("Designs modules".to_string())
         .set_model_profile_id("openai-gpt".to_string())
         .set_system_prompt("Design cleanly.".to_string())
-        .set_max_tool_steps(999)
+        .set_max_tool_steps(usize::MAX)
         .set_allowed_tools(vec![
             "read_file".to_string(),
             "read_file".to_string(),

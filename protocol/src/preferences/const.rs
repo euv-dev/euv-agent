@@ -39,14 +39,23 @@ pub const MIN_CODE_VIEWER_WIDTH_PX: f32 = 320.0;
 /// Maximum desktop docked Code Viewer panel width in logical pixels.
 pub const MAX_CODE_VIEWER_WIDTH_PX: f32 = 960.0;
 
-/// Default maximum concurrent sub-agents permitted per session.
-pub const DEFAULT_MAX_SUBAGENTS: usize = 6;
+/// Default maximum concurrent sub-agents permitted per session (`8`).
+pub const DEFAULT_MAX_SUBAGENTS: usize = 8;
 
 /// Minimum configurable concurrent sub-agent limit (`1`).
 pub const MIN_MAX_SUBAGENTS: usize = 1;
 
 /// Maximum configurable concurrent sub-agent limit (`32`).
 pub const MAX_MAX_SUBAGENTS: usize = 32;
+
+/// Default maximum iterative tool-calling rounds permitted per agent turn (`1_024_000`).
+pub const DEFAULT_MAX_TOOL_CALLS: usize = 1_024_000;
+
+/// Minimum configurable iterative tool-calling limit (`1`).
+pub const MIN_MAX_TOOL_CALLS: usize = 1;
+
+/// Maximum configurable iterative tool-calling limit (`10_000_000`).
+pub const MAX_MAX_TOOL_CALLS: usize = 10_000_000;
 
 /// Narrow reading lane max width in logical pixels.
 pub const READING_LANE_NARROW_PX: f32 = 720.0;
@@ -78,8 +87,8 @@ pub const DEFAULT_AUTO_COMPACT_ENABLED: bool = true;
 /// Default flag enabling automatic hiding of the top navigation bar and bottom composer dock on downward chat scroll.
 pub const DEFAULT_AUTO_HIDE_CHROME_ON_SCROLL: bool = true;
 
-/// Default context occupancy percentage threshold triggering automatic context compaction (`80%`).
-pub const DEFAULT_AUTO_COMPACT_THRESHOLD_PCT: u8 = 80;
+/// Default context occupancy percentage threshold triggering automatic context compaction (`90%`).
+pub const DEFAULT_AUTO_COMPACT_THRESHOLD_PCT: u8 = 90;
 
 /// Minimum allowed automatic context compaction occupancy threshold percentage (`30%`).
 pub const MIN_AUTO_COMPACT_THRESHOLD_PCT: u8 = 30;
@@ -87,17 +96,8 @@ pub const MIN_AUTO_COMPACT_THRESHOLD_PCT: u8 = 30;
 /// Maximum allowed automatic context compaction occupancy threshold percentage (`95%`).
 pub const MAX_AUTO_COMPACT_THRESHOLD_PCT: u8 = 95;
 
-/// Default number of most recent conversation turns preserved verbatim during compaction (`8`).
-pub const DEFAULT_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 8;
-
-/// Minimum allowed recent conversation turns preserved verbatim during compaction (`2`).
-pub const MIN_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 2;
-
-/// Maximum allowed recent conversation turns preserved verbatim during compaction (`40`).
-pub const MAX_AUTO_COMPACT_KEEP_RECENT_TURNS: usize = 40;
-
-/// Default percentage of context window retained verbatim during compaction (`20%`).
-pub const DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 20;
+/// Default percentage of context window retained verbatim during compaction (`10%`).
+pub const DEFAULT_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 10;
 
 /// Minimum allowed compaction keep ratio percentage (`10%`).
 pub const MIN_AUTO_COMPACT_KEEP_RATIO_PCT: u8 = 10;

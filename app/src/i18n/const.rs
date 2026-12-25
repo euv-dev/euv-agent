@@ -1459,8 +1459,8 @@ pub const I18N_KEY_SETTINGS_ROW_AUTO_COMPACT_DESC: &str = "settings.row_auto_com
 /// Translation key for `settings.field_threshold` ("Threshold").
 pub const I18N_KEY_SETTINGS_FIELD_THRESHOLD: &str = "settings.field_threshold";
 
-/// Translation key for `settings.field_keep_turns` ("Keep Turns").
-pub const I18N_KEY_SETTINGS_FIELD_KEEP_TURNS: &str = "settings.field_keep_turns";
+/// Translation key for `settings.field_max_tool_calls` ("Max Tool Calls").
+pub const I18N_KEY_SETTINGS_FIELD_MAX_TOOL_CALLS: &str = "settings.field_max_tool_calls";
 
 /// Translation key for `settings.btn_compact_now` ("Compact Now").
 pub const I18N_KEY_SETTINGS_BTN_COMPACT_NOW: &str = "settings.btn_compact_now";
