@@ -16,7 +16,7 @@ fn current_scene_root_width(tree: &SceneTree) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Computes symmetric `(left_gutter, right_gutter)` horizontal insets so every chat bubble's left and right maximum boundaries align strictly with the left and right author name edges without hugging avatars.
+/// Computes symmetric `(left_gutter, right_gutter)` horizontal insets (`0.0, 0.0`) so chat message bubbles, code blocks, and action bars utilize the full available width without side indentation.
 ///
 /// # Arguments
 ///
@@ -25,7 +25,7 @@ fn current_scene_root_width(tree: &SceneTree) -> f32 {
 ///
 /// # Returns
 ///
-/// - `(f32, f32)` - Symmetric `(left_gutter, right_gutter)` padding values in logical pixels.
+/// - `(f32, f32)` - Zero horizontal `(left_gutter, right_gutter)` padding values in logical pixels.
 #[must_use]
 fn chat_message_horizontal_gutters(root_w: f32, is_user: bool) -> (f32, f32) {
     let _: (f32, bool) = (root_w, is_user);
@@ -149,7 +149,7 @@ fn attach_live_bubble_selection_sync(msg_root: NodeId, content_sig: Signal<Strin
     );
 }
 
-/// Wraps the bubble child of a mounted `EuvChatMessage` inside a padded alignment container so both left (assistant/system) and right (user) message edges and maximum widths align vertically with the left and right author name boundaries.
+/// Wraps the bubble child of a mounted `EuvChatMessage` inside a full-width alignment container with zero side indentation so both left (assistant/system) and right (user) bubbles maximize horizontal width.
 ///
 /// # Arguments
 ///
@@ -220,9 +220,9 @@ fn align_chat_message_bubble_with_author(msg_root: NodeId, role: ChatRole) {
 /// - `(f32, f32, f32)` - Logical `(lane_pad, msg_gap, card_pad)` pixel measurements.
 fn chat_density_metrics(density: UiDensity, is_compact: bool) -> (f32, f32, f32) {
     match density {
-        UiDensity::Compact => (if is_compact { 6.0 } else { 10.0 }, 6.0, 10.0),
-        UiDensity::Comfortable => (if is_compact { SPACE_SM } else { SPACE_MD }, SPACE_SM, 14.0),
-        UiDensity::Spacious => (if is_compact { SPACE_MD } else { 20.0 }, 14.0, 18.0),
+        UiDensity::Compact => (if is_compact { 4.0 } else { 6.0 }, 6.0, 10.0),
+        UiDensity::Comfortable => (if is_compact { 6.0 } else { 8.0 }, SPACE_SM, 14.0),
+        UiDensity::Spacious => (if is_compact { 8.0 } else { 12.0 }, 14.0, 18.0),
     }
 }
 
@@ -6216,6 +6216,8 @@ fn mount_primary_chat_message_bubble(
     align_chat_message_bubble_with_author(mounted_msg, msg.get_role());
     let has_message_text: bool =
         !clean_markdown.trim().is_empty() || !msg.get_content().trim().is_empty();
+    let hide_empty_user_body: bool =
+        msg.get_role() == ChatRole::User && !has_message_text && !msg.get_attachments().is_empty();
     let token_label: String = resolve_message_token_usage_label(msg, clean_markdown.as_str());
     let action_bar_opt: Option<NodeId> = if has_message_text || !token_label.is_empty() {
         let raw_spoken_payload: String = if msg.get_content().trim().is_empty() {
@@ -6240,6 +6242,24 @@ fn mount_primary_chat_message_bubble(
     let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            if hide_empty_user_body && let Some(host_id) = tree.children_iter(mounted_msg).nth(1) {
+                let mut stack: Vec<NodeId> = vec![host_id];
+                while let Some(nid) = stack.pop() {
+                    let is_empty_txt: bool = tree.get_node(nid).is_some_and(|n: &SceneNode| {
+                        matches!(n.get_kind(), NodeKind::Text(s) if s.trim().is_empty())
+                    });
+                    if is_empty_txt && let Some(n) = tree.get_node_mut(nid) {
+                        let _: &mut LayoutStyle = n
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(Display::None);
+                        tree.mark_dirty(nid, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    for child in tree.children_iter(nid) {
+                        stack.push(child);
+                    }
+                }
+            }
             let legacy_actions: Option<NodeId> = tree.children_iter(mounted_msg).nth(2);
             if let Some(legacy_id) = legacy_actions
                 && let Some(legacy_node) = tree.get_node_mut(legacy_id)
@@ -10853,6 +10873,11 @@ pub(crate) fn compute_chat_message_render_fingerprint(
     msg.get_token_usage().hash(&mut hasher);
     msg.get_is_streaming().hash(&mut hasher);
     msg.get_attachments().len().hash(&mut hasher);
+    for att in msg.get_attachments().iter() {
+        att.get_name().hash(&mut hasher);
+        att.get_mime().hash(&mut hasher);
+        att.get_size_label().hash(&mut hasher);
+    }
     msg.get_citations().len().hash(&mut hasher);
     msg.get_tool_calls().len().hash(&mut hasher);
     show_reasoning.hash(&mut hasher);
@@ -13826,11 +13851,16 @@ pub(crate) fn render_chat_panel(
         let hold_btn_send: Rc<Cell<bool>> = Rc::clone(&hold_rel_on_send);
         let wired_send_btn_id: Cell<Option<NodeId>> = Cell::new(None);
         let (send_btn_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
-                let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+            let send_gate_memo: Memo<(bool, bool, bool)> = Memo::new(move || {
                 let is_streaming_now: bool = stream_sig_btn.get();
                 let has_text: bool = !draft_sig_btn.get().trim().is_empty();
                 let has_attachments: bool = !attach_sig_btn.with_ref(Vec::is_empty);
+                (is_streaming_now, has_text, has_attachments)
+            });
+            Effect::new(move || {
+                let cur_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                let (is_streaming_now, has_text, has_attachments): (bool, bool, bool) =
+                    send_gate_memo.get();
                 let can_send: bool = has_text || has_attachments;
                 let cur_pal: ThemePalette = cur_tok.get_palette();
                 let cur_geo: ThemeGeometry = cur_tok.get_geometry();

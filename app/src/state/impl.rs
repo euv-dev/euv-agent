@@ -2277,9 +2277,7 @@ impl AgentClientState {
                     .iter()
                     .find(|msg: &&ChatMessageData| msg.get_role() == ChatRole::User)
             {
-                let raw: &str = first_user.get_content().trim();
-                let compact: String =
-                    take_graphemes(raw, THREAD_TITLE_MAX_CHARS).replace('\n', " ");
+                let compact: String = derive_first_user_thread_title(first_user);
                 if !compact.is_empty() {
                     entry.set_title(compact.clone());
                     self.sync_active_thread_title(&compact);
@@ -7932,9 +7930,7 @@ impl AgentClientState {
             if entry.get_title().as_str() == DEFAULT_THREAD_TITLE
                 && msg.get_role() == ChatRole::User
             {
-                let compact: String =
-                    take_graphemes(msg.get_content().trim(), THREAD_TITLE_MAX_CHARS)
-                        .replace('\n', " ");
+                let compact: String = derive_first_user_thread_title(&msg);
                 if !compact.is_empty() {
                     let _: &mut AgentConversationThread = entry.set_title(compact.clone());
                     if self.get_active_thread_id().get_untracked().as_str() == thread_id {
@@ -11793,6 +11789,9 @@ impl AgentClientState {
                 vec![action],
                 None,
             );
+            if thread_id == self.get_active_thread_id().get_untracked().as_str() {
+                let _: Vec<LlmMediaAttachment> = self.take_pending_attachments();
+            }
             return;
         }
         self.clear_pending_tool_resume_for_thread(thread_id);
@@ -12565,8 +12564,20 @@ impl AgentClientState {
                 );
             }
             AgentCommand::Prompt(prompt_text) => {
+                let charter_goal: String = if prompt_text.trim().is_empty() {
+                    self.get_pending_attachments()
+                        .try_with_ref_untracked(|atts: &Vec<LlmMediaAttachment>| {
+                            atts.iter()
+                                .map(|att: &LlmMediaAttachment| att.get_filename().as_str())
+                                .collect::<Vec<&str>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default()
+                } else {
+                    prompt_text.clone()
+                };
                 let mut charter: TaskCharter = self.get_task_charter().get_untracked();
-                if charter.init_goal_if_empty(&prompt_text) {
+                if charter.init_goal_if_empty(&charter_goal) {
                     let _: bool = self.get_task_charter().set(charter);
                     self.sync_active_thread_snapshot();
                 }
@@ -12574,6 +12585,7 @@ impl AgentClientState {
                 if !self.thread_execution_target(&active_id).is_remote()
                     && self.resolve_thread_model_profile(&active_id).is_none()
                 {
+                    let _: Vec<LlmMediaAttachment> = self.take_pending_attachments();
                     let loc: AppLocale = self.active_locale_untracked();
                     let desc: &str = t(loc, I18N_KEY_STATE_MSG_NO_MODEL_DESC);
                     let action: DynamicUiBlock = DynamicUiBlock::ActionPanel {

@@ -1523,47 +1523,46 @@ fn chat_messages_align_vertically_with_author_names_and_keep_avatar_gap_on_both_
         }
 
         assert!(
-            (assistant_bubble.get_x() - assistant_author.get_x()).abs() <= 1.5,
-            "{label}: assistant bubble left x ({}) must align with author name left x ({})",
+            (assistant_bubble.get_x() - assistant_avatar.get_x()).abs() <= 4.0,
+            "{label}: assistant bubble left x ({}) must align flush with message lane left ({})",
+            assistant_bubble.get_x(),
+            assistant_avatar.get_x()
+        );
+        assert!(
+            assistant_bubble.get_x() < assistant_author.get_x(),
+            "{label}: assistant bubble left x ({}) must not be indented to author x ({})",
             assistant_bubble.get_x(),
             assistant_author.get_x()
         );
         assert!(
-            assistant_bubble.right() <= user_author.right() + 1.5,
-            "{label}: assistant bubble max right ({}) must align within user author right boundary ({})",
+            assistant_bubble.right() <= user_avatar.right() + 4.0,
+            "{label}: assistant bubble right ({}) must stay within full message lane right ({})",
             assistant_bubble.right(),
-            user_author.right()
+            user_avatar.right()
         );
         assert!(
-            (continuation_bubble.get_x() - assistant_author.get_x()).abs() <= 1.5,
-            "{label}: continuation bubble left x ({}) must align with author name left x ({})",
+            (continuation_bubble.get_x() - assistant_avatar.get_x()).abs() <= 4.0,
+            "{label}: continuation bubble left x ({}) must align flush with message lane left ({})",
             continuation_bubble.get_x(),
-            assistant_author.get_x()
+            assistant_avatar.get_x()
         );
         assert!(
-            assistant_bubble.get_x() - assistant_avatar.right() >= 6.0,
-            "{label}: assistant bubble left x ({}) must keep >= 6px horizontal spacing from avatar right ({})",
-            assistant_bubble.get_x(),
-            assistant_avatar.right()
+            (user_bubble.right() - user_avatar.right()).abs() <= 4.0,
+            "{label}: user bubble right x ({}) must align flush with message lane right ({})",
+            user_bubble.right(),
+            user_avatar.right()
         );
-
         assert!(
-            (user_bubble.right() - user_author.right()).abs() <= 1.5,
-            "{label}: user bubble right x ({}) must align with author name right x ({})",
+            user_bubble.right() > user_author.right(),
+            "{label}: user bubble right x ({}) must not be indented to author right ({})",
             user_bubble.right(),
             user_author.right()
         );
         assert!(
-            user_bubble.get_x() >= assistant_author.get_x() - 1.5,
-            "{label}: user bubble max left ({}) must align within assistant author left boundary ({})",
+            user_bubble.get_x() >= assistant_avatar.get_x() - 4.0,
+            "{label}: user bubble left ({}) must stay within full message lane left ({})",
             user_bubble.get_x(),
-            assistant_author.get_x()
-        );
-        assert!(
-            user_avatar.get_x() - user_bubble.right() >= 6.0,
-            "{label}: user bubble right x ({}) must keep >= 6px horizontal spacing from avatar left ({})",
-            user_bubble.right(),
-            user_avatar.get_x()
+            assistant_avatar.get_x()
         );
         assert!(
             user_bubble.get_x() >= 0.0 && user_bubble.right() <= vw as f32 + 0.5,
@@ -1584,6 +1583,279 @@ fn chat_messages_align_vertically_with_author_names_and_keep_avatar_gap_on_both_
         );
     }
 
+    let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&home);
+}
+
+fn find_composer_send_btn_state(app_ref: &App) -> Option<(NodeId, Rect, bool, CursorIcon)> {
+    app_ref.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_role() == A11yRole::Button
+                    && a11y.get_label().eq_ignore_ascii_case("Send")
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(rect) = tree.node_screen_bounds(nid)
+                        && rect.get_width() > 4.0
+                        && rect.get_height() > 4.0
+                    {
+                        return Some((
+                            nid,
+                            rect,
+                            a11y.get_disabled(),
+                            node.get_style().get_paint().get_cursor(),
+                        ));
+                    }
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+#[test]
+fn attachment_only_send_and_chat_bubble_display_work_end_to_end() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let ws: PathBuf = make_app_temp_dir("attach-send-display");
+    seed_sample_workspace(&ws);
+    let sample_file: PathBuf = ws.join("design-spec.txt");
+    fs::write(
+        &sample_file,
+        "Attachment layout and empty-draft send check\n",
+    )
+    .expect("write sample attachment file");
+    let home: PathBuf = ws.join("isolated-home");
+    fs::create_dir_all(&home).unwrap();
+    let spec: AgentBootSpec = AgentBootSpec::new(
+        PlatformKind::MacOs,
+        RenderMode::Software,
+        1280,
+        800,
+        ws.clone(),
+        PermissionMode::AutoSafe,
+    );
+    let (mut app, state): (App, AgentClientState) =
+        AgentClientState::create_app_for_platform_with_home(spec, Some(home.clone())).unwrap();
+    state.set_ui_locale(AppLocale::En);
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, _, init_disabled, init_cursor): (NodeId, Rect, bool, CursorIcon) =
+        find_composer_send_btn_state(&app).expect("send button must mount");
+    assert!(
+        init_disabled,
+        "empty draft with no attachments must disable Send"
+    );
+    assert_eq!(init_cursor, CursorIcon::NotAllowed);
+    let _: LlmMediaAttachment = state
+        .attach_file_from_path("design-spec.txt")
+        .expect("attach workspace file");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, _, att_disabled, att_cursor): (NodeId, Rect, bool, CursorIcon) =
+        find_composer_send_btn_state(&app).expect("send button must mount after attach");
+    assert!(
+        !att_disabled,
+        "staged attachment must enable Send even with empty draft"
+    );
+    assert_eq!(att_cursor, CursorIcon::Pointer);
+    let _: bool = state.get_composer_draft().set("temporary text".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let _: bool = state.get_composer_draft().set(String::new());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, send_rect, after_clear_disabled, after_clear_cursor): (NodeId, Rect, bool, CursorIcon) =
+        find_composer_send_btn_state(&app)
+            .expect("send button must stay mounted after clearing draft");
+    assert!(
+        !after_clear_disabled,
+        "clearing typed draft while attachment remains staged must keep Send enabled"
+    );
+    assert_eq!(after_clear_cursor, CursorIcon::Pointer);
+    let wid: WindowId = app.get_window_state().get_id();
+    let click_pt: PointerEvent = PointerEvent::mouse(
+        send_rect.get_x() + send_rect.get_width() * 0.5,
+        send_rect.get_y() + send_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, click_pt));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, click_pt));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, click_pt));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        state.get_pending_attachments().get_untracked().is_empty(),
+        "sending attachment-only message must clear pending_attachments"
+    );
+    let msgs: Vec<ChatMessageData> = state.get_chat_messages().get_untracked();
+    let user_msg: &ChatMessageData = msgs
+        .iter()
+        .find(|m: &&ChatMessageData| m.get_role() == ChatRole::User)
+        .expect("sent attachment-only user message must appear in chat_messages");
+    assert_eq!(user_msg.get_attachments().len(), 1);
+    assert_eq!(user_msg.get_attachments()[0].get_name(), "design-spec.txt");
+    assert!(
+        state
+            .get_active_thread_title()
+            .get_untracked()
+            .contains("design-spec.txt"),
+        "thread title should reflect attachment filename, got {:?}",
+        state.get_active_thread_title().get_untracked()
+    );
+    let chip_rect_opt: Option<Rect> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.contains("design-spec.txt (")
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(rect) = tree.node_screen_bounds(nid)
+                        && rect.get_width() > 20.0
+                        && rect.get_height() > 10.0
+                    {
+                        return Some(rect);
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    let chip_rect: Rect = chip_rect_opt.expect(
+        "sent attachment filename+size chip must render visibly with non-zero bounds in chat bubble",
+    );
+    assert!(
+        chip_rect.get_width() > 20.0 && chip_rect.get_height() > 10.0,
+        "attachment chip bounds invalid: {chip_rect:?}"
+    );
+    let second_file: PathBuf = ws.join("second-notes.md");
+    fs::write(
+        &second_file,
+        "# Heading\nSecond attachment sent via Enter\n",
+    )
+    .expect("write second attachment file");
+    let _: LlmMediaAttachment = state
+        .attach_file_from_path("second-notes.md")
+        .expect("attach second file");
+    let _: FrameStats = settle_app_animations(&mut app);
+    let input_node_opt: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(rect) = tree.node_screen_bounds(nid)
+                        && rect.get_width() > 40.0
+                        && rect.get_height() > 10.0
+                    {
+                        return Some(nid);
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    let input_id: NodeId = input_node_opt.expect("composer input node must exist");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = settle_app_animations(&mut app);
+    assert!(
+        state.get_pending_attachments().get_untracked().is_empty(),
+        "pressing Enter with empty draft and staged attachment must send and clear pending_attachments"
+    );
+    let enter_chip_visible: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .any(|(idx, node): (usize, &SceneNode)| {
+                    if !node.get_alive() {
+                        return false;
+                    }
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt.contains("second-notes.md (")
+                    {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        return tree
+                            .node_screen_bounds(nid)
+                            .is_some_and(|r: Rect| r.get_width() > 20.0 && r.get_height() > 10.0);
+                    }
+                    false
+                })
+        },
+        false,
+    );
+    assert!(
+        enter_chip_visible,
+        "Enter-sent attachment chip 'second-notes.md (...)' must render visibly in chat"
+    );
+    let third_file: PathBuf = ws.join("combined-check.rs");
+    fs::write(&third_file, "pub fn answer() -> u32 { 42 }\n").expect("write third attachment file");
+    let _: LlmMediaAttachment = state
+        .attach_file_from_path("combined-check.rs")
+        .expect("attach third file");
+    let _: bool = state
+        .get_composer_draft()
+        .set("Please inspect this file".to_string());
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (_, send_rect3, dis3, _): (NodeId, Rect, bool, CursorIcon) =
+        find_composer_send_btn_state(&app).expect("send button for combined message");
+    assert!(!dis3);
+    let click_pt3: PointerEvent = PointerEvent::mouse(
+        send_rect3.get_x() + send_rect3.get_width() * 0.5,
+        send_rect3.get_y() + send_rect3.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, click_pt3));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, click_pt3));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, click_pt3));
+    let _: FrameStats = settle_app_animations(&mut app);
+    let (combined_chip_ok, combined_text_ok): (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut has_chip: bool = false;
+            let mut has_text: bool = false;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind() {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let visible: bool = tree
+                        .node_screen_bounds(nid)
+                        .is_some_and(|r: Rect| r.get_width() > 20.0 && r.get_height() > 10.0);
+                    if visible && txt.contains("combined-check.rs (") {
+                        has_chip = true;
+                    }
+                    if visible && txt.contains("Please inspect this file") {
+                        has_text = true;
+                    }
+                }
+            }
+            (has_chip, has_text)
+        },
+        (false, false),
+    );
+    assert!(
+        combined_chip_ok && combined_text_ok,
+        "combined attachment + text message must display both chip ({combined_chip_ok}) and text ({combined_text_ok})"
+    );
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "attachment chat bubbles must have 0 UI anomalies: {:?}",
+        report.get_findings()
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
     let _: Result<(), io::Error> = fs::remove_dir_all(&home);
 }

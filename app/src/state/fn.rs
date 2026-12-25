@@ -3333,3 +3333,31 @@ pub(crate) fn process_voice_call_pcm_frame(
     }
     true
 }
+
+/// Derives a compact sidebar/header thread title from the first user message's text or, when text is empty, from its attachment filenames.
+///
+/// # Arguments
+///
+/// - `&ChatMessageData` - First user chat message in a thread.
+///
+/// # Returns
+///
+/// - `String` - Compact single-line display title (empty if neither text nor attachments exist).
+#[must_use]
+pub(crate) fn derive_first_user_thread_title(msg: &ChatMessageData) -> String {
+    let raw: &str = msg.get_content().trim();
+    if !raw.is_empty() {
+        return take_graphemes(raw, THREAD_TITLE_MAX_CHARS).replace('\n', " ");
+    }
+    if msg.get_attachments().is_empty() {
+        return String::new();
+    }
+    let joined: String = msg
+        .get_attachments()
+        .iter()
+        .map(|att: &ChatAttachment| att.get_name().as_str())
+        .filter(|name: &&str| !name.trim().is_empty())
+        .collect::<Vec<&str>>()
+        .join(", ");
+    take_graphemes(joined.trim(), THREAD_TITLE_MAX_CHARS).replace('\n', " ")
+}
