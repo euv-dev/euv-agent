@@ -11,6 +11,8 @@ pub enum BinaryAssetKind {
     Zip,
     /// ONNX protobuf model file (non-empty binary, non-HTML, non-JSON error).
     Onnx,
+    /// GGUF quantized neural model checkpoint (`GGUF` magic prefix).
+    Gguf,
     /// RIFF/WAVE PCM audio file (`RIFF....WAVE` header).
     Wav,
 }

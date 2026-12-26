@@ -28,8 +28,10 @@ pub enum TtsBackendKind {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SttBackendKind {
-    /// Cross-platform open-source ONNX ASR model weights (e.g. SenseVoice-Small via `sherpa-onnx`).
+    /// Built-in cross-platform pure-Rust Cohere Transcribe 2.0 Nano GGUF inference (runs in-process on macOS, iOS, Android, Windows, Linux, and WebAssembly).
     #[default]
+    LocalCohereTranscribe,
+    /// Legacy cross-platform open-source ONNX ASR model weights (e.g. SenseVoice-Small via `sherpa-onnx`).
     LocalOnnxModel,
     /// Cross-platform open-source Whisper GGML model weights via `whisper.cpp`.
     LocalWhisperModel,

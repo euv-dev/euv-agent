@@ -81,7 +81,14 @@ pub(crate) const VOICE_FILE_BREEZE2_MODEL: &str = "breeze2-vits.onnx";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_FILE_MATCHA_VOCODER: &str = "vocos-22khz-univ.onnx";
-
+/// Hugging Face HTTPS download URL for Cohere Transcribe 2.0 Nano Q4_K_M GGUF weights.
+pub(crate) const VOICE_URL_COHERE_NANO_Q4: &str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/main/cohere-transcribe-2.0-nano-Q4_K_M.gguf";
+/// Local GGUF weight filename for Cohere Transcribe 2.0 Nano Q4_K_M.
+pub(crate) const VOICE_FILE_COHERE_NANO_Q4: &str = "cohere-transcribe-2.0-nano-Q4_K_M.gguf";
+/// Hugging Face HTTPS download URL for Cohere Transcribe 2.0 Nano Q8_0 GGUF weights.
+pub(crate) const VOICE_URL_COHERE_NANO_Q8: &str = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/main/cohere-transcribe-2.0-nano-Q8_0.gguf";
+/// Local GGUF weight filename for Cohere Transcribe 2.0 Nano Q8_0.
+pub(crate) const VOICE_FILE_COHERE_NANO_Q8: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
 pub(crate) const VOICE_URL_SENSEVOICE_SMALL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2";
 
 pub(crate) const VOICE_FILE_SENSEVOICE_SMALL: &str = "sensevoice-small.int8.onnx";
@@ -127,6 +134,9 @@ pub(crate) const VOICE_CONTENT_TYPE_JSON: &str = "application/json";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_BACKEND_LOCAL_NEURAL_TTS: &str = "Open-Source Local ONNX TTS";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BACKEND_LOCAL_COHERE_STT: &str = "Built-in Cohere Transcribe 2.0 Nano";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VOICE_BACKEND_LOCAL_ONNX_STT: &str = "Open-Source Local ONNX STT";

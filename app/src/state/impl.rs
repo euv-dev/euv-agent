@@ -16456,8 +16456,46 @@ impl AgentClientState {
         }
     }
 
-    /// WebAssembly stub for `start_voice_recording`.
-    #[cfg(target_arch = "wasm32")]
+    /// Starts browser microphone dictation using the built-in WebAssembly Cohere Transcribe 2.0 Nano model (auto-downloading weights into browser cache on first use).
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    pub fn start_voice_recording(&self) {
+        if self.get_voice_is_speaking().get_untracked() {
+            self.stop_voice_speaking();
+        }
+        if self.get_voice_is_recording().get_untracked() {
+            return;
+        }
+        if !CohereTranscribeModel::is_wasm_cached_ready() {
+            let active_id: String = self
+                .get_voice_config()
+                .get_untracked()
+                .get_active_stt_model_id()
+                .clone();
+            let target_id: String = if active_id == VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO_Q8 {
+                active_id
+            } else {
+                VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO.to_string()
+            };
+            self.update_voice_notice(WEB_COHERE_NOTICE_DOWNLOADING.to_string(), false);
+            self.download_voice_model_async(&target_id);
+            return;
+        }
+        let st_cb: Self = self.clone();
+        web_cohere_start_mic_dictation(move |res: Result<(), String>| match res {
+            Ok(()) => {
+                let _: bool = st_cb.get_voice_is_recording().set_if_changed(true);
+                let loc: AppLocale = st_cb.active_locale_untracked();
+                st_cb.update_voice_notice(t(loc, I18N_KEY_VOICE_RECORDING_HOLD).to_string(), false);
+            }
+            Err(err) => {
+                let _: bool = st_cb.get_voice_is_recording().set_if_changed(false);
+                st_cb.update_voice_notice(format!("Microphone error: {err}"), true);
+            }
+        });
+    }
+
+    /// Guest-WASM stub for `start_voice_recording`.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     pub fn start_voice_recording(&self) {
         self.update_voice_notice(
             self.t_state(I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE),
@@ -16568,8 +16606,59 @@ impl AgentClientState {
         });
     }
 
-    /// WebAssembly stub for `stop_voice_recording`.
-    #[cfg(target_arch = "wasm32")]
+    /// Stops active browser microphone dictation and runs offline in-browser Cohere Transcribe 2.0 Nano inference into `composer_draft`.
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    pub fn stop_voice_recording(&self) {
+        if !self.get_voice_is_recording().get_untracked() {
+            return;
+        }
+        let _: bool = self.get_voice_is_recording().set_if_changed(false);
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        self.update_voice_notice(self.t_state(I18N_KEY_STATE_MSG_VOICE_TRANSCRIBING), false);
+        let lang_hint: String = self
+            .get_voice_config()
+            .get_untracked()
+            .get_stt_language()
+            .clone();
+        let st_cb: Self = self.clone();
+        web_cohere_stop_mic_dictation_and_transcribe(
+            lang_hint,
+            move |res: Result<String, String>| {
+                let _: bool = st_cb.get_voice_busy().set_if_changed(false);
+                match res {
+                    Ok(text) => {
+                        let transcript: String = text.trim().to_string();
+                        st_cb.set_voice_notice_unified(format!("Transcribed: {transcript}"));
+                        if !transcript.is_empty() {
+                            let existing: String = st_cb.get_composer_draft().get_untracked();
+                            let next_draft: String = if existing.trim().is_empty() {
+                                transcript
+                            } else {
+                                format!("{} {}", existing.trim_end(), transcript)
+                            };
+                            let _: bool = st_cb.get_composer_draft().set(next_draft.clone());
+                            if st_cb
+                                .get_voice_config()
+                                .get_untracked()
+                                .get_auto_submit_dictation()
+                            {
+                                st_cb.submit_user_input(&next_draft);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        st_cb.set_voice_notice_unified_with_severity(
+                            format!("STT failed: {err}"),
+                            true,
+                        );
+                    }
+                }
+            },
+        );
+    }
+
+    /// Guest-WASM stub for `stop_voice_recording`.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     pub fn stop_voice_recording(&self) {}
 
     /// Toggles live microphone dictation: starts 16 kHz capture when idle, or stops and transcribes asynchronously into `composer_draft`.
@@ -16583,8 +16672,18 @@ impl AgentClientState {
         }
     }
 
-    /// WebAssembly stub for `toggle_voice_recording`.
-    #[cfg(target_arch = "wasm32")]
+    /// Toggles browser microphone dictation using built-in WebAssembly Cohere Transcribe 2.0 Nano.
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    pub fn toggle_voice_recording(&self) {
+        if self.get_voice_is_recording().get_untracked() {
+            self.stop_voice_recording();
+        } else {
+            self.start_voice_recording();
+        }
+    }
+
+    /// Guest-WASM stub for `toggle_voice_recording`.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     pub fn toggle_voice_recording(&self) {
         self.start_voice_recording();
     }
@@ -16794,12 +16893,84 @@ impl AgentClientState {
         });
     }
 
-    /// WebAssembly stub for `download_voice_model_async`.
+    /// Downloads and caches built-in Cohere Transcribe 2.0 Nano GGUF weights inside browser `CacheStorage` and loads them into WebAssembly memory for 100% offline browser STT.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Ignored model ID on WebAssembly.
-    #[cfg(target_arch = "wasm32")]
+    /// - `&str` - Catalog voice model identifier.
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    pub fn download_voice_model_async(&self, model_id: &str) {
+        let owned_id: String = model_id.trim().to_string();
+        let spec_opt: Option<BuiltInVoiceModelSpec> = VoiceEngineHandle::builtin_model_catalog()
+            .into_iter()
+            .find(|m: &BuiltInVoiceModelSpec| m.get_id().as_str() == owned_id.as_str());
+        let Some(spec) = spec_opt else {
+            let _: bool = self
+                .get_voice_studio_notice()
+                .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE));
+            return;
+        };
+        if spec.get_backend() != VoiceBackendKind::Stt(SttBackendKind::LocalCohereTranscribe) {
+            let _: bool = self
+                .get_voice_studio_notice()
+                .set(self.t_state(I18N_KEY_STATE_MSG_VOICE_WASM_UNAVAILABLE));
+            return;
+        }
+        let _: bool = self.get_voice_busy().set_if_changed(true);
+        let _: bool = self
+            .get_voice_downloading_model_id()
+            .set_if_changed(Some(owned_id.clone()));
+        let start_msg: String = format!("Downloading {owned_id}…");
+        let _: bool = self
+            .get_voice_download_progress()
+            .set_if_changed(start_msg.clone());
+        let _: bool = self.get_voice_studio_notice().set(start_msg);
+        let st_prog: Self = self.clone();
+        let st_done: Self = self.clone();
+        let done_id: String = owned_id.clone();
+        web_cohere_download_and_load_model(
+            owned_id,
+            spec.get_id().clone(),
+            spec.get_filename().clone(),
+            spec.get_download_url().clone(),
+            move |caption: String| {
+                let _: bool = st_prog
+                    .get_voice_download_progress()
+                    .set_if_changed(caption);
+            },
+            move |res: Result<usize, String>| {
+                let _: bool = st_done.get_voice_busy().set_if_changed(false);
+                let _: bool = st_done
+                    .get_voice_downloading_model_id()
+                    .set_if_changed(None);
+                let _: bool = st_done
+                    .get_voice_download_progress()
+                    .set_if_changed(String::new());
+                match res {
+                    Ok(langs) => {
+                        st_done.select_stt_model(&done_id);
+                        st_done.set_voice_notice_unified(format!(
+                            "Loaded {done_id} in WebAssembly ({langs} languages ready offline)."
+                        ));
+                        st_done.refresh_voice_status();
+                    }
+                    Err(err) => {
+                        st_done.set_voice_notice_unified_with_severity(
+                            format!("Download failed for {done_id}: {err}"),
+                            true,
+                        );
+                    }
+                }
+            },
+        );
+    }
+
+    /// Guest-WASM stub for `download_voice_model_async`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Ignored model ID in guest-wasm mode.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     pub fn download_voice_model_async(&self, model_id: &str) {
         let _: &str = model_id;
         let _: bool = self

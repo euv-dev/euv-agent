@@ -38,7 +38,14 @@ pub(crate) const VOICE_LANG_ZH_TW: &str = "zh-TW";
 pub(crate) const VOICE_LANG_EN_US: &str = "en-US";
 
 pub(crate) const VOICE_LANG_JA_JP: &str = "ja-JP";
-
+/// BCP-47 language tag for Korean.
+pub(crate) const VOICE_LANG_KO_KR: &str = "ko-KR";
+/// BCP-47 language tag for French.
+pub(crate) const VOICE_LANG_FR_FR: &str = "fr-FR";
+/// BCP-47 language tag for German.
+pub(crate) const VOICE_LANG_DE_DE: &str = "de-DE";
+/// BCP-47 language tag for Spanish.
+pub(crate) const VOICE_LANG_ES_ES: &str = "es-ES";
 pub(crate) const VOICE_LANG_YUE: &str = "yue";
 
 pub(crate) const VOICE_SIZE_CLOUD_API: &str = "Cloud API";
@@ -54,7 +61,10 @@ pub(crate) const VOICE_SIZE_PIPER_ZH: &str = "63 MB";
 pub(crate) const VOICE_SIZE_PIPER_EN: &str = "63 MB";
 
 pub(crate) const VOICE_SIZE_MATCHA_ZH_EN: &str = "88 MB";
-
+/// Footprint badge for Cohere Transcribe 2.0 Nano Q4_K_M GGUF weights.
+pub(crate) const VOICE_SIZE_COHERE_NANO_Q4: &str = "319 MB";
+/// Footprint badge for Cohere Transcribe 2.0 Nano Q8_0 GGUF weights.
+pub(crate) const VOICE_SIZE_COHERE_NANO_Q8: &str = "503 MB";
 pub(crate) const VOICE_SIZE_SENSEVOICE_SMALL: &str = "228 MB";
 
 pub(crate) const VOICE_SIZE_WHISPER_TINY: &str = "75 MB";
@@ -131,7 +141,14 @@ pub(crate) const VOICE_DESC_API_TTS: &str = "Optional OpenAI-compatible /v1/audi
 pub(crate) const VOICE_NAME_SYSTEM_NATIVE: &str = "Browser / OS Native Speech (Instant)";
 
 pub(crate) const VOICE_DESC_SYSTEM_NATIVE: &str = "Zero-download instant speech synthesis using browser Web Speech API on Web, macOS say, Windows SAPI, Linux espeak-ng/spd-say, or mobile native bridge.";
-
+/// Display title for built-in Cohere Transcribe 2.0 Nano Q4_K_M STT.
+pub(crate) const VOICE_NAME_COHERE_NANO_Q4: &str = "Cohere Transcribe 2.0 Nano (Built-in Q4_K_M)";
+/// Description for built-in Cohere Transcribe 2.0 Nano Q4_K_M STT.
+pub(crate) const VOICE_DESC_COHERE_NANO_Q4: &str = "Default built-in Apache-2.0 Cohere Transcribe 2.0 Nano Q4_K_M pure-Rust in-process STT (1.59% WER, 14 languages incl. ZH/EN/JA/KO) running offline across macOS, iOS, Android, Windows, Linux, and Web with zero external runners.";
+/// Display title for built-in Cohere Transcribe 2.0 Nano Q8_0 STT.
+pub(crate) const VOICE_NAME_COHERE_NANO_Q8: &str = "Cohere Transcribe 2.0 Nano (Built-in Q8_0)";
+/// Description for built-in Cohere Transcribe 2.0 Nano Q8_0 STT.
+pub(crate) const VOICE_DESC_COHERE_NANO_Q8: &str = "Studio-precision Apache-2.0 Cohere Transcribe 2.0 Nano Q8_0 pure-Rust in-process STT (14 languages, single self-contained GGUF checkpoint) with zero external runner dependencies.";
 pub(crate) const VOICE_NAME_SENSEVOICE_SMALL: &str = "SenseVoice-Small int8 ONNX";
 
 pub(crate) const VOICE_DESC_SENSEVOICE_SMALL: &str = "Default open-source Apache-2.0 FunASR SenseVoice-Small int8 ONNX real-time bilingual ZH/EN/JA/YUE CPU STT via sherpa-onnx-offline.";
@@ -250,9 +267,25 @@ pub(crate) const VOICE_ASSET_MODEL_ONNX: &str = "model.onnx";
 pub(crate) const VOICE_ASSET_MODEL_INT8_ONNX: &str = "model.int8.onnx";
 
 pub(crate) const VOICE_ASSET_EXT_ONNX: &str = "onnx";
-
+/// File extension for self-contained GGUF voice model checkpoints.
+pub(crate) const VOICE_ASSET_EXT_GGUF: &str = "gguf";
 pub(crate) const VOICE_ASSET_EXT_BIN: &str = "bin";
 
+/// Optional environment variable overriding the local Cohere Transcribe 2.0 GGUF checkpoint path.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_ENV_COHERE_MODEL_PATH: &str = "EUV_AGENT_STT_MODEL_PATH";
+
+/// Relative bundle subdirectory inspected inside macOS/iOS `.app` bundles (`../Resources/models/voice`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BUNDLE_DIR_RESOURCES: &str = "Resources";
+
+/// Relative Linux/Unix package share subdirectory (`../share/euv-agent/models/voice`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BUNDLE_DIR_SHARE: &str = "share";
+
+/// Package directory name inside Unix `share/` trees.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VOICE_BUNDLE_APP_NAME: &str = "euv-agent";
 pub(crate) const VOICE_ASSET_VOCODER_PREFIX: &str = "vocos";
 
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]

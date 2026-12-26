@@ -66,6 +66,8 @@ class MobileHostScriptsTests(unittest.TestCase):
             "network_security_config.xml",
             ".getFD().sync()",
             '.commit();',
+            "extractBundledVoiceModelsIfPresent",
+            "--bundle-stt-model",
         ):
             self.assertIn(token, android_src, f"missing {token!r} in build-android-apk.py")
         self.assertNotIn("public static boolean httpDownload(", android_src)
@@ -84,6 +86,7 @@ class MobileHostScriptsTests(unittest.TestCase):
             "ITSAppUsesNonExemptEncryption",
             "NSBonjourServices",
             "LSApplicationQueriesSchemes",
+            "--bundle-stt-model",
         ):
             self.assertIn(token, ios_src, f"missing {token!r} in build-ios-sim-app.py")
 
@@ -243,6 +246,61 @@ class MobileHostScriptsTests(unittest.TestCase):
             self.assertIn("runAndroidLiveMicSpeechRecognizerOnce", activity)
             self.assertIn("startAndroidLivePcmCapture", bridge)
             self.assertIn("readAndroidLivePcmFrame", bridge)
+            self.assertIn("extractBundledVoiceModelsIfPresent", activity)
+
+    def test_bundle_stt_model_staging_and_validation(self) -> None:
+        android_mod = _load_module("euv_agent_build_android_apk_stt", ANDROID_SCRIPT)
+        ios_mod = _load_module("euv_agent_build_ios_sim_app_stt", IOS_SCRIPT)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            q4_file = tmp_dir / "cohere-transcribe-2.0-nano-Q4_K_M.gguf"
+            q8_file = tmp_dir / "cohere-transcribe-2.0-nano-Q8_0.gguf"
+            bad_file = tmp_dir / "corrupt.gguf"
+            q4_file.write_bytes(b"GGUF\x03\x00\x00\x00q4-payload")
+            q8_file.write_bytes(b"GGUF\x03\x00\x00\x00q8-payload")
+            bad_file.write_bytes(b"NOPE1234")
+
+            asset_q4, payload_q4 = android_mod.stage_bundled_stt_model_entry(q4_file)
+            self.assertEqual(
+                asset_q4,
+                "assets/models/voice/cohere-transcribe-2.0-nano/cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+            )
+            self.assertEqual(payload_q4, q4_file.read_bytes())
+
+            asset_q8, _ = android_mod.stage_bundled_stt_model_entry(q8_file)
+            self.assertEqual(
+                asset_q8,
+                "assets/models/voice/cohere-transcribe-2.0-nano-q8/cohere-transcribe-2.0-nano-Q8_0.gguf",
+            )
+            with self.assertRaises(ValueError):
+                android_mod.stage_bundled_stt_model_entry(bad_file)
+            with self.assertRaises(FileNotFoundError):
+                android_mod.stage_bundled_stt_model_entry(tmp_dir / "missing.gguf")
+
+            ios_bundle = tmp_dir / "EuvAgent.app"
+            staged_q4 = ios_mod.stage_bundled_stt_model(q4_file, ios_bundle)
+            self.assertEqual(
+                staged_q4,
+                ios_bundle
+                / "models"
+                / "voice"
+                / "cohere-transcribe-2.0-nano"
+                / "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+            )
+            self.assertEqual(staged_q4.read_bytes(), q4_file.read_bytes())
+            staged_q8 = ios_mod.stage_bundled_stt_model(q8_file, ios_bundle)
+            self.assertEqual(
+                staged_q8,
+                ios_bundle
+                / "models"
+                / "voice"
+                / "cohere-transcribe-2.0-nano-q8"
+                / "cohere-transcribe-2.0-nano-Q8_0.gguf",
+            )
+            with self.assertRaises(ValueError):
+                ios_mod.stage_bundled_stt_model(bad_file, ios_bundle)
+            with self.assertRaises(FileNotFoundError):
+                ios_mod.stage_bundled_stt_model(tmp_dir / "missing.gguf", ios_bundle)
 
 
 if __name__ == "__main__":

@@ -19,4 +19,6 @@ thread_local! {
     pub(crate) static WEB_STT_STATE: RefCell<WebSttRuntimeState> = RefCell::new(WebSttRuntimeState::default());
     /// Retained browser user-gesture unlock listeners and prime flags for Web Audio and Web Speech.
     pub(crate) static WEB_AUDIO_UNLOCK_STATE: RefCell<WebAudioGestureUnlockState> = RefCell::new(WebAudioGestureUnlockState::default());
+    /// Active browser `MediaRecorder` state for in-browser Cohere Transcribe 2.0 Nano dictation.
+    pub(crate) static WEB_COHERE_MIC_STATE: RefCell<WebCohereMicState> = RefCell::new(WebCohereMicState::default());
 }

@@ -2197,6 +2197,56 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             '            Log.w("euv-storage", "Failed to export storage root env: " + t.getMessage());\n'
             "        }\n"
             "    }\n\n"
+            "    private void extractBundledVoiceModelsIfPresent(File dataDir) {\n"
+            "        try {\n"
+            "            android.content.res.AssetManager assets = getAssets();\n"
+            '            String[] subdirs = assets.list("models/voice");\n'
+            "            if (subdirs == null || subdirs.length == 0) {\n"
+            "                return;\n"
+            "            }\n"
+            '            File dstRoot = new File(dataDir, "models/voice");\n'
+            "            for (String sub : subdirs) {\n"
+            '                String assetSub = "models/voice/" + sub;\n'
+            "                String[] files = assets.list(assetSub);\n"
+            "                if (files == null || files.length == 0) {\n"
+            "                    continue;\n"
+            "                }\n"
+            "                File dstSub = new File(dstRoot, sub);\n"
+            "                if (!dstSub.isDirectory() && !dstSub.mkdirs()) {\n"
+            "                    continue;\n"
+            "                }\n"
+            "                for (String fname : files) {\n"
+            '                    String assetPath = assetSub + "/" + fname;\n'
+            "                    File outFile = new File(dstSub, fname);\n"
+            "                    long expectedLen = -1L;\n"
+            "                    try (android.content.res.AssetFileDescriptor afd = assets.openFd(assetPath)) {\n"
+            "                        expectedLen = afd.getLength();\n"
+            "                    } catch (Throwable ignored) {}\n"
+            "                    if (outFile.isFile() && outFile.length() > 0 && (expectedLen < 0 || outFile.length() == expectedLen)) {\n"
+            "                        continue;\n"
+            "                    }\n"
+            '                    File tmpFile = new File(dstSub, fname + ".tmp");\n'
+            "                    try (java.io.InputStream in = assets.open(assetPath);\n"
+            "                         java.io.FileOutputStream out = new java.io.FileOutputStream(tmpFile)) {\n"
+            "                        byte[] buf = new byte[65536];\n"
+            "                        int read;\n"
+            "                        while ((read = in.read(buf)) > 0) {\n"
+            "                            out.write(buf, 0, read);\n"
+            "                        }\n"
+            "                        out.flush();\n"
+            "                    }\n"
+            "                    if (outFile.exists()) {\n"
+            "                        outFile.delete();\n"
+            "                    }\n"
+            "                    if (!tmpFile.renameTo(outFile)) {\n"
+            "                        tmpFile.delete();\n"
+            "                    }\n"
+            "                }\n"
+            "            }\n"
+            "        } catch (Throwable t) {\n"
+            '            Log.w("euv-voice", "Bundled voice model extraction skipped: " + t.getMessage());\n'
+            "        }\n"
+            "    }\n\n"
             "    private String preparePersistentStorageEnvironment() {\n"
             "        File appFiles = getFilesDir();\n"
             "        String appFilesDir = appFiles.getAbsolutePath();\n"
@@ -2248,6 +2298,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             "                    }\n"
             '                    storagePrefs.edit().putString("last_storage_root_v1", rootPath).commit();\n'
             "                    exportStorageRootEnv(rootPath, workspaceDir.getAbsolutePath());\n"
+            "                    extractBundledVoiceModelsIfPresent(dataDir);\n"
             "                    persistentStorageActive = true;\n"
             "                    return rootPath;\n"
             "                }\n"
@@ -2270,6 +2321,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDecodeQrLum
             '            storagePrefs.edit().putString("last_storage_root_v1", appFilesDir).commit();\n'
             "        }\n"
             "        exportStorageRootEnv(appFilesDir, appFilesDir);\n"
+            '        extractBundledVoiceModelsIfPresent(new File(appFiles, ".euv-agent"));\n'
             "        persistentStorageActive = false;\n"
             "        return null;\n"
             "    }\n\n"
@@ -5069,6 +5121,22 @@ def list_online_devices(adb_bin: Path) -> list[str]:
     return serials
 
 
+def stage_bundled_stt_model_entry(stt_model_path: Path) -> tuple[str, bytes]:
+    """Validate and stage an optional Cohere Transcribe 2.0 Nano GGUF asset entry for APK packaging."""
+    stt_src = stt_model_path.expanduser().resolve()
+    if not stt_src.is_file():
+        raise FileNotFoundError(f"Bundled STT model file not found: {stt_src}")
+    stt_bytes = stt_src.read_bytes()
+    if len(stt_bytes) < 4 or stt_bytes[:4] != b"GGUF":
+        raise ValueError(f"Bundled STT model {stt_src} is not a valid GGUF checkpoint")
+    stt_subdir = (
+        "cohere-transcribe-2.0-nano-q8"
+        if "q8" in stt_src.name.lower()
+        else "cohere-transcribe-2.0-nano"
+    )
+    return f"assets/models/voice/{stt_subdir}/{stt_src.name}", stt_bytes
+
+
 def main() -> int:
     global PACKAGE_ID
     parser = argparse.ArgumentParser(description="Build and optionally install the euv-agent Android APK.")
@@ -5099,6 +5167,11 @@ def main() -> int:
     parser.add_argument("--serial", help="Specific adb device serial to install/launch onto.")
     parser.add_argument("--no-launch", action="store_true", help="Do not launch Activity after installing.")
     parser.add_argument("--offline", action="store_true", help="Pass --offline to cargo build.")
+    parser.add_argument(
+        "--bundle-stt-model",
+        type=Path,
+        help="Optional Cohere Transcribe 2.0 Nano GGUF checkpoint to bundle inside APK assets/models/voice/ for offline first-launch STT.",
+    )
     args = parser.parse_args()
 
     PACKAGE_ID = args.package_id.strip()
@@ -5176,6 +5249,11 @@ def main() -> int:
         staged_entries.append((f"lib/{abi}/{HOST_SO_NAME}", so_path.read_bytes()))
         print(f"      Built {so_path} ({so_path.stat().st_size:,} bytes, devtools_markers=0)")
         staged_entries.extend(load_android_sherpa_capi_libs(abi, args.offline))
+
+    if args.bundle_stt_model is not None:
+        stt_asset, stt_bytes = stage_bundled_stt_model_entry(args.bundle_stt_model)
+        staged_entries.append((stt_asset, stt_bytes))
+        print(f"      Bundled offline Cohere STT model -> {stt_asset} ({len(stt_bytes):,} bytes)")
 
     print("[3/6] Compiling Android Java bridge and Activity to classes.dex...")
     classes_dir = build_dir / "classes"

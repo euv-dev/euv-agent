@@ -99,6 +99,48 @@ pub(crate) fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
         VOICE_DESC_SYSTEM_NATIVE.to_string(),
     );
     let _: &mut BuiltInVoiceModelSpec = system_native_tts.set_is_os_builtin(true);
+    let mut cohere_nano: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO.to_string(),
+        VOICE_NAME_COHERE_NANO_Q4.to_string(),
+        VoiceModelKind::Stt,
+        VoiceBackendKind::Stt(SttBackendKind::LocalCohereTranscribe),
+        vec![
+            VOICE_LANG_AUTO.to_string(),
+            VOICE_LANG_ZH_CN.to_string(),
+            VOICE_LANG_EN_US.to_string(),
+            VOICE_LANG_JA_JP.to_string(),
+            VOICE_LANG_KO_KR.to_string(),
+            VOICE_LANG_FR_FR.to_string(),
+            VOICE_LANG_DE_DE.to_string(),
+            VOICE_LANG_ES_ES.to_string(),
+        ],
+        VOICE_SIZE_COHERE_NANO_Q4.to_string(),
+        VOICE_DESC_COHERE_NANO_Q4.to_string(),
+    );
+    let _: &mut BuiltInVoiceModelSpec = cohere_nano
+        .set_download_url(VOICE_URL_COHERE_NANO_Q4.to_string())
+        .set_filename(VOICE_FILE_COHERE_NANO_Q4.to_string());
+    let mut cohere_nano_q8: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO_Q8.to_string(),
+        VOICE_NAME_COHERE_NANO_Q8.to_string(),
+        VoiceModelKind::Stt,
+        VoiceBackendKind::Stt(SttBackendKind::LocalCohereTranscribe),
+        vec![
+            VOICE_LANG_AUTO.to_string(),
+            VOICE_LANG_ZH_CN.to_string(),
+            VOICE_LANG_EN_US.to_string(),
+            VOICE_LANG_JA_JP.to_string(),
+            VOICE_LANG_KO_KR.to_string(),
+            VOICE_LANG_FR_FR.to_string(),
+            VOICE_LANG_DE_DE.to_string(),
+            VOICE_LANG_ES_ES.to_string(),
+        ],
+        VOICE_SIZE_COHERE_NANO_Q8.to_string(),
+        VOICE_DESC_COHERE_NANO_Q8.to_string(),
+    );
+    let _: &mut BuiltInVoiceModelSpec = cohere_nano_q8
+        .set_download_url(VOICE_URL_COHERE_NANO_Q8.to_string())
+        .set_filename(VOICE_FILE_COHERE_NANO_Q8.to_string());
     let mut sensevoice: BuiltInVoiceModelSpec = BuiltInVoiceModelSpec::new(
         VOICE_MODEL_ID_SENSEVOICE_SMALL.to_string(),
         VOICE_NAME_SENSEVOICE_SMALL.to_string(),
@@ -185,6 +227,8 @@ pub(crate) fn builtin_voice_model_catalog() -> Vec<BuiltInVoiceModelSpec> {
         matcha,
         api_tts,
         system_native_tts,
+        cohere_nano,
+        cohere_nano_q8,
         sensevoice,
         whisper_tiny,
         whisper_base,
@@ -365,6 +409,7 @@ fn find_model_weight_in_dir(dir: &Path, filename: &str, max_depth: usize) -> Opt
         return Some(exact);
     }
     let mut subdirs: Vec<PathBuf> = Vec::new();
+    let mut fallback_gguf: Option<PathBuf> = None;
     let mut fallback_onnx: Option<PathBuf> = None;
     let mut fallback_bin: Option<PathBuf> = None;
     let Ok(entries) = fs::read_dir(dir) else {
@@ -395,7 +440,12 @@ fn find_model_weight_in_dir(dir: &Path, filename: &str, max_depth: usize) -> Opt
             .extension()
             .and_then(|e: &OsStr| e.to_str())
             .unwrap_or_default();
-        if ext.eq_ignore_ascii_case(VOICE_ASSET_EXT_ONNX)
+        if ext.eq_ignore_ascii_case(VOICE_ASSET_EXT_GGUF)
+            && filename.ends_with(VOICE_ASSET_EXT_GGUF)
+            && fallback_gguf.is_none()
+        {
+            fallback_gguf = Some(path);
+        } else if ext.eq_ignore_ascii_case(VOICE_ASSET_EXT_ONNX)
             && !name_str
                 .to_ascii_lowercase()
                 .starts_with(VOICE_ASSET_VOCODER_PREFIX)
@@ -409,7 +459,7 @@ fn find_model_weight_in_dir(dir: &Path, filename: &str, max_depth: usize) -> Opt
             fallback_bin = Some(path);
         }
     }
-    if let Some(found) = fallback_onnx.or(fallback_bin) {
+    if let Some(found) = fallback_gguf.or(fallback_onnx).or(fallback_bin) {
         return Some(found);
     }
     if max_depth == 0 {
@@ -424,7 +474,43 @@ fn find_model_weight_in_dir(dir: &Path, filename: &str, max_depth: usize) -> Opt
     None
 }
 
-/// Resolves the on-disk weight file path for `spec` inside `models_dir`, checking `<models_dir>/<id>/<filename>`, flat `<models_dir>/<filename>`, and extracted archive subdirectories.
+/// Returns bundled application resource directories where installer-packaged voice models may reside across Desktop and Mobile bundles.
+///
+/// # Returns
+///
+/// - `Vec<PathBuf>` - Candidate bundled `models/voice` directories adjacent to the running executable.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn bundled_voice_model_search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        dirs.push(
+            exe_dir
+                .join(VOICE_MODELS_PARENT_DIR)
+                .join(VOICE_MODELS_SUBDIR_NAME),
+        );
+        if let Some(parent) = exe_dir.parent() {
+            dirs.push(
+                parent
+                    .join(VOICE_BUNDLE_DIR_RESOURCES)
+                    .join(VOICE_MODELS_PARENT_DIR)
+                    .join(VOICE_MODELS_SUBDIR_NAME),
+            );
+            dirs.push(
+                parent
+                    .join(VOICE_BUNDLE_DIR_SHARE)
+                    .join(VOICE_BUNDLE_APP_NAME)
+                    .join(VOICE_MODELS_PARENT_DIR)
+                    .join(VOICE_MODELS_SUBDIR_NAME),
+            );
+        }
+    }
+    dirs
+}
+
+/// Resolves the on-disk weight file path for `spec` inside `models_dir`, checking `<models_dir>/<id>/<filename>`, flat `<models_dir>/<filename>`, extracted archive subdirectories, `EUV_AGENT_STT_MODEL_PATH`, and bundled app resource directories.
 ///
 /// # Arguments
 ///
@@ -450,6 +536,27 @@ pub(crate) fn resolve_voice_model_path(models_dir: &Path, spec: &BuiltInVoiceMod
         && let Some(extracted) = find_model_weight_in_dir(&model_dir, filename, 2)
     {
         return extracted;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if spec.get_backend() == VoiceBackendKind::Stt(SttBackendKind::LocalCohereTranscribe)
+            && let Ok(override_raw) = env::var(VOICE_ENV_COHERE_MODEL_PATH)
+        {
+            let override_path: PathBuf = PathBuf::from(override_raw.trim());
+            if override_path.is_file() {
+                return override_path;
+            }
+        }
+        for bundled_root in bundled_voice_model_search_dirs() {
+            let bundled_nested: PathBuf = bundled_root.join(spec.get_id().as_str()).join(filename);
+            if bundled_nested.is_file() {
+                return bundled_nested;
+            }
+            let bundled_flat: PathBuf = bundled_root.join(filename);
+            if bundled_flat.is_file() {
+                return bundled_flat;
+            }
+        }
     }
     nested
 }
@@ -478,6 +585,12 @@ pub(crate) fn list_installed_voice_models(models_dir: &Path) -> Vec<String> {
         {
             installed.push(spec.get_id().clone());
         }
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(wasm_model_id) = CohereTranscribeModel::loaded_wasm_model_id()
+        && !installed.iter().any(|id: &String| id == &wasm_model_id)
+    {
+        installed.push(wasm_model_id);
     }
     installed
 }

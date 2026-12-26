@@ -120,6 +120,10 @@ pub(crate) const MAGIC_RIFF: &[u8] = b"RIFF";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAGIC_WAVE: &[u8] = b"WAVE";
 
+/// Magic byte prefix identifying GGUF quantized model checkpoints (`GGUF`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MAGIC_GGUF: &[u8] = b"GGUF";
+
 /// Lowercase file suffix matching `.tar.bz2` / `.bz2` archives.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_BZ2: &str = ".bz2";
@@ -139,6 +143,10 @@ pub(crate) const EXT_SUFFIX_ZIP: &str = ".zip";
 /// Lowercase file suffix matching `.onnx` neural model weights.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const EXT_SUFFIX_ONNX: &str = ".onnx";
+
+/// Lowercase file suffix matching `.gguf` quantized neural checkpoints.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const EXT_SUFFIX_GGUF: &str = ".gguf";
 
 /// Lowercase file suffix matching `.wav` PCM audio assets.
 #[cfg(not(target_arch = "wasm32"))]

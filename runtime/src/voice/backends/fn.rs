@@ -542,9 +542,22 @@ pub(crate) fn transcribe_audio_file_with_fallback(
         .map(|s: &BuiltInVoiceModelSpec| s.get_backend())
     {
         Some(VoiceBackendKind::Stt(kind)) => kind,
-        _ => SttBackendKind::LocalOnnxModel,
+        _ => SttBackendKind::LocalCohereTranscribe,
     };
     match backend {
+        SttBackendKind::LocalCohereTranscribe => {
+            match transcribe_local_cohere(audio_path, &clean, spec.as_ref(), models_dir, started) {
+                Ok(res) => Ok(res),
+                Err(cohere_err) => fallback_stt_after_local_error(
+                    audio_path,
+                    &clean,
+                    started,
+                    fallback_base_url,
+                    fallback_api_key,
+                    cohere_err,
+                ),
+            }
+        }
         SttBackendKind::BuiltInAppleSpeech | SttBackendKind::LocalOnnxModel => {
             match transcribe_local_onnx(
                 audio_path,
@@ -2316,6 +2329,59 @@ pub(crate) fn resolve_provider_stt_model_fallback(
     None
 }
 
+/// Transcribes `audio_path` locally in-process using the built-in pure-Rust Cohere Transcribe 2.0 Nano engine (zero external binaries across macOS, iOS, Android, Windows, and Linux).
+///
+/// # Arguments
+///
+/// - `&Path` - Source WAV audio file path.
+/// - `&VoiceConfig` - Sanitized voice configuration providing active model ID and language hint.
+/// - `Option<&BuiltInVoiceModelSpec>` - Matched catalog specification when available.
+/// - `&Path` - Root local voice models directory.
+/// - `Instant` - Start timestamp for latency reporting.
+///
+/// # Returns
+///
+/// - `Result<VoiceTranscriptionResult, String>` - Decoded UTF-8 transcript and elapsed timing, or actionable diagnostic.
+#[cfg(not(target_arch = "wasm32"))]
+fn transcribe_local_cohere(
+    audio_path: &Path,
+    config: &VoiceConfig,
+    spec: Option<&BuiltInVoiceModelSpec>,
+    models_dir: &Path,
+    started: Instant,
+) -> Result<VoiceTranscriptionResult, String> {
+    let model_id: &str = config.get_active_stt_model_id().as_str();
+    let model_path: PathBuf = spec
+        .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
+        .unwrap_or_else(|| {
+            models_dir
+                .join(VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO)
+                .join(VOICE_FILE_COHERE_NANO_Q4)
+        });
+    if !model_path.is_file() {
+        let dl_hint: &str = spec
+            .map(|s: &BuiltInVoiceModelSpec| s.get_download_url().as_str())
+            .unwrap_or(VOICE_URL_COHERE_NANO_Q4);
+        return Err(format!(
+            "built-in Cohere Transcribe STT model `{model_id}` weights not installed at {}; click Download in Voice Studio (source: {dl_hint})",
+            model_path.display()
+        ));
+    }
+    let transcript: String = CohereTranscribeModel::transcribe_wav_file(
+        &model_path,
+        audio_path,
+        config.get_stt_language().as_str(),
+        true,
+    )?;
+    Ok(VoiceTranscriptionResult::new(
+        model_id.to_string(),
+        config.get_stt_language().clone(),
+        transcript,
+        started.elapsed().as_millis() as u64,
+        VOICE_BACKEND_LOCAL_COHERE_STT.to_string(),
+    ))
+}
+
 /// Transcribes `audio_path` locally using open-source SenseVoice-Small ONNX via in-process `libsherpa-onnx-c-api` first and `sherpa-onnx-offline` CLI fallback second.
 ///
 /// # Arguments
@@ -2910,6 +2976,9 @@ pub(crate) fn spawn_mic_recorder(
     if let Some(sherpa_mic_bin) = resolve_voice_runner_binary(&[VOICE_CMD_SHERPA_MIC_OFFLINE]) {
         let stt_id: &str = config.get_active_stt_model_id().as_str();
         let spec: Option<BuiltInVoiceModelSpec> = find_voice_model_spec(stt_id);
+        let is_sensevoice: bool = spec.as_ref().is_none_or(|s: &BuiltInVoiceModelSpec| {
+            s.get_backend() == VoiceBackendKind::Stt(SttBackendKind::LocalOnnxModel)
+        });
         let model_path: PathBuf = spec
             .as_ref()
             .map(|s: &BuiltInVoiceModelSpec| resolve_voice_model_path(models_dir, s))
@@ -2918,7 +2987,7 @@ pub(crate) fn spawn_mic_recorder(
                     .join(VOICE_MODEL_ID_SENSEVOICE_SMALL)
                     .join(VOICE_FILE_SENSEVOICE_SMALL)
             });
-        if model_path.is_file() {
+        if is_sensevoice && model_path.is_file() {
             prepare_runner_binary_for_exec(&sherpa_mic_bin);
             let outer_dir: PathBuf = models_dir.join(stt_id);
             let cli_args: Vec<String> = build_sherpa_stt_cli_args(

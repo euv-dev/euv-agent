@@ -2186,7 +2186,7 @@ impl VoiceEngineHandle {
         }
     }
 
-    /// Returns `true` when in-process Sherpa C-API dynamic libraries are loadable on the current host for local PCM speech recognition.
+    /// Returns `true` when in-process local STT inference (built-in pure-Rust Cohere Transcribe 2.0 Nano weights or Sherpa C-API libraries) is ready for direct raw-PCM speech recognition without spawning external CLI binaries.
     ///
     /// # Arguments
     ///
@@ -2194,17 +2194,31 @@ impl VoiceEngineHandle {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when local Sherpa C-API libraries can be opened.
+    /// - `bool` - `true` when in-process local STT can execute directly on captured PCM audio.
     #[must_use]
     pub fn has_local_stt_capi_ready(&self) -> bool {
-        let _: &Self = self;
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let (stt_id, models_dir): (String, PathBuf) = {
+                let guard: RwLockReadGuard<'_, VoiceEngineInner> = self.read_inner();
+                (
+                    guard.config.get_active_stt_model_id().clone(),
+                    guard.models_dir.clone(),
+                )
+            };
+            if let Some(spec) = find_voice_model_spec(stt_id.as_str())
+                && spec.get_backend()
+                    == VoiceBackendKind::Stt(SttBackendKind::LocalCohereTranscribe)
+                && resolve_voice_model_path(&models_dir, &spec).is_file()
+            {
+                return true;
+            }
             has_sherpa_capi_available()
         }
         #[cfg(target_arch = "wasm32")]
         {
-            false
+            let _: &Self = self;
+            CohereTranscribeModel::is_wasm_cached_ready()
         }
     }
 

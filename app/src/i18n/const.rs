@@ -4446,6 +4446,18 @@ pub const I18N_KEY_VOICE_MODEL_SYSTEM_NATIVE_NAME: &str = "voice.model.system_na
 /// Translation catalog key for `voice.model.system_native_desc`.
 pub const I18N_KEY_VOICE_MODEL_SYSTEM_NATIVE_DESC: &str = "voice.model.system_native_desc";
 
+/// Translation catalog key for `voice.model.cohere_nano_name`.
+pub const I18N_KEY_VOICE_MODEL_COHERE_NANO_NAME: &str = "voice.model.cohere_nano_name";
+
+/// Translation catalog key for `voice.model.cohere_nano_desc`.
+pub const I18N_KEY_VOICE_MODEL_COHERE_NANO_DESC: &str = "voice.model.cohere_nano_desc";
+
+/// Translation catalog key for `voice.model.cohere_nano_q8_name`.
+pub const I18N_KEY_VOICE_MODEL_COHERE_NANO_Q8_NAME: &str = "voice.model.cohere_nano_q8_name";
+
+/// Translation catalog key for `voice.model.cohere_nano_q8_desc`.
+pub const I18N_KEY_VOICE_MODEL_COHERE_NANO_Q8_DESC: &str = "voice.model.cohere_nano_q8_desc";
+
 /// Translation catalog key for `voice.model.sensevoice_small_name`.
 pub const I18N_KEY_VOICE_MODEL_SENSEVOICE_SMALL_NAME: &str = "voice.model.sensevoice_small_name";
 

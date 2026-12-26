@@ -3,6 +3,7 @@ mod analytics;
 mod bridge;
 mod bridge_interop;
 mod chat_modes;
+mod cohere_stt;
 mod command_exec;
 mod common;
 mod config_store;

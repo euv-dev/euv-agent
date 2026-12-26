@@ -11,7 +11,7 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
     assert_eq!(def.get_tts_voice_name().as_str(), VOICE_DEFAULT_TW_VOICE);
     assert_eq!(
         def.get_active_stt_model_id().as_str(),
-        VOICE_MODEL_ID_SENSEVOICE_SMALL
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO
     );
     assert!((def.get_tts_rate() - VOICE_TTS_RATE_DEFAULT).abs() < f32::EPSILON);
     assert!(!def.get_auto_speak_replies());
@@ -32,7 +32,7 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
     );
     assert_eq!(
         migrated.get_active_stt_model_id().as_str(),
-        VOICE_MODEL_ID_SENSEVOICE_SMALL
+        VOICE_MODEL_ID_COHERE_TRANSCRIBE_NANO
     );
     assert!((migrated.get_tts_rate() - VOICE_TTS_RATE_MAX).abs() < f32::EPSILON);
     assert_eq!(
@@ -92,8 +92,15 @@ fn voice_config_defaults_to_open_source_models_migrates_legacy_ids_and_clamps_ra
     assert_eq!(VoiceModelKind::Tts.as_str(), "tts");
     assert_eq!(VoiceModelKind::Stt.as_str(), "stt");
     assert_eq!(TtsBackendKind::default(), TtsBackendKind::LocalNeuralModel);
-    assert_eq!(SttBackendKind::default(), SttBackendKind::LocalOnnxModel);
+    assert_eq!(
+        SttBackendKind::default(),
+        SttBackendKind::LocalCohereTranscribe
+    );
     assert_eq!(TtsBackendKind::LocalNeuralModel.as_str(), "local-neural");
+    assert_eq!(
+        SttBackendKind::LocalCohereTranscribe.as_str(),
+        "local-cohere-transcribe"
+    );
     assert_eq!(SttBackendKind::LocalOnnxModel.as_str(), "local-onnx");
     assert_eq!(SttBackendKind::LocalWhisperModel.as_str(), "local-whisper");
     let snap: VoiceCallSnapshot = VoiceCallSnapshot::default();

@@ -1793,6 +1793,27 @@ def launch_in_simulator(app_bundle: Path, bundle_id: str, custom_udid: str | Non
     run_checked(["xcrun", "simctl", "launch", udid, bundle_id])
 
 
+def stage_bundled_stt_model(stt_model_path: Path, app_bundle: Path) -> Path:
+    """Validate and copy an optional Cohere Transcribe 2.0 Nano GGUF checkpoint into EuvAgent.app."""
+    stt_src = stt_model_path.expanduser().resolve()
+    if not stt_src.is_file():
+        raise FileNotFoundError(f"Bundled STT model file not found: {stt_src}")
+    with stt_src.open("rb") as fh:
+        magic = fh.read(4)
+    if magic != b"GGUF":
+        raise ValueError(f"Bundled STT model {stt_src} is not a valid GGUF checkpoint")
+    stt_subdir = (
+        "cohere-transcribe-2.0-nano-q8"
+        if "q8" in stt_src.name.lower()
+        else "cohere-transcribe-2.0-nano"
+    )
+    stt_dst_dir = app_bundle / "models" / "voice" / stt_subdir
+    stt_dst_dir.mkdir(parents=True, exist_ok=True)
+    stt_dst = stt_dst_dir / stt_src.name
+    shutil.copyfile(stt_src, stt_dst)
+    return stt_dst
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Build, sign, verify, and optionally archive the euv-agent iOS Simulator .app bundle."
@@ -1813,6 +1834,11 @@ def main() -> int:
     parser.add_argument("--sim-udid", help="Explicit iOS Simulator UDID for launch.")
     parser.add_argument("--no-launch", action="store_true", help="Skip installing and launching in iOS Simulator.")
     parser.add_argument("--offline", action="store_true", help="Pass --offline to cargo build.")
+    parser.add_argument(
+        "--bundle-stt-model",
+        type=Path,
+        help="Optional Cohere Transcribe 2.0 Nano GGUF checkpoint to bundle inside EuvAgent.app/models/voice/ for offline first-launch STT.",
+    )
     args = parser.parse_args()
 
     if platform.system().lower() != "darwin":
@@ -1898,6 +1924,10 @@ def main() -> int:
 
     if release:
         verify_release_binary_clean(exec_path)
+
+    if args.bundle_stt_model is not None:
+        stt_dst = stage_bundled_stt_model(args.bundle_stt_model, app_bundle)
+        print(f"      Bundled offline Cohere STT model -> {stt_dst} ({stt_dst.stat().st_size:,} bytes)")
 
     print("[4/5] Signing and verifying EuvAgent.app bundle...")
     run_checked(["codesign", "--force", "--sign", args.codesign_identity, str(app_bundle)])

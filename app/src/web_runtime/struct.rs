@@ -111,3 +111,24 @@ pub(crate) struct WebAudioGestureUnlockState {
     pub(crate) speech_primed: bool,
     pub(crate) gesture_cb: Option<Closure<dyn FnMut(JsValue)>>,
 }
+
+/// Active browser `MediaRecorder` dictation session feeding decoded 16 kHz PCM into built-in Cohere Transcribe 2.0 Nano.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[derive(Default)]
+pub(crate) struct WebCohereMicState {
+    pub(crate) generation: u64,
+    pub(crate) active: bool,
+    pub(crate) stream: Option<MediaStream>,
+    pub(crate) recorder: Option<JsValue>,
+    pub(crate) chunks: Rc<RefCell<Vec<Blob>>>,
+    pub(crate) on_data_cb: Option<Closure<dyn FnMut(JsValue)>>,
+    pub(crate) on_stop_cb: Option<Closure<dyn FnMut(JsValue)>>,
+}
+
+/// Captured browser `MediaRecorder` handles taken when stopping a Cohere dictation clip.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) struct WebCohereStoppedMic {
+    pub(crate) recorder: JsValue,
+    pub(crate) stream: Option<MediaStream>,
+    pub(crate) chunks: Rc<RefCell<Vec<Blob>>>,
+}
