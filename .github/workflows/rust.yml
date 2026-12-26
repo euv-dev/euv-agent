@@ -727,6 +727,13 @@ jobs:
           if [ "${{ matrix.platform }}" = "linux" ]; then
             export EUV_LINUX_GLIBC="2.28"
             export EUV_LINUX_DEB_EXTRA_DEPENDS="libxkbcommon0"
+            XKB_LINK_DIR="${RUNNER_TEMP}/zig-xkb-lib"
+            mkdir -p "${XKB_LINK_DIR}"
+            XKB_REAL="$(readlink -f /usr/lib/*-linux-gnu/libxkbcommon.so | head -n 1)"
+            test -f "${XKB_REAL}"
+            cp -f "${XKB_REAL}" "${XKB_LINK_DIR}/libxkbcommon.so"
+            ln -sfn "libxkbcommon.so" "${XKB_LINK_DIR}/libxkbcommon.so.0"
+            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-L native=${XKB_LINK_DIR}"
             cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-agent-app --bin euv-agent
           elif [ "${{ matrix.platform }}" = "windows" ]; then
             export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
@@ -735,7 +742,7 @@ jobs:
             cargo build --release --target "${{ matrix.target }}" -p euv-agent-app --bin euv-agent
           fi
           if [ ! -x "../euv/target/cli-fast/euv${{ matrix.ext }}" ]; then
-            cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
+            RUSTFLAGS="" cargo build --manifest-path ../euv/Cargo.toml --profile cli-fast -p euv-cli --bin euv
           fi
           BIN_PATH="target/${{ matrix.target }}/release/euv-agent${{ matrix.ext }}"
           test -f "${BIN_PATH}"

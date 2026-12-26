@@ -5762,3 +5762,87 @@ fn chat_code_blocks_fullscreen_explorer_preview_and_diff_viewer_support_ctrl_f_a
     ReactiveRuntime::reset();
     let _: Result<(), io::Error> = fs::remove_dir_all(&ws);
 }
+
+#[cfg(target_os = "linux")]
+fn write_linux_picker_stub(dir: &Path, name: &str, script: &str) {
+    fs::create_dir_all(dir).unwrap();
+    let tmp: PathBuf = dir.join(format!(".{name}.tmp"));
+    let target: PathBuf = dir.join(name);
+    fs::write(&tmp, script).unwrap();
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&tmp, &target).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_native_attachment_file_picker_covers_zenity_kdialog_and_errors() {
+    let _guard: MutexGuard<'static, ()> = lock_ui_runtime();
+    let root: PathBuf = make_app_temp_dir("linux-file-picker");
+    let prev_path: Option<OsString> = env::var_os("PATH");
+    let outcome: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+        let zenity_ok: PathBuf = root.join("zenity-ok");
+        write_linux_picker_stub(
+            &zenity_ok,
+            OS_TOOL_ZENITY,
+            "#!/bin/sh\nprintf '%s\\n' '/tmp/picked-zenity.txt'\nexit 0\n",
+        );
+        unsafe {
+            env::set_var("PATH", &zenity_ok);
+        }
+        assert_eq!(
+            pick_native_attachment_file_dialog(&root).unwrap(),
+            Some("/tmp/picked-zenity.txt".to_string())
+        );
+        let zenity_empty: PathBuf = root.join("zenity-empty");
+        write_linux_picker_stub(
+            &zenity_empty,
+            OS_TOOL_ZENITY,
+            "#!/bin/sh\nprintf '   \\n'\nexit 0\n",
+        );
+        unsafe {
+            env::set_var("PATH", &zenity_empty);
+        }
+        assert_eq!(pick_native_attachment_file_dialog(&root).unwrap(), None);
+        let zenity_cancel: PathBuf = root.join("zenity-cancel");
+        write_linux_picker_stub(&zenity_cancel, OS_TOOL_ZENITY, "#!/bin/sh\nexit 1\n");
+        unsafe {
+            env::set_var("PATH", &zenity_cancel);
+        }
+        assert_eq!(pick_native_attachment_file_dialog(&root).unwrap(), None);
+        let kdialog_ok: PathBuf = root.join("kdialog-ok");
+        write_linux_picker_stub(
+            &kdialog_ok,
+            OS_TOOL_KDIALOG,
+            "#!/bin/sh\nprintf '%s\\n' '/tmp/picked-kdialog.txt'\nexit 0\n",
+        );
+        unsafe {
+            env::set_var("PATH", &kdialog_ok);
+        }
+        assert_eq!(
+            pick_native_attachment_file_dialog(&root).unwrap(),
+            Some("/tmp/picked-kdialog.txt".to_string())
+        );
+        let kdialog_cancel: PathBuf = root.join("kdialog-cancel");
+        write_linux_picker_stub(&kdialog_cancel, OS_TOOL_KDIALOG, "#!/bin/sh\nexit 1\n");
+        unsafe {
+            env::set_var("PATH", &kdialog_cancel);
+        }
+        assert_eq!(pick_native_attachment_file_dialog(&root).unwrap(), None);
+        let empty_dir: PathBuf = root.join("empty-bin");
+        fs::create_dir_all(&empty_dir).unwrap();
+        unsafe {
+            env::set_var("PATH", &empty_dir);
+        }
+        let err: String = pick_native_attachment_file_dialog(&root).unwrap_err();
+        assert!(err.contains("zenity="));
+        assert!(err.contains("kdialog="));
+    }));
+    unsafe {
+        match prev_path {
+            Some(val) => env::set_var("PATH", val),
+            None => env::remove_var("PATH"),
+        }
+    }
+    let _: Result<(), io::Error> = fs::remove_dir_all(&root);
+    assert!(outcome.is_ok(), "linux native file picker test panicked");
+}
